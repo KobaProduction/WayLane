@@ -1249,6 +1249,7 @@
       "operator": "Operator"
     },
     "groups": {
+      "subscriptions": "Subscriptions",
       "users": "Users",
       "admins": "Admins",
       "roles": "Roles",
@@ -1260,6 +1261,7 @@
     },
     "actions": {
       "common": {
+        "set_entitlement": "Synchronize subscription access (service API key)",
         "read": "View",
         "read_simple": "View simple list",
         "create": "Create",

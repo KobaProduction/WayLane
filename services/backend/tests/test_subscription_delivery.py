@@ -182,11 +182,13 @@ def test_uuid_http_writes_dispatch_one_generation_after_commit(tmp_path, monkeyp
                 created = await client.post("/api/subscriptions", json={"uuid": str(sid), "group_ids": [group_id]})
                 assert created.status_code == 201, created.text
                 assert created.json()["entitlement"] == "payment_required"
+                assert created.json()["managed"] is False
                 await assert_generation(3)
 
                 active = await client.put(f"/api/subscriptions/{sid}/entitlement",
                                           json={"entitlement": "active", "revision": 1})
                 assert active.status_code == 200, active.text
+                assert active.json()["managed"] is True
                 await assert_generation(4, admitted=True)
 
                 policy = {"revision": 1, "enabled": False}
@@ -208,6 +210,70 @@ def test_uuid_http_writes_dispatch_one_generation_after_commit(tmp_path, monkeyp
             pending = tuple(subscription_delivery._pending_reconciles)
             if pending:
                 await asyncio.gather(*pending)
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_core_owned_writes_intersect_subscription_scopes(tmp_path, monkeypatch):
+    """OWN entitlement scope cannot be widened by ALL update/reset grants."""
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from sqlalchemy import update
+
+    from app.models.admin import AdminDetails
+    from app.routers import subscriptions
+    from app.routers.authentication import get_current
+
+    async def run():
+        engine, factory, _, _, managed_uuid, standalone_uuid = await setup_db(tmp_path)
+        try:
+            async with factory() as db:
+                await db.execute(update(Subscription).where(Subscription.uuid == managed_uuid).values(
+                    entitlement_revision=1, policy_revision=1))
+                await db.commit()
+
+            actor = AdminDetails(
+                id=42, username="qa-scoped", role={
+                    "is_owner": False,
+                    "permissions": {"subscriptions": {
+                        "read": True, "update": True, "reset_usage": True,
+                        "set_entitlement": {"scope": 1},
+                    }},
+                },
+            )
+            actor._custom_api_key_id = 1
+
+            async def db_dependency():
+                async with factory() as db:
+                    yield db
+
+            async def actor_dependency():
+                return actor
+
+            app = FastAPI()
+            app.include_router(subscriptions.router)
+            app.dependency_overrides[subscriptions.get_db] = db_dependency
+            app.dependency_overrides[get_current] = actor_dependency
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://local.test") as client:
+                listing = await client.get("/api/subscriptions")
+                assert listing.status_code == 200
+                ownership = {item["uuid"]: item["managed"] for item in listing.json()["items"]}
+                assert ownership == {str(managed_uuid): True, str(standalone_uuid): False}
+                route = f"/api/subscriptions/{managed_uuid}"
+                assert (await client.put(route + "/policy", json={
+                    "revision": 2, "enabled": False})).status_code == 404
+                assert (await client.put(route + "/entitlement", json={
+                    "revision": 2, "entitlement": "suspended"})).status_code == 404
+                assert (await client.post(route + "/traffic/reset")).status_code == 404
+                assert (await client.post("/api/subscriptions/traffic/reset-all")).status_code == 403
+                assert (await client.post("/api/subscriptions/bulk/reset_usage", json={
+                    "uuids": [str(managed_uuid)]})).status_code == 404
+            async with factory() as db:
+                row = await db.get(Subscription, managed_uuid)
+                assert row.entitlement == "active"
+                assert row.entitlement_revision == row.policy_revision == 1
+        finally:
             await engine.dispose()
 
     asyncio.run(run())

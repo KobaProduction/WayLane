@@ -104,6 +104,7 @@ from app.operation.permissions import (
     is_scope_all,
 )
 from app.settings import hwid_settings, subscription_settings
+from app.subscription.entitlements import is_core_managed
 from app.subscription.identity import subscription_token
 from app.subscription_delivery import (
     node_payload_signature,
@@ -185,7 +186,7 @@ class SubscriptionManagementOperation(BaseOperation):
         scoped service-key authentication. Old numeric/username APIs cannot
         grant themselves Core policy authority via a request body.
         """
-        if not core_policy:
+        if is_core_managed(db_user) and not core_policy:
             raise HTTPException(
                 status_code=403,
                 detail="Core-managed subscription policy must be updated through VPN Core",

@@ -15,6 +15,7 @@ import httpx
 from fastapi import HTTPException
 
 from app.observability.operations import emit
+from app.subscription.entitlements import is_core_managed
 
 _AUTH_PATH = "/v1/integrations/waylane/subscription-authorizations"
 _PURPOSE = b"intens:waylane:subscription-access:v1\n"
@@ -72,10 +73,7 @@ async def authorize_core_subscription(subscription) -> None:
         emit("subscription.core_admission", outcome=outcome, response_status=status,
              duration_ms=int((time.monotonic() - started) * 1000))
 
-    if not (
-        getattr(subscription, "entitlement_revision", 0) > 0
-        or getattr(subscription, "policy_revision", 0) > 0
-    ):
+    if not is_core_managed(subscription):
         report("standalone")
         return
     url = _trusted_auth_url(os.getenv("WAYLANE_CORE_AUTHORIZATION_URL", ""))

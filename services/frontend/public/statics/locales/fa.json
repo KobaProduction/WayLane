@@ -981,6 +981,7 @@
       "operator": "اپراتور"
     },
     "groups": {
+      "subscriptions": "اشتراک‌ها",
       "users": "کاربران",
       "admins": "مدیران",
       "roles": "نقش‌ها",
@@ -992,6 +993,7 @@
     },
     "actions": {
       "common": {
+        "set_entitlement": "همگام‌سازی دسترسی اشتراک (کلید API سرویس)",
         "read": "مشاهده",
         "read_simple": "مشاهده فهرست ساده",
         "create": "ایجاد",

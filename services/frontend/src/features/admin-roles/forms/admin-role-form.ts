@@ -34,6 +34,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       { resource: 'subscriptions', action: 'revoke_sub', scoped: true },
       { resource: 'subscriptions', action: 'set_owner', scoped: true },
       { resource: 'subscriptions', action: 'activate_next_plan', scoped: true },
+      { resource: 'subscriptions', action: 'set_entitlement', scoped: true },
     ],
   },
   {

@@ -11,6 +11,11 @@ class SubscriptionEntitlement(StrEnum):
     CANCELLED = "cancelled"
 
 
+def is_core_managed(subscription) -> bool:
+    """Ownership is established by a committed Core revision, not by UUID presence."""
+    return getattr(subscription, "entitlement_revision", 0) > 0 or getattr(subscription, "policy_revision", 0) > 0
+
+
 def dev_unpaid_access_enabled() -> bool:
     """Explicit DEV-only standalone mode; never overrides a production deployment."""
     import os

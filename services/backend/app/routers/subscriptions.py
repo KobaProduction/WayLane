@@ -36,7 +36,7 @@ from app.operation.hwid import HWIDOperation
 from app.operation.permissions import PermissionDenied, enforce_permission, is_scope_all
 from app.operation.subscription_management import SubscriptionManagementOperation
 from app.settings import subscription_settings
-from app.subscription.entitlements import SubscriptionEntitlement
+from app.subscription.entitlements import SubscriptionEntitlement, is_core_managed
 from app.subscription.identity import subscription_token
 from app.subscription_delivery import reconcile_subscriptions, sync_subscription_access
 
@@ -116,7 +116,7 @@ class SubscriptionLink(BaseModel):
 def _summary(subscription: Subscription) -> SubscriptionSummary:
     return SubscriptionSummary(
         uuid=subscription.uuid,
-        managed=True,
+        managed=is_core_managed(subscription),
         entitlement=subscription.entitlement,
         entitlement_revision=subscription.entitlement_revision,
         policy_revision=subscription.policy_revision,
@@ -251,6 +251,8 @@ async def update_subscription_policy(
     admin: AdminDetails = Depends(require_core_policy_key),
 ):
     subscription = await _find_subscription(db, subscription_uuid, admin, action="update", lock=True)
+    if not is_scope_all(admin, "subscriptions", "set_entitlement") and subscription.admin_id != admin.id:
+        raise HTTPException(status_code=404, detail="Subscription not found")
     if body.revision < subscription.policy_revision:
         raise HTTPException(status_code=409, detail="Stale subscription policy revision")
     if "group_ids" in body.model_fields_set and body.group_ids is None:
@@ -338,7 +340,7 @@ async def reset_all_subscription_usage(
     Current Xray subscription entitlement is rebuilt over the authenticated
     WSS desired-state channel. User counter telemetry is never reset here.
     """
-    if not is_scope_all(admin, "subscriptions", "reset_usage"):
+    if not all(is_scope_all(admin, "subscriptions", action) for action in ("set_entitlement", "update", "reset_usage")):
         raise HTTPException(status_code=403, detail="Core global reset requires all scope")
     await SubscriptionManagementOperation(operator_type=OperatorType.API).reset_subscriptions_data_usage(db, admin)
     await reconcile_subscriptions()
@@ -394,7 +396,7 @@ async def perform_subscription_batch_action(
 
     # Core-managed technical status and usage are part of the revision-fenced
     # projection. Only the existing scoped Core service key can change them.
-    core_owned = True
+    core_owned = any(is_core_managed(subscription) for subscription in subscriptions)
     core_write = core_owned and action in (
         SubscriptionBatchAction.disable,
         SubscriptionBatchAction.enable,
@@ -402,6 +404,10 @@ async def perform_subscription_batch_action(
     )
     if core_write:
         await require_core_entitlement_key(admin)
+        if not is_scope_all(admin, "subscriptions", "set_entitlement") and any(
+            is_core_managed(subscription) and subscription.admin_id != admin.id for subscription in subscriptions
+        ):
+            raise HTTPException(status_code=404, detail="Subscription selection not found")
 
     op = SubscriptionManagementOperation(operator_type=OperatorType.API)
     selected = BulkSubscriptionsSelection(uuids={subscription.uuid for subscription in subscriptions})
@@ -546,6 +552,10 @@ async def reset_subscription_traffic(
     admin: AdminDetails = Depends(require_core_usage_key),
 ):
     subscription = await _find_subscription(db, subscription_uuid, admin, action="reset_usage")
+    if subscription.admin_id != admin.id and not all(
+        is_scope_all(admin, "subscriptions", action) for action in ("set_entitlement", "update")
+    ):
+        raise HTTPException(status_code=404, detail="Subscription not found")
     operation = SubscriptionManagementOperation(operator_type=OperatorType.API)
     await operation.reset_subscription_data_usage_by_uuid(db, subscription_uuid=subscription.uuid, admin=admin, core_policy=True)
     await db.refresh(subscription)
