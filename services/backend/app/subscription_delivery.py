@@ -11,10 +11,12 @@ import asyncio
 import json
 import logging
 from collections.abc import Sequence
+from time import monotonic
 
 from app.db import GetDB
 from app.db.models import Subscription
 from app.node_subscription_desired import enqueue_managed_subscription_changes
+from app.observability.operations import emit
 from app.subscription.entitlements import entitlement_allows_access
 
 logger = logging.getLogger(__name__)
@@ -63,8 +65,16 @@ async def node_payload_signature(subscription: Subscription) -> tuple[str, bytes
 
 async def reconcile_subscriptions() -> int:
     """Queue at most one new desired generation per opted-in autonomous Node."""
-    async with GetDB() as db:
-        return await enqueue_managed_subscription_changes(db)
+    started = monotonic()
+    try:
+        async with GetDB() as db:
+            targets = await enqueue_managed_subscription_changes(db)
+    except Exception:
+        emit("subscription.reconcile", outcome="failed", duration_ms=int((monotonic() - started) * 1000))
+        raise
+    emit("subscription.reconcile", outcome="queued" if targets else "no_target",
+         target_nodes=targets, duration_ms=int((monotonic() - started) * 1000))
+    return targets
 
 
 async def sync_subscription_access(_: Subscription) -> None:

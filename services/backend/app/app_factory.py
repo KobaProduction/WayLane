@@ -342,7 +342,9 @@ def create_app() -> FastAPI:
         method = request.method if request.method in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD") else "OTHER"
         # Never record request.url, request.path, query or header contents:
         # VPN subscription links may embed bearer-equivalent credentials.
-        with trace.get_tracer("waylane.runtime").start_as_current_span("http.server.request") as span:
+        with trace.get_tracer("waylane.runtime").start_as_current_span(
+            "http.server.request", record_exception=False, set_status_on_exception=False
+        ) as span:
             span.set_attribute("http.request.method", method)
             try:
                 response = await call_next(request)

@@ -9,6 +9,7 @@ from starlette.websockets import WebSocketState
 from app.db.base import SessionLocal
 from app.node_binary_control import MAX_BINARY_FRAME, AgentBinarySession, check_agent, decode_frame
 from app.node_events import append_node_event
+from app.observability.operations import emit
 from app.utils.logger import get_logger
 
 router = APIRouter(prefix="/api/node-control", tags=["Node agent binary control"])
@@ -17,6 +18,7 @@ logger = get_logger("node-control-wss")
 
 async def record_connection_event(node_uuid: str, kind: str) -> None:
     """Best-effort sanitized diagnostics; WSS availability is independent of logging."""
+    emit("node.wss", node_uuid=node_uuid, outcome=kind)
     try:
         async with SessionLocal() as db:
             await append_node_event(db, node_uuid, kind=kind, status=kind)
@@ -31,16 +33,19 @@ async def control_websocket(ws: WebSocket):
     secret = ws.headers.get("x-node-secret", "")
     if ws.headers.get("origin"):
         # Agent uses a native client. Never accept browser-origin credential reuse.
+        emit("node.wss", outcome="rejected")
         await ws.close(code=1008)
         return
     offered = [part.strip() for part in ws.headers.get("sec-websocket-protocol", "").split(",")]
     if "waylane.pb.v1" not in offered:
+        emit("node.wss", outcome="rejected")
         await ws.close(code=1008)
         return
     try:
         UUID(uuid)
         await check_agent(uuid, secret)
     except (HTTPException, ValueError):
+        emit("node.wss", outcome="rejected")
         await ws.close(code=1008)
         return
     await ws.accept(subprotocol="waylane.pb.v1")
@@ -60,6 +65,7 @@ async def control_websocket(ws: WebSocket):
         except WebSocketDisconnect:
             pass
         except (ValueError, HTTPException):
+            emit("node.wss", node_uuid=uuid, outcome="protocol_error")
             await ws.close(code=1008, reason="Binary control protocol rejected")
         finally:
             await session.close()

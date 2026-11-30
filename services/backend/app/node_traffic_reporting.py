@@ -21,6 +21,7 @@ from app.db.models import (
     node_agent_xray_managed_inbounds,
     node_agent_xray_usage_cursors,
 )
+from app.observability.operations import emit
 
 MAX_SAMPLE_BYTES = 9_007_199_254_740_991  # Protobuf Struct exact integer bound.
 MAX_TOTAL_BYTES = 9_223_372_036_854_775_807  # Postgres BIGINT bound.
@@ -109,6 +110,8 @@ async def record_xray_traffic(db: AsyncSession, node_uuid: str, snapshot: XrayTr
         .where(node_agent_xray_managed_inbounds.c.node_uuid == node_uuid)
         .limit(1)
     ):
+        emit("node.xray.usage", node_uuid=node_uuid, updated=0, ignored=len(snapshot.samples),
+             billing=False, billed_bytes=0, observed_uplink_bytes=0, observed_downlink_bytes=0)
         return {"updated": 0, "ignored": len(snapshot.samples), "billing": False}
 
     valid = set((await db.execute(
@@ -158,6 +161,7 @@ async def record_xray_traffic(db: AsyncSession, node_uuid: str, snapshot: XrayTr
             .distinct()
         )).scalars())
     updated = ignored = billed = 0
+    observed_up = observed_down = 0
     must_reconcile = False
 
     for item in snapshot.samples:
@@ -297,10 +301,15 @@ async def record_xray_traffic(db: AsyncSession, node_uuid: str, snapshot: XrayTr
                 .values(node_uuid=node_uuid, subscription_uuid=sid, **values)
             )
         updated += 1
+        observed_up += delta_up
+        observed_down += delta_down
 
     if must_reconcile:
         await enqueue_managed_subscription_changes(db, commit=False)
     await db.commit()
+    emit("node.xray.usage", node_uuid=node_uuid, updated=updated, ignored=ignored,
+         billing=usage_settings.xray_usage_billing_enabled, billed_bytes=billed,
+         observed_uplink_bytes=observed_up, observed_downlink_bytes=observed_down)
     return {
         "updated": updated, "ignored": ignored,
         "billing": usage_settings.xray_usage_billing_enabled,

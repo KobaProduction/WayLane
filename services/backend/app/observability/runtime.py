@@ -12,6 +12,8 @@ import re
 import threading
 from urllib.parse import urlparse
 
+from app.observability.operations import _EVENTS, LOGGER_NAME, emit, safe_fields
+
 logger = logging.getLogger(__name__)
 
 _lock = threading.RLock()
@@ -68,6 +70,12 @@ class _MetadataOnlyOTLPHandler(logging.Handler):
                     and isinstance(value, int)
                 ):
                     setattr(safe, key, value)
+        if record.name == LOGGER_NAME and isinstance(record.msg, str) and record.msg in _EVENTS:
+            safe.msg = record.msg
+            safe.__dict__.update(safe_fields(record.msg, record.__dict__))
+            ref = getattr(record, "node_ref", None)
+            if isinstance(ref, str) and re.fullmatch(r"[a-f0-9]{16}", ref):
+                safe.node_ref = ref
         self._downstream.emit(safe)
 
 
@@ -188,6 +196,7 @@ def configure_direct_otlp():
         logging.getLogger("waylane.telemetry").addHandler(frontend_handler)
         _telemetry = (traces, backend_logs, frontend_logs, backend_handler, frontend_handler)
         logger.info("otel.started")
+        emit("backend.telemetry.ready", schema_version=1)
         return _telemetry
 
 
@@ -205,3 +214,10 @@ def flush_and_shutdown_direct_otlp():
         backend_logs.shutdown()
         frontend_logs.shutdown()
         _telemetry = None
+
+
+def emit_operation_record(record: logging.LogRecord) -> None:
+    """Use the Backend OTLP handler directly, independent of console log levels."""
+    state = _telemetry
+    if state is not None:
+        state[3].handle(record)

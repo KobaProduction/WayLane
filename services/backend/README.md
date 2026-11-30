@@ -238,6 +238,31 @@ client traffic, commercial reconciliation or actual host firewall access.
 Keep both optional flags off until an authorized runtime acceptance verifies
 SOCKS5 unaffected and explicitly enrolled commercial inbounds.
 
+## Backend operational telemetry (OTLP / SigNoz)
+
+The existing Backend OTLP exporter emits the following bounded events under
+`service.name=backend` and the configured namespace/environment. No additional
+Node exporter, protocol, scheduled poll or billing flag is introduced.
+
+| Event | Diagnostic meaning |
+| --- | --- |
+| `backend.telemetry.ready` | Operational event schema version; exporter initialized, not proof of receipt |
+| `node.wss`, `node.heartbeat` | Connection lifecycle, accepted heartbeats and negotiated Xray stats capability |
+| `node.xray.state`, `node.core.result`, `node.xray.delivery` | Persisted desired/applied generations, reported result, queued or failed preparation |
+| `node.xray.admission` | Prepared managed inbound and client binding counts (not an applied result) |
+| `subscription.reconcile` | Number of target Nodes, including zero, and reconcile outcome |
+| `node.xray.usage` | Committed aggregate accepted/ignored samples and observed/billed bytes; not per-user usage |
+| `subscription.core_admission` | Signed commercial authorization outcome, provider HTTP status and duration |
+
+Events contain only enumerated outcomes, bounded numbers/booleans and an optional
+stable truncated SHA-256 reference to an infrastructure Node UUID. They do not
+contain subscription UUIDs, addresses, hostnames, tokens, credentials, raw
+configurations, arbitrary error text or per-subscription counters. A prepared
+payload is not proof of client connectivity; absent usage observations do not
+mean zero traffic. Heartbeat/state events reuse the existing WSS control flow.
+Read-only usage observations require the already documented Node opt-in and
+must never implicitly enable commercial billing.
+
 ## TLS certificate presets (feature migration `bd1c0d80d86f`)
 
 After the historical migration chain, `21bec95874f4` performs only the

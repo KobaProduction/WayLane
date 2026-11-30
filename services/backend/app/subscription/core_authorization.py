@@ -14,6 +14,8 @@ from urllib.parse import urlsplit
 import httpx
 from fastapi import HTTPException
 
+from app.observability.operations import emit
+
 _AUTH_PATH = "/v1/integrations/waylane/subscription-authorizations"
 _PURPOSE = b"intens:waylane:subscription-access:v1\n"
 
@@ -64,14 +66,22 @@ async def authorize_core_subscription(subscription) -> None:
     # The sole production caller returns a Subscription ORM instance with both
     # persisted revision fields. Test doubles predating these fields represent
     # legacy independent subscriptions, just like records with both zeros.
+    started = time.monotonic()
+
+    def report(outcome: str, status: int = 0) -> None:
+        emit("subscription.core_admission", outcome=outcome, response_status=status,
+             duration_ms=int((time.monotonic() - started) * 1000))
+
     if not (
         getattr(subscription, "entitlement_revision", 0) > 0
         or getattr(subscription, "policy_revision", 0) > 0
     ):
+        report("standalone")
         return
     url = _trusted_auth_url(os.getenv("WAYLANE_CORE_AUTHORIZATION_URL", ""))
     secret = os.getenv("WAYLANE_DEVICE_WEBHOOK_SECRET", "")
     if url is None or len(secret) < 32:
+        report("misconfigured")
         raise HTTPException(
             status_code=503, detail="Commercial subscription authorization unavailable",
             headers={"Cache-Control": "no-store"},
@@ -97,17 +107,21 @@ async def authorize_core_subscription(subscription) -> None:
                 },
             )
     except httpx.HTTPError as exc:
+        report("transport_error")
         raise HTTPException(
             status_code=503, detail="Commercial subscription authorization unavailable",
             headers={"Cache-Control": "no-store"},
         ) from exc
 
     if response.status_code == 204:
+        report("allowed", 204)
         return
     if response.status_code == 403:
+        report("denied", 403)
         raise HTTPException(
             status_code=403, detail="Subscription access denied", headers={"Cache-Control": "no-store"}
         )
+    report("unexpected_status", response.status_code)
     raise HTTPException(
         status_code=503, detail="Commercial subscription authorization unavailable",
         headers={"Cache-Control": "no-store"},

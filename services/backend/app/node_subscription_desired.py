@@ -31,6 +31,7 @@ from app.db.models import (
     node_agent_xray_managed_inbounds,
     subscriptions_groups_association,
 )
+from app.observability.operations import emit
 from app.subscription.entitlements import dev_unpaid_access_enabled
 
 SUPPORTED_PROTOCOLS = frozenset({"vless", "vmess", "trojan"})
@@ -182,6 +183,8 @@ async def inject_managed_subscriptions(db: AsyncSession, node_uuid: str, config:
     """Build an in-memory WSS payload. Never write the result into desired state."""
     tags = await managed_inbound_tags(db, node_uuid)
     if not tags:
+        emit("node.xray.admission", node_uuid=node_uuid, managed_inbounds=0,
+             client_bindings=0, candidate_bindings=0)
         return config
     if len(tags) > MAX_MANAGED_INBOUNDS:
         raise ManagedSubscriptionError("Too many managed Xray inbounds")
@@ -215,6 +218,10 @@ async def inject_managed_subscriptions(db: AsyncSession, node_uuid: str, config:
         inbounds[tag]["settings"]["clients"] = clients
     if len(json.dumps(result, separators=(",", ":")).encode()) > MAX_XRAY_PAYLOAD_BYTES:
         raise ManagedSubscriptionError("Managed Xray payload exceeds the size limit")
+    # Prepared bindings, not a claim that the Node has applied this payload.
+    emit("node.xray.admission", node_uuid=node_uuid, managed_inbounds=len(tags),
+         client_bindings=sum(len(clients) for clients in clients_by_tag.values()),
+         candidate_bindings=len(rows))
     return result
 
 

@@ -26,6 +26,7 @@ from app.db.models import (
     node_agent_xray_desired,
 )
 from app.node_events import append_node_event
+from app.observability.operations import emit
 
 PROTOCOL_VERSION = 1
 MAX_BINARY_FRAME = 2_000_000
@@ -100,6 +101,8 @@ class AgentBinarySession:
         self.node_uuid = node_uuid
         self._secret = secret
         self._started = False
+        self._report_xray_state = True
+        self._last_xray_state = None
         self._last_sent_generation = 0
         self._last_sent_awg_generation = 0
         self._last_sent_operation_generation = 0
@@ -171,6 +174,10 @@ class AgentBinarySession:
                     .values(**changes)
                 )
                 await db.commit()
+            emit("node.heartbeat", node_uuid=self.node_uuid,
+                 stats_readonly="xray.stats.readonly" in self._session_capabilities,
+                 xray_supported="xray.protobuf.binary" in self._session_capabilities)
+            self._report_xray_state = True
         elif message.kind == "usage":
             # Strict binary WSS only; a Node lacking current-session Xray
             # capability cannot create even read-only traffic observations.
@@ -224,6 +231,9 @@ class AgentBinarySession:
                     .one_or_none()
                 )
                 if not row or row["generation"] != message.generation:
+                    emit("node.core.result", node_uuid=self.node_uuid,
+                         core="awg" if message.core_id == "awg/default" else "xray",
+                         generation=message.generation, outcome="stale")
                     await self.outgoing.put(
                         new_message("ack", self.node_uuid, generation=message.generation,
                                     core_id=message.core_id, status="stale")
@@ -251,6 +261,9 @@ class AgentBinarySession:
                     status=message.status,
                 )
                 await db.commit()
+            emit("node.core.result", node_uuid=self.node_uuid,
+                 core="awg" if message.core_id == "awg/default" else "xray",
+                 generation=message.generation, outcome=message.status)
             await self.outgoing.put(
                 new_message("ack", self.node_uuid, generation=message.generation,
                             core_id=message.core_id, status="accepted")
@@ -275,6 +288,14 @@ class AgentBinarySession:
                     node_agent_xray_desired.c.node_uuid == self.node_uuid
                 ))).mappings().one_or_none()
             )
+            state = (xray["generation"], xray["applied_generation"], xray["runtime_status"]) if xray else (0, 0, "unconfigured")
+            # Reuse the existing publisher read; refresh on an actual heartbeat
+            # or a state transition. No additional polling or database query.
+            if self._report_xray_state or state != self._last_xray_state:
+                emit("node.xray.state", node_uuid=self.node_uuid,
+                     desired_generation=state[0], applied_generation=state[1], runtime_status=state[2])
+                self._last_xray_state = state
+                self._report_xray_state = False
             if xray and xray["generation"] > self._last_sent_generation:
                 from app.routers.node_xray_resources import agent_tls_material, materialize_node_xray_config
 
@@ -315,11 +336,15 @@ class AgentBinarySession:
                         )
                     )
                     await db.commit()
+                    emit("node.xray.delivery", node_uuid=self.node_uuid,
+                         generation=xray["generation"], outcome="prepare_failed")
                 if prepared is not None:
                     await self.outgoing.put(new_message(
                         "desired", self.node_uuid, core_id=CORE_ID,
                         generation=int(xray["generation"]), operation=xray["action"], payload=prepared,
                     ))
+                    emit("node.xray.delivery", node_uuid=self.node_uuid,
+                         generation=xray["generation"], outcome="queued")
                 self._last_sent_generation = int(xray["generation"])
 
             # Replaceable Node lifecycle is an independent operator-owned lane.
@@ -400,6 +425,7 @@ class AgentBinarySession:
         except Exception as exc:
             # Never include payloads, credentials or subscription tokens in
             # transport logs. The exception class is enough to investigate.
+            emit("node.wss", node_uuid=self.node_uuid, outcome="publisher_error")
             logger.error("Node WSS publisher stopped unexpectedly (%s)", type(exc).__name__)
             self.stopped.set()
 

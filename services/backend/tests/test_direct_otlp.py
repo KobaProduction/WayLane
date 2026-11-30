@@ -148,6 +148,24 @@ def test_direct_otlp_logs_traces_are_sanitized(monkeypatch):
         logging.getLogger("security.issue").error(
             "Sensitive URI /sub/synthetic-super-secret?token=synthetic-secret",
         )
+        from uuid import UUID
+
+        from app.observability.operations import emit
+
+        node_uuid = "01234567-89ab-4cde-8f01-23456789abcd"
+        emit(
+            "node.xray.state", node_uuid=node_uuid,
+            desired_generation=15, applied_generation=14, runtime_status="pending",
+            token="synthetic-operation-secret", hostname="synthetic-private-host",
+        )
+        emit("node.heartbeat", node_uuid=node_uuid, stats_readonly=False, xray_supported=True)
+        emit("subscription.reconcile", outcome="no_target", target_nodes=0, duration_ms=2)
+        emit("subscription.core_admission", outcome="denied", response_status=403, duration_ms=12)
+        emit("node.xray.usage", node_uuid=node_uuid, updated=2, ignored=1,
+             billing=False, billed_bytes=0, observed_uplink_bytes=77, observed_downlink_bytes=141)
+        emit("node.xray.delivery", node_uuid=node_uuid, generation=15, outcome="synthetic-invalid-status")
+        emit("synthetic-secret-unlisted-event", node_uuid=node_uuid)
+
         with trace.get_tracer("waylane.test").start_as_current_span("safe.browser.error"):
             logging.getLogger("waylane.telemetry").warning("http.error")
         traces, backend_logs, frontend_logs, _, _ = providers
@@ -199,7 +217,38 @@ def test_direct_otlp_logs_traces_are_sanitized(monkeypatch):
         assert safe_fields["event_kind"] == "uncaught_error"
         assert safe_fields["route_group"] == "dashboard"
         assert "runtime.log" in names_by_service["backend"]
-        assert all(b"synthetic-secret" not in body for _, _, _, body in captured)
+        records = {
+            rec.body.string_value: rec
+            for packet in log_requests
+            for group in packet.resource_logs
+            if any(attr.key == "service.name" and attr.value.string_value == "backend"
+                   for attr in group.resource.attributes)
+            for scope in group.scope_logs
+            for rec in scope.log_records
+        }
+        def fields(event):
+            return {attr.key: attr.value for attr in records[event].attributes}
+
+        from hashlib import sha256
+        state = fields("node.xray.state")
+        assert state["desired_generation"].int_value == 15
+        assert state["applied_generation"].int_value == 14
+        assert state["runtime_status"].string_value == "pending"
+        assert state["node_ref"].string_value == sha256(UUID(node_uuid).bytes).hexdigest()[:16]
+        assert "token" not in state and "hostname" not in state
+        assert not fields("node.heartbeat")["stats_readonly"].bool_value
+        assert fields("node.heartbeat")["xray_supported"].bool_value
+        assert fields("subscription.reconcile")["target_nodes"].int_value == 0
+        assert fields("subscription.core_admission")["response_status"].int_value == 403
+        assert fields("node.xray.usage")["observed_uplink_bytes"].int_value == 77
+        assert fields("node.xray.usage")["observed_downlink_bytes"].int_value == 141
+        assert "outcome" not in fields("node.xray.delivery")
+        assert fields("backend.telemetry.ready")["schema_version"].int_value == 1
+        assert "node.xray.state" not in names_by_service["frontend"]
+        for forbidden in (b"synthetic-secret", b"synthetic-operation-secret",
+                          b"synthetic-private-host", b"synthetic-invalid-status", node_uuid.encode()):
+            assert all(forbidden not in body for _, _, _, body in captured)
+
         trace_requests = [
             ExportTraceServiceRequest.FromString(body) for path, _, _, body in captured if path == "/v1/traces"
         ]
