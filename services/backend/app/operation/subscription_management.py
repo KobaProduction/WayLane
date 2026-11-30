@@ -110,6 +110,7 @@ from app.subscription_delivery import (
     remove_subscription as sync_remove_subscription,
     remove_subscriptions as sync_remove_subscriptions,
     sync_subscription,
+    sync_subscription_access,
     sync_subscriptions,
 )
 from app.utils.helpers import fix_datetime_timezone
@@ -526,7 +527,10 @@ class SubscriptionManagementOperation(BaseOperation):
         except ValueError as exc:  # WireGuard subnet exhausted
             await self.raise_error(message=str(exc), code=400, db=db)
 
-        user = await self.update_subscription(db_user)
+        # Creation owns synchronous dispatch after the CRUD commit. The API
+        # must not queue a second generation for the same operation.
+        await sync_subscription_access(db_user)
+        user = await self.validate_subscription(db_user)
 
         logger.info(f'New subscription "{db_user.uuid}" added by admin "{admin.username}"')
 
@@ -689,9 +693,10 @@ class SubscriptionManagementOperation(BaseOperation):
             db_user = await crud_modify_user(db, db_user, modified_user, groups=validated_groups)
         except ValueError as exc:  # WireGuard subnet exhausted
             await self.raise_error(message=str(exc), code=400, db=db)
-        if await node_payload_signature(db_user) == before:
-            # Nothing a node receives changed (credentials, inbounds from
-            # enabled groups, status incl. implicit flips): no fan-out to nodes.
+        if core_policy or await node_payload_signature(db_user) == before:
+            # The Core policy route owns synchronous dispatch after committing
+            # the policy revision, including recovery on same-revision retries.
+            # Other unchanged payloads need no fan-out.
             user = await self.validate_subscription(db_user)
         else:
             user = await self.update_subscription(db_user)

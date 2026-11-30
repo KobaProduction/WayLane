@@ -187,9 +187,8 @@ async def create_subscription(
         admin=admin,
     )
     subscription = await _find_subscription(db, body.uuid, admin)
-    # The model defaults to payment_required, including on administrative
-    # creation; no request field can bypass the commercial admission gate.
-    await sync_subscription_access(subscription)
+    # Creation already dispatched once after the CRUD commit. The model
+    # defaults to payment_required; no request field can bypass admission.
     return _summary(subscription)
 
 

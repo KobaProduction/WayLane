@@ -77,3 +77,137 @@ def test_empty_subscription_batch_never_queues_node_generations(tmp_path, monkey
         finally:
             await engine.dispose()
     asyncio.run(run())
+
+def test_uuid_http_writes_dispatch_one_generation_after_commit(tmp_path, monkeypatch):
+    """Regression: a product write must not schedule both background and awaited delivery."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from fastapi import FastAPI
+    from google.protobuf.json_format import MessageToDict
+    from httpx import ASGITransport, AsyncClient
+
+    from app import node_binary_control as control
+    from app.db.models import Admin, AdminRole, Group
+    from app.models.admin import AdminDetails
+    from app.models.settings import HWIDSettings
+    from app.operation import subscription_management as operations
+    from app.routers import subscriptions
+    from app.routers.authentication import get_current
+    from app.subscription import identity
+
+    async def run():
+        engine, factory, agent, node_uuid, _, _ = await setup_db(tmp_path)
+
+        class DB:
+            async def __aenter__(self):
+                self.session = factory()
+                return self.session
+
+            async def __aexit__(self, *args):
+                await self.session.close()
+
+        monkeypatch.setattr(subscription_delivery, "GetDB", DB)
+        monkeypatch.setattr(control, "SessionLocal", factory)
+        monkeypatch.setattr(operations, "hwid_settings", AsyncMock(return_value=HWIDSettings()))
+        monkeypatch.setattr(operations, "subscription_settings", AsyncMock(
+            return_value=SimpleNamespace(url_prefix="http://127.0.0.1")))
+        monkeypatch.setattr(identity, "get_secret_key", AsyncMock(return_value="local-only-synthetic-test"))
+        for name in ("create_subscription", "modify_subscription", "subscription_status_change",
+                     "remove_subscription"):
+            monkeypatch.setattr(operations.notification, name, AsyncMock())
+
+        try:
+            async with factory() as db:
+                role = AdminRole(name="test-owner", is_owner=True)
+                db.add(role)
+                await db.flush()
+                owner = Admin(username="qa-owner", hashed_password="unused-test", role_id=role.id)
+                db.add(owner)
+                await db.flush()
+                actor = AdminDetails(id=owner.id, username=owner.username,
+                                     role={"id": role.id, "is_owner": True})
+                actor._custom_api_key_id = 1  # synthetic authenticated Core scope, not a real key
+                group_id = await db.scalar(select(Group.id))
+                await db.commit()
+                await enable_managed_xray_inbound(
+                    node_uuid, "allow-vless", ManagedInboundInput(expected_generation=1), db=db, _=object())
+                await agent_xray_report(
+                    XrayReport(node_uuid=node_uuid, generation=2, status="running"),
+                    x_node_secret=agent["node_token"], db=db)
+
+            async def db_dependency():
+                async with factory() as db:
+                    yield db
+
+            async def actor_dependency():
+                return actor
+
+            app = FastAPI()
+            app.include_router(subscriptions.router)
+            app.dependency_overrides[subscriptions.get_db] = db_dependency
+            app.dependency_overrides[get_current] = actor_dependency
+            sid = uuid4()
+            session = control.AgentBinarySession(str(node_uuid), agent["node_token"])
+            await session.receive(control.new_message("hello", str(node_uuid)))
+            assert (await session.outgoing.get()).kind == "hello_ack"
+
+            async def assert_generation(expected, *, exists=True, admitted=False):
+                # Await any incorrectly scheduled work: a race cannot hide
+                # duplicate generations just because HTTP returned first.
+                pending = tuple(subscription_delivery._pending_reconciles)
+                if pending:
+                    await asyncio.gather(*pending)
+                async with factory() as db:
+                    desired = (await db.execute(select(node_agent_xray_desired))).mappings().one()
+                    assert desired["generation"] == expected
+                    assert (await db.get(Subscription, sid) is not None) == exists
+                await session.push_desired()
+                frame = await session.outgoing.get()
+                assert frame.kind == "desired" and frame.generation == expected
+                payload = MessageToDict(frame.payload, preserving_proto_field_name=True)
+                clients = payload["config"]["inbounds"][0]["settings"]["clients"]
+                assert any(item["email"] == str(sid) for item in clients) == admitted
+                await session.receive(control.new_message(
+                    "result", str(node_uuid), generation=expected,
+                    core_id=control.CORE_ID, status="running"))
+                assert (await session.outgoing.get()).status == "accepted"
+                async with factory() as db:
+                    state = (await db.execute(select(node_agent_xray_desired))).mappings().one()
+                    assert state["applied_generation"] == expected
+                    assert state["runtime_status"] == "running"
+
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://local.test") as client:
+                created = await client.post("/api/subscriptions", json={"uuid": str(sid), "group_ids": [group_id]})
+                assert created.status_code == 201, created.text
+                assert created.json()["entitlement"] == "payment_required"
+                await assert_generation(3)
+
+                active = await client.put(f"/api/subscriptions/{sid}/entitlement",
+                                          json={"entitlement": "active", "revision": 1})
+                assert active.status_code == 200, active.text
+                await assert_generation(4, admitted=True)
+
+                policy = {"revision": 1, "enabled": False}
+                disabled = await client.put(f"/api/subscriptions/{sid}/policy", json=policy)
+                assert disabled.status_code == 200, disabled.text
+                assert disabled.json()["technical_status"] == "disabled"
+                await assert_generation(5)
+
+                # Same-revision retry must retain its recovery dispatch.
+                retried = await client.put(f"/api/subscriptions/{sid}/policy", json=policy)
+                assert retried.status_code == 200, retried.text
+                await assert_generation(6)
+
+                deleted = await client.delete(f"/api/subscriptions/{sid}")
+                assert deleted.status_code == 204, deleted.text
+                await assert_generation(7, exists=False)
+            await session.close()
+        finally:
+            pending = tuple(subscription_delivery._pending_reconciles)
+            if pending:
+                await asyncio.gather(*pending)
+            await engine.dispose()
+
+    asyncio.run(run())
