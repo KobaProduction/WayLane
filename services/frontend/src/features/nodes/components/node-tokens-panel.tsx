@@ -85,7 +85,7 @@ export default function NodeTokensPanel() {
   }
   const copyOneTime = async () => {
     try {
-      await navigator.clipboard.writeText('DISCOVERY_TOKEN=' + oneTime)
+      await navigator.clipboard.writeText(oneTime)
       toast.success(t('nodes.tokenCopied'))
     } catch { toast.error(t('nodes.copyUnavailable')) }
   }
