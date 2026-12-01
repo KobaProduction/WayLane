@@ -19,10 +19,11 @@ independent systemd service or extra Compose rootless sidecar.
 `scripts/verify.sh` owns the Go source gate. The Go dependencies are
 isolated to the Node's WSS/Protobuf runtime. Validate both generic and
 Coolify Compose and the host runtime before declaring deployment ready.
-Experimental AWG 3.1 is gated by AWG_EXPERIMENTAL_DEV=true,
-DEV_ALLOW_HTTP=true, a Docker Desktop/loopback Panel origin, linux/amd64 and
-/dev/net/tun. Coolify explicitly disables the DEV flags. Backend independently
-stores desired AWG generations; the WSS endpoint handles both core IDs.
+DEV and PROD use the same feature contract and verified HTTPS/WSS.
+AWG 3.1 commands are supported on Linux amd64; an approved desired-state
+operation is required to start a Core. Driver availability is not proof of
+working TUN, routes or UDP. Xray StatsService observations are built in.
+No environment toggle controls either feature or bypasses HTTPS.
 Do not claim production traffic support from source tests alone.
 
 ## Subscription identity

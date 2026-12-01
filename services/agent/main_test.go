@@ -175,8 +175,8 @@ func TestAgentReleaseStaysPrivateAndRecovers(t *testing.T) {
 }
 func TestStableAgentStartsNodeOnPrivateRootlessDaemon(t *testing.T) {
 	docker := &fakeDocker{}
-	m := &manager{run: docker.Run, stateDir: t.TempDir(), panelURL: "http://host.docker.internal:18650",
-		discoveryToken: "wl_disc_synthetic", devHTTP: "true", image: nodeSeed}
+	m := &manager{run: docker.Run, stateDir: t.TempDir(), panelURL: "https://panel.invalid",
+		discoveryToken: "wl_disc_synthetic", image: nodeSeed}
 	if err := m.ensureNode(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -494,10 +494,12 @@ func TestAgentDoesNotAcceptRestartingChildAsRunning(t *testing.T) {
 	}
 }
 
-func TestAgentPassesExplicitReadOnlyTrafficOptInInPrivateNodeEnv(t *testing.T) {
-	t.Setenv("WAYLANE_XRAY_STATS_READONLY", "true")
+func TestAgentDoesNotForwardObsoleteFeatureFlags(t *testing.T) {
+	for _, key := range []string{"DEV_ALLOW_HTTP", "AWG_EXPERIMENTAL_DEV", "WAYLANE_XRAY_STATS_READONLY"} {
+		t.Setenv(key, "true")
+	}
 	docker := &fakeDocker{}
-	found := false
+	checked := false
 	m := &manager{stateDir: t.TempDir(), panelURL: "https://test.invalid", image: nodeSeed}
 	m.run = func(ctx context.Context, args ...string) (string, error) {
 		if len(args) > 0 && args[0] == "run" {
@@ -507,11 +509,13 @@ func TestAgentPassesExplicitReadOnlyTrafficOptInInPrivateNodeEnv(t *testing.T) {
 					if err != nil {
 						return "", err
 					}
-					found = strings.Contains(string(file), "WAYLANE_XRAY_STATS_READONLY=true\n")
+					checked = true
+					for _, key := range []string{"DEV_ALLOW_HTTP", "AWG_EXPERIMENTAL_DEV", "WAYLANE_XRAY_STATS_READONLY"} {
+						if strings.Contains(string(file), key+"=") || strings.Contains(strings.Join(args, " "), key+"=") {
+							t.Fatal("obsolete feature flag forwarded: " + key)
+						}
+					}
 				}
-			}
-			if strings.Contains(strings.Join(args, " "), "WAYLANE_XRAY_STATS_READONLY=true") {
-				t.Fatal("stats opt-in leaked into docker CLI arguments")
 			}
 		}
 		return docker.Run(ctx, args...)
@@ -519,7 +523,7 @@ func TestAgentPassesExplicitReadOnlyTrafficOptInInPrivateNodeEnv(t *testing.T) {
 	if err := m.startNode(context.Background(), nodeSeed); err != nil {
 		t.Fatal(err)
 	}
-	if !found {
-		t.Fatal("explicit StatsService opt-in not forwarded to the private Node")
+	if !checked {
+		t.Fatal("private Node environment was not inspected")
 	}
 }

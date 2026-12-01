@@ -2,8 +2,7 @@ package main
 
 // AmneziaWG 3.1 UAPI preparation is deliberately independent of Xray and of
 // the Docker launcher. This codec validates the already existing WayLane
-// WireGuard core JSON. No AWG driver is registered with the control session
-// until the inner-container TUN/UDP lifecycle and authenticated UAPI work.
+// WireGuard core JSON. Runtime TUN/UDP lifecycle is accepted separately.
 
 import (
 	"bytes"

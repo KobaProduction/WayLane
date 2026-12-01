@@ -25,52 +25,31 @@ Rootless privileged ports below 1024 and real external traffic acceptance
 still require separate verification.
 
 The internal `coreDriver` dispatches desired-state Protobuf commands by exact
-`core_id` without adding a separate management listener. Only `xray/default`
-is registered; unsupported core IDs fail closed.
+`core_id`. Xray is always registered; AWG is registered on Linux amd64 (the
+platform of the pinned image). DEV and PROD use the same feature contract.
+The capability advertises implemented command support, not host/runtime or
+VPN traffic acceptance. Only an authorized explicit desired command starts
+an AWG Core; enrollment never starts one by itself.
 
-The AmneziaWG 3.1 preparation code (`amnezia.go` and `amnezia_uapi.go`)
-validates the backend's AWG core configuration, constructs private UAPI
-`set=1` requests with complete peer replacement, and exchanges those requests
-through a bounded Unix socket. Peer keys and the server private key are never
-passed as Docker CLI arguments. This is **source-level readiness only**:
-there is no activated AWG core driver, child image launcher, peer synchronization
-from the Panel, TUN address/route setup or UDP ingress. In particular, UAPI
-`set=1` success by itself does not establish an interface route or VPN traffic.
-The AmneziaWG-Go 3.1 implementation and license provenance are referenced in
-`LICENSE.AMNEZIAWG` (upstream project: https://github.com/amnezia-vpn/amneziawg-go).
+AmneziaWG 3.1 and plain WireGuard share the AWG driver and private UAPI.
+Plain WireGuard profiles cannot contain AWG obfuscation parameters. Peer
+and server private keys never appear in Docker CLI arguments. The driver
+has independent persisted generations, last accepted configuration, result
+status, peer replacement and owned-container stop/recovery. The child
+requires NET_ADMIN in its private rootless user namespace and /dev/net/tun.
+An already-used host interface name or privileged UDP port is rejected
+before any child launch. A matching private UAPI socket is required for
+health; interface identity, port, MTU and address changes require an
+explicit restart. No existing host VPN, global privilege or firewall
+setting is modified by Node enrollment.
 
-The experimental `awgCoreDriver` now has an independently persisted desired
-`generation`, last accepted configuration and redacted result status. The
-pinned image is only available for `linux/amd64`. Its child launcher requires
-NET_ADMIN and `/dev/net/tun` within the **private rootless** Docker daemon;
-address/link setup, peer UAPI updates and owned-container stop are implemented.
-On replay, health must match the **persisted interface's exact private UAPI
-socket**, not merely any socket in the volume. After a verified stop/removal,
-only that interface's Unix socket is cleaned; symlinks or unexpected files
-are never unlinked. Interface identity, port, MTU or address changes require
-an explicit restart instead of silently issuing a partial live update.
-The Panel uses a separate durable AWG desired table and sends commands only
-to capability-advertising Nodes. **Normal deployments never advertise AWG.**
-
-For a disposable Docker Desktop pilot only, both generic Compose profiles
-expose `AWG_EXPERIMENTAL_DEV=false` by default. Opt-in requires that flag,
-`DEV_ALLOW_HTTP=true`, an HTTP Panel origin on Docker Desktop/loopback,
-`linux/amd64` and a visible character device `/dev/net/tun`. The Coolify
-adapters hard-disable both DEV flags. The private Rootless Docker daemon
-in Docker Desktop has been observed with Docker Engine 29.5.3 and the outer
-Node's `/dev/net/tun` exists, but this is **not** a child capability or UDP
-ingress test. The generic outer Compose currently publishes **no AWG UDP
-port**; nested `--network host` alone must not be taken as externally
-reachable. Real ingress/egress, peer handshake and encrypted packet exchange
-remain separate acceptance gates. This remains an unaccepted experiment,
-not production routing or a tested VPN service.
-
-**Core priority:** AmneziaWG 3.1 is the next target engine; plain WireGuard
-is a compatibility profile, not a second independent control stack. Backend
-validation and the Core Editor support AWG configuration, but this Node
-currently executes only Xray. Do not assign AWG capabilities or route client
-traffic until a rootless TUN/UDP, lifecycle and peer-sync acceptance passes.
-Plain WireGuard clients are compatible only when AWG obfuscation is disabled.
+The pinned Linux amd64 image and control driver are source-tested.
+Host networking by itself does not grant NET_ADMIN in the physical host
+network namespace. TUN creation, routing, UDP peer handshake, and actual
+client traffic remain mandatory live acceptance on the selected DEV host;
+do not weaken the outer Agent isolation to make AWG start. Plain WireGuard
+and AWG require their own data-plane tests. The AWG image provenance is
+documented in LICENSE.AMNEZIAWG (https://github.com/amnezia-vpn/amneziawg-go).
 
 The Node initiates the single outbound binary-Protobuf WSS to Panel.
 Node identity and Core state persist across updates. Agent controls Node
@@ -81,18 +60,16 @@ deploy/node/README.md. Live RootlessKit TUN/UDP client testing is pending.
 
 ### Read-only Xray StatsService (Issue #21)
 
-The optional `WAYLANE_XRAY_STATS_READONLY=true` Node runtime flag must be
-explicitly configured by the operator; it defaults to off. No source push
-starts recurring statistics reads. When an Xray child has user counters
-enabled (`stats: {}` and policy level
-0 `statsUserUplink`/`statsUserDownlink`), the replaceable Node can read its
-private StatsService with a bounded `xray api statsquery` call. Values are
-cumulative; the Node never passes `-reset=true`. It reports UUID-first
-counter samples and the Docker child start epoch on the **existing** binary
-WSS. Failing to query stats does not interrupt heartbeats or restart Xray.
-The Backend stores read-only, epoch-aware cursors; these observations are **not
-commercially billable** until separate real-traffic and exactly-once usage
-acceptance. Never expose the private StatsService port to the public network.
+Read-only Xray traffic observations are built into every Node.
+Node materializes private StatsService, stats and per-level user counters
+when configuring Xray, preserving unrelated policy fields. The existing
+authenticated binary WSS carries UUID-first cumulative byte observations;
+the Node never passes `-reset=true`. A missing child or failed stats query
+does not interrupt heartbeat. Existing Xray configurations without the
+required stats/policy fields may need an explicit Core restart; do not
+restart them automatically during Node update. Backend usage cursors remain
+diagnostic until the separately accepted commercial billing contract applies.
+Never expose the private StatsService port publicly.
 
 ### Explicit Node image releases and reconnect (independent of Agent and Cores)
 

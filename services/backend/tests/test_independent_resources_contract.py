@@ -107,8 +107,7 @@ def test_node_resources_remain_separate_from_applications():
         assert set(node["services"]) == {"bootstrap", "agent"}
         assert "x-watch-path-coolify" not in node
         assert node["services"]["agent"]["environment"][credential] == f"${{{credential}:?}}"
-        assert node["services"]["agent"]["environment"]["DEV_ALLOW_HTTP"] == "false"
-        assert node["services"]["agent"]["environment"]["AWG_EXPERIMENTAL_DEV"] == "false"
+        assert not {"DEV_ALLOW_HTTP", "AWG_EXPERIMENTAL_DEV", "WAYLANE_XRAY_STATS_READONLY"} & node["services"]["agent"]["environment"].keys()
         assert all("ports" not in service for service in node["services"].values())
         for unrelated in ("frontend", "waylane-api", "waylane-postgres"):
             assert unrelated not in node["services"]

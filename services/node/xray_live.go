@@ -44,7 +44,45 @@ func injectXrayControlAPI(raw json.RawMessage) (json.RawMessage, error) {
 		}
 	}
 	config["api"] = expected
+	// Managed Xray always supplies read-only user counters. Preserve the
+	// administrator's other policy settings and levels, never reset counters.
+	if _, err := configObject(config, "stats"); err != nil {
+		return nil, err
+	}
+	policy, err := configObject(config, "policy")
+	if err != nil {
+		return nil, err
+	}
+	levels, err := configObject(policy, "levels")
+	if err != nil {
+		return nil, err
+	}
+	if _, err = configObject(levels, "0"); err != nil {
+		return nil, err
+	}
+	for key := range levels {
+		level, err := configObject(levels, key)
+		if err != nil {
+			return nil, err
+		}
+		level["statsUserUplink"] = true
+		level["statsUserDownlink"] = true
+	}
 	return json.Marshal(config)
+}
+
+// configObject fills an absent object without erasing any existing fields.
+func configObject(parent map[string]any, key string) (map[string]any, error) {
+	if value, exists := parent[key]; exists && value != nil {
+		object, ok := value.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("Xray %s must be an object", key)
+		}
+		return object, nil
+	}
+	object := map[string]any{}
+	parent[key] = object
+	return object, nil
 }
 
 func hasXrayControlAPI(config map[string]json.RawMessage) bool {

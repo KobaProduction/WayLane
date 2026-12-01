@@ -48,11 +48,11 @@ func TestIdentitySurvivesRestartAndPrivatePermissions(t *testing.T) {
 func TestPanelOriginRequiresVerifiedHTTPS(t *testing.T) {
 	for _, s := range []string{"http://panel.example", "https://user:secret@panel.example",
 		"https://panel.example/path", "https://panel.example?key=value", "https://panel.example#fragment", ""} {
-		if _, err := panelOrigin(s, false); err == nil {
+		if _, err := panelOrigin(s); err == nil {
 			t.Fatalf("accepted %q", s)
 		}
 	}
-	if s, err := panelOrigin("https://panel.example/", false); err != nil || s != "https://panel.example" {
+	if s, err := panelOrigin("https://panel.example/"); err != nil || s != "https://panel.example" {
 		t.Fatalf("expected HTTPS origin, got %s %v", s, err)
 	}
 }
@@ -185,29 +185,21 @@ func TestDirectAgentTokenIdentityAndModeSelection(t *testing.T) {
 	}
 }
 
-func TestLocalHTTPOnlyWithExplicitDevelopmentGate(t *testing.T) {
-	for _, good := range []string{
-		"http://host.docker.internal:18117",
-		"http://127.0.0.1:18117",
-		"http://localhost:18117",
-		"http://[::1]:18117",
-	} {
-		if _, err := panelOrigin(good, true); err != nil {
-			t.Errorf("allowed DEV address rejected %s: %v", good, err)
-		}
-		if _, err := panelOrigin(good, false); err == nil {
-			t.Errorf("DEV HTTP accepted without opt-in: %s", good)
-		}
-	}
+func TestEveryPanelEnvironmentRequiresTLS(t *testing.T) {
 	for _, bad := range []string{
+		"http://host.docker.internal:18117", "http://127.0.0.1:18117",
+		"http://localhost:18117", "http://[::1]:18117",
 		"http://192.168.1.11:18117", "http://10.0.0.5:18117",
 		"http://panel.example.com", "http://evil.internal",
-		"http://user:pass@host.docker.internal:18117",
-		"http://host.docker.internal:18117/path",
 		"https://panel.example.com/subpath",
 	} {
-		if _, err := panelOrigin(bad, true); err == nil {
-			t.Errorf("unsafe DEV endpoint accepted: %s", bad)
+		if _, err := panelOrigin(bad); err == nil {
+			t.Errorf("unsafe endpoint accepted: %s", bad)
+		}
+	}
+	for _, good := range []string{"https://dev.panel.invalid", "https://panel.invalid", "https://127.0.0.1:18117"} {
+		if _, err := panelOrigin(good); err != nil {
+			t.Errorf("TLS endpoint rejected: %s: %v", good, err)
 		}
 	}
 }

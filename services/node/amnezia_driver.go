@@ -117,9 +117,9 @@ func saveAWGState(dir string, state awgLocalState) error {
 	return writePrivateFile(path, raw)
 }
 
-// ApplyDesired is currently source-tested only. The Node does NOT register
-// this driver in runControlStream until peer provisioning and rootless UDP
-// are accepted. Results carry generic codes, never raw UAPI/Docker errors.
+// ApplyDesired executes authorized commands for a supported driver platform.
+// Runtime readiness is separate from protocol capability. Results carry generic
+// codes, never raw UAPI/Docker errors.
 func (d awgCoreDriver) ApplyDesired(ctx context.Context, message *controlEnvelope) (coreApplyResult, error) {
 	desired, err := awgDesiredFromPayload(message.Payload)
 	if err != nil {

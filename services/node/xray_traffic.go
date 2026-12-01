@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"regexp"
 	"sort"
@@ -16,13 +15,6 @@ import (
 	"strings"
 	"time"
 )
-
-// Never activate recurring private StatsService reads from a source push.
-// Operators must explicitly enable this non-billing read-only feature after
-// the matching Backend migration and live acceptance are available.
-func xrayReadOnlyTrafficEnabled() bool {
-	return os.Getenv("WAYLANE_XRAY_STATS_READONLY") == "true"
-}
 
 const maxXrayStatsOutput = 240_000
 const maxXrayTrafficUsers = 1024

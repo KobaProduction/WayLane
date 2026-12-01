@@ -1,12 +1,12 @@
 package main
 
-// Experimental AmneziaWG-Go child runtime. It remains intentionally absent
-// from the production coreDriver map and capability advertisement until the
-// backend has per-core durable state and RootlessKit TUN/UDP is accepted.
+// AmneziaWG-Go child runtime. Protocol support is independent of deployment
+// environment. Actual TUN/UDP/route readiness must be tested on the host.
 
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -113,9 +113,9 @@ func (r awgChildRuntime) verifyOwned(ctx context.Context) error {
 }
 
 // Start creates a single, labeled, least-privileged AWG child and configures
-// it via private UAPI. It is deliberately not invoked by production control.
-// The child shares only the rootless daemon's network namespace, NOT an
-// assumed externally reachable UDP port. Traffic is unaccepted until tested.
+// it via private UAPI after an explicit desired-state command. Host networking
+// does not prove that the private user namespace can create a TUN interface,
+// nor that the UDP listener is reachable. Fail without changing host privilege.
 func (r awgChildRuntime) Start(ctx context.Context, config awgWireConfig) (err error) {
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
 		return errors.New("pinned AWG-Go image only supports linux/amd64")
@@ -123,6 +123,20 @@ func (r awgChildRuntime) Start(ctx context.Context, config awgWireConfig) (err e
 	request, err := awgUAPISet(config)
 	if err != nil {
 		return err
+	}
+	// Node shares the host network namespace. Do not let a new Core
+	// attach to or rename an interface owned by another VPN/service.
+	if config.ListenPort < 1024 {
+		return errors.New("AWG requires an unprivileged UDP port")
+	}
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return errors.New("cannot verify AWG interface availability")
+	}
+	for _, existing := range interfaces {
+		if existing.Name == config.InterfaceName {
+			return errors.New("AWG interface name is already in use")
+		}
 	}
 	dir, err := r.privateSocketDir()
 	if err != nil {

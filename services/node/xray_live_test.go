@@ -31,6 +31,40 @@ func TestInjectPrivateXrayControlAPI(t *testing.T) {
 	}
 }
 
+func TestManagedXrayAlwaysEnablesUserCounters(t *testing.T) {
+	raw := json.RawMessage(`{"policy":{"levels":{"2":{"handshake":7,"statsUserUplink":false}},"system":{"statsInboundUplink":true}}}`)
+	out, err := injectXrayControlAPI(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config map[string]any
+	if err := json.Unmarshal(out, &config); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := config["stats"].(map[string]any); !ok {
+		t.Fatal("stats not initialized")
+	}
+	policy := config["policy"].(map[string]any)
+	levels := policy["levels"].(map[string]any)
+	for _, id := range []string{"0", "2"} {
+		level := levels[id].(map[string]any)
+		if level["statsUserUplink"] != true || level["statsUserDownlink"] != true {
+			t.Fatal("user counters missing for level", id)
+		}
+	}
+	if levels["2"].(map[string]any)["handshake"] != float64(7) ||
+		policy["system"].(map[string]any)["statsInboundUplink"] != true {
+		t.Fatal("unrelated Xray policy was lost")
+	}
+	again, err := injectXrayControlAPI(out)
+	if err != nil || !sameJSON(again, out) {
+		t.Fatal("stats injection must be idempotent", err)
+	}
+	if _, err := injectXrayControlAPI(json.RawMessage(`{"policy":{"levels":false}}`)); err == nil {
+		t.Fatal("invalid policy silently overwritten")
+	}
+}
+
 func TestXrayLiveOnlyAllowsHandlerAndRoutingChanges(t *testing.T) {
 	orig := map[string]json.RawMessage{
 		"api":      json.RawMessage(`{"tag":"waylane-agent-control","listen":"127.0.0.1:10085"}`),

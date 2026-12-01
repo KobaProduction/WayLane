@@ -11,7 +11,6 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"os"
 	"sync"
 	"time"
 )
@@ -70,25 +69,25 @@ func newControlMessage(uuid, kind, core string, generation uint64, payload map[s
 	return msg, nil
 }
 func wsControlConnect(ctx context.Context, origin string, ident identity) (binaryStream, error) {
+	dialer := websocket.Dialer{HandshakeTimeout: 8 * time.Second, Subprotocols: []string{"waylane.pb.v1"}}
+	return wsControlConnectWithDialer(ctx, origin, ident, &dialer)
+}
+
+// The test harness can supply its trusted local test CA. Runtime always
+// uses the standard TLS verifier and never downgrades to plaintext.
+func wsControlConnectWithDialer(ctx context.Context, origin string, ident identity, dialer *websocket.Dialer) (binaryStream, error) {
+	origin, err := panelOrigin(origin)
+	if err != nil {
+		return nil, err
+	}
 	panel, err := url.Parse(origin)
 	if err != nil {
 		return nil, err
 	}
-	switch panel.Scheme {
-	case "https":
-		panel.Scheme = "wss"
-	case "http":
-		if os.Getenv("DEV_ALLOW_HTTP") != "true" {
-			return nil, errors.New("insecure WS outside DEV")
-		}
-		panel.Scheme = "ws"
-	default:
-		return nil, errors.New("unrecognized URL scheme")
-	}
+	panel.Scheme = "wss"
 	panel.Path = "/api/node-control/control/ws"
 	panel.RawQuery = url.Values{"node_uuid": []string{ident.UUID}}.Encode()
 	headers := http.Header{"X-Node-Secret": []string{ident.Secret}}
-	dialer := websocket.Dialer{HandshakeTimeout: 8 * time.Second, Subprotocols: []string{"waylane.pb.v1"}}
 	conn, resp, err := dialer.DialContext(ctx, panel.String(), headers)
 	if err != nil {
 		if resp != nil {
@@ -147,10 +146,7 @@ func controlDesiredFromPayload(payload *structpb.Struct) (xrayDesired, error) {
 	return desired, nil
 }
 func controlTelemetryPayload(state string) (map[string]any, error) {
-	capabilities := []string{"docker.rootless.inspect", "xray.protobuf.binary"}
-	if xrayReadOnlyTrafficEnabled() {
-		capabilities = append(capabilities, "xray.stats.readonly")
-	}
+	capabilities := []string{"docker.rootless.inspect", "xray.protobuf.binary", "xray.stats.readonly"}
 	if client, err := agentReleaseClient(); err == nil {
 		client.CloseIdleConnections()
 		check, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -159,7 +155,7 @@ func controlTelemetryPayload(state string) (map[string]any, error) {
 		}
 		cancel()
 	}
-	if experimentalAWGEnabled() {
+	if awgDriverSupported() {
 		capabilities = append(capabilities, "awg.protobuf.binary")
 	}
 	check, cancel := context.WithTimeout(context.Background(), 4*time.Second)
@@ -179,16 +175,16 @@ func runControlStream(ctx context.Context, stream binaryStream, ident identity, 
 	drivers := map[string]coreDriver{
 		"xray/default": xrayCoreDriver{socket: socket, stateDir: state},
 	}
-	// This registration is possible only in an explicitly opted-in local
-	// Docker Desktop pilot. Production Nodes never advertise AWG here.
-	if experimentalAWGEnabled() {
+	// Driver availability depends on the supported image platform, not the
+	// Panel environment. Only an explicit desired command starts an AWG core.
+	if awgDriverSupported() {
 		drivers["awg/default"] = awgCoreDriver{engine: newAWGChildRuntime(state, socket), stateDir: state}
 	}
 	return runControlStreamDrivers(ctx, stream, ident, state, drivers)
 }
 
 // Only registered core drivers may receive desired-state updates. This keeps
-// future AmneziaWG management independent from the Xray state lifecycle.
+// AmneziaWG management independent from the Xray state lifecycle.
 func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident identity, state string, drivers map[string]coreDriver) error {
 	defer stream.Close()
 	hello, err := newControlMessage(ident.UUID, "hello", "", 0, nil)
@@ -281,7 +277,7 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 				// Keep statistics on the existing authenticated binary WSS.
 				// A missing/disabled StatsService must not interrupt heartbeat or
 				// cause a spurious Node reconnect. Never use counter reset.
-				if xray, registered := drivers["xray/default"].(xrayCoreDriver); registered && xrayReadOnlyTrafficEnabled() {
+				if xray, registered := drivers["xray/default"].(xrayCoreDriver); registered {
 					if traffic, err := readXrayTraffic(ctx, xray.socket); err == nil && traffic != nil {
 						usage, encodeErr := newControlMessage(ident.UUID, "usage", "xray/default", 0, traffic)
 						if encodeErr == nil && send(usage) != nil {

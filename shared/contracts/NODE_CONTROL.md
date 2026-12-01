@@ -32,9 +32,8 @@ before accepting the WebSocket.
 
 No gRPC Node control RPC, alternative transport selector, plaintext
 remote WebSocket, text/JSON control frames, SSE, HTTP desired polling or
-legacy credential aliases are supported. Local Docker Desktop-only
-`DEV_ALLOW_HTTP=true` permits `ws://` to an explicit local endpoint;
-never enable it on a public network.
+legacy credential aliases are supported. All Panel origins require verified
+HTTPS/WSS, including DEV. Local wire tests use a trusted test CA, not a bypass.
 
 ## Wire semantics
 
@@ -52,16 +51,13 @@ The control session supports:
 Bounded server queues protect memory. The Node persists its applied
 generation; repeated commands after reconnect must not execute again.
 Unknown versions/cores, stale generations, wrong identities, revoked
-credentials and text frames are rejected. AmneziaWG 3.1 is the prioritized
-next core (with plain WireGuard supported only when obfuscation is disabled),
-but `awg/default` is reserved, not advertised or accepted by this Xray-only
-Node yet. A source-tested AWG 3.1 UAPI codec and private-socket transport are
-present, alongside an experimental AWG child driver and independent AWG
-Panel desired state. Normal Nodes never advertise AWG. The driver is only
-registered in an explicitly opted-in, local loopback Docker Desktop pilot;
-Coolify disables this gate. **AWG is not accepted for production UDP traffic**
-until rootless TUN, routing, peer handshake, recovery and bidirectional client
-tests pass. The control channel never
+credentials and text frames are rejected. AmneziaWG 3.1 and plain WireGuard
+share the independently persisted `awg/default` driver on Linux amd64.
+The Node advertises protocol capability independently of DEV/PROD origin.
+The Panel sends only explicitly authorized desired generations to an approved
+capability-advertising Node. No AWG Core starts at enrollment. **AWG data-plane
+acceptance remains separate**: rootless TUN, routing, peer handshake, recovery
+and bidirectional client tests must pass on the target host. The control channel never
 carries client VPN traffic and does not publish child core TCP/UDP ports.
 
 
@@ -95,9 +91,9 @@ validated, including revocation and reconnect under actual client traffic.
 
 The existing binary WSS permits an authenticated Node to send a Protobuf
 `Envelope(kind="usage", core_id="xray/default", generation=0)` after it
-advertises `xray.protobuf.binary` and **explicit** `xray.stats.readonly` in
-that session. Collection is disabled unless the Node environment sets
-`WAYLANE_XRAY_STATS_READONLY=true` (no new monitoring from a Git push).
+advertises `xray.protobuf.binary` and `xray.stats.readonly` in that session.
+The read-only driver is built into the Node and is not controlled by an ENV
+flag. Node deployments themselves remain manual.
 `payload` is a
 Struct with `epoch` (Docker Xray container's RFC3339 StartedAt timestamp) and
 bounded `samples`: each sample contains canonical UUIDv4 `subscription_uuid`,
@@ -109,7 +105,7 @@ No public StatsService port, separate gRPC connection or text frame is added.
 
 The Backend deduplicates consecutive and repeated reports in
 `node_agent_xray_usage_cursors` by `(node_uuid, subscription_uuid)` and newer
-Xray epoch. Observations for unopted-in/manual Nodes, unknown subscriptions,
+Xray epoch. Observations from sessions without the negotiated capability, unknown subscriptions,
 older epochs or ambiguous counter resets are ignored rather than billed or
 allowed to tear down the control channel. The admin read endpoint
 `GET /api/node-registry/nodes/{node_uuid}/xray/usage` explicitly reports
@@ -132,11 +128,11 @@ without a legacy numeric Node ID. Its time bucket represents receipt of
 incremental StatsService counters, not the precise moment of client traffic.
 These new hourly aggregates are separate from historical PasarGuard traffic.
 
-**Not automatically enabled:** Xray itself requires `stats: {}` and policy
-level 0 `statsUserUplink=true`, `statsUserDownlink=true`; these runtime fields
-can require a deliberate Xray restart. Source tests do not prove counters are
+**Built-in counters:** Node materializes Xray `stats: {}` and per-level
+`statsUserUplink=true`, `statsUserDownlink=true` while preserving unrelated
+policy. Applying new policy to an existing Core may require a deliberate Xray restart. Source tests do not prove counters are
 collecting. Commercial usage updates are gated and do not alter entitlement;
-without explicit accepted runtime opt-in, the entire stream remains read-only.
+without the separately accepted commercial billing setting, the entire stream remains read-only.
 Real-traffic correctness, quota enforcement and multi-Node reconciliation
 remain separate deployment acceptance gates.
 

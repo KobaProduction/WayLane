@@ -78,7 +78,7 @@ it. Do not precreate a Classic identity.
 
 Set `CONTROL_PANEL_URL` to the trusted public HTTPS Panel origin and
 `DISCOVERY_TOKEN` to the protected `wl_disc_...` invitation.
-`NODE_TOKEN` is always empty, `DEV_ALLOW_HTTP` is forced false. The
+`NODE_TOKEN` is always empty. HTTPS/WSS is mandatory. The
 node learns its own name from Linux `/etc/hostname`, and communicates
 over one outbound binary-Protobuf WSS connection. The panel must approve
 the Node before it receives core-management commands.
@@ -100,7 +100,7 @@ authenticated telemetry.
 
 Set `CONTROL_PANEL_URL` to the trusted public HTTPS Panel origin and
 `NODE_TOKEN` to the protected one-time credential.
-`DISCOVERY_TOKEN` is always empty, `DEV_ALLOW_HTTP` is forced false.
+`DISCOVERY_TOKEN` is always empty. HTTPS/WSS is mandatory.
 No extra DNS listener, gRPC target or published Node management port is
 needed. Both profiles build the same Node runtime.
 
@@ -172,8 +172,8 @@ Confirmed on the live machine **after a Coolify Agent restart**:
 - a real subscription fetch returned HTTP 200 with VLESS/REALITY TCP
   pointing to `62051` (Google SNI), unchanged by the Agent restart
 
-Future WayLane tests are restricted by the operator to **Tambov → Tambov**.
-Do not deploy or reuse another server as a WayLane test client. A same-host
+For this historical Koba pilot, the operator restricted tests to **Tambov → Tambov**.
+The later Intens DEV pilot has its own approved host and scope. A same-host
 handshake validates Xray locally, but does not independently prove WAN reachability.
 
 The **OpenWrt WAN → Tambov LAN** forward for TCP `62051` is still needed
@@ -185,27 +185,21 @@ independent WAN client, UDP and TUN traffic, and whole-host reboot
 recovery remain unverified; an accepted TCP handshake is not proof of
 all VPN transports.
 
-## Experimental AWG 3.1 — isolated Docker Desktop only
+## AmneziaWG 3.1 and plain WireGuard — same DEV/PROD runtime
 
-Both generic Compose profiles default `AWG_EXPERIMENTAL_DEV` to `false`.
-For a disposable local pilot only, an operator may explicitly opt in with
-`AWG_EXPERIMENTAL_DEV=true`, `DEV_ALLOW_HTTP=true`, `CONTROL_PANEL_URL` pointing
-to Docker Desktop or loopback HTTP, a Linux amd64 Node and a TUN character
-device. The child is pinned to the official `amneziavpn/amneziawg-go` 3.1
-amd64 image digest and managed through private Rootless Docker. The panel
-requires a separately approved Node with advertised AWG support before it
-allows AWG desired-state generation. Persistent per-Core state is separate
-from Xray. **Coolify hard-disables both DEV flags** and must never be used
-for this experiment. Do not consider a Docker image build, AWG UAPI test or
-successful control handshake proof of UDP/TUN reachability. Require an isolated
-host test for container device/NET_ADMIN permissions, peer handshake, client
-traffic, routing, rollback and reconnect before any real VPN exposure.
-The outer bootstrap/agent Compose publishes no UDP port, and the AWG child
-currently uses `--network host` only within the **nested rootless** runtime.
-A working UAPI socket and TUN character device in the outer Node do not
-prove externally reachable VPN ingress. Inspect the entire host → outer
-Compose → rootless daemon → child UDP forwarding chain and explicitly
-approve its networking model before adding public port mappings.
+The Node registers the AWG command driver on Linux amd64, using the official
+pinned AmneziaWG-Go 3.1 image through its private rootless Docker daemon.
+No DEV flags or HTTP bypass are required. The Panel must authenticate an
+approved Node and receive its AWG capability before issuing an explicitly
+authorized desired generation; no Core is started merely by enrollment.
+Persistent per-Core state is independent from Xray. Actual TUN, address/route
+setup, UDP listener, handshake, routing, client traffic and rollback must be
+accepted on the selected DEV host before declaring AWG data-plane readiness.
+Rootless host networking does not grant physical-host NET_ADMIN; a failure
+must be diagnosed without weakening the stable Agent or modifying unrelated
+interfaces and services. The driver rejects existing host interface names and
+privileged UDP ports before launch. The outer Compose publishes no UDP ports.
+Do not declare a successful VPN from driver capability or a UAPI socket.
 
 ## Isolated development pilot — 2026-11-12
 
@@ -265,7 +259,7 @@ separate observability channel. Node enrollment, remote control transport
 and telemetry passed acceptance on 2026-11-12. A first non-public Xray
 Core action and TCP proxy egress passed on 2026-11-13 (see below).
 **Public VPN access and end-user client traffic are not accepted.**
-Experimental AmneziaWG remains disabled.
+That historical pilot did not test AmneziaWG.
 
 ## Minimal Xray TCP example — 2026-11-13
 
@@ -299,7 +293,7 @@ and **exactly one** mode-specific secret:
 `DISCOVERY_TOKEN` (Discovery) or `NODE_TOKEN` (Classic).
 Never commit or expose the token to the image build. Coolify should store
 it as a protected, runtime-only secret; no placeholders with live values.
-`DEV_ALLOW_HTTP` is **forced false by the Coolify adapter**.
+All configured Panel origins must use verified HTTPS; DEV/PROD feature flags are not part of the installer.
 
 For this Node profile, verify Coolify's **Raw effective Compose** (not the
 managed parser): two services, successful one-shot bootstrap (0), non-root
@@ -320,18 +314,16 @@ See [Node architecture](../../services/node/README.md) and
 [wire protocol](../../shared/contracts/NODE_CONTROL.md).
 
 
-### Optional read-only Xray StatsService reporting
+### Built-in read-only Xray StatsService reporting
 
-`WAYLANE_XRAY_STATS_READONLY` defaults to `false` in both Classic and
-Discovery Compose profiles and their Coolify adapters. To permit the replaceable
-Node to query its private Xray StatsService and send bounded user counter
-observations on the existing binary WSS, set it explicitly to `true` **only
-after** validating the Backend `c41a5e8dbe23` migration, Node image, and
-correct `stats`/`policy` settings. The stable Agent carries the opt-in into the
-private Node env file; the Node must be independently replaced to pick up a
-changed env value. This is not a hot configuration change and never grants
-commercial billing authority. Do not change existing live Node deployments
-solely to turn this on without explicit operator acceptance.
+Every Node reads private StatsService counters over its existing runtime and
+reports them on authenticated binary WSS. There is no separate ENV switch.
+Xray configuration materialization enables stats and per-level user counters
+while preserving unrelated policy. Verify the Backend migration
+`c41a5e8dbe23` and compatible Node version; already-running Xray with old
+policy may require an explicit Core restart rather than a silent one.
+Counter observations are bounded and non-resetting. They do not authorize
+commercial billing. Existing Nodes and Agent deployments remain manual-only.
 
 
 ### Abnormal Agent exit and persistent runtime sockets

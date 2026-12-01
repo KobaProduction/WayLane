@@ -100,7 +100,7 @@ def test_classic_and_discovery_share_identical_node_runtime_and_security():
             assert (ROOT / "deploy/node" / mode / build["context"]).resolve() == ROOT.resolve()
         env = agent["environment"]
         assert env["CONTROL_PANEL_URL"] == "${CONTROL_PANEL_URL:?}"
-        assert env["DEV_ALLOW_HTTP"] == "${DEV_ALLOW_HTTP:-false}"
+        assert not {"DEV_ALLOW_HTTP", "AWG_EXPERIMENTAL_DEV", "WAYLANE_XRAY_STATS_READONLY"} & env.keys()
         assert "CONTROL_TRANSPORT" not in env and "GRPC_TARGET" not in env
         assert "NODE_NAME" not in env
         required = "NODE_TOKEN" if mode == "classic" else "DISCOVERY_TOKEN"
@@ -130,7 +130,7 @@ def test_coolify_adapters_extend_own_generic_compose_and_redeclare_inputs():
         assert "network_mode" not in bootstrap and "networks" not in bootstrap
         env = agent["environment"]
         assert env["CONTROL_PANEL_URL"] == "${CONTROL_PANEL_URL:?}"
-        assert env["DEV_ALLOW_HTTP"] == "false"
+        assert not {"DEV_ALLOW_HTTP", "AWG_EXPERIMENTAL_DEV", "WAYLANE_XRAY_STATS_READONLY"} & env.keys()
         assert env["NODE_TOKEN"] == ("${NODE_TOKEN:?}" if mode == "classic" else "")
         assert env["DISCOVERY_TOKEN"] == ("${DISCOVERY_TOKEN:?}" if mode == "discovery" else "")
         assert "CONTROL_TRANSPORT" not in env and "GRPC_DEV_INSECURE" not in env

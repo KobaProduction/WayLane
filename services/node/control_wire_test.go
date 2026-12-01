@@ -148,15 +148,14 @@ func TestAgentBinaryControlHandshakeAndPersistedResult(t *testing.T) {
 	}
 }
 
-// A real loopback WebSocket upgrade exercises the same binary Protobuf
-// client path used by the remote TLS controller (TLS is separately enforced
-// by panelOrigin and the normal WebSocket dialer).
+// A real TLS WebSocket upgrade uses the trusted test CA, with no plaintext
+// transport or certificate-verification bypass.
 func TestBinaryWebSocketClientExchangesProtobufFrames(t *testing.T) {
 	const uuid = "11111111-1111-4111-8111-111111111111"
 	const secret = "synthetic-test-secret"
 	upgrader := websocket.Upgrader{Subprotocols: []string{"waylane.pb.v1"}}
 	errs := make(chan error, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/node-control/control/ws" ||
 			r.URL.Query().Get("node_uuid") != uuid ||
 			r.Header.Get("X-Node-Secret") != secret {
@@ -192,8 +191,12 @@ func TestBinaryWebSocketClientExchangesProtobufFrames(t *testing.T) {
 		errs <- err
 	}))
 	defer server.Close()
-	t.Setenv("DEV_ALLOW_HTTP", "true")
-	stream, err := wsControlConnect(context.Background(), server.URL, identity{UUID: uuid, Secret: secret, Registered: true})
+	dialer := websocket.Dialer{Subprotocols: []string{"waylane.pb.v1"},
+		TLSClientConfig: server.Client().Transport.(*http.Transport).TLSClientConfig.Clone()}
+	if _, err := wsControlConnect(context.Background(), "http://127.0.0.1:1", identity{UUID: uuid, Secret: secret}); err == nil {
+		t.Fatal("plaintext WebSocket accepted")
+	}
+	stream, err := wsControlConnectWithDialer(context.Background(), server.URL, identity{UUID: uuid, Secret: secret, Registered: true}, &dialer)
 	if err != nil {
 		t.Fatal(err)
 	}

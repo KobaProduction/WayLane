@@ -118,6 +118,31 @@ func TestAWGChildInvalidConfigNeverMutatesRuntime(t *testing.T) {
 		t.Fatal("invalid AWG config mutated Docker")
 	}
 }
+func TestAWGChildRejectsExistingHostInterfaceAndPrivilegedPort(t *testing.T) {
+	if !awgDriverSupported() {
+		t.Skip("pinned AWG image platform unavailable")
+	}
+	fake := &fakeAWGDocker{}
+	child := awgChildRuntime{runner: fake, stateDir: t.TempDir()}
+	interfaces, err := net.Interfaces()
+	if err != nil || len(interfaces) == 0 {
+		t.Fatal("cannot inspect test host interfaces", err)
+	}
+	cfg := awgTestConfig()
+	cfg.InterfaceName = interfaces[0].Name
+	if err := child.Start(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "already in use") {
+		t.Fatal("existing host interface not rejected", err)
+	}
+	cfg = awgTestConfig()
+	cfg.ListenPort = 53
+	if err := child.Start(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "unprivileged") {
+		t.Fatal("privileged port not rejected", err)
+	}
+	if len(fake.calls) != 0 {
+		t.Fatal("rejected config changed Docker runtime")
+	}
+}
+
 func TestAWGChildStartFailureCleansOnlyItsContainer(t *testing.T) {
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
 		t.Skip("official pinned image only supports Linux amd64")

@@ -110,16 +110,13 @@ func loadIdentity(dir string) (identity, bool, error) {
 	return value, true, nil
 }
 
-func panelOrigin(s string, devHTTP bool) (string, error) {
+func panelOrigin(s string) (string, error) {
 	u, err := url.Parse(s)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
 		return "", errors.New("panel must be a valid origin without credentials, query or path")
 	}
 	if u.Scheme != "https" {
-		allowedHost := u.Hostname() == "host.docker.internal" || u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1"
-		if !devHTTP || u.Scheme != "http" || !allowedHost {
-			return "", errors.New("panel requires CA-verified HTTPS; HTTP is restricted to explicit Docker Desktop/loopback DEV")
-		}
+		return "", errors.New("panel requires CA-verified HTTPS")
 	}
 	return strings.TrimSuffix(u.String(), "/"), nil
 }
@@ -368,7 +365,7 @@ func run(ctx context.Context) error {
 		return errors.New("Node must be installed and supervised by the stable WayLane Agent")
 	}
 	panelURL := os.Getenv("CONTROL_PANEL_URL")
-	origin, err := panelOrigin(panelURL, os.Getenv("DEV_ALLOW_HTTP") == "true")
+	origin, err := panelOrigin(panelURL)
 	if err != nil {
 		return err
 	}

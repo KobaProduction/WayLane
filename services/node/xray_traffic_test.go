@@ -41,19 +41,7 @@ func TestXrayTrafficStatsBoundsAndNoReset(t *testing.T) {
 	}
 }
 
-func TestReadOnlyTrafficHasExplicitOptInAndCapability(t *testing.T) {
-	t.Setenv("WAYLANE_XRAY_STATS_READONLY", "")
-	if xrayReadOnlyTrafficEnabled() {
-		t.Fatal("traffic collection must default off")
-	}
-	t.Setenv("WAYLANE_XRAY_STATS_READONLY", "True")
-	if xrayReadOnlyTrafficEnabled() {
-		t.Fatal("only explicit true should enable sampling")
-	}
-	t.Setenv("WAYLANE_XRAY_STATS_READONLY", "true")
-	if !xrayReadOnlyTrafficEnabled() {
-		t.Fatal("explicit read-only opt-in ignored")
-	}
+func TestReadOnlyTrafficIsAlwaysAdvertised(t *testing.T) {
 	payload, err := controlTelemetryPayload(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

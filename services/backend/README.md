@@ -214,15 +214,15 @@ push does not authorize deployment or enabling commercial traffic on `tambov`.
 
 ## UUID-first Xray traffic telemetry and gated billing (Issue #21)
 
-Only when the operator explicitly enables `WAYLANE_XRAY_STATS_READONLY=true`
-on that Node (default off), an approved Node may report bounded, non-reset StatsService counters by
+An approved Node with the negotiated read-only capability may report bounded,
+non-reset StatsService counters by
 canonical subscription UUID over binary WSS. `node_agent_xray_usage_cursors`
 persists a monotonic per-Node/per-UUID cursor and cumulative totals across
 Xray process restarts; duplicate frames, stale epochs and decreases cannot
 charge bytes twice. The admin `/api/node-registry/nodes/{node_uuid}/xray/usage`
 view remains diagnostic; displayed totals can include an unbilled initial
-baseline. Xray requires the administrator to enable `stats` and user policy
-counters in Core Editor and deliberately restart the Core when required.
+baseline. New Node versions enable `stats` and per-level user policy counters
+when materializing Xray; existing Cores may require an explicit restart.
 
 Only after successful client-traffic acceptance may the separate Backend flag
 `WAYLANE_XRAY_USAGE_BILLING_ENABLED=true` be enabled. It defaults to
@@ -260,8 +260,8 @@ contain subscription UUIDs, addresses, hostnames, tokens, credentials, raw
 configurations, arbitrary error text or per-subscription counters. A prepared
 payload is not proof of client connectivity; absent usage observations do not
 mean zero traffic. Heartbeat/state events reuse the existing WSS control flow.
-Read-only usage observations require the already documented Node opt-in and
-must never implicitly enable commercial billing.
+Read-only usage observations require the negotiated capability on an authenticated
+Node session and must never implicitly enable commercial billing.
 
 ## TLS certificate presets (feature migration `bd1c0d80d86f`)
 
