@@ -51,6 +51,9 @@ jobs:
           tests/test_controlpb_import.py
           tests/test_node_binary_control.py
           tests/test_node_managed_subscription_wss.py
+          tests/test_node_xray_billing.py
+          tests/test_node_xray_traffic_wss.py
+          tests/test_subscription_uuid_traffic_pipeline.py
           tests/test_subscription_delivery.py
           tests/test_node_awg_desired.py
           tests/test_node_resource_routing.py

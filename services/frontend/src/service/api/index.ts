@@ -2560,6 +2560,13 @@ export interface Token {
   token_type?: string;
 }
 
+/**
+ * Technical quota accounting, independent of commercial tariff ownership.
+ */
+export interface TrafficAccountingSettings {
+  enabled: boolean;
+}
+
 export interface Unauthorized {
   detail?: string;
 }
@@ -15103,6 +15110,178 @@ export const useModifySettings = <TError = ErrorType<Unauthorized | Forbidden | 
         TContext
       > => {
       return useMutation(getModifySettingsMutationOptions(options), queryClient);
+    }
+
+export const getGetTrafficAccountingUrl = () => {
+
+
+
+
+  return `/api/settings/traffic-accounting`
+}
+
+/**
+ * @summary Get Traffic Accounting
+ */
+export const getTrafficAccounting = async ( options?: RequestInit): Promise<TrafficAccountingSettings> => {
+
+  return orvalFetcher<TrafficAccountingSettings>(getGetTrafficAccountingUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetTrafficAccountingQueryKey = () => {
+    return [
+    `/api/settings/traffic-accounting`
+    ] as const;
+    }
+
+
+export const getGetTrafficAccountingQueryOptions = <TData = Awaited<ReturnType<typeof getTrafficAccounting>>, TError = ErrorType<Unauthorized | Forbidden>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTrafficAccounting>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetTrafficAccountingQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getTrafficAccounting>>> = ({ signal }) => getTrafficAccounting({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getTrafficAccounting>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetTrafficAccountingQueryResult = NonNullable<Awaited<ReturnType<typeof getTrafficAccounting>>>
+export type GetTrafficAccountingQueryError = ErrorType<Unauthorized | Forbidden>
+
+
+export function useGetTrafficAccounting<TData = Awaited<ReturnType<typeof getTrafficAccounting>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTrafficAccounting>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getTrafficAccounting>>,
+          TError,
+          Awaited<ReturnType<typeof getTrafficAccounting>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetTrafficAccounting<TData = Awaited<ReturnType<typeof getTrafficAccounting>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTrafficAccounting>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getTrafficAccounting>>,
+          TError,
+          Awaited<ReturnType<typeof getTrafficAccounting>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetTrafficAccounting<TData = Awaited<ReturnType<typeof getTrafficAccounting>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTrafficAccounting>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Traffic Accounting
+ */
+
+export function useGetTrafficAccounting<TData = Awaited<ReturnType<typeof getTrafficAccounting>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTrafficAccounting>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetTrafficAccountingQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getModifyTrafficAccountingUrl = () => {
+
+
+
+
+  return `/api/settings/traffic-accounting`
+}
+
+/**
+ * @summary Modify Traffic Accounting
+ */
+export const modifyTrafficAccounting = async (trafficAccountingSettings: TrafficAccountingSettings, options?: RequestInit): Promise<TrafficAccountingSettings> => {
+
+  return orvalFetcher<TrafficAccountingSettings>(getModifyTrafficAccountingUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(trafficAccountingSettings)
+  }
+);}
+
+
+
+
+
+export const getModifyTrafficAccountingMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyTrafficAccounting>>, TError,{data: BodyType<TrafficAccountingSettings>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof modifyTrafficAccounting>>, TError,{data: BodyType<TrafficAccountingSettings>}, TContext> => {
+
+const mutationKey = ['modifyTrafficAccounting'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof modifyTrafficAccounting>>, {data: BodyType<TrafficAccountingSettings>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  modifyTrafficAccounting(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ModifyTrafficAccountingMutationResult = NonNullable<Awaited<ReturnType<typeof modifyTrafficAccounting>>>
+    export type ModifyTrafficAccountingMutationBody = BodyType<TrafficAccountingSettings>
+    export type ModifyTrafficAccountingMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+    /**
+ * @summary Modify Traffic Accounting
+ */
+export const useModifyTrafficAccounting = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyTrafficAccounting>>, TError,{data: BodyType<TrafficAccountingSettings>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof modifyTrafficAccounting>>,
+        TError,
+        {data: BodyType<TrafficAccountingSettings>},
+        TContext
+      > => {
+      return useMutation(getModifyTrafficAccountingMutationOptions(options), queryClient);
     }
 
 export const getGetGeneralSettingsUrl = () => {

@@ -18,6 +18,7 @@ import { useVersionCheck } from '@/hooks/use-version-check'
 import { cn } from '@/lib/utils'
 import { canReadResourcePage, hasPermission, isOwner } from '@/utils/rbac'
 import {
+  Activity,
   BookOpen,
   ChevronsLeft,
   ChevronsRight,
@@ -315,6 +316,11 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
             : []),
           ...(hasPermission(admin, 'settings', 'read') && hasPermission(admin, 'settings', 'update')
             ? [
+                {
+                  title: 'settings.trafficAccounting.title',
+                  url: '/settings/traffic-accounting',
+                  icon: Activity,
+                },
                 {
                   title: 'settings.subscriptions.title',
                   url: '/settings/subscriptions',

@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
 from app.db import AsyncSession, get_db
-from app.models.settings import General, SettingsSchema
+from app.db.crud.settings import read_traffic_accounting, write_traffic_accounting
+from app.models.settings import General, SettingsSchema, TrafficAccountingSettings
 from app.operation import OperatorType
 from app.operation.settings import SettingsOperation
 from app.utils import responses
@@ -29,3 +30,22 @@ async def modify_settings(
     modify: SettingsSchema, db: AsyncSession = Depends(get_db), _=Depends(require_permission("settings", "update"))
 ):
     return await settings_operator.modify_settings(db, modify)
+
+
+@router.get("/traffic-accounting", response_model=TrafficAccountingSettings)
+async def get_traffic_accounting(
+    db: AsyncSession = Depends(get_db), _=Depends(require_permission("settings", "read"))
+):
+    return await read_traffic_accounting(db)
+
+
+@router.put("/traffic-accounting", response_model=TrafficAccountingSettings)
+async def modify_traffic_accounting(
+    settings: TrafficAccountingSettings,
+    db: AsyncSession = Depends(get_db),
+    _=Depends(require_permission("settings", "update")),
+):
+    updated = await write_traffic_accounting(db, settings)
+    if updated is None:
+        raise HTTPException(503, "Application settings are not initialized")
+    return updated

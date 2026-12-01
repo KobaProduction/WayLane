@@ -472,6 +472,24 @@
   "manageHosts": "Manage and control hosts",
   "manageSettings": "Manage and control settings",
   "settings": {
+    "trafficAccounting": {
+      "title": "Traffic accounting",
+      "description": "Configure how WayLane accounts for traffic on subscription-managed Xray inbounds. Changes apply to this panel without restarting services.",
+      "enabled": "Enforce traffic quotas",
+      "enabledDescription": "Count verified new uplink and downlink bytes against subscription and administrator traffic quotas.",
+      "currentMode": "Current mode",
+      "active": "Quota accounting enabled",
+      "diagnostic": "Diagnostics only",
+      "baseline": "After enabling or re-enabling, the first report from each node establishes a new baseline. Previously accumulated traffic is not charged retroactively.",
+      "limits": "Subscription limits and resets are managed in the corresponding subscription or tariff. WayLane accounts for bytes, not payments.",
+      "loadFailed": "Could not load traffic accounting settings.",
+      "retry": "Retry",
+      "saveSuccess": "Traffic accounting settings saved.",
+      "saveFailed": "Could not save traffic accounting settings.",
+      "cancel": "Cancel",
+      "save": "Save",
+      "saving": "Saving…"
+    },
     "title": "Settings",
     "general": {
       "title": "General",

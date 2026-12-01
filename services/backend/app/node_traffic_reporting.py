@@ -15,6 +15,7 @@ from sqlalchemy import and_, insert, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import begin_immediate_if_sqlite
+from app.db.crud.settings import read_traffic_accounting
 from app.db.models import (
     Subscription,
     node_agent_registrations,
@@ -83,7 +84,6 @@ async def record_xray_traffic(db: AsyncSession, node_uuid: str, snapshot: XrayTr
         subscriptions_groups_association,
     )
     from app.node_subscription_desired import enqueue_managed_subscription_changes
-    from config import usage_settings
 
     uuids = [UUID(str(item.subscription_uuid)) for item in snapshot.samples]
     # Keep the same lock order as commercial writes: subscription rows first,
@@ -91,7 +91,8 @@ async def record_xray_traffic(db: AsyncSession, node_uuid: str, snapshot: XrayTr
     # (which updates a subscription before notifying the Node).
     if db.bind is not None and db.bind.dialect.name == "sqlite":
         await begin_immediate_if_sqlite(db)
-    else:
+    billing_enabled = (await read_traffic_accounting(db, lock=True)).enabled
+    if db.bind is not None and db.bind.dialect.name != "sqlite":
         await db.execute(
             select(Subscription.uuid)
             .where(Subscription.uuid.in_(uuids))
@@ -131,7 +132,7 @@ async def record_xray_traffic(db: AsyncSession, node_uuid: str, snapshot: XrayTr
     # A node must not charge any UUID that was never assigned to one of its
     # explicitly managed inbound tags by the subscription/group catalog.
     owned: set[UUID] = set()
-    if usage_settings.xray_usage_billing_enabled:
+    if billing_enabled:
         owned = set((await db.execute(
             select(Subscription.uuid)
             .join(subscriptions_groups_association,
@@ -195,7 +196,7 @@ async def record_xray_traffic(db: AsyncSession, node_uuid: str, snapshot: XrayTr
             ignored += 1
             continue
 
-        eligible = usage_settings.xray_usage_billing_enabled and sid in owned
+        eligible = billing_enabled and sid in owned
         # On an existing read-only cursor, or on a first sample, enable
         # billing at the *current* totals. No past bytes are charged.
         baseline_ready = bool(previous["billing_ready"]) if previous else False
@@ -308,10 +309,10 @@ async def record_xray_traffic(db: AsyncSession, node_uuid: str, snapshot: XrayTr
         await enqueue_managed_subscription_changes(db, commit=False)
     await db.commit()
     emit("node.xray.usage", node_uuid=node_uuid, updated=updated, ignored=ignored,
-         billing=usage_settings.xray_usage_billing_enabled, billed_bytes=billed,
+         billing=billing_enabled, billed_bytes=billed,
          observed_uplink_bytes=observed_up, observed_downlink_bytes=observed_down)
     return {
         "updated": updated, "ignored": ignored,
-        "billing": usage_settings.xray_usage_billing_enabled,
+        "billing": billing_enabled,
         "billed_bytes": billed,
     }

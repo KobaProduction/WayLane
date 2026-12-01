@@ -22,9 +22,9 @@ export function NodeXrayUsage({ data, busy, onRefresh }: { data?: XrayUsageState
     </div>
     <p className="text-xs text-muted-foreground">
       Суммарные счётчики из StatsService/WSS — это наблюдение, не скорость соединения и не списанные коммерческие байты.
-      Источник требует настройки Xray StatsService и явного разрешения чтения на Node.
+      Источник — приватный Xray StatsService и WSS.
     </p>
-    <p className="text-xs text-muted-foreground">Коммерческий учёт: {data?.billing_enabled ? 'разрешён в Backend' : 'выключен (только диагностика)'}</p>
+    <p className="text-xs text-muted-foreground">Коммерческий учёт: {data?.billing_enabled ? 'включён в настройках WayLane' : 'выключен (только диагностика)'}</p>
     {!data && <p className="text-xs text-muted-foreground">Данные ещё не загружены.</p>}
     {data?.samples.length === 0 && <p className="text-xs text-muted-foreground">Счётчики пока не поступали.</p>}
     <div className="space-y-2">

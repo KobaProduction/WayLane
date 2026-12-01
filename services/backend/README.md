@@ -224,9 +224,12 @@ view remains diagnostic; displayed totals can include an unbilled initial
 baseline. New Node versions enable `stats` and per-level user policy counters
 when materializing Xray; existing Cores may require an explicit restart.
 
-Only after successful client-traffic acceptance may the separate Backend flag
-`WAYLANE_XRAY_USAGE_BILLING_ENABLED=true` be enabled. It defaults to
-`false` and is not a regular admin preference. Billing cursors initialize to
+After successful client-traffic acceptance, an authorized administrator enables
+quota accounting in **Settings → Traffic accounting**. It defaults off and is
+persisted in the application database, not an environment variable. The
+`GET/PUT /api/settings/traffic-accounting` endpoints require settings read/update
+permissions. Changes apply immediately; a mode transition invalidates all
+billing baselines atomically, including those of offline Nodes. Cursors initialize to
 the current stats value without back-charging previous observations, then
 atomically increment Subscription and owning Admin usage only by new verified
 UUID deltas. Repeated frames, old epochs and counter resets are ignored.
@@ -235,7 +238,7 @@ aggregates power new analytics separately from archived numeric Node history.
 
 The source change alone does **not** validate an installed Node version,
 client traffic, commercial reconciliation or actual host firewall access.
-Keep both optional flags off until an authorized runtime acceptance verifies
+Keep quota accounting off until an authorized runtime acceptance verifies
 SOCKS5 unaffected and explicitly enrolled commercial inbounds.
 
 ## Backend operational telemetry (OTLP / SigNoz)

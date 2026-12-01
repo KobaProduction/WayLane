@@ -1,6 +1,6 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.crud.settings import get_settings, modify_settings
+from app.db.crud.settings import get_settings, get_settings_for_update, modify_settings
 from app.db.models import Settings
 from app.models.settings import General, SettingsSchema, Subscription
 from app.nats.message import MessageTopic
@@ -15,7 +15,7 @@ class SettingsOperation(BaseOperation):
         return await get_settings(db)
 
     async def modify_settings(self, db: AsyncSession, modify: SettingsSchema) -> SettingsSchema:
-        db_settings = await get_settings(db)
+        db_settings = await get_settings_for_update(db)
 
         if modify.general and modify.general.custom_variables is not None:
             subscription = modify.subscription or Subscription.model_validate(db_settings.subscription)

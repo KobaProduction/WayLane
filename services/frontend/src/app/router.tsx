@@ -31,6 +31,7 @@ const NodeWireGuard = lazyWithChunkRecovery(() => import('../pages/_dashboard.no
 const Settings = lazyWithChunkRecovery(() => import('../pages/_dashboard.settings'))
 const CleanupSettings = lazyWithChunkRecovery(() => import('../pages/_dashboard.settings.cleanup'))
 const GeneralSettings = lazyWithChunkRecovery(() => import('../pages/_dashboard.settings.general'))
+const TrafficAccounting = lazyWithChunkRecovery(() => import('../pages/_dashboard.settings.traffic-accounting'))
 const HwidSettings = lazyWithChunkRecovery(() => import('../pages/_dashboard.settings.hwid'))
 const SubscriptionSettings = lazyWithChunkRecovery(() => import('../pages/_dashboard.settings.subscriptions'))
 const SubscriptionFirewallPage = lazyWithChunkRecovery(() => import('../pages/_dashboard.subscription-firewall'))
@@ -320,6 +321,14 @@ export const router = createHashRouter([
             element: (
               <Suspense fallback={<LoadingSpinner />}>
                 <GeneralSettings />
+              </Suspense>
+            ),
+          },
+          {
+            path: '/settings/traffic-accounting',
+            element: (
+              <Suspense fallback={<LoadingSpinner />}>
+                <TrafficAccounting />
               </Suspense>
             ),
           },

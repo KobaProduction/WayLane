@@ -169,9 +169,6 @@ class AuthSettings(EnvSettings):
 
 
 class UsageSettings(EnvSettings):
-    # Requires explicit runtime acceptance of real Xray client traffic.
-    # Defaults off even when read-only StatsService sampling is enabled.
-    xray_usage_billing_enabled: bool = Field(default=False, validation_alias="WAYLANE_XRAY_USAGE_BILLING_ENABLED")
     disable_recording_node_usage: bool = Field(default=False, validation_alias="DISABLE_RECORDING_NODE_USAGE")
     enable_recording_nodes_stats: bool = Field(default=False, validation_alias="ENABLE_RECORDING_NODES_STATS")
     user_usage_history_flush_interval: int = Field(

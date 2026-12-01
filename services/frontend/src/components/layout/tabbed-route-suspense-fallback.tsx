@@ -6,6 +6,7 @@ import { useAdmin } from '@/hooks/use-admin'
 import { hasPermission } from '@/utils/rbac'
 import { cn } from '@/lib/utils'
 import {
+  Activity,
   Cpu,
   Database,
   FileCode2,
@@ -36,6 +37,7 @@ const NODES_TABS: TabDef[] = [
 
 const SETTINGS_SUDO_TABS: TabDef[] = [
   { id: 'general', labelKey: 'settings.general.title', icon: SettingsIcon, url: '/settings/general' },
+  { id: 'trafficAccounting', labelKey: 'settings.trafficAccounting.title', icon: Activity, url: '/settings/traffic-accounting' },
   { id: 'subscriptions', labelKey: 'settings.subscriptions.title', icon: ListTodo, url: '/settings/subscriptions' },
   { id: 'webhook', labelKey: 'settings.webhook.title', icon: Webhook, url: '/settings/webhook' },
   { id: 'cleanup', labelKey: 'settings.cleanup.title', icon: Database, url: '/settings/cleanup' },

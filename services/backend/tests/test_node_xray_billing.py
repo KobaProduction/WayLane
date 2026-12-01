@@ -1,7 +1,4 @@
-"""Commercial Xray usage acceptance tests (run only after the full RPC cutover).
-
-All data is synthetic and isolated. The production runtime flag defaults off.
-"""
+"""Persisted traffic accounting, cursor deduplication and quota transitions."""
 import asyncio
 from datetime import UTC, datetime, timedelta
 
@@ -10,6 +7,7 @@ from sqlalchemy import select, update
 from app.db.models import (
     Admin,
     AdminRole,
+    Settings,
     Subscription,
     node_agent_xray_desired,
     node_agent_xray_usage_cursors,
@@ -20,7 +18,8 @@ from app.node_traffic_reporting import (
     XrayTrafficSnapshot,
     record_xray_traffic,
 )
-from config import usage_settings
+from app.db.crud.settings import get_settings_for_update, modify_settings, read_traffic_accounting, write_traffic_accounting
+from app.models.settings import General, SettingsSchema, TrafficAccountingSettings
 from tests.test_node_managed_subscription_wss import setup_db
 
 
@@ -31,13 +30,26 @@ def sample(epoch, sid, up, down):
     )
 
 
-def test_commercial_cursors_are_opt_in_idempotent_and_reset_safe(tmp_path, monkeypatch):
+async def configure(db, enabled):
+    result = await write_traffic_accounting(db, TrafficAccountingSettings(enabled=enabled))
+    assert result is not None and result.enabled is enabled
+
+
+async def seed_settings(factory):
+    async with factory() as db:
+        db.add(Settings(webhook={}, notification_enable={}, subscription={}, hwid={}, general={}))
+        await db.commit()
+        assert (await read_traffic_accounting(db)).enabled is False
+
+
+def test_commercial_cursors_are_opt_in_idempotent_and_reset_safe(tmp_path):
     async def run():
         engine, factory, _agent, node_uuid, paid_uuid, _ = await setup_db(tmp_path)
         try:
-            monkeypatch.setattr(usage_settings, "xray_usage_billing_enabled", True)
+            await seed_settings(factory)
             from app.routers.node_registry import ManagedInboundInput, enable_managed_xray_inbound
             async with factory() as db:
+                await configure(db, True)
                 await enable_managed_xray_inbound(
                     node_uuid, "allow-vless", ManagedInboundInput(expected_generation=1), db=db, _=object()
                 )
@@ -70,30 +82,50 @@ def test_commercial_cursors_are_opt_in_idempotent_and_reset_safe(tmp_path, monke
                 assert sum(h["uplink"] for h in hours) == 145
                 assert sum(h["downlink"] for h in hours) == 265
 
-                monkeypatch.setattr(usage_settings, "xray_usage_billing_enabled", False)
+                await configure(db, False)
                 await record_xray_traffic(db, str(node_uuid), sample(epoch2, paid_uuid, 100, 100))
                 assert (await db.get(Subscription, paid_uuid)).used_traffic == 110
-                monkeypatch.setattr(usage_settings, "xray_usage_billing_enabled", True)
+                await configure(db, True)
                 await record_xray_traffic(db, str(node_uuid), sample(epoch2, paid_uuid, 130, 140))
                 assert (await db.get(Subscription, paid_uuid)).used_traffic == 110
                 await record_xray_traffic(db, str(node_uuid), sample(epoch2, paid_uuid, 150, 150))
                 assert (await db.get(Subscription, paid_uuid)).used_traffic == 140
                 assert (await db.get(Admin, owner_id)).used_traffic == 140
+
+                await db.commit()
+                async with factory() as other:
+                    await configure(other, False)
+                    await configure(other, True)
+                await db.refresh(await db.get(Subscription, paid_uuid))
+                await record_xray_traffic(db, str(node_uuid), sample(epoch2, paid_uuid, 900, 900))
+                assert (await db.get(Subscription, paid_uuid)).used_traffic == 140
+                await record_xray_traffic(db, str(node_uuid), sample(epoch2, paid_uuid, 910, 920))
+                assert (await db.get(Subscription, paid_uuid)).used_traffic == 170
+                # Same-value saves and general settings changes preserve the
+                # baseline. An old form cannot accidentally disable billing.
+                await configure(db, True)
+                row = await get_settings_for_update(db)
+                await modify_settings(db, row, SettingsSchema(general=General()))
+                assert (await read_traffic_accounting(db)).enabled is True
+                await record_xray_traffic(db, str(node_uuid), sample(epoch2, paid_uuid, 915, 925))
+                assert (await db.get(Subscription, paid_uuid)).used_traffic == 180
+                assert (await db.get(Admin, owner_id)).used_traffic == 180
         finally:
             await engine.dispose()
     asyncio.run(run())
 
 
-def test_quota_transition_queues_new_wss_generation_atomically(tmp_path, monkeypatch):
+def test_quota_transition_queues_new_wss_generation_atomically(tmp_path):
     async def run():
         engine, factory, _agent, node_uuid, paid_uuid, _ = await setup_db(tmp_path)
         try:
-            monkeypatch.setattr(usage_settings, "xray_usage_billing_enabled", True)
+            await seed_settings(factory)
             from app.routers.node_registry import (
                 ManagedInboundInput,
                 enable_managed_xray_inbound,
             )
             async with factory() as db:
+                await configure(db, True)
                 await enable_managed_xray_inbound(
                     node_uuid, "allow-vless", ManagedInboundInput(expected_generation=1), db=db, _=object()
                 )

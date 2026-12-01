@@ -555,10 +555,10 @@ async def autonomous_nodes_summary(
             "total_uplink": str(totals[node.node_uuid][0]),
             "total_downlink": str(totals[node.node_uuid][1]),
         })
-    from config import usage_settings
+    from app.db.crud.settings import read_traffic_accounting
     return {
         "billing_authoritative": False,
-        "billing_enabled": usage_settings.xray_usage_billing_enabled,
+        "billing_enabled": (await read_traffic_accounting(db)).enabled,
         "traffic_kind": "cumulative_xray_stats_not_bandwidth_speed",
         "nodes": rows,
         "registered_nodes": len(registrations),
@@ -1331,10 +1331,10 @@ async def read_node_xray_usage(
         .limit(1025))).mappings().all()
     if len(rows) > 1024:
         raise HTTPException(409, "Too many per-subscription observations for this Node")
-    from config import usage_settings
+    from app.db.crud.settings import read_traffic_accounting
     return {
         "billing_authoritative": False,
-        "billing_enabled": usage_settings.xray_usage_billing_enabled,
+        "billing_enabled": (await read_traffic_accounting(db)).enabled,
         "source": "xray-statsquery/private-wss",
         "samples": [
             {"subscription_uuid": row["subscription_uuid"],

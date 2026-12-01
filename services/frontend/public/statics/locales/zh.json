@@ -469,6 +469,24 @@
   "manageHosts": "管理和控制主机",
   "manageSettings": "管理和控制设置",
   "settings": {
+    "trafficAccounting": {
+      "title": "流量计量",
+      "description": "配置 WayLane 对订阅管理的 Xray 入站流量的计量。无需重启服务即可生效。",
+      "enabled": "启用流量配额计量",
+      "enabledDescription": "将新验证的上行和下行字节计入订阅和管理员的流量配额。",
+      "currentMode": "当前模式",
+      "active": "已启用配额计量",
+      "diagnostic": "仅诊断",
+      "baseline": "启用或重新启用后，每个节点的首份报告建立新基线。此前累积的流量不会追溯计费。",
+      "limits": "订阅限额及重置在相应订阅或套餐中管理。WayLane 计量字节，而非款项。",
+      "loadFailed": "无法加载流量计量设置。",
+      "retry": "重试",
+      "saveSuccess": "流量计量设置已保存。",
+      "saveFailed": "无法保存流量计量设置。",
+      "cancel": "取消",
+      "save": "保存",
+      "saving": "正在保存…"
+    },
     "title": "设置",
     "notifications": {
       "title": "通知",

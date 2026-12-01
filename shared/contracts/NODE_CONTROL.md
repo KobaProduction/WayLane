@@ -112,8 +112,9 @@ allowed to tear down the control channel. The admin read endpoint
 `billing_authoritative=false`; total byte counters are encoded as decimal
 strings to preserve 64-bit accuracy in JavaScript.
 
-**Commercial accounting (separate explicit gate):** Backend's
-`WAYLANE_XRAY_USAGE_BILLING_ENABLED=true` is opt-in and defaults off.
+**Quota accounting (explicit application setting):** WayLane Settings → Traffic
+accounting defaults off, persists per Panel in the database, and applies without
+restarting Backend or Node. It is not a deployment variable.
 After accepted live tests of UUID client attribution and authenticated WSS,
 each (Node, Subscription) cursor receives a first baseline without back
 billing; subsequent cumulative deltas update `Subscription.used_traffic`
@@ -121,7 +122,10 @@ and the owning `Admin.used_traffic` in one database transaction.
 Idempotent retries, old process epochs and counter resets cannot charge the
 same recorded bytes twice. A quota crossing queues a new desired generation
 inside the same transaction. Any unowned subscription UUID is never billed.
-Turning billing off resets the baseline before a later re-enable.
+Each mode transition atomically invalidates all billing baselines, even for
+offline Nodes. The first subsequent report establishes a fresh baseline;
+previously billed usage and diagnostic totals are not reset. Concurrent
+settings changes and accounting transactions serialize on the settings row.
 
 `node_agent_xray_usage_hours` records per-hour observations by UUID
 without a legacy numeric Node ID. Its time bucket represents receipt of
