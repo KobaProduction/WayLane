@@ -142,9 +142,16 @@ restriction. Turn it off to restore the existing payment gate immediately.
 Backend exports OpenTelemetry logs and traces directly to the configured
 `OTEL_ENDPOINT`. The canonical resource identity is
 `service.namespace=WayLane`, `service.name=backend`, and
-`deployment.environment.name=development`. Source-controlled service
-settings use `OTEL_NAMESPACE`, `OTEL_SERVICE_NAME`, and
-`DEPLOYMENT_ENVIRONMENT`; no secret value is embedded in the image.
+`deployment.environment.name` matches the explicitly selected deployment.
+The split Backend Compose requires `DEPLOYMENT_ENVIRONMENT` without a
+default. In Coolify set the non-secret Environment Shared key
+`DEPLOYMENT_ENVIRONMENT` to `development` or `production` according to the
+environment, and set Backend Resource ENV
+`DEPLOYMENT_ENVIRONMENT={{environment.DEPLOYMENT_ENVIRONMENT}}`
+(Runtime enabled, Buildtime disabled). Never reuse the DEV-only unpaid
+subscription switch in Production. Source-controlled identity labels use
+`OTEL_NAMESPACE` and `OTEL_SERVICE_NAME`; no secret value is embedded in
+the image.
 The runtime still recognizes the previous internal namespace/environment
 keys for older deployment variants.
 
