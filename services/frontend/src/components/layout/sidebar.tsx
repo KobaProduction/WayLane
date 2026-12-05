@@ -68,54 +68,18 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const canReadClientTemplates = canReadResourcePage(admin, 'client_templates')
   const canReadNodeLogs = hasPermission(admin, 'nodes', 'logs')
   const nodeNavItems = [
-    ...(canReadNodes
-      ? [
-          {
-            title: 'nodes.serversNav',
-            url: '/nodes',
-            icon: Share2Icon,
-          },
-          {
-            title: 'nodes.tokens.title',
-            url: '/nodes/tokens',
-            icon: KeyRound,
-          },
-        ]
-      : []),
-    ...(canReadCores
-      ? [
-          {
-            title: 'settings.cores.title',
-            url: '/nodes/cores',
-            icon: Cpu,
-            matchPrefix: true,
-          },
-          {
-            title: 'nodes.presets.title',
-            url: '/nodes/presets',
-            icon: FileCode2,
-          },
-          {
-            title: 'nodes.tlsNav',
-            url: '/tls-presets',
-            icon: Lock,
-          },
-          {
-            title: 'nodes.wireguard.title',
-            url: '/nodes/wireguard',
-            icon: Network,
-          },
-        ]
-      : []),
-    ...(canReadNodeLogs
-      ? [
-          {
-            title: 'nodes.logs.title',
-            url: '/nodes/logs',
-            icon: Logs,
-          },
-        ]
-      : []),
+    ...(canReadNodes ? [{ title: 'nodes.serversNav', url: '/nodes', icon: Share2Icon, matchPaths: ['/nodes/registry'] }] : []),
+    ...(canReadCores ? [
+      { title: 'nodes.infrastructure.configurations', url: '/nodes/cores', icon: Cpu, matchPrefix: true },
+      { title: 'nodes.presets.title', url: '/nodes/presets', icon: FileCode2 },
+      { title: 'nodes.infrastructure.networks', url: '/nodes/wireguard', icon: Network },
+      { title: 'nodes.tlsNav', url: '/tls-presets', icon: Lock },
+    ] : []),
+    ...(canReadNodes ? [
+      { title: 'nodes.infrastructure.invitations', url: '/nodes/tokens', icon: KeyRound },
+      { title: 'nodes.infrastructure.registries', url: '/nodes/registries', icon: Database },
+    ] : []),
+    ...(canReadNodeLogs ? [{ title: 'nodes.logs.title', url: '/nodes/logs', icon: Logs }] : []),
   ]
   const templateNavItems = [
     ...(canReadTemplates
@@ -283,7 +247,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       ...(nodeNavItems.length > 0
         ? [
             {
-              title: 'nodes.title',
+              title: 'nodes.infrastructure.title',
               url: nodeNavItems[0].url,
               icon: Share2Icon,
               items: nodeNavItems,

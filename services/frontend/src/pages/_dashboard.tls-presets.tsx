@@ -264,8 +264,7 @@ export default function TlsPresetsPage() {
       <div>
         <h1 className="text-2xl font-semibold">TLS-сертификаты</h1>
         <p className="text-muted-foreground mt-1 text-sm">
-          Централизованные пресеты X.509 для TLS-входящих ядра Xray. Закрытые ключи зашифрованы;
-          на Node передаются только через защищённый WSS при применении конфигурации.
+          Общий каталог сертификатов для VPN-ядер. Привязки Xray доступны здесь; BlazeCore использует сертификат из этого каталога в настройках своего профиля.
         </p>
       </div>
 

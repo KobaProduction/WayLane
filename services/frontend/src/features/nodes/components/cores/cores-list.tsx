@@ -41,7 +41,7 @@ interface CoresProps {
 export default function Cores({ cores, onDuplicateCore, onDeleteCore, canCreate = true, canUpdate = true, canDelete = true }: CoresProps) {
   const navigate = useNavigate()
   const [searchQuery, setSearchQuery] = useState('')
-  const [viewMode, setViewMode] = usePersistedViewMode('view-mode:cores')
+  const [viewMode, setViewMode] = usePersistedViewMode('view-mode:cores', 'list')
   const [selectedCoreIds, setSelectedCoreIds] = useState<number[]>([])
   const [bulkAction, setBulkAction] = useState<'delete' | null>(null)
   const [isCoreConfigModalOpen, setIsCoreConfigModalOpen] = useState(false)

@@ -15,12 +15,12 @@ export type NodeReleaseOperation = {
 
 const statuses: Record<NodeReleaseOperation['status'], string> = {
   idle: 'Операций пока нет',
-  pending: 'Ожидает подтверждения',
-  queued: 'В очереди Agent',
+  pending: 'Ожидает выполнения',
+  queued: 'В очереди',
   running: 'Выполняется',
-  succeeded: 'Agent сообщил об успехе',
+  succeeded: 'Завершено по отчёту',
   failed: 'Операция завершилась с ошибкой',
-  rolled_back: 'Agent сообщил об откате',
+  rolled_back: 'Выполнен откат по отчёту',
 }
 
 export function NodeReleaseStatus({ operation }: { operation?: NodeReleaseOperation }) {
@@ -31,16 +31,21 @@ export function NodeReleaseStatus({ operation }: { operation?: NodeReleaseOperat
   return <div className="space-y-2 rounded-md border p-3 text-xs" aria-live="polite">
     <div className="flex flex-wrap items-center gap-2">
       <Badge variant={variant}>{statuses[operation.status]}</Badge>
-      <span className="text-muted-foreground">{operation.action === 'update' ? 'Обновление Node' : operation.action === 'reconnect' ? 'WSS переподключение' : 'Операция Node'}</span>
+      <span className="text-muted-foreground">{operation.action === 'update' ? 'Обновление ПО' : operation.action === 'reconnect' ? 'Переподключение' : 'Операция узла'}</span>
     </div>
-    <p role="status" className="text-muted-foreground">Этап: {operation.phase || '—'} · поколение {operation.generation}</p>
     {active && <>
+      <p role="status" className="text-muted-foreground">Этап: {operation.phase || '—'}</p>
       <progress aria-label="Этапный прогресс операции Node" className="w-full" max={100} value={operation.progress} />
-      <p className="text-muted-foreground">{operation.progress}% — доля завершённых этапов, не объём скачивания.</p>
+      <p className="text-muted-foreground">{operation.progress}% этапов выполнено</p>
     </>}
-    {operation.image && <p className="break-all font-mono text-muted-foreground">Цель: {operation.image}</p>}
-    {operation.previous_image && <p className="break-all font-mono text-muted-foreground">Предыдущий образ: {operation.previous_image}</p>}
-    {operation.updated_at && <p className="text-muted-foreground">Обновлено: {new Date(operation.updated_at).toLocaleString()}</p>}
+    {operation.updated_at && <p className="text-muted-foreground">{new Date(operation.updated_at).toLocaleString()}</p>}
+    <details className="text-muted-foreground"><summary className="cursor-pointer">Подробности операции</summary>
+      <div className="mt-1 space-y-1">
+        <p>Этап: {operation.phase || '—'} · поколение {operation.generation}</p>
+        {operation.image && <p className="break-all font-mono">Цель: {operation.image}</p>}
+        {operation.previous_image && <p className="break-all font-mono">Предыдущий образ: {operation.previous_image}</p>}
+      </div>
+    </details>
     {operation.error_code && <p role="alert" className="text-destructive">Код ошибки: {operation.error_code}</p>}
   </div>
 }

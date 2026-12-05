@@ -7,33 +7,19 @@ import { hasPermission } from '@/utils/rbac'
 import { cn } from '@/lib/utils'
 import {
   Activity,
-  Cpu,
   Database,
   FileCode2,
   FileUser,
   ListTodo,
-  Logs,
-  KeyRound,
   LucideIcon,
-  Network,
   Palette,
   Settings as SettingsIcon,
-  Share2,
   Webhook,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useLocation } from 'react-router'
 
 type TabDef = { id: string; labelKey: string; icon: LucideIcon; url: string }
-
-const NODES_TABS: TabDef[] = [
-  { id: 'nodes.title', labelKey: 'nodes.title', icon: Share2, url: '/nodes' },
-  { id: 'core', labelKey: 'core', icon: Cpu, url: '/nodes/cores' },
-  { id: 'nodes.presets.title', labelKey: 'nodes.presets.title', icon: FileCode2, url: '/nodes/presets' },
-  { id: 'nodes.wireguard.title', labelKey: 'nodes.wireguard.title', icon: Network, url: '/nodes/wireguard' },
-  { id: 'nodes.tokens.title', labelKey: 'nodes.tokens.title', icon: KeyRound, url: '/nodes/tokens' },
-  { id: 'nodes.logs.title', labelKey: 'nodes.logs.title', icon: Logs, url: '/nodes/logs' },
-]
 
 const SETTINGS_SUDO_TABS: TabDef[] = [
   { id: 'general', labelKey: 'settings.general.title', icon: SettingsIcon, url: '/settings/general' },
@@ -51,32 +37,24 @@ const TEMPLATES_TABS: TabDef[] = [
   { id: 'templates.clientTemplates', labelKey: 'templates.clientTemplates', icon: FileCode2, url: '/templates/client' },
 ]
 
-function nodesActiveTabId(pathname: string): string {
-  if (pathname.startsWith('/nodes/cores')) return 'core'
-  if (pathname.startsWith('/nodes/presets')) return 'nodes.presets.title'
-  if (pathname.startsWith('/nodes/wireguard')) return 'nodes.wireguard.title'
-  if (pathname.startsWith('/nodes/tokens')) return 'nodes.tokens.title'
-  if (pathname.startsWith('/nodes/logs')) return 'nodes.logs.title'
-  return 'nodes.title'
-}
-
 function nodesHeader(pathname: string): { title: string; description: string } {
   if (pathname.startsWith('/nodes/cores')) {
-    return { title: 'settings.cores.title', description: 'settings.cores.description' }
+    return { title: 'nodes.infrastructure.configurations', description: 'nodes.infrastructure.configurationsHint' }
   }
   if (pathname.startsWith('/nodes/presets')) {
     return { title: 'nodes.presets.title', description: 'nodes.presets.description' }
   }
   if (pathname.startsWith('/nodes/wireguard')) {
-    return { title: 'nodes.wireguard.title', description: 'nodes.wireguard.description' }
+    return { title: 'nodes.infrastructure.networks', description: 'nodes.wireguard.description' }
   }
   if (pathname.startsWith('/nodes/tokens')) {
-    return { title: 'nodes.tokens.title', description: 'nodes.tokens.description' }
+    return { title: 'nodes.infrastructure.invitations', description: 'nodes.infrastructure.invitationsHint' }
   }
+  if (pathname === '/nodes/registries') return { title: 'nodes.infrastructure.registries', description: 'nodes.infrastructure.registriesHint' }
   if (pathname.startsWith('/nodes/logs')) {
     return { title: 'nodes.logs.title', description: 'nodes.logs.description' }
   }
-  return { title: 'nodes.title', description: 'nodes.controlDescription' }
+  return { title: 'nodes.serversNav', description: 'nodes.workspace.listHint' }
 }
 
 function settingsActiveTabId(pathname: string, tabs: TabDef[]): string {
@@ -128,12 +106,10 @@ function ContentSpinner() {
 
 function NodesTabbedFallback({ pathname }: { pathname: string }) {
   const header = nodesHeader(pathname)
-  const activeId = nodesActiveTabId(pathname)
   return (
     <div className="flex min-h-0 w-full flex-1 flex-col items-start gap-0">
       <PageHeader title={header.title} description={header.description} tutorialUrl={getDocsUrl(pathname)} />
       <div className="flex min-h-0 w-full flex-1 flex-col">
-        <TabStripPlaceholder tabs={NODES_TABS} activeId={activeId} />
         <ContentSpinner />
       </div>
     </div>

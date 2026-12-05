@@ -88,15 +88,16 @@ export default function NodeDiscoveryPanel({ detailNodeUuid }: { detailNodeUuid:
         '/api/node-registry/nodes/' + encodeURIComponent(uuid) + '/operation')
       setReleaseStates(previous => ({ ...previous, [uuid]: state }))
     } catch (error) {
+      setReleaseStates(previous => { const next = { ...previous }; delete next[uuid]; return next })
       toast.error(error instanceof Error ? error.message : 'Не удалось получить операцию Node')
     }
   }
 
   const requestNodeLifecycle = async (uuid: string, action: 'update' | 'reconnect') => {
-    if (!canApprove || releaseBusy) return
+    if (!canApprove || releaseBusy || !releaseStates[uuid] || ['pending', 'queued', 'running'].includes(releaseStates[uuid].status)) return
     const image = releaseTargets[uuid]?.trim() ?? ''
-    if (action === 'update' && !approvedNodeReleaseImage(image,
-      (registryProfiles[uuid] ?? [{ repository: OFFICIAL_NODE_REPOSITORY }]).map(profile => profile.repository))) {
+    if (action === 'update' && (!registryProfiles[uuid] || !approvedNodeReleaseImage(image,
+      registryProfiles[uuid].map(profile => profile.repository)))) {
       toast.error('Укажите точный digest образа из разрешённого GHCR или собственного Registry')
       return
     }
@@ -134,15 +135,16 @@ export default function NodeDiscoveryPanel({ detailNodeUuid }: { detailNodeUuid:
         ...previous, [uuid]: withNodeReleaseRepository(result.default_repository),
       })
     } catch (error) {
+      setRegistryProfiles(previous => { const next = { ...previous }; delete next[uuid]; return next })
       toast.error(error instanceof Error ? error.message : 'Не удалось загрузить Registry этой Node')
     }
   }
 
   const saveNodeRegistry = async (uuid: string, draft: RegistryDraft) => {
-    if (!canApprove || registryBusy || !draft.repository.trim()) return
+    if (!canApprove || registryBusy || !registryProfiles[uuid] || !draft.repository.trim()) return false
     if (draft.repository.trim() === OFFICIAL_NODE_REPOSITORY) {
-      toast.error('Общий доступ GHCR настраивается во вкладке «Токены»')
-      return
+      toast.error('Общий доступ GHCR настраивается в разделе «Реестры образов»')
+      return false
     }
     setRegistryBusy(true)
     try {
@@ -155,8 +157,10 @@ export default function NodeDiscoveryPanel({ detailNodeUuid }: { detailNodeUuid:
       setRegistryDraft({ repository: '', username: '', password: '' })
       await loadNodeRegistries(uuid)
       toast.success('Registry сохранён для выбранной Node')
+      return true
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Не удалось сохранить Registry')
+      return false
     } finally { setRegistryBusy(false) }
   }
 
@@ -475,6 +479,13 @@ export default function NodeDiscoveryPanel({ detailNodeUuid }: { detailNodeUuid:
     } finally { setXrayBusy(false) }
   }
 
+  // Credentials and confirmation drafts belong to one selected server.
+  useEffect(() => {
+    setRegistryDraft({ repository: '', username: '', password: '' })
+    setRegistryConfirmation(null)
+    setReleaseConfirmation(null)
+  }, [detailNodeUuid, detailTab])
+
   // Load only the currently opened Node section; do not prefetch other Nodes or start a new watcher.
   useEffect(() => {
     if (!detailNodeUuid || currentNode?.status !== 'approved') {
@@ -615,49 +626,55 @@ export default function NodeDiscoveryPanel({ detailNodeUuid }: { detailNodeUuid:
                           {t('nodes.workspace.updateWarning')}
                         </p>}
                         {detailTab === 'registry' && <NodeRegistryCredentials
+                          key={node.node_uuid}
                           profiles={registryProfiles[node.node_uuid]}
                           draft={registryDraft}
                           setDraft={setRegistryDraft}
                           busy={registryBusy}
                           canUpdate={canApprove}
-                          onSave={draft => void saveNodeRegistry(node.node_uuid, draft)}
+                          onSave={draft => saveNodeRegistry(node.node_uuid, draft)}
                           onSetDefault={repository => void setDefaultNodeRegistry(node.node_uuid, repository)}
                           onDelete={repository => void deleteNodeRegistry(node.node_uuid, repository)}
+                          onRefresh={() => void loadNodeRegistries(node.node_uuid)}
                         />}
                         {detailTab === 'operations' && <>
+                        <div className="grid max-w-4xl gap-2 md:grid-cols-[minmax(12rem,1fr)_minmax(0,2fr)]">
                         <select aria-label="Registry для обновления Node"
                           className="border-input bg-background min-h-9 w-full rounded-md border px-3 py-1 text-sm"
-                          value={(registryProfiles[node.node_uuid] ?? [{ repository: OFFICIAL_NODE_REPOSITORY, is_default: true }])
+                          value={(registryProfiles[node.node_uuid] ?? [])
                             .find(profile => (releaseTargets[node.node_uuid] ?? '').startsWith(profile.repository + '@sha256:'))?.repository
-                            ?? (registryProfiles[node.node_uuid]?.find(profile => profile.is_default)?.repository ?? OFFICIAL_NODE_REPOSITORY)}
+                            ?? (registryProfiles[node.node_uuid]?.find(profile => profile.is_default)?.repository ?? '')}
+                          disabled={!registryProfiles[node.node_uuid] || releaseBusy}
                           onChange={event => setReleaseTargets(previous => ({ ...previous,
                             [node.node_uuid]: withNodeReleaseRepository(event.target.value),
                           }))}>
-                          {(registryProfiles[node.node_uuid] ?? [{ repository: OFFICIAL_NODE_REPOSITORY }]).map(profile => (
+                          {!registryProfiles[node.node_uuid] && <option value="">Реестры не загружены</option>}
+                          {(registryProfiles[node.node_uuid] ?? []).map(profile => (
                             <option key={profile.repository} value={profile.repository}>
                               {profile.repository === OFFICIAL_NODE_REPOSITORY ? 'GitHub Container Registry (GHCR)' : 'Собственный Registry'} — {profile.repository}
                             </option>
                           ))}
                         </select>
-                        <p className="text-muted-foreground text-xs">У каждого Registry может быть свой SHA-256 digest. Вставьте digest выбранного образа.</p>
                         <Input aria-label="Новый digest Node" className="font-mono text-xs"
                           placeholder={OFFICIAL_NODE_REPOSITORY + '@sha256:...'}
                           value={releaseTargets[node.node_uuid] ?? ''}
-                          onChange={e => setReleaseTargets(prev => ({ ...prev, [node.node_uuid]: e.target.value }))} />
+                          onChange={e => setReleaseTargets(prev => ({ ...prev, [node.node_uuid]: e.target.value }))} disabled={releaseBusy || !registryProfiles[node.node_uuid]} />
+                        </div>
+                        <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">Как указать версию образа</summary><p className="py-1">Укажите полный SHA-256 digest из выбранного реестра. Один и тот же тег может иметь разные digest в разных реестрах.</p></details>
                         <div className="flex flex-wrap gap-2">
-                          <Button size="sm" disabled={releaseBusy || !node.capabilities?.includes('node.release.v1') ||
+                          <Button size="sm" disabled={releaseBusy || !releaseStates[node.node_uuid] || !registryProfiles[node.node_uuid] || !node.capabilities?.includes('node.release.v1') ||
                             ['pending', 'queued', 'running'].includes(releaseStates[node.node_uuid]?.status ?? '')}
                             onClick={() => void requestNodeLifecycle(node.node_uuid, 'update')}>
-                            Обновить вложенную Node
+                            Обновить ПО узла
                           </Button>
                           <Button size="sm" variant="outline"
-                            disabled={releaseBusy || !node.capabilities?.includes('node.reconnect.v1') ||
+                            disabled={releaseBusy || !releaseStates[node.node_uuid] || !node.capabilities?.includes('node.reconnect.v1') ||
                               ['pending', 'queued', 'running'].includes(releaseStates[node.node_uuid]?.status ?? '')}
                             onClick={() => void requestNodeLifecycle(node.node_uuid, 'reconnect')}>
-                            Переподключить WSS
+                            Переподключить узел
                           </Button>
                           <Button size="sm" variant="ghost"
-                            onClick={() => void loadNodeLifecycle(node.node_uuid)}>Обновить состояние</Button>
+                            onClick={() => { void loadNodeLifecycle(node.node_uuid); void loadNodeRegistries(node.node_uuid) }}>Обновить состояние</Button>
                         </div>
                         <NodeReleaseStatus operation={releaseStates[node.node_uuid]} />
                         </>}

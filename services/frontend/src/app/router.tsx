@@ -26,6 +26,7 @@ const NodesPage = lazyWithChunkRecovery(() => import('../pages/_dashboard.nodes.
 const NodeDetailPage = lazyWithChunkRecovery(() => import('../pages/_dashboard.nodes.detail'))
 const NodeLogs = lazyWithChunkRecovery(() => import('../pages/_dashboard.nodes.logs'))
 const NodeTokens = lazyWithChunkRecovery(() => import('../pages/_dashboard.nodes.tokens'))
+const NodeRegistries = lazyWithChunkRecovery(() => import('../pages/_dashboard.nodes.registries'))
 const XrayPresets = lazyWithChunkRecovery(() => import('../pages/_dashboard.nodes.presets'))
 const NodeWireGuard = lazyWithChunkRecovery(() => import('../pages/_dashboard.nodes.wireguard'))
 const Settings = lazyWithChunkRecovery(() => import('../pages/_dashboard.settings'))
@@ -204,6 +205,14 @@ export const router = createHashRouter([
             element: (
               <Suspense fallback={<LoadingSpinner />}>
                 <NodeTokens />
+              </Suspense>
+            ),
+          },
+          {
+            path: '/nodes/registries',
+            element: (
+              <Suspense fallback={<LoadingSpinner />}>
+                <NodeRegistries />
               </Suspense>
             ),
           },

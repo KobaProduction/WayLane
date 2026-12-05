@@ -22,12 +22,12 @@ test('queued update is not success and rollback is distinct from failure', () =>
   const queued = renderToStaticMarkup(createElement(NodeReleaseStatus, { operation: {
     ...operation, status: 'queued', phase: 'download', progress: 10,
   } }))
-  assert.match(queued, /В очереди Agent/)
+  assert.match(queued, /В очереди/)
   assert.match(queued, /Этап: download/)
   assert.doesNotMatch(queued, /об успехе/)
   const rolledBack = renderToStaticMarkup(createElement(NodeReleaseStatus, { operation: {
     ...operation, status: 'rolled_back', phase: 'rollback', progress: 100,
   } }))
-  assert.match(rolledBack, /Agent сообщил об откате/)
+  assert.match(rolledBack, /Выполнен откат по отчёту/)
   assert.doesNotMatch(rolledBack, /<progress/)
 })

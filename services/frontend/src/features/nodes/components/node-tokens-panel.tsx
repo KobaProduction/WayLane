@@ -1,16 +1,18 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { CheckCircle2, ClipboardCopy, Github, KeyRound, RefreshCw, ShieldCheck, ShieldOff } from 'lucide-react'
+import { ClipboardCopy, MoreHorizontal, Plus } from 'lucide-react'
 import { $fetch } from '@/service/http'
 import { useAdmin } from '@/hooks/use-admin'
 import { hasPermission } from '@/utils/rbac'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 
 export type DiscoveryInvitation = {
   id: number
@@ -21,271 +23,204 @@ export type DiscoveryInvitation = {
   auto_approve: '0' | '1'
 }
 
-type SharedGHCR = {
-  repository: string
-  configured: boolean
-  username: string
-  updated_at: string | null
+const invitationPath = '/api/node-registry/discovery-tokens'
+const lifetimes = ['24', '168', '720', '0'] as const
+type Lifetime = typeof lifetimes[number]
+const lifetimeKeys = { '24': 'oneDay', '168': 'sevenDays', '720': 'thirtyDays', '0': 'noExpiry' } as const
+type InvitationAction = 'rename' | 'extend' | 'rotate' | 'enable' | 'disable' | 'autoOn' | 'autoOff'
+type Intent = { item: DiscoveryInvitation; action: InvitationAction }
+const actionKeys: Record<InvitationAction, string> = {
+  rename: 'rename', extend: 'extendExpiry', rotate: 'rotate',
+  enable: 'enable', disable: 'disable', autoOn: 'enableAuto', autoOff: 'disableAuto',
 }
 
-const MAX_LIFETIME_HOURS = 8760
+export function invitationLifetime(value: Lifetime, create = false) {
+  return value === '0' && create ? null : Number(value)
+}
+
+function LifetimeSelect({ id, value, onChange, disabled }: { id: string; value: Lifetime; onChange: (value: Lifetime) => void; disabled?: boolean }) {
+  const { t } = useTranslation()
+  return <div className="space-y-1">
+    <Label htmlFor={id}>{t('nodes.tokens.lifetime')}</Label>
+    <select id={id} className="border-input bg-background h-9 w-full rounded-md border px-2 text-sm" disabled={disabled}
+      value={value} onChange={event => {
+        const next = lifetimes.find(item => item === event.target.value)
+        if (next !== undefined) onChange(next)
+      }}>
+      {lifetimes.map(value => <option key={value} value={value}>{t('nodes.tokens.' + lifetimeKeys[value])}</option>)}
+    </select>
+  </div>
+}
 
 export default function NodeTokensPanel() {
   const { t, i18n } = useTranslation()
+  const tr = (key: string) => t('nodes.infrastructure.' + key)
   const { admin } = useAdmin()
   const canRead = hasPermission(admin, 'nodes', 'read')
   const canCreate = hasPermission(admin, 'nodes', 'create')
   const canUpdate = hasPermission(admin, 'nodes', 'update')
-  const [invitations, setInvitations] = useState<DiscoveryInvitation[]>([])
-  const [ghcr, setGhcr] = useState<SharedGHCR | null>(null)
-  const [login, setLogin] = useState('')
-  const [pat, setPat] = useState('')
+  const [invitations, setInvitations] = useState<DiscoveryInvitation[] | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(false)
+  const [actionError, setActionError] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [createOpen, setCreateOpen] = useState(false)
   const [label, setLabel] = useState('')
   const [autoApprove, setAutoApprove] = useState(false)
-  const [lifetime, setLifetime] = useState('168')
+  const [lifetime, setLifetime] = useState<Lifetime>('168')
   const [oneTime, setOneTime] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [editId, setEditId] = useState<number | null>(null)
+  const [intent, setIntent] = useState<Intent | null>(null)
   const [editLabel, setEditLabel] = useState('')
+  const [actionLifetime, setActionLifetime] = useState<Lifetime>('168')
+  const revision = useRef(0)
+  const inFlight = useRef(false)
 
-  const load = async () => {
+  const load = useCallback(async () => {
     if (!canRead) return
+    const id = ++revision.current
+    setLoading(true); setLoadError(false)
     try {
-      const [invitationData, shared] = await Promise.all([
-        $fetch<{ invitations: DiscoveryInvitation[] }>('/api/node-registry/discovery-tokens'),
-        $fetch<SharedGHCR>('/api/node-registry/tokens/ghcr'),
-      ])
-      setInvitations(invitationData.invitations)
-      setGhcr(shared)
-      setLogin(shared.username)
-      setError('')
-    } catch {
-      setError(t('nodes.tokens.loadError'))
-    }
-  }
+      const result = await $fetch<{ invitations: DiscoveryInvitation[] }>(invitationPath)
+      if (id === revision.current) setInvitations(result.invitations)
+    } catch { if (id === revision.current) setLoadError(true) }
+    finally { if (id === revision.current) setLoading(false) }
+  }, [canRead])
 
-  useEffect(() => { void load() }, [canRead])
+  useEffect(() => {
+    void load()
+    return () => { revision.current++ }
+  }, [load])
 
   const call = async (task: () => Promise<void>, message: string) => {
-    if (busy) return
-    setBusy(true)
-    setError('')
-    try {
-      await task()
-      toast.success(message)
-    } catch {
-      setError(t('nodes.tokens.actionError'))
-    } finally { setBusy(false) }
+    if (inFlight.current || loadError || loading || invitations === null) return
+    inFlight.current = true
+    setBusy(true); setActionError(false)
+    try { await task(); toast.success(message); await load() }
+    catch { setActionError(true); toast.error(t('nodes.tokens.actionError')) }
+    finally { inFlight.current = false; setBusy(false) }
   }
-
-  const lifetimeHours = (): number | null => {
-    const parsed = Number(lifetime)
-    return Number.isInteger(parsed) && parsed >= 1 && parsed <= MAX_LIFETIME_HOURS ? parsed : null
-  }
-  const copyOneTime = async () => {
-    try {
-      await navigator.clipboard.writeText(oneTime)
-      toast.success(t('nodes.tokenCopied'))
-    } catch { toast.error(t('nodes.copyUnavailable')) }
-  }
-
   const createInvitation = async () => {
-    if (!label.trim()) return
+    if (!canCreate || !label.trim() || oneTime) return
     await call(async () => {
-      const response = await $fetch<{ discovery_token: string }>('/api/node-registry/discovery-tokens', {
-        method: 'POST', body: { label: label.trim(), auto_approve: autoApprove, lifetime_hours: lifetimeHours() },
+      const data = await $fetch<{ discovery_token: string }>(invitationPath, {
+        method: 'POST', body: { label: label.trim(), auto_approve: autoApprove, lifetime_hours: invitationLifetime(lifetime, true) },
       })
-      setOneTime(response.discovery_token)
-      setLabel('')
-      await load()
+      setOneTime(data.discovery_token)
+      setLabel(''); setAutoApprove(false); setCreateOpen(false)
     }, t('nodes.invitationCreated'))
   }
 
-  const patchInvitation = async (id: number, patch: Record<string, unknown>) => {
-    await call(async () => {
-      await $fetch('/api/node-registry/discovery-tokens/' + id, { method: 'PATCH', body: patch })
-      setEditId(null)
-      await load()
-    }, t('nodes.tokens.settingsSaved'))
+  const ask = (item: DiscoveryInvitation, action: InvitationAction) => {
+    if (!canUpdate || busy || loading || loadError || (action === 'rotate' && oneTime)) return
+    setActionError(false)
+    setEditLabel(item.label)
+    setActionLifetime('168')
+    setIntent({ item, action })
   }
 
-  const rotateInvitation = async (invitation: DiscoveryInvitation) => {
-    if (!window.confirm(t('nodes.tokens.rotateConfirm', { name: invitation.label }))) return
+  const applyIntent = async () => {
+    if (!intent || !canUpdate || busy || loading || loadError) return
+    const { item, action } = intent
+    const path = invitationPath + '/' + item.id
+    if (action === 'rename' && !editLabel.trim()) return
+    if (action === 'rotate' && oneTime) return
     await call(async () => {
-      const data = await $fetch<{ discovery_token: string }>(
-        '/api/node-registry/discovery-tokens/' + invitation.id + '/rotate', {
-          method: 'POST', body: { lifetime_hours: lifetimeHours() ?? 0 },
-        },
-      )
-      setOneTime(data.discovery_token)
-      await load()
-    }, t('nodes.tokens.rotated'))
+      if (action === 'rotate') {
+        const data = await $fetch<{ discovery_token: string }>(path + '/rotate', {
+          method: 'POST', body: { lifetime_hours: invitationLifetime(actionLifetime) },
+        })
+        setOneTime(data.discovery_token)
+      } else {
+        const patch = action === 'rename' ? { label: editLabel.trim() } :
+          action === 'extend' ? { lifetime_hours: invitationLifetime(actionLifetime) } :
+          action === 'enable' || action === 'disable' ? { enabled: action === 'enable' } :
+          { auto_approve: action === 'autoOn' }
+        await $fetch(path, { method: 'PATCH', body: patch })
+      }
+      setIntent(null)
+    }, t(action === 'rotate' ? 'nodes.tokens.rotated' : 'nodes.tokens.settingsSaved'))
   }
 
-  const saveGHCR = async () => {
-    if (!login.trim() || !pat || busy) return
-    await call(async () => {
-      const updated = await $fetch<SharedGHCR>('/api/node-registry/tokens/ghcr', {
-        method: 'PUT', body: { username: login.trim(), token: pat },
-      })
-      setGhcr(updated)
-      setLogin(updated.username)
-      setPat('')
-    }, t('nodes.tokens.ghcrSaved'))
+  const copyOneTime = async () => {
+    try { await navigator.clipboard.writeText(oneTime); toast.success(t('nodes.tokenCopied')) }
+    catch { toast.error(t('nodes.copyUnavailable')) }
   }
 
-  const deleteGHCR = async () => {
-    if (!window.confirm(t('nodes.tokens.removeGHCRConfirm'))) return
-    await call(async () => {
-      const cleared = await $fetch<SharedGHCR>('/api/node-registry/tokens/ghcr', { method: 'DELETE' })
-      setGhcr(cleared)
-      setLogin('')
-      setPat('')
-    }, t('nodes.tokens.ghcrRemoved'))
-  }
-
-  if (!canRead) return <p className="p-6 text-muted-foreground">{t('nodes.logs.noAccess')}</p>
-
-  return (
-    <div className="grid min-w-0 gap-4 p-4 lg:grid-cols-2 lg:items-start">
-      <Card className="min-w-0 shadow-sm">
-        <CardHeader className="gap-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2"><KeyRound className="h-5 w-5" /><CardTitle>{t('nodes.tokens.discoveryTitle')}</CardTitle></div>
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => void load()}>
-              <RefreshCw className="mr-2 h-4 w-4" />{t('nodes.logs.reload')}
-            </Button>
-          </div>
-          <CardDescription>{t('nodes.tokens.discoveryDescription')}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {canCreate && (
-            <form className="space-y-3 rounded-lg border p-4" onSubmit={event => { event.preventDefault(); void createInvitation() }}>
-              <div className="space-y-1.5">
-                <Label htmlFor="discovery-label">{t('nodes.invitationLabel')}</Label>
-                <Input id="discovery-label" value={label} maxLength={120} required
-                  placeholder={t('nodes.invitationPlaceholder')}
-                  onChange={event => setLabel(event.target.value)} />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="discovery-lifetime">{t('nodes.tokens.lifetime')}</Label>
-                <select id="discovery-lifetime" className="border-input bg-background min-h-10 w-full rounded-md border px-3 text-sm"
-                  value={lifetime} onChange={event => setLifetime(event.target.value)}>
-                  <option value="0">{t('nodes.tokens.noExpiry')}</option>
-                  <option value="24">{t('nodes.tokens.oneDay')}</option>
-                  <option value="168">{t('nodes.tokens.sevenDays')}</option>
-                  <option value="720">{t('nodes.tokens.thirtyDays')}</option>
-                </select>
-              </div>
-              <label className="flex items-start gap-2 text-sm">
-                <Checkbox checked={autoApprove} onCheckedChange={value => setAutoApprove(value === true)} />
-                <span>{t('nodes.autoApproveNote')}</span>
-              </label>
-              <Button type="submit" disabled={busy || !label.trim()}>{t('nodes.createInvitation')}</Button>
-            </form>
-          )}
-          {oneTime && (
-            <div className="space-y-2 rounded-lg border border-primary/30 bg-primary/5 p-4" role="status">
-              <p className="flex items-center gap-2 text-sm font-medium"><CheckCircle2 className="h-4 w-4" />{t('nodes.tokenReady')}</p>
-              <Label htmlFor="discovery-once">DISCOVERY_TOKEN</Label>
-              <div className="flex flex-wrap gap-2">
-                <Input id="discovery-once" readOnly value={oneTime} autoComplete="off"
-                  onFocus={e => e.target.select()} className="min-w-0 flex-1 font-mono text-xs" />
-                <Button type="button" variant="outline" onClick={() => void copyOneTime()}>
-                  <ClipboardCopy className="mr-2 h-4 w-4" />{t('nodes.copyToken')}
-                </Button>
-              </div>
-              <p className="text-muted-foreground text-xs">{t('nodes.tokenOnceWarning')}</p>
-              <Button size="sm" variant="ghost" type="button" onClick={() => setOneTime('')}>{t('nodes.tokens.hideToken')}</Button>
-            </div>
-          )}
-          <div className="space-y-2">
-            <h3 className="font-medium text-sm">{t('nodes.invitationList')} ({invitations.length})</h3>
-            {invitations.length === 0 && <p className="text-muted-foreground text-sm">{t('nodes.tokens.emptyDiscovery')}</p>}
-            {invitations.map(item => {
-              const expired = Boolean(item.expires_at && new Date(item.expires_at).getTime() <= Date.now())
-              const active = item.revoked !== '1' && !expired
-              return <div key={item.id} className="space-y-3 rounded-lg border p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="min-w-0 break-words font-medium text-sm">{item.label}</p>
-                  <Badge variant={active ? 'green' : 'outline'}>
-                    {item.revoked === '1' ? t('nodes.invitationRevokedStatus') : expired ? t('nodes.tokens.expired') : t('nodes.tokens.active')}
-                  </Badge>
-                </div>
-                <p className="text-muted-foreground text-xs">
-                  {t('nodes.tokens.expiry')}: {item.expires_at ? new Date(item.expires_at).toLocaleString(i18n.language) : t('nodes.tokens.noExpiry')}
-                  {' · '}{item.auto_approve === '1' ? t('nodes.invitationAutoStatus') : t('nodes.invitationManualStatus')}
-                </p>
-                {canUpdate && <div className="flex flex-wrap gap-2">
-                  <Button size="sm" variant="outline" disabled={busy} onClick={() => void patchInvitation(item.id, { auto_approve: item.auto_approve !== '1' })}>
-                    {item.auto_approve === '1' ? t('nodes.tokens.disableAuto') : t('nodes.tokens.enableAuto')}
-                  </Button>
-                  <Button size="sm" variant="outline" disabled={busy} onClick={() => void patchInvitation(item.id, { enabled: item.revoked === '1' })}>
-                    {item.revoked === '1' ? t('nodes.tokens.enable') : t('nodes.tokens.disable')}
-                  </Button>
-                  <Button size="sm" variant="outline" disabled={busy}
-                    onClick={() => void patchInvitation(item.id, { lifetime_hours: lifetimeHours() ?? 0 })}>
-                    {t('nodes.tokens.extendExpiry')}
-                  </Button>
-                  <Button size="sm" variant="outline" disabled={busy} onClick={() => void rotateInvitation(item)}>{t('nodes.tokens.rotate')}</Button>
-                  <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setEditId(item.id); setEditLabel(item.label) }}>{t('nodes.tokens.rename')}</Button>
-                </div>}
-                {canUpdate && editId === item.id && <form className="flex flex-wrap gap-2" onSubmit={event => {
-                  event.preventDefault(); if (editLabel.trim()) void patchInvitation(item.id, { label: editLabel.trim() })
-                }}>
-                  <Input aria-label={t('nodes.tokens.rename')} className="min-w-0 flex-1" maxLength={120} value={editLabel}
-                    onChange={event => setEditLabel(event.target.value)} />
-                  <Button size="sm" type="submit" disabled={busy || !editLabel.trim()}>{t('nodes.tokens.save')}</Button>
-                </form>}
-              </div>
-            })}
-          </div>
-        </CardContent>
-      </Card>
-
-      <Card className="min-w-0 shadow-sm">
-        <CardHeader className="gap-2">
-          <div className="flex items-center gap-2"><Github className="h-5 w-5" /><CardTitle>{t('nodes.tokens.ghcrTitle')}</CardTitle></div>
-          <CardDescription>{t('nodes.tokens.ghcrDescription')}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {ghcr && <div className="flex flex-wrap items-center gap-2 rounded-lg bg-muted/30 p-3 text-sm">
-            {ghcr.configured ? <ShieldCheck className="h-4 w-4" /> : <ShieldOff className="h-4 w-4" />}
-            <Badge variant={ghcr.configured ? 'green' : 'outline'}>
-              {ghcr.configured ? t('nodes.tokens.ghcrConfigured') : t('nodes.tokens.ghcrMissing')}
-            </Badge>
-            <span className="min-w-0 break-all text-muted-foreground">{ghcr.repository}</span>
-          </div>}
-          <p className="text-muted-foreground text-sm">{t('nodes.tokens.ghcrAppliesToNodes')}</p>
-          {canUpdate && <form className="space-y-3" onSubmit={event => { event.preventDefault(); void saveGHCR() }}>
-            <div className="space-y-1.5">
-              <Label htmlFor="ghcr-username">{t('nodes.tokens.ghcrUsername')}</Label>
-              <Input id="ghcr-username" autoComplete="username" maxLength={128} value={login}
-                placeholder="GitHub username" onChange={e => setLogin(e.target.value)} />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="ghcr-pat">{t('nodes.tokens.ghcrToken')}</Label>
-              <Input id="ghcr-pat" type="password" autoComplete="new-password" maxLength={1024}
-                value={pat} onChange={e => setPat(e.target.value)} placeholder={t('nodes.tokens.ghcrTokenPlaceholder')} />
-              <p className="text-muted-foreground text-xs">{t('nodes.tokens.ghcrNeverReadable')}</p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={busy || !pat || !login.trim()}>
-                {ghcr?.configured ? t('nodes.tokens.replaceGHCR') : t('nodes.tokens.saveGHCR')}
-              </Button>
-              {ghcr?.configured && <Button type="button" variant="outline" disabled={busy} onClick={() => void deleteGHCR()}>
-                {t('nodes.tokens.removeGHCR')}
-              </Button>}
-            </div>
-          </form>}
-          {ghcr?.updated_at && <p className="text-muted-foreground text-xs">
-            {t('nodes.tokens.lastChanged')}: {new Date(ghcr.updated_at).toLocaleString(i18n.language)}
-          </p>}
-          <p className="text-muted-foreground text-xs">{t('nodes.tokens.readPackagesHint')}</p>
-        </CardContent>
-      </Card>
-      {error && <p role="alert" className="text-destructive text-sm lg:col-span-2">{error}</p>}
+  if (!canRead) return <p className="p-4 text-sm text-muted-foreground">{t('nodes.logs.noAccess')}</p>
+  const disabled = busy || loading || loadError
+  return <section className="min-w-0 space-y-3 px-4 py-3">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <span className="text-sm text-muted-foreground">{t('nodes.invitationList')} {invitations && '(' + invitations.length + ')'}</span>
+      <div className="flex items-center gap-2">
+        <Button size="sm" variant="outline" disabled={busy || loading} onClick={() => void load()}>{tr('refresh')}</Button>
+        {canCreate && <Button size="sm" disabled={disabled || !!oneTime} aria-expanded={createOpen}
+          onClick={() => setCreateOpen(value => !value)}><Plus className="size-4" />{t('nodes.createInvitation')}</Button>}
+      </div>
     </div>
-  )
+    {loadError && <p role="alert" className="text-sm text-destructive">{t('nodes.tokens.loadError')}</p>}
+    {actionError && <p role="alert" className="text-sm text-destructive">{t('nodes.tokens.actionError')}</p>}
+    {canCreate && createOpen && <form className="max-w-3xl space-y-3 rounded-md border p-3" onSubmit={event => { event.preventDefault(); void createInvitation() }}>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1"><Label htmlFor="discovery-label">{t('nodes.invitationLabel')}</Label>
+          <Input id="discovery-label" value={label} maxLength={120} required onChange={event => setLabel(event.target.value)} />
+        </div>
+        <LifetimeSelect id="discovery-lifetime" value={lifetime} onChange={setLifetime} disabled={disabled} />
+      </div>
+      <label className="flex items-start gap-2 text-sm"><Checkbox checked={autoApprove} onCheckedChange={value => setAutoApprove(value === true)} />
+        <span>{t('nodes.autoApproveNote')}</span></label>
+      <div className="flex justify-end gap-2">
+        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setCreateOpen(false)}>{t('cancel')}</Button>
+        <Button type="submit" size="sm" disabled={disabled || !label.trim() || !!oneTime}>{t('nodes.createInvitation')}</Button>
+      </div>
+    </form>}
+    {oneTime && <div className="max-w-3xl space-y-2 rounded-md border p-3" role="status">
+      <p className="text-sm font-medium">{t('nodes.tokenReady')}</p>
+      <div className="flex flex-wrap gap-2">
+        <Input aria-label="DISCOVERY_TOKEN" readOnly value={oneTime} autoComplete="off" onFocus={event => event.target.select()} className="min-w-0 flex-1 font-mono text-xs" />
+        <Button size="sm" variant="outline" onClick={() => void copyOneTime()}><ClipboardCopy className="size-4" />{t('nodes.copyToken')}</Button>
+        <Button size="sm" variant="ghost" onClick={() => setOneTime('')}>{t('nodes.tokens.hideToken')}</Button>
+      </div>
+      <p className="text-xs text-muted-foreground">{t('nodes.tokenOnceWarning')}</p>
+    </div>}
+    {loading && !invitations && <p role="status" className="text-sm text-muted-foreground">{t('nodes.workspace.loading')}</p>}
+    {invitations && invitations.length === 0 && <p className="py-2 text-sm text-muted-foreground">{t('nodes.tokens.emptyDiscovery')}</p>}
+    {!!invitations?.length && <div className="min-w-0 rounded-md border">
+      <Table className="min-w-[590px]"><TableHeader><TableRow>
+        <TableHead>{t('nodes.invitationLabel')}</TableHead><TableHead>{t('nodes.workspace.state')}</TableHead>
+        <TableHead>{t('nodes.tokens.expiry')}</TableHead><TableHead>{tr('approval')}</TableHead>
+        {canUpdate && <TableHead className="text-end">{t('nodes.workspace.action')}</TableHead>}
+      </TableRow></TableHeader><TableBody>{invitations.map(item => {
+        const expired = !!item.expires_at && new Date(item.expires_at).getTime() <= Date.now()
+        const active = item.revoked !== '1' && !expired
+        const actions: InvitationAction[] = [item.auto_approve === '1' ? 'autoOff' : 'autoOn', item.revoked === '1' ? 'enable' : 'disable', 'extend', 'rotate', 'rename']
+        return <TableRow key={item.id}>
+          <TableCell className="break-words font-medium">{item.label}</TableCell>
+          <TableCell><Badge variant={active ? 'green' : 'outline'}>{item.revoked === '1' ? t('nodes.invitationRevokedStatus') : expired ? t('nodes.tokens.expired') : t('nodes.tokens.active')}</Badge></TableCell>
+          <TableCell className="whitespace-nowrap text-xs tabular-nums">{item.expires_at ? new Date(item.expires_at).toLocaleString(i18n.language) : t('nodes.tokens.noExpiry')}</TableCell>
+          <TableCell className="text-xs">{item.auto_approve === '1' ? t('nodes.invitationAutoStatus') : t('nodes.invitationManualStatus')}</TableCell>
+          {canUpdate && <TableCell className="text-end">
+            <DropdownMenu><DropdownMenuTrigger asChild><Button size="icon-md" variant="ghost" disabled={disabled} aria-label={t('nodes.workspace.action') + ': ' + item.label}><MoreHorizontal className="size-4" /></Button></DropdownMenuTrigger>
+              <DropdownMenuContent align="end">{actions.map(action => <DropdownMenuItem key={action} disabled={action === 'rotate' && !!oneTime}
+                onSelect={() => ask(item, action)}>{t('nodes.tokens.' + actionKeys[action])}</DropdownMenuItem>)}</DropdownMenuContent>
+            </DropdownMenu>
+          </TableCell>}
+        </TableRow>
+      })}</TableBody></Table>
+    </div>}
+    <AlertDialog open={intent !== null} onOpenChange={open => { if (!open && !busy) setIntent(null) }}>
+      <AlertDialogContent><AlertDialogHeader>
+        <AlertDialogTitle>{intent && t('nodes.tokens.' + actionKeys[intent.action])}</AlertDialogTitle>
+        <AlertDialogDescription>{intent?.item.label}{intent?.action === 'rotate' && ' — ' + t('nodes.tokens.rotateConfirm', { name: intent.item.label })}
+          {intent?.action === 'autoOn' && ' — ' + t('nodes.autoApproveNote')}
+        </AlertDialogDescription>
+      </AlertDialogHeader>
+      {intent?.action === 'rename' && <Input aria-label={t('nodes.tokens.rename')} value={editLabel} maxLength={120} onChange={event => setEditLabel(event.target.value)} />}
+      {(intent?.action === 'extend' || intent?.action === 'rotate') && <LifetimeSelect id="invitation-action-lifetime" value={actionLifetime} onChange={setActionLifetime} disabled={busy} />}
+      {actionError && <p role="alert" className="text-sm text-destructive">{t('nodes.tokens.actionError')}</p>}
+      <AlertDialogFooter><AlertDialogCancel disabled={busy}>{t('cancel')}</AlertDialogCancel>
+        <AlertDialogAction disabled={disabled || (intent?.action === 'rename' && !editLabel.trim())}
+          onClick={event => { event.preventDefault(); void applyIntent() }}>{t('nodes.blazecore.confirm')}</AlertDialogAction>
+      </AlertDialogFooter></AlertDialogContent>
+    </AlertDialog>
+  </section>
 }

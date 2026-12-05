@@ -1,8 +1,11 @@
-import type { Dispatch, SetStateAction } from 'react'
+import { useState, type Dispatch, type SetStateAction } from 'react'
 import { Link } from 'react-router'
+import { MoreHorizontal, Plus } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { OFFICIAL_NODE_REPOSITORY } from './node-release-image'
 
 export type NodeRegistryProfile = {
@@ -15,64 +18,75 @@ export type NodeRegistryProfile = {
 }
 
 export type RegistryDraft = { repository: string; username: string; password: string }
-
 type Props = {
   profiles: NodeRegistryProfile[] | undefined
   draft: RegistryDraft
   setDraft: Dispatch<SetStateAction<RegistryDraft>>
   busy: boolean
   canUpdate: boolean
-  onSave: (draft: RegistryDraft) => void
+  onSave: (draft: RegistryDraft) => Promise<boolean>
   onSetDefault: (repository: string) => void
   onDelete: (repository: string) => void
+  onRefresh: () => void
 }
 
-/** Per-Node registry settings. Password fields are write-only; the API returns only credential presence. */
-export function NodeRegistryCredentials({ profiles, draft, setDraft, busy, canUpdate, onSave, onSetDefault, onDelete }: Props) {
-  const resolved = profiles ?? [{
-    repository: OFFICIAL_NODE_REPOSITORY, username: '', has_credentials: false,
-    official: true, is_default: true,
-  }]
-  return (
-    <section className="space-y-4 rounded-md border p-3" aria-label="Registry этой Node">
-      <div className="space-y-1">
-        <h3 className="text-sm font-semibold">Registry этой Node</h3>
-        <p className="text-xs text-muted-foreground">Доступ к образам для одной Node. Пароли сохраняются на сервере и не отображаются повторно.</p>
+/** Registry settings for one server. Never infer credential state before a successful read. */
+export function NodeRegistryCredentials({ profiles, draft, setDraft, busy, canUpdate, onSave, onSetDefault, onDelete, onRefresh }: Props) {
+  const [adding, setAdding] = useState(false)
+  const editing = adding || !!draft.repository
+  const clearDraft = () => { setAdding(false); setDraft({ repository: '', username: '', password: '' }) }
+  return <section className="min-w-0 space-y-3" aria-label="Реестры образов сервера">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <Link to="/nodes/registries" className="text-sm text-primary hover:underline">Общий доступ к образам</Link>
+      <div className="flex gap-2">
+        <Button size="sm" variant="outline" disabled={busy} onClick={onRefresh}>Обновить</Button>
+        {canUpdate && <Button size="sm" disabled={busy || !profiles || editing} onClick={() => setAdding(true)}><Plus className="size-4" />Добавить реестр</Button>}
       </div>
-      <div className="space-y-2">
-        {resolved.map(profile => <div key={profile.repository} className="flex min-w-0 flex-wrap items-center gap-2 rounded-md border p-3 text-xs">
-          <span className="min-w-0 flex-1 break-all font-mono">{profile.repository}</span>
-          <span className="text-muted-foreground">{profile.has_credentials
-            ? profile.credential_scope === 'shared' ? 'Общий GHCR доступ' : 'Авторизация настроена'
-            : 'Без авторизации'}</span>
-          {profile.is_default && <Badge variant="secondary">Основной</Badge>}
-          {canUpdate && !profile.is_default && <Button type="button" size="sm" variant="outline" disabled={busy}
-            onClick={() => onSetDefault(profile.repository)}>Основной</Button>}
-          {profile.official && <Link className="text-primary underline underline-offset-2" to="/nodes/tokens">Общий GHCR токен</Link>}
-          {canUpdate && !profile.official && <Button type="button" size="sm" variant="outline"
-            onClick={() => setDraft({ repository: profile.repository, username: profile.username, password: '' })}>Изменить</Button>}
-          {canUpdate && (!profile.official || profile.credential_scope === 'node') && <Button type="button" size="sm"
-            variant="ghost" disabled={busy} onClick={() => onDelete(profile.repository)}>
-            {profile.official ? 'Сбросить локальный доступ' : 'Удалить'}
-          </Button>}
-        </div>)}
-      </div>
-      {canUpdate && <div className="space-y-2 border-t pt-3">
-        <h4 className="text-sm font-medium">{draft.repository ? 'Настроить Registry' : 'Добавить Registry'}</h4>
-        <Input aria-label="Репозиторий Registry этой Node" placeholder="registry.example.com/waylane/node"
-          value={draft.repository} maxLength={55}
-          onChange={event => setDraft(previous => ({ ...previous, repository: event.target.value }))} />
-        <div className="grid gap-2 sm:grid-cols-2">
-          <Input aria-label="Логин Registry этой Node" placeholder="Имя пользователя (необязательно)"
-            value={draft.username} maxLength={128} autoComplete="off"
-            onChange={event => setDraft(previous => ({ ...previous, username: event.target.value }))} />
-          <Input aria-label="Пароль Registry этой Node" type="password" autoComplete="new-password"
-            placeholder="Пароль (пусто — сохранить прежний)" value={draft.password} maxLength={1024}
-            onChange={event => setDraft(previous => ({ ...previous, password: event.target.value }))} />
-        </div>
-        <Button type="button" size="sm" disabled={busy || !draft.repository.trim() || draft.repository.trim() === OFFICIAL_NODE_REPOSITORY}
-          onClick={() => onSave(draft)}>Сохранить Registry</Button>
+    </div>
+    {!profiles ? <p role="status" className="text-sm text-muted-foreground">Сведения о реестрах ещё не получены.</p> :
+      <div className="min-w-0 rounded-md border">
+        <Table className="min-w-[530px]"><TableHeader><TableRow>
+          <TableHead>Репозиторий</TableHead><TableHead>Доступ</TableHead><TableHead>Назначение</TableHead>
+          {canUpdate && <TableHead className="text-end">Действия</TableHead>}
+        </TableRow></TableHeader><TableBody>
+          {profiles.map(profile => <TableRow key={profile.repository}>
+            <TableCell className="break-all font-medium">{profile.repository}</TableCell>
+            <TableCell className="text-sm">{profile.has_credentials
+              ? profile.credential_scope === 'shared' ? 'Общий' : 'Индивидуальный'
+              : 'Без авторизации'}</TableCell>
+            <TableCell>{profile.is_default ? <Badge variant="secondary">Основной</Badge> : '—'}</TableCell>
+            {canUpdate && <TableCell className="text-end">
+              {(!profile.is_default || !profile.official || profile.credential_scope === 'node') && <DropdownMenu>
+                <DropdownMenuTrigger asChild><Button size="icon-md" variant="ghost" disabled={busy} aria-label={'Действия: ' + profile.repository}><MoreHorizontal className="size-4" /></Button></DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {!profile.is_default && <DropdownMenuItem onSelect={() => onSetDefault(profile.repository)}>Сделать основным</DropdownMenuItem>}
+                  {!profile.official && <DropdownMenuItem onSelect={() => { setAdding(false); setDraft({ repository: profile.repository, username: profile.username, password: '' }) }}>Изменить</DropdownMenuItem>}
+                  {(!profile.official || profile.credential_scope === 'node') && <DropdownMenuItem onSelect={() => onDelete(profile.repository)}>{profile.official ? 'Сбросить локальный доступ' : 'Удалить'}</DropdownMenuItem>}
+                </DropdownMenuContent>
+              </DropdownMenu>}
+            </TableCell>}
+          </TableRow>)}
+        </TableBody></Table>
       </div>}
-    </section>
-  )
+    {canUpdate && profiles && editing && <form className="max-w-3xl space-y-3 rounded-md border p-3" onSubmit={event => {
+      event.preventDefault()
+      if (!busy && draft.repository.trim() && draft.repository.trim() !== OFFICIAL_NODE_REPOSITORY) { void onSave(draft).then(saved => { if (saved) setAdding(false) }) }
+    }}>
+      <h3 className="text-sm font-medium">{adding ? 'Новый реестр' : 'Изменить реестр'}</h3>
+      <Input aria-label="Репозиторий Registry этой Node" placeholder="registry.example.com/waylane/node"
+        value={draft.repository} maxLength={55} disabled={busy || !adding}
+        onChange={event => setDraft(previous => ({ ...previous, repository: event.target.value }))} />
+      <div className="grid gap-2 sm:grid-cols-2">
+        <Input aria-label="Логин Registry этой Node" placeholder="Имя пользователя" value={draft.username}
+          maxLength={128} autoComplete="off" disabled={busy} onChange={event => setDraft(previous => ({ ...previous, username: event.target.value }))} />
+        <Input aria-label="Пароль Registry этой Node" type="password" autoComplete="new-password" maxLength={1024}
+          placeholder="Пароль (пусто — сохранить прежний)" value={draft.password} disabled={busy}
+          onChange={event => setDraft(previous => ({ ...previous, password: event.target.value }))} />
+      </div>
+      <div className="flex justify-end gap-2">
+        <Button size="sm" type="button" variant="outline" disabled={busy} onClick={clearDraft}>Отмена</Button>
+        <Button size="sm" type="submit" disabled={busy || !draft.repository.trim() || draft.repository.trim() === OFFICIAL_NODE_REPOSITORY}>Сохранить</Button>
+      </div>
+    </form>}
+  </section>
 }

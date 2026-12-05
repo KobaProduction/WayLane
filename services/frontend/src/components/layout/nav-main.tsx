@@ -16,6 +16,13 @@ import {
 import { NavLink, useLocation } from 'react-router'
 import { useTranslation } from 'react-i18next'
 
+type NavMatch = { url: string; matchPrefix?: boolean; matchPaths?: readonly string[] }
+
+export function navigationItemActive(pathname: string, item: NavMatch) {
+  const match = (base: string) => pathname === base || pathname.startsWith(base.replace(/\/$/, '') + '/')
+  return pathname === item.url || (!!item.matchPrefix && match(item.url)) || !!item.matchPaths?.some(match)
+}
+
 export function NavMain({
   items,
 }: {
@@ -30,6 +37,7 @@ export function NavMain({
       icon: LucideIcon
       /** When true, highlight for paths under `url` (e.g. /nodes/cores/123). */
       matchPrefix?: boolean
+      matchPaths?: readonly string[]
     }[]
   }[]
 }) {
@@ -46,12 +54,12 @@ export function NavMain({
       <SidebarGroupLabel>{t('platform')}</SidebarGroupLabel>
       <SidebarMenu>
         {items.map(item => (
-          <Collapsible key={item.title} defaultOpen={item.isActive || location.pathname.startsWith(item.url)}>
+          <Collapsible key={item.title} defaultOpen={item.isActive || location.pathname.startsWith(item.url) || item.items?.some(sub => navigationItemActive(location.pathname, sub))}>
             <SidebarMenuItem>
               <CollapsibleTrigger asChild>
                 <NavLink to={item.url} onClick={handleNavigation}>
                   {({ isActive }) => (
-                    <SidebarMenuButton tooltip={t(item.title)} isActive={isActive}>
+                    <SidebarMenuButton tooltip={t(item.title)} isActive={isActive || item.items?.some(sub => navigationItemActive(location.pathname, sub))}>
                       <item.icon />
                       <span>{t(item.title)}</span>
                     </SidebarMenuButton>
@@ -69,8 +77,7 @@ export function NavMain({
                   <CollapsibleContent>
                     <SidebarMenuSub>
                       {item.items?.map(subItem => {
-                        const base = subItem.url.replace(/\/$/, '')
-                        const subActive = location.pathname === subItem.url || (subItem.matchPrefix && (location.pathname === base || location.pathname.startsWith(`${base}/`)))
+                        const subActive = navigationItemActive(location.pathname, subItem)
                         return (
                           <SidebarMenuSubItem key={subItem.title}>
                             <SidebarMenuSubButton asChild className="flex h-8 items-center gap-2" isActive={subActive}>
