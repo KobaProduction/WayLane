@@ -110,9 +110,13 @@ func parseXrayTrafficStats(raw []byte) ([]xrayTrafficSample, error) {
 	return result, nil
 }
 
-func readXrayTraffic(ctx context.Context, socket string) (map[string]any, error) {
+func readXrayTraffic(ctx context.Context, socket, stateDir string) (map[string]any, error) {
 	if socket != "/run/user/1000/docker.sock" {
 		return nil, errors.New("unexpected private Docker socket")
+	}
+	address, err := runtimeXrayControlAddress(stateDir)
+	if err != nil {
+		return nil, err
 	}
 	checkCtx, stop := context.WithTimeout(ctx, 3*time.Second)
 	defer stop()
@@ -129,7 +133,7 @@ func readXrayTraffic(ctx context.Context, socket string) (map[string]any, error)
 	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(queryCtx, "docker", "--host", "unix://"+socket, "exec", xrayChildName,
-		"/usr/local/bin/xray", "api", "statsquery", "-s", xrayControlAddress, "-pattern", "user>>>", "-reset=false")
+		"/usr/local/bin/xray", "api", "statsquery", "-s", xrayControlTarget(address), "-pattern", "user>>>", "-reset=false")
 	var output limitedStatsBuffer
 	cmd.Stdout = &output
 	if err = cmd.Run(); err != nil {

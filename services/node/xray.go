@@ -97,12 +97,12 @@ func writePrivateFile(path string, content []byte) error {
 // files that are read-only in the child. The ordinary desired config, Agent
 // state JSON and the admin API NEVER contain the injected private key.
 func materializeXrayTLS(dir string, generation int, raw json.RawMessage,
-	materials []xrayTLSMaterial) (json.RawMessage, error) {
+	materials []xrayTLSMaterial, address string) (json.RawMessage, error) {
 	// Agent owns the internal gRPC control API. It is available only from
-	// within the Xray child container through loopback, never on the host.
+	// within the Xray child container through its private Unix socket.
 	// Even cores with no TLS bindings need this for live routing/user updates.
 	if len(materials) == 0 {
-		return injectXrayControlAPI(raw)
+		return injectXrayControlAPI(raw, address)
 	}
 	if generation < 1 || len(materials) > 64 {
 		return nil, errors.New("invalid Xray certificate generation")
@@ -189,7 +189,7 @@ func materializeXrayTLS(dir string, generation int, raw json.RawMessage,
 	if err != nil {
 		return nil, err
 	}
-	return injectXrayControlAPI(materialized)
+	return injectXrayControlAPI(materialized, address)
 }
 
 func readXrayState(dir string) (xrayLocalState, error) {
@@ -252,7 +252,7 @@ func startXrayContainer(ctx context.Context, socket, image, configFile string) e
 		"run", "-d", "--name", xrayChildName,
 		"--restart", "on-failure:3", "--network", "host",
 		"--read-only", "--cap-drop", "ALL",
-		"--security-opt", "no-new-privileges",
+		"--security-opt", "no-new-privileges", "--tmpfs", xrayControlTmpfs,
 		"--user", "0:0",
 		"--mount", "type=bind,source="+configFile+",target=/usr/local/etc/xray/config.json,readonly",
 		"--mount", "type=bind,source="+filepath.Dir(configFile)+",target=/etc/waylane-xray,readonly",
@@ -288,7 +288,14 @@ func applyXrayDesired(ctx context.Context, socket, dir string, current xrayLocal
 	if err := validXrayConfig(desired.Config); err != nil {
 		return next, err
 	}
-	materialized, err := materializeXrayTLS(dir, desired.Generation, desired.Config, desired.TLSCertificates)
+	address := xrayControlSocket
+	if desired.Action == "reconfigure" {
+		address, err = runtimeXrayControlAddress(dir)
+		if err != nil {
+			return next, errLiveRequiresRestart
+		}
+	}
+	materialized, err := materializeXrayTLS(dir, desired.Generation, desired.Config, desired.TLSCertificates, address)
 	if err != nil {
 		return next, err
 	}
@@ -311,7 +318,7 @@ func applyXrayDesired(ctx context.Context, socket, dir string, current xrayLocal
 	}
 	err = dockerXray(ctx, socket, 45*time.Second,
 		"run", "--rm", "--network", "host", "--read-only",
-		"--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--tmpfs", xrayControlTmpfs,
 		"--user", "0:0",
 		"--mount", "type=bind,source="+staged+",target=/usr/local/etc/xray/config.json,readonly",
 		"--mount", "type=bind,source="+filepath.Dir(staged)+",target=/etc/waylane-xray,readonly",
@@ -360,6 +367,7 @@ func applyXrayDesired(ctx context.Context, socket, dir string, current xrayLocal
 		restorePrevious()
 		return next, err
 	}
+
 	if err := startXrayContainer(ctx, socket, image, configFile); err != nil {
 		restorePrevious()
 		return next, err
@@ -380,6 +388,13 @@ func applyXrayDesired(ctx context.Context, socket, dir string, current xrayLocal
 		_ = dockerXray(ctx, socket, 15*time.Second, "rm", "-f", xrayChildName)
 		restorePrevious()
 		return next, errors.New("Xray failed its post-start readiness check")
+	}
+	// Require the child to answer its own private control API after startup.
+	if err := dockerXray(ctx, socket, 8*time.Second, "exec", xrayChildName,
+		"/usr/local/bin/xray", "api", "statsquery", "-s", xrayControlTarget(address), "-pattern", "user>>>", "-reset=false"); err != nil {
+		_ = dockerXray(ctx, socket, 15*time.Second, "rm", "-f", xrayChildName)
+		restorePrevious()
+		return next, errors.New("Xray private control API failed readiness")
 	}
 	next.Status = "running"
 	next.ImageVersion = desired.ImageVersion

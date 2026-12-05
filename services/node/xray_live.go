@@ -1,7 +1,8 @@
 package main
 
 // Xray live control runs exclusively from the Agent through its own private
-// rootless Docker socket. Nothing binds the Xray gRPC API to a host-facing port.
+// rootless Docker socket. New children use a private Unix socket; existing
+// legacy children retain their materialized loopback API until replacement.
 import (
 	"bytes"
 	"context"
@@ -16,12 +17,14 @@ import (
 	"time"
 )
 
-const xrayControlAddress = "127.0.0.1:10085"
 const xrayControlTag = "waylane-agent-control"
 
 var errLiveRequiresRestart = errors.New("Xray process requires an explicit core restart to enable this change")
 
-func injectXrayControlAPI(raw json.RawMessage) (json.RawMessage, error) {
+func injectXrayControlAPI(raw json.RawMessage, address string) (json.RawMessage, error) {
+	if err := validateXrayControlAddress(address); err != nil {
+		return nil, err
+	}
 	var config map[string]any
 	if err := json.Unmarshal(raw, &config); err != nil {
 		return nil, err
@@ -30,8 +33,8 @@ func injectXrayControlAPI(raw json.RawMessage) (json.RawMessage, error) {
 		return nil, errors.New("empty Xray config")
 	}
 	expected := map[string]any{
-		"tag": xrayControlTag, "listen": xrayControlAddress,
-		"services": []string{"HandlerService", "RoutingService", "StatsService"},
+		"tag": xrayControlTag, "listen": address,
+		"services": xrayControlServices,
 	}
 	if existing, ok := config["api"]; ok {
 		b, _ := json.Marshal(existing)
@@ -85,14 +88,6 @@ func configObject(parent map[string]any, key string) (map[string]any, error) {
 	return object, nil
 }
 
-func hasXrayControlAPI(config map[string]json.RawMessage) bool {
-	var api struct {
-		Tag    string `json:"tag"`
-		Listen string `json:"listen"`
-	}
-	return json.Unmarshal(config["api"], &api) == nil &&
-		api.Tag == xrayControlTag && api.Listen == xrayControlAddress
-}
 func xrayTags(config map[string]json.RawMessage, field string) (map[string]json.RawMessage, error) {
 	var entries []json.RawMessage
 	if err := json.Unmarshal(config[field], &entries); err != nil {
@@ -292,7 +287,9 @@ func applyXrayLive(ctx context.Context, socket, dir string, current xrayLocalSta
 	if json.Unmarshal(before, &old) != nil || json.Unmarshal(newRuntime, &next) != nil {
 		return errors.New("live Xray config malformed")
 	}
-	if !hasXrayControlAPI(old) || !hasXrayControlAPI(next) {
+	address, oldErr := xrayControlAddressFromConfig(old)
+	nextAddress, nextErr := xrayControlAddressFromConfig(next)
+	if oldErr != nil || nextErr != nil || address != nextAddress {
 		return errLiveRequiresRestart
 	}
 	if err := checkLiveFields(old, next); err != nil {
@@ -339,7 +336,8 @@ func applyXrayLive(ctx context.Context, socket, dir string, current xrayLocalSta
 		call := append([]string{"exec", xrayChildName, "/usr/local/bin/xray", "api"}, args...)
 		return dockerXray(ctx, socket, 12*time.Second, call...)
 	}
-	base := []string{"-s", xrayControlAddress}
+	target := xrayControlTarget(address)
+	base := []string{"-s", target}
 	// Undo is local and bounded. If an API mutation fails, best-effort
 	// reverse actions restore the preceding active router/handlers.
 	var undos []func() error
@@ -391,7 +389,7 @@ func applyXrayLive(ctx context.Context, socket, dir string, current xrayLocalSta
 							Email string `json:"email"`
 						}
 						_ = json.Unmarshal(user, &identity)
-						if err := api("rmu", "-s", xrayControlAddress, "-tag="+tag, identity.Email); err != nil {
+						if err := api("rmu", "-s", target, "-tag="+tag, identity.Email); err != nil {
 							return rollback(err)
 						}
 						// Re-adding the old account is a private file-backed op.
@@ -399,21 +397,21 @@ func applyXrayLive(ctx context.Context, socket, dir string, current xrayLocalSta
 						if err != nil {
 							return rollback(err)
 						}
-						undos = append(undos, func() error { return api("adu", "-s", xrayControlAddress, file) })
+						undos = append(undos, func() error { return api("adu", "-s", target, file) })
 					}
 					for _, user := range additions {
 						file, err := makeFile("inbounds", makeUserDeltaInbound(after, user))
 						if err != nil {
 							return rollback(err)
 						}
-						if err := api("adu", "-s", xrayControlAddress, file); err != nil {
+						if err := api("adu", "-s", target, file); err != nil {
 							return rollback(err)
 						}
 						var identity struct {
 							Email string `json:"email"`
 						}
 						_ = json.Unmarshal(user, &identity)
-						undos = append(undos, func() error { return api("rmu", "-s", xrayControlAddress, "-tag="+tag, identity.Email) })
+						undos = append(undos, func() error { return api("rmu", "-s", target, "-tag="+tag, identity.Email) })
 					}
 					continue
 				}

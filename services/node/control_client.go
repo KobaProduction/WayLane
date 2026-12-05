@@ -173,7 +173,7 @@ func controlTelemetryPayload(state string) (map[string]any, error) {
 }
 func runControlStream(ctx context.Context, stream binaryStream, ident identity, state, socket string) error {
 	drivers := map[string]coreDriver{
-		"xray/default": xrayCoreDriver{socket: socket, stateDir: state},
+		"xray/default": &xrayCoreDriver{socket: socket, stateDir: state},
 	}
 	// Driver availability depends on the supported image platform, not the
 	// Panel environment. Only an explicit desired command starts an AWG core.
@@ -277,8 +277,8 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 				// Keep statistics on the existing authenticated binary WSS.
 				// A missing/disabled StatsService must not interrupt heartbeat or
 				// cause a spurious Node reconnect. Never use counter reset.
-				if xray, registered := drivers["xray/default"].(xrayCoreDriver); registered {
-					if traffic, err := readXrayTraffic(ctx, xray.socket); err == nil && traffic != nil {
+				if xray, registered := drivers["xray/default"].(*xrayCoreDriver); registered {
+					if traffic, err := xray.readTraffic(ctx); err == nil && traffic != nil {
 						usage, encodeErr := newControlMessage(ident.UUID, "usage", "xray/default", 0, traffic)
 						if encodeErr == nil && send(usage) != nil {
 							return

@@ -53,7 +53,7 @@ func TestControlRejectsUnregisteredAmneziaCore(t *testing.T) {
 			CoreID: "awg/default", Generation: 1},
 	}}
 	err := runControlStreamDrivers(context.Background(), mock, identity{UUID: uuid}, t.TempDir(),
-		map[string]coreDriver{"xray/default": xrayCoreDriver{socket: "/run/user/1000/docker.sock", stateDir: t.TempDir()}})
+		map[string]coreDriver{"xray/default": &xrayCoreDriver{socket: "/run/user/1000/docker.sock", stateDir: t.TempDir()}})
 	if err == nil || !strings.Contains(err.Error(), "unknown core") {
 		t.Fatalf("unimplemented AWG driver must fail closed: %v", err)
 	}

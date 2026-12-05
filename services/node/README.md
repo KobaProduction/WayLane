@@ -69,7 +69,17 @@ does not interrupt heartbeat. Existing Xray configurations without the
 required stats/policy fields may need an explicit Core restart; do not
 restart them automatically during Node update. Backend usage cursors remain
 diagnostic until the separately accepted commercial billing contract applies.
-Never expose the private StatsService port publicly.
+New Xray children listen for local Handler/Routing/StatsService commands on
+`/run/waylane-xray/control.sock`, inside a child-private mode-0700 tmpfs.
+No host TCP control port is allocated. Two Node installations on the same
+physical host can use the same private pathname without sharing counters or
+handlers. Local CLI calls derive their target from the materialized runtime
+config. Existing children with the former reserved `127.0.0.1:10085` API
+remain compatible until an explicit Core replacement; a Node upgrade or
+live reconfiguration never implicitly restarts or changes that child.
+Statistics are skipped during desired-state mutations, not during heartbeat.
+An explicit replacement validates the new private control API before reporting
+running; the existing rollback configuration keeps its original endpoint.
 
 ### Explicit Node image releases and reconnect (independent of Agent and Cores)
 
