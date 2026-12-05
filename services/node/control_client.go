@@ -158,6 +158,9 @@ func controlTelemetryPayload(state string) (map[string]any, error) {
 	if awgDriverSupported() {
 		capabilities = append(capabilities, "awg.protobuf.binary", "awg.peer.endpoint.v1")
 	}
+	if blazeDriverSupported() {
+		capabilities = append(capabilities, blazeCapability)
+	}
 	check, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	raw, err := json.Marshal(map[string]any{"node_version": version,
@@ -179,6 +182,9 @@ func runControlStream(ctx context.Context, stream binaryStream, ident identity, 
 	// Panel environment. Only an explicit desired command starts an AWG core.
 	if awgDriverSupported() {
 		drivers["awg/default"] = awgCoreDriver{engine: newAWGChildRuntime(state, socket), stateDir: state}
+	}
+	if blazeDriverSupported() {
+		drivers[blazeCoreID] = &blazeCoreDriver{engine: newBlazeRuntime(state, socket), stateDir: state}
 	}
 	return runControlStreamDrivers(ctx, stream, ident, state, drivers)
 }

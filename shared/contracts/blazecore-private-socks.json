@@ -1,0 +1,10 @@
+[
+  {
+    "name": "waylane-blazecore-pilot",
+    "path": "/run/waylane-blazecore/proxy.sock",
+    "protocol": {
+      "type": "socks",
+      "udp_enabled": false
+    }
+  }
+]

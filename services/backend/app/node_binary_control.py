@@ -21,11 +21,16 @@ from app.controlpb import control_pb2 as pb
 from app.db.base import SessionLocal, begin_immediate_if_sqlite
 from app.db.models import (
     node_agent_awg_desired,
+    node_agent_blazecore_desired,
     node_agent_operations,
     node_agent_registrations,
     node_agent_xray_desired,
 )
 from app.node_awg_contract import AWG_ENDPOINT_CAPABILITY, requires_peer_endpoint
+from app.node_blazecore_contract import (
+    BLAZE_CAPABILITY, BLAZE_CORE_ID, BLAZE_ERROR_CODES, BLAZE_MAX_GENERATION,
+    blaze_pilot_config, valid_blaze_image,
+)
 from app.node_events import append_node_event
 from app.observability.operations import emit
 
@@ -106,6 +111,7 @@ class AgentBinarySession:
         self._last_xray_state = None
         self._last_sent_generation = 0
         self._last_sent_awg_generation = 0
+        self._last_sent_blaze_generation = 0
         self._last_sent_operation_generation = 0
         self._last_sent_operation_at = 0.0
         self._session_capabilities: set[str] = set()
@@ -215,31 +221,42 @@ class AgentBinarySession:
             async with SessionLocal() as db:
                 await accept_node_operation_report(db, self.node_uuid, message.generation, report)
         elif message.kind == "result":
-            if message.core_id not in (CORE_ID, "awg/default") or message.generation <= 0:
+            if message.core_id not in (CORE_ID, "awg/default", BLAZE_CORE_ID) or message.generation <= 0:
                 raise ValueError("unknown core result")
             if message.status not in {"running", "stopped", "error", "requires_restart"}:
                 raise ValueError("invalid core status")
-            desired_table = node_agent_awg_desired if message.core_id == "awg/default" else node_agent_xray_desired
+            if message.core_id == BLAZE_CORE_ID:
+                if (BLAZE_CAPABILITY not in self._session_capabilities
+                        or message.generation > BLAZE_MAX_GENERATION
+                        or message.generation > self._last_sent_blaze_generation
+                        or message.status not in {"running", "stopped", "error"}
+                        or (message.status == "error" and message.error_code not in BLAZE_ERROR_CODES)
+                        or (message.status != "error" and message.error_code)):
+                    raise ValueError("BlazeCore result was not negotiated or is invalid")
+            desired_table, core_name = {
+                CORE_ID: (node_agent_xray_desired, "xray"),
+                "awg/default": (node_agent_awg_desired, "awg"),
+                BLAZE_CORE_ID: (node_agent_blazecore_desired, "blazecore"),
+            }[message.core_id]
             async with SessionLocal() as db:
                 await begin_immediate_if_sqlite(db)
-                row = (
-                    (
-                        await db.execute(
-                            select(desired_table).where(desired_table.c.node_uuid == self.node_uuid)
-                        )
-                    )
-                    .mappings()
-                    .one_or_none()
-                )
+                query = select(desired_table).where(desired_table.c.node_uuid == self.node_uuid)
+                if message.core_id == BLAZE_CORE_ID:
+                    query = query.with_for_update()
+                row = (await db.execute(query)).mappings().one_or_none()
                 if not row or row["generation"] != message.generation:
                     emit("node.core.result", node_uuid=self.node_uuid,
-                         core="awg" if message.core_id == "awg/default" else "xray",
+                         core=core_name,
                          generation=message.generation, outcome="stale")
                     await self.outgoing.put(
                         new_message("ack", self.node_uuid, generation=message.generation,
                                     core_id=message.core_id, status="stale")
                     )
                     return
+                if message.core_id == BLAZE_CORE_ID and message.status != "error":
+                    expected = {"deploy": "running", "stop": "stopped"}.get(row["action"])
+                    if message.status != expected:
+                        raise ValueError("BlazeCore result/action mismatch")
                 await db.execute(
                     update(desired_table)
                     .where(
@@ -257,13 +274,13 @@ class AgentBinarySession:
                 )
                 await append_node_event(
                     db, self.node_uuid,
-                    kind="awg_result" if message.core_id == "awg/default" else "xray_result",
+                    kind=f"{core_name}_result",
                     core_id=message.core_id, generation=message.generation,
                     status=message.status,
                 )
                 await db.commit()
             emit("node.core.result", node_uuid=self.node_uuid,
-                 core="awg" if message.core_id == "awg/default" else "xray",
+                 core=core_name,
                  generation=message.generation, outcome=message.status)
             await self.outgoing.put(
                 new_message("ack", self.node_uuid, generation=message.generation,
@@ -382,6 +399,35 @@ class AgentBinarySession:
                     ))
                     self._last_sent_operation_generation = operation["generation"]
                     self._last_sent_operation_at = time.monotonic()
+
+            # The experimental Core does not depend on either AWG or Xray
+            # capabilities. Only the exact private pilot can be delivered.
+            if BLAZE_CAPABILITY in node_capabilities and BLAZE_CAPABILITY in self._session_capabilities:
+                table = node_agent_blazecore_desired
+                blaze = (await db.execute(select(table).where(
+                    table.c.node_uuid == self.node_uuid))).mappings().one_or_none()
+                if blaze and blaze["generation"] > self._last_sent_blaze_generation:
+                    payload = {"configured": True, "generation": blaze["generation"], "action": blaze["action"]}
+                    if (blaze["action"] == "deploy" and valid_blaze_image(blaze["image"])
+                            and blaze["config"] == blaze_pilot_config()):
+                        payload.update(image=blaze["image"], config=blaze["config"])
+                    elif blaze["action"] != "stop" or blaze["config"] is not None or blaze["image"] is not None:
+                        # Stored state may be corrupt or from an unsupported version.
+                        payload = None
+                    if payload is not None:
+                        await self.outgoing.put(new_message(
+                            "desired", self.node_uuid, core_id=BLAZE_CORE_ID,
+                            generation=int(blaze["generation"]), operation=blaze["action"], payload=payload,
+                        ))
+                        self._last_sent_blaze_generation = int(blaze["generation"])
+                    else:
+                        await db.execute(update(table).where(
+                            table.c.node_uuid == self.node_uuid,
+                            table.c.generation == blaze["generation"],
+                        ).values(runtime_status="error", last_error="blazecore_invalid_config",
+                                 reported_at=datetime.now(UTC)))
+                        await db.commit()
+                        self._last_sent_blaze_generation = int(blaze["generation"])
 
             # AWG is independent from Xray and sent only to an approved Node
             # that has explicitly advertised an accepted AWG capability.

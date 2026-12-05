@@ -147,6 +147,56 @@ without the separately accepted commercial billing setting, the entire stream re
 Real-traffic correctness, quota enforcement and multi-Node reconciliation
 remain separate deployment acceptance gates.
 
+## Experimental BlazeCore Stable v0.1 (WayLane #26)
+
+The independent Core ID is `blazecore/default`; its only initial capability is
+`blazecore.private-socks.v1` (Linux amd64). This advertises command support,
+not published image availability, VPN ingress or commercial admission.
+Enrollment/telemetry does not create a Core. The stable Agent is unchanged.
+
+- The authorized admin endpoints `GET/PUT /api/node-registry/nodes/{node_uuid}/blazecore`
+  require respectively `nodes.read` and `nodes.update_core`. GET reports
+  desired/applied generations, last result, image and sanitized error, never
+  private runtime files. PUT requires an exact `expected_generation` (0 for
+  first deploy), action `deploy` or `stop`, and for deploy an operator-approved
+  immutable `ghcr.io/arthurkoba/blazecore@sha256:<digest>` image. The operator
+  must verify Stable provenance; a syntactically valid digest is not evidence
+  of publication. No mutable tag or user-supplied configuration is accepted.
+- Backend owns `node_agent_blazecore_desired`, independent from Xray/AWG.
+  A deploy is allowed only initially or after confirmed stop. Explicit stop
+  may supersede a failed or pending command. The publisher requires both
+  saved and freshly advertised capability; the result must refer to a
+  generation delivered on the authenticated session. Only the matching
+  action/generation and whitelisted error code can advance this state.
+- The Protobuf desired payload contains configured=true, generation, action
+  and, only for deploy, image and the exact native JSON array from
+  [blazecore-private-socks.json](blazecore-private-socks.json). There is one
+  generation-scoped private Unix SOCKS5 listener, no TCP/UDP listener,
+  UDP disabled, no credentials or subscription export. The native Stable
+  parser accepts JSON as well as YAML; WayLane uses JSON.
+- The Node stages private configuration and checks the immutable image's
+  reported version (BlazeCore 0.1) and native CLI validation before launch.
+  The child has a fixed owned name and generation label, read-only rootfs,
+  dropped capabilities, no-new-privileges, host networking, no host port
+  publishing, and only its own config and private socket directory mounted.
+  Readiness requires the matching running container and a successful SOCKS5
+  greeting on that generation's Unix socket. It does not imply public VPN
+  traffic or a full egress test.
+- Intent is persisted before side effects. Duplicate commands do not execute
+  twice; a conflicting or older generation cannot replace the child. Replay
+  checks the previously confirmed runtime; an interrupted action reports
+  error and requires a newer explicit stop. Failed startup cleans up only the
+  positively identified candidate. Stop removes only the owned child; no
+  unrelated Core or volume is changed. The pilot has no live reconfigure,
+  commercial usage, subscription admission, or automatic upgrade/recovery
+  policy beyond bounded Docker retries. Stop the pilot before Node revocation
+  or planned maintenance; a disconnected Node cannot receive new commands.
+
+Separate acceptance is required for the actual Stable OCI image pull,
+private Rootless Docker lifecycle, real forwarding through the deployed child,
+and reconnect/reboot behavior. Server multi-user, admission, revocation and
+per-subscription accounting belong to [BlazeCore #16](https://github.com/ArthurKoba/BlazeCore/issues/16).
+
 ## Deploy and acceptance
 
 The Panel's existing same-origin reverse proxy must forward

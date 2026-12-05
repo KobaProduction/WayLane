@@ -21,6 +21,7 @@ from app.db.base import begin_immediate_if_sqlite, get_db
 from app.db.models import (
     ProxyInbound,
     node_agent_awg_desired,
+    node_agent_blazecore_desired,
     node_agent_events,
     node_agent_operations,
     node_agent_registrations,
@@ -32,6 +33,9 @@ from app.db.models import (
 from app.db.tls import agent_tls_bindings, tls_presets
 from app.models.admin import AdminDetails
 from app.node_awg_contract import AWG_ENDPOINT_CAPABILITY, requires_peer_endpoint, validate_peer_endpoint
+from app.node_blazecore_contract import (
+    BLAZE_CAPABILITY, BLAZE_MAX_GENERATION, BlazeDesiredInput, blaze_pilot_config,
+)
 from app.node_operations import NodeOperationInput
 from app.node_image_repositories import valid_pinned_image
 from app.node_registry_settings import RegistryDefault, RegistryDelete, RegistryUpdate
@@ -1149,6 +1153,63 @@ async def set_desired_awg(
         await db.execute(insert(node_agent_awg_desired).values(node_uuid=str(node_uuid), **fields))
     await db.commit()
     return {"generation": generation, "status": "pending", "action": body.action}
+
+
+@node_registry_router.get("/nodes/{node_uuid}/blazecore")
+async def get_desired_blazecore(
+    node_uuid: UUID, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("nodes", "read")),
+):
+    row = (await db.execute(select(node_agent_blazecore_desired).where(
+        node_agent_blazecore_desired.c.node_uuid == str(node_uuid)))).mappings().one_or_none()
+    if not row:
+        return {"configured": False, "experimental": True, "generation": 0}
+    return {
+        "configured": True, "experimental": True, "generation": row["generation"],
+        "applied_generation": row["applied_generation"], "action": row["action"],
+        "status": row["runtime_status"], "image": row["image"],
+        "error_code": row["last_error"], "reported_at": row["reported_at"],
+    }
+
+
+@node_registry_router.put("/nodes/{node_uuid}/blazecore")
+async def set_desired_blazecore(
+    node_uuid: UUID, body: BlazeDesiredInput, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("nodes", "update_core")),
+):
+    """Queue only the fixed private SOCKS pilot; never public admission."""
+    await begin_immediate_if_sqlite(db)
+    node = (await db.execute(select(
+        node_agent_registrations.c.status, node_agent_registrations.c.capabilities,
+    ).where(node_agent_registrations.c.node_uuid == str(node_uuid)).with_for_update())).one_or_none()
+    if not node or node.status != "approved" or BLAZE_CAPABILITY not in (node.capabilities or []):
+        raise HTTPException(409, "Approved Node with BlazeCore pilot capability required")
+    table = node_agent_blazecore_desired
+    previous = (await db.execute(select(table).where(
+        table.c.node_uuid == str(node_uuid)).with_for_update())).mappings().one_or_none()
+    generation = previous["generation"] if previous else 0
+    if body.expected_generation != generation or generation >= BLAZE_MAX_GENERATION:
+        raise HTTPException(409, "Reload current BlazeCore generation")
+    if body.action == "deploy" and previous and previous["runtime_status"] != "stopped":
+        raise HTTPException(409, "Confirm BlazeCore stop before deployment")
+    if body.action == "stop" and previous is None:
+        raise HTTPException(409, "BlazeCore has not been configured")
+    # Explicit newer stop also reconciles a pending/interrupted deployment.
+    fields = {
+        "generation": generation + 1,
+        "action": body.action,
+        "image": body.image,
+        "config": blaze_pilot_config() if body.action == "deploy" else None,
+        "runtime_status": "pending", "last_error": None, "reported_at": None,
+        "updated_at": datetime.now(UTC),
+    }
+    if previous:
+        await db.execute(update(table).where(table.c.node_uuid == str(node_uuid)).values(**fields))
+    else:
+        await db.execute(insert(table).values(node_uuid=str(node_uuid), **fields))
+    await db.commit()
+    return {"generation": generation + 1, "status": "pending",
+            "experimental": True, "action": body.action}
 
 
 class EditorRoutingInput(BaseModel):

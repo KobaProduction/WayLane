@@ -25,8 +25,8 @@ Rootless privileged ports below 1024 and real external traffic acceptance
 still require separate verification.
 
 The internal `coreDriver` dispatches desired-state Protobuf commands by exact
-`core_id`. Xray is always registered; AWG is registered on Linux amd64 (the
-platform of the pinned image). DEV and PROD use the same feature contract.
+`core_id`. Xray is always registered; AWG and the experimental BlazeCore
+private SOCKS5 driver are registered on Linux amd64. DEV and PROD use the same feature contract.
 The capability advertises implemented command support, not host/runtime or
 VPN traffic acceptance. Only an authorized explicit desired command starts
 an AWG Core; enrollment never starts one by itself.
@@ -104,3 +104,19 @@ outer Agent, Xray and other child Cores are not recreated as part of the Node
 image upgrade. A separate explicit `reconnect` action closes/reopens the WSS
 without restarting the Node container. No timer automatically upgrades any
 component, and Core image updates remain independent.
+
+
+### Experimental BlazeCore (Issue #26)
+
+BlazeCore Stable v0.1 is an independent optional Core. The initial driver
+supports explicit deploy/stop of the fixed private Unix SOCKS5 JSON profile
+only, using an operator-approved immutable official image digest. It does not
+publish an ingress listener, expose a management API, or enable subscriptions,
+billing or live configuration replacement. No Node enrollment starts it.
+Generation-scoped state lives under the private Node state volume; readiness
+requires the matching owned running child and private SOCKS handshake.
+Interrupted/failed commands require a newer explicit stop before deployment.
+See the [shared control contract](../../shared/contracts/NODE_CONTROL.md#experimental-blazecore-stable-v01-waylane-26).
+The official Linux release passed native JSON/loopback tests, but a pullable
+Stable OCI image and actual private Rootless Docker acceptance remain separate
+gates. Do not treat this capability as production readiness.

@@ -923,6 +923,23 @@ node_agent_awg_desired = Table(
 )
 
 
+# Experimental BlazeCore lifecycle has its own durable generation.
+node_agent_blazecore_desired = Table(
+    "node_agent_blazecore_desired", Base.metadata,
+    Column("node_uuid", String(36),
+           ForeignKey("node_agent_registrations.node_uuid", ondelete="CASCADE"), primary_key=True),
+    Column("generation", Integer, nullable=False),
+    Column("action", String(16), nullable=False),
+    Column("image", String(128), nullable=True),
+    Column("config", JSON(), nullable=True),
+    Column("applied_generation", Integer, nullable=False, server_default="0"),
+    Column("runtime_status", String(16), nullable=False, server_default="pending"),
+    Column("last_error", String(300), nullable=True),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    Column("reported_at", DateTime(timezone=True), nullable=True),
+)
+
+
 class Node(Base, CreatedAtUTCMixin):
     __tablename__ = "nodes"
     name: Mapped[str] = mapped_column(CaseSensitiveString(256), unique=True)
