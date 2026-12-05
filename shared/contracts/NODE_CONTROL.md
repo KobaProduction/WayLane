@@ -53,6 +53,13 @@ generation; repeated commands after reconnect must not execute again.
 Unknown versions/cores, stale generations, wrong identities, revoked
 credentials and text frames are rejected. AmneziaWG 3.1 and plain WireGuard
 share the independently persisted `awg/default` driver on Linux amd64.
+Optional per-peer `endpoint` uses literal IPv4:port or bracketed IPv6:port.
+The Panel validates it and requires `awg.peer.endpoint.v1` both in the saved
+Node capability and freshly negotiated session before delivering such a profile.
+The Node independently validates and encodes the endpoint through private UAPI.
+Endpoint-free profiles retain the previous capability contract; routing and
+firewall changes are not implied.
+
 The Node advertises protocol capability independently of DEV/PROD origin.
 The Panel sends only explicitly authorized desired generations to an approved
 capability-advertising Node. No AWG Core starts at enrollment. **AWG data-plane

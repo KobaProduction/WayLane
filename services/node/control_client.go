@@ -156,7 +156,7 @@ func controlTelemetryPayload(state string) (map[string]any, error) {
 		cancel()
 	}
 	if awgDriverSupported() {
-		capabilities = append(capabilities, "awg.protobuf.binary")
+		capabilities = append(capabilities, "awg.protobuf.binary", "awg.peer.endpoint.v1")
 	}
 	check, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()

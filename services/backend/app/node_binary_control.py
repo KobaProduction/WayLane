@@ -25,6 +25,7 @@ from app.db.models import (
     node_agent_registrations,
     node_agent_xray_desired,
 )
+from app.node_awg_contract import AWG_ENDPOINT_CAPABILITY, requires_peer_endpoint
 from app.node_events import append_node_event
 from app.observability.operations import emit
 
@@ -393,6 +394,11 @@ class AgentBinarySession:
                 ))).mappings().one_or_none()
             )
             if not awg or awg["generation"] <= self._last_sent_awg_generation:
+                return
+            if requires_peer_endpoint(awg["config"]) and (
+                AWG_ENDPOINT_CAPABILITY not in node_capabilities
+                or AWG_ENDPOINT_CAPABILITY not in self._session_capabilities
+            ):
                 return
             await self.outgoing.put(new_message(
                 "desired", self.node_uuid, core_id="awg/default",

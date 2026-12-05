@@ -33,9 +33,18 @@ an AWG Core; enrollment never starts one by itself.
 
 AmneziaWG 3.1 and plain WireGuard share the AWG driver and private UAPI.
 Plain WireGuard profiles cannot contain AWG obfuscation parameters. Peer
-and server private keys never appear in Docker CLI arguments. The driver
-has independent persisted generations, last accepted configuration, result
-status, peer replacement and owned-container stop/recovery. The child
+and server private keys never appear in Docker CLI arguments.
+
+Peer `endpoint` is optional and accepts a literal IPv4:port or bracketed
+IPv6:port, validated by Backend and Node before the private UAPI request.
+The new `awg.peer.endpoint.v1` capability is required for these profiles;
+endpoint-free profiles retain the existing protocol. DNS names and scope zones
+are not accepted. Do not downgrade a Node with persisted endpoint profiles.
+Endpoint changes use the existing complete peer-set reconfigure, not a Core
+restart. This does not install routes, policy rules, NAT or TProxy rules.
+
+The driver has independent persisted generations, last accepted configuration,
+result status, peer replacement and owned-container stop/recovery. The child
 requires NET_ADMIN in its private rootless user namespace and /dev/net/tun.
 An already-used host interface name or privileged UDP port is rejected
 before any child launch. A matching private UAPI socket is required for

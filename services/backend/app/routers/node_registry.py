@@ -31,6 +31,7 @@ from app.db.models import (
 )
 from app.db.tls import agent_tls_bindings, tls_presets
 from app.models.admin import AdminDetails
+from app.node_awg_contract import AWG_ENDPOINT_CAPABILITY, requires_peer_endpoint, validate_peer_endpoint
 from app.node_operations import NodeOperationInput
 from app.node_image_repositories import valid_pinned_image
 from app.node_registry_settings import RegistryDefault, RegistryDelete, RegistryUpdate
@@ -1054,7 +1055,7 @@ class AWGDesiredInput(BaseModel):
         seen = set()
         for peer in peers:
             if not isinstance(peer, dict) or set(peer) - {
-                "public_key", "pre_shared_key", "allowed_ips", "persistent_keepalive_interval"
+                "public_key", "pre_shared_key", "allowed_ips", "persistent_keepalive_interval", "endpoint"
             }:
                 raise ValueError("unsupported AWG peer fields")
             public_key = validate_wireguard_key(peer.get("public_key", ""), "public_key")
@@ -1070,6 +1071,10 @@ class AWGDesiredInput(BaseModel):
                 if not isinstance(cidr, str):
                     raise ValueError("AWG peer CIDR must be a string")  # noqa: TRY004 -- Pydantic field validator
                 ip_network(cidr, strict=False)
+            if "endpoint" in peer:
+                validate_peer_endpoint(peer["endpoint"])
+                if peer["endpoint"] == "":
+                    del peer["endpoint"]
             keepalive = peer.get("persistent_keepalive_interval", 0)
             if isinstance(keepalive, bool) or not isinstance(keepalive, int) or not 0 <= keepalive <= 65535:
                 raise ValueError("invalid AWG peer keepalive")
@@ -1126,6 +1131,8 @@ async def set_desired_awg(
     config = body.config if body.config is not None else (previous["config"] if previous else None)
     if body.action in {"deploy", "reconfigure"} and config is None:
         raise HTTPException(422, "AWG Core configuration required")
+    if requires_peer_endpoint(config) and AWG_ENDPOINT_CAPABILITY not in (node.capabilities or []):
+        raise HTTPException(409, "Node must support AWG peer endpoints before applying this profile")
     generation = previous["generation"] + 1 if previous else 1
     fields = {
         "generation": generation,
