@@ -55,7 +55,7 @@ const Settings = () => {
         title: 'nodes.infrastructure.configurations',
         description: 'nodes.infrastructure.configurationsHint',
         buttonIcon: canCreateCores ? Plus : undefined,
-        buttonText: canCreateCores ? 'settings.cores.addCore' : undefined,
+        buttonText: canCreateCores ? 'nodes.infrastructure.createConfiguration' : undefined,
         onButtonClick: canCreateCores
           ? handleCreateCore
           : undefined,

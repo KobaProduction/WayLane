@@ -1,4 +1,4 @@
-import { CoreResponse, CoreResponseList, getGetAllCoresQueryKey, useBulkDeleteCores, useGetAllCores, useModifyCoreConfig, useReorderCoreConfigs } from '@/service/api'
+import { CoreResponse, CoreResponseList, getGetAllCoresQueryKey, useBulkDeleteCores, useReorderCoreConfigs } from '@/service/api'
 import Core from './core'
 import { lazy, Suspense, useState, useEffect, useMemo, useCallback } from 'react'
 import { toast } from 'sonner'
@@ -26,11 +26,15 @@ import { getCoresListUseConfigModal } from '@/utils/dashboardPreferenceStorage'
 import { closestCenter, DndContext, DragEndEvent, KeyboardSensor, PointerSensor, useSensor, useSensors } from '@dnd-kit/core'
 import { arrayMove, rectSortingStrategy, SortableContext, sortableKeyboardCoordinates } from '@dnd-kit/sortable'
 import { SortableGridItem } from '@/components/common/sortable-grid-item'
+import { availableConfigurationSelection, filterConfigurations } from './configuration-catalog'
 
 const CoreConfigModal = lazy(() => import('@/features/nodes/dialogs/core-config-modal'))
 
 interface CoresProps {
-  cores?: CoreResponse[]
+  cores: CoreResponse[]
+  catalogState: 'loading' | 'error' | 'ready'
+  isFetching: boolean
+  onRefresh: () => void
   onDuplicateCore?: (coreId: number | string) => void
   onDeleteCore?: (coreName: string, coreId: number) => void
   canCreate?: boolean
@@ -38,7 +42,7 @@ interface CoresProps {
   canDelete?: boolean
 }
 
-export default function Cores({ cores, onDuplicateCore, onDeleteCore, canCreate = true, canUpdate = true, canDelete = true }: CoresProps) {
+export default function Cores({ cores, catalogState, isFetching, onRefresh, onDuplicateCore, onDeleteCore, canCreate = true, canUpdate = true, canDelete = true }: CoresProps) {
   const navigate = useNavigate()
   const [searchQuery, setSearchQuery] = useState('')
   const [viewMode, setViewMode] = usePersistedViewMode('view-mode:cores', 'list')
@@ -52,7 +56,6 @@ export default function Cores({ cores, onDuplicateCore, onDeleteCore, canCreate 
     defaultValues: coreConfigFormDefaultValues,
   })
   const { t } = useTranslation()
-  const modifyCoreMutation = useModifyCoreConfig()
   const bulkDeleteCoresMutation = useBulkDeleteCores()
   const reorderCoresMutation = useReorderCoreConfigs()
   const dir = useDirDetection()
@@ -63,19 +66,31 @@ export default function Cores({ cores, onDuplicateCore, onDeleteCore, canCreate 
     }),
   )
 
-  const { data: coresData, isLoading, isFetching, refetch } = useGetAllCores({})
+  const isLoading = catalogState === 'loading'
+  const isReady = catalogState === 'ready'
+  const effectiveSelection = useMemo(() => isReady ? availableConfigurationSelection(cores, selectedCoreIds) : [], [cores, isReady, selectedCoreIds])
+
+  const selectionChanged = effectiveSelection.length !== selectedCoreIds.length
+
+  useEffect(() => {
+    if (selectionChanged) {
+      setSelectedCoreIds(effectiveSelection)
+      setBulkAction(null)
+    }
+  }, [selectionChanged, effectiveSelection])
 
   const openCoreConfigModalForCreate = useCallback(() => {
     if (!canCreate) return
 
+    coreConfigForm.reset(coreConfigFormDefaultValues)
     setIsEditingCoreInModal(false)
     setEditingCoreIdInModal(undefined)
     setIsCoreConfigModalOpen(true)
-  }, [canCreate])
+  }, [canCreate, coreConfigForm])
 
   const openCoreConfigModalForEdit = useCallback(
     (core: CoreResponse) => {
-      if (!canUpdate) return
+      if (!canUpdate || !isReady) return
 
       coreConfigForm.reset({
         name: core.name,
@@ -89,7 +104,7 @@ export default function Cores({ cores, onDuplicateCore, onDeleteCore, canCreate 
       setIsEditingCoreInModal(true)
       setIsCoreConfigModalOpen(true)
     },
-    [canUpdate, coreConfigForm],
+    [canUpdate, coreConfigForm, isReady],
   )
 
   const handleCoreConfigModalOpenChange = useCallback((open: boolean) => {
@@ -113,52 +128,9 @@ export default function Cores({ cores, onDuplicateCore, onDeleteCore, canCreate 
     return () => window.removeEventListener('openCoreDialog', handleOpenDialog)
   }, [canCreate, navigate, openCoreConfigModalForCreate])
 
-  const handleToggleStatus = async (core: CoreResponse) => {
-    if (!canUpdate) return
-
-    try {
-      await modifyCoreMutation.mutateAsync({
-        coreId: core.id,
-        data: {
-          name: core.name,
-          config: core.config,
-          exclude_inbound_tags: core.exclude_inbound_tags,
-        },
-        params: {
-          restart_nodes: true,
-        },
-      })
-
-      toast.success(
-        t('core.toggleSuccess', {
-          name: core.name,
-        }),
-      )
-
-      queryClient.invalidateQueries({
-        queryKey: ['/api/cores'],
-      })
-      queryClient.invalidateQueries({
-        queryKey: ['/api/cores/simple'],
-      })
-    } catch {
-      toast.error(
-        t('core.toggleFailed', {
-          name: core.name,
-        }),
-      )
-    }
-  }
-
-  const coresList = cores || coresData?.cores || []
-
-  const filteredCores = useMemo(() => {
-    if (!searchQuery.trim()) return coresList
-    const query = searchQuery.toLowerCase().trim()
-    return coresList.filter((core: CoreResponse) => core.name?.toLowerCase().includes(query))
-  }, [coresList, searchQuery])
-
-  const isSortingDisabled = !canUpdate || !!searchQuery.trim() || reorderCoresMutation.isPending
+  const coresList = cores
+  const filteredCores = useMemo(() => isReady ? filterConfigurations(coresList, searchQuery) : [], [coresList, isReady, searchQuery])
+  const isSortingDisabled = !isReady || isFetching || !canUpdate || !!searchQuery.trim() || reorderCoresMutation.isPending
 
   const handleDragEnd = async ({ active, over }: DragEndEvent) => {
     if (isSortingDisabled || !over || active.id === over.id) return
@@ -195,8 +167,8 @@ export default function Cores({ cores, onDuplicateCore, onDeleteCore, canCreate 
     }
   }
 
-  const handleRefreshClick = async () => {
-    await refetch()
+  const handleRefreshClick = () => {
+    onRefresh()
   }
 
   const clearSelection = () => {
@@ -204,7 +176,7 @@ export default function Cores({ cores, onDuplicateCore, onDeleteCore, canCreate 
   }
 
   const handleRowEdit = (core: CoreResponse) => {
-    if (!canUpdate) return
+    if (!canUpdate || !isReady) return
 
     if (getCoresListUseConfigModal()) {
       openCoreConfigModalForEdit(core)
@@ -214,12 +186,12 @@ export default function Cores({ cores, onDuplicateCore, onDeleteCore, canCreate 
   }
 
   const handleBulkDelete = async () => {
-    if (!canDelete || !selectedCoreIds.length) return
+    if (!canDelete || !isReady || !effectiveSelection.length || selectionChanged || bulkDeleteCoresMutation.isPending) return
 
     try {
       const response = await bulkDeleteCoresMutation.mutateAsync({
         data: {
-          ids: selectedCoreIds,
+          ids: effectiveSelection,
         },
       })
       toast.success(t('success', { defaultValue: 'Success' }), {
@@ -258,11 +230,12 @@ export default function Cores({ cores, onDuplicateCore, onDeleteCore, canCreate 
       <div className="flex items-center gap-2 md:gap-3">
         <div className="relative min-w-0 flex-1 md:w-[calc(100%/3-10px)] md:flex-none" dir={dir}>
           <Search className={cn('absolute', dir === 'rtl' ? 'right-2' : 'left-2', 'text-muted-foreground top-1/2 h-4 w-4 -translate-y-1/2')} />
-          <Input placeholder={t('search')} value={searchQuery} onChange={e => setSearchQuery(e.target.value)} className={cn('pr-10 pl-8', dir === 'rtl' && 'pr-8 pl-10')} />
+          <Input placeholder={t('search')} aria-label={t('search')} value={searchQuery} onChange={e => setSearchQuery(e.target.value)} className={cn('pr-10 pl-8', dir === 'rtl' && 'pr-8 pl-10')} />
           {searchQuery && (
             <button
               type="button"
               onClick={() => setSearchQuery('')}
+              aria-label={t('clear')}
               className={cn('absolute', dir === 'rtl' ? 'left-2' : 'right-2', 'text-muted-foreground hover:text-foreground top-1/2 -translate-y-1/2')}
             >
               <X className="h-4 w-4" />
@@ -275,6 +248,7 @@ export default function Cores({ cores, onDuplicateCore, onDeleteCore, canCreate 
             size="icon-md"
             variant="ghost"
             onClick={handleRefreshClick}
+            disabled={isFetching}
             className={cn('h-9 w-9 rounded-lg border', isFetching && 'opacity-70')}
             aria-label={t('autoRefresh.refreshNow')}
             title={t('autoRefresh.refreshNow')}
@@ -284,8 +258,20 @@ export default function Cores({ cores, onDuplicateCore, onDeleteCore, canCreate 
           <ViewToggle value={viewMode} onChange={setViewMode} />
         </div>
       </div>
-      {canDelete && <BulkActionsBar selectedCount={selectedCoreIds.length} onClear={clearSelection} onDelete={selectedCoreIds.length > 0 ? () => setBulkAction('delete') : undefined} />}
-      {(isLoading || filteredCores.length > 0) && (
+      {canDelete && isReady && effectiveSelection.length > 0 && <BulkActionsBar selectedCount={effectiveSelection.length} onClear={clearSelection} onDelete={() => setBulkAction('delete')} />}
+      {catalogState === 'error' && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/40 px-4 py-3 text-sm">
+          <span>{t('nodes.infrastructure.configurationLoadError')}</span>
+          <Button variant="outline" size="sm" onClick={handleRefreshClick} disabled={isFetching}>{t('nodes.infrastructure.refresh')}</Button>
+        </div>
+      )}
+      {isReady && filteredCores.length === 0 && (
+        <div role="status" className="rounded-md border px-4 py-6 text-center text-sm text-muted-foreground">
+          {t(cores.length ? 'nodes.infrastructure.configurationNoMatches' : 'nodes.infrastructure.configurationEmpty')}
+          {cores.length > 0 && <Button className="ms-2" size="sm" variant="ghost" onClick={() => setSearchQuery('')}>{t('clear')}</Button>}
+        </div>
+      )}
+      {(isLoading || (isReady && filteredCores.length > 0)) && (
         <DndContext sensors={isSortingDisabled ? [] : sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
           <SortableContext items={filteredCores.map(core => core.id)} strategy={rectSortingStrategy}>
             {viewMode === 'grid' ? (
@@ -297,7 +283,7 @@ export default function Cores({ cores, onDuplicateCore, onDeleteCore, canCreate 
                 className="gap-4"
                 enableSelection={canDelete}
                 injectSelectionProps={canDelete}
-                selectedRowIds={selectedCoreIds}
+                selectedRowIds={effectiveSelection}
                 onSelectionChange={ids => setSelectedCoreIds(ids.map(id => Number(id)))}
                 showEmptyState={false}
                 renderItem={core => (
@@ -305,7 +291,6 @@ export default function Cores({ cores, onDuplicateCore, onDeleteCore, canCreate 
                     <Core
                       core={core}
                       onEdit={() => handleRowEdit(core)}
-                      onToggleStatus={handleToggleStatus}
                       onDuplicate={canCreate && onDuplicateCore ? () => onDuplicateCore(core.id) : undefined}
                       onDelete={canDelete && onDeleteCore ? () => onDeleteCore(core.name, core.id) : undefined}
                       canUpdate={canUpdate}
@@ -334,9 +319,9 @@ export default function Cores({ cores, onDuplicateCore, onDeleteCore, canCreate 
                 isLoading={isLoading}
                 loadingRows={6}
                 className="gap-3"
-                onRowClick={canUpdate ? handleRowEdit : undefined}
+                onRowClick={canUpdate && isReady ? handleRowEdit : undefined}
                 enableSelection={canDelete}
-                selectedRowIds={selectedCoreIds}
+                selectedRowIds={effectiveSelection}
                 onSelectionChange={ids => setSelectedCoreIds(ids.map(id => Number(id)))}
                 showEmptyState={false}
                 enableSorting={canUpdate}
@@ -347,13 +332,13 @@ export default function Cores({ cores, onDuplicateCore, onDeleteCore, canCreate 
         </DndContext>
       )}
 
-      {canDelete && (
+      {canDelete && isReady && !selectionChanged && effectiveSelection.length > 0 && (
         <BulkActionAlertDialog
           open={bulkAction === 'delete'}
           onOpenChange={open => setBulkAction(open ? 'delete' : null)}
           title={t('core.bulkDeleteTitle', { defaultValue: 'Delete Selected Cores' })}
           description={t('core.bulkDeletePrompt', {
-            count: selectedCoreIds.length,
+            count: effectiveSelection.length,
             defaultValue: 'Are you sure you want to delete {{count}} selected cores? This action cannot be undone.',
           })}
           actionLabel={t('delete')}
@@ -363,7 +348,7 @@ export default function Cores({ cores, onDuplicateCore, onDeleteCore, canCreate 
         />
       )}
 
-      {isCoreConfigModalOpen && (canCreate || canUpdate) && (
+      {isCoreConfigModalOpen && (isEditingCoreInModal ? canUpdate : canCreate) && (
         <Suspense fallback={null}>
           <CoreConfigModal
             isDialogOpen={isCoreConfigModalOpen}
@@ -371,6 +356,10 @@ export default function Cores({ cores, onDuplicateCore, onDeleteCore, canCreate 
             form={coreConfigForm}
             editingCore={isEditingCoreInModal}
             editingCoreId={editingCoreIdInModal}
+            saveBlockedReason={isEditingCoreInModal && (!isReady || !cores.some(core => core.id === editingCoreIdInModal))
+              ? t(isReady ? 'nodes.infrastructure.configurationMissing' : 'nodes.infrastructure.configurationLoadError') : undefined}
+            onRetry={!isReady ? handleRefreshClick : undefined}
+            isRetrying={isFetching}
           />
         </Suspense>
       )}

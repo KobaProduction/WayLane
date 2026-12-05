@@ -105,7 +105,7 @@ export function CommandPalette() {
     if (hasPermission(admin, 'nodes', 'create')) items.push({ target: 'node', title: 'nodes.addNode', icon: Share2Icon })
     if (hasPermission(admin, 'admins', 'create')) items.push({ target: 'admin', title: 'admins.createAdmin', icon: UserCog })
     if (hasPermission(admin, 'templates', 'create')) items.push({ target: 'template', title: 'templates.addTemplate', icon: FileUser })
-    if (hasPermission(admin, 'cores', 'create')) items.push({ target: 'core', title: 'settings.cores.addCore', icon: Cpu })
+    if (hasPermission(admin, 'cores', 'create')) items.push({ target: 'core', title: 'nodes.infrastructure.createConfiguration', icon: Cpu })
     return items
   }, [admin])
 

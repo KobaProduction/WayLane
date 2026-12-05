@@ -34,7 +34,7 @@ export default function CoreActionsMenu({ core, onEdit, onDuplicate, onDelete, c
     <div className={className} onClick={e => e.stopPropagation()}>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button type="button" variant="ghost" size="icon">
+          <Button type="button" variant="ghost" size="icon" aria-label={t('nodes.infrastructure.configurationActions', { name: core.name })}>
             <MoreVertical className="h-4 w-4" />
           </Button>
         </DropdownMenuTrigger>

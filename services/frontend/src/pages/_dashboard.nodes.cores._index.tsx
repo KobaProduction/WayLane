@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from 'react'
 import { Navigate, useSearchParams } from 'react-router'
 import Cores from '@/features/nodes/components/cores/cores-list'
+import { configurationCatalogState } from '@/features/nodes/components/cores/configuration-catalog'
 import { useGetAllCores, useDeleteCoreConfig, useCreateCoreConfig } from '@/service/api'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
@@ -18,7 +19,9 @@ export default function CoresIndexPage() {
   const canCreateCores = hasPermission(admin, 'cores', 'create')
   const canUpdateCores = hasPermission(admin, 'cores', 'update')
   const canDeleteCores = hasPermission(admin, 'cores', 'delete')
-  const { data: coresData } = useGetAllCores({})
+  const { data: coresData, isPending, isError, isFetching, refetch } = useGetAllCores({})
+  const catalogState = configurationCatalogState({ isPending, isError, hasData: !!coresData })
+  const catalogReady = catalogState === 'ready'
   const queryClient = useQueryClient()
   const deleteCoreConfig = useDeleteCoreConfig()
   const createCoreMutation = useCreateCoreConfig()
@@ -29,7 +32,7 @@ export default function CoresIndexPage() {
 
   const handleDuplicateCore = useCallback(
     (coreId: string | number) => {
-      if (!canCreateCores) return
+      if (!canCreateCores || !catalogReady) return
 
       const numericCoreId = Number(coreId)
       const coreToDuplicate = coresData?.cores?.find(core => core.id === numericCoreId)
@@ -78,21 +81,21 @@ export default function CoresIndexPage() {
         )
       }
     },
-    [canCreateCores, coresData?.cores, createCoreMutation, queryClient, t],
+    [canCreateCores, catalogReady, coresData?.cores, createCoreMutation, queryClient, t],
   )
 
   const handleDeleteCore = useCallback(
     (coreName: string, coreId: number) => {
-      if (!canDeleteCores) return
+      if (!canDeleteCores || !catalogReady) return
       setCoreToDelete(coreName)
       setCoreIdToDelete(coreId)
       setDeleteDialogOpen(true)
     },
-    [canDeleteCores],
+    [canDeleteCores, catalogReady],
   )
 
   const confirmDeleteCore = useCallback(() => {
-    if (!canDeleteCores || !coreToDelete || coreIdToDelete === null) return
+    if (!canDeleteCores || !catalogReady || !coreToDelete || coreIdToDelete === null || deleteCoreConfig.isPending || !coresData?.cores?.some(core => core.id === coreIdToDelete)) return
 
     deleteCoreConfig.mutate(
       {
@@ -108,6 +111,7 @@ export default function CoresIndexPage() {
           )
           setDeleteDialogOpen(false)
           setCoreToDelete(null)
+          setCoreIdToDelete(null)
           queryClient.invalidateQueries({ queryKey: ['/api/cores'] })
           queryClient.invalidateQueries({ queryKey: ['/api/cores/simple'] })
         },
@@ -133,7 +137,7 @@ export default function CoresIndexPage() {
         },
       },
     )
-  }, [canDeleteCores, coreToDelete, coreIdToDelete, deleteCoreConfig, queryClient, t])
+  }, [canDeleteCores, catalogReady, coresData?.cores, coreToDelete, coreIdToDelete, deleteCoreConfig, queryClient, t])
 
   const handleDeleteDialogClose = useCallback(() => {
     setDeleteDialogOpen(false)
@@ -153,6 +157,9 @@ export default function CoresIndexPage() {
     <div className="flex flex-col px-4">
       <Cores
         cores={cores}
+        catalogState={catalogState}
+        isFetching={isFetching}
+        onRefresh={() => { void refetch() }}
         onDuplicateCore={canCreateCores ? handleDuplicateCore : undefined}
         onDeleteCore={canDeleteCores ? handleDeleteCore : undefined}
         canCreate={canCreateCores}
@@ -175,7 +182,7 @@ export default function CoresIndexPage() {
             <AlertDialogCancel onClick={handleDeleteDialogClose} disabled={deleteCoreConfig.isPending}>
               {t('cancel')}
             </AlertDialogCancel>
-            <LoaderButton variant="destructive" onClick={confirmDeleteCore} disabled={deleteCoreConfig.isPending} isLoading={deleteCoreConfig.isPending} loadingText={t('removing')}>
+            <LoaderButton variant="destructive" onClick={confirmDeleteCore} disabled={deleteCoreConfig.isPending || !catalogReady || !cores.some(core => core.id === coreIdToDelete)} isLoading={deleteCoreConfig.isPending} loadingText={t('removing')}>
               {t('delete')}
             </LoaderButton>
           </AlertDialogFooter>

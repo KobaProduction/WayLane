@@ -46,6 +46,9 @@ interface CoreConfigModalProps {
   form: UseFormReturn<CoreConfigFormValues>
   editingCore: boolean
   editingCoreId?: number
+  saveBlockedReason?: string
+  onRetry?: () => void
+  isRetrying?: boolean
 }
 
 interface ValidationResult {
@@ -61,7 +64,7 @@ type DataFieldProps = {
   defaultMessage: string
 }
 
-export default function CoreConfigModal({ isDialogOpen, onOpenChange, form, editingCore, editingCoreId }: CoreConfigModalProps) {
+export default function CoreConfigModal({ isDialogOpen, onOpenChange, form, editingCore, editingCoreId, saveBlockedReason, onRetry, isRetrying }: CoreConfigModalProps) {
   const { t } = useTranslation()
   const dir = useDirDetection()
   const isMobile = useIsMobile()
@@ -388,6 +391,7 @@ export default function CoreConfigModal({ isDialogOpen, onOpenChange, form, edit
   }, [closeModal, form])
 
   const onSubmit = async (values: CoreConfigFormValues) => {
+    if (saveBlockedReason) return
     try {
       const coreName = values.name.trim()
       // Validate JSON first
@@ -1262,13 +1266,17 @@ export default function CoreConfigModal({ isDialogOpen, onOpenChange, form, edit
                     />
                   )}
 
+                  {saveBlockedReason && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
+                    <span>{saveBlockedReason}</span>
+                    {onRetry && <Button type="button" size="sm" variant="outline" onClick={onRetry} disabled={isRetrying}>{t('nodes.infrastructure.refresh')}</Button>}
+                  </div>}
                   <div className="flex justify-end gap-2">
                     <Button type="button" variant="outline" onClick={() => handleDialogOpenChange(false)} disabled={createCoreMutation.isPending || modifyCoreMutation.isPending}>
                       {t('cancel')}
                     </Button>
                     <LoaderButton
                       type="submit"
-                      disabled={!validation.isValid || unknownApiServices.length > 0 || createCoreMutation.isPending || modifyCoreMutation.isPending || form.formState.isSubmitting}
+                      disabled={!!saveBlockedReason || !validation.isValid || unknownApiServices.length > 0 || createCoreMutation.isPending || modifyCoreMutation.isPending || form.formState.isSubmitting}
                       isLoading={createCoreMutation.isPending || modifyCoreMutation.isPending}
                       loadingText={editingCore ? t('modifying') : t('creating')}
                     >
