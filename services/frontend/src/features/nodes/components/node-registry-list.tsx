@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Link, useSearchParams } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { $fetch } from '@/service/http'
 import { useAdmin } from '@/hooks/use-admin'
 import { hasPermission } from '@/utils/rbac'
@@ -78,7 +79,7 @@ export default function NodeRegistryList() {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
           <h2 className="text-lg font-semibold">{t('nodes.registryOverview.title', { defaultValue: 'Реестр узлов' })}</h2>
-          <p className="text-sm text-muted-foreground">{t('nodes.registryOverview.description', { defaultValue: 'Регистрация и последний отчёт Agent. Подтверждение не означает подключение.' })}</p>
+          <p className="text-sm text-muted-foreground">{t('nodes.workspace.listHint')}</p>
         </div>
         <Button type="button" variant="outline" size="sm" onClick={() => void refresh()} disabled={loading}>
           {t('nodes.registryOverview.refresh', { defaultValue: 'Обновить список' })}
@@ -110,39 +111,32 @@ export default function NodeRegistryList() {
           {t('nodes.registryOverview.noMatches', { defaultValue: 'Узлов с таким статусом нет.' })}
         </p>
       )}
-      <div className="grid gap-3 lg:grid-cols-2">
-        {visible.map(node => {
-          const wss = observedWssPresence(node.node_uuid, checkedAt, observations)
-          return <article key={node.node_uuid} className="min-w-0 space-y-3 rounded-xl border bg-card p-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <Link className="min-w-0 break-words font-semibold text-primary hover:underline"
-                to={`/nodes/registry/${encodeURIComponent(node.node_uuid)}${filter === 'all' ? '' : `?returnStatus=${filter}`}`}>
-                {node.display_name}
-              </Link>
-              <Badge variant={node.status === 'approved' ? 'outline' : node.status === 'pending' ? 'yellow' : 'red'}>
-                {t(`nodes.nodeStatus.${node.status}`, { defaultValue: node.status })}
-              </Badge>
-              <Badge variant="secondary">{node.connection_mode === 'classic' ? 'Classic' : 'Discovery'}</Badge>
-            </div>
-            <p className="text-sm text-muted-foreground">
-              {node.last_seen_at ? `${t('nodes.lastSeen')}: ${new Date(node.last_seen_at).toLocaleString()}` : t('nodes.awaitingFirstHeartbeat')}
-              {' · '}{t('nodes.agentVersion')}: {node.node_version}
-            </p>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
-              <span className="text-xs text-muted-foreground" aria-label="WSS: наблюдение">
-                {wss === 'unknown' ? t('nodes.registryOverview.wssUnknown', { defaultValue: 'WSS не проверен' }) :
-                  wss === 'recent' ? t('nodes.registryOverview.wssRecent', { defaultValue: 'WSS-сигнал за 90 секунд до проверки' }) :
-                    t('nodes.registryOverview.wssStale', { defaultValue: 'Нет свежего WSS-сигнала при проверке' })}
-                {checkedLabel && wss !== 'unknown' ? ` · ${checkedLabel}` : ''}
-              </span>
-              <Link className="text-sm font-medium text-primary underline underline-offset-4"
-                to={`/nodes/registry/${encodeURIComponent(node.node_uuid)}${filter === 'all' ? '' : `?returnStatus=${filter}`}`}>
-                {t('nodes.details.open', { defaultValue: 'Открыть узел' })}
-              </Link>
-            </div>
-          </article>
-        })}
-      </div>
+      {visible.length > 0 && <div className="space-y-2">
+        {checkedLabel && <p className="text-xs text-muted-foreground">{t('nodes.workspace.checkedAt')}: {checkedLabel}</p>}
+        <div className="min-w-0 rounded-lg border">
+          <Table className="min-w-[590px]">
+            <TableHeader><TableRow>
+              <TableHead>{t('nodes.details.title')}</TableHead>
+              <TableHead>{t('nodes.workspace.connectionLabel')}</TableHead>
+              <TableHead>{t('nodes.publicAddress')}</TableHead>
+              <TableHead>{t('nodes.workspace.registration')}</TableHead>
+              <TableHead className="text-end">{t('nodes.workspace.action')}</TableHead>
+            </TableRow></TableHeader>
+            <TableBody>{visible.map(node => {
+              const wss = observedWssPresence(node.node_uuid, checkedAt, observations)
+              const target = '/nodes/registry/' + encodeURIComponent(node.node_uuid) + (filter === 'all' ? '' : '?returnStatus=' + filter)
+              return <TableRow key={node.node_uuid}>
+                <TableCell className="font-medium"><Link className="text-primary hover:underline" to={target}>{node.display_name}</Link></TableCell>
+                <TableCell><Badge variant={wss === 'recent' ? 'green' : 'outline'}>{t('nodes.workspace.connection.' + wss)}</Badge></TableCell>
+                <TableCell className="whitespace-nowrap tabular-nums">{node.reported_ipv4 ?? node.reported_ipv6 ?? '—'}</TableCell>
+                <TableCell>{t('nodes.nodeStatus.' + node.status)}</TableCell>
+                <TableCell className="text-end"><Link className="text-primary font-medium hover:underline" to={target}>{t('nodes.details.open')}</Link></TableCell>
+              </TableRow>
+            })}</TableBody>
+          </Table>
+        </div>
+      </div>}
+
     </section>
   )
 }

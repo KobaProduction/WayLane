@@ -5,6 +5,8 @@ import { observedWssPresence } from './node-wss-presence'
 import { NodeReleaseStatus, type NodeReleaseOperation } from './node-release-status'
 import { NodeRegistryCredentials, type NodeRegistryProfile, type RegistryDraft } from './node-registry-credentials'
 import { NodeTLSBindings, type AgentTLSBinding, type TLSPresetSummary } from './node-tls-bindings'
+import { NodeCoreInventory } from './node-core-inventory'
+import { Table, TableBody, TableCell, TableRow } from '@/components/ui/table'
 import { NodeBlazeCorePanel } from './node-blazecore-panel'
 import { NodeXrayUsage, type XrayUsageState } from './node-xray-usage'
 import { NodeXrayRuntimeControls, type XrayCommand } from './node-xray-runtime-controls'
@@ -15,7 +17,7 @@ import { NodeXrayClientManagement } from './node-xray-client-management'
 import type { XrayInboundInfo, XrayStatus, EditorCoreOption } from './node-xray-types'
 import { useTranslation } from 'react-i18next'
 import { Link, useSearchParams } from 'react-router'
-import { NODE_DETAIL_TABS, validNodeDetailTab } from './node-detail-tabs'
+import { NODE_PRIMARY_TABS, primaryNodeTab, validNodeDetailTab } from './node-detail-tabs'
 import { $fetch } from '@/service/http'
 import { useAdmin } from '@/hooks/use-admin'
 import { hasPermission } from '@/utils/rbac'
@@ -49,6 +51,8 @@ export default function NodeDiscoveryPanel({ detailNodeUuid }: { detailNodeUuid:
   const [registryBusy, setRegistryBusy] = useState(false)
   const [releaseStates, setReleaseStates] = useState<Record<string, NodeReleaseOperation>>({})
   const [releaseBusy, setReleaseBusy] = useState(false)
+  const [releaseConfirmation, setReleaseConfirmation] = useState<{ uuid: string; action: 'update' | 'reconnect'; image: string; generation: number } | null>(null)
+  const [registryConfirmation, setRegistryConfirmation] = useState<{ uuid: string; repository: string } | null>(null)
   const [renameBusy, setRenameBusy] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [initialLoaded, setInitialLoaded] = useState(false)
@@ -96,17 +100,20 @@ export default function NodeDiscoveryPanel({ detailNodeUuid }: { detailNodeUuid:
       toast.error('Укажите точный digest образа из разрешённого GHCR или собственного Registry')
       return
     }
-    const message = action === 'update'
-      ? 'Обновить только внутреннюю Node? Управляющий Agent останется установленным, Node кратковременно прервёт WSS; при неудаче Agent выполнит откат.'
-      : 'Переподключить WSS без перезапуска Node, Agent и Xray?'
-    if (!window.confirm(message)) return
+    setReleaseConfirmation({ uuid, action, image, generation: releaseStates[uuid]?.generation ?? 0 })
+  }
+
+  const confirmNodeLifecycle = async () => {
+    if (!releaseConfirmation || !canApprove || releaseBusy) return
+    const { uuid, action, image, generation } = releaseConfirmation
+    setReleaseConfirmation(null)
     setReleaseBusy(true)
     try {
       await $fetch('/api/node-registry/nodes/' + encodeURIComponent(uuid) + '/operation', {
         method: 'POST',
         body: {
           action,
-          expected_generation: releaseStates[uuid]?.generation ?? 0,
+          expected_generation: generation,
           ...(action === 'update' ? { image } : {}),
         },
       })
@@ -169,7 +176,14 @@ export default function NodeDiscoveryPanel({ detailNodeUuid }: { detailNodeUuid:
   }
 
   const deleteNodeRegistry = async (uuid: string, repository: string) => {
-    if (!canApprove || registryBusy || !window.confirm('Удалить настройки этого Registry для выбранной Node?')) return
+    if (!canApprove || registryBusy) return
+    setRegistryConfirmation({ uuid, repository })
+  }
+
+  const confirmRegistryDelete = async () => {
+    if (!canApprove || registryBusy || !registryConfirmation) return
+    const { uuid, repository } = registryConfirmation
+    setRegistryConfirmation(null)
     setRegistryBusy(true)
     try {
       await $fetch('/api/node-registry/nodes/' + encodeURIComponent(uuid) + '/registries', {
@@ -509,10 +523,10 @@ export default function NodeDiscoveryPanel({ detailNodeUuid }: { detailNodeUuid:
           </Button>
         </div>
         <nav aria-label={t('nodes.details.tabsTitle', { defaultValue: 'Разделы узла' })} className="flex min-w-0 gap-1 overflow-x-auto border-b pb-2">
-          {NODE_DETAIL_TABS.map(tab => <Link key={tab}
-            to={`?tab=${tab}${returnStatus === 'all' ? '' : `&returnStatus=${returnStatus}`}`} aria-current={detailTab === tab ? 'page' : undefined}
-            className={`shrink-0 rounded-md px-3 py-2 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring ${detailTab === tab ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
-            {t(`nodes.details.tabs.${tab}`, { defaultValue: tab })}
+          {NODE_PRIMARY_TABS.map(tab => <Link key={tab}
+            to={`?tab=${tab}${returnStatus === 'all' ? '' : `&returnStatus=${returnStatus}`}`} aria-current={primaryNodeTab(detailTab) === tab ? 'page' : undefined}
+            className={`shrink-0 rounded-md px-3 py-2 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring ${primaryNodeTab(detailTab) === tab ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
+            {tab === 'operations' ? t('nodes.workspace.settings') : tab === 'cores' ? t('nodes.workspace.cores') : t(`nodes.details.tabs.${tab}`, { defaultValue: tab })}
           </Link>)}
         </nav>
       </CardHeader>
@@ -527,34 +541,17 @@ export default function NodeDiscoveryPanel({ detailNodeUuid }: { detailNodeUuid:
           {entries.filter(node => node.node_uuid === detailNodeUuid).map(node => (
             <div key={node.node_uuid} className="min-w-0 space-y-4">
               <div className="min-w-0 space-y-3">
-                <div className="flex flex-wrap items-start justify-between gap-3 border-b pb-3">
-                  <div className="min-w-0 space-y-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge variant={node.status === 'approved' ? 'outline' : node.status === 'pending' ? 'yellow' : 'red'}>
-                        {t(`nodes.nodeStatus.${node.status}`, { defaultValue: node.status })}
-                      </Badge>
-                      <Badge variant="secondary">{node.connection_mode === 'classic' ? 'Classic' : 'Discovery'}</Badge>
-                    </div>
-                    <p className="text-muted-foreground text-sm">
-                      {node.last_seen_at ? `${t('nodes.lastSeen')}: ${new Date(node.last_seen_at).toLocaleString()}` : t('nodes.awaitingFirstHeartbeat')}
-                      {' · '}{t('nodes.agentVersion')}: {node.node_version}
-                    </p>
-                    <p className="text-xs text-muted-foreground" aria-label="WSS: последний подтверждённый сигнал">
-                      {observedWssPresence(node.node_uuid, wssCheckedAt, observations) === 'recent'
-                        ? t('nodes.registryOverview.wssRecent', { defaultValue: 'WSS: heartbeat был свежим при проверке (до 90 с)' })
-                        : observedWssPresence(node.node_uuid, wssCheckedAt, observations) === 'stale'
-                          ? t('nodes.registryOverview.wssStale', { defaultValue: 'WSS: свежий heartbeat не получен при проверке' })
-                          : t('nodes.registryOverview.wssUnknown', { defaultValue: 'WSS-сигнал не проверен' })}
-                      {wssCheckedAt !== null && ` · ${new Date(wssCheckedAt).toLocaleTimeString()}`}
-                    </p>
+                {detailTab === 'overview' && <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant={observedWssPresence(node.node_uuid, wssCheckedAt, observations) === 'recent' ? 'green' : 'outline'}>
+                      {t('nodes.workspace.connection.' + observedWssPresence(node.node_uuid, wssCheckedAt, observations))}
+                    </Badge>
+                    {node.status !== 'approved' && <Badge variant={node.status === 'pending' ? 'yellow' : 'red'}>{t('nodes.nodeStatus.' + node.status)}</Badge>}
+                    {wssCheckedAt !== null && <span className="text-xs text-muted-foreground">{t('nodes.workspace.checkedAt')}: {new Date(wssCheckedAt).toLocaleTimeString()}</span>}
                   </div>
-                  {detailTab === 'overview' && canApprove && !(node.node_uuid in nameEditors) && (
-                    <Button size="sm" variant="outline" className="shrink-0"
-                      onClick={() => setNameEditors(prev => ({ ...prev, [node.node_uuid]: node.display_name }))}>
-                      {t('nodes.registryOverview.rename', { defaultValue: 'Переименовать' })}
-                    </Button>
-                  )}
-                </div>
+                  {canApprove && !(node.node_uuid in nameEditors) && <Button size="sm" variant="outline"
+                    onClick={() => setNameEditors(prev => ({ ...prev, [node.node_uuid]: node.display_name }))}>{t('nodes.registryOverview.rename')}</Button>}
+                </div>}
                 {detailTab === 'overview' && canApprove && node.node_uuid in nameEditors && (
                   <div className="flex flex-wrap gap-2">
                     <Input aria-label="Новое название ноды" value={nameEditors[node.node_uuid]}
@@ -569,25 +566,35 @@ export default function NodeDiscoveryPanel({ detailNodeUuid }: { detailNodeUuid:
                   </div>
                 )}
 
-                {detailTab === 'overview' && (
-                  <div className="space-y-3 border-t pt-3">
-                    <p className="text-sm text-muted-foreground">
-                      {t('nodes.details.registrationNote', { defaultValue: 'Статус регистрации не гарантирует активного соединения WSS или работы VPN.' })}
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      <Link to={`?tab=operations${returnStatus === 'all' ? '' : `&returnStatus=${returnStatus}`}`} className="rounded-md border px-3 py-2 text-sm hover:bg-muted">{t('nodes.details.tabs.operations', { defaultValue: 'Операции' })}</Link>
-                      <Link to={`?tab=xray${returnStatus === 'all' ? '' : `&returnStatus=${returnStatus}`}`} className="rounded-md border px-3 py-2 text-sm hover:bg-muted">Xray</Link>
-                      <Link to={`?tab=diagnostics${returnStatus === 'all' ? '' : `&returnStatus=${returnStatus}`}`} className="rounded-md border px-3 py-2 text-sm hover:bg-muted">{t('nodes.details.tabs.diagnostics', { defaultValue: 'Диагностика' })}</Link>
-                    </div>
+                {detailTab === 'overview' && <section className="space-y-3">
+                  <h2 className="text-base font-semibold">{t('nodes.workspace.serverInfo')}</h2>
+                  <div className="rounded-lg border">
+                    <Table><TableBody>
+                      <TableRow><TableCell className="w-[45%] text-muted-foreground">{t('nodes.publicAddress')}</TableCell><TableCell className="break-all font-medium">{node.reported_ipv4 ?? node.reported_ipv6 ?? '—'}</TableCell></TableRow>
+                      <TableRow><TableCell className="text-muted-foreground">{t('nodes.workspace.cpu')}</TableCell><TableCell>{node.machine_metrics ? node.machine_metrics.cpu_logical_count : '—'}</TableCell></TableRow>
+                      <TableRow><TableCell className="text-muted-foreground">{t('nodes.workspace.memory')}</TableCell><TableCell>{node.machine_metrics ? Math.round(node.machine_metrics.memory_total_bytes / 1024 / 1024) + ' MiB' : '—'}</TableCell></TableRow>
+                      <TableRow><TableCell className="text-muted-foreground">{t('nodes.workspace.load')}</TableCell><TableCell>{node.machine_metrics?.load_1.toFixed(2) ?? '—'}</TableCell></TableRow>
+                    </TableBody></Table>
                   </div>
-                )}
+                </section>}
+                {(detailTab === 'overview' || detailTab === 'cores') && node.status === 'approved' && <NodeCoreInventory key={node.node_uuid} node={node} returnStatus={returnStatus} />}
+                {primaryNodeTab(detailTab) === 'cores' && detailTab !== 'cores' && <div className="flex flex-wrap items-center gap-3">
+                  <Link className="text-sm text-primary hover:underline" to={'?tab=cores' + (returnStatus === 'all' ? '' : '&returnStatus=' + returnStatus)}>← {t('nodes.workspace.cores')}</Link>
+                  <h2 className="text-base font-semibold">{detailTab === 'blazecore' ? 'BlazeCore' : 'Xray'}</h2>
+                  {(detailTab === 'xray' || detailTab === 'tls') && <Link className="text-sm text-primary hover:underline" to={'?tab=' + (detailTab === 'tls' ? 'xray' : 'tls') + (returnStatus === 'all' ? '' : '&returnStatus=' + returnStatus)}>{detailTab === 'tls' ? t('nodes.workspace.coreConfiguration') : t('nodes.details.tabs.tls')}</Link>}
+                </div>}
+                {primaryNodeTab(detailTab) === 'operations' && <div className="flex flex-wrap gap-2 border-b pb-3">
+                  {(['operations', 'registry'] as const).map(tab => <Link key={tab} to={'?tab=' + tab + (returnStatus === 'all' ? '' : '&returnStatus=' + returnStatus)}
+                    aria-current={tab === detailTab ? 'page' : undefined} className={'rounded-md px-3 py-2 text-sm ' + (tab === detailTab ? 'bg-muted font-medium' : 'text-muted-foreground hover:bg-muted')}>
+                    {tab === 'operations' ? t('nodes.workspace.updates') : t('nodes.workspace.imageRegistry')}</Link>)}
+                </div>}
                 {detailTab !== 'overview' && node.status !== 'approved' && <p role="status" className="text-sm text-muted-foreground">
                   {t('nodes.details.notApproved', { defaultValue: 'Операции доступны после подтверждения Node.' })}
                 </p>}
                 {(detailTab === 'operations' || detailTab === 'registry') && node.status === 'approved' && !canApprove && <p role="status" className="text-sm text-muted-foreground">
                   {t('nodes.details.noRegistryAccess', { defaultValue: 'Для управления Registry необходимы права изменения Node.' })}
                 </p>}
-                {(detailTab === 'xray' || detailTab === 'tls' || detailTab === 'diagnostics') && node.status === 'approved' &&
+                {(detailTab === 'xray' || detailTab === 'tls') && node.status === 'approved' &&
                   (!canManageXray || !node.capabilities?.includes('xray.protobuf.binary')) && <p role="status" className="text-sm text-muted-foreground">
                     {t('nodes.details.xrayUnavailable', { defaultValue: 'Управление Xray на этой Node недоступно или не разрешено.' })}
                   </p>}
@@ -660,21 +667,25 @@ export default function NodeDiscoveryPanel({ detailNodeUuid }: { detailNodeUuid:
                     )}
                   </div>
                 )}
-                { detailTab === 'diagnostics' && <section className="border-t pt-3 text-xs text-muted-foreground">
-                  <h3 className="mb-2 text-sm font-semibold text-foreground">{t('nodes.technicalDetails')}</h3>
-                  <div className="mt-3 space-y-2 rounded-md bg-muted/30 p-3">
-                    <p className="break-all font-mono">UUID: {node.node_uuid}</p>
-                    <p className="break-all font-mono">{t('nodes.innerImage')}: {node.node_image ?? t('nodes.imageUnknown')} · Agent API v1</p>
-                    <p>{t('nodes.connectionAddress')}: {node.observed_ip ?? '—'} · {t('nodes.publicAddress')}: {node.reported_ipv4 ?? node.reported_ipv6 ?? '—'}</p>
-                    <p>{t('nodes.capabilities')}: {node.capabilities?.length ? node.capabilities.join(', ') : '—'}</p>
-                    {node.machine_metrics && (
-                      <p>{node.machine_metrics.os}/{node.machine_metrics.arch}
-                        {' · '}CPU {node.machine_metrics.cpu_logical_count}
-                        {' · '}RAM {Math.round(node.machine_metrics.memory_total_bytes / 1024 / 1024)} MiB
-                        {' · '}load {node.machine_metrics.load_1.toFixed(2)}
-                        {' · '}{node.machine_metrics.hostname}
-                      </p>
-                    )}
+                {detailTab === 'diagnostics' && <section className="space-y-3">
+                  <h2 className="text-base font-semibold">{t('nodes.technicalDetails')}</h2>
+                  <div className="rounded-lg border">
+                    <Table><TableBody>
+                      {[
+                        ['UUID', node.node_uuid],
+                        [t('nodes.workspace.registration'), t('nodes.nodeStatus.' + node.status)],
+                        [t('nodes.workspace.registrationMode'), node.connection_mode === 'classic' ? 'Classic' : 'Discovery'],
+                        [t('nodes.lastSeen'), node.last_seen_at ? new Date(node.last_seen_at).toLocaleString() : '—'],
+                        [t('nodes.workspace.reportedVersion'), node.node_version],
+                        ['WSS', t('nodes.workspace.connection.' + observedWssPresence(node.node_uuid, wssCheckedAt, observations))],
+                        [t('nodes.workspace.checkedAt'), wssCheckedAt !== null ? new Date(wssCheckedAt).toLocaleString() : '—'],
+                        [t('nodes.innerImage'), node.node_image ?? t('nodes.imageUnknown')],
+                        [t('nodes.connectionAddress'), node.observed_ip ?? '—'],
+                        [t('nodes.publicAddress'), node.reported_ipv4 ?? node.reported_ipv6 ?? '—'],
+                        [t('nodes.capabilities'), node.capabilities?.join(', ') || '—'],
+                        ['OS', node.machine_metrics ? node.machine_metrics.os + '/' + node.machine_metrics.arch : '—'],
+                      ].map(([label, value]) => <TableRow key={label}><TableCell className="w-[38%] text-muted-foreground">{label}</TableCell><TableCell className="break-all">{value}</TableCell></TableRow>)}
+                    </TableBody></Table>
                   </div>
                 </section>}
                 {detailTab === 'diagnostics' && <NodeControlEvents nodeUuid={node.node_uuid} allowed={canReadEvents} />}
@@ -784,6 +795,23 @@ export default function NodeDiscoveryPanel({ detailNodeUuid }: { detailNodeUuid:
           ))}
         </div>
       </CardContent>
+      <AlertDialog open={releaseConfirmation !== null} onOpenChange={open => { if (!open) setReleaseConfirmation(null) }}>
+        <AlertDialogContent><AlertDialogHeader>
+          <AlertDialogTitle>{t('nodes.workspace.' + (releaseConfirmation?.action === 'update' ? 'confirmUpdate' : 'confirmReconnect'))}</AlertDialogTitle>
+          <AlertDialogDescription>{t('nodes.workspace.' + (releaseConfirmation?.action === 'update' ? 'updateWarning' : 'reconnectWarning'))}</AlertDialogDescription>
+        </AlertDialogHeader>
+          {releaseConfirmation?.action === 'update' && <p className="break-all text-xs text-muted-foreground">{releaseConfirmation.image}</p>}
+          <AlertDialogFooter><AlertDialogCancel>{t('nodes.blazecore.cancel')}</AlertDialogCancel>
+            <AlertDialogAction disabled={releaseBusy} onClick={event => { event.preventDefault(); void confirmNodeLifecycle() }}>{t('nodes.blazecore.confirm')}</AlertDialogAction></AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={registryConfirmation !== null} onOpenChange={open => { if (!open) setRegistryConfirmation(null) }}>
+        <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{t('nodes.workspace.confirmRegistryDelete')}</AlertDialogTitle>
+          <AlertDialogDescription>{registryConfirmation?.repository}</AlertDialogDescription></AlertDialogHeader>
+          <AlertDialogFooter><AlertDialogCancel>{t('nodes.blazecore.cancel')}</AlertDialogCancel>
+            <AlertDialogAction disabled={registryBusy} onClick={event => { event.preventDefault(); void confirmRegistryDelete() }}>{t('nodes.blazecore.confirm')}</AlertDialogAction></AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Card>
   )
 }
