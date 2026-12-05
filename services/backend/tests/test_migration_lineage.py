@@ -73,8 +73,9 @@ def test_revision_map_cli_keeps_product_user_unavailable():
     backend_dir = Path(__file__).resolve().parents[1]
     history = ScriptDirectory.from_config(Config("alembic.ini"))
     merged_head = history.get_current_head()
-    assert merged_head == "7b2e9c04a613", "BlazeCore admission must extend the existing migration history"
-    assert history.get_revision(merged_head).down_revision == "4f7c92b6d831"
+    assert merged_head == "9c31a7de620b", "BlazeCore profiles must extend the existing migration history"
+    assert history.get_revision(merged_head).down_revision == "7b2e9c04a613"
+    assert history.get_revision("7b2e9c04a613").down_revision == "4f7c92b6d831"
     assert history.get_revision("4f7c92b6d831").down_revision == "d2b7f0a6234e"
     assert history.get_revision("d2b7f0a6234e").down_revision == "c4bd1a9fa212"
     assert history.get_revision("c4bd1a9fa212").down_revision == "b92c56e21a05"

@@ -24,13 +24,15 @@ from app.db.base import SessionLocal, begin_immediate_if_sqlite
 from app.db.models import (
     node_agent_awg_desired,
     node_agent_blazecore_desired,
+    node_agent_blazecore_profiles,
     node_agent_operations,
     node_agent_registrations,
     node_agent_xray_desired,
 )
 from app.node_awg_contract import AWG_ENDPOINT_CAPABILITY, requires_peer_endpoint
 from app.node_blazecore_access import (
-    BLAZE_ACCESS_CAPABILITY, RENEW_SECONDS, BlazeAccessReport, build_blaze_grants,
+    BLAZE_ACCESS_CAPABILITY, RENEW_SECONDS, BlazeAccessReport, BlazeAccountingError,
+    build_blaze_grants, invalidate_blaze_billing,
     lock_running_blaze, record_blaze_report, remember_issued_grants,
 )
 from app.node_blazecore_contract import (
@@ -38,6 +40,10 @@ from app.node_blazecore_contract import (
     BLAZE_MANAGEMENT_CAPABILITY, BLAZE_STABLE_IMAGE,
     blaze_pilot_config, valid_blaze_image,
 )
+from app.node_blazecore_profile import (
+    BLAZE_PROFILE_CAPABILITY, BlazeProfileResult, mark_profile_error, profile_payload,
+)
+from app.db.tls import tls_presets
 from app.node_events import append_node_event
 from app.observability.operations import emit
 
@@ -122,6 +128,7 @@ class AgentBinarySession:
         self._blaze_report: tuple[int, BlazeAccessReport, float] | None = None
         self._blaze_sync: tuple[int, str, str, str, float] | None = None
         self._blaze_retired_epochs: set[str] = set()
+        self._blaze_profile_sent: tuple[int, int, str] | None = None
         self._last_sent_operation_generation = 0
         self._last_sent_operation_at = 0.0
         self._session_capabilities: set[str] = set()
@@ -153,7 +160,7 @@ class AgentBinarySession:
                 new_message(
                     "hello_ack", self.node_uuid, payload={
                         "transport_protocol": "protobuf-v1", "binary_only": True,
-                        "server_capabilities": [BLAZE_ACCESS_CAPABILITY],
+                        "server_capabilities": [BLAZE_ACCESS_CAPABILITY, BLAZE_PROFILE_CAPABILITY],
                     }
                 )
             )
@@ -198,6 +205,33 @@ class AgentBinarySession:
                  stats_readonly="xray.stats.readonly" in self._session_capabilities,
                  xray_supported="xray.protobuf.binary" in self._session_capabilities)
             self._report_xray_state = True
+        elif message.kind == "blazecore_config_result":
+            if (message.core_id != BLAZE_CORE_ID or self._blaze_profile_sent is None
+                    or not {BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY,
+                            BLAZE_PROFILE_CAPABILITY} <= self._session_capabilities):
+                raise ValueError("BlazeCore profile was not negotiated")
+            from pydantic import ValidationError
+            try:
+                receipt = BlazeProfileResult.model_validate(
+                    MessageToDict(message.payload, preserving_proto_field_name=True))
+            except ValidationError as exc:
+                raise ValueError("Invalid BlazeCore profile receipt") from exc
+            if (message.generation, receipt.revision) != self._blaze_profile_sent[:2]:
+                return
+            async with SessionLocal() as db:
+                if await lock_running_blaze(db, self.node_uuid, message.generation) is None:
+                    return
+                table = node_agent_blazecore_profiles
+                await db.execute(update(table).where(
+                    table.c.node_uuid == self.node_uuid,
+                    table.c.generation == message.generation,
+                    table.c.revision == receipt.revision,
+                ).values(status=receipt.status, last_error=receipt.error_code,
+                         reported_at=datetime.now(UTC),
+                         **({"applied_revision": receipt.revision, "epoch": str(receipt.epoch),
+                             "native_generation": receipt.native_generation}
+                            if receipt.status == "applied" else {})))
+                await db.commit()
         elif message.kind == "blazecore_access":
             if (message.core_id != BLAZE_CORE_ID or message.generation <= 0
                     or message.generation > self._last_sent_blaze_generation
@@ -221,8 +255,8 @@ class AgentBinarySession:
             try:
                 async with SessionLocal() as db:
                     accepted = await record_blaze_report(db, self.node_uuid, message.generation, report)
-            except SQLAlchemyError as exc:
-                # A failed optional diagnostic write must stop lease renewal,
+            except (SQLAlchemyError, BlazeAccountingError) as exc:
+                # A failed optional diagnostic/accounting write must stop lease renewal,
                 # not terminate otherwise healthy Xray/AWG control.
                 self._blaze_report = None
                 logger.warning("BlazeCore access observation unavailable (%s)", type(exc).__name__)
@@ -341,6 +375,57 @@ class AgentBinarySession:
         else:
             raise ValueError("unsupported Agent message")
 
+    async def _push_blaze_profile(self) -> None:
+        if not {BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY,
+                BLAZE_PROFILE_CAPABILITY} <= self._session_capabilities:
+            return
+        current = self._blaze_report
+        if current is None or time.monotonic() - current[2] > 35:
+            return
+        generation, report, _ = current
+        async with SessionLocal() as db:
+            if await lock_running_blaze(db, self.node_uuid, generation) is None:
+                return
+            table = node_agent_blazecore_profiles
+            profile = (await db.execute(select(table).where(
+                table.c.node_uuid == self.node_uuid, table.c.generation == generation,
+            ).with_for_update())).mappings().one_or_none()
+            if profile is None:
+                return
+            profile = dict(profile)
+            if profile["ports"]:
+                revision = await db.scalar(select(tls_presets.c.revision).where(
+                    tls_presets.c.id == profile["preset_id"]))
+                if revision is not None and revision != profile["certificate_revision"]:
+                    if profile["revision"] >= BLAZE_MAX_GENERATION:
+                        await mark_profile_error(db, profile, "profile_unavailable")
+                        return
+                    await db.execute(update(table).where(table.c.node_uuid == self.node_uuid).values(
+                        revision=profile["revision"] + 1, certificate_revision=revision,
+                        status="pending", last_error=None, epoch=None, native_generation=None,
+                        reported_at=None, updated_at=datetime.now(UTC)))
+                    await invalidate_blaze_billing(db, self.node_uuid)
+                    profile.update(revision=profile["revision"] + 1, certificate_revision=revision,
+                                   status="pending", epoch=None, native_generation=None)
+            if profile["status"] == "error":
+                return
+            key = (generation, profile["revision"], str(report.epoch))
+            if self._blaze_profile_sent == key:
+                return
+            try:
+                payload = await profile_payload(db, profile)
+            except ValueError:
+                await mark_profile_error(db, profile, "profile_preflight")
+                return
+            await db.commit()
+        if self._blaze_report is not current:
+            return
+        await self.outgoing.put(new_message(
+            "blazecore_config", self.node_uuid, core_id=BLAZE_CORE_ID,
+            generation=generation, operation="reload", payload=payload,
+        ))
+        self._blaze_profile_sent = key
+
     async def _push_blaze_access(self) -> None:
         """Use the existing desired publisher for lease renewal, not a second worker."""
         if not {BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY} <= self._session_capabilities:
@@ -353,13 +438,35 @@ class AgentBinarySession:
         async with SessionLocal() as db:
             if await lock_running_blaze(db, self.node_uuid, generation) is None:
                 return
-            grants = await build_blaze_grants(db, self.node_uuid, generation, now)
+            profile = (await db.execute(select(node_agent_blazecore_profiles).where(
+                node_agent_blazecore_profiles.c.node_uuid == self.node_uuid,
+                node_agent_blazecore_profiles.c.generation == generation,
+            ))).mappings().one_or_none()
+            profile_ready = profile is None or (
+                BLAZE_PROFILE_CAPABILITY in self._session_capabilities
+                and profile["status"] == "applied"
+                and profile["applied_revision"] == profile["revision"]
+                and profile["epoch"] == str(report.epoch)
+                and profile["native_generation"] == report.runtime_generation
+            )
+            if profile_ready and profile and profile["ports"]:
+                certificate = (await db.execute(select(
+                    tls_presets.c.revision, tls_presets.c.not_after,
+                ).where(tls_presets.c.id == profile["preset_id"]))).one_or_none()
+                expiry = certificate.not_after if certificate else None
+                if expiry is not None and expiry.tzinfo is None:
+                    expiry = expiry.replace(tzinfo=UTC)
+                profile_ready = bool(certificate and certificate.revision == profile["certificate_revision"]
+                                     and expiry is not None and expiry > now)
+            grants = await build_blaze_grants(db, self.node_uuid, generation, now,
+                protocols=set(profile["ports"]) if profile else set()) if profile_ready else []
+            profile_revision = str(profile["revision"]) if profile and profile_ready else None
             active = {str(s.subscription_uuid): int(s.expires_at) for s in report.subjects
                       if s.expires_at is not None and int(s.expires_at) > int(now.timestamp())}
             if not grants and not active:
                 return
             fingerprint = hashlib.sha256(json.dumps(
-                [(g["subscription_uuid"], g["credential_uuid"]) for g in grants],
+                [profile_revision, [(g["subscription_uuid"], g["credential_uuid"], g.get("credentials", [])) for g in grants]],
                 separators=(",", ":")).encode()).hexdigest()
             key = (generation, str(report.epoch), fingerprint)
             last = self._blaze_sync
@@ -375,11 +482,15 @@ class AgentBinarySession:
                     interval = 0 if mismatch or shortened else RENEW_SECONDS
                 if time.monotonic() - last[4] < interval:
                     return
-            if not await remember_issued_grants(db, self.node_uuid, generation, report.epoch, grants, now):
+            sync_id = str(uuid.uuid4()) if profile_revision else None
+            if not await remember_issued_grants(
+                    db, self.node_uuid, generation, report.epoch, grants, now,
+                    access_revision=report.revision, profile_revision=profile_revision, sync_id=sync_id):
                 # Native admission retains at most 4096 subject identities
                 # per epoch. Never send a truncated or over-capacity set.
                 grants = []
-                key = (generation, str(report.epoch), hashlib.sha256(b"[]").hexdigest())
+                key = (generation, str(report.epoch), hashlib.sha256(json.dumps(
+                    [profile_revision, []], separators=(",", ":")).encode()).hexdigest())
                 emit("node.blazecore.admission", node_uuid=self.node_uuid, outcome="epoch_capacity")
                 if not active:
                     return
@@ -391,7 +502,8 @@ class AgentBinarySession:
         await self.outgoing.put(new_message(
             "blazecore_sync", self.node_uuid, core_id=BLAZE_CORE_ID,
             generation=generation, operation="replace",
-            payload={"epoch": str(report.epoch), "revision": report.revision, "grants": grants},
+            payload={"epoch": str(report.epoch), "revision": report.revision, "grants": grants,
+                     **({"profile_revision": profile_revision, "sync_id": sync_id} if profile_revision else {})},
         ))
         self._blaze_sync = (*key, report.revision, time.monotonic())
 
@@ -400,6 +512,7 @@ class AgentBinarySession:
             return
         await check_agent(self.node_uuid, self._secret)
         try:
+            await self._push_blaze_profile()
             await self._push_blaze_access()
         except SQLAlchemyError as exc:
             self._blaze_report = None

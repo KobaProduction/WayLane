@@ -8,6 +8,7 @@ Uvicorn worker has its own cache (same model as the sub-update buffer).
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
@@ -34,13 +35,13 @@ def make_sub_config_key(
     status_key = status.value if hasattr(status, "value") else status
     inbounds = getattr(user, "inbounds", None) or ()
     proxy_settings = getattr(user, "proxy_settings", None)
-    if config_format == "wireguard" and proxy_settings is not None and hasattr(proxy_settings, "model_dump_json"):
-        proxy_key = proxy_settings.model_dump_json()
+    if proxy_settings is not None and hasattr(proxy_settings, "model_dump_json"):
+        proxy_key = hashlib.sha256(proxy_settings.model_dump_json().encode()).hexdigest()
     else:
         proxy_key = ""
     return (
         _generation if config_format == "wireguard" else 0,
-        getattr(user, "id", None),
+        getattr(user, "uuid", None),
         config_format,
         bool(as_base64),
         bool(randomize_order),

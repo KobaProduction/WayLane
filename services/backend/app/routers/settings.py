@@ -1,7 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.db import AsyncSession, get_db
-from app.db.crud.settings import read_traffic_accounting, write_traffic_accounting
+from app.db.crud.settings import (
+    read_traffic_accounting, write_traffic_accounting,
+    read_blazecore_traffic_accounting, write_blazecore_traffic_accounting,
+)
 from app.models.settings import General, SettingsSchema, TrafficAccountingSettings
 from app.operation import OperatorType
 from app.operation.settings import SettingsOperation
@@ -46,6 +49,23 @@ async def modify_traffic_accounting(
     _=Depends(require_permission("settings", "update")),
 ):
     updated = await write_traffic_accounting(db, settings)
+    if updated is None:
+        raise HTTPException(503, "Application settings are not initialized")
+    return updated
+
+@router.get("/blazecore-traffic-accounting", response_model=TrafficAccountingSettings)
+async def get_blazecore_traffic_accounting(
+    db: AsyncSession = Depends(get_db), _=Depends(require_permission("settings", "read")),
+):
+    return await read_blazecore_traffic_accounting(db)
+
+
+@router.put("/blazecore-traffic-accounting", response_model=TrafficAccountingSettings)
+async def modify_blazecore_traffic_accounting(
+    settings: TrafficAccountingSettings, db: AsyncSession = Depends(get_db),
+    _=Depends(require_permission("settings", "update")),
+):
+    updated = await write_blazecore_traffic_accounting(db, settings)
     if updated is None:
         raise HTTPException(503, "Application settings are not initialized")
     return updated

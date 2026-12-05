@@ -152,8 +152,9 @@ remain separate deployment acceptance gates.
 The independent Core ID is `blazecore/default`; its base capability is
 `blazecore.private-socks.v1` (Linux amd64). Stable 0.1.3 adds
 `blazecore.management.v1` and `blazecore.access.v1` for independent private
-managed admission. These advertise command support, not runtime acceptance,
-public VPN ingress or commercial billing.
+managed admission. The separate `blazecore.profile.v1` capability adds
+managed public TLS profile reload. Capabilities are code support, not proof
+of runtime readiness or billing acceptance.
 Enrollment/telemetry does not create a Core. The stable Agent is unchanged.
 
 - The authorized admin endpoints `GET/PUT /api/node-registry/nodes/{node_uuid}/blazecore`
@@ -190,9 +191,9 @@ Enrollment/telemetry does not create a Core. The stable Agent is unchanged.
   checks the previously confirmed runtime; an interrupted action reports
   error and requires a newer explicit stop. Failed startup cleans up only the
   positively identified candidate. Stop removes only the owned child; no
-  unrelated Core or volume is changed. The WSS lifecycle has no live config
-  reconfigure, commercial accounting or automatic image upgrade. Explicit
-  stop or redeploy clears any existing group binding. A disconnected Node
+  unrelated Core or volume is changed. Container lifecycle and public
+  profile revisions are independent; no automatic image upgrade exists.
+  Explicit stop or redeploy clears any group binding and public profile. A disconnected Node
   cannot receive commands; managed leases expire without renewal.
 
 ### Stable 0.1.3 managed pilot
@@ -229,8 +230,8 @@ The new access lane requires all three BlazeCore capabilities on the
 authenticated session and stored Node registration, plus a confirmed running
 deployment of the pinned Stable profile. Panel advertises blazecore.access.v1
 in hello_ack server_capabilities; Node sends no access messages to a legacy
-or downgraded Panel that does not advertise it. It does not expose a public listener
-or inherit Xray admission.
+or downgraded Panel that does not advertise it. It does not itself expose
+a public listener or inherit Xray admission.
 
 - `GET/PUT /api/node-registry/nodes/{node_uuid}/blazecore/access` reads or
   explicitly sets one enabled subscription group for the confirmed lifecycle
@@ -275,12 +276,10 @@ or inherit Xray admission.
   uint64 strings. Duplicate or decreasing samples do not increase stored
   counters; distinct epochs are retained independently. A row is prepared
   before delivery and becomes visible in the diagnostic usage API only
-  after observation. This is not a commercial charging ledger: it does not
-  modify subscription or admin used_traffic, quota, entitlement or Xray
-  counters. `GET /api/node-registry/nodes/{node_uuid}/blazecore/usage`
-  exposes bounded paginated observed rows to `nodes.read`, billing=false.
-  Bytes not sampled before a crash or stop can be lost. Retention and
-  commercial reconciliation remain explicit future policy decisions.
+  after observation. `GET /api/node-registry/nodes/{node_uuid}/blazecore/usage`
+  exposes bounded paginated observed rows to `nodes.read`. By default this
+  is diagnostic only. Bytes not sampled before a crash or stop can be lost.
+  Retention and operational reconciliation remain explicit policy decisions.
 
 Native acceptance using the actual verified 0.1.3 OCI binary covers two VLESS
 subjects on one Unix listener, deny before admission, auth, grant replay,
@@ -294,10 +293,89 @@ cover entitlement/group selection, renewal, stale reports, revocation,
 diagnostic accounting and the additive schema. These are isolated acceptance,
 not private Rootless Docker / live Panel-to-Node WSS deployment acceptance.
 
-Remaining gates: actual Agent-owned container lifecycle and mount ownership,
-Node release, WSS-driven config updates beyond the fixed pilot, public
-VPN ingress, subscription delivery/UI and verified commercial usage
-reconciliation. Keep public admission and billing disabled until accepted.
+### Managed public TLS profile (local implementation awaiting acceptance)
+
+The profile is independent of the container lifecycle generation.
+`GET/PUT /api/node-registry/nodes/{node_uuid}/blazecore/profile` exposes
+public configuration and desired/applied revision; write requires
+`nodes.update_core` and `cores.update`. A profile has one DNS hostname
+and existing TLS preset with a matching unexpired certificate SAN, and up
+to three distinct TCP ports (1024–65535) for VLESS, VMess AEAD or Trojan.
+An empty ports object disables all public listeners and omits the hostname
+and preset. The private pilot remains. No unrestricted native JSON, public
+SOCKS, external management port, arbitrary outbound routing, REALITY,
+XHTTP, QUIC or TUN configuration is added by this profile. These are
+separate protocol/transport integrations.
+
+- The new bilateral `blazecore.profile.v1` capability is advertised in
+  Node telemetry and Panel hello_ack. Profile messages use the same
+  authenticated binary WSS: `blazecore_config`, operation reload, envelope
+  generation = confirmed Core lifecycle, payload = profile revision, host,
+  ports and ephemeral certificate/key only when public endpoints are enabled.
+  No decrypted TLS key is stored in the profile table or returned by
+  administrative reads. The existing encrypted certificate registry is the
+  authority; certificate revision changes queue a new profile revision.
+- Node builds native JSON with managed_users=true for public TLS listeners
+  and owner-only local named PEM data, preflights the candidate with the
+  pinned binary, persists intent, atomically replaces config.json in the
+  mounted directory, and uses the private runtime epoch/generation CAS
+  reload. It confirms the native receipt with a new readiness read, then
+  records the revision/hash/epoch/generation locally. Same revision and
+  content is idempotent. On rejection it restores the prior on-disk config;
+  an ambiguous activation is not reported as applied and requires explicit
+  stop/redeploy. Native reload can drain sessions; it is not guaranteed
+  seamless. No Agent or Node replacement is involved.
+- `blazecore_config_result` contains only the revision and sanitized
+  applied/error outcome, native epoch and generation on success.
+  Panel accepts only the sent revision of the current lifecycle.
+  Lease renewal is withheld until desired/applied profile revision, native
+  epoch/generation and current certificate revision agree. The group policy
+  stays authoritative. Public VMess/Trojan credentials are added to the
+  existing VLESS grant only for enabled protocols; VMess has a 256-key
+  native limit. New nonempty grant sets carry the confirmed profile_revision.
+  Node rejects mismatches, including downgrade to a Panel without profile
+  support. Empty replacement remains a valid revocation.
+- Stop or redeploy removes public profile and group binding. Do not downgrade
+  both Node and Panel to versions unaware of public profiles while a public
+  child is running; explicitly disable/stop it first. No public activation
+  occurs on enrollment or upgrade.
+- The additive profile migration stores public parameters, TLS preset
+  reference, desired/applied revision and native result. The usage table
+  retains issued lease expiry/revision/profile revision and matching
+  observations, without raw credentials. Issuance is not confirmation.
+  The existing subscription generator adds public BlazeCore endpoints
+  through its ordinary link, Xray, sing-box and supported Clash builders
+  only for current group membership/entitlement, applied profile,
+  matching certificate revision, fresh Node observation and confirmed
+  unexpired subject lease. Short subscription cache TTL is not admission;
+  the Core enforces leases. The cache key uses the canonical subscription
+  UUID and credential digest rather than a legacy numeric identity.
+- Separate `GET/PUT /api/settings/blazecore-traffic-accounting` uses
+  settings.read/update; its default is disabled and it is not Xray's
+  switch. When explicitly enabled for accepted public profiles, only
+  currently entitled, issued, confirmed-lease subjects are accounted.
+  First observations establish a baseline per epoch, repeated cumulative
+  samples do not double-charge, and positive deltas are applied atomically
+  to technical subscription/admin usage counters with signed-bigint
+  bounds. Setting/profile/group/lifecycle transitions reset the baseline.
+  No back-billing or tariff/entitlement mutation; quota transitions use
+  the existing reconciliation path. The native subject totals combine
+  managed protocol flows, not a per-listener charging ledger. Do not
+  enable until actual public traffic, reconnect and reconciliation have
+  been accepted.
+- The Node detail BlazeCore tab supplies explicit deploy/stop, TLS profile,
+  group opt-in, revision/status and paginated usage. Traffic Accounting
+  settings expose the independent switch with an explicit confirmation.
+  RU/EN/FA/ZH translations are included.
+
+These profile, export, UI and accounting changes are local implementation,
+not runtime acceptance. The new tests cover validation, profile reload and
+rollback, native loopback TLS/VLESS, WSS grants, export, accounting and
+migration. Required integrated gates: Backend/Go/Frontend suites, actual
+Agent-owned container lifecycle/mount ownership, live WSS, end-to-end
+VLESS/VMess/Trojan client traffic, certificate rotation, subscription
+formats, lease expiry/restart, billing reconciliation and browser/RBAC
+acceptance. Keep public access and accounting disabled until these pass.
 Upstream contract: [BlazeCore #16](https://github.com/ArthurKoba/BlazeCore/issues/16)
 and [Local Management API](https://github.com/ArthurKoba/BlazeCore/blob/stable-0.1.3/docs/src/content/docs/operations/management-api.md).
 

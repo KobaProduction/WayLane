@@ -299,7 +299,13 @@ def test_blaze_access_migration_is_additive(tmp_path):
             module.op = Operations(MigrationContext.configure(conn))
             module.upgrade()
             for model in (node_agent_blazecore_groups, node_agent_blazecore_usage):
-                assert {c["name"] for c in inspect(conn).get_columns(model.name)} == {c.name for c in model.columns}
+                expected = {c.name for c in model.columns}
+                if model is node_agent_blazecore_usage:
+                    expected -= {"lease_expires_at", "issued_expiry", "issued_revision",
+                                 "issued_profile_revision", "confirmed_profile_revision", "issued_sync_id",
+                                 "issued_credential_digest", "confirmed_credential_digest",
+                                 "lease_observed_at", "billing_ready"}
+                assert {c["name"] for c in inspect(conn).get_columns(model.name)} == expected
             module.downgrade()
             assert set(inspect(conn).get_table_names()) == {
                 "node_agent_registrations", "groups", "preserved_xray"}

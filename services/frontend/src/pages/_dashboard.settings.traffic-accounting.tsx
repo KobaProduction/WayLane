@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Label } from '@/components/ui/label'
+import { BlazeCoreAccountingSettings } from '@/features/nodes/components/blazecore-accounting-settings'
 import { getGetTrafficAccountingQueryKey, useGetTrafficAccounting, useModifyTrafficAccounting } from '@/service/api'
 
 export default function TrafficAccounting() {
@@ -63,6 +64,7 @@ export default function TrafficAccounting() {
         <Button variant="outline" disabled={!dirty || isPending} onClick={() => setDraft(null)}>{t(key + '.cancel')}</Button>
         <Button disabled={!dirty || isPending} onClick={() => mutate({ data: { enabled } })}>{t(key + (isPending ? '.saving' : '.save'))}</Button>
       </div>
+      <BlazeCoreAccountingSettings />
     </section>
   )
 }

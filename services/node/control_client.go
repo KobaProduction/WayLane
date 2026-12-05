@@ -160,7 +160,7 @@ func controlTelemetryPayload(state string) (map[string]any, error) {
 		capabilities = append(capabilities, "awg.protobuf.binary", "awg.peer.endpoint.v1")
 	}
 	if blazeDriverSupported() {
-		capabilities = append(capabilities, blazeCapability, blazeManagementCapability, blazeAccessCapability)
+		capabilities = append(capabilities, blazeCapability, blazeManagementCapability, blazeAccessCapability, blazeProfileCapability)
 	}
 	check, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
@@ -264,6 +264,7 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 		return send(msg)
 	}
 	var blazeAccessNegotiated atomic.Bool
+	var blazeProfileNegotiated atomic.Bool
 	sendBlazeAccess := func() error {
 		if !blazeAccessNegotiated.Load() {
 			return nil
@@ -277,6 +278,9 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 		generation, payload, err := driver.ReadAccess(check)
 		if err != nil || payload == nil {
 			return nil
+		}
+		if !blazeProfileNegotiated.Load() {
+			delete(payload, "applied_sync_id")
 		}
 		message, err := newControlMessage(ident.UUID, blazeAccessKind, blazeCoreID, generation, payload)
 		if err != nil {
@@ -341,14 +345,19 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 			// A downgraded/older Panel has no access lane. Keep lifecycle
 			// and other Core traffic functional, and let leases expire.
 			supported := false
+			profiles := false
 			if reply.Payload != nil {
 				for _, capability := range reply.Payload.GetFields()["server_capabilities"].GetListValue().GetValues() {
 					if capability.GetStringValue() == blazeAccessCapability {
 						supported = true
 					}
+					if capability.GetStringValue() == blazeProfileCapability {
+						profiles = true
+					}
 				}
 			}
 			blazeAccessNegotiated.Store(supported)
+			blazeProfileNegotiated.Store(supported && profiles)
 			if err := sendTelemetry(); err != nil {
 				return err
 			}
@@ -412,6 +421,30 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 					"phase": job.Phase, "progress": job.Progress, "error_code": job.ErrorCode})
 			if createErr == nil {
 				_ = send(message)
+			}
+		case blazeProfileKind:
+			if !blazeProfileNegotiated.Load() {
+				return errors.New("BlazeCore profile was not negotiated")
+			}
+			driver, ok := drivers[blazeCoreID].(*blazeCoreDriver)
+			if !ok {
+				return errors.New("BlazeCore profile driver unavailable")
+			}
+			work, cancel := context.WithTimeout(ctx, 90*time.Second)
+			receipt := driver.ApplyProfile(work, reply)
+			cancel()
+			if receipt == nil {
+				return errors.New("invalid BlazeCore profile revision")
+			}
+			result, err := newControlMessage(ident.UUID, blazeProfileResultKind, blazeCoreID, reply.Generation, receipt)
+			if err != nil {
+				return err
+			}
+			if err = send(result); err != nil {
+				return err
+			}
+			if err := sendBlazeAccess(); err != nil {
+				return err
 			}
 		case blazeSyncKind:
 			if !blazeAccessNegotiated.Load() {

@@ -5,6 +5,7 @@ import { observedWssPresence } from './node-wss-presence'
 import { NodeReleaseStatus, type NodeReleaseOperation } from './node-release-status'
 import { NodeRegistryCredentials, type NodeRegistryProfile, type RegistryDraft } from './node-registry-credentials'
 import { NodeTLSBindings, type AgentTLSBinding, type TLSPresetSummary } from './node-tls-bindings'
+import { NodeBlazeCorePanel } from './node-blazecore-panel'
 import { NodeXrayUsage, type XrayUsageState } from './node-xray-usage'
 import { NodeXrayRuntimeControls, type XrayCommand } from './node-xray-runtime-controls'
 import { NodeXrayCoreAssignment } from './node-xray-core-assignment'
@@ -751,6 +752,11 @@ export default function NodeDiscoveryPanel({ detailNodeUuid }: { detailNodeUuid:
                   )}
                 </div>
               )}
+              {detailTab === 'blazecore' && node.status === 'approved' && canRead && <NodeBlazeCorePanel
+                node={node} canManage={canManageXray}
+                canReadGroups={hasPermission(admin, 'groups', 'read')}
+                canReadPresets={hasPermission(admin, 'cores', 'read')} canBindTLS={canBindTLS}
+                canReadSettings={hasPermission(admin, 'settings', 'read')} />}
               {detailTab === 'overview' && canApprove && node.status !== 'revoked' && (
                 <div className="flex flex-wrap justify-end gap-2 border-t pt-3">
                   {node.status === 'pending' && <Button size="sm" disabled={loading} onClick={() => void decide(node.node_uuid, 'approve')}>Подтвердить</Button>}

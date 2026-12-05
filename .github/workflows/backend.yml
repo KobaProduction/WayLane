@@ -62,6 +62,7 @@ jobs:
           tests/test_node_awg_desired.py
           tests/test_node_blazecore_desired.py
           tests/test_node_blazecore_access.py
+          tests/test_node_blazecore_profile.py
           tests/test_node_resource_routing.py
           tests/test_pgbouncer_bootstrap.py
   image:

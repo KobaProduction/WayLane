@@ -120,9 +120,15 @@ lease reconciliation over existing WSS. Node validates the lifecycle
 generation, native epoch/revision and bounded absolute expiry; it never
 persists credentials or extends leases locally. Diagnostic snapshots preserve
 exact decimal uint64 counters. Explicit opt-in group binding is required;
-no public listener, automatic enrollment start or commercial billing is
-enabled. Explicit deploy/stop and independent lifecycle generations remain
-unchanged.
+no public listener or billing is enabled on enrollment. The separate
+blazecore.profile.v1 capability adds an explicitly configured managed
+VLESS/VMess/Trojan TCP/TLS profile, native preflight, durable revision/hash
+journal and private API reload with rollback/uncertainty handling. TLS
+secrets are hydrated from Backend presets only into private config files.
+Public profiles and billing must remain disabled until live acceptance;
+stop clears the profile and group binding. Do not downgrade both Panel and
+Node while a public profile is active. Explicit lifecycle generations remain
+independent from profile revisions.
 See the [shared control contract](../../shared/contracts/NODE_CONTROL.md#experimental-blazecore-waylane-26).
 The official OCI binary passed native JSON, managed VLESS, reload, revoke,
 counter, WSS lease replacement, reconnect, expiry and restart tests. Actual private Rootless Docker acceptance and

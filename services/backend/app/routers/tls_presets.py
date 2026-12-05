@@ -143,6 +143,10 @@ async def remove_tls_preset(
         select(agent_tls_bindings.c.node_uuid).where(agent_tls_bindings.c.preset_id == preset_id).limit(1)
     ):
         raise HTTPException(409, "Unbind autonomous Agents before deleting this TLS preset")
+    from app.db.models import node_agent_blazecore_profiles
+    if await db.scalar(select(node_agent_blazecore_profiles.c.node_uuid).where(
+        node_agent_blazecore_profiles.c.preset_id == preset_id).limit(1)):
+        raise HTTPException(409, "Unbind BlazeCore profiles before deleting this TLS preset")
     await db.execute(delete(tls_presets).where(tls_presets.c.id == preset_id))
     await db.commit()
 
