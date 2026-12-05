@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -159,7 +160,7 @@ func controlTelemetryPayload(state string) (map[string]any, error) {
 		capabilities = append(capabilities, "awg.protobuf.binary", "awg.peer.endpoint.v1")
 	}
 	if blazeDriverSupported() {
-		capabilities = append(capabilities, blazeCapability, blazeManagementCapability)
+		capabilities = append(capabilities, blazeCapability, blazeManagementCapability, blazeAccessCapability)
 	}
 	check, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
@@ -262,6 +263,27 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 		}
 		return send(msg)
 	}
+	var blazeAccessNegotiated atomic.Bool
+	sendBlazeAccess := func() error {
+		if !blazeAccessNegotiated.Load() {
+			return nil
+		}
+		driver, ok := drivers[blazeCoreID].(*blazeCoreDriver)
+		if !ok {
+			return nil
+		}
+		check, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		generation, payload, err := driver.ReadAccess(check)
+		if err != nil || payload == nil {
+			return nil
+		}
+		message, err := newControlMessage(ident.UUID, blazeAccessKind, blazeCoreID, generation, payload)
+		if err != nil {
+			return err
+		}
+		return send(message)
+	}
 	stop := make(chan struct{})
 	defer close(stop)
 	go func() {
@@ -291,6 +313,9 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 						}
 					}
 				}
+				if err := sendBlazeAccess(); err != nil {
+					return
+				}
 				// Receive-side liveness: server replies with a binary pong
 				// so idle connections do not hit the read deadline.
 				ping, err := newControlMessage(ident.UUID, "ping", "", 0, nil)
@@ -313,6 +338,17 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 		}
 		switch reply.Kind {
 		case "hello_ack":
+			// A downgraded/older Panel has no access lane. Keep lifecycle
+			// and other Core traffic functional, and let leases expire.
+			supported := false
+			if reply.Payload != nil {
+				for _, capability := range reply.Payload.GetFields()["server_capabilities"].GetListValue().GetValues() {
+					if capability.GetStringValue() == blazeAccessCapability {
+						supported = true
+					}
+				}
+			}
+			blazeAccessNegotiated.Store(supported)
 			if err := sendTelemetry(); err != nil {
 				return err
 			}
@@ -377,6 +413,22 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 			if createErr == nil {
 				_ = send(message)
 			}
+		case blazeSyncKind:
+			if !blazeAccessNegotiated.Load() {
+				return errors.New("BlazeCore access was not negotiated")
+			}
+			driver, ok := drivers[blazeCoreID].(*blazeCoreDriver)
+			if !ok {
+				return errors.New("BlazeCore access was not negotiated")
+			}
+			work, cancel := context.WithTimeout(ctx, 15*time.Second)
+			// A stale, invalid or interrupted sync is never acknowledged as
+			// applied. Send a fresh snapshot so Panel can reconcile.
+			_ = driver.ReconcileAccess(work, reply)
+			cancel()
+			if err := sendBlazeAccess(); err != nil {
+				return err
+			}
 		case "desired":
 			if reply.Generation == 0 {
 				return errors.New("binary core generation required")
@@ -399,6 +451,11 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 			result.ErrorCode = outcome.ErrorCode
 			if err := send(result); err != nil {
 				return err
+			}
+			if reply.CoreID == blazeCoreID && outcome.Status == "running" {
+				if err := sendBlazeAccess(); err != nil {
+					return err
+				}
 			}
 		case "ping":
 			pong, err := newControlMessage(ident.UUID, "pong", "", 0, nil)

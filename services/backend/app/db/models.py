@@ -940,6 +940,32 @@ node_agent_blazecore_desired = Table(
 )
 
 
+# Experimental admission is an explicit group binding for one deployed
+# BlazeCore generation. It is not inherited from Xray or an enrollment.
+node_agent_blazecore_groups = Table(
+    "node_agent_blazecore_groups", Base.metadata,
+    Column("node_uuid", String(36), ForeignKey(
+        "node_agent_registrations.node_uuid", ondelete="CASCADE"), primary_key=True),
+    fk_id_table_column("group_id", "groups.id", nullable=False, ondelete="CASCADE"),
+    Column("generation", Integer, nullable=False),
+)
+
+# Exact decimal uint64 cumulative values, once per runtime epoch and issued
+# subject. Diagnostic only: never write a commercial subscription counter.
+node_agent_blazecore_usage = Table(
+    "node_agent_blazecore_usage", Base.metadata,
+    Column("node_uuid", String(36), ForeignKey(
+        "node_agent_registrations.node_uuid", ondelete="CASCADE"), primary_key=True),
+    Column("epoch", String(36), primary_key=True),
+    Column("subscription_uuid", Uuid(as_uuid=True), primary_key=True),
+    Column("generation", Integer, nullable=False),
+    Column("uplink", String(20), nullable=False),
+    Column("downlink", String(20), nullable=False),
+    Column("issued_at", DateTime(timezone=True), nullable=False),
+    Column("observed_at", DateTime(timezone=True), nullable=True),
+)
+
+
 class Node(Base, CreatedAtUTCMixin):
     __tablename__ = "nodes"
     name: Mapped[str] = mapped_column(CaseSensitiveString(256), unique=True)

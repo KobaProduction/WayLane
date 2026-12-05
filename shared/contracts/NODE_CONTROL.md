@@ -151,8 +151,9 @@ remain separate deployment acceptance gates.
 
 The independent Core ID is `blazecore/default`; its base capability is
 `blazecore.private-socks.v1` (Linux amd64). Stable 0.1.3 adds
-`blazecore.management.v1`. These advertise command support, not runtime
-acceptance, public VPN ingress or commercial admission.
+`blazecore.management.v1` and `blazecore.access.v1` for independent private
+managed admission. These advertise command support, not runtime acceptance,
+public VPN ingress or commercial billing.
 Enrollment/telemetry does not create a Core. The stable Agent is unchanged.
 
 - The authorized admin endpoints `GET/PUT /api/node-registry/nodes/{node_uuid}/blazecore`
@@ -189,10 +190,10 @@ Enrollment/telemetry does not create a Core. The stable Agent is unchanged.
   checks the previously confirmed runtime; an interrupted action reports
   error and requires a newer explicit stop. Failed startup cleans up only the
   positively identified candidate. Stop removes only the owned child; no
-  unrelated Core or volume is changed. The WSS pilot has no live reconfigure,
-  commercial usage, subscription admission, or automatic upgrade/recovery
-  policy beyond bounded Docker retries. Stop the pilot before Node revocation
-  or planned maintenance; a disconnected Node cannot receive new commands.
+  unrelated Core or volume is changed. The WSS lifecycle has no live config
+  reconfigure, commercial accounting or automatic image upgrade. Explicit
+  stop or redeploy clears any existing group binding. A disconnected Node
+  cannot receive commands; managed leases expire without renewal.
 
 ### Stable 0.1.3 managed pilot
 
@@ -220,23 +221,83 @@ snapshots with the same epoch. No network management listener is added.
 The internal Go adapter implements GET runtime, epoch/generation CAS reload,
 GET access snapshots and epoch/revision CAS upsert/revoke/replace. It rejects
 unconfirmed receipts and stale writes, preserves decimal uint64 traffic
-totals, and never retries ambiguous mutations blindly. These mutation
-primitives are not exposed through Panel or WSS yet. No commercial grants
-are generated or restored. A restarted BlazeCore has a fresh epoch and
-empty admission directory; leases expire even if the caller is offline.
+totals, and never retries ambiguous mutations blindly.
+
+### Private managed admission and diagnostic usage
+
+The new access lane requires all three BlazeCore capabilities on the
+authenticated session and stored Node registration, plus a confirmed running
+deployment of the pinned Stable profile. Panel advertises blazecore.access.v1
+in hello_ack server_capabilities; Node sends no access messages to a legacy
+or downgraded Panel that does not advertise it. It does not expose a public listener
+or inherit Xray admission.
+
+- `GET/PUT /api/node-registry/nodes/{node_uuid}/blazecore/access` reads or
+  explicitly sets one enabled subscription group for the confirmed lifecycle
+  generation. PUT requires `nodes.update_core`, `expected_generation` and
+  `group_id` (null removes the binding). Deploy/stop clears the binding;
+  enrollment never grants access. The existing committed entitlement,
+  subscription status, expiry, quota and administrator restrictions are
+  reused, with no DEV unpaid-access bypass. Only valid distinct VLESS
+  UUIDv4 credentials from the selected group are admitted.
+- Node reports `blazecore_access` on the existing binary WSS after successful
+  lifecycle acknowledgement, after access reconciliation, and with existing
+  telemetry. The envelope carries the confirmed lifecycle generation;
+  payload contains epoch, revision, runtime_generation and subjects.
+  Subject entries contain subscription_uuid, expires_at (decimal string or
+  null), active_sessions, uplink and downlink. Epoch is a UUIDv4; revisions,
+  generations inside payloads and counters use decimal strings to preserve
+  uint64 precision. No credential appears in a report.
+- Panel sends `blazecore_sync` / `operation=replace` against a recently observed
+  epoch and revision, with the exact lifecycle generation and complete
+  `grants` array. Entries contain subscription_uuid, credential_uuid and
+  expires_at (absolute UTC Unix seconds as decimal string). A complete empty
+  array revokes all. The native directory is capped at 4096 epoch identities;
+  a grant set at 1024. A duplicate credential or over-capacity set fails
+  closed rather than silently truncating admission.
+- Panel derives leases for at most 90 seconds, capped by the subscription's
+  actual expiry. Changed membership/credentials or shorter expiry is
+  reconciled using the existing desired publisher. Unchanged confirmed
+  leases renew after 30 seconds; reports older than 35 seconds cannot
+  renew. Node validates the absolute expiry (maximum 120 seconds ahead),
+  ownership, lifecycle generation and current native CAS revision before
+  replacing the complete grant set. Node never extends a lease itself.
+  A stale or failed command yields a fresh snapshot, not an applied claim.
+  Reconnect and a new process epoch reconcile current entitlement from scratch;
+  no credentials are persisted in the Node or durable desired payloads.
+  Revocation while disconnected is bounded by the outstanding lease, not
+  instantaneous. A failed optional diagnostic DB operation prevents renewal
+  without terminating the other Core control lanes.
+- The additive migration creates `node_agent_blazecore_groups` and
+  `node_agent_blazecore_usage`. Only subjects for which Panel has issued a
+  grant are eligible for diagnostic observation. Per-node, per-epoch,
+  per-subscription cumulative uplink/downlink values are exact decimal
+  uint64 strings. Duplicate or decreasing samples do not increase stored
+  counters; distinct epochs are retained independently. A row is prepared
+  before delivery and becomes visible in the diagnostic usage API only
+  after observation. This is not a commercial charging ledger: it does not
+  modify subscription or admin used_traffic, quota, entitlement or Xray
+  counters. `GET /api/node-registry/nodes/{node_uuid}/blazecore/usage`
+  exposes bounded paginated observed rows to `nodes.read`, billing=false.
+  Bytes not sampled before a crash or stop can be lost. Retention and
+  commercial reconciliation remain explicit future policy decisions.
 
 Native acceptance using the actual verified 0.1.3 OCI binary covers two VLESS
 subjects on one Unix listener, deny before admission, auth, grant replay,
 stale revision, invalid/valid config reload, credential rotation and
 subject-specific revocation, exact cumulative totals including closed flows,
-and fail-closed restart. Run the opt-in Go native test using the verified
-binary path in BLAZECORE_TEST_BINARY. This is native-process acceptance,
-not private Rootless Docker / WSS deployment acceptance.
+fail-closed restart and expiry without controller renewal. The native test
+also routes grant sets through the existing Go binary WSS dispatcher and
+reconciles a new epoch without restarting lifecycle. Run the opt-in Go native
+test using the verified binary path in BLAZECORE_TEST_BINARY. Backend tests
+cover entitlement/group selection, renewal, stale reports, revocation,
+diagnostic accounting and the additive schema. These are isolated acceptance,
+not private Rootless Docker / live Panel-to-Node WSS deployment acceptance.
 
 Remaining gates: actual Agent-owned container lifecycle and mount ownership,
-Node release, WSS-driven configuration updates, entitlement-derived grants
-and lease renewal/reconciliation, epoch-aware durable usage cursors and
-real public VPN ingress. Keep commercial admission and billing disabled.
+Node release, WSS-driven config updates beyond the fixed pilot, public
+VPN ingress, subscription delivery/UI and verified commercial usage
+reconciliation. Keep public admission and billing disabled until accepted.
 Upstream contract: [BlazeCore #16](https://github.com/ArthurKoba/BlazeCore/issues/16)
 and [Local Management API](https://github.com/ArthurKoba/BlazeCore/blob/stable-0.1.3/docs/src/content/docs/operations/management-api.md).
 

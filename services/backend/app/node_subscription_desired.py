@@ -120,6 +120,29 @@ async def managed_inbound_tags(db: AsyncSession, node_uuid: str) -> list[str]:
     )).scalars())
 
 
+def subscription_admission_predicates(now: datetime, *, allow_dev_unpaid: bool = False):
+    """Shared committed entitlement/status/quota policy; callers own group scope."""
+    entitlement = Subscription.entitlement == "active"
+    if allow_dev_unpaid:
+        entitlement = or_(entitlement, and_(
+            Subscription.entitlement == "payment_required",
+            Subscription.entitlement_revision == 0,
+            Subscription.policy_revision == 0,
+        ))
+    return (
+        entitlement,
+        Subscription.status.in_([SubscriptionStatus.active, SubscriptionStatus.on_hold]),
+        or_(Subscription._expire.is_(None), Subscription._expire > now),
+        or_(Subscription.data_limit.is_(None), Subscription.data_limit <= 0,
+            Subscription.used_traffic < Subscription.data_limit),
+        or_(Admin.id.is_(None), Admin.status == AdminStatus.active,
+            and_(Admin.status == AdminStatus.limited,
+                 AdminRole.disconnect_users_when_limited.is_(False)),
+            and_(Admin.status == AdminStatus.disabled,
+                 AdminRole.disconnect_users_when_disabled.is_(False))),
+    )
+
+
 def _managed_subscription_candidates_stmt(tags: list[str], now: datetime):
     """Deduplicate scalar entitlement identities before loading JSON credentials.
 
@@ -143,30 +166,7 @@ def _managed_subscription_candidates_stmt(tags: list[str], now: datetime):
                                  ProxyInbound.tag.in_(tags)))
         .outerjoin(Admin, Admin.id == Subscription.admin_id)
         .outerjoin(AdminRole, AdminRole.id == Admin.role_id)
-        .where(
-            or_(
-                Subscription.entitlement == "active",
-                and_(
-                    Subscription.entitlement == "payment_required",
-                    Subscription.entitlement_revision == 0,
-                    Subscription.policy_revision == 0,
-                ),
-            )
-            if dev_unpaid_access_enabled()
-            else Subscription.entitlement == "active"
-        )
-        .where(Subscription.status.in_([SubscriptionStatus.active, SubscriptionStatus.on_hold]))
-        .where(or_(Subscription._expire.is_(None), Subscription._expire > now))
-        .where(or_(Subscription.data_limit.is_(None), Subscription.data_limit <= 0,
-                   Subscription.used_traffic < Subscription.data_limit))
-        .where(or_(
-            Admin.id.is_(None),
-            Admin.status == AdminStatus.active,
-            and_(Admin.status == AdminStatus.limited,
-                 AdminRole.disconnect_users_when_limited.is_(False)),
-            and_(Admin.status == AdminStatus.disabled,
-                 AdminRole.disconnect_users_when_disabled.is_(False)),
-        ))
+        .where(*subscription_admission_predicates(now, allow_dev_unpaid=dev_unpaid_access_enabled()))
         .distinct()
         .subquery()
     )

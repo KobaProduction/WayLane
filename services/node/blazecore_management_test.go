@@ -223,9 +223,20 @@ func TestBlazeStableNativeManagement(t *testing.T) {
 	listener := filepath.Join(dir, "vless.sock")
 	nativeBlazeClosed(t, nativeBlazeDial(t, listener, testKeyA, port))
 	grants := []blazeGrant{nativeBlazeGrant(testSubjectA, testKeyA), nativeBlazeGrant(testSubjectB, testKeyB)}
-	receipt, err := m.Replace(ctx, snapshot, grants)
-	if err != nil || receipt.Replay {
-		t.Fatal("grant replacement failed", err)
+	for i := range grants {
+		grants[i].ExpiresAt = uint64(time.Now().Unix() + 90)
+	}
+	engine := &nativeBlazeAccessEngine{management: m}
+	driver := &blazeCoreDriver{engine: engine, stateDir: privateBlazeTestState(t)}
+	sync := blazeSyncTestMessage(t, 1, snapshot, grants)
+	reports := exerciseNativeBlazeWSS(t, ctx, driver, sync)
+	if reports[0].Epoch != snapshot.Epoch || reports[0].Revision != snapshot.Revision ||
+		reports[1].Epoch != snapshot.Epoch || reports[1].Revision != snapshot.Revision+1 {
+		t.Fatal("WSS reconciliation did not apply exact grant revision")
+	}
+	receipt := blazeAccessReceipt{Epoch: reports[1].Epoch, Revision: reports[1].Revision}
+	if err := driver.ReconcileAccess(ctx, sync); !errors.Is(err, errBlazeConflict) {
+		t.Fatal("stale WSS revision not rejected", err)
 	}
 	replay, err := m.Replace(ctx, snapshot, grants)
 	if err != nil || !replay.Replay || replay.Revision != receipt.Revision {
@@ -287,8 +298,11 @@ func TestBlazeStableNativeManagement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = m.Revoke(ctx, after, testSubjectA); err != nil {
-		t.Fatal("revocation failed", err)
+	// A new WSS session replays lifecycle without restarting the child,
+	// then replaces only the authorized set (B), revoking A.
+	reports = exerciseNativeBlazeWSS(t, ctx, driver, blazeSyncTestMessage(t, 1, after, grants[1:]))
+	if reports[0].Revision != after.Revision || reports[1].Revision != after.Revision+1 || engine.starts != 1 {
+		t.Fatal("WSS reconnect/revocation changed lifecycle or failed CAS")
 	}
 	nativeBlazeClosed(t, a)
 	nativeBlazeExchange(t, b, "mn", false)
@@ -299,6 +313,16 @@ func TestBlazeStableNativeManagement(t *testing.T) {
 	}
 	nativeBlazeTotals(t, after, testSubjectA, "7")
 	nativeBlazeTotals(t, after, testSubjectB, "7")
+	generation, report, err := driver.ReadAccess(ctx)
+	if err != nil || generation != 1 || report["epoch"] != after.Epoch {
+		t.Fatal("failed WSS traffic snapshot", err)
+	}
+	for _, item := range report["subjects"].([]any) {
+		subject := item.(map[string]any)
+		if subject["uplink"] != "7" || subject["downlink"] != "7" {
+			t.Fatal("WSS counters are not exact decimal cumulative values")
+		}
+	}
 	// A process restart must deny prior credentials and use a new epoch.
 	if err = proc.Process.Signal(os.Interrupt); err != nil {
 		t.Fatal(err)
@@ -331,6 +355,30 @@ func TestBlazeStableNativeManagement(t *testing.T) {
 	if _, err = m.Replace(ctx, after, grants); !errors.Is(err, errBlazeConflict) {
 		t.Fatal("old epoch accepted", err)
 	}
+	if err = driver.ReconcileAccess(ctx, blazeSyncTestMessage(t, 1, after, grants[1:])); !errors.Is(err, errBlazeConflict) {
+		t.Fatal("old epoch accepted by WSS adapter", err)
+	}
+	if err = driver.ReconcileAccess(ctx, blazeSyncTestMessage(t, 1, restarted, grants[1:])); err != nil {
+		t.Fatal("fresh epoch reconciliation failed", err)
+	}
+	b = nativeBlazeDial(t, listener, testKeyB, port)
+	nativeBlazeExchange(t, b, "rs", true)
+	nativeBlazeClosed(t, nativeBlazeDial(t, listener, testKeyRotated, port))
+	// A disconnected controller cannot extend an absolute lease. A live
+	// session with a deliberately short lease must be closed by the Core.
+	currentAccess, err := m.Access(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shortLease := grants[1]
+	shortLease.ExpiresAt = uint64(time.Now().Unix() + 2)
+	if err = driver.ReconcileAccess(ctx, blazeSyncTestMessage(t, 1, currentAccess, []blazeGrant{shortLease})); err != nil {
+		t.Fatal("short lease rejected", err)
+	}
+	nativeBlazeClosed(t, b)
+	nativeBlazeClosed(t, nativeBlazeDial(t, listener, testKeyB, port))
+	b.Close()
+
 	t.Log("real Stable management: two VLESS subjects, CAS/replay, rollback/reload, rotation/revocation, cumulative counters and fail-closed restart passed")
 }
 

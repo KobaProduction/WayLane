@@ -19,9 +19,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.wireguard import WireGuardConfig
 from app.db.base import begin_immediate_if_sqlite, get_db
 from app.db.models import (
+    Group,
     ProxyInbound,
     node_agent_awg_desired,
     node_agent_blazecore_desired,
+    node_agent_blazecore_groups,
+    node_agent_blazecore_usage,
     node_agent_events,
     node_agent_operations,
     node_agent_registrations,
@@ -33,6 +36,7 @@ from app.db.models import (
 from app.db.tls import agent_tls_bindings, tls_presets
 from app.models.admin import AdminDetails
 from app.node_awg_contract import AWG_ENDPOINT_CAPABILITY, requires_peer_endpoint, validate_peer_endpoint
+from app.node_blazecore_access import BLAZE_ACCESS_CAPABILITY, lock_running_blaze
 from app.node_blazecore_contract import (
     BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_STABLE_IMAGE,
     BLAZE_MAX_GENERATION, BlazeDesiredInput, blaze_pilot_config,
@@ -1211,9 +1215,67 @@ async def set_desired_blazecore(
         await db.execute(update(table).where(table.c.node_uuid == str(node_uuid)).values(**fields))
     else:
         await db.execute(insert(table).values(node_uuid=str(node_uuid), **fields))
+    # Every explicit deploy/stop invalidates the previous opt-in.
+    await db.execute(delete(node_agent_blazecore_groups).where(
+        node_agent_blazecore_groups.c.node_uuid == str(node_uuid)))
     await db.commit()
     return {"generation": generation + 1, "status": "pending",
             "experimental": True, "action": body.action}
+
+
+class BlazeGroupInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_generation: int = Field(strict=True, ge=1, le=BLAZE_MAX_GENERATION)
+    group_id: int | None = Field(strict=True, gt=0, le=2**63 - 1)
+
+
+@node_registry_router.get("/nodes/{node_uuid}/blazecore/access")
+async def get_blazecore_access(
+    node_uuid: UUID, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("nodes", "read")),
+):
+    row = (await db.execute(select(node_agent_blazecore_groups).where(
+        node_agent_blazecore_groups.c.node_uuid == str(node_uuid)))).mappings().one_or_none()
+    return {"group_id": row["group_id"] if row else None,
+            "generation": row["generation"] if row else None,
+            "experimental": True, "billing": False}
+
+
+@node_registry_router.put("/nodes/{node_uuid}/blazecore/access")
+async def set_blazecore_access(
+    node_uuid: UUID, body: BlazeGroupInput, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("nodes", "update_core")),
+):
+    """Explicit pilot opt-in; use committed group membership, never manual grants."""
+    if await lock_running_blaze(db, str(node_uuid), body.expected_generation) is None:
+        raise HTTPException(409, "Running Stable BlazeCore with access capability required")
+    if body.group_id is not None and await db.scalar(select(Group.id).where(
+        Group.id == body.group_id, Group.is_disabled.is_(False))) is None:
+        raise HTTPException(422, "Enabled subscription group required")
+    await db.execute(delete(node_agent_blazecore_groups).where(
+        node_agent_blazecore_groups.c.node_uuid == str(node_uuid)))
+    if body.group_id is not None:
+        await db.execute(insert(node_agent_blazecore_groups).values(
+            node_uuid=str(node_uuid), group_id=body.group_id, generation=body.expected_generation))
+    await db.commit()
+    return {"group_id": body.group_id, "generation": body.expected_generation,
+            "experimental": True, "billing": False}
+
+
+@node_registry_router.get("/nodes/{node_uuid}/blazecore/usage")
+async def get_blazecore_usage(
+    node_uuid: UUID, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("nodes", "read")),
+    limit: int = 100, offset: int = 0,
+):
+    if not 1 <= limit <= 500 or not 0 <= offset <= 100_000:
+        raise HTTPException(422, "Invalid diagnostic usage page")
+    table = node_agent_blazecore_usage
+    rows = (await db.execute(select(table).where(table.c.node_uuid == str(node_uuid),
+        table.c.observed_at.is_not(None)).order_by(
+        table.c.epoch, table.c.subscription_uuid).limit(limit).offset(offset))).mappings()
+    return {"billing": False, "items": [dict(row) for row in rows]}
+
 
 
 class EditorRoutingInput(BaseModel):

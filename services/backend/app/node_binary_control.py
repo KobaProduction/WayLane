@@ -7,6 +7,7 @@ short-lived AsyncSession; message framing and authentication are common.
 import asyncio
 import hashlib
 import hmac
+import json
 import logging
 import time
 import uuid
@@ -16,6 +17,7 @@ from datetime import UTC, datetime
 from fastapi import HTTPException
 from google.protobuf.json_format import MessageToDict, ParseDict
 from sqlalchemy import case, select, update
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.controlpb import control_pb2 as pb
 from app.db.base import SessionLocal, begin_immediate_if_sqlite
@@ -27,6 +29,10 @@ from app.db.models import (
     node_agent_xray_desired,
 )
 from app.node_awg_contract import AWG_ENDPOINT_CAPABILITY, requires_peer_endpoint
+from app.node_blazecore_access import (
+    BLAZE_ACCESS_CAPABILITY, RENEW_SECONDS, BlazeAccessReport, build_blaze_grants,
+    lock_running_blaze, record_blaze_report, remember_issued_grants,
+)
 from app.node_blazecore_contract import (
     BLAZE_CAPABILITY, BLAZE_CORE_ID, BLAZE_ERROR_CODES, BLAZE_MAX_GENERATION,
     BLAZE_MANAGEMENT_CAPABILITY, BLAZE_STABLE_IMAGE,
@@ -113,6 +119,9 @@ class AgentBinarySession:
         self._last_sent_generation = 0
         self._last_sent_awg_generation = 0
         self._last_sent_blaze_generation = 0
+        self._blaze_report: tuple[int, BlazeAccessReport, float] | None = None
+        self._blaze_sync: tuple[int, str, str, str, float] | None = None
+        self._blaze_retired_epochs: set[str] = set()
         self._last_sent_operation_generation = 0
         self._last_sent_operation_at = 0.0
         self._session_capabilities: set[str] = set()
@@ -142,7 +151,10 @@ class AgentBinarySession:
                 await complete_node_reconnect(db, self.node_uuid)
             await self.outgoing.put(
                 new_message(
-                    "hello_ack", self.node_uuid, payload={"transport_protocol": "protobuf-v1", "binary_only": True}
+                    "hello_ack", self.node_uuid, payload={
+                        "transport_protocol": "protobuf-v1", "binary_only": True,
+                        "server_capabilities": [BLAZE_ACCESS_CAPABILITY],
+                    }
                 )
             )
             return
@@ -186,6 +198,41 @@ class AgentBinarySession:
                  stats_readonly="xray.stats.readonly" in self._session_capabilities,
                  xray_supported="xray.protobuf.binary" in self._session_capabilities)
             self._report_xray_state = True
+        elif message.kind == "blazecore_access":
+            if (message.core_id != BLAZE_CORE_ID or message.generation <= 0
+                    or message.generation > self._last_sent_blaze_generation
+                    or not {BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY}
+                    <= self._session_capabilities):
+                raise ValueError("BlazeCore access was not negotiated")
+            from pydantic import ValidationError
+
+            try:
+                report = BlazeAccessReport.model_validate(
+                    MessageToDict(message.payload, preserving_proto_field_name=True))
+            except ValidationError as exc:
+                raise ValueError("invalid BlazeCore access snapshot") from exc
+            prior = self._blaze_report
+            if str(report.epoch) in self._blaze_retired_epochs:
+                return
+            if prior and prior[0] == message.generation and prior[1].epoch == report.epoch:
+                if (int(report.revision) < int(prior[1].revision)
+                        or int(report.runtime_generation) < int(prior[1].runtime_generation)):
+                    return
+            try:
+                async with SessionLocal() as db:
+                    accepted = await record_blaze_report(db, self.node_uuid, message.generation, report)
+            except SQLAlchemyError as exc:
+                # A failed optional diagnostic write must stop lease renewal,
+                # not terminate otherwise healthy Xray/AWG control.
+                self._blaze_report = None
+                logger.warning("BlazeCore access observation unavailable (%s)", type(exc).__name__)
+                return
+            if accepted:
+                if prior and prior[1].epoch != report.epoch:
+                    if len(self._blaze_retired_epochs) >= 64:
+                        raise ValueError("too many BlazeCore runtime epochs in this session")
+                    self._blaze_retired_epochs.add(str(prior[1].epoch))
+                self._blaze_report = (message.generation, report, time.monotonic())
         elif message.kind == "usage":
             # Strict binary WSS only; a Node lacking current-session Xray
             # capability cannot create even read-only traffic observations.
@@ -294,10 +341,69 @@ class AgentBinarySession:
         else:
             raise ValueError("unsupported Agent message")
 
+    async def _push_blaze_access(self) -> None:
+        """Use the existing desired publisher for lease renewal, not a second worker."""
+        if not {BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY} <= self._session_capabilities:
+            return
+        current = self._blaze_report
+        if current is None or time.monotonic() - current[2] > 35:
+            return  # Do not renew against a stale runtime snapshot.
+        generation, report, _ = current
+        now = datetime.now(UTC)
+        async with SessionLocal() as db:
+            if await lock_running_blaze(db, self.node_uuid, generation) is None:
+                return
+            grants = await build_blaze_grants(db, self.node_uuid, generation, now)
+            active = {str(s.subscription_uuid): int(s.expires_at) for s in report.subjects
+                      if s.expires_at is not None and int(s.expires_at) > int(now.timestamp())}
+            if not grants and not active:
+                return
+            fingerprint = hashlib.sha256(json.dumps(
+                [(g["subscription_uuid"], g["credential_uuid"]) for g in grants],
+                separators=(",", ":")).encode()).hexdigest()
+            key = (generation, str(report.epoch), fingerprint)
+            last = self._blaze_sync
+            # Reconcile a changed set or shortened expiry immediately. Refresh
+            # unchanged grants every 30s; an unconfirmed revision gets a bounded
+            # retry only after observing a still-fresh report.
+            shortened = any(active.get(g["subscription_uuid"], 0) > int(g["expires_at"]) for g in grants)
+            mismatch = set(active) != {g["subscription_uuid"] for g in grants}
+            if last and last[:3] == key:
+                if last[3] == report.revision:
+                    interval = 10
+                else:
+                    interval = 0 if mismatch or shortened else RENEW_SECONDS
+                if time.monotonic() - last[4] < interval:
+                    return
+            if not await remember_issued_grants(db, self.node_uuid, generation, report.epoch, grants, now):
+                # Native admission retains at most 4096 subject identities
+                # per epoch. Never send a truncated or over-capacity set.
+                grants = []
+                key = (generation, str(report.epoch), hashlib.sha256(b"[]").hexdigest())
+                emit("node.blazecore.admission", node_uuid=self.node_uuid, outcome="epoch_capacity")
+                if not active:
+                    return
+            await db.commit()
+        # A concurrent reader may have observed a newer epoch while the DB was
+        # queried. Do not send an obsolete set. CAS still protects the child.
+        if self._blaze_report is not current:
+            return
+        await self.outgoing.put(new_message(
+            "blazecore_sync", self.node_uuid, core_id=BLAZE_CORE_ID,
+            generation=generation, operation="replace",
+            payload={"epoch": str(report.epoch), "revision": report.revision, "grants": grants},
+        ))
+        self._blaze_sync = (*key, report.revision, time.monotonic())
+
     async def push_desired(self) -> None:
         if not self._started:
             return
         await check_agent(self.node_uuid, self._secret)
+        try:
+            await self._push_blaze_access()
+        except SQLAlchemyError as exc:
+            self._blaze_report = None
+            logger.warning("BlazeCore lease reconciliation unavailable (%s)", type(exc).__name__)
         async with SessionLocal() as db:
             node_capabilities = (await db.execute(select(
                 node_agent_registrations.c.capabilities,

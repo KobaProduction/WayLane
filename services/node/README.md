@@ -115,10 +115,15 @@ Stable digest selects the new private SOCKS/VLESS/management configuration.
 The Node generates the bearer locally and checks authenticated runtime/access
 readiness in addition to the SOCKS greeting. The Go adapter provides local
 CAS reload, grant mutations and exact cumulative snapshots.
-No public listener, automatic enrollment start, WSS grant mutation,
-commercial admission or billing is enabled. Explicit deploy/stop and
-independent persisted generations remain unchanged.
+The separate blazecore.access.v1 capability enables private group-derived
+lease reconciliation over existing WSS. Node validates the lifecycle
+generation, native epoch/revision and bounded absolute expiry; it never
+persists credentials or extends leases locally. Diagnostic snapshots preserve
+exact decimal uint64 counters. Explicit opt-in group binding is required;
+no public listener, automatic enrollment start or commercial billing is
+enabled. Explicit deploy/stop and independent lifecycle generations remain
+unchanged.
 See the [shared control contract](../../shared/contracts/NODE_CONTROL.md#experimental-blazecore-waylane-26).
 The official OCI binary passed native JSON, managed VLESS, reload, revoke,
-counter and restart tests. Actual private Rootless Docker acceptance and
+counter, WSS lease replacement, reconnect, expiry and restart tests. Actual private Rootless Docker acceptance and
 Node release remain distinct gates.
