@@ -31,8 +31,8 @@ func TestMaterializedXrayReportsRealTrafficWithoutReset(t *testing.T) {
 	}))
 	defer origin.Close()
 	originPort := origin.Listener.Addr().(*net.TCPAddr).Port
-	ports := make([]int, 3)
-	reserved := make([]net.Listener, 3)
+	ports := make([]int, 2)
+	reserved := make([]net.Listener, 2)
 	for i := range ports {
 		l, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -45,10 +45,10 @@ func TestMaterializedXrayReportsRealTrafficWithoutReset(t *testing.T) {
 	for _, l := range reserved {
 		_ = l.Close()
 	}
-	serverPort, proxyPort, statsPort := ports[0], ports[1], ports[2]
+	serverPort, proxyPort := ports[0], ports[1]
 	const uid = "11111111-1111-4111-8111-111111111111"
 	serverRaw := json.RawMessage(fmt.Sprintf(`{"log":{"loglevel":"warning"},"inbounds":[{"tag":"qa","listen":"127.0.0.1","port":%d,"protocol":"vless","settings":{"clients":[{"id":"%s","email":"%s"}],"decryption":"none"},"streamSettings":{"network":"tcp","security":"none"}}],"outbounds":[{"tag":"blocked","protocol":"blackhole"},{"tag":"direct","protocol":"freedom","settings":{"finalRules":[{"action":"allow","network":"tcp","ip":["127.0.0.1/32"],"port":"%d"}]}}],"routing":{"rules":[{"type":"field","ip":["127.0.0.1/32"],"port":"%d","outboundTag":"direct"}]}}`, serverPort, uid, uid, originPort, originPort))
-	materialized, err := injectXrayControlAPI(serverRaw)
+	materialized, err := injectXrayControlAPI(serverRaw, xrayControlSocket)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,18 +57,20 @@ func TestMaterializedXrayReportsRealTrafficWithoutReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	api := server["api"].(map[string]any)
-	if api["listen"] != xrayControlAddress {
-		t.Fatal("materialization did not use the private control address")
+	if api["listen"] != xrayControlSocket {
+		t.Fatal("materialization did not use private Unix socket")
 	}
-	// Isolate the test from any existing local Xray API listener.
-	statsAddress := net.JoinHostPort("127.0.0.1", strconv.Itoa(statsPort))
-	api["listen"] = statsAddress
+	// The real container owns a private tmpfs. The unprivileged integration
+	// test uses an equally private temporary directory on its test host.
+	work := t.TempDir()
+	statsSocket := filepath.Join(work, "control.sock")
+	api["listen"] = statsSocket
+	statsAddress := "unix:" + statsSocket
 	materialized, err = json.Marshal(server)
 	if err != nil {
 		t.Fatal(err)
 	}
 	clientRaw := []byte(fmt.Sprintf(`{"log":{"loglevel":"warning"},"inbounds":[{"listen":"127.0.0.1","port":%d,"protocol":"http","settings":{}}],"outbounds":[{"protocol":"vless","settings":{"vnext":[{"address":"127.0.0.1","port":%d,"users":[{"id":"%s","encryption":"none"}]}]},"streamSettings":{"network":"tcp","security":"none"}}]}`, proxyPort, serverPort, uid))
-	work := t.TempDir()
 	start := func(name string, raw []byte, port int) {
 		t.Helper()
 		file := filepath.Join(work, name+".json")

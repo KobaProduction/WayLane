@@ -317,3 +317,25 @@ func TestAWGSocketDirectoryRejectsWorldReadableParent(t *testing.T) {
 		t.Fatal("insecure AWG state directory allowed")
 	}
 }
+
+func TestAWGPeerEndpointLiveUpdateKeepsChild(t *testing.T) {
+	fake := &fakeAWGDocker{owned: true}
+	var frame string
+	child := awgChildRuntime{runner: fake, stateDir: t.TempDir(), applyUAPI: func(_ context.Context, _ string, request []byte) ([]string, error) {
+		frame = string(request)
+		return nil, nil
+	}}
+	before := awgTestConfig()
+	after := awgTestConfig()
+	before.Peers[0].Endpoint = "192.0.2.10:51820"
+	after.Peers[0].Endpoint = "[2001:db8::1]:51821"
+	if err := child.Reconfigure(context.Background(), before, after); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(frame, "\nendpoint=[2001:db8::1]:51821\n") || strings.Contains(frame, "endpoint=192.0.2.10") {
+		t.Fatal("wrong endpoint update")
+	}
+	if fake.has("stop") || fake.has("run") || fake.has("rm") || fake.has("exec") {
+		t.Fatal("endpoint edit must not recreate child or alter network")
+	}
+}

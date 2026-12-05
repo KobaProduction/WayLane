@@ -6,6 +6,7 @@ services:
       file: docker-compose.yaml
       service: waylane-api
     environment:
+      DEPLOYMENT_ENVIRONMENT: ${DEPLOYMENT_ENVIRONMENT:?}
       POSTGRES_USERNAME: ${POSTGRES_USERNAME:-waylane}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
       POSTGRES_DATABASE: ${POSTGRES_DATABASE:-waylane}

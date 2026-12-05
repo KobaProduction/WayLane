@@ -1,7 +1,7 @@
 """durable subscription traffic reset receipts
 
 Revision ID: 71c37a8b5ba7
-Revises: d2b7f0a6234e
+Revises: 9c31a7de620b
 Create Date: 2026-12-05 20:43:22.298829
 
 """
@@ -11,7 +11,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = "71c37a8b5ba7"
-down_revision = "d2b7f0a6234e"
+down_revision = "9c31a7de620b"
 branch_labels = None
 depends_on = None
 

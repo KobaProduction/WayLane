@@ -123,7 +123,11 @@ def test_split_apps_do_not_bundle_postgres_or_other_service():
     assert environment["OTLP_BEARER_TOKEN"] == "${OTEL_BEARER_TOKEN:?}"
     assert environment["OTEL_NAMESPACE"] == "WayLane"
     assert environment["OTEL_SERVICE_NAME"] == "backend"
-    assert environment["DEPLOYMENT_ENVIRONMENT"] == "development"
+    assert environment["DEPLOYMENT_ENVIRONMENT"] == "${DEPLOYMENT_ENVIRONMENT:?}"
+    adapter_env = read("services/backend/docker-compose.coolify.yaml")["services"]["waylane-api"]["environment"]
+    assert adapter_env["DEPLOYMENT_ENVIRONMENT"] == environment["DEPLOYMENT_ENVIRONMENT"]
+    assert environment["WAYLANE_DEV_ALLOW_UNPAID_SUBSCRIPTIONS"] == "${WAYLANE_DEV_ALLOW_UNPAID_SUBSCRIPTIONS:-false}"
+    assert adapter_env["WAYLANE_DEV_ALLOW_UNPAID_SUBSCRIPTIONS"] == environment["WAYLANE_DEV_ALLOW_UNPAID_SUBSCRIPTIONS"]
     assert "OTEL_SERVICE_NAMESPACE" not in environment
     assert "SQLALCHEMY_DATABASE_URL" not in environment
     assert api["entrypoint"] == ["/code/.venv/bin/python", "/code/compose_db_entrypoint.py"]

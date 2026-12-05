@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"sync"
 )
 
 // coreDriver is the internal boundary between a Node control envelope and an
@@ -22,9 +23,12 @@ type coreApplyResult struct {
 type xrayCoreDriver struct {
 	socket   string
 	stateDir string
+	mu       sync.Mutex
 }
 
-func (d xrayCoreDriver) ApplyDesired(ctx context.Context, envelope *controlEnvelope) (coreApplyResult, error) {
+func (d *xrayCoreDriver) ApplyDesired(ctx context.Context, envelope *controlEnvelope) (coreApplyResult, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	desired, err := controlDesiredFromPayload(envelope.Payload)
 	if err != nil {
 		return coreApplyResult{}, err
@@ -58,4 +62,14 @@ func (d xrayCoreDriver) ApplyDesired(ctx context.Context, envelope *controlEnvel
 		result.ErrorCode = "xray_apply_failed"
 	}
 	return result, nil
+}
+
+// Skip the read-only sample during replacement, keeping heartbeat independent
+// and preventing queries against an address from a previous child epoch.
+func (d *xrayCoreDriver) readTraffic(ctx context.Context) (map[string]any, error) {
+	if !d.mu.TryLock() {
+		return nil, nil
+	}
+	defer d.mu.Unlock()
+	return readXrayTraffic(ctx, d.socket, d.stateDir)
 }

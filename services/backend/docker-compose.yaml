@@ -28,7 +28,7 @@ services:
       OTLP_BEARER_TOKEN: ${OTEL_BEARER_TOKEN:?}
       OTEL_NAMESPACE: WayLane
       OTEL_SERVICE_NAME: backend
-      DEPLOYMENT_ENVIRONMENT: development
+      DEPLOYMENT_ENVIRONMENT: ${DEPLOYMENT_ENVIRONMENT:?}
     expose:
       - "8000"
     volumes:

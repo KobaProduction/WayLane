@@ -25,17 +25,26 @@ Rootless privileged ports below 1024 and real external traffic acceptance
 still require separate verification.
 
 The internal `coreDriver` dispatches desired-state Protobuf commands by exact
-`core_id`. Xray is always registered; AWG is registered on Linux amd64 (the
-platform of the pinned image). DEV and PROD use the same feature contract.
+`core_id`. Xray is always registered; AWG and the experimental BlazeCore
+private SOCKS5 driver are registered on Linux amd64. DEV and PROD use the same feature contract.
 The capability advertises implemented command support, not host/runtime or
 VPN traffic acceptance. Only an authorized explicit desired command starts
 an AWG Core; enrollment never starts one by itself.
 
 AmneziaWG 3.1 and plain WireGuard share the AWG driver and private UAPI.
 Plain WireGuard profiles cannot contain AWG obfuscation parameters. Peer
-and server private keys never appear in Docker CLI arguments. The driver
-has independent persisted generations, last accepted configuration, result
-status, peer replacement and owned-container stop/recovery. The child
+and server private keys never appear in Docker CLI arguments.
+
+Peer `endpoint` is optional and accepts a literal IPv4:port or bracketed
+IPv6:port, validated by Backend and Node before the private UAPI request.
+The new `awg.peer.endpoint.v1` capability is required for these profiles;
+endpoint-free profiles retain the existing protocol. DNS names and scope zones
+are not accepted. Do not downgrade a Node with persisted endpoint profiles.
+Endpoint changes use the existing complete peer-set reconfigure, not a Core
+restart. This does not install routes, policy rules, NAT or TProxy rules.
+
+The driver has independent persisted generations, last accepted configuration,
+result status, peer replacement and owned-container stop/recovery. The child
 requires NET_ADMIN in its private rootless user namespace and /dev/net/tun.
 An already-used host interface name or privileged UDP port is rejected
 before any child launch. A matching private UAPI socket is required for
@@ -69,7 +78,17 @@ does not interrupt heartbeat. Existing Xray configurations without the
 required stats/policy fields may need an explicit Core restart; do not
 restart them automatically during Node update. Backend usage cursors remain
 diagnostic until the separately accepted commercial billing contract applies.
-Never expose the private StatsService port publicly.
+New Xray children listen for local Handler/Routing/StatsService commands on
+`/run/waylane-xray/control.sock`, inside a child-private mode-0700 tmpfs.
+No host TCP control port is allocated. Two Node installations on the same
+physical host can use the same private pathname without sharing counters or
+handlers. Local CLI calls derive their target from the materialized runtime
+config. Existing children with the former reserved `127.0.0.1:10085` API
+remain compatible until an explicit Core replacement; a Node upgrade or
+live reconfiguration never implicitly restarts or changes that child.
+Statistics are skipped during desired-state mutations, not during heartbeat.
+An explicit replacement validates the new private control API before reporting
+running; the existing rollback configuration keeps its original endpoint.
 
 ### Explicit Node image releases and reconnect (independent of Agent and Cores)
 
@@ -85,3 +104,32 @@ outer Agent, Xray and other child Cores are not recreated as part of the Node
 image upgrade. A separate explicit `reconnect` action closes/reopens the WSS
 without restarting the Node container. No timer automatically upgrades any
 component, and Core image updates remain independent.
+
+
+### Experimental BlazeCore (Issue #26)
+
+The independent driver supports the legacy private SOCKS5 profile and the
+pinned Stable 0.1.3 managed pilot. Linux amd64 Nodes advertise
+blazecore.private-socks.v1 and blazecore.management.v1; only the verified
+Stable digest selects the new private SOCKS/VLESS/management configuration.
+The Node generates the bearer locally and checks authenticated runtime/access
+readiness in addition to the SOCKS greeting. The Go adapter provides local
+CAS reload, grant mutations and exact cumulative snapshots.
+The separate blazecore.access.v1 capability enables private group-derived
+lease reconciliation over existing WSS. Node validates the lifecycle
+generation, native epoch/revision and bounded absolute expiry; it never
+persists credentials or extends leases locally. Diagnostic snapshots preserve
+exact decimal uint64 counters. Explicit opt-in group binding is required;
+no public listener or billing is enabled on enrollment. The separate
+blazecore.profile.v1 capability adds an explicitly configured managed
+VLESS/VMess/Trojan TCP/TLS profile, native preflight, durable revision/hash
+journal and private API reload with rollback/uncertainty handling. TLS
+secrets are hydrated from Backend presets only into private config files.
+Public profiles and billing must remain disabled until live acceptance;
+stop clears the profile and group binding. Do not downgrade both Panel and
+Node while a public profile is active. Explicit lifecycle generations remain
+independent from profile revisions.
+See the [shared control contract](../../shared/contracts/NODE_CONTROL.md#experimental-blazecore-waylane-26).
+The official OCI binary passed native JSON, managed VLESS, reload, revoke,
+counter, WSS lease replacement, reconnect, expiry and restart tests. Actual private Rootless Docker acceptance and
+Node release remain distinct gates.

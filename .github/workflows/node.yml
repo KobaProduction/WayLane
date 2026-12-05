@@ -4,6 +4,8 @@ on:
     branches: [main, development, migration/waylane-monorepo]
     paths:
       - "services/node/**"
+      - "shared/contracts/blazecore-private-socks.json"
+      - "shared/contracts/blazecore-managed-pilot.json"
       - "services/agent/**"
       - "deploy/node/**/*.yaml"
       - "!services/node/**/*.md"
@@ -11,6 +13,8 @@ on:
   pull_request:
     paths:
       - "services/node/**"
+      - "shared/contracts/blazecore-private-socks.json"
+      - "shared/contracts/blazecore-managed-pilot.json"
       - "services/agent/**"
       - "deploy/node/**/*.yaml"
       - "!services/node/**/*.md"

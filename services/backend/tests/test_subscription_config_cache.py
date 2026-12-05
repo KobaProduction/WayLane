@@ -73,3 +73,17 @@ def test_cache_generation_invalidation_changes_keys():
     clear_sub_config_cache()
     second = make_sub_config_key(user, "wireguard", False, False)
     assert first != second
+
+
+def test_subscription_cache_isolated_by_uuid_and_credentials():
+    from types import SimpleNamespace
+    from uuid import uuid4
+    from app.models.proxy import ProxyTable
+
+    common = dict(status="active", inbounds=["same"], data_limit=None, expire=None)
+    first = SimpleNamespace(uuid=uuid4(), proxy_settings=ProxyTable(), **common)
+    second = SimpleNamespace(uuid=uuid4(), proxy_settings=first.proxy_settings, **common)
+    original = make_sub_config_key(first, "links", False, False)
+    assert original != make_sub_config_key(second, "links", False, False)
+    first.proxy_settings.vless.id = uuid4()
+    assert original != make_sub_config_key(first, "links", False, False)

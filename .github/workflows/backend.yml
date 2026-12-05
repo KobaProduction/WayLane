@@ -4,10 +4,14 @@ on:
     branches: [main, development, migration/waylane-monorepo]
     paths:
       - "services/backend/**"
+      - "shared/contracts/blazecore-private-socks.json"
+      - "shared/contracts/blazecore-managed-pilot.json"
       - ".github/workflows/backend.yml"
   pull_request:
     paths:
       - "services/backend/**"
+      - "shared/contracts/blazecore-private-socks.json"
+      - "shared/contracts/blazecore-managed-pilot.json"
       - ".github/workflows/backend.yml"
 permissions:
   contents: read
@@ -56,6 +60,9 @@ jobs:
           tests/test_subscription_uuid_traffic_pipeline.py
           tests/test_subscription_delivery.py
           tests/test_node_awg_desired.py
+          tests/test_node_blazecore_desired.py
+          tests/test_node_blazecore_access.py
+          tests/test_node_blazecore_profile.py
           tests/test_node_resource_routing.py
           tests/test_pgbouncer_bootstrap.py
   image:

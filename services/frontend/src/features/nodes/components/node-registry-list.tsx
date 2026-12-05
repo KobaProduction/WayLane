@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Link, useSearchParams } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { $fetch } from '@/service/http'
 import { useAdmin } from '@/hooks/use-admin'
 import { hasPermission } from '@/utils/rbac'
@@ -74,30 +75,24 @@ export default function NodeRegistryList() {
   const visible = filterByRegistration(nodes, filter)
   const checkedLabel = checkedAt !== null ? new Date(checkedAt).toLocaleTimeString() : null
   return (
-    <section className="min-w-0 space-y-4 px-4 py-4" aria-label={t('nodes.registryOverview.title', { defaultValue: 'Реестр узлов' })}>
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-1">
-          <h2 className="text-lg font-semibold">{t('nodes.registryOverview.title', { defaultValue: 'Реестр узлов' })}</h2>
-          <p className="text-sm text-muted-foreground">{t('nodes.registryOverview.description', { defaultValue: 'Регистрация и последний отчёт Agent. Подтверждение не означает подключение.' })}</p>
+    <section className="min-w-0 space-y-3 px-4 py-3" aria-label={t('nodes.registryOverview.title', { defaultValue: 'Реестр узлов' })}>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1" aria-label={t('nodes.registryOverview.stats')}>
+          {(['all', 'approved', 'pending', 'revoked'] as const).map(status => (
+            <Button key={status} type="button" size="sm" variant={filter === status ? 'secondary' : 'ghost'} aria-pressed={filter === status}
+              onClick={() => {
+                const next = new URLSearchParams(params)
+                if (status === 'all') next.delete('status')
+                else next.set('status', status)
+                setParams(next, { replace: true })
+              }}>
+              {t('nodes.registryOverview.' + status)} <span className="ml-1 tabular-nums text-muted-foreground">{counts[status]}</span>
+            </Button>
+          ))}
         </div>
-        <Button type="button" variant="outline" size="sm" onClick={() => void refresh()} disabled={loading}>
-          {t('nodes.registryOverview.refresh', { defaultValue: 'Обновить список' })}
+        <Button type="button" variant="outline" size="sm" className="ml-auto" onClick={() => void refresh()} disabled={loading}>
+          {t('nodes.workspace.refresh')}
         </Button>
-      </header>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label={t('nodes.registryOverview.stats', { defaultValue: 'Статистика регистрации' })}>
-        {(['all', 'approved', 'pending', 'revoked'] as const).map(status => (
-          <button type="button" key={status} aria-pressed={filter === status}
-            className={`rounded-lg border px-3 py-3 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring ${filter === status ? 'border-primary bg-primary/5' : 'hover:bg-muted/40'}`}
-            onClick={() => {
-              const next = new URLSearchParams(params)
-              if (status === 'all') next.delete('status')
-              else next.set('status', status)
-              setParams(next, { replace: true })
-            }}>
-            <span className="block text-xl font-semibold tabular-nums">{counts[status]}</span>
-            <span className="text-xs text-muted-foreground">{t(`nodes.registryOverview.${status}`, { defaultValue: status })}</span>
-          </button>
-        ))}
       </div>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {!loaded && !error && <p role="status" className="text-sm text-muted-foreground">{t('nodes.details.loading', { defaultValue: 'Загрузка данных Node…' })}</p>}
@@ -110,39 +105,32 @@ export default function NodeRegistryList() {
           {t('nodes.registryOverview.noMatches', { defaultValue: 'Узлов с таким статусом нет.' })}
         </p>
       )}
-      <div className="grid gap-3 lg:grid-cols-2">
-        {visible.map(node => {
-          const wss = observedWssPresence(node.node_uuid, checkedAt, observations)
-          return <article key={node.node_uuid} className="min-w-0 space-y-3 rounded-xl border bg-card p-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <Link className="min-w-0 break-words font-semibold text-primary hover:underline"
-                to={`/nodes/registry/${encodeURIComponent(node.node_uuid)}${filter === 'all' ? '' : `?returnStatus=${filter}`}`}>
-                {node.display_name}
-              </Link>
-              <Badge variant={node.status === 'approved' ? 'outline' : node.status === 'pending' ? 'yellow' : 'red'}>
-                {t(`nodes.nodeStatus.${node.status}`, { defaultValue: node.status })}
-              </Badge>
-              <Badge variant="secondary">{node.connection_mode === 'classic' ? 'Classic' : 'Discovery'}</Badge>
-            </div>
-            <p className="text-sm text-muted-foreground">
-              {node.last_seen_at ? `${t('nodes.lastSeen')}: ${new Date(node.last_seen_at).toLocaleString()}` : t('nodes.awaitingFirstHeartbeat')}
-              {' · '}{t('nodes.agentVersion')}: {node.node_version}
-            </p>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
-              <span className="text-xs text-muted-foreground" aria-label="WSS: наблюдение">
-                {wss === 'unknown' ? t('nodes.registryOverview.wssUnknown', { defaultValue: 'WSS не проверен' }) :
-                  wss === 'recent' ? t('nodes.registryOverview.wssRecent', { defaultValue: 'WSS-сигнал за 90 секунд до проверки' }) :
-                    t('nodes.registryOverview.wssStale', { defaultValue: 'Нет свежего WSS-сигнала при проверке' })}
-                {checkedLabel && wss !== 'unknown' ? ` · ${checkedLabel}` : ''}
-              </span>
-              <Link className="text-sm font-medium text-primary underline underline-offset-4"
-                to={`/nodes/registry/${encodeURIComponent(node.node_uuid)}${filter === 'all' ? '' : `?returnStatus=${filter}`}`}>
-                {t('nodes.details.open', { defaultValue: 'Открыть узел' })}
-              </Link>
-            </div>
-          </article>
-        })}
-      </div>
+      {visible.length > 0 && <div className="space-y-2">
+        {checkedLabel && <p className="text-xs text-muted-foreground">{t('nodes.workspace.checkedAt')}: {checkedLabel}</p>}
+        <div className="min-w-0 rounded-lg border">
+          <Table className="min-w-[590px]">
+            <TableHeader><TableRow>
+              <TableHead>{t('nodes.details.title')}</TableHead>
+              <TableHead>{t('nodes.workspace.connectionLabel')}</TableHead>
+              <TableHead>{t('nodes.publicAddress')}</TableHead>
+              <TableHead>{t('nodes.workspace.registration')}</TableHead>
+              <TableHead className="text-end">{t('nodes.workspace.action')}</TableHead>
+            </TableRow></TableHeader>
+            <TableBody>{visible.map(node => {
+              const wss = observedWssPresence(node.node_uuid, checkedAt, observations)
+              const target = '/nodes/registry/' + encodeURIComponent(node.node_uuid) + (filter === 'all' ? '' : '?returnStatus=' + filter)
+              return <TableRow key={node.node_uuid}>
+                <TableCell className="font-medium"><Link className="text-primary hover:underline" to={target}>{node.display_name}</Link></TableCell>
+                <TableCell><Badge variant={wss === 'recent' ? 'green' : 'outline'}>{t('nodes.workspace.connection.' + wss)}</Badge></TableCell>
+                <TableCell className="whitespace-nowrap tabular-nums">{node.reported_ipv4 ?? node.reported_ipv6 ?? '—'}</TableCell>
+                <TableCell>{t('nodes.nodeStatus.' + node.status)}</TableCell>
+                <TableCell className="text-end"><Link className="text-primary font-medium hover:underline" to={target}>{t('nodes.details.open')}</Link></TableCell>
+              </TableRow>
+            })}</TableBody>
+          </Table>
+        </div>
+      </div>}
+
     </section>
   )
 }

@@ -18,9 +18,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.wireguard import WireGuardConfig
 from app.db.base import begin_immediate_if_sqlite, get_db
+from app.db.crud.settings import read_blazecore_traffic_accounting
 from app.db.models import (
+    Group,
     ProxyInbound,
     node_agent_awg_desired,
+    node_agent_blazecore_desired,
+    node_agent_blazecore_groups,
+    node_agent_blazecore_profiles,
+    node_agent_blazecore_usage,
     node_agent_events,
     node_agent_operations,
     node_agent_registrations,
@@ -31,6 +37,15 @@ from app.db.models import (
 )
 from app.db.tls import agent_tls_bindings, tls_presets
 from app.models.admin import AdminDetails
+from app.node_awg_contract import AWG_ENDPOINT_CAPABILITY, requires_peer_endpoint, validate_peer_endpoint
+from app.node_blazecore_access import BLAZE_ACCESS_CAPABILITY, invalidate_blaze_billing, lock_running_blaze
+from app.node_blazecore_profile import (
+    BLAZE_PROFILE_CAPABILITY, BlazeProfileInput, load_certificate, public_profile,
+)
+from app.node_blazecore_contract import (
+    BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_STABLE_IMAGE,
+    BLAZE_MAX_GENERATION, BlazeDesiredInput, blaze_pilot_config,
+)
 from app.node_operations import NodeOperationInput
 from app.node_image_repositories import valid_pinned_image
 from app.node_registry_settings import RegistryDefault, RegistryDelete, RegistryUpdate
@@ -1054,7 +1069,7 @@ class AWGDesiredInput(BaseModel):
         seen = set()
         for peer in peers:
             if not isinstance(peer, dict) or set(peer) - {
-                "public_key", "pre_shared_key", "allowed_ips", "persistent_keepalive_interval"
+                "public_key", "pre_shared_key", "allowed_ips", "persistent_keepalive_interval", "endpoint"
             }:
                 raise ValueError("unsupported AWG peer fields")
             public_key = validate_wireguard_key(peer.get("public_key", ""), "public_key")
@@ -1070,6 +1085,10 @@ class AWGDesiredInput(BaseModel):
                 if not isinstance(cidr, str):
                     raise ValueError("AWG peer CIDR must be a string")  # noqa: TRY004 -- Pydantic field validator
                 ip_network(cidr, strict=False)
+            if "endpoint" in peer:
+                validate_peer_endpoint(peer["endpoint"])
+                if peer["endpoint"] == "":
+                    del peer["endpoint"]
             keepalive = peer.get("persistent_keepalive_interval", 0)
             if isinstance(keepalive, bool) or not isinstance(keepalive, int) or not 0 <= keepalive <= 65535:
                 raise ValueError("invalid AWG peer keepalive")
@@ -1126,6 +1145,8 @@ async def set_desired_awg(
     config = body.config if body.config is not None else (previous["config"] if previous else None)
     if body.action in {"deploy", "reconfigure"} and config is None:
         raise HTTPException(422, "AWG Core configuration required")
+    if requires_peer_endpoint(config) and AWG_ENDPOINT_CAPABILITY not in (node.capabilities or []):
+        raise HTTPException(409, "Node must support AWG peer endpoints before applying this profile")
     generation = previous["generation"] + 1 if previous else 1
     fields = {
         "generation": generation,
@@ -1142,6 +1163,181 @@ async def set_desired_awg(
         await db.execute(insert(node_agent_awg_desired).values(node_uuid=str(node_uuid), **fields))
     await db.commit()
     return {"generation": generation, "status": "pending", "action": body.action}
+
+
+@node_registry_router.get("/nodes/{node_uuid}/blazecore")
+async def get_desired_blazecore(
+    node_uuid: UUID, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("nodes", "read")),
+):
+    row = (await db.execute(select(node_agent_blazecore_desired).where(
+        node_agent_blazecore_desired.c.node_uuid == str(node_uuid)))).mappings().one_or_none()
+    if not row:
+        return {"configured": False, "experimental": True, "generation": 0}
+    return {
+        "configured": True, "experimental": True, "generation": row["generation"],
+        "applied_generation": row["applied_generation"], "action": row["action"],
+        "status": row["runtime_status"], "image": row["image"],
+        "error_code": row["last_error"], "reported_at": row["reported_at"],
+    }
+
+
+@node_registry_router.put("/nodes/{node_uuid}/blazecore")
+async def set_desired_blazecore(
+    node_uuid: UUID, body: BlazeDesiredInput, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("nodes", "update_core")),
+):
+    """Queue only the fixed private SOCKS pilot; never public admission."""
+    await begin_immediate_if_sqlite(db)
+    node = (await db.execute(select(
+        node_agent_registrations.c.status, node_agent_registrations.c.capabilities,
+    ).where(node_agent_registrations.c.node_uuid == str(node_uuid)).with_for_update())).one_or_none()
+    if not node or node.status != "approved" or BLAZE_CAPABILITY not in (node.capabilities or []):
+        raise HTTPException(409, "Approved Node with BlazeCore pilot capability required")
+    if (body.action == "deploy" and body.image == BLAZE_STABLE_IMAGE
+            and BLAZE_MANAGEMENT_CAPABILITY not in (node.capabilities or [])):
+        raise HTTPException(409, "Node must support the BlazeCore Stable management API")
+    table = node_agent_blazecore_desired
+    previous = (await db.execute(select(table).where(
+        table.c.node_uuid == str(node_uuid)).with_for_update())).mappings().one_or_none()
+    generation = previous["generation"] if previous else 0
+    if body.expected_generation != generation or generation >= BLAZE_MAX_GENERATION:
+        raise HTTPException(409, "Reload current BlazeCore generation")
+    if body.action == "deploy" and previous and previous["runtime_status"] != "stopped":
+        raise HTTPException(409, "Confirm BlazeCore stop before deployment")
+    if body.action == "stop" and previous is None:
+        raise HTTPException(409, "BlazeCore has not been configured")
+    # Explicit newer stop also reconciles a pending/interrupted deployment.
+    fields = {
+        "generation": generation + 1,
+        "action": body.action,
+        "image": body.image,
+        "config": blaze_pilot_config(body.image) if body.action == "deploy" else None,
+        "runtime_status": "pending", "last_error": None, "reported_at": None,
+        "updated_at": datetime.now(UTC),
+    }
+    if previous:
+        await db.execute(update(table).where(table.c.node_uuid == str(node_uuid)).values(**fields))
+    else:
+        await db.execute(insert(table).values(node_uuid=str(node_uuid), **fields))
+    await invalidate_blaze_billing(db, str(node_uuid))
+    # Every explicit deploy/stop invalidates the previous opt-in/profile.
+    await db.execute(delete(node_agent_blazecore_profiles).where(
+        node_agent_blazecore_profiles.c.node_uuid == str(node_uuid)))
+    await db.execute(delete(node_agent_blazecore_groups).where(
+        node_agent_blazecore_groups.c.node_uuid == str(node_uuid)))
+    await db.commit()
+    return {"generation": generation + 1, "status": "pending",
+            "experimental": True, "action": body.action}
+
+
+@node_registry_router.get("/nodes/{node_uuid}/blazecore/profile")
+async def get_blazecore_profile(
+    node_uuid: UUID, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("nodes", "read")),
+):
+    row = (await db.execute(select(node_agent_blazecore_profiles).where(
+        node_agent_blazecore_profiles.c.node_uuid == str(node_uuid)))).mappings().one_or_none()
+    return public_profile(row)
+
+
+@node_registry_router.put("/nodes/{node_uuid}/blazecore/profile")
+async def set_blazecore_profile(
+    node_uuid: UUID, body: BlazeProfileInput, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("nodes", "update_core")),
+    _tls_admin: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    if await lock_running_blaze(db, str(node_uuid), body.expected_generation) is None:
+        raise HTTPException(409, "Running Stable BlazeCore required")
+    caps = await db.scalar(select(node_agent_registrations.c.capabilities).where(
+        node_agent_registrations.c.node_uuid == str(node_uuid)))
+    if BLAZE_PROFILE_CAPABILITY not in (caps or []):
+        raise HTTPException(409, "Node must support BlazeCore profile reload")
+    table = node_agent_blazecore_profiles
+    old = (await db.execute(select(table).where(
+        table.c.node_uuid == str(node_uuid)).with_for_update())).mappings().one_or_none()
+    revision = old["revision"] if old else 0
+    if revision != body.expected_revision or revision >= BLAZE_MAX_GENERATION:
+        raise HTTPException(409, "Reload current profile revision")
+    certificate_revision = None
+    if body.ports:
+        try:
+            cert, _ = await load_certificate(db, str(body.preset_id), body.host)
+            certificate_revision = cert["revision"]
+        except ValueError as exc:
+            raise HTTPException(422, "TLS preset does not provide a valid certificate for the hostname") from exc
+    fields = dict(generation=body.expected_generation, revision=revision + 1,
+                  host=body.host, ports=body.ports,
+                  preset_id=str(body.preset_id) if body.preset_id else None,
+                  certificate_revision=certificate_revision, status="pending", last_error=None,
+                  epoch=None, native_generation=None, reported_at=None, updated_at=datetime.now(UTC))
+    if old:
+        await db.execute(update(table).where(table.c.node_uuid == str(node_uuid)).values(**fields))
+    else:
+        await db.execute(insert(table).values(node_uuid=str(node_uuid), **fields))
+    await invalidate_blaze_billing(db, str(node_uuid))
+    await db.commit()
+    return {"generation": body.expected_generation, "revision": revision + 1, "status": "pending"}
+
+
+
+class BlazeGroupInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_generation: int = Field(strict=True, ge=1, le=BLAZE_MAX_GENERATION)
+    group_id: int | None = Field(strict=True, gt=0, le=2**63 - 1)
+
+
+@node_registry_router.get("/nodes/{node_uuid}/blazecore/access")
+async def get_blazecore_access(
+    node_uuid: UUID, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("nodes", "read")),
+):
+    row = (await db.execute(select(node_agent_blazecore_groups).where(
+        node_agent_blazecore_groups.c.node_uuid == str(node_uuid)))).mappings().one_or_none()
+    return {"group_id": row["group_id"] if row else None,
+            "generation": row["generation"] if row else None,
+            "experimental": True, "billing": (await read_blazecore_traffic_accounting(db)).enabled}
+
+
+@node_registry_router.put("/nodes/{node_uuid}/blazecore/access")
+async def set_blazecore_access(
+    node_uuid: UUID, body: BlazeGroupInput, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("nodes", "update_core")),
+):
+    """Explicit pilot opt-in; use committed group membership, never manual grants."""
+    if await lock_running_blaze(db, str(node_uuid), body.expected_generation) is None:
+        raise HTTPException(409, "Running Stable BlazeCore with access capability required")
+    if body.group_id is not None and await db.scalar(select(Group.id).where(
+        Group.id == body.group_id, Group.is_disabled.is_(False))) is None:
+        raise HTTPException(422, "Enabled subscription group required")
+    await db.execute(delete(node_agent_blazecore_groups).where(
+        node_agent_blazecore_groups.c.node_uuid == str(node_uuid)))
+    if body.group_id is not None:
+        await db.execute(insert(node_agent_blazecore_groups).values(
+            node_uuid=str(node_uuid), group_id=body.group_id, generation=body.expected_generation))
+    await invalidate_blaze_billing(db, str(node_uuid))
+    await db.commit()
+    return {"group_id": body.group_id, "generation": body.expected_generation,
+            "experimental": True, "billing": (await read_blazecore_traffic_accounting(db)).enabled}
+
+
+@node_registry_router.get("/nodes/{node_uuid}/blazecore/usage")
+async def get_blazecore_usage(
+    node_uuid: UUID, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("nodes", "read")),
+    limit: int = 100, offset: int = 0,
+):
+    if not 1 <= limit <= 500 or not 0 <= offset <= 100_000:
+        raise HTTPException(422, "Invalid diagnostic usage page")
+    table = node_agent_blazecore_usage
+    rows = (await db.execute(select(table).where(table.c.node_uuid == str(node_uuid),
+        table.c.observed_at.is_not(None)).order_by(
+        table.c.epoch, table.c.subscription_uuid).limit(limit).offset(offset))).mappings()
+    return {"billing": (await read_blazecore_traffic_accounting(db)).enabled,
+            "items": [{key: row[key] for key in ("node_uuid", "epoch", "subscription_uuid",
+                        "generation", "uplink", "downlink", "observed_at", "lease_expires_at")}
+                      for row in rows]}
+
 
 
 class EditorRoutingInput(BaseModel):

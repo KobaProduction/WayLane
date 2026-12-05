@@ -42,6 +42,7 @@ type awgPeer struct {
 	PreSharedKey string   `json:"pre_shared_key,omitempty"`
 	AllowedIPs   []string `json:"allowed_ips"`
 	Keepalive    int      `json:"persistent_keepalive_interval,omitempty"`
+	Endpoint     string   `json:"endpoint,omitempty"`
 }
 
 type awg31Options struct {
@@ -153,11 +154,29 @@ func awgDecodeStrict(raw []byte) (awgWireConfig, error) {
 				return awgWireConfig{}, errors.New("invalid AWG peer CIDR")
 			}
 		}
+		if peer.Endpoint != "" {
+			if _, err := awgPeerEndpoint(peer.Endpoint); err != nil {
+				return awgWireConfig{}, err
+			}
+		}
 		if peer.Keepalive < 0 || peer.Keepalive > 65535 {
 			return awgWireConfig{}, errors.New("invalid AWG peer keepalive")
 		}
 	}
 	return c, nil
+}
+
+// awgPeerEndpoint accepts only numeric IP:port (bracketed IPv6). Do not
+// resolve DNS or allow zones/whitespace to enter a line-oriented UAPI frame.
+func awgPeerEndpoint(value string) (string, error) {
+	endpoint, err := netip.ParseAddrPort(value)
+	if err != nil || endpoint.Port() == 0 || endpoint.Addr().Zone() != "" || endpoint.Addr().IsUnspecified() || endpoint.Addr().IsMulticast() {
+		return "", errors.New("invalid AWG peer endpoint")
+	}
+	if value[strings.LastIndexByte(value, ':')+1:] != strconv.Itoa(int(endpoint.Port())) {
+		return "", errors.New("invalid AWG peer endpoint port")
+	}
+	return endpoint.String(), nil
 }
 
 func awgKeyHex(value string) (string, error) {
@@ -296,6 +315,10 @@ func awgUAPISet(config awgWireConfig) ([]byte, error) {
 		if peer.PreSharedKey != "" {
 			preshared, _ := awgKeyHex(peer.PreSharedKey)
 			add("preshared_key", preshared)
+		}
+		if peer.Endpoint != "" {
+			endpoint, _ := awgPeerEndpoint(peer.Endpoint) // validated above
+			add("endpoint", endpoint)
 		}
 		b.WriteString("replace_allowed_ips=true\n")
 		for _, cidr := range peer.AllowedIPs {

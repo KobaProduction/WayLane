@@ -15,7 +15,7 @@ from app.db.models import node_agent_events
 
 EVENT_KINDS = frozenset({
     "connected", "disconnected", "approved", "revoked",
-    "xray_result", "awg_result", "node_error", "desired_queued",
+    "xray_result", "awg_result", "blazecore_result", "node_error", "desired_queued",
 })
 STATUSES = frozenset({
     "running", "stopped", "pending", "error", "requires_restart",
@@ -36,7 +36,7 @@ async def append_node_event(
     """Append one whitelisted event without committing the caller's transaction."""
     if kind not in EVENT_KINDS or (status is not None and status not in STATUSES):
         raise ValueError("unsupported sanitized Node event")
-    if core_id not in (None, "xray/default", "awg/default"):
+    if core_id not in (None, "xray/default", "awg/default", "blazecore/default"):
         raise ValueError("unsupported Node event Core")
     if generation is not None and (generation < 0 or generation > 2_147_483_647):
         raise ValueError("invalid Node event generation")

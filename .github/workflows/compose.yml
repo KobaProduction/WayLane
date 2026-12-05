@@ -94,6 +94,20 @@ jobs:
             echo "Missing WayLane TLS encryption secret was accepted" >&2
             exit 1
           fi
+      - name: Verify independent Backend environment selection
+        run: |
+          set -euo pipefail
+          for file in services/backend/docker-compose.yaml services/backend/docker-compose.coolify.yaml; do
+            if DEPLOYMENT_ENVIRONMENT= docker compose -f "$file" config --quiet >/dev/null 2>&1; then
+              echo "Missing deployment environment was accepted: $file" >&2
+              exit 1
+            fi
+            for scope in development production; do
+              DEPLOYMENT_ENVIRONMENT="$scope" WAYLANE_DEV_ALLOW_UNPAID_SUBSCRIPTIONS=false \
+                docker compose -f "$file" config --format json | \
+                python3 -c 'import json,sys; e=json.load(sys.stdin)["services"]["waylane-api"]["environment"]; assert e["DEPLOYMENT_ENVIRONMENT"]==sys.argv[1]; assert e["WAYLANE_DEV_ALLOW_UNPAID_SUBSCRIPTIONS"]=="false"' "$scope"
+            done
+          done
       - name: Verify bundled WayLane Nginx proxy syntax
         run: |
           docker run --rm --add-host waylane-api:127.0.0.1             -v "$PWD/services/frontend/deploy/nginx.bundled.conf:/etc/nginx/conf.d/default.conf:ro"             nginxinc/nginx-unprivileged:1.28-alpine nginx -t

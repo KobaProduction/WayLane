@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app import node_binary_control as control
 from app.db.base import Base
 from app.db.models import node_agent_awg_desired, node_agent_registrations, node_agent_xray_desired
+from app.node_awg_contract import AWG_ENDPOINT_CAPABILITY
 from app.routers.node_registry import AWGDesiredInput, get_desired_awg, set_desired_awg
 from app.utils.crypto import generate_wireguard_keypair
 
@@ -49,6 +50,30 @@ def test_awg_backend_never_accepts_invalid_peer_or_mislabeled_profile():
     plain.pop("amnezia")
     accepted = AWGDesiredInput(action="deploy", config=plain)
     assert accepted.config["engine"] == "wireguard"
+
+
+@pytest.mark.parametrize("endpoint", ["192.0.2.10:51820", "[2001:db8::1]:51821", ""])
+def test_awg_peer_endpoint_is_optional_and_validated(endpoint):
+    cfg = sample_config()
+    cfg["peers"][0]["endpoint"] = endpoint
+    accepted = AWGDesiredInput(action="deploy", config=cfg)
+    if endpoint:
+        assert accepted.config["peers"][0]["endpoint"] == endpoint
+    else:
+        assert "endpoint" not in accepted.config["peers"][0]
+
+
+@pytest.mark.parametrize("endpoint", [
+    None, 123, "example.invalid:51820", "192.0.2.1:0", "192.0.2.1:65536",
+    "192.0.2.1:00080", "192.0.2.1:+80", "2001:db8::1:51820", "[fe80::1%eth0]:51820",
+    "[192.0.2.1]:80", "0.0.0.0:51820", "[::]:51820", "224.0.0.1:80", "[ff02::1]:80",
+    "192.0.2.1:80\nreplace_peers=true", " 192.0.2.1:80",
+])
+def test_awg_peer_endpoint_rejects_nonliteral_and_unsafe_input(endpoint):
+    cfg = sample_config()
+    cfg["peers"][0]["endpoint"] = endpoint
+    with pytest.raises(ValidationError):
+        AWGDesiredInput(action="deploy", config=cfg)
 
 
 def test_awg_wss_desired_independence_and_capability_gate(tmp_path, monkeypatch):
@@ -113,11 +138,27 @@ def test_awg_wss_desired_independence_and_capability_gate(tmp_path, monkeypatch)
                 row = (await db.execute(select(node_agent_awg_desired))).mappings().one()
                 assert row["applied_generation"] == 1 and row["runtime_status"] == "running"
                 config2 = sample_config()
+                config2["peers"][0]["endpoint"] = "192.0.2.10:51820"
+                with pytest.raises(HTTPException) as missing_endpoint_support:
+                    await set_desired_awg(uuid4_from(node), AWGDesiredInput(
+                        action="reconfigure", expected_generation=1, config=config2), db=db, _=object())
+                assert missing_endpoint_support.value.status_code == 409
+                await db.rollback()
+                await db.execute(update(node_agent_registrations).where(
+                    node_agent_registrations.c.node_uuid == node).values(
+                        capabilities=["awg.protobuf.binary", AWG_ENDPOINT_CAPABILITY]))
+                await db.commit()
                 queued = await set_desired_awg(uuid4_from(node), AWGDesiredInput(
                     action="reconfigure", expected_generation=1, config=config2), db=db, _=object())
                 assert queued["generation"] == 2
             await session.push_desired()
+            assert session.outgoing.empty(), "endpoint profile delivered to stale session"
+            await session.receive(control.new_message("telemetry", node, payload={
+                "node_version": "0.1.0", "capabilities": ["awg.protobuf.binary", AWG_ENDPOINT_CAPABILITY],
+            }))
+            await session.push_desired()
             update_frame = await session.outgoing.get()
+            assert update_frame.payload.fields["config"].struct_value.fields["peers"].list_value.values[0].struct_value.fields["endpoint"].string_value == "192.0.2.10:51820"
             assert update_frame.core_id == "awg/default" and update_frame.generation == 2
             await session.receive(control.new_message(
                 "result", node, core_id="awg/default", generation=2,

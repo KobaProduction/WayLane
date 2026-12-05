@@ -11,7 +11,7 @@ the active resources.
 - **WayLane / Backend** — private `waylane-api:8000`; no public domain,
   private HTTP listener deliberately set via `UVICORN_HOST=0.0.0.0`,
   reached through the private predefined network only.
-- **WayLane / Frontend** — public HTTPS `waylane-dev.koba-nexus.ru`,
+- **WayLane / Frontend** — public HTTPS `dev.waylane.koba.nexus`,
   Coolify route declared by `SERVICE_URL_FRONTEND_8080: /`;
   Nginx serves UI, proxies `/api/`, `/sub/` and binary WebSocket to Backend.
   Browser diagnostic events go to the authenticated Backend API, which exports

@@ -112,3 +112,40 @@ func TestAmneziaPlainWireGuardDoesNotInheritAWGFields(t *testing.T) {
 		t.Fatal("obfuscated fields must never be accepted as plain WireGuard")
 	}
 }
+
+func TestAWGPeerEndpointLiteralAndUAPI(t *testing.T) {
+	for _, endpoint := range []string{"192.0.2.10:51820", "[2001:db8::1]:51821"} {
+		for _, engine := range []string{"wireguard", "amneziawg"} {
+			cfg := awgTestConfig()
+			cfg.Engine = engine
+			if engine == "wireguard" {
+				cfg.Amnezia = awg31Options{}
+			}
+			cfg.Peers[0].Endpoint = endpoint
+			raw, _ := json.Marshal(cfg)
+			decoded, err := awgDecodeStrict(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			frame, err := awgUAPISet(decoded)
+			if err != nil || !bytes.Contains(frame, []byte("\nendpoint="+endpoint+"\n")) {
+				t.Fatal("validated endpoint omitted from UAPI")
+			}
+		}
+	}
+	cfg := awgTestConfig()
+	frame, err := awgUAPISet(cfg)
+	if err != nil || bytes.Contains(frame, []byte("\nendpoint=")) {
+		t.Fatal("legacy peer without endpoint changed")
+	}
+	for _, endpoint := range []string{"example.invalid:51820", "192.0.2.1:0", "192.0.2.1:65536", "192.0.2.1:00080", "192.0.2.1:+80", "2001:db8::1:51820", "[fe80::1%eth0]:51820", "[192.0.2.1]:80", "0.0.0.0:51820", "[::]:51820", "224.0.0.1:80", "[ff02::1]:80", "192.0.2.1:80\nreplace_peers=true", " 192.0.2.1:80"} {
+		cfg.Peers[0].Endpoint = endpoint
+		raw, _ := json.Marshal(cfg)
+		if _, err := awgDecodeStrict(raw); err == nil {
+			t.Errorf("invalid endpoint accepted: %q", endpoint)
+		}
+		if _, err := awgUAPISet(cfg); err == nil {
+			t.Errorf("invalid endpoint passed into UAPI: %q", endpoint)
+		}
+	}
+}

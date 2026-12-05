@@ -6,9 +6,11 @@ import (
 	"testing"
 )
 
+const testXrayControlAddress = xrayControlSocket
+
 func TestInjectPrivateXrayControlAPI(t *testing.T) {
 	raw := json.RawMessage(`{"inbounds":[{"tag":"socks-qa","protocol":"socks","port":18443,"settings":{"auth":"password"}}],"outbounds":[{"tag":"direct","protocol":"freedom"}],"routing":{"rules":[]}}`)
-	out, err := injectXrayControlAPI(raw)
+	out, err := injectXrayControlAPI(raw, testXrayControlAddress)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -16,16 +18,16 @@ func TestInjectPrivateXrayControlAPI(t *testing.T) {
 	if err := json.Unmarshal(out, &config); err != nil {
 		t.Fatal(err)
 	}
-	if !hasXrayControlAPI(config) {
+	if address, err := xrayControlAddressFromConfig(config); err != nil || address != testXrayControlAddress {
 		t.Fatal("Agent-only API was not injected")
 	}
-	if !strings.Contains(string(out), "127.0.0.1:10085") {
-		t.Fatal("no private loopback")
+	if !strings.Contains(string(out), xrayControlSocket) {
+		t.Fatal("no private Unix socket")
 	}
-	if _, err := injectXrayControlAPI(json.RawMessage(`{"api":{"listen":"0.0.0.0:10085"}}`)); err == nil {
+	if _, err := injectXrayControlAPI(json.RawMessage(`{"api":{"listen":"0.0.0.0:10085"}}`), testXrayControlAddress); err == nil {
 		t.Fatal("public Xray API override accepted")
 	}
-	again, err := injectXrayControlAPI(out)
+	again, err := injectXrayControlAPI(out, testXrayControlAddress)
 	if err != nil || !sameJSON(again, out) {
 		t.Fatal("agent API injection must be idempotent", err)
 	}
@@ -33,7 +35,7 @@ func TestInjectPrivateXrayControlAPI(t *testing.T) {
 
 func TestManagedXrayAlwaysEnablesUserCounters(t *testing.T) {
 	raw := json.RawMessage(`{"policy":{"levels":{"2":{"handshake":7,"statsUserUplink":false}},"system":{"statsInboundUplink":true}}}`)
-	out, err := injectXrayControlAPI(raw)
+	out, err := injectXrayControlAPI(raw, testXrayControlAddress)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,11 +58,11 @@ func TestManagedXrayAlwaysEnablesUserCounters(t *testing.T) {
 		policy["system"].(map[string]any)["statsInboundUplink"] != true {
 		t.Fatal("unrelated Xray policy was lost")
 	}
-	again, err := injectXrayControlAPI(out)
+	again, err := injectXrayControlAPI(out, testXrayControlAddress)
 	if err != nil || !sameJSON(again, out) {
 		t.Fatal("stats injection must be idempotent", err)
 	}
-	if _, err := injectXrayControlAPI(json.RawMessage(`{"policy":{"levels":false}}`)); err == nil {
+	if _, err := injectXrayControlAPI(json.RawMessage(`{"policy":{"levels":false}}`), testXrayControlAddress); err == nil {
 		t.Fatal("invalid policy silently overwritten")
 	}
 }

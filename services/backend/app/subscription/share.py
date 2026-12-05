@@ -612,6 +612,21 @@ async def process_inbounds_and_tags(
                 settings=settings,
             )
 
+    # BlazeCore public endpoints belong to the same committed subscription
+    # authority, but not to the legacy Xray CoreManager/ProxyHost catalog.
+    # Reuse the normal client format builders; do not make a second public
+    # subscription API or expose management credentials.
+    if isinstance(conf, (StandardLinks, XrayConfiguration, SingBoxConfiguration,
+                         ClashConfiguration, ClashMetaConfiguration)):
+        from app.db import GetDB
+        from app.node_blazecore_export import confirmed_blazecore_endpoints
+
+        async with GetDB() as db:
+            endpoints = await confirmed_blazecore_endpoints(db, user.uuid)
+        for inbound, settings in endpoints:
+            conf.add(remark=inbound.remark, address=inbound.address,
+                     inbound=inbound, settings=settings)
+
     return conf.render()
 
 

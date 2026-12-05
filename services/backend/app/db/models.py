@@ -935,6 +935,82 @@ node_agent_awg_desired = Table(
 )
 
 
+# Experimental BlazeCore lifecycle has its own durable generation.
+node_agent_blazecore_desired = Table(
+    "node_agent_blazecore_desired", Base.metadata,
+    Column("node_uuid", String(36),
+           ForeignKey("node_agent_registrations.node_uuid", ondelete="CASCADE"), primary_key=True),
+    Column("generation", Integer, nullable=False),
+    Column("action", String(16), nullable=False),
+    Column("image", String(128), nullable=True),
+    Column("config", JSON(), nullable=True),
+    Column("applied_generation", Integer, nullable=False, server_default="0"),
+    Column("runtime_status", String(16), nullable=False, server_default="pending"),
+    Column("last_error", String(300), nullable=True),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    Column("reported_at", DateTime(timezone=True), nullable=True),
+)
+
+
+# Experimental admission is an explicit group binding for one deployed
+# BlazeCore generation. It is not inherited from Xray or an enrollment.
+node_agent_blazecore_groups = Table(
+    "node_agent_blazecore_groups", Base.metadata,
+    Column("node_uuid", String(36), ForeignKey(
+        "node_agent_registrations.node_uuid", ondelete="CASCADE"), primary_key=True),
+    fk_id_table_column("group_id", "groups.id", nullable=False, ondelete="CASCADE"),
+    Column("generation", Integer, nullable=False),
+)
+
+# Exact decimal uint64 cumulative values, once per runtime epoch and issued
+# subject. Diagnostic only: never write a commercial subscription counter.
+node_agent_blazecore_usage = Table(
+    "node_agent_blazecore_usage", Base.metadata,
+    Column("node_uuid", String(36), ForeignKey(
+        "node_agent_registrations.node_uuid", ondelete="CASCADE"), primary_key=True),
+    Column("epoch", String(36), primary_key=True),
+    Column("subscription_uuid", Uuid(as_uuid=True), primary_key=True),
+    Column("generation", Integer, nullable=False),
+    Column("uplink", String(20), nullable=False),
+    Column("downlink", String(20), nullable=False),
+    Column("issued_at", DateTime(timezone=True), nullable=False),
+    Column("observed_at", DateTime(timezone=True), nullable=True),
+    Column("lease_expires_at", String(20), nullable=True),
+    Column("issued_expiry", String(20), nullable=True),
+    Column("issued_revision", String(20), nullable=True),
+    Column("issued_sync_id", String(36), nullable=True),
+    Column("issued_credential_digest", String(64), nullable=True),
+    Column("confirmed_credential_digest", String(64), nullable=True),
+    Column("issued_profile_revision", Integer, nullable=True),
+    Column("confirmed_profile_revision", Integer, nullable=True),
+    Column("lease_observed_at", DateTime(timezone=True), nullable=True),
+    Column("billing_ready", Boolean, nullable=False, server_default=text("false")),
+)
+
+
+# Public TLS profile is independent of the child lifecycle. Only references
+# and public parameters are stored here; TLS secrets are hydrated for WSS.
+node_agent_blazecore_profiles = Table(
+    "node_agent_blazecore_profiles", Base.metadata,
+    Column("node_uuid", String(36), ForeignKey(
+        "node_agent_registrations.node_uuid", ondelete="CASCADE"), primary_key=True),
+    Column("generation", Integer, nullable=False),
+    Column("revision", Integer, nullable=False),
+    Column("applied_revision", Integer, nullable=False, server_default="0"),
+    Column("host", String(253), nullable=True),
+    Column("ports", JSON(), nullable=False),
+    Column("preset_id", String(36), ForeignKey("tls_presets.id", ondelete="RESTRICT"), nullable=True),
+    Column("certificate_revision", Integer, nullable=True),
+    Column("status", String(16), nullable=False, server_default="pending"),
+    Column("epoch", String(36), nullable=True),
+    Column("native_generation", String(20), nullable=True),
+    Column("last_error", String(64), nullable=True),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    Column("reported_at", DateTime(timezone=True), nullable=True),
+)
+Index("ix_node_agent_blazecore_profiles_preset", node_agent_blazecore_profiles.c.preset_id)
+
+
 class Node(Base, CreatedAtUTCMixin):
     __tablename__ = "nodes"
     name: Mapped[str] = mapped_column(CaseSensitiveString(256), unique=True)

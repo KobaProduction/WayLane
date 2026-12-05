@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -156,7 +157,10 @@ func controlTelemetryPayload(state string) (map[string]any, error) {
 		cancel()
 	}
 	if awgDriverSupported() {
-		capabilities = append(capabilities, "awg.protobuf.binary")
+		capabilities = append(capabilities, "awg.protobuf.binary", "awg.peer.endpoint.v1")
+	}
+	if blazeDriverSupported() {
+		capabilities = append(capabilities, blazeCapability, blazeManagementCapability, blazeAccessCapability, blazeProfileCapability)
 	}
 	check, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
@@ -173,12 +177,15 @@ func controlTelemetryPayload(state string) (map[string]any, error) {
 }
 func runControlStream(ctx context.Context, stream binaryStream, ident identity, state, socket string) error {
 	drivers := map[string]coreDriver{
-		"xray/default": xrayCoreDriver{socket: socket, stateDir: state},
+		"xray/default": &xrayCoreDriver{socket: socket, stateDir: state},
 	}
 	// Driver availability depends on the supported image platform, not the
 	// Panel environment. Only an explicit desired command starts an AWG core.
 	if awgDriverSupported() {
 		drivers["awg/default"] = awgCoreDriver{engine: newAWGChildRuntime(state, socket), stateDir: state}
+	}
+	if blazeDriverSupported() {
+		drivers[blazeCoreID] = &blazeCoreDriver{engine: newBlazeRuntime(state, socket), stateDir: state}
 	}
 	return runControlStreamDrivers(ctx, stream, ident, state, drivers)
 }
@@ -256,6 +263,31 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 		}
 		return send(msg)
 	}
+	var blazeAccessNegotiated atomic.Bool
+	var blazeProfileNegotiated atomic.Bool
+	sendBlazeAccess := func() error {
+		if !blazeAccessNegotiated.Load() {
+			return nil
+		}
+		driver, ok := drivers[blazeCoreID].(*blazeCoreDriver)
+		if !ok {
+			return nil
+		}
+		check, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		generation, payload, err := driver.ReadAccess(check)
+		if err != nil || payload == nil {
+			return nil
+		}
+		if !blazeProfileNegotiated.Load() {
+			delete(payload, "applied_sync_id")
+		}
+		message, err := newControlMessage(ident.UUID, blazeAccessKind, blazeCoreID, generation, payload)
+		if err != nil {
+			return err
+		}
+		return send(message)
+	}
 	stop := make(chan struct{})
 	defer close(stop)
 	go func() {
@@ -277,13 +309,16 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 				// Keep statistics on the existing authenticated binary WSS.
 				// A missing/disabled StatsService must not interrupt heartbeat or
 				// cause a spurious Node reconnect. Never use counter reset.
-				if xray, registered := drivers["xray/default"].(xrayCoreDriver); registered {
-					if traffic, err := readXrayTraffic(ctx, xray.socket); err == nil && traffic != nil {
+				if xray, registered := drivers["xray/default"].(*xrayCoreDriver); registered {
+					if traffic, err := xray.readTraffic(ctx); err == nil && traffic != nil {
 						usage, encodeErr := newControlMessage(ident.UUID, "usage", "xray/default", 0, traffic)
 						if encodeErr == nil && send(usage) != nil {
 							return
 						}
 					}
+				}
+				if err := sendBlazeAccess(); err != nil {
+					return
 				}
 				// Receive-side liveness: server replies with a binary pong
 				// so idle connections do not hit the read deadline.
@@ -307,6 +342,22 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 		}
 		switch reply.Kind {
 		case "hello_ack":
+			// A downgraded/older Panel has no access lane. Keep lifecycle
+			// and other Core traffic functional, and let leases expire.
+			supported := false
+			profiles := false
+			if reply.Payload != nil {
+				for _, capability := range reply.Payload.GetFields()["server_capabilities"].GetListValue().GetValues() {
+					if capability.GetStringValue() == blazeAccessCapability {
+						supported = true
+					}
+					if capability.GetStringValue() == blazeProfileCapability {
+						profiles = true
+					}
+				}
+			}
+			blazeAccessNegotiated.Store(supported)
+			blazeProfileNegotiated.Store(supported && profiles)
 			if err := sendTelemetry(); err != nil {
 				return err
 			}
@@ -371,6 +422,46 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 			if createErr == nil {
 				_ = send(message)
 			}
+		case blazeProfileKind:
+			if !blazeProfileNegotiated.Load() {
+				return errors.New("BlazeCore profile was not negotiated")
+			}
+			driver, ok := drivers[blazeCoreID].(*blazeCoreDriver)
+			if !ok {
+				return errors.New("BlazeCore profile driver unavailable")
+			}
+			work, cancel := context.WithTimeout(ctx, 90*time.Second)
+			receipt := driver.ApplyProfile(work, reply)
+			cancel()
+			if receipt == nil {
+				return errors.New("invalid BlazeCore profile revision")
+			}
+			result, err := newControlMessage(ident.UUID, blazeProfileResultKind, blazeCoreID, reply.Generation, receipt)
+			if err != nil {
+				return err
+			}
+			if err = send(result); err != nil {
+				return err
+			}
+			if err := sendBlazeAccess(); err != nil {
+				return err
+			}
+		case blazeSyncKind:
+			if !blazeAccessNegotiated.Load() {
+				return errors.New("BlazeCore access was not negotiated")
+			}
+			driver, ok := drivers[blazeCoreID].(*blazeCoreDriver)
+			if !ok {
+				return errors.New("BlazeCore access was not negotiated")
+			}
+			work, cancel := context.WithTimeout(ctx, 15*time.Second)
+			// A stale, invalid or interrupted sync is never acknowledged as
+			// applied. Send a fresh snapshot so Panel can reconcile.
+			_ = driver.ReconcileAccess(work, reply)
+			cancel()
+			if err := sendBlazeAccess(); err != nil {
+				return err
+			}
 		case "desired":
 			if reply.Generation == 0 {
 				return errors.New("binary core generation required")
@@ -393,6 +484,11 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 			result.ErrorCode = outcome.ErrorCode
 			if err := send(result); err != nil {
 				return err
+			}
+			if reply.CoreID == blazeCoreID && outcome.Status == "running" {
+				if err := sendBlazeAccess(); err != nil {
+					return err
+				}
 			}
 		case "ping":
 			pong, err := newControlMessage(ident.UUID, "pong", "", 0, nil)
