@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { CoreEditorLayout } from '@/features/core-editor/components/shell/core-editor-layout'
 import { CoreSectionTabsPlaceholder } from '@/features/core-editor/components/shell/core-section-sidebar'
-import { ValidationSummary, type ValidationListItem } from '@/features/core-editor/components/shared/validation-summary'
+import { ValidationSummary, filterValidationListBlockingErrors, type ValidationListItem } from '@/features/core-editor/components/shared/validation-summary'
 import type { SectionHeaderAddPulse } from '@/features/core-editor/hooks/use-section-header-add-pulse'
 import { useXrayPersistValidationItems } from '@/features/core-editor/hooks/use-xray-persist-validation-items'
 import { WireGuardCoreEditor } from '@/features/core-editor/components/wg/wireguard-core-editor'
@@ -15,15 +15,17 @@ import { XrayCoreEditor } from '@/features/core-editor/components/xray/xray-core
 import { profileToPersistedConfig } from '@/features/core-editor/kit/xray-adapter'
 import { getWireGuardPersistConfig } from '@/features/core-editor/kit/wireguard-adapter'
 import { selectCoreEditorHasActualChanges } from '@/features/core-editor/kit/core-editor-change-state'
+import { classifyCoreRefetch, coreServerFingerprint, shouldBlockCoreNavigation } from '@/features/core-editor/kit/core-editor-session'
+import { isSupportedCoreEditorKind } from '@/features/core-editor/kit/core-kind'
 import { useCoreEditorStore } from '@/features/core-editor/state/core-editor-store'
 import type { WgCoreSection, XrayCoreSection } from '@/features/core-editor/state/core-editor-store'
 import type { CoreKind } from '@waylane/core-kit'
-import { getGetCoreConfigQueryKey, useCreateCoreConfig, useGetCoreConfig, useModifyCoreConfig } from '@/service/api'
+import { getCoreConfig, getGetCoreConfigQueryKey, useCreateCoreConfig, useGetCoreConfig, useModifyCoreConfig } from '@/service/api'
 import { queryClient } from '@/utils/query-client'
 import { ArrowLeft } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useNavigate, useParams, useSearchParams } from 'react-router'
+import { useBeforeUnload, useBlocker, useNavigate, useParams, useSearchParams, type BlockerFunction } from 'react-router'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import useDirDetection from '@/hooks/use-dir-detection'
@@ -161,14 +163,21 @@ export default function CoreEditorPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const isNew = coreIdParam === 'new'
   const numericId = coreIdParam && !isNew ? Number(coreIdParam) : NaN
-  const validId = Number.isFinite(numericId) && numericId > 0
+  const validId = Number.isSafeInteger(numericId) && numericId > 0
 
   const {
     data: coreData,
     isLoading,
     isError,
+    isFetching,
+    refetch,
   } = useGetCoreConfig(validId ? numericId : 0, {
-    query: { enabled: validId },
+    query: {
+      enabled: validId,
+      retry: false,
+      networkMode: 'always',
+      queryFn: ({ signal }) => getCoreConfig(numericId, { signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) }),
+    },
   })
 
   const initFromCore = useCoreEditorStore(s => s.initFromCore)
@@ -180,18 +189,18 @@ export default function CoreEditorPage() {
   const setCoreName = useCoreEditorStore(s => s.setCoreName)
   const hasActualChanges = useCoreEditorStore(selectCoreEditorHasActualChanges)
   const discardDraft = useCoreEditorStore(s => s.discardDraft)
-  const markClean = useCoreEditorStore(s => s.markClean)
+  const serverBaseline = useCoreEditorStore(s => s.serverHydratedFingerprint)
+  const rawPending = useCoreEditorStore(s => s.monacoDirty || s.rawSectionPending)
   const restartNodes = useCoreEditorStore(s => s.restartNodes)
   const setRestartNodes = useCoreEditorStore(s => s.setRestartNodes)
   const switchKind = useCoreEditorStore(s => s.switchKind)
-  const fallbacksInboundTags = useCoreEditorStore(s => s.fallbacksInboundTags)
-  const excludeInboundTags = useCoreEditorStore(s => s.excludeInboundTags)
   const xrayProfile = useCoreEditorStore(s => s.xrayProfile)
   const wgDraft = useCoreEditorStore(s => s.wgDraft)
   const xrayImportWarnings = useCoreEditorStore(s => s.xrayImportWarnings)
   const activeSection = useCoreEditorStore(s => s.activeSection)
 
-  const [discardOpen, setDiscardOpen] = useState(false)
+  const [pendingKind, setPendingKind] = useState<CoreKind | null>(null)
+  const savingRef = useRef(false)
   const [saving, setSaving] = useState(false)
   const [nameSubmitAttempted, setNameSubmitAttempted] = useState(false)
   const [headerAddPulse, setHeaderAddPulse] = useState<SectionHeaderAddPulse>({ target: '', n: 0 })
@@ -211,27 +220,55 @@ export default function CoreEditorPage() {
     }
   }, [reset])
 
+  // The route is keyed by coreId. Search-only navigation must not recreate
+  // a new document and silently destroy its already edited fields.
   useEffect(() => {
-    if (isNew) {
-      const k = (searchParams.get('kind') as CoreKind | null) === 'wg' ? 'wg' : 'xray'
-      const currentName = useCoreEditorStore.getState().coreName
-      initNew(k, currentName)
+    const state = useCoreEditorStore.getState()
+    if (isNew && (!state.hydrated || !state.isNew)) {
+      initNew(searchParams.get('kind') === 'wg' ? 'wg' : 'xray')
     }
   }, [isNew, initNew, searchParams])
 
-  const serverConfigJson = useMemo(() => (validId && coreData ? JSON.stringify(coreData.config) : null), [validId, coreData])
+  const serverFingerprint = useMemo(() => validId && coreData ? coreServerFingerprint(coreData) : null, [validId, coreData])
+  const unsupportedType = !!coreData && !isSupportedCoreEditorKind(coreData.type)
+  const refetchDecision = serverFingerprint === null ? 'unchanged' : classifyCoreRefetch(serverBaseline, serverFingerprint, hasActualChanges)
+  const remoteConflict = !isNew && hydrated && refetchDecision === 'conflict'
+  const readFailed = !isNew && isError
 
   useEffect(() => {
-    if (isNew || !validId || !coreData || serverConfigJson === null) return
+    if (isNew || !validId || !coreData || unsupportedType || isError || savingRef.current) return
     const state = useCoreEditorStore.getState()
-    if (state.coreId !== coreData.id) {
+    if (state.coreId !== coreData.id || !state.hydrated) {
       initFromCore(coreData)
       return
     }
-    if (state.hydrated && !selectCoreEditorHasActualChanges(state) && !state.isNew && state.serverHydratedConfigJson !== serverConfigJson) {
+    if (!selectCoreEditorHasActualChanges(state) && state.serverHydratedFingerprint !== serverFingerprint) {
       initFromCore(coreData, { preserveNavigation: true })
     }
-  }, [isNew, validId, coreData, serverConfigJson, initFromCore])
+  }, [isNew, validId, coreData, serverFingerprint, initFromCore, unsupportedType, isError, hasActualChanges, saving])
+
+  const blocker = useBlocker(useCallback<BlockerFunction>(({ currentLocation, nextLocation }) =>
+    shouldBlockCoreNavigation(currentLocation.pathname, nextLocation.pathname,
+      selectCoreEditorHasActualChanges(useCoreEditorStore.getState()), savingRef.current), []))
+  useBeforeUnload(useCallback(event => {
+    if (savingRef.current || selectCoreEditorHasActualChanges(useCoreEditorStore.getState())) {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+  }, []))
+
+  const applyKind = useCallback((next: CoreKind) => {
+    switchKind(next)
+    if (isNew) {
+      setSearchParams(previous => {
+        const params = new URLSearchParams(previous)
+        if (next === 'wg') params.set('kind', 'wg')
+        else params.delete('kind')
+        return params
+      }, { replace: true })
+    }
+    setPendingKind(null)
+  }, [isNew, setSearchParams, switchKind])
 
   const xrayPersistValidationItems = useXrayPersistValidationItems()
 
@@ -250,111 +287,89 @@ export default function CoreEditorPage() {
     return []
   }, [hydrated, kind, wgDraft, xrayProfile, xrayPersistValidationItems])
 
-  const handleBack = useCallback(() => {
-    if (hasActualChanges) {
-      setDiscardOpen(true)
-      return
-    }
-    navigate('/nodes/cores')
-  }, [hasActualChanges, navigate])
-
-  const confirmDiscardAndLeave = useCallback(() => {
+  const handleBack = useCallback(() => navigate('/nodes/cores'), [navigate])
+  const handleDiscard = useCallback(() => {
     discardDraft()
-    setDiscardOpen(false)
-    navigate('/nodes/cores')
-  }, [discardDraft, navigate])
+    setRestartNodes(false)
+    if (isNew) {
+      const currentKind = useCoreEditorStore.getState().kind
+      setSearchParams(previous => {
+        const params = new URLSearchParams(previous)
+        if (currentKind === 'wg') params.set('kind', 'wg')
+        else params.delete('kind')
+        return params
+      }, { replace: true })
+    }
+  }, [discardDraft, isNew, setSearchParams, setRestartNodes])
+  const hasValidationErrors = filterValidationListBlockingErrors(preSaveIssues).length > 0
+  const saveBlocked = rawPending || readFailed || remoteConflict || unsupportedType || (!isNew && isFetching) || hasValidationErrors
 
   const handleSave = useCallback(async () => {
-    const name = coreName.trim()
+    if (savingRef.current || saveBlocked) return
+    const state = useCoreEditorStore.getState()
+    if (state.monacoDirty || state.rawSectionPending || !state.hydrated) return
+    const name = state.coreName.trim()
     if (!name) {
       setNameSubmitAttempted(true)
       toast.error(t('coreConfigModal.nameRequired', { defaultValue: 'Core name is required' }))
       return
     }
     setNameSubmitAttempted(false)
+    savingRef.current = true
     setSaving(true)
     try {
-      if (kind === 'wg') {
-        if (!wgDraft) return
-        const result = getWireGuardPersistConfig(wgDraft)
+      // Re-read the current server document before an update. This catches
+      // already-observed concurrent changes; the API does not provide CAS.
+      if (!isNew) {
+        if (!validId) return
+        const fresh = await refetch({ throwOnError: true })
+        if (!fresh.data || coreServerFingerprint(fresh.data) !== state.serverHydratedFingerprint) {
+          toast.error(t('coreEditor.session.serverChanged'))
+          return
+        }
+      }
+
+      let config: Record<string, unknown>
+      if (state.kind === 'wg' && state.wgDraft) {
+        const result = getWireGuardPersistConfig(state.wgDraft)
         if (!result.ok) {
           const issues = ('draftIssues' in result ? result.draftIssues : result.kitIssues) ?? []
           const firstIssue = issues[0]
-          toast.error(firstIssue ? `${firstIssue.path}: ${firstIssue.message}` : t('coreEditor.validationErrors', { defaultValue: 'Validation errors' }))
+          toast.error(firstIssue ? `${firstIssue.path}: ${firstIssue.message}` : t('coreEditor.validationErrors'))
           return
         }
-        const cfg = result.config
-        if (isNew) {
-          const res = await createMutation.mutateAsync({
-            data: {
-              name,
-              type: 'wg',
-              config: cfg,
-              exclude_inbound_tags: [],
-              fallbacks_inbound_tags: [],
-            },
-          })
-          toast.success(t('coreConfigModal.createSuccess', { name }))
-          markClean()
-          queryClient.invalidateQueries({ queryKey: ['/api/cores'] })
-          queryClient.invalidateQueries({ queryKey: ['/api/cores/simple'] })
-          navigate(`/nodes/cores/${res.id}`, { replace: true })
-        } else if (validId) {
-          await modifyMutation.mutateAsync({
-            coreId: numericId,
-            data: {
-              name,
-              type: 'wg',
-              config: cfg,
-              exclude_inbound_tags: [],
-              fallbacks_inbound_tags: [],
-            },
-            params: { restart_nodes: restartNodes },
-          })
-          toast.success(t('coreConfigModal.editSuccess', { name }))
-          markClean()
-          queryClient.invalidateQueries({ queryKey: ['/api/cores'] })
-          queryClient.invalidateQueries({ queryKey: ['/api/cores/simple'] })
-          queryClient.invalidateQueries({ queryKey: getGetCoreConfigQueryKey(numericId) })
-        }
+        config = result.config
+      } else if (state.kind === 'xray' && state.xrayProfile) {
+        config = profileToPersistedConfig(state.xrayProfile)
+      } else {
         return
       }
+      const data = {
+        name,
+        type: state.kind,
+        config,
+        exclude_inbound_tags: state.kind === 'xray' ? state.excludeInboundTags : [],
+        fallbacks_inbound_tags: state.kind === 'xray' ? state.fallbacksInboundTags : [],
+      }
+      const result = isNew
+        ? await createMutation.mutateAsync({ data })
+        : await modifyMutation.mutateAsync({ coreId: numericId, data, params: { restart_nodes: state.restartNodes } })
 
-      if (kind === 'xray' && xrayProfile) {
-        const cfg = profileToPersistedConfig(xrayProfile)
-        if (isNew) {
-          const res = await createMutation.mutateAsync({
-            data: {
-              name,
-              type: 'xray',
-              config: cfg,
-              exclude_inbound_tags: excludeInboundTags,
-              fallbacks_inbound_tags: fallbacksInboundTags,
-            },
-          })
-          toast.success(t('coreConfigModal.createSuccess', { name }))
-          markClean()
-          queryClient.invalidateQueries({ queryKey: ['/api/cores'] })
-          queryClient.invalidateQueries({ queryKey: ['/api/cores/simple'] })
-          navigate(`/nodes/cores/${res.id}`, { replace: true })
-        } else if (validId) {
-          await modifyMutation.mutateAsync({
-            coreId: numericId,
-            data: {
-              name,
-              type: 'xray',
-              config: cfg,
-              exclude_inbound_tags: excludeInboundTags,
-              fallbacks_inbound_tags: fallbacksInboundTags,
-            },
-            params: { restart_nodes: restartNodes },
-          })
-          toast.success(t('coreConfigModal.editSuccess', { name }))
-          markClean()
-          queryClient.invalidateQueries({ queryKey: ['/api/cores'] })
-          queryClient.invalidateQueries({ queryKey: ['/api/cores/simple'] })
-          queryClient.invalidateQueries({ queryKey: getGetCoreConfigQueryKey(numericId) })
-        }
+      // The submitted editor is inert during the request. Hydrate the actual
+      // API response (including server-projected managed fields), not a
+      // snapshot of whatever happens to be in the local draft after saving.
+      queryClient.setQueryData(getGetCoreConfigQueryKey(result.id), result)
+      if (isNew) useCoreEditorStore.getState().markClean()
+      else initFromCore(result, { preserveNavigation: true })
+      setRestartNodes(false)
+      toast.success(t(isNew ? 'coreConfigModal.createSuccess' : 'coreConfigModal.editSuccess', { name }))
+      void queryClient.invalidateQueries({ queryKey: ['/api/cores'] })
+      void queryClient.invalidateQueries({ queryKey: ['/api/cores/simple'] })
+      if (isNew) {
+        savingRef.current = false
+        await navigate(`/nodes/cores/${result.id}`, { replace: true })
+      } else {
+        void queryClient.invalidateQueries({ queryKey: getGetCoreConfigQueryKey(numericId) })
       }
     } catch (e: unknown) {
       const err = e as { data?: { detail?: unknown }; response?: { _data?: { detail?: unknown }; data?: { detail?: unknown } }; message?: string }
@@ -362,30 +377,14 @@ export default function CoreEditorPage() {
       const msg = typeof detail === 'string' ? detail : detail ? JSON.stringify(detail) : (err?.message ?? String(e))
       toast.error(msg)
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
-  }, [
-    coreName,
-    kind,
-    wgDraft,
-    xrayProfile,
-    preSaveIssues.length,
-    isNew,
-    validId,
-    numericId,
-    fallbacksInboundTags,
-    excludeInboundTags,
-    restartNodes,
-    createMutation,
-    modifyMutation,
-    markClean,
-    navigate,
-    t,
-  ])
+  }, [saveBlocked, isNew, validId, numericId, refetch, createMutation, modifyMutation, initFromCore, setRestartNodes, navigate, t])
 
   const nameRequiredMessage = t('coreConfigModal.nameRequired', { defaultValue: 'Core name is required' })
   const showNameRequired = nameSubmitAttempted && coreName.trim() === ''
-  const canSaveCore = isNew || hasActualChanges
+  const canSaveCore = hydrated && (isNew || hasActualChanges) && !saveBlocked
 
   const header = (
     <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
@@ -412,25 +411,17 @@ export default function CoreEditorPage() {
               isError={showNameRequired}
               className="h-10 font-medium"
               placeholder={showNameRequired ? nameRequiredMessage : t('coreConfigModal.namePlaceholder', { defaultValue: 'Core name' })}
+              aria-label={t('coreConfigModal.namePlaceholder')}
               aria-invalid={showNameRequired}
             />
             <Select
               value={kind === 'wg' ? 'wg' : 'xray'}
+              disabled={saving}
               onValueChange={value => {
                 const nextKind = value === 'wg' ? 'wg' : 'xray'
-                if (isNew) {
-                  setSearchParams(
-                    prev => {
-                      const p = new URLSearchParams(prev)
-                      if (nextKind === 'wg') p.set('kind', 'wg')
-                      else p.delete('kind')
-                      return p
-                    },
-                    { replace: true },
-                  )
-                  return
-                }
-                switchKind(nextKind)
+                if (nextKind === kind) return
+                if (!isNew || hasActualChanges) setPendingKind(nextKind)
+                else applyKind(nextKind)
               }}
             >
               <SelectTrigger className="h-10 w-28 shrink-0 px-2 sm:w-[180px] sm:px-3" aria-label={t('coreConfigModal.backendType', { defaultValue: 'Backend type' })}>
@@ -523,11 +514,12 @@ export default function CoreEditorPage() {
     )
   }
 
-  if (!isNew && validId && (isError || !coreData)) {
+  if (!isNew && validId && !hydrated && (isError || !coreData)) {
     return (
       <div className="space-y-4 py-8">
-        <p className="text-destructive text-sm">{t('coreEditor.loadFailed', { defaultValue: 'Could not load this core.' })}</p>
-        <Button type="button" variant="outline" onClick={() => navigate('/nodes/cores')}>
+        <p role="alert" className="text-destructive text-sm">{t('coreEditor.loadFailed', { defaultValue: 'Could not load this core.' })}</p>
+        <Button type="button" variant="outline" disabled={isFetching} onClick={() => { void refetch() }}>{t('nodes.infrastructure.refresh')}</Button>
+        <Button type="button" variant="outline" onClick={handleBack}>
           {t('coreEditor.backToList', { defaultValue: 'Back to cores' })}
         </Button>
       </div>
@@ -545,7 +537,14 @@ export default function CoreEditorPage() {
     )
   }
 
-  if (!hydrated && !isNew && validId) {
+  if (unsupportedType && !hydrated) {
+    return <div className="space-y-4 p-4">
+      <Alert variant="destructive"><AlertDescription>{t('coreEditor.session.unsupportedType')}</AlertDescription></Alert>
+      <Button variant="outline" onClick={handleBack}>{t('coreEditor.backToList')}</Button>
+    </div>
+  }
+
+  if (!hydrated) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <CoreEditorLoadingSkeleton coreKind={coreData?.type === 'wg' ? 'wg' : 'xray'} />
@@ -555,6 +554,7 @@ export default function CoreEditorPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex min-h-0 flex-1 flex-col" inert={saving || undefined} aria-busy={saving}>
       <CoreEditorLayout
         header={header}
         sectionHeader={
@@ -570,6 +570,13 @@ export default function CoreEditorPage() {
         }
         main={
           <div className="space-y-6">
+            {(readFailed || remoteConflict || unsupportedType) && <Alert variant="destructive">
+              <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                <span>{t(unsupportedType ? 'coreEditor.session.unsupportedType' : remoteConflict ? 'coreEditor.session.serverChanged' : 'coreEditor.session.readFailed')}</span>
+                {readFailed && <Button variant="outline" size="sm" disabled={isFetching} onClick={() => { void refetch() }}>{t('nodes.infrastructure.refresh')}</Button>}
+              </AlertDescription>
+            </Alert>}
+            {rawPending && <Alert><AlertDescription>{t('coreEditor.session.rawPending')}</AlertDescription></Alert>}
             <ValidationSummary items={preSaveIssues} />
             {kind === 'wg' ? <WireGuardCoreEditor /> : <XrayCoreEditor headerAddPulse={headerAddPulse} headerAddEpoch={headerAddEpoch} />}
           </div>
@@ -578,22 +585,38 @@ export default function CoreEditorPage() {
         canSave={canSaveCore}
         saveLabel={isNew ? t('create', { defaultValue: 'Create' }) : undefined}
         onSave={handleSave}
-        onDiscard={() => discardDraft()}
+        onDiscard={handleDiscard}
         onCancel={handleBack}
         saving={saving || createMutation.isPending || modifyMutation.isPending}
         showRestart={!isNew}
         restartNodes={restartNodes}
         onRestartChange={setRestartNodes}
       />
-      <AlertDialog open={discardOpen} onOpenChange={setDiscardOpen}>
+      </div>
+      <AlertDialog open={blocker.state === 'blocked'} onOpenChange={open => { if (!open && blocker.state === 'blocked') blocker.reset() }}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{t('coreEditor.discardTitle', { defaultValue: 'Discard changes?' })}</AlertDialogTitle>
-            <AlertDialogDescription>{t('coreEditor.discardDesc', { defaultValue: 'You have unsaved edits. Leave without saving?' })}</AlertDialogDescription>
+            <AlertDialogTitle>{t(saving ? 'coreEditor.session.savingTitle' : 'coreEditor.discardTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>{t(saving ? 'coreEditor.session.savingDescription' : 'coreEditor.discardDesc')}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('coreEditor.session.stay')}</AlertDialogCancel>
+            {!saving && <AlertDialogAction variant="destructive" onClick={event => {
+              event.preventDefault()
+              if (blocker.state === 'blocked' && !savingRef.current) blocker.proceed()
+            }}>{t('coreEditor.leave')}</AlertDialogAction>}
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={pendingKind !== null} onOpenChange={open => { if (!open) setPendingKind(null) }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('coreEditor.session.changeKindTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('coreEditor.session.changeKindDescription')}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmDiscardAndLeave}>{t('coreEditor.leave', { defaultValue: 'Leave' })}</AlertDialogAction>
+            <AlertDialogAction variant="destructive" onClick={() => { if (pendingKind) applyKind(pendingKind) }}>{t('coreEditor.session.changeKind')}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

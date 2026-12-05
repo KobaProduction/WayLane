@@ -22,5 +22,5 @@ export const coreConfigFormDefaultValues: Partial<CoreConfigFormValues> = {
   config: JSON.stringify({}, null, 2),
   fallback_id: [],
   excluded_inbound_ids: [],
-  restart_nodes: true,
+  restart_nodes: false,
 }

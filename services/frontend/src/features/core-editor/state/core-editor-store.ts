@@ -4,6 +4,7 @@ import type { WireGuardCoreDraft } from '@waylane/wireguard-config-kit'
 import { create } from 'zustand'
 import type { CoreResponse } from '@/service/api'
 import { apiCoreTypeToKind } from '../kit/core-kind'
+import { coreServerFingerprint } from '../kit/core-editor-session'
 import { createNewXrayProfile, importRawToProfile, profileToPersistedConfig } from '../kit/xray-adapter'
 import { createNewWireGuardDraft, draftToPersistedConfig, wireGuardConfigToDraft } from '../kit/wireguard-adapter'
 import { applyAmneziaPreset } from '../kit/amneziawg-settings'
@@ -30,8 +31,8 @@ export interface PersistedSnapshot {
   activeSection: XrayCoreSection | WgCoreSection
   monacoJson: string
   xrayImportWarnings: string[]
-  /** Last `JSON.stringify(core.config)` from the API used to hydrate this draft (clean-state refetch sync). */
-  serverHydratedConfigJson: string | null
+  /** Fingerprint of the editable server document used to hydrate this draft. */
+  serverHydratedFingerprint: string | null
 }
 
 function captureSnapshot(s: CoreEditorStoreState): PersistedSnapshot {
@@ -45,7 +46,7 @@ function captureSnapshot(s: CoreEditorStoreState): PersistedSnapshot {
     activeSection: s.activeSection,
     monacoJson: s.monacoJson,
     xrayImportWarnings: [...s.xrayImportWarnings],
-    serverHydratedConfigJson: s.serverHydratedConfigJson,
+    serverHydratedFingerprint: s.serverHydratedFingerprint,
   }
 }
 
@@ -72,8 +73,9 @@ function applyPersistedSnapshot(snapshot: PersistedSnapshot): Partial<CoreEditor
       activeSection: normalizePersistedActiveSection(snapshot),
       monacoJson: snapshot.monacoJson,
       monacoDirty: false,
+      rawSectionPending: false,
       xrayImportWarnings: [...snapshot.xrayImportWarnings],
-      serverHydratedConfigJson: snapshot.serverHydratedConfigJson ?? null,
+      serverHydratedFingerprint: snapshot.serverHydratedFingerprint ?? null,
       dirty: false,
     }
   }
@@ -91,8 +93,9 @@ function applyPersistedSnapshot(snapshot: PersistedSnapshot): Partial<CoreEditor
       activeSection: normalizePersistedActiveSection(snapshot),
       monacoJson: snapshot.monacoJson,
       monacoDirty: false,
+      rawSectionPending: false,
       xrayImportWarnings: [...snapshot.xrayImportWarnings],
-      serverHydratedConfigJson: snapshot.serverHydratedConfigJson ?? null,
+      serverHydratedFingerprint: snapshot.serverHydratedFingerprint ?? null,
       dirty: false,
     }
   }
@@ -116,9 +119,10 @@ export interface CoreEditorStoreState {
   dirty: boolean
   monacoJson: string
   monacoDirty: boolean
+  rawSectionPending: boolean
   xrayImportWarnings: string[]
-  /** Fingerprint of last server `config` JSON applied while hydrated; used to pick up refetches when the draft is clean. */
-  serverHydratedConfigJson: string | null
+  /** Fingerprint of the last editable server document used for this draft. */
+  serverHydratedFingerprint: string | null
   persistedSnapshot: PersistedSnapshot | null
 
   initFromCore: (core: CoreResponse, options?: { preserveNavigation?: boolean }) => void
@@ -137,6 +141,7 @@ export interface CoreEditorStoreState {
   discardDraft: () => void
   switchKind: (nextKind: CoreKind) => void
   setMonacoJson: (json: string, opts?: { dirty?: boolean }) => void
+  setRawSectionPending: (pending: boolean) => void
   syncMonacoFromDraft: () => void
   applyMonacoJson: () => { ok: true } | { ok: false; error: string }
 }
@@ -149,7 +154,7 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
   coreId: null,
   coreName: '',
   kind: 'xray',
-  restartNodes: true,
+  restartNodes: false,
   fallbacksInboundTags: [],
   excludeInboundTags: [],
   xrayProfile: null,
@@ -160,8 +165,9 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
   dirty: false,
   monacoJson: '{}',
   monacoDirty: false,
+  rawSectionPending: false,
   xrayImportWarnings: [],
-  serverHydratedConfigJson: null,
+  serverHydratedFingerprint: null,
   persistedSnapshot: null,
 
   initFromCore: (core, options) => {
@@ -170,9 +176,9 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
     const kind = apiCoreTypeToKind(core.type)
     const fallbacks = (core.fallbacks_inbound_tags ?? []).map(String)
     const excludes = (core.exclude_inbound_tags ?? []).map(String)
-    const serverJson = JSON.stringify(core.config)
+    const serverFingerprint = coreServerFingerprint(core)
     const nav =
-      preserveNavigation && prev && prev.coreId === core.id ? { activeSection: prev.activeSection, restartNodes: prev.restartNodes } : { activeSection: defaultSection(kind), restartNodes: true }
+      preserveNavigation && prev && prev.coreId === core.id && prev.kind === kind ? { activeSection: prev.activeSection, restartNodes: prev.restartNodes } : { activeSection: defaultSection(kind), restartNodes: false }
     if (kind === 'wg') {
       const parsed = wireGuardConfigToDraft(core.config)
       if (!parsed.ok) {
@@ -194,8 +200,9 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
           dirty: false,
           monacoJson: JSON.stringify(core.config, null, 2),
           monacoDirty: false,
+          rawSectionPending: false,
           xrayImportWarnings: [parsed.message],
-          serverHydratedConfigJson: serverJson,
+          serverHydratedFingerprint: serverFingerprint,
         })
         set({ persistedSnapshot: captureSnapshot(get()) })
         return
@@ -218,8 +225,9 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
         dirty: false,
         monacoJson: JSON.stringify(draftToPersistedConfig(draft), null, 2),
         monacoDirty: false,
+        rawSectionPending: false,
         xrayImportWarnings: [],
-        serverHydratedConfigJson: serverJson,
+        serverHydratedFingerprint: serverFingerprint,
       })
       set({ persistedSnapshot: captureSnapshot(get()) })
       return
@@ -243,8 +251,9 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
       dirty: false,
       monacoJson: JSON.stringify(profileToPersistedConfig(p), null, 2),
       monacoDirty: false,
+      rawSectionPending: false,
       xrayImportWarnings: issues.filter(i => i.severity !== 'error').map(i => i.message),
-      serverHydratedConfigJson: serverJson,
+      serverHydratedFingerprint: serverFingerprint,
     })
     set({ persistedSnapshot: captureSnapshot(get()) })
   },
@@ -258,7 +267,7 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
         coreId: null,
         coreName: name,
         kind,
-        restartNodes: true,
+        restartNodes: false,
         fallbacksInboundTags: [],
         excludeInboundTags: [],
         xrayProfile: null,
@@ -269,8 +278,9 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
         dirty: false,
         monacoJson: JSON.stringify(draftToPersistedConfig(draft), null, 2),
         monacoDirty: false,
+        rawSectionPending: false,
         xrayImportWarnings: [],
-        serverHydratedConfigJson: null,
+        serverHydratedFingerprint: null,
       })
       set({ persistedSnapshot: captureSnapshot(get()) })
       return
@@ -282,7 +292,7 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
       coreId: null,
       coreName: name,
       kind,
-      restartNodes: true,
+      restartNodes: false,
       fallbacksInboundTags: [],
       excludeInboundTags: [],
       xrayProfile: p,
@@ -293,8 +303,9 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
       dirty: false,
       monacoJson: JSON.stringify(profileToPersistedConfig(p), null, 2),
       monacoDirty: false,
+      rawSectionPending: false,
       xrayImportWarnings: [],
-      serverHydratedConfigJson: null,
+      serverHydratedFingerprint: null,
     })
     set({ persistedSnapshot: captureSnapshot(get()) })
   },
@@ -306,7 +317,7 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
       coreId: null,
       coreName: '',
       kind: 'xray',
-      restartNodes: true,
+      restartNodes: false,
       fallbacksInboundTags: [],
       excludeInboundTags: [],
       xrayProfile: null,
@@ -317,8 +328,9 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
       dirty: false,
       monacoJson: '{}',
       monacoDirty: false,
+      rawSectionPending: false,
       xrayImportWarnings: [],
-      serverHydratedConfigJson: null,
+      serverHydratedFingerprint: null,
       persistedSnapshot: null,
     }),
 
@@ -361,9 +373,9 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
   markClean: () => {
     const { kind, xrayProfile, wgDraft } = get()
     if (kind === 'wg' && wgDraft) {
-      set({ wgBaseline: cloneWg(wgDraft), dirty: false, monacoDirty: false })
+      set({ wgBaseline: cloneWg(wgDraft), dirty: false, monacoDirty: false, rawSectionPending: false })
     } else if (kind === 'xray' && xrayProfile) {
-      set({ xrayBaseline: cloneProfile(xrayProfile), dirty: false, monacoDirty: false })
+      set({ xrayBaseline: cloneProfile(xrayProfile), dirty: false, monacoDirty: false, rawSectionPending: false })
     }
     get().syncMonacoFromDraft()
     set({ persistedSnapshot: captureSnapshot(get()) })
@@ -394,6 +406,7 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
         dirty: true,
         monacoJson: JSON.stringify(draftToPersistedConfig(draft), null, 2),
         monacoDirty: false,
+        rawSectionPending: false,
         xrayImportWarnings: [],
       })
       return
@@ -411,9 +424,12 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
       dirty: true,
       monacoJson: JSON.stringify(profileToPersistedConfig(p), null, 2),
       monacoDirty: false,
+      rawSectionPending: false,
       xrayImportWarnings: [],
     })
   },
+
+  setRawSectionPending: rawSectionPending => set({ rawSectionPending }),
 
   setMonacoJson: (monacoJson, opts) => set({ monacoJson, monacoDirty: opts?.dirty ?? true }),
 
@@ -454,6 +470,7 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
       xrayProfile: p,
       dirty: true,
       monacoDirty: false,
+      rawSectionPending: false,
       xrayImportWarnings: issues.filter(i => i.severity !== 'error').map(i => i.message),
     })
     return { ok: true }

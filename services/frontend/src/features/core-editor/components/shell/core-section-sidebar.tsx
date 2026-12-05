@@ -9,6 +9,7 @@ export function CoreSectionTabs({ className }: { className?: string }) {
   const kind = useCoreEditorStore(s => s.kind)
   const active = useCoreEditorStore(s => s.activeSection)
   const setActive = useCoreEditorStore(s => s.setActiveSection)
+  const rawPending = useCoreEditorStore(s => s.monacoDirty || s.rawSectionPending)
   const items = kind === 'wg' ? WG_CORE_SECTION_NAV : XRAY_CORE_SECTION_NAV
 
   return (
@@ -23,9 +24,10 @@ export function CoreSectionTabs({ className }: { className?: string }) {
               type="button"
               role="tab"
               aria-selected={isActive}
+              disabled={rawPending && !isActive}
               onClick={() => setActive(item.id)}
               className={cn(
-                'relative shrink-0 px-3 py-2 text-sm font-medium transition-colors',
+                'relative shrink-0 px-3 py-2 text-sm font-medium transition-colors disabled:opacity-50',
                 isActive ? 'border-primary text-foreground border-b-2' : 'text-muted-foreground hover:text-foreground',
               )}
             >

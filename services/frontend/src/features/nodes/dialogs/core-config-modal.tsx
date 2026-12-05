@@ -436,7 +436,7 @@ export default function CoreConfigModal({ isDialogOpen, onOpenChange, form, edit
             exclude_inbound_tags: excludeInboundTags,
           },
           params: {
-            restart_nodes: values.restart_nodes ?? true,
+            restart_nodes: values.restart_nodes ?? false,
           },
         })
       } else {
@@ -574,11 +574,11 @@ export default function CoreConfigModal({ isDialogOpen, onOpenChange, form, edit
           config: DEFAULT_XRAY_CORE_CONFIG_JSON,
           excluded_inbound_ids: [],
           fallback_id: [],
-          restart_nodes: true,
+          restart_nodes: false,
         })
       } else {
-        // Set restart_nodes to true for editing
-        form.setValue('restart_nodes', true)
+        // Application to assigned servers is opt-in
+        form.setValue('restart_nodes', false)
         if (!form.getValues('type')) {
           form.setValue('type', 'xray')
         }

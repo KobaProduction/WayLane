@@ -9,6 +9,7 @@ const APPLY_DEBOUNCE_MS = 420
 export function useCoreDraftMonacoSync(debounceMs = 200) {
   const monacoJson = useCoreEditorStore(s => s.monacoJson)
   const monacoDirty = useCoreEditorStore(s => s.monacoDirty)
+  const rawSectionPending = useCoreEditorStore(s => s.rawSectionPending)
   const syncMonacoFromDraft = useCoreEditorStore(s => s.syncMonacoFromDraft)
 
   const debouncedSync = useMemo(
@@ -25,7 +26,7 @@ export function useCoreDraftMonacoSync(debounceMs = 200) {
     () =>
       debounce(() => {
         const s = useCoreEditorStore.getState()
-        if (!s.monacoDirty) return
+        if (!s.monacoDirty || s.rawSectionPending) return
         const r = s.applyMonacoJson()
         if (r.ok) return
         try {
@@ -39,13 +40,13 @@ export function useCoreDraftMonacoSync(debounceMs = 200) {
   )
 
   useEffect(() => {
-    if (!monacoDirty) {
+    if (!monacoDirty || rawSectionPending) {
       debouncedApplyFromMonaco.cancel()
       return
     }
     debouncedApplyFromMonaco()
     return () => debouncedApplyFromMonaco.cancel()
-  }, [monacoJson, monacoDirty, debouncedApplyFromMonaco])
+  }, [monacoJson, monacoDirty, rawSectionPending, debouncedApplyFromMonaco])
 
   const prevDraftSig = useRef<string>('')
 

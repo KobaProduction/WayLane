@@ -56,6 +56,7 @@ function baselineConfigString(s: CoreEditorStoreState): string {
 
 export function selectCoreEditorHasActualChanges(s: CoreEditorStoreState): boolean {
   if (!s.hydrated) return false
+  if (s.rawSectionPending) return true
 
   const snap = s.persistedSnapshot
   if (!snap) return s.dirty

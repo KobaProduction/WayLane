@@ -98,7 +98,7 @@ export default function Cores({ cores, catalogState, isFetching, onRefresh, onDu
         config: JSON.stringify(core.config ?? {}, null, 2),
         fallback_id: core.fallbacks_inbound_tags ?? [],
         excluded_inbound_ids: core.exclude_inbound_tags ?? [],
-        restart_nodes: true,
+        restart_nodes: false,
       })
       setEditingCoreIdInModal(core.id)
       setIsEditingCoreInModal(true)

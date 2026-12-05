@@ -4,6 +4,7 @@ import type { CoreResponse } from '@/service/api'
 import { DEFAULT_XRAY_CORE_CONFIG } from '@/lib/default-xray-core-config'
 import { useCoreEditorStore } from '../state/core-editor-store'
 import { selectCoreEditorHasActualChanges } from './core-editor-change-state'
+import { coreServerFingerprint, classifyCoreRefetch, shouldBlockCoreNavigation } from './core-editor-session'
 
 const savedCore: CoreResponse = {
   id: 1,
@@ -31,7 +32,7 @@ test('opening an existing Core and switching sections never invents an unsaved e
   }
   useCoreEditorStore.getState().initFromCore(savedCore, { preserveNavigation: true })
   assert.equal(currentActualChanges(), false, 'Refetch of the same persisted Core stays clean')
-  assert.equal(useCoreEditorStore.getState().serverHydratedConfigJson, JSON.stringify(savedCore.config))
+  assert.equal(useCoreEditorStore.getState().serverHydratedFingerprint, coreServerFingerprint(savedCore))
   useCoreEditorStore.getState().reset()
 })
 
@@ -73,7 +74,72 @@ test('a genuine clean-state server refetch updates the snapshot without generati
   useCoreEditorStore.getState().initFromCore(newerSavedCore, { preserveNavigation: true })
   assert.equal(currentActualChanges(), false)
   assert.equal(useCoreEditorStore.getState().activeSection, 'balancers')
-  assert.equal(useCoreEditorStore.getState().serverHydratedConfigJson, JSON.stringify(remoteConfig))
+  assert.equal(useCoreEditorStore.getState().serverHydratedFingerprint, coreServerFingerprint(newerSavedCore))
   assert.equal(useCoreEditorStore.getState().monacoDirty, false)
+  useCoreEditorStore.getState().reset()
+})
+
+test('server fingerprint covers metadata and tag sets, ignores object key order but not array order', () => {
+  const base = { ...savedCore, config: { a: 1, b: [1, 2] }, fallbacks_inbound_tags: ['b', 'a'] }
+  const fingerprint = coreServerFingerprint(base)
+  assert.equal(coreServerFingerprint({ ...base, config: { b: [1, 2], a: 1 }, fallbacks_inbound_tags: ['a', 'b'] }), fingerprint)
+  for (const core of [
+    { ...base, name: 'Remote rename' },
+    { ...base, type: 'wg' as const },
+    { ...base, exclude_inbound_tags: ['a'] },
+    { ...base, fallbacks_inbound_tags: ['a'] },
+    { ...base, config: { a: 1, b: [2, 1] } },
+  ]) assert.notEqual(coreServerFingerprint(core), fingerprint)
+})
+
+test('dirty draft is never replaced by a remote metadata change; a clean draft can rehydrate', () => {
+  useCoreEditorStore.getState().reset()
+  useCoreEditorStore.getState().initFromCore(savedCore)
+  const newer = { ...savedCore, name: 'Server-side rename' }
+  const baseline = useCoreEditorStore.getState().serverHydratedFingerprint
+  assert.equal(classifyCoreRefetch(baseline, coreServerFingerprint(savedCore), false), 'unchanged')
+  assert.equal(classifyCoreRefetch(baseline, coreServerFingerprint(newer), false), 'rehydrate')
+  useCoreEditorStore.getState().setCoreName('Unsaved local draft')
+  assert.equal(classifyCoreRefetch(baseline, coreServerFingerprint(newer), currentActualChanges()), 'conflict')
+  assert.equal(useCoreEditorStore.getState().coreName, 'Unsaved local draft')
+  useCoreEditorStore.getState().discardDraft()
+  assert.equal(classifyCoreRefetch(baseline, coreServerFingerprint(newer), currentActualChanges()), 'rehydrate')
+  useCoreEditorStore.getState().initFromCore(newer, { preserveNavigation: true })
+  assert.equal(useCoreEditorStore.getState().coreName, 'Server-side rename')
+  assert.equal(currentActualChanges(), false)
+  useCoreEditorStore.getState().reset()
+})
+
+test('route guard covers other routes and other documents without blocking search-only navigation', () => {
+  const path = '/nodes/cores/1'
+  assert.equal(shouldBlockCoreNavigation(path, '/nodes/presets', true, false), true)
+  assert.equal(shouldBlockCoreNavigation(path, '/nodes/cores/2', false, true), true)
+  assert.equal(shouldBlockCoreNavigation(path, path, true, false), false)
+  assert.equal(shouldBlockCoreNavigation(path, '/nodes/cores', false, false), false)
+})
+
+test('unfinished filtered JSON is an actual unsaved edit and explicit discard clears it', () => {
+  useCoreEditorStore.getState().reset()
+  useCoreEditorStore.getState().initFromCore(savedCore)
+  useCoreEditorStore.getState().setRawSectionPending(true)
+  assert.equal(currentActualChanges(), true)
+  useCoreEditorStore.getState().discardDraft()
+  assert.equal(useCoreEditorStore.getState().rawSectionPending, false)
+  assert.equal(currentActualChanges(), false)
+  useCoreEditorStore.getState().reset()
+})
+
+test('new document kind changes retain the name and remain reversible; Node application is opt-in', () => {
+  useCoreEditorStore.getState().reset()
+  useCoreEditorStore.getState().initNew('xray')
+  assert.equal(useCoreEditorStore.getState().restartNodes, false)
+  useCoreEditorStore.getState().setCoreName('My draft')
+  useCoreEditorStore.getState().switchKind('wg')
+  assert.equal(useCoreEditorStore.getState().coreName, 'My draft')
+  assert.equal(currentActualChanges(), true)
+  useCoreEditorStore.getState().discardDraft()
+  assert.equal(useCoreEditorStore.getState().kind, 'xray')
+  useCoreEditorStore.getState().initFromCore(savedCore)
+  assert.equal(useCoreEditorStore.getState().restartNodes, false)
   useCoreEditorStore.getState().reset()
 })

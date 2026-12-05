@@ -105,9 +105,11 @@ const Settings = () => {
         </PageTransition>
       )}
       <div className="flex min-h-0 w-full flex-1 flex-col">
-        <PageTransition isContentTransition={true} className="flex min-h-0 flex-1 flex-col">
-          <Outlet />
-        </PageTransition>
+        {isCoreEditorPage ? <Outlet /> : (
+          <PageTransition isContentTransition={true} className="flex min-h-0 flex-1 flex-col">
+            <Outlet />
+          </PageTransition>
+        )}
         {canReadNodes && canCreateNodes && (
           <NodeOnboardingDialog
             open={createDialogOpen}

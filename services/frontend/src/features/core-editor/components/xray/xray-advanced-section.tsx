@@ -71,6 +71,10 @@ export function XrayAdvancedSection() {
   const kind = useCoreEditorStore(s => s.kind)
   const monacoJson = useCoreEditorStore(s => s.monacoJson)
   const setMonacoJson = useCoreEditorStore(s => s.setMonacoJson)
+  const rawSectionPending = useCoreEditorStore(s => s.rawSectionPending)
+  const monacoDirty = useCoreEditorStore(s => s.monacoDirty)
+  const setRawSectionPending = useCoreEditorStore(s => s.setRawSectionPending)
+  const rawPending = rawSectionPending || monacoDirty
   const xrayProfile = useCoreEditorStore(s => s.xrayProfile)
   const xrayBaseline = useCoreEditorStore(s => s.xrayBaseline)
   const wgDraft = useCoreEditorStore(s => s.wgDraft)
@@ -117,12 +121,12 @@ export function XrayAdvancedSection() {
   // Keep the per-tab editor value in sync with the store whenever the active tab,
   // the kind, or the underlying full JSON changes (and the user is not in "all" mode).
   useEffect(() => {
-    if (effectiveTab === 'all') return
+    if (effectiveTab === 'all' || rawSectionPending) return
     const full = safeParseObject(monacoJson)
     const slice = projectForTab(full, effectiveTab)
     setTabDraft(JSON.stringify(slice ?? [], null, 2))
     setJsonValidation({ isValid: true })
-  }, [effectiveTab, monacoJson])
+  }, [effectiveTab, monacoJson, rawSectionPending])
 
   // Reset to the All tab when switching away from xray (wg has no filterable sections).
   useEffect(() => {
@@ -143,25 +147,37 @@ export function XrayAdvancedSection() {
     (value: string) => {
       setTabDraft(value)
       const isValid = validateJsonContent(value)
-      if (!isValid) return
+      if (!isValid) {
+        setRawSectionPending(true)
+        return
+      }
       const full = safeParseObject(monacoJson)
-      if (!full) return
+      if (!full) {
+        setRawSectionPending(true)
+        return
+      }
       try {
         const parsedSlice = JSON.parse(value)
+        if (!Array.isArray(parsedSlice)) {
+          setRawSectionPending(true)
+          setJsonValidation({ isValid: false, error: t('coreEditor.session.rawArrayRequired') })
+          return
+        }
         const merged = mergeTabValueIntoConfig(full, effectiveTab, parsedSlice)
         setMonacoJson(JSON.stringify(merged, null, 2), { dirty: true })
+        setRawSectionPending(false)
       } catch {
-        /* validation already reported the error */
+        setRawSectionPending(true)
       }
     },
-    [effectiveTab, monacoJson, setMonacoJson, validateJsonContent],
+    [effectiveTab, monacoJson, setMonacoJson, setRawSectionPending, validateJsonContent, t],
   )
 
   useEffect(() => {
-    if (showDiff) return
+    if (showDiff || rawSectionPending) return
     const value = effectiveTab === 'all' ? monacoJson : tabDraft
     validateJsonContent(value)
-  }, [monacoJson, tabDraft, effectiveTab, showDiff, validateJsonContent])
+  }, [monacoJson, tabDraft, effectiveTab, showDiff, rawSectionPending, validateJsonContent])
 
   const beforeJson = useMemo<JsonValue>(() => {
     try {
@@ -196,7 +212,7 @@ export function XrayAdvancedSection() {
     <div className="space-y-4">
       <div className="border-border bg-muted/15 rounded-lg border p-4 shadow-sm">
         <div className="flex gap-3 sm:gap-4">
-          <Switch id="show-diff" className="mt-0.5 shrink-0" checked={showDiff} onCheckedChange={setShowDiff} aria-describedby={showDiff ? undefined : 'show-diff-hint'} />
+          <Switch id="show-diff" className="mt-0.5 shrink-0" checked={showDiff} onCheckedChange={setShowDiff} disabled={rawPending} aria-describedby={showDiff ? undefined : 'show-diff-hint'} />
           <div className="min-w-0 flex-1 space-y-1.5">
             <Label htmlFor="show-diff" className="block cursor-pointer text-sm leading-snug font-medium">
               {t('coreEditor.advanced.showDiff', { defaultValue: 'Show diff vs last saved' })}
@@ -220,14 +236,14 @@ export function XrayAdvancedSection() {
       </div>
 
       {filterTabsAvailable && (
-        <Tabs dir={dir} value={activeTab} onValueChange={value => setActiveTab(value as AdvancedTab)} className="min-w-0">
+        <Tabs dir={dir} value={activeTab} onValueChange={value => { if (!rawPending) setActiveTab(value as AdvancedTab) }} className="min-w-0">
           <div className="-mx-1 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <TabsList dir={dir} className="inline-flex h-10 w-auto">
-              <TabsTrigger value="all" className="px-3">
+              <TabsTrigger value="all" className="px-3" disabled={rawPending && activeTab !== 'all'}>
                 {t('coreEditor.advanced.tabs.all', { defaultValue: 'All' })}
               </TabsTrigger>
               {FILTER_TABS.map(tab => (
-                <TabsTrigger key={tab} value={tab} className="px-3">
+                <TabsTrigger key={tab} value={tab} className="px-3" disabled={rawPending && activeTab !== tab}>
                   {tab === 'inbounds' && t('coreEditor.section.inbounds', { defaultValue: 'Inbounds' })}
                   {tab === 'outbounds' && t('coreEditor.section.outbounds', { defaultValue: 'Outbounds' })}
                   {tab === 'routing' && t('coreEditor.advanced.tabs.routingRules', { defaultValue: 'Routing Rules' })}

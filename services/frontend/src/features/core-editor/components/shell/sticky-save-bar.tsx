@@ -2,7 +2,6 @@ import { LoaderButton } from '@/components/ui/loader-button'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { useTranslation } from 'react-i18next'
 
@@ -22,7 +21,7 @@ interface StickySaveBarProps {
 
 export function StickySaveBar({ dirty, canSave = dirty, saveLabel, onSave, onDiscard, onCancel, saving, showRestart, restartNodes, onRestartChange, className }: StickySaveBarProps) {
   const { t } = useTranslation()
-  const statusLabel = dirty ? t('coreEditor.unsaved', { defaultValue: 'Unsaved changes' }) : t('coreEditor.saved', { defaultValue: 'All changes saved' })
+  const statusLabel = saving ? t('coreEditor.session.savingTitle') : dirty ? t('coreEditor.unsaved') : saveLabel ? t('coreEditor.session.newDraft') : t('coreEditor.saved')
 
   return (
     <div
@@ -31,30 +30,20 @@ export function StickySaveBar({ dirty, canSave = dirty, saveLabel, onSave, onDis
         className,
       )}
     >
-      <TooltipProvider delayDuration={200}>
+      <span role="status" className="me-auto text-xs text-muted-foreground">{statusLabel}</span>
         <div className="flex flex-wrap items-center justify-end gap-3">
           {showRestart && (
             <div className="flex items-center gap-2 pr-2">
-              <Checkbox id="restart-nodes" checked={restartNodes} onCheckedChange={v => onRestartChange(v === true)} />
+              <Checkbox id="restart-nodes" disabled={saving} checked={restartNodes} onCheckedChange={v => onRestartChange(v === true)} />
               <Label htmlFor="restart-nodes" className="text-sm font-normal">
                 {t('coreConfigModal.restartNodes', { defaultValue: 'Sync nodes' })}
               </Label>
             </div>
           )}
           {dirty ? (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="relative inline-flex rounded-md">
-                  <span className="ring-background absolute -top-1 -right-1 z-10 h-2.5 w-2.5 rounded-full bg-amber-500 ring-2" aria-hidden />
-                  <Button type="button" variant="outline" size="sm" disabled={saving} onClick={onDiscard}>
-                    {t('coreEditor.discard', { defaultValue: 'Discard' })}
-                  </Button>
-                </span>
-              </TooltipTrigger>
-              <TooltipContent side="top" className="max-w-xs">
-                {statusLabel}
-              </TooltipContent>
-            </Tooltip>
+            <Button type="button" variant="outline" size="sm" disabled={saving} onClick={onDiscard}>
+              {t('coreEditor.discard')}
+            </Button>
           ) : (
             <Button type="button" variant="outline" size="sm" onClick={onCancel}>
               {t('cancel', { defaultValue: 'Cancel' })}
@@ -64,7 +53,7 @@ export function StickySaveBar({ dirty, canSave = dirty, saveLabel, onSave, onDis
             {saveLabel ?? t('save', { defaultValue: 'Save' })}
           </LoaderButton>
         </div>
-      </TooltipProvider>
+
     </div>
   )
 }

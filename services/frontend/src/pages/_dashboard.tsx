@@ -7,7 +7,7 @@ import { VersionUpdateBanner } from '@/components/layout/version-update-banner'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { getCurrentAdmin } from '@/service/api'
 import { isAuthenticationError } from '@/utils/error-utils'
-import { Outlet } from 'react-router'
+import { Outlet, useLocation } from 'react-router'
 import { CommandPalette } from '@/components/layout/command-palette'
 
 export const clientLoader = async (): Promise<any> => {
@@ -24,6 +24,8 @@ export const clientLoader = async (): Promise<any> => {
 }
 
 export default function DashboardLayout() {
+  const { pathname } = useLocation()
+  const isCoreEditorPage = /^\/nodes\/cores\/[^/]+$/.test(pathname)
   return (
     <SidebarProvider>
       <RouteGuard>
@@ -34,9 +36,11 @@ export default function DashboardLayout() {
           <SidebarInset className="dashboard-scroll scroll-smooth">
             <VersionUpdateBanner />
             <div className="flex min-h-0 w-full flex-1 flex-col justify-between gap-y-4">
-              <PageTransition duration={250} className="flex min-h-0 flex-1 flex-col">
-                <Outlet />
-              </PageTransition>
+              {isCoreEditorPage ? <div className="flex min-h-0 flex-1 flex-col"><Outlet /></div> : (
+                <PageTransition duration={250} className="flex min-h-0 flex-1 flex-col">
+                  <Outlet />
+                </PageTransition>
+              )}
               <Footer />
             </div>
           </SidebarInset>
