@@ -68,7 +68,7 @@ export function NodeCoreInventory({ node, returnStatus }: { node: NodeRegistrati
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div>
         <h2 className="text-base font-semibold">{tr('cores')}</h2>
-        <p className="mt-1 text-sm text-muted-foreground">{tr('coresHint')}</p>
+        <p className="mt-0.5 text-xs text-muted-foreground">{tr('coresHint')}</p>
       </div>
       <Button variant="outline" size="sm" onClick={() => void reload()} disabled={loading}>{tr('refresh')}</Button>
     </div>
@@ -81,11 +81,11 @@ export function NodeCoreInventory({ node, returnStatus }: { node: NodeRegistrati
           const value = result?.state === 'ready' ? result.value : undefined
           const status = coreObservationStatus(supported, result)
           return <TableRow key={core.id}>
-            <TableCell className="font-medium">{core.name}</TableCell>
-            <TableCell className="text-muted-foreground">{core.protocols}</TableCell>
-            <TableCell><Badge variant={status === 'reportedRunning' ? 'green' : status === 'error' ? 'red' : status === 'pending' ? 'yellow' : 'outline'}>{tr(status)}</Badge></TableCell>
-            <TableCell className="whitespace-nowrap tabular-nums text-muted-foreground">{value?.reported_at ? new Date(value.reported_at).toLocaleString() : '—'}</TableCell>
-            <TableCell className="text-end">{core.id === 'awg' ?
+            <TableCell className="py-1.5 font-medium">{core.name}</TableCell>
+            <TableCell className="py-1.5 text-muted-foreground">{core.protocols}</TableCell>
+            <TableCell className="py-1.5"><Badge variant={status === 'reportedRunning' ? 'green' : status === 'error' ? 'red' : status === 'pending' ? 'yellow' : 'outline'}>{tr(status)}</Badge></TableCell>
+            <TableCell className="whitespace-nowrap py-1.5 text-xs tabular-nums text-muted-foreground">{value?.reported_at ? new Date(value.reported_at).toLocaleString() : '—'}</TableCell>
+            <TableCell className="py-1.5 text-end">{core.id === 'awg' ?
               <Link to="/nodes/wireguard" className="text-sm font-medium text-primary underline-offset-4 hover:underline">{tr('wireguardSettings')}</Link> :
               <Link to={'?tab=' + core.id + suffix} className="text-sm font-medium text-primary underline-offset-4 hover:underline">{tr('manage')}</Link>}</TableCell>
           </TableRow>

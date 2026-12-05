@@ -75,30 +75,24 @@ export default function NodeRegistryList() {
   const visible = filterByRegistration(nodes, filter)
   const checkedLabel = checkedAt !== null ? new Date(checkedAt).toLocaleTimeString() : null
   return (
-    <section className="min-w-0 space-y-4 px-4 py-4" aria-label={t('nodes.registryOverview.title', { defaultValue: 'Реестр узлов' })}>
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-1">
-          <h2 className="text-lg font-semibold">{t('nodes.registryOverview.title', { defaultValue: 'Реестр узлов' })}</h2>
-          <p className="text-sm text-muted-foreground">{t('nodes.workspace.listHint')}</p>
+    <section className="min-w-0 space-y-3 px-4 py-3" aria-label={t('nodes.registryOverview.title', { defaultValue: 'Реестр узлов' })}>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1" aria-label={t('nodes.registryOverview.stats')}>
+          {(['all', 'approved', 'pending', 'revoked'] as const).map(status => (
+            <Button key={status} type="button" size="sm" variant={filter === status ? 'secondary' : 'ghost'} aria-pressed={filter === status}
+              onClick={() => {
+                const next = new URLSearchParams(params)
+                if (status === 'all') next.delete('status')
+                else next.set('status', status)
+                setParams(next, { replace: true })
+              }}>
+              {t('nodes.registryOverview.' + status)} <span className="ml-1 tabular-nums text-muted-foreground">{counts[status]}</span>
+            </Button>
+          ))}
         </div>
-        <Button type="button" variant="outline" size="sm" onClick={() => void refresh()} disabled={loading}>
-          {t('nodes.registryOverview.refresh', { defaultValue: 'Обновить список' })}
+        <Button type="button" variant="outline" size="sm" className="ml-auto" onClick={() => void refresh()} disabled={loading}>
+          {t('nodes.workspace.refresh')}
         </Button>
-      </header>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label={t('nodes.registryOverview.stats', { defaultValue: 'Статистика регистрации' })}>
-        {(['all', 'approved', 'pending', 'revoked'] as const).map(status => (
-          <button type="button" key={status} aria-pressed={filter === status}
-            className={`rounded-lg border px-3 py-3 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring ${filter === status ? 'border-primary bg-primary/5' : 'hover:bg-muted/40'}`}
-            onClick={() => {
-              const next = new URLSearchParams(params)
-              if (status === 'all') next.delete('status')
-              else next.set('status', status)
-              setParams(next, { replace: true })
-            }}>
-            <span className="block text-xl font-semibold tabular-nums">{counts[status]}</span>
-            <span className="text-xs text-muted-foreground">{t(`nodes.registryOverview.${status}`, { defaultValue: status })}</span>
-          </button>
-        ))}
       </div>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {!loaded && !error && <p role="status" className="text-sm text-muted-foreground">{t('nodes.details.loading', { defaultValue: 'Загрузка данных Node…' })}</p>}

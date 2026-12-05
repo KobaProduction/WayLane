@@ -489,7 +489,7 @@ export default function NodeDiscoveryPanel({ detailNodeUuid }: { detailNodeUuid:
     } else {
       setReleaseTarget(null)
     }
-    if ((detailTab === 'xray' || detailTab === 'tls' || detailTab === 'diagnostics') &&
+    if ((detailTab === 'xray' || detailTab === 'tls') &&
         currentNode.capabilities?.includes('xray.protobuf.binary') && canManageXray) {
       setXrayTarget(detailNodeUuid)
       void readXray(detailNodeUuid)
@@ -497,12 +497,12 @@ export default function NodeDiscoveryPanel({ detailNodeUuid }: { detailNodeUuid:
         void readXrayInbounds(detailNodeUuid)
         void readManagedInbounds(detailNodeUuid)
         void readEditorCores()
+        void readXrayUsage(detailNodeUuid)
       }
       if (detailTab === 'tls') {
         void refreshTLSBindings(detailNodeUuid)
         void $fetch<TLSPresetSummary[]>('/api/tls-presets').then(setTlsPresetChoices).catch(() => setTlsPresetChoices([]))
       }
-      if (detailTab === 'diagnostics') void readXrayUsage(detailNodeUuid)
     } else {
       setXrayTarget(null)
     }
@@ -566,16 +566,18 @@ export default function NodeDiscoveryPanel({ detailNodeUuid }: { detailNodeUuid:
                   </div>
                 )}
 
-                {detailTab === 'overview' && <section className="space-y-3">
-                  <h2 className="text-base font-semibold">{t('nodes.workspace.serverInfo')}</h2>
-                  <div className="rounded-lg border">
-                    <Table><TableBody>
-                      <TableRow><TableCell className="w-[45%] text-muted-foreground">{t('nodes.publicAddress')}</TableCell><TableCell className="break-all font-medium">{node.reported_ipv4 ?? node.reported_ipv6 ?? '—'}</TableCell></TableRow>
-                      <TableRow><TableCell className="text-muted-foreground">{t('nodes.workspace.cpu')}</TableCell><TableCell>{node.machine_metrics ? node.machine_metrics.cpu_logical_count : '—'}</TableCell></TableRow>
-                      <TableRow><TableCell className="text-muted-foreground">{t('nodes.workspace.memory')}</TableCell><TableCell>{node.machine_metrics ? Math.round(node.machine_metrics.memory_total_bytes / 1024 / 1024) + ' MiB' : '—'}</TableCell></TableRow>
-                      <TableRow><TableCell className="text-muted-foreground">{t('nodes.workspace.load')}</TableCell><TableCell>{node.machine_metrics?.load_1.toFixed(2) ?? '—'}</TableCell></TableRow>
-                    </TableBody></Table>
-                  </div>
+                {detailTab === 'overview' && <section aria-label={t('nodes.workspace.serverInfo')}>
+                  <dl className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-md border px-3 py-2.5 lg:grid-cols-4">
+                    {[
+                      [t('nodes.publicAddress'), node.reported_ipv4 ?? node.reported_ipv6 ?? '—'],
+                      [t('nodes.workspace.cpu'), node.machine_metrics?.cpu_logical_count ?? '—'],
+                      [t('nodes.workspace.memory'), node.machine_metrics ? (node.machine_metrics.memory_total_bytes / 1024 ** 3).toFixed(1) + ' GiB' : '—'],
+                      [t('nodes.workspace.load'), node.machine_metrics?.load_1.toFixed(2) ?? '—'],
+                    ].map(([label, value]) => <div key={label} className="min-w-0">
+                      <dt className="text-xs text-muted-foreground">{label}</dt>
+                      <dd className="mt-1 break-all text-sm font-medium tabular-nums">{value}</dd>
+                    </div>)}
+                  </dl>
                 </section>}
                 {(detailTab === 'overview' || detailTab === 'cores') && node.status === 'approved' && <NodeCoreInventory key={node.node_uuid} node={node} returnStatus={returnStatus} />}
                 {primaryNodeTab(detailTab) === 'cores' && detailTab !== 'cores' && <div className="flex flex-wrap items-center gap-3">
@@ -602,10 +604,7 @@ export default function NodeDiscoveryPanel({ detailNodeUuid }: { detailNodeUuid:
                 {(detailTab === 'operations' || detailTab === 'registry') && canApprove && node.status === 'approved' && (
                   <div className="space-y-2 border-t pt-3">
                     {detailTab === 'operations' && <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-sm font-medium">Жизненный цикл Node</p>
-                      <Button type="button" size="sm" variant="outline" onClick={() => void loadNodeLifecycle(node.node_uuid)}>
-                        Обновить состояние
-                      </Button>
+                      <p className="text-sm font-semibold">{t('nodes.workspace.updates')}</p>
                       {!node.capabilities?.includes('node.release.v1') && (
                         <span className="text-muted-foreground text-xs">{t('nodes.releaseUnavailable')}</span>
                       )}
@@ -613,8 +612,7 @@ export default function NodeDiscoveryPanel({ detailNodeUuid }: { detailNodeUuid:
                     {releaseTarget === node.node_uuid && (
                       <div className="space-y-3">
                         {detailTab === 'operations' && <p className="text-muted-foreground text-xs">
-                          Обновляется только внутренний контейнер Node по SHA-256 digest; Agent остаётся установленным.
-                          В случае неуспешного WSS Agent может откатить образ. Изменение Xray выполняется отдельно.
+                          {t('nodes.workspace.updateWarning')}
                         </p>}
                         {detailTab === 'registry' && <NodeRegistryCredentials
                           profiles={registryProfiles[node.node_uuid]}
@@ -667,9 +665,10 @@ export default function NodeDiscoveryPanel({ detailNodeUuid }: { detailNodeUuid:
                     )}
                   </div>
                 )}
-                {detailTab === 'diagnostics' && <section className="space-y-3">
-                  <h2 className="text-base font-semibold">{t('nodes.technicalDetails')}</h2>
-                  <div className="rounded-lg border">
+                {detailTab === 'diagnostics' && <NodeControlEvents key={node.node_uuid} nodeUuid={node.node_uuid} allowed={canReadEvents} />}
+                {detailTab === 'diagnostics' && <details className="min-w-0 rounded-md border">
+                  <summary className="cursor-pointer px-3 py-2 text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring">{t('nodes.technicalDetails')}</summary>
+                  <div className="border-t">
                     <Table><TableBody>
                       {[
                         ['UUID', node.node_uuid],
@@ -684,13 +683,12 @@ export default function NodeDiscoveryPanel({ detailNodeUuid }: { detailNodeUuid:
                         [t('nodes.publicAddress'), node.reported_ipv4 ?? node.reported_ipv6 ?? '—'],
                         [t('nodes.capabilities'), node.capabilities?.join(', ') || '—'],
                         ['OS', node.machine_metrics ? node.machine_metrics.os + '/' + node.machine_metrics.arch : '—'],
-                      ].map(([label, value]) => <TableRow key={label}><TableCell className="w-[38%] text-muted-foreground">{label}</TableCell><TableCell className="break-all">{value}</TableCell></TableRow>)}
+                      ].map(([label, value]) => <TableRow key={label}><TableCell className="w-[32%] py-1.5 text-xs text-muted-foreground">{label}</TableCell><TableCell className="break-all py-1.5 text-xs">{value}</TableCell></TableRow>)}
                     </TableBody></Table>
                   </div>
-                </section>}
-                {detailTab === 'diagnostics' && <NodeControlEvents nodeUuid={node.node_uuid} allowed={canReadEvents} />}
+                </details>}
               </div>
-              { (detailTab === 'xray' || detailTab === 'tls' || detailTab === 'diagnostics') && canManageXray && node.status === 'approved' && (
+              { (detailTab === 'xray' || detailTab === 'tls') && canManageXray && node.status === 'approved' && (
                 <div className="min-w-0 w-full space-y-2 border-t pt-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <Button size="sm" variant="outline" onClick={() => {
@@ -698,9 +696,9 @@ export default function NodeDiscoveryPanel({ detailNodeUuid }: { detailNodeUuid:
                       if (detailTab === 'xray') {
                         void readXrayInbounds(node.node_uuid)
                         void readManagedInbounds(node.node_uuid)
+                        void readXrayUsage(node.node_uuid)
                       }
                       if (detailTab === 'tls') void refreshTLSBindings(node.node_uuid)
-                      if (detailTab === 'diagnostics') void readXrayUsage(node.node_uuid)
                     }} disabled={!node.capabilities?.includes('xray.protobuf.binary')}>Обновить данные Xray</Button>
                     <NodeXrayApplyStatus current={xrayStates[node.node_uuid]} />
                   </div>
@@ -754,7 +752,7 @@ export default function NodeDiscoveryPanel({ detailNodeUuid }: { detailNodeUuid:
                         onCommand={action => void changeXray(node.node_uuid, action)}
                         onRefresh={() => void readXray(node.node_uuid)}
                       />}
-                      {detailTab === 'diagnostics' && <NodeXrayUsage
+                      {detailTab === 'xray' && <NodeXrayUsage
                         data={xrayUsageStates[node.node_uuid]}
                         busy={xrayBusy}
                         onRefresh={() => void readXrayUsage(node.node_uuid)}
@@ -768,12 +766,12 @@ export default function NodeDiscoveryPanel({ detailNodeUuid }: { detailNodeUuid:
                 canReadGroups={hasPermission(admin, 'groups', 'read')}
                 canReadPresets={hasPermission(admin, 'cores', 'read')} canBindTLS={canBindTLS}
                 canReadSettings={hasPermission(admin, 'settings', 'read')} />}
-              {detailTab === 'overview' && canApprove && node.status !== 'revoked' && (
+              {detailTab === 'overview' && canApprove && node.status === 'pending' && <Button size="sm" disabled={loading} onClick={() => void decide(node.node_uuid, 'approve')}>Подтвердить</Button>}
+              {detailTab === 'operations' && canApprove && node.status !== 'revoked' && (
                 <div className="flex flex-wrap justify-end gap-2 border-t pt-3">
-                  {node.status === 'pending' && <Button size="sm" disabled={loading} onClick={() => void decide(node.node_uuid, 'approve')}>Подтвердить</Button>}
                   <AlertDialog>
                     <AlertDialogTrigger asChild>
-                      <Button variant="destructive" size="sm" disabled={loading}>Отозвать регистрацию</Button>
+                      <Button variant="outline" className="text-destructive" size="sm" disabled={loading}>Отозвать регистрацию</Button>
                     </AlertDialogTrigger>
                     <AlertDialogContent>
                       <AlertDialogHeader>

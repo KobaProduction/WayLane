@@ -6,6 +6,7 @@ import { $fetch } from '@/service/http'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import type { NodeRegistration } from './node-registry-types'
 
@@ -39,7 +40,6 @@ export function NodeBlazeCorePanel({ node, canManage, canReadGroups, canReadPres
   const [lifecycle, setLifecycle] = useState<Lifecycle | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
   const [access, setAccess] = useState<Access | null>(null)
-  const [usage, setUsage] = useState<Usage[]>([])
   const [groups, setGroups] = useState<Choices[]>([])
   const [presets, setPresets] = useState<Preset[]>([])
   const [host, setHost] = useState('')
@@ -49,16 +49,22 @@ export function NodeBlazeCorePanel({ node, canManage, canReadGroups, canReadPres
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
   const [action, setAction] = useState<Action | null>(null)
-  const [offset, setOffset] = useState(0)
+  const [showUsage, setShowUsage] = useState(false)
 
   const refresh = useCallback(async () => {
     setBusy(true); setError(false)
     try {
-      const [life, nextProfile, nextAccess, nextUsage] = await Promise.all([
-        $fetch<Lifecycle>(base), $fetch<Profile>(base + '/profile'), $fetch<Access>(base + '/access'),
-        $fetch<{ items: Usage[] }>(base + '/usage', { query: { limit: 50, offset } }),
+      const life = await $fetch<Lifecycle>(base)
+      setLifecycle(life)
+      if (!life.configured || !supported || !managed || life.status !== 'running' ||
+          life.generation !== life.applied_generation || life.image !== BLAZE_STABLE_IMAGE) {
+        setProfile(null); setAccess(null)
+        return
+      }
+      const [nextProfile, nextAccess] = await Promise.all([
+        $fetch<Profile>(base + '/profile'), $fetch<Access>(base + '/access'),
       ])
-      setLifecycle(life); setProfile(nextProfile); setAccess(nextAccess); setUsage(nextUsage.items)
+      setProfile(nextProfile); setAccess(nextAccess)
       setHost(nextProfile.host ?? ''); setPresetId(nextProfile.preset_id ?? '')
       setGroupId(nextAccess.group_id?.toString() ?? '')
       setPorts({ vless: nextProfile.ports.vless?.toString() ?? '', vmess: nextProfile.ports.vmess?.toString() ?? '',
@@ -68,9 +74,9 @@ export function NodeBlazeCorePanel({ node, canManage, canReadGroups, canReadPres
         canReadPresets ? $fetch<Preset[]>('/api/tls-presets').catch(() => []) : [],
       ])
       setGroups(groupChoices); setPresets(tlsChoices)
-    } catch { setError(true); setLifecycle(null); setProfile(null); setAccess(null); setUsage([]) }
+    } catch { setError(true); setLifecycle(null); setProfile(null); setAccess(null) }
     finally { setBusy(false) }
-  }, [base, offset, canReadGroups, canReadPresets])
+  }, [base, canReadGroups, canReadPresets, supported, managed])
   useEffect(() => { void refresh() }, [refresh])
 
   async function submit() {
@@ -101,7 +107,7 @@ export function NodeBlazeCorePanel({ node, canManage, canReadGroups, canReadPres
     setAction({ path, body, title: tr(title), description: tr(description) })
   const selectClass = 'border-input bg-background min-h-10 w-full min-w-0 rounded-md border px-3 text-sm'
 
-  return <section className="min-w-0 space-y-5 border-t pt-4" aria-label="BlazeCore">
+  return <section className="min-w-0 space-y-3 border-t pt-3" aria-label="BlazeCore">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="space-y-1">
         <h2 className="text-base font-semibold">BlazeCore Stable 0.1.3</h2>
@@ -109,12 +115,14 @@ export function NodeBlazeCorePanel({ node, canManage, canReadGroups, canReadPres
       </div>
       <Button size="sm" variant="outline" disabled={busy} onClick={() => void refresh()}>{tr('refresh')}</Button>
     </div>
-    {!supported || !managed ? <p role="status" className="text-sm text-muted-foreground">{tr('capability')}</p> : null}
+    {!supported || !managed ? <p role="status" className="text-sm text-muted-foreground">{tr('capability')}{' '}
+      <Link to={'?tab=operations'} className="font-medium text-primary hover:underline">{t('nodes.workspace.updates')}</Link>
+    </p> : null}
     {error && <p role="alert" className="text-sm text-destructive">{tr('loadFailed')}</p>}
     {lifecycle && <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant="outline">{tr(lifecycle.status ?? 'unconfigured')}</Badge>
-        <span className="text-sm text-muted-foreground">{tr('generation')}: {lifecycle.applied_generation ?? 0}/{lifecycle.generation}</span>
+        {lifecycle.configured && <span className="text-xs text-muted-foreground">{tr('generation')}: {lifecycle.applied_generation ?? 0}/{lifecycle.generation}</span>}
       </div>
       {lifecycle.error_code && <p className="break-all text-xs text-destructive">{lifecycle.error_code}</p>}
       {canManage && supported && <div className="flex flex-wrap gap-2">
@@ -124,7 +132,8 @@ export function NodeBlazeCorePanel({ node, canManage, canReadGroups, canReadPres
           onClick={() => ask(base, { action: 'stop', expected_generation: lifecycle.generation }, 'stop', 'stopWarning')}>{tr('stop')}</Button>
       </div>}
     </div>}
-    {profile && access && lifecycle && <div className="space-y-5">
+    {managed && supported && lifecycle && !running && <p className="text-sm text-muted-foreground">{t('nodes.eventTable.coreNotRunning')}</p>}
+    {running && managed && profile && access && lifecycle && <div className="space-y-4">
       <section className="space-y-3 border-t pt-4">
         <div className="space-y-1">
           <h3 className="text-sm font-semibold">{tr('profileTitle')}</h3>
@@ -175,26 +184,11 @@ export function NodeBlazeCorePanel({ node, canManage, canReadGroups, canReadPres
             onClick={() => ask(base + '/access', { expected_generation: lifecycle.generation, group_id: null }, 'unbind', 'groupWarning')}>{tr('unbind')}</Button>
         </div>}
       </section>
-      <section className="space-y-3 border-t pt-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold">{tr('usageTitle')}</h3>
-          <span className="text-xs text-muted-foreground">{tr(access.billing ? 'billingEnabled' : 'diagnostic')}</span>
-        </div>
-        {canReadSettings && <Link to="/settings/traffic-accounting" className="text-sm text-primary underline">{tr('accountingSettings')}</Link>}
-        <p className="text-xs text-muted-foreground">{tr('usageDescription')}</p>
-        {usage.length === 0 ? <p className="text-sm text-muted-foreground">{tr('noUsage')}</p> :
-          <div className="min-w-0 overflow-x-auto"><table className="w-full text-start text-xs">
-            <thead><tr className="border-b"><th className="p-2 text-start">{tr('subject')}</th><th className="p-2 text-end">{tr('upload')}</th><th className="p-2 text-end">{tr('download')}</th></tr></thead>
-            <tbody>{usage.map(row => <tr key={row.epoch + row.subscription_uuid} className="border-b">
-              <td className="p-2"><span className="break-all font-mono">{row.subscription_uuid}</span><span className="block break-all text-muted-foreground">{row.epoch}</span></td>
-              <td className="p-2 text-end font-mono tabular-nums">{row.uplink}</td><td className="p-2 text-end font-mono tabular-nums">{row.downlink}</td>
-            </tr>)}</tbody>
-          </table></div>}
-        <div className="flex justify-end gap-2">
-          <Button size="sm" variant="outline" disabled={busy || offset === 0} onClick={() => setOffset(v => Math.max(0, v - 50))}>{tr('previous')}</Button>
-          <Button size="sm" variant="outline" disabled={busy || usage.length < 50 || offset >= 100000} onClick={() => setOffset(v => v + 50)}>{tr('next')}</Button>
-        </div>
-      </section>
+    </div>}
+    {lifecycle?.configured && <div className="rounded-md border">
+      <Button type="button" variant="ghost" className="w-full justify-between px-3 text-sm" aria-expanded={showUsage}
+        onClick={() => setShowUsage(value => !value)}>{t('nodes.eventTable.traffic')} <span aria-hidden>{showUsage ? '−' : '+'}</span></Button>
+      {showUsage && <BlazeUsageHistory base={base} canReadSettings={canReadSettings} />}
     </div>}
     <AlertDialog open={action !== null} onOpenChange={open => { if (!open && !busy) setAction(null) }}>
       <AlertDialogContent>
@@ -203,5 +197,48 @@ export function NodeBlazeCorePanel({ node, canManage, canReadGroups, canReadPres
           <AlertDialogAction disabled={busy} onClick={e => { e.preventDefault(); void submit() }}>{tr('confirm')}</AlertDialogAction></AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
+  </section>
+}
+
+/** Historical observations stay available after stop, without loading empty forms. */
+function BlazeUsageHistory({ base, canReadSettings }: { base: string; canReadSettings: boolean }) {
+  const { t } = useTranslation()
+  const tr = (key: string) => t('nodes.blazecore.' + key)
+  const [usage, setUsage] = useState<Usage[] | null>(null)
+  const [billing, setBilling] = useState<boolean | null>(null)
+  const [offset, setOffset] = useState(0)
+  const [reload, setReload] = useState(0)
+  const [error, setError] = useState(false)
+  const [loading, setLoading] = useState(true)
+  useEffect(() => {
+    let cancelled = false
+    setLoading(true); setError(false); setUsage(null)
+    $fetch<{ items: Usage[]; billing: boolean }>(base + '/usage', { query: { limit: 50, offset } }).then(data => {
+      if (!cancelled) { setUsage(data.items); setBilling(data.billing) }
+    }).catch(() => { if (!cancelled) setError(true) })
+      .finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
+  }, [base, offset, reload])
+  return <section className="space-y-2 border-t p-3">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      {billing !== null && <span className="text-xs text-muted-foreground">{tr(billing ? 'billingEnabled' : 'diagnostic')}</span>}
+      <Button variant="outline" size="sm" disabled={loading} onClick={() => setReload(value => value + 1)}>{tr('refresh')}</Button>
+    </div>
+    {canReadSettings && <Link to="/settings/traffic-accounting" className="text-sm text-primary hover:underline">{tr('accountingSettings')}</Link>}
+    {error && <p role="alert" className="text-sm text-destructive">{tr('loadFailed')}</p>}
+    {loading && <p role="status" className="text-sm text-muted-foreground">{t('nodes.workspace.loading')}</p>}
+    {usage && usage.length === 0 && <p className="text-sm text-muted-foreground">{tr('noUsage')}</p>}
+    {usage && usage.length > 0 && <div className="min-w-0 rounded-md border">
+      <Table className="min-w-[420px]"><TableHeader><TableRow><TableHead>{tr('subject')}</TableHead><TableHead className="text-end">{tr('upload')}</TableHead><TableHead className="text-end">{tr('download')}</TableHead></TableRow></TableHeader>
+        <TableBody>{usage.map(row => <TableRow key={row.epoch + row.subscription_uuid}>
+          <TableCell className="break-all py-1.5 text-xs font-mono">{row.subscription_uuid}<span className="block text-muted-foreground">{row.epoch}</span></TableCell>
+          <TableCell className="py-1.5 text-end text-xs tabular-nums">{row.uplink}</TableCell><TableCell className="py-1.5 text-end text-xs tabular-nums">{row.downlink}</TableCell>
+        </TableRow>)}</TableBody></Table>
+    </div>}
+    {(offset > 0 || (usage?.length ?? 0) >= 50) && <div className="flex items-center justify-end gap-2">
+      <Button size="sm" variant="outline" disabled={loading || offset === 0} onClick={() => setOffset(v => Math.max(0, v - 50))}>{tr('previous')}</Button>
+      <span className="text-xs tabular-nums text-muted-foreground">{offset / 50 + 1}</span>
+      <Button size="sm" variant="outline" disabled={loading || (usage?.length ?? 0) < 50 || offset >= 100000} onClick={() => setOffset(v => v + 50)}>{tr('next')}</Button>
+    </div>}
   </section>
 }
