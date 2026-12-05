@@ -27,9 +27,10 @@ type blazeDockerRunner interface {
 }
 
 type blazeChildRuntime struct {
-	runner   blazeDockerRunner
-	stateDir string
-	probe    func(context.Context, string) error
+	runner          blazeDockerRunner
+	stateDir        string
+	probe           func(context.Context, string) error
+	managementReady func(context.Context, string) error
 }
 
 func blazeDriverSupported() bool {
@@ -37,7 +38,7 @@ func blazeDriverSupported() bool {
 }
 
 func newBlazeRuntime(stateDir, socket string) *blazeChildRuntime {
-	return &blazeChildRuntime{runner: privateDockerRunner{socket: socket}, stateDir: stateDir, probe: blazeProbeSOCKS}
+	return &blazeChildRuntime{runner: privateDockerRunner{socket: socket}, stateDir: stateDir, probe: blazeProbeSOCKS, managementReady: blazeCheckManagement}
 }
 
 func (r *blazeChildRuntime) run(ctx context.Context, limit time.Duration, args ...string) (string, error) {
@@ -119,8 +120,8 @@ func (r *blazeChildRuntime) Start(ctx context.Context, generation int, image str
 	}
 	args := append([]string{"run", "--rm", "--network", "none"}, blazeContainerArgs()...)
 	out, err := r.run(ctx, 20*time.Second, append(args, image, "--version")...)
-	if err != nil || strings.SplitN(out, string(rune(10)), 2)[0] != "BlazeCore 0.1" {
-		return errors.New("BlazeCore v0.1 image required")
+	if err != nil || strings.SplitN(out, "\n", 2)[0] != blazeVersionForImage(image) {
+		return errors.New("BlazeCore image version mismatch")
 	}
 	base, err := r.generationDir(generation)
 	if err != nil {
@@ -134,11 +135,33 @@ func (r *blazeChildRuntime) Start(ctx context.Context, generation int, image str
 	if err = os.Mkdir(rundir, 0700); err != nil {
 		return err
 	}
+	// For Stable 0.1.3 mount the directory, not an individual inode: an
+	// atomic config replacement must remain visible for future API reloads.
 	config := filepath.Join(base, "config.json")
-	if err = writeBlazePrivate(config, []byte(blazeConfigJSON)); err != nil {
+	content := []byte(blazeConfigJSON)
+	mountConfig := "type=bind,source=" + config + ",target=" + blazeContainerConfig + ",readonly"
+	if image == blazeStableImage {
+		secret, e := newBlazeSecret()
+		if e != nil {
+			return e
+		}
+		if err = writeBlazePrivate(filepath.Join(base, "admin-token"), []byte(secret)); err != nil {
+			return err
+		}
+		content, err = blazeManagedConfig(blazeContainerSocketDir, secret)
+		if err != nil {
+			return err
+		}
+		configDir := filepath.Join(base, "config")
+		if err = os.Mkdir(configDir, 0700); err != nil {
+			return err
+		}
+		config = filepath.Join(configDir, "config.json")
+		mountConfig = "type=bind,source=" + configDir + ",target=/etc/blazecore,readonly"
+	}
+	if err = writeBlazePrivate(config, content); err != nil {
 		return err
 	}
-	mountConfig := "type=bind,source=" + config + ",target=" + blazeContainerConfig + ",readonly"
 	args = append([]string{"run", "--rm", "--network", "none"}, blazeContainerArgs()...)
 	if _, err = r.run(ctx, 30*time.Second, append(args, "--mount", mountConfig, "--mount", "type=bind,source="+rundir+",target="+blazeContainerSocketDir+",readonly", image, "check", blazeContainerConfig)...); err != nil {
 		return errors.New("BlazeCore native preflight rejected")
@@ -191,7 +214,16 @@ func (r *blazeChildRuntime) Healthy(ctx context.Context, generation int, image s
 	if err = blazePrivateSubdir(run); err != nil {
 		return err
 	}
-	return r.probe(ctx, filepath.Join(run, "proxy.sock"))
+	if err = r.probe(ctx, filepath.Join(run, "proxy.sock")); err != nil {
+		return err
+	}
+	if image == blazeStableImage {
+		if r.managementReady == nil {
+			return errors.New("BlazeCore management readiness unavailable")
+		}
+		return r.managementReady(ctx, base)
+	}
+	return nil
 }
 
 func (r *blazeChildRuntime) Stop(ctx context.Context) error {
@@ -248,6 +280,25 @@ func blazeProbeSOCKS(ctx context.Context, path string) error {
 	}
 	if answer != [2]byte{5, 0} {
 		return errors.New("BlazeCore private SOCKS negotiation failed")
+	}
+	return nil
+}
+
+func blazeCheckManagement(ctx context.Context, base string) error {
+	m, err := blazeManagementForGeneration(base)
+	if err != nil {
+		return err
+	}
+	runtime, err := m.Runtime(ctx)
+	if err != nil {
+		return err
+	}
+	access, err := m.Access(ctx)
+	if err != nil {
+		return err
+	}
+	if runtime.Epoch != access.Epoch {
+		return errors.New("BlazeCore runtime epoch changed")
 	}
 	return nil
 }

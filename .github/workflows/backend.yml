@@ -5,11 +5,13 @@ on:
     paths:
       - "services/backend/**"
       - "shared/contracts/blazecore-private-socks.json"
+      - "shared/contracts/blazecore-managed-pilot.json"
       - ".github/workflows/backend.yml"
   pull_request:
     paths:
       - "services/backend/**"
       - "shared/contracts/blazecore-private-socks.json"
+      - "shared/contracts/blazecore-managed-pilot.json"
       - ".github/workflows/backend.yml"
 permissions:
   contents: read

@@ -7,6 +7,11 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 BLAZE_CORE_ID = "blazecore/default"
 BLAZE_CAPABILITY = "blazecore.private-socks.v1"
+BLAZE_MANAGEMENT_CAPABILITY = "blazecore.management.v1"
+BLAZE_STABLE_IMAGE = (
+    "ghcr.io/arthurkoba/blazecore@sha256:"
+    "dd39f14b937ac842ee9dc280b0d3acd541338b75897a5b50fea21eedde3b14c3"
+)
 BLAZE_MAX_GENERATION = 2_147_483_647
 _IMAGE = re.compile(r"ghcr[.]io/arthurkoba/blazecore@sha256:[0-9a-f]{64}")
 BLAZE_ERROR_CODES = frozenset({
@@ -17,12 +22,19 @@ BLAZE_ERROR_CODES = frozenset({
 })
 
 
-def blaze_pilot_config() -> list[dict]:
-    return [{
+def blaze_pilot_config(image: str | None = None) -> list[dict]:
+    config = [{
         "name": "waylane-blazecore-pilot",
         "path": "/run/waylane-blazecore/proxy.sock",
         "protocol": {"type": "socks", "udp_enabled": False},
     }]
+    if image == BLAZE_STABLE_IMAGE:
+        config.append({
+            "name": "waylane-blazecore-managed",
+            "path": "/run/waylane-blazecore/vless.sock",
+            "protocol": {"type": "vless", "managed_users": True, "udp_enabled": False},
+        })
+    return config
 
 
 def valid_blaze_image(image: str | None) -> bool:

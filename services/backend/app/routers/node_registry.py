@@ -34,7 +34,8 @@ from app.db.tls import agent_tls_bindings, tls_presets
 from app.models.admin import AdminDetails
 from app.node_awg_contract import AWG_ENDPOINT_CAPABILITY, requires_peer_endpoint, validate_peer_endpoint
 from app.node_blazecore_contract import (
-    BLAZE_CAPABILITY, BLAZE_MAX_GENERATION, BlazeDesiredInput, blaze_pilot_config,
+    BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_STABLE_IMAGE,
+    BLAZE_MAX_GENERATION, BlazeDesiredInput, blaze_pilot_config,
 )
 from app.node_operations import NodeOperationInput
 from app.node_image_repositories import valid_pinned_image
@@ -1184,6 +1185,9 @@ async def set_desired_blazecore(
     ).where(node_agent_registrations.c.node_uuid == str(node_uuid)).with_for_update())).one_or_none()
     if not node or node.status != "approved" or BLAZE_CAPABILITY not in (node.capabilities or []):
         raise HTTPException(409, "Approved Node with BlazeCore pilot capability required")
+    if (body.action == "deploy" and body.image == BLAZE_STABLE_IMAGE
+            and BLAZE_MANAGEMENT_CAPABILITY not in (node.capabilities or [])):
+        raise HTTPException(409, "Node must support the BlazeCore Stable management API")
     table = node_agent_blazecore_desired
     previous = (await db.execute(select(table).where(
         table.c.node_uuid == str(node_uuid)).with_for_update())).mappings().one_or_none()
@@ -1199,7 +1203,7 @@ async def set_desired_blazecore(
         "generation": generation + 1,
         "action": body.action,
         "image": body.image,
-        "config": blaze_pilot_config() if body.action == "deploy" else None,
+        "config": blaze_pilot_config(body.image) if body.action == "deploy" else None,
         "runtime_status": "pending", "last_error": None, "reported_at": None,
         "updated_at": datetime.now(UTC),
     }

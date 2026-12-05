@@ -23,7 +23,8 @@ from app.db.models import (
     node_agent_registrations, node_agent_xray_desired,
 )
 from app.node_blazecore_contract import (
-    BLAZE_CAPABILITY, BLAZE_CORE_ID, BlazeDesiredInput, blaze_pilot_config,
+    BLAZE_CAPABILITY, BLAZE_CORE_ID, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_STABLE_IMAGE,
+    BlazeDesiredInput, blaze_pilot_config,
 )
 from app.routers.node_registry import get_desired_blazecore, set_desired_blazecore
 
@@ -34,6 +35,9 @@ TEST_IMAGE = "ghcr.io/arthurkoba/blazecore@sha256:" + "a" * 64
 def test_blazecore_native_config_matches_shared_contract():
     fixture = Path(__file__).resolve().parents[3] / "shared/contracts/blazecore-private-socks.json"
     assert json.loads(fixture.read_text()) == blaze_pilot_config()
+    managed_fixture = fixture.with_name("blazecore-managed-pilot.json")
+    assert json.loads(managed_fixture.read_text()) == blaze_pilot_config(BLAZE_STABLE_IMAGE)
+    assert "secret" not in managed_fixture.read_text()
 
 
 def test_blazecore_rejects_mutable_images_arbitrary_config_and_invalid_generation():
@@ -55,7 +59,11 @@ def test_blazecore_rejects_mutable_images_arbitrary_config_and_invalid_generatio
     assert BlazeDesiredInput(action="stop", expected_generation=1).image is None
 
 
-def test_blazecore_independent_wss_capability_generation_and_results(tmp_path, monkeypatch):
+@pytest.mark.parametrize("image", [TEST_IMAGE, BLAZE_STABLE_IMAGE])
+def test_blazecore_independent_wss_capability_generation_and_results(tmp_path, monkeypatch, image):
+    capabilities = [BLAZE_CAPABILITY]
+    if image == BLAZE_STABLE_IMAGE:
+        capabilities.append(BLAZE_MANAGEMENT_CAPABILITY)
     async def exercise():
         node_uuid = uuid4()
         node = str(node_uuid)
@@ -77,18 +85,27 @@ def test_blazecore_independent_wss_capability_generation_and_results(tmp_path, m
                 assert visible == {"configured": False, "experimental": True, "generation": 0}
                 with pytest.raises(HTTPException) as denied:
                     await set_desired_blazecore(node_uuid, BlazeDesiredInput(
-                        action="deploy", expected_generation=0, image=TEST_IMAGE), db=db, _=object())
+                        action="deploy", expected_generation=0, image=image), db=db, _=object())
                 assert denied.value.status_code == 409
                 await db.rollback()
                 await db.execute(update(node_agent_registrations).where(
                     node_agent_registrations.c.node_uuid == node).values(capabilities=[BLAZE_CAPABILITY]))
                 await db.commit()
+                if image == BLAZE_STABLE_IMAGE:
+                    with pytest.raises(HTTPException) as legacy:
+                        await set_desired_blazecore(node_uuid, BlazeDesiredInput(
+                            action="deploy", expected_generation=0, image=image), db=db, _=object())
+                    assert legacy.value.status_code == 409
+                    await db.rollback()
+                    await db.execute(update(node_agent_registrations).where(
+                        node_agent_registrations.c.node_uuid == node).values(capabilities=capabilities))
+                    await db.commit()
                 queued = await set_desired_blazecore(node_uuid, BlazeDesiredInput(
-                    action="deploy", expected_generation=0, image=TEST_IMAGE), db=db, _=object())
+                    action="deploy", expected_generation=0, image=image), db=db, _=object())
                 assert queued["generation"] == 1 and queued["status"] == "pending"
                 with pytest.raises(HTTPException):
                     await set_desired_blazecore(node_uuid, BlazeDesiredInput(
-                        action="deploy", expected_generation=1, image=TEST_IMAGE), db=db, _=object())
+                        action="deploy", expected_generation=1, image=image), db=db, _=object())
                 await db.rollback()
 
             session = control.AgentBinarySession(node, secret)
@@ -102,6 +119,12 @@ def test_blazecore_independent_wss_capability_generation_and_results(tmp_path, m
             await session.receive(control.new_message("telemetry", node, payload={
                 "node_version": "0.1.0", "capabilities": [BLAZE_CAPABILITY],
             }))
+            if image == BLAZE_STABLE_IMAGE:
+                await session.push_desired()
+                assert session.outgoing.empty(), "legacy session must not receive managed Stable profile"
+                await session.receive(control.new_message("telemetry", node, payload={
+                    "node_version": "0.1.0", "capabilities": capabilities,
+                }))
             with pytest.raises(ValueError):
                 await session.receive(control.new_message(
                     "result", node, core_id=BLAZE_CORE_ID, generation=1, status="running"))
@@ -110,7 +133,8 @@ def test_blazecore_independent_wss_capability_generation_and_results(tmp_path, m
             assert frame.kind == "desired" and frame.core_id == BLAZE_CORE_ID
             assert frame.generation == 1 and frame.operation == "deploy"
             payload = MessageToDict(frame.payload, preserving_proto_field_name=True)
-            assert payload["config"] == blaze_pilot_config() and payload["image"] == TEST_IMAGE
+            assert payload["config"] == blaze_pilot_config(image) and payload["image"] == image
+            assert "secret" not in str(payload)
             await session.push_desired()
             assert session.outgoing.empty(), "the same generation was delivered twice on one session"
 

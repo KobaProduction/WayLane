@@ -147,11 +147,12 @@ without the separately accepted commercial billing setting, the entire stream re
 Real-traffic correctness, quota enforcement and multi-Node reconciliation
 remain separate deployment acceptance gates.
 
-## Experimental BlazeCore Stable v0.1 (WayLane #26)
+## Experimental BlazeCore (WayLane #26)
 
-The independent Core ID is `blazecore/default`; its only initial capability is
-`blazecore.private-socks.v1` (Linux amd64). This advertises command support,
-not published image availability, VPN ingress or commercial admission.
+The independent Core ID is `blazecore/default`; its base capability is
+`blazecore.private-socks.v1` (Linux amd64). Stable 0.1.3 adds
+`blazecore.management.v1`. These advertise command support, not runtime
+acceptance, public VPN ingress or commercial admission.
 Enrollment/telemetry does not create a Core. The stable Agent is unchanged.
 
 - The authorized admin endpoints `GET/PUT /api/node-registry/nodes/{node_uuid}/blazecore`
@@ -169,13 +170,14 @@ Enrollment/telemetry does not create a Core. The stable Agent is unchanged.
   generation delivered on the authenticated session. Only the matching
   action/generation and whitelisted error code can advance this state.
 - The Protobuf desired payload contains configured=true, generation, action
-  and, only for deploy, image and the exact native JSON array from
-  [blazecore-private-socks.json](blazecore-private-socks.json). There is one
+  and, only for deploy, image and the exact legacy native JSON array from
+  [blazecore-private-socks.json](blazecore-private-socks.json). The legacy profile has one
   generation-scoped private Unix SOCKS5 listener, no TCP/UDP listener,
   UDP disabled, no credentials or subscription export. The native Stable
   parser accepts JSON as well as YAML; WayLane uses JSON.
 - The Node stages private configuration and checks the immutable image's
-  reported version (BlazeCore 0.1) and native CLI validation before launch.
+  reported version (0.1 for the legacy profile, 0.1.3 for the pinned managed
+  profile) and native CLI validation before launch.
   The child has a fixed owned name and generation label, read-only rootfs,
   dropped capabilities, no-new-privileges, host networking, no host port
   publishing, and only its own config and private socket directory mounted.
@@ -187,15 +189,56 @@ Enrollment/telemetry does not create a Core. The stable Agent is unchanged.
   checks the previously confirmed runtime; an interrupted action reports
   error and requires a newer explicit stop. Failed startup cleans up only the
   positively identified candidate. Stop removes only the owned child; no
-  unrelated Core or volume is changed. The pilot has no live reconfigure,
+  unrelated Core or volume is changed. The WSS pilot has no live reconfigure,
   commercial usage, subscription admission, or automatic upgrade/recovery
   policy beyond bounded Docker retries. Stop the pilot before Node revocation
   or planned maintenance; a disconnected Node cannot receive new commands.
 
-Separate acceptance is required for the actual Stable OCI image pull,
-private Rootless Docker lifecycle, real forwarding through the deployed child,
-and reconnect/reboot behavior. Server multi-user, admission, revocation and
-per-subscription accounting belong to [BlazeCore #16](https://github.com/ArthurKoba/BlazeCore/issues/16).
+### Stable 0.1.3 managed pilot
+
+The verified Stable index is
+`ghcr.io/arthurkoba/blazecore@sha256:dd39f14b937ac842ee9dc280b0d3acd541338b75897a5b50fea21eedde3b14c3`,
+source revision `e6faf513bfd32ac6dd34f0d4929df7ab98e11dbe`. The Linux amd64
+manifest and its actual binary layer were verified by SHA-256. The binary
+reports BlazeCore 0.1.3 and runs on Debian 12 / GLIBC 2.36.
+Only this known digest selects the managed profile
+[blazecore-managed-pilot.json](blazecore-managed-pilot.json); both saved and
+current-session capabilities must include `blazecore.management.v1` before
+a deploy is sent. Legacy deploy/stop semantics are preserved.
+
+The stable profile adds a private Unix VLESS listener with managed_users=true
+and UDP disabled. The Node adds the management listener and random 256-bit
+bearer locally, in owner-only generation files (0600), not WSS, DB, logs or
+Docker argv. The child uses UID 0 inside Agent-owned rootless Docker, mapping
+to the non-root outer Agent owner, with all capabilities dropped. This differs
+from the upstream OCI default UID 65532 to preserve private mount access.
+The stable config directory is mounted read-only as a directory, so atomic
+file replacement remains visible to a future local reload operation.
+Readiness requires both the SOCKS handshake and authenticated runtime/access
+snapshots with the same epoch. No network management listener is added.
+
+The internal Go adapter implements GET runtime, epoch/generation CAS reload,
+GET access snapshots and epoch/revision CAS upsert/revoke/replace. It rejects
+unconfirmed receipts and stale writes, preserves decimal uint64 traffic
+totals, and never retries ambiguous mutations blindly. These mutation
+primitives are not exposed through Panel or WSS yet. No commercial grants
+are generated or restored. A restarted BlazeCore has a fresh epoch and
+empty admission directory; leases expire even if the caller is offline.
+
+Native acceptance using the actual verified 0.1.3 OCI binary covers two VLESS
+subjects on one Unix listener, deny before admission, auth, grant replay,
+stale revision, invalid/valid config reload, credential rotation and
+subject-specific revocation, exact cumulative totals including closed flows,
+and fail-closed restart. Run the opt-in Go native test using the verified
+binary path in BLAZECORE_TEST_BINARY. This is native-process acceptance,
+not private Rootless Docker / WSS deployment acceptance.
+
+Remaining gates: actual Agent-owned container lifecycle and mount ownership,
+Node release, WSS-driven configuration updates, entitlement-derived grants
+and lease renewal/reconciliation, epoch-aware durable usage cursors and
+real public VPN ingress. Keep commercial admission and billing disabled.
+Upstream contract: [BlazeCore #16](https://github.com/ArthurKoba/BlazeCore/issues/16)
+and [Local Management API](https://github.com/ArthurKoba/BlazeCore/blob/stable-0.1.3/docs/src/content/docs/operations/management-api.md).
 
 ## Deploy and acceptance
 

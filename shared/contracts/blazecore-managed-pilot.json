@@ -1,0 +1,12 @@
+[
+  {
+    "name": "waylane-blazecore-pilot",
+    "path": "/run/waylane-blazecore/proxy.sock",
+    "protocol": {"type": "socks", "udp_enabled": false}
+  },
+  {
+    "name": "waylane-blazecore-managed",
+    "path": "/run/waylane-blazecore/vless.sock",
+    "protocol": {"type": "vless", "managed_users": true, "udp_enabled": false}
+  }
+]

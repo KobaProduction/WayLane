@@ -75,10 +75,10 @@ func decodeBlazeDesired(payload *structpb.Struct) (blazeDesired, error) {
 	}
 	switch d.Action {
 	case "deploy":
-		if !blazeImageRE.MatchString(d.Image) || !validBlazeConfig(d.Config) {
+		if !blazeImageRE.MatchString(d.Image) || !validBlazeConfigForImage(d.Config, d.Image) {
 			return d, errors.New("BlazeCore requires approved digest and exact private SOCKS pilot JSON")
 		}
-		d.Config = json.RawMessage(blazeConfigJSON)
+		d.Config = json.RawMessage(blazeConfigForImage(d.Image))
 	case "stop":
 		if d.Image != "" || len(d.Config) != 0 {
 			return d, errors.New("BlazeCore stop must not include image/config")
@@ -89,11 +89,13 @@ func decodeBlazeDesired(payload *structpb.Struct) (blazeDesired, error) {
 	return d, nil
 }
 
-func validBlazeConfig(raw json.RawMessage) bool {
+func validBlazeConfig(raw json.RawMessage) bool { return validBlazeConfigForImage(raw, "") }
+
+func validBlazeConfigForImage(raw json.RawMessage, image string) bool {
 	// Strict equality of the decoded, canonical JSON structure avoids allowing
 	// a public listener, custom outbound, file reference, TUN or controller.
 	var actual, expected any
-	if json.Unmarshal(raw, &actual) != nil || json.Unmarshal([]byte(blazeConfigJSON), &expected) != nil {
+	if json.Unmarshal(raw, &actual) != nil || json.Unmarshal([]byte(blazeConfigForImage(image)), &expected) != nil {
 		return false
 	}
 	a, err := json.Marshal(actual)

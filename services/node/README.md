@@ -108,15 +108,17 @@ component, and Core image updates remain independent.
 
 ### Experimental BlazeCore (Issue #26)
 
-BlazeCore Stable v0.1 is an independent optional Core. The initial driver
-supports explicit deploy/stop of the fixed private Unix SOCKS5 JSON profile
-only, using an operator-approved immutable official image digest. It does not
-publish an ingress listener, expose a management API, or enable subscriptions,
-billing or live configuration replacement. No Node enrollment starts it.
-Generation-scoped state lives under the private Node state volume; readiness
-requires the matching owned running child and private SOCKS handshake.
-Interrupted/failed commands require a newer explicit stop before deployment.
-See the [shared control contract](../../shared/contracts/NODE_CONTROL.md#experimental-blazecore-stable-v01-waylane-26).
-The official Linux release passed native JSON/loopback tests, but a pullable
-Stable OCI image and actual private Rootless Docker acceptance remain separate
-gates. Do not treat this capability as production readiness.
+The independent driver supports the legacy private SOCKS5 profile and the
+pinned Stable 0.1.3 managed pilot. Linux amd64 Nodes advertise
+blazecore.private-socks.v1 and blazecore.management.v1; only the verified
+Stable digest selects the new private SOCKS/VLESS/management configuration.
+The Node generates the bearer locally and checks authenticated runtime/access
+readiness in addition to the SOCKS greeting. The Go adapter provides local
+CAS reload, grant mutations and exact cumulative snapshots.
+No public listener, automatic enrollment start, WSS grant mutation,
+commercial admission or billing is enabled. Explicit deploy/stop and
+independent persisted generations remain unchanged.
+See the [shared control contract](../../shared/contracts/NODE_CONTROL.md#experimental-blazecore-waylane-26).
+The official OCI binary passed native JSON, managed VLESS, reload, revoke,
+counter and restart tests. Actual private Rootless Docker acceptance and
+Node release remain distinct gates.
