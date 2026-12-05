@@ -44,6 +44,7 @@ from app.db.models import (
     SubscriptionHWID,
     SubscriptionStatus,
     SubscriptionStatusCreate,
+    SubscriptionTrafficResetOperation,
     SubscriptionUpdate,
     SubscriptionUsageResetLogs,
     inbounds_groups_association,
@@ -1422,6 +1423,34 @@ async def reset_subscription_data_usage(
         # The reset ran in SQL: reload what it changed so the caller keeps editing an up-to-date user
         await db.refresh(db_user, attribute_names=["used_traffic", "status", "next_plan"])
     return db_user
+
+
+async def reset_subscription_data_usage_once(
+    db: AsyncSession, db_user: Subscription, operation_uuid: UUID, *, clean_chart_data: bool = False
+) -> bool:
+    """Apply usage reset and receipt atomically; return whether this call applied it.
+
+    Caller must serialize the SQLite transaction before reading the subscription.
+    On PostgreSQL/MySQL the subscription row is the serialization boundary.
+    """
+    subscription_uuid = db_user.uuid
+    await db.execute(select(Subscription.uuid).where(Subscription.uuid == subscription_uuid).with_for_update())
+    existing = (
+        await db.execute(
+            select(SubscriptionTrafficResetOperation.operation_uuid)
+            .where(
+                SubscriptionTrafficResetOperation.subscription_uuid == subscription_uuid,
+                SubscriptionTrafficResetOperation.operation_uuid == operation_uuid,
+            )
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if existing is None:
+        await _reset_subscriptions_traffic_and_log(db, [subscription_uuid], clean_chart_data=clean_chart_data)
+        db.add(SubscriptionTrafficResetOperation(subscription_uuid=subscription_uuid, operation_uuid=operation_uuid))
+    await db.commit()
+    await refresh_and_load_subscription(db, db_user)
+    return existing is None
 
 
 async def bulk_reset_subscription_data_usage(

@@ -49,6 +49,7 @@ from app.db.crud.subscription import (
     remove_subscriptions,
     reset_subscription_by_next,
     reset_subscription_data_usage,
+    reset_subscription_data_usage_once,
     revoke_subscription_sub,
     set_owner,
 )
@@ -896,6 +897,7 @@ class SubscriptionManagementOperation(BaseOperation):
         clean_chart_data: bool | None = None,
         emit_status_change_notification: bool = True,
         core_policy: bool = False,
+        operation_uuid: UUID | None = None,
     ):
         self._require_core_policy_context(db_user, core_policy=core_policy)
         old_status = db_user.status
@@ -903,8 +905,16 @@ class SubscriptionManagementOperation(BaseOperation):
         if clean_chart_data is None:
             clean_chart_data = usage_settings.reset_user_usage_clean_chart_data
 
-        db_user = await reset_subscription_data_usage(db=db, db_user=db_user, clean_chart_data=clean_chart_data)
+        if operation_uuid is None:
+            db_user = await reset_subscription_data_usage(db=db, db_user=db_user, clean_chart_data=clean_chart_data)
+            applied = True
+        else:
+            applied = await reset_subscription_data_usage_once(
+                db, db_user, operation_uuid, clean_chart_data=clean_chart_data
+            )
         user = await self.update_subscription(db_user)
+        if not applied:
+            return user
 
         if emit_status_change_notification and user.status != old_status:
             asyncio.create_task(notification.subscription_status_change(user, admin))
@@ -916,12 +926,20 @@ class SubscriptionManagementOperation(BaseOperation):
         return user
 
     async def reset_subscription_data_usage_by_uuid(
-        self, db: AsyncSession, subscription_uuid: UUID, admin: AdminDetails, *, core_policy: bool = False
+        self,
+        db: AsyncSession,
+        subscription_uuid: UUID,
+        admin: AdminDetails,
+        *,
+        core_policy: bool = False,
+        operation_uuid: UUID | None = None,
     ):
         db_user = await self.get_validated_subscription_by_uuid(
             db, subscription_uuid, admin, scope_action="reset_usage"
         )
-        return await self._reset_subscription_data_usage(db, db_user, admin, core_policy=core_policy)
+        return await self._reset_subscription_data_usage(
+            db, db_user, admin, core_policy=core_policy, operation_uuid=operation_uuid
+        )
 
     async def bulk_reset_subscription_data_usage(
         self,

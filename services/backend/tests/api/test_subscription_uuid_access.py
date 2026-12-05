@@ -271,6 +271,19 @@ def test_selected_subscription_bulk_api_uses_uuid_not_node_id(access_token, core
         forbidden_uuid = client.post(f"{batch}/disable", headers=headers, json={"uuids": [str(uuid1())]})
         assert forbidden_uuid.status_code == 422, forbidden_uuid.text
 
+        assert created.json()["managed"] is False
+        standalone_disabled = client.post(f"{batch}/disable", headers=headers, json={"uuids": [sid]})
+        assert standalone_disabled.status_code == 200, standalone_disabled.text
+        standalone_enabled = client.post(f"{batch}/enable", headers=headers, json={"uuids": [sid]})
+        assert standalone_enabled.status_code == 200, standalone_enabled.text
+
+        claimed = client.put(
+            f"/api/subscriptions/{sid}/entitlement",
+            headers=core_entitlement_headers,
+            json={"entitlement": "payment_required", "revision": 1},
+        )
+        assert claimed.status_code == 200, claimed.text
+        assert claimed.json()["managed"] is True
         staff_disabled = client.post(f"{batch}/disable", headers=headers, json={"uuids": [sid]})
         assert staff_disabled.status_code == 403, staff_disabled.text
         disabled = client.post(f"{batch}/disable", headers=core_entitlement_headers, json={"uuids": [sid]})
@@ -308,6 +321,17 @@ def test_selected_subscription_bulk_reset_reissue_and_delete(access_token, core_
         batch = "/api/subscriptions/bulk"
         original_link = client.get(f"/api/subscriptions/{sid}/link", headers=headers)
         assert original_link.status_code == 200
+        assert created.json()["managed"] is False
+        standalone_reset = client.post(f"{batch}/reset_usage", headers=headers, json={"uuids": [sid]})
+        assert standalone_reset.status_code == 200, standalone_reset.text
+
+        claimed = client.put(
+            f"/api/subscriptions/{sid}/entitlement",
+            headers=core_entitlement_headers,
+            json={"entitlement": "payment_required", "revision": 1},
+        )
+        assert claimed.status_code == 200, claimed.text
+        assert claimed.json()["managed"] is True
         staff_reset = client.post(f"{batch}/reset_usage", headers=headers, json={"uuids": [sid]})
         assert staff_reset.status_code == 403, staff_reset.text
         reset = client.post(f"{batch}/reset_usage", headers=core_entitlement_headers, json={"uuids": [sid]})

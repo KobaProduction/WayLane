@@ -600,6 +600,18 @@ class SubscriptionUsageResetLogs(Base, IdMixin):
     reset_at: Mapped[dt] = mapped_column(DateTime(timezone=True), default=lambda: dt.now(UTC), init=False)
 
 
+class SubscriptionTrafficResetOperation(Base):
+    """Durable technical reset receipt, independent of mutable usage history."""
+
+    __tablename__ = "subscription_traffic_reset_operations"
+
+    # No FK: an old operation must remain spent even if the same subscription
+    # UUID is deleted and recreated by its commercial owner.
+    subscription_uuid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    operation_uuid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    applied_at: Mapped[dt] = mapped_column(DateTime(timezone=True), default_factory=lambda: dt.now(UTC))
+
+
 class ProxyInbound(Base, IdMixin):
     __tablename__ = "inbounds"
     tag: Mapped[str] = mapped_column(String(256), unique=True, index=True)

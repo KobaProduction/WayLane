@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
 from app.db import AsyncSession, get_db
+from app.db.base import begin_immediate_if_sqlite
 from app.db.models import Admin, Subscription, SubscriptionStatus
 from app.models.admin import AdminDetails
 from app.models.stats import (
@@ -545,21 +546,44 @@ async def reset_subscription_devices(
     )
 
 
+async def _apply_traffic_reset(
+    db: AsyncSession, subscription_uuid: UUID, admin: AdminDetails, operation_uuid: UUID | None
+) -> SubscriptionSummary:
+    if operation_uuid is not None:
+        await begin_immediate_if_sqlite(db)
+    subscription = await _find_subscription(
+        db, subscription_uuid, admin, action="reset_usage", lock=operation_uuid is not None
+    )
+    if subscription.admin_id != admin.id and not all(
+        is_scope_all(admin, "subscriptions", action) for action in ("set_entitlement", "update")
+    ):
+        raise HTTPException(status_code=404, detail="Subscription not found")
+    operation = SubscriptionManagementOperation(operator_type=OperatorType.API)
+    await operation.reset_subscription_data_usage_by_uuid(
+        db, subscription_uuid=subscription.uuid, admin=admin, core_policy=True, operation_uuid=operation_uuid
+    )
+    await db.refresh(subscription)
+    return _summary(subscription)
+
+
 @router.post("/{subscription_uuid}/traffic/reset", response_model=SubscriptionSummary)
 async def reset_subscription_traffic(
     subscription_uuid: UUID,
     db: AsyncSession = Depends(get_db),
     admin: AdminDetails = Depends(require_core_usage_key),
 ):
-    subscription = await _find_subscription(db, subscription_uuid, admin, action="reset_usage")
-    if subscription.admin_id != admin.id and not all(
-        is_scope_all(admin, "subscriptions", action) for action in ("set_entitlement", "update")
-    ):
-        raise HTTPException(status_code=404, detail="Subscription not found")
-    operation = SubscriptionManagementOperation(operator_type=OperatorType.API)
-    await operation.reset_subscription_data_usage_by_uuid(db, subscription_uuid=subscription.uuid, admin=admin, core_policy=True)
-    await db.refresh(subscription)
-    return _summary(subscription)
+    return await _apply_traffic_reset(db, subscription_uuid, admin, None)
+
+
+@router.put("/{subscription_uuid}/traffic/resets/{operation_uuid}", response_model=SubscriptionSummary)
+async def apply_subscription_traffic_reset(
+    subscription_uuid: UUID,
+    operation_uuid: UUID4,
+    db: AsyncSession = Depends(get_db),
+    admin: AdminDetails = Depends(require_core_usage_key),
+):
+    """Apply a durable technical reset once, returning current subscription state on replay."""
+    return await _apply_traffic_reset(db, subscription_uuid, admin, operation_uuid)
 
 
 @router.delete("/{subscription_uuid}", status_code=status.HTTP_204_NO_CONTENT)
