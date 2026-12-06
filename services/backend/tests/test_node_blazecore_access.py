@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -182,7 +183,7 @@ def test_blaze_group_lease_reconcile_and_epoch_usage(tmp_path, monkeypatch):
                 assert (await db.get(Subscription, paid_uuid)).used_traffic == 0
 
             # Stale runtime reports cannot extend a lease, even when renewal is due.
-            session._blaze_sync = (*session._blaze_sync[:4], session._blaze_sync[4] - 31)
+            session._blaze_sync = replace(session._blaze_sync, sent_at=session._blaze_sync.sent_at - 31)
             generation, snapshot, observed = session._blaze_report
             session._blaze_report = (generation, snapshot, observed - 36)
             await session.push_desired()

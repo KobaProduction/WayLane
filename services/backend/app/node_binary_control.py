@@ -12,6 +12,7 @@ import logging
 import time
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from fastapi import HTTPException
@@ -115,6 +116,14 @@ async def check_agent(node_uuid: str, secret: str) -> None:
             raise HTTPException(403, "Node not approved")
 
 
+@dataclass(frozen=True, slots=True)
+class BlazeSyncAttempt:
+    key: tuple[int, str, str]
+    revision: str
+    sent_at: float
+    sync_id: str | None
+
+
 class AgentBinarySession:
     def __init__(self, node_uuid: str, secret: str):
         self.node_uuid = node_uuid
@@ -126,7 +135,7 @@ class AgentBinarySession:
         self._last_sent_awg_generation = 0
         self._last_sent_blaze_generation = 0
         self._blaze_report: tuple[int, BlazeAccessReport, float] | None = None
-        self._blaze_sync: tuple[int, str, str, str, float] | None = None
+        self._blaze_sync: BlazeSyncAttempt | None = None
         self._blaze_retired_epochs: set[str] = set()
         self._blaze_profile_sent: tuple[int, int, str] | None = None
         self._last_sent_operation_generation = 0
@@ -475,12 +484,18 @@ class AgentBinarySession:
             # retry only after observing a still-fresh report.
             shortened = any(active.get(g["subscription_uuid"], 0) > int(g["expires_at"]) for g in grants)
             mismatch = set(active) != {g["subscription_uuid"] for g in grants}
-            if last and last[:3] == key:
-                if last[3] == report.revision:
+            if last and last.key == key:
+                if last.revision == report.revision:
                     interval = 10
                 else:
-                    interval = 0 if mismatch or shortened else RENEW_SECONDS
-                if time.monotonic() - last[4] < interval:
+                    # Matching subjects alone cannot confirm a rotated credential.
+                    # If a competing CAS won, reconcile on the new revision now.
+                    wrong_receipt = (
+                        last.sync_id is not None
+                        and str(report.applied_sync_id) != last.sync_id
+                    )
+                    interval = 0 if mismatch or shortened or wrong_receipt else RENEW_SECONDS
+                if time.monotonic() - last.sent_at < interval:
                     return
             sync_id = str(uuid.uuid4()) if profile_revision else None
             if not await remember_issued_grants(
@@ -505,7 +520,7 @@ class AgentBinarySession:
             payload={"epoch": str(report.epoch), "revision": report.revision, "grants": grants,
                      **({"profile_revision": profile_revision, "sync_id": sync_id} if profile_revision else {})},
         ))
-        self._blaze_sync = (*key, report.revision, time.monotonic())
+        self._blaze_sync = BlazeSyncAttempt(key, report.revision, time.monotonic(), sync_id)
 
     async def push_desired(self) -> None:
         if not self._started:

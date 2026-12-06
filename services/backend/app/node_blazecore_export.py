@@ -2,7 +2,6 @@
 
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
-import re
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,22 +20,17 @@ from app.node_blazecore_access import BLAZE_ACCESS_CAPABILITY, exact_uint64, bla
 from app.node_subscription_desired import subscription_admission_predicates
 
 
-def _credential(protocol: str, subject: UUID, settings: dict) -> dict | None:
-    try:
-        # The private VLESS credential is the base grant identity.
-        base = UUID(str(settings["vless"]["id"]))
-        if base.version != 4 or base == subject:
-            return None
+def _credential(protocol: str, grant: dict) -> dict | None:
+    """Export exactly the normalized credential included in the acknowledged grant."""
+    if protocol == "vless":
+        return {"id": grant["credential_uuid"]}
+    for item in grant.get("credentials", []):
+        if item["protocol"] != protocol:
+            continue
+        if protocol == "vmess":
+            return {"id": item["uuid"], "alterId": 0}
         if protocol == "trojan":
-            password = settings["trojan"]["password"]
-            if not isinstance(password, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", password) or password == str(subject):
-                return None
-            return {"password": password}
-        value = UUID(str(settings[protocol]["id"]))
-        if value.version == 4 and value != subject:
-            return {"id": str(value), **({"alterId": 0} if protocol == "vmess" else {})}
-    except (ValueError, KeyError, TypeError, AttributeError):
-        return None
+            return {"password": item["password"]}
     return None
 
 
@@ -97,7 +91,7 @@ async def confirmed_blazecore_endpoints(db: AsyncSession, subject: UUID) -> list
             port = ports.get(protocol)
             if isinstance(port, bool) or not isinstance(port, int) or not 1024 <= port <= 65535:
                 continue
-            credential = _credential(protocol, subject, settings)
+            credential = _credential(protocol, grant)
             if credential is None:
                 continue
             inbound = SubscriptionInboundData(

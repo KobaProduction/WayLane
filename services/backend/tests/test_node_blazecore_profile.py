@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app import node_binary_control as control
 from app.db.base import Base
 from app.db.crud.settings import read_blazecore_traffic_accounting, write_blazecore_traffic_accounting
+from app.db.crud.subscription import revoke_subscription_sub
 from app.db.models import Group, Settings, Subscription, node_agent_blazecore_profiles, node_agent_registrations, subscriptions_groups_association
 from app.db.tls import tls_presets
 from app.models.settings import TrafficAccountingSettings
@@ -160,6 +161,48 @@ def test_blaze_profile_wss_export_and_accounting(tmp_path, monkeypatch):
             async with sessions() as db:
                 assert (await db.get(Subscription,subject)).used_traffic==8
                 await write_blazecore_traffic_accounting(db,TrafficAccountingSettings(enabled=False))
+                original_keys = (await db.get(Subscription, subject)).proxy_settings
+                await revoke_subscription_sub(db, await db.get(Subscription, subject))
+                assert await confirmed_blazecore_endpoints(db, subject) == []
+            await session.push_desired()
+            first_rotation = MessageToDict(pop(session, "blazecore_sync").payload)
+            assert first_rotation["revision"] == "1"
+            async with sessions() as db:
+                subscription = await db.get(Subscription, subject)
+                await revoke_subscription_sub(db, subscription)
+                latest_keys = subscription.proxy_settings
+                for protocol in ("vless", "vmess", "trojan"):
+                    assert latest_keys[protocol] != original_keys[protocol]
+                assert await confirmed_blazecore_endpoints(db, subject) == []
+            await session.push_desired()
+            second_rotation = MessageToDict(pop(session, "blazecore_sync").payload)
+            assert second_rotation["revision"] == "1"
+            assert first_rotation["sync_id"] != second_rotation["sync_id"]
+            assert first_rotation["grants"][0]["credential_uuid"] != second_rotation["grants"][0]["credential_uuid"]
+            # The first command wins native CAS. The second was based on
+            # revision 1, so it cannot have been applied at revision 2.
+            await report(session, 2, 2, expiry=first_rotation["grants"][0]["expires_at"],
+                         sync_id=first_rotation["sync_id"], up="13", down="17")
+            async with sessions() as db:
+                assert await confirmed_blazecore_endpoints(db, subject) == []
+            await session.push_desired()
+            retry = MessageToDict(pop(session, "blazecore_sync").payload)
+            assert retry["revision"] == "2"
+            assert retry["sync_id"] != second_rotation["sync_id"]
+            assert retry["grants"][0]["credential_uuid"] == latest_keys["vless"]["id"]
+            extras = {item["protocol"]: item for item in retry["grants"][0]["credentials"]}
+            assert extras["vmess"]["uuid"] == latest_keys["vmess"]["id"]
+            assert extras["trojan"]["password"] == latest_keys["trojan"]["password"]
+            await report(session, 3, 2, expiry=retry["grants"][0]["expires_at"],
+                         sync_id=retry["sync_id"], up="13", down="17")
+            async with sessions() as db:
+                exports = {inbound.protocol: credential for inbound, credential
+                           in await confirmed_blazecore_endpoints(db, subject)}
+                assert exports == {
+                    "vless": {"id": latest_keys["vless"]["id"]},
+                    "vmess": {"id": latest_keys["vmess"]["id"], "alterId": 0},
+                    "trojan": {"password": latest_keys["trojan"]["password"]},
+                }
                 await set_blazecore_profile(node_uuid,BlazeProfileInput(expected_generation=1,expected_revision=1),db=db,_=object())
                 assert await confirmed_blazecore_endpoints(db,subject)==[]
             await session.push_desired()
