@@ -59,3 +59,42 @@ export function presetDraftChanged(
   if (name !== (selected?.name ?? '')) return true
   return Object.keys(initial).some(key => (fields[key] ?? '') !== (initial[key] ?? ''))
 }
+
+
+export interface CorePresetBinding {
+  id: string
+  preset_id: string
+  core_id: number
+  kind: CorePresetKind
+  inbound_tag: string
+}
+
+/** Applying a saved configuration affects its assigned Nodes, not one inbound. */
+export function groupPresetBindings(bindings: readonly CorePresetBinding[]) {
+  const groups = new Map<number, CorePresetBinding[]>()
+  for (const binding of bindings) {
+    const group = groups.get(binding.core_id) ?? []
+    group.push(binding)
+    groups.set(binding.core_id, group)
+  }
+  return [...groups].map(([coreId, items]) => ({ coreId, items }))
+}
+
+export function searchPresets<T extends { name: string }>(items: readonly T[], query: string): T[] {
+  const needle = query.trim().toLowerCase()
+  return items.filter(item => item.name.toLowerCase().includes(needle))
+}
+
+/** A bind request replaces the existing owner for the exact kind/core/tag. */
+export function findTargetBinding(bindings: readonly CorePresetBinding[], kind: CorePresetKind, coreId: number, tag: string) {
+  return bindings.find(binding => binding.kind === kind && binding.core_id === coreId && binding.inbound_tag === tag)
+}
+
+
+export function presetRevisionConflict(
+  baseline: { id: string; revision: number } | undefined,
+  current: { id: string; revision: number } | undefined,
+  dirty: boolean,
+): boolean {
+  return dirty && !!baseline && (!current || current.id !== baseline.id || current.revision !== baseline.revision)
+}

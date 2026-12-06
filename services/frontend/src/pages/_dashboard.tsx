@@ -26,6 +26,7 @@ export const clientLoader = async (): Promise<any> => {
 export default function DashboardLayout() {
   const { pathname } = useLocation()
   const isCoreEditorPage = /^\/nodes\/cores\/[^/]+$/.test(pathname)
+  const isDraftWorkspace = isCoreEditorPage || pathname === '/nodes/presets'
   return (
     <SidebarProvider>
       <RouteGuard>
@@ -36,7 +37,7 @@ export default function DashboardLayout() {
           <SidebarInset className="dashboard-scroll scroll-smooth">
             <VersionUpdateBanner />
             <div className="flex min-h-0 w-full flex-1 flex-col justify-between gap-y-4">
-              {isCoreEditorPage ? <div className="flex min-h-0 flex-1 flex-col"><Outlet /></div> : (
+              {isDraftWorkspace ? <div className="flex min-h-0 flex-1 flex-col"><Outlet /></div> : (
                 <PageTransition duration={250} className="flex min-h-0 flex-1 flex-col">
                   <Outlet />
                 </PageTransition>

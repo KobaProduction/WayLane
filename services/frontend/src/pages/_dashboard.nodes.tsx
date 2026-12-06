@@ -105,7 +105,7 @@ const Settings = () => {
         </PageTransition>
       )}
       <div className="flex min-h-0 w-full flex-1 flex-col">
-        {isCoreEditorPage ? <Outlet /> : (
+        {(isCoreEditorPage || location.pathname === '/nodes/presets') ? <Outlet /> : (
           <PageTransition isContentTransition={true} className="flex min-h-0 flex-1 flex-col">
             <Outlet />
           </PageTransition>

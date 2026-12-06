@@ -48,3 +48,36 @@ test('discard confirmation is needed only for edited name or new secret values',
   assert.equal(presetDraftChanged('reality', '', newPresetFields('reality')), false)
   assert.equal(presetDraftChanged('reality', 'New', newPresetFields('reality')), true)
 })
+
+test('preset usage groups inbound bindings by the actual saved configuration owner', async () => {
+  const { groupPresetBindings, findTargetBinding } = await import('./core-preset-workspace')
+  const rows = [
+    { id: 'a', preset_id: 'p', core_id: 1, kind: 'reality' as const, inbound_tag: 'first' },
+    { id: 'b', preset_id: 'p', core_id: 1, kind: 'reality' as const, inbound_tag: 'second' },
+    { id: 'c', preset_id: 'p', core_id: 2, kind: 'reality' as const, inbound_tag: 'first' },
+    { id: 'd', preset_id: 'other', core_id: 1, kind: 'vless' as const, inbound_tag: 'first' },
+  ]
+  const grouped = groupPresetBindings(rows.filter(row => row.preset_id === 'p'))
+  assert.deepEqual(grouped.map(g => [g.coreId, g.items.map(i => i.inbound_tag)]), [[1, ['first','second']], [2, ['first']]])
+  assert.equal(findTargetBinding(rows, 'vless', 1, 'first')?.preset_id, 'other')
+  assert.equal(findTargetBinding(rows, 'reality', 1, 'first')?.preset_id, 'p')
+  assert.equal(findTargetBinding(rows, 'routing', 1, 'first'), undefined)
+})
+
+test('preset catalogue search preserves order and distinguishes a miss', async () => {
+  const { searchPresets } = await import('./core-preset-workspace')
+  const rows = [{ name: 'Google REALITY' }, { name: 'Other' }, { name: 'Google second' }]
+  assert.deepEqual(searchPresets(rows, ' GOOGLE '), [rows[0], rows[2]])
+  assert.deepEqual(searchPresets(rows, 'absent'), [])
+  assert.deepEqual(searchPresets(rows, ''), rows)
+})
+
+test('dirty revision drafts conflict after remote update or deletion, not on matching or clean reads', async () => {
+  const { presetRevisionConflict } = await import('./core-preset-workspace')
+  const baseline = { id: 'existing', revision: 3 }
+  assert.equal(presetRevisionConflict(baseline, { ...baseline }, true), false)
+  assert.equal(presetRevisionConflict(baseline, { ...baseline, revision: 4 }, true), true)
+  assert.equal(presetRevisionConflict(baseline, { ...baseline, revision: 4 }, false), false)
+  assert.equal(presetRevisionConflict(baseline, undefined, true), true)
+  assert.equal(presetRevisionConflict(undefined, undefined, true), false)
+})
