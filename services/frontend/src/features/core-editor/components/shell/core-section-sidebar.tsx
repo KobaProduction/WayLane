@@ -1,4 +1,7 @@
 import { cn } from '@/lib/utils'
+import { usePersistValidationItems } from '@/features/core-editor/components/shared/persist-validation-context'
+import { filterValidationListBlockingErrors } from '@/features/core-editor/components/shared/validation-summary'
+import { groupValidationIssues } from '@/features/core-editor/kit/validation-location'
 import { useCoreEditorStore } from '@/features/core-editor/state/core-editor-store'
 import { WG_CORE_SECTION_NAV, XRAY_CORE_SECTION_NAV } from '@/features/core-editor/kit/core-section-nav'
 import { useTranslation } from 'react-i18next'
@@ -10,6 +13,8 @@ export function CoreSectionTabs({ className }: { className?: string }) {
   const active = useCoreEditorStore(s => s.activeSection)
   const setActive = useCoreEditorStore(s => s.setActiveSection)
   const rawPending = useCoreEditorStore(s => s.monacoDirty || s.rawSectionPending)
+  const validation = usePersistValidationItems()
+  const groups = groupValidationIssues(kind, filterValidationListBlockingErrors(validation))
   const items = kind === 'wg' ? WG_CORE_SECTION_NAV : XRAY_CORE_SECTION_NAV
 
   return (
@@ -18,6 +23,7 @@ export function CoreSectionTabs({ className }: { className?: string }) {
         {items.map(item => {
           const Icon = item.icon
           const isActive = active === item.id
+          const count = groups.get(item.id)?.length ?? 0
           return (
             <button
               key={item.id}
@@ -34,6 +40,7 @@ export function CoreSectionTabs({ className }: { className?: string }) {
               <span className="flex items-center gap-1.5 whitespace-nowrap">
                 <Icon className="h-4 w-4 shrink-0" aria-hidden />
                 {t(item.labelKey, { defaultValue: item.defaultLabel })}
+                {count > 0 && <span className="text-xs font-medium tabular-nums text-destructive" aria-label={t('coreEditor.diagnostics.errorCount', { count })}>({count})</span>}
               </span>
             </button>
           )

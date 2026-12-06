@@ -492,6 +492,7 @@ export function XrayRoutingSection({ headerAddPulse, headerAddEpoch }: XrayRouti
       <CoreEditorDataTable
         columns={columns}
         data={rules}
+        validationCollection="routing/rules"
         getSearchableText={routingRuleSearchHaystack}
         searchPlaceholder={t('coreEditor.routing.searchPlaceholder', {
           defaultValue: 'Search by tags, domain, port, network…',
@@ -539,6 +540,7 @@ export function XrayRoutingSection({ headerAddPulse, headerAddEpoch }: XrayRouti
       />
 
       <CoreEditorFormDialog
+        persistValidationPathPrefix={dialogMode === 'edit' ? `/routing/rules/${selected}` : undefined}
         isDialogOpen={detailOpen}
         onOpenChange={handleDetailOpenChange}
         initialData={dialogMode === 'add' ? initialDraftRef.current : editOriginalRule}

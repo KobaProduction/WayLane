@@ -2,7 +2,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { filterValidationListItemsByPathPrefix, ValidationSummary } from '@/features/core-editor/components/shared/validation-summary'
-import { useXrayPersistValidationItems } from '@/features/core-editor/hooks/use-xray-persist-validation-items'
+import { usePersistValidationItems } from '@/features/core-editor/components/shared/persist-validation-context'
 import { cn } from '@/lib/utils'
 import useDirDetection from '@/hooks/use-dir-detection'
 import type { ReactNode } from 'react'
@@ -27,14 +27,14 @@ export interface CoreEditorFormDialogProps {
   footerExtra?: ReactNode
   className?: string
   /**
-   * When the dialog is open, show global Xray persist/strict validation (same as the editor footer).
-   * Set false only if the dialog embeds its own validation UI.
+   * Show committed editor-draft validation for the exact existing row.
+   * Local dialog validation is separate. No prefix means no duplicate global summary.
    */
   inlinePersistValidation?: boolean
   /**
    * When set (e.g. `/inbounds/3` for the third inbound), only show persist issues whose path is under
-   * that prefix so another row’s errors do not appear in this dialog. Paths follow xray-config-kit
-   * JSON pointers (first inbound is `/inbounds/1`).
+   * that prefix so another row’s errors do not appear in this dialog. Use the kit's
+   * one-based detour / zero-based nested-array path convention.
    */
   persistValidationPathPrefix?: string
   /** Optional initial snapshot for draft vs current comparison when cancelling. */
@@ -75,8 +75,8 @@ export function CoreEditorFormDialog({
   const { t } = useTranslation()
   const dir = useDirDetection()
   const [discardOpen, setDiscardOpen] = useState(false)
-  const allPersistValidationItems = useXrayPersistValidationItems()
-  const persistValidationItems = useMemo(() => filterValidationListItemsByPathPrefix(allPersistValidationItems, persistValidationPathPrefix), [allPersistValidationItems, persistValidationPathPrefix])
+  const allPersistValidationItems = usePersistValidationItems()
+  const persistValidationItems = useMemo(() => persistValidationPathPrefix ? filterValidationListItemsByPathPrefix(allPersistValidationItems, persistValidationPathPrefix) : [], [allPersistValidationItems, persistValidationPathPrefix])
 
   const handleDialogOpenChange = (open: boolean) => {
     if (open) {
@@ -102,7 +102,7 @@ export function CoreEditorFormDialog({
 
   return (
     <Dialog open={isDialogOpen} onOpenChange={handleDialogOpenChange}>
-      <DialogContent dir={dir} onOpenAutoFocus={e => e.preventDefault()} className={cn('h-auto w-full gap-4', sizeClass[size], className)}>
+      <DialogContent dir={dir} onOpenAutoFocus={e => e.preventDefault()} className={cn('h-auto w-full gap-3', sizeClass[size], className)}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             {leadingIcon}
@@ -112,7 +112,7 @@ export function CoreEditorFormDialog({
         </DialogHeader>
 
         <div className="-me-4 max-h-[80dvh] space-y-4 overflow-y-auto overscroll-contain px-2 pe-4 sm:max-h-[75dvh]">
-          {isDialogOpen && inlinePersistValidation && persistValidationItems.length > 0 ? <ValidationSummary items={persistValidationItems} className="shrink-0" /> : null}
+          {isDialogOpen && inlinePersistValidation && persistValidationItems.length > 0 ? <ValidationSummary compact label={t('coreEditor.diagnostics.rowDraft')} items={persistValidationItems} className="shrink-0" /> : null}
           {children}
         </div>
 

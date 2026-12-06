@@ -2563,6 +2563,7 @@ export function XrayInboundsSection({ headerAddPulse, headerAddEpoch }: XrayInbo
       <CoreEditorDataTable
         columns={columns}
         data={profile.inbounds}
+        validationCollection="inbounds"
         getSearchableText={inboundSearchHaystack}
         getRowId={(_row: Inbound, i: number) => String(i)}
         minRowCount={1}

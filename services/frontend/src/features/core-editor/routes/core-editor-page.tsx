@@ -5,9 +5,10 @@ import PageHeader from '@/components/layout/page-header'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { PersistValidationContext } from '@/features/core-editor/components/shared/persist-validation-context'
 import { CoreEditorLayout } from '@/features/core-editor/components/shell/core-editor-layout'
 import { CoreSectionTabsPlaceholder } from '@/features/core-editor/components/shell/core-section-sidebar'
-import { ValidationSummary, filterValidationListBlockingErrors, type ValidationListItem } from '@/features/core-editor/components/shared/validation-summary'
+import { CoreValidationOverview, filterValidationListBlockingErrors, type ValidationListItem } from '@/features/core-editor/components/shared/validation-summary'
 import type { SectionHeaderAddPulse } from '@/features/core-editor/hooks/use-section-header-add-pulse'
 import { useXrayPersistValidationItems } from '@/features/core-editor/hooks/use-xray-persist-validation-items'
 import { WireGuardCoreEditor } from '@/features/core-editor/components/wg/wireguard-core-editor'
@@ -71,7 +72,7 @@ function CoreEditorLoadingSkeleton({ coreKind }: { coreKind?: LoadingCoreKind })
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <PageHeader title={pageHeader.title} description={pageHeader.description} className="flex-wrap gap-x-3 gap-y-2 py-2.5 sm:gap-4 sm:py-4 md:pt-6" />
+        <PageHeader title={pageHeader.title} description={pageHeader.description} className="flex-wrap gap-x-3 gap-y-2 py-2 sm:gap-3 sm:py-3" />
 
         {neutral ? (
           <div className="border-b px-4">
@@ -555,6 +556,7 @@ export default function CoreEditorPage() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1 flex-col" inert={saving || undefined} aria-busy={saving}>
+      <PersistValidationContext.Provider value={preSaveIssues}>
       <CoreEditorLayout
         header={header}
         sectionHeader={
@@ -562,14 +564,14 @@ export default function CoreEditorPage() {
             <PageHeader
               title={sectionHeaderConfig.title}
               description={sectionHeaderConfig.description}
-              className="flex-wrap gap-x-3 gap-y-2 py-2.5 sm:gap-4 sm:py-4 md:pt-6"
+              className="flex-wrap gap-x-3 gap-y-2 py-2 sm:gap-3 sm:py-3"
               buttonText={sectionHeaderConfig.buttonText}
               onButtonClick={sectionHeaderConfig.buttonText ? () => setHeaderAddPulse(p => ({ target: String(activeSection), n: p.n + 1 })) : undefined}
             />
           ) : undefined
         }
         main={
-          <div className="space-y-6">
+          <div className="space-y-3">
             {(readFailed || remoteConflict || unsupportedType) && <Alert variant="destructive">
               <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
                 <span>{t(unsupportedType ? 'coreEditor.session.unsupportedType' : remoteConflict ? 'coreEditor.session.serverChanged' : 'coreEditor.session.readFailed')}</span>
@@ -577,7 +579,7 @@ export default function CoreEditorPage() {
               </AlertDescription>
             </Alert>}
             {rawPending && <Alert><AlertDescription>{t('coreEditor.session.rawPending')}</AlertDescription></Alert>}
-            <ValidationSummary items={preSaveIssues} />
+            <CoreValidationOverview items={preSaveIssues} />
             {kind === 'wg' ? <WireGuardCoreEditor /> : <XrayCoreEditor headerAddPulse={headerAddPulse} headerAddEpoch={headerAddEpoch} />}
           </div>
         }
@@ -592,6 +594,7 @@ export default function CoreEditorPage() {
         restartNodes={restartNodes}
         onRestartChange={setRestartNodes}
       />
+      </PersistValidationContext.Provider>
       </div>
       <AlertDialog open={blocker.state === 'blocked'} onOpenChange={open => { if (!open && blocker.state === 'blocked') blocker.reset() }}>
         <AlertDialogContent>

@@ -18,6 +18,9 @@ import { CoreEditorListItemCard } from '@/features/core-editor/components/shared
 import { CoreEditorSortableGridCard } from '@/features/core-editor/components/shared/core-editor-sortable-grid-card'
 import { CoreEditorRowActionsMenu, type CoreEditorRowAction } from '@/features/core-editor/components/shared/core-editor-row-actions-menu'
 import { Search, X } from 'lucide-react'
+import { usePersistValidationItems } from './persist-validation-context'
+import { filterValidationListBlockingErrors, filterValidationListItemsByPathPrefix } from './validation-summary'
+import { validationRowPrefix } from '@/features/core-editor/kit/validation-location'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -70,6 +73,7 @@ function CoreEditorGridCardSkeleton({ reorderEnabled, selectionEnabled }: { reor
 export interface CoreEditorDataTableProps<TData> {
   columns: ColumnDef<TData, unknown>[]
   data: TData[]
+  validationCollection?: Parameters<typeof validationRowPrefix>[0]
   getRowId?: (row: TData, index: number) => string
   onRowClick?: (row: TData, rowIndex: number) => void
   /** Remove single row index (menus + dialogs stay in sections). */
@@ -100,6 +104,7 @@ export interface CoreEditorDataTableProps<TData> {
 export function CoreEditorDataTable<TData>({
   columns,
   data,
+  validationCollection,
   getRowId,
   onRowClick,
   onRemoveRow,
@@ -119,6 +124,7 @@ export function CoreEditorDataTable<TData>({
   getRowActions,
 }: CoreEditorDataTableProps<TData>) {
   const { t, i18n } = useTranslation()
+  const validationItems = usePersistValidationItems()
   const dir = useDirDetection()
   const [viewMode, setViewMode] = usePersistedViewMode(CORE_EDITOR_VIEW_MODE_STORAGE_KEY, DEFAULT_CORE_EDITOR_VIEW_MODE)
   const [searchQuery, setSearchQuery] = useState('')
@@ -218,8 +224,8 @@ export function CoreEditorDataTable<TData>({
         id: column.id,
         width,
         align: 'start' as const,
-        headerClassName: cn('truncate', column.id === 'index' && 'pr-1 md:pr-6 lg:pr-12'),
-        className: cn('text-sm py-2', column.id === 'index' && 'pr-1 md:pr-6 lg:pr-12'),
+        headerClassName: cn('truncate', column.id === 'index' && 'pe-1 md:pe-3'),
+        className: cn('text-sm py-0.5', column.id === 'index' && 'pe-1 md:pe-3'),
         skeletonClassName,
         hideOnMobile: !primaryMobileIds.has(column.id),
         header: hdr && !hdr.isPlaceholder ? flexRender(column.columnDef.header, hdr.getContext()) : null,
@@ -230,12 +236,20 @@ export function CoreEditorDataTable<TData>({
           const row = table.getRowModel().rows[displayIdx]
           const cell = row?.getVisibleCells().find(c => c.column.id === column.id)
           if (!cell) return null
-          return flexRender(cell.column.columnDef.cell, cell.getContext())
+          const content = flexRender(cell.column.columnDef.cell, cell.getContext())
+          if (!validationCollection || column.id !== firstNonIndex?.id) return content
+          const prefix = validationRowPrefix(validationCollection, originalIndices[displayIdx])
+          const count = filterValidationListBlockingErrors(filterValidationListItemsByPathPrefix(validationItems, prefix)).length
+          if (!count) return content
+          return <div className="min-w-0 space-y-0.5">
+            <div className="min-w-0">{content}</div>
+            <span className="block text-xs font-medium text-destructive">{t('coreEditor.diagnostics.errorCount', { count })}</span>
+          </div>
         },
       }
     })
     // Headers are rendered once into React nodes here; `table`/`displayData` stay the same on locale change.
-  }, [table, displayData, i18n.language])
+  }, [table, displayData, originalIndices, i18n.language, t, validationCollection, validationItems])
 
   const listColumns = useMemo((): ListColumn<TData>[] => {
     return [
@@ -314,13 +328,13 @@ export function CoreEditorDataTable<TData>({
     const payloadCols = columnsForBody.filter(c => c.id !== 'index')
 
     const primary = payloadCols[0]?.cell(item)
-    const title = <div className="truncate font-medium">{primary ?? <span className="text-muted-foreground">—</span>}</div>
+    const title = <div className="min-w-0 font-medium">{primary ?? <span className="text-muted-foreground">—</span>}</div>
 
     const lines: ReactNode[] = []
     if (indexCol && displayIndex !== undefined) {
       lines.push(
         <span dir="ltr" className="text-muted-foreground/90 text-[11px]">
-          {indexCol.header != null ? String(indexCol.header) : '#'} {displayIndex + 1}
+          {indexCol.header != null ? String(indexCol.header) : '#'} {originalIndex + 1}
         </span>,
       )
     }
@@ -420,19 +434,19 @@ export function CoreEditorDataTable<TData>({
   const clearSearch = () => setSearchQuery('')
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="relative min-w-0 flex-1 sm:max-w-md">
           <Search className={cn('text-muted-foreground pointer-events-none absolute top-1/2 h-4 w-4 -translate-y-1/2', dir === 'rtl' ? 'right-2.5' : 'left-2.5')} aria-hidden />
           <Input
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
             placeholder={searchPlaceholder ?? t('search')}
-            className={cn(dir === 'rtl' ? 'pr-9 pl-9' : 'pr-9 pl-9')}
+            className="h-9 px-9"
             aria-label={t('search')}
           />
           {searchQuery ? (
-            <button type="button" onClick={clearSearch} className={cn('text-muted-foreground hover:text-foreground absolute top-1/2 -translate-y-1/2', dir === 'rtl' ? 'left-1.5' : 'right-1.5')}>
+            <button type="button" aria-label={t('clear')} onClick={clearSearch} className={cn('text-muted-foreground hover:text-foreground absolute top-1/2 -translate-y-1/2', dir === 'rtl' ? 'left-1.5' : 'right-1.5')}>
               <X className="h-4 w-4" />
             </button>
           ) : null}

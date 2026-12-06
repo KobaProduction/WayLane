@@ -598,6 +598,7 @@ export function XrayBalancersSection({ headerAddPulse, headerAddEpoch }: XrayBal
       <CoreEditorDataTable
         columns={columns}
         data={balancers}
+        validationCollection="routing/balancers"
         toolbarActions={observationToolbarAction}
         getSearchableText={balancerSearchHaystack}
         searchPlaceholder={t('coreEditor.balancer.searchPlaceholder', {
@@ -672,6 +673,7 @@ export function XrayBalancersSection({ headerAddPulse, headerAddEpoch }: XrayBal
       />
 
       <CoreEditorFormDialog
+        persistValidationPathPrefix={dialogMode === 'edit' ? `/routing/balancers/${selected}` : undefined}
         isDialogOpen={detailOpen}
         onOpenChange={handleDetailOpenChange}
         initialData={dialogMode === 'add' ? initialDraftRef.current : editOriginalBalancer}

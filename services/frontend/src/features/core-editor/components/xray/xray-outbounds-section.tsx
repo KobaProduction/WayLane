@@ -902,6 +902,7 @@ export function XrayOutboundsSection({ headerAddPulse, headerAddEpoch }: XrayOut
       <CoreEditorDataTable
         columns={columns}
         data={outbounds}
+        validationCollection="outbounds"
         toolbarActions={
           <Button
             type="button"
@@ -973,6 +974,7 @@ export function XrayOutboundsSection({ headerAddPulse, headerAddEpoch }: XrayOut
       />
 
       <CoreEditorFormDialog
+        persistValidationPathPrefix={dialogMode === 'edit' ? `/outbounds/${selected + 1}` : undefined}
         isDialogOpen={detailOpen}
         onOpenChange={handleDetailOpenChange}
         initialData={

@@ -532,6 +532,7 @@ export function XrayDnsSection({ headerAddPulse, headerAddEpoch }: XrayDnsSectio
               <CoreEditorDataTable
                 columns={serverColumns}
                 data={servers}
+        validationCollection="dns/servers"
                 getSearchableText={serverSearchHaystack}
                 searchPlaceholder={t('coreEditor.dns.serverSearchPlaceholder', {
                   defaultValue: 'Search by address, tag, domain, strategy…',
@@ -608,6 +609,7 @@ export function XrayDnsSection({ headerAddPulse, headerAddEpoch }: XrayDnsSectio
 
       {/* ── Server add/edit dialog ──────────────────────────────────────────── */}
       <CoreEditorFormDialog
+        persistValidationPathPrefix={dialogMode === 'edit' ? `/dns/servers/${selectedServerIdx}` : undefined}
         isDialogOpen={serverDialogOpen}
         onOpenChange={handleServerDialogOpenChange}
         initialData={dialogMode === 'add' ? entryToForm(initialDraftRef.current) : entryToForm(profile?.dns?.servers?.[selectedServerIdx] ?? null)}
