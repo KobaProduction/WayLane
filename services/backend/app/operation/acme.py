@@ -112,6 +112,22 @@ def _certificate_matches_domains(pem: str, domains: list[str]) -> None:
         raise AcmeError("ACME certificate does not include all requested DNS names")
 
 
+def _lego_failure_message(result: subprocess.CompletedProcess) -> str:
+    """Map known failures to fixed categories, never include raw provider output."""
+    output = b" ".join(part for part in (result.stdout, result.stderr) if isinstance(part, bytes)).lower()
+    if any(marker in output for marker in (b"time limit exceeded", b"propagation timeout", b"propagation: time", b"could not find the start of authority", b"could not determine authoritative nameservers")):
+        detail = "DNS propagation or authoritative nameserver lookup failed"
+    elif any(marker in output for marker in (b"urn:ietf:params:acme:error:unauthorized", b"urn:ietf:params:acme:error:dns", b"urn:ietf:params:acme:error:caa")):
+        detail = "ACME CA rejected domain validation or DNS policy"
+    elif any(marker in output for marker in (b"invalid api token", b"authentication error", b"invalid access token", b"permission denied", b"authentication failed")):
+        detail = "DNS provider credentials or permissions rejected"
+    elif b"rate limit" in output or b"ratelimited" in output:
+        detail = "CA or DNS provider rate limit reached"
+    else:
+        detail = "unclassified ACME client error"
+    return f"ACME client failed (exit status {result.returncode}): {detail}"
+
+
 def _run_lego(
     *,
     order_id: str,
@@ -167,7 +183,7 @@ def _run_lego(
             raise AcmeError("ACME client could not be executed") from exc
         if result.returncode != 0:
             # Raw lego output might disclose a provider token, so never return it.
-            raise AcmeError(f"ACME client failed (exit status {result.returncode}); check DNS zone permissions")
+            raise AcmeError(_lego_failure_message(result))
         certificate = home / "certificates" / f"{order_id}.crt"
         private_key = home / "certificates" / f"{order_id}.key"
         if not certificate.is_file() or not private_key.is_file():

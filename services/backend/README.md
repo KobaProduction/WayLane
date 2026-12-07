@@ -352,6 +352,13 @@ installs set `WAYLANE_LEGO_BIN` to the trusted absolute executable path,
 `WAYLANE_TLS_SECRET_KEY` to the same backed-up Fernet key used by TLS
 presets. Only explicitly selected CA endpoints are accepted:
 `letsencrypt-staging` (default) or `letsencrypt` (production).
+For a deployment behind a DNS interception/FakeIP proxy that cannot
+query authoritative nameservers directly, set the native Lego option
+`LEGO_DNS_PROPAGATION_DISABLE_ANS=true` on the Backend resource only.
+The default is false. This disables only local authoritative propagation
+waiting; recursive checks and CA domain-ownership validation remain enabled.
+Do not enable it as a blanket default or disable CA TLS verification.
+
 A Cloudflare token needs Zone/DNS:Edit and Zone/Zone:Read, ideally scoped
 to one DNS zone. The token is Fernet-encrypted in PostgreSQL. Account
 verification checks active token status and zone read access; successful

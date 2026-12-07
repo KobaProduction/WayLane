@@ -126,7 +126,7 @@ def test_lego_failure_does_not_leak_provider_secret(monkeypatch, tmp_path):
     dummy.write_text("fail")
     monkeypatch.setenv("WAYLANE_LEGO_BIN", str(dummy))
     monkeypatch.setenv("WAYLANE_ACME_WORK_DIR", str(tmp_path / "acme"))
-    monkeypatch.setattr(acme.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=23, stderr=b"fake secret"))
+    monkeypatch.setattr(acme.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=23, stdout=b"", stderr=b"fake secret"))
     with pytest.raises(acme.AcmeError) as exc:
         acme._run_lego(
             order_id="id",
@@ -368,3 +368,15 @@ def test_stale_acme_worker_cannot_overwrite_newer_issuance(monkeypatch, tmp_path
 
     asyncio.run(exercise())
     assert calls == 2
+
+@pytest.mark.parametrize(("output", "category"), [
+    (b"time limit exceeded: secret", "DNS propagation or authoritative nameserver lookup failed"),
+    (b"urn:ietf:params:acme:error:unauthorized: secret", "ACME CA rejected domain validation or DNS policy"),
+    (b"authentication error: secret", "DNS provider credentials or permissions rejected"),
+    (b"rate limit: secret", "CA or DNS provider rate limit reached"),
+    (b"unknown secret", "unclassified ACME client error"),
+])
+def test_lego_error_categories_do_not_return_raw_output(output, category):
+    message = acme._lego_failure_message(SimpleNamespace(returncode=1, stdout=b"", stderr=output))
+    assert message.endswith(category)
+    assert "secret" not in message

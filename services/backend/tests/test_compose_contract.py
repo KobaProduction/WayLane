@@ -126,6 +126,8 @@ def test_split_apps_do_not_bundle_postgres_or_other_service():
     assert environment["DEPLOYMENT_ENVIRONMENT"] == "${DEPLOYMENT_ENVIRONMENT:?}"
     adapter_env = read("services/backend/docker-compose.coolify.yaml")["services"]["waylane-api"]["environment"]
     assert adapter_env["DEPLOYMENT_ENVIRONMENT"] == environment["DEPLOYMENT_ENVIRONMENT"]
+    assert environment["LEGO_DNS_PROPAGATION_DISABLE_ANS"] == "${LEGO_DNS_PROPAGATION_DISABLE_ANS:-false}"
+    assert adapter_env["LEGO_DNS_PROPAGATION_DISABLE_ANS"] == environment["LEGO_DNS_PROPAGATION_DISABLE_ANS"]
     assert environment["WAYLANE_DEV_ALLOW_UNPAID_SUBSCRIPTIONS"] == "${WAYLANE_DEV_ALLOW_UNPAID_SUBSCRIPTIONS:-false}"
     assert adapter_env["WAYLANE_DEV_ALLOW_UNPAID_SUBSCRIPTIONS"] == environment["WAYLANE_DEV_ALLOW_UNPAID_SUBSCRIPTIONS"]
     assert "OTEL_SERVICE_NAMESPACE" not in environment
