@@ -108,10 +108,15 @@ component, and Core image updates remain independent.
 
 ### Experimental BlazeCore (Issue #26)
 
-The independent driver supports the legacy private SOCKS5 profile and the
-pinned Stable 0.1.3 managed pilot. Linux amd64 Nodes advertise
-blazecore.private-socks.v1 and blazecore.management.v1; only the verified
-Stable digest selects the new private SOCKS/VLESS/management configuration.
+The independent driver supports private SOCKS5 and managed VLESS profiles,
+including pinned Stable 0.1.3. Linux amd64 Nodes advertise the existing
+BlazeCore capabilities plus `blazecore.release-selection.v1`. The Node
+pulls explicitly selected official Stable/Nightly immutable OCI digests, with
+no local BlazeCore compilation. A different digest requires bilateral release
+selection capability, native config preflight and authenticated local Management
+API readiness; unsupported releases fail closed. Switching is manual
+stop/deploy, with group/profile reapplication and new subscriber lease
+confirmation. Existing Node versions cannot receive Nightly desired state.
 The Node generates the bearer locally and checks authenticated runtime/access
 readiness in addition to the SOCKS greeting. The Go adapter provides local
 CAS reload, grant mutations and exact cumulative snapshots.

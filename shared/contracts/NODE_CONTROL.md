@@ -150,10 +150,11 @@ remain separate deployment acceptance gates.
 ## Experimental BlazeCore (WayLane #26)
 
 The independent Core ID is `blazecore/default`; its base capability is
-`blazecore.private-socks.v1` (Linux amd64). Stable 0.1.3 adds
-`blazecore.management.v1` and `blazecore.access.v1` for independent private
-managed admission. The separate `blazecore.profile.v1` capability adds
-managed public TLS profile reload. Capabilities are code support, not proof
+`blazecore.private-socks.v1` (Linux amd64). The managed Core advertises
+`blazecore.management.v1`, `blazecore.access.v1` and
+`blazecore.profile.v1` for private admission, accounting and public
+TLS profile lifecycle. The bilateral `blazecore.release-selection.v1`
+capability allows other immutable official digests beyond Stable 0.1.3. Capabilities are code support, not proof
 of runtime readiness or billing acceptance.
 Enrollment/telemetry does not create a Core. The stable Agent is unchanged.
 
@@ -163,8 +164,8 @@ Enrollment/telemetry does not create a Core. The stable Agent is unchanged.
   private runtime files. PUT requires an exact `expected_generation` (0 for
   first deploy), action `deploy` or `stop`, and for deploy an operator-approved
   immutable `ghcr.io/arthurkoba/blazecore@sha256:<digest>` image. The operator
-  must verify Stable provenance; a syntactically valid digest is not evidence
-  of publication. No mutable tag or user-supplied configuration is accepted.
+  must verify official Stable/Nightly publication; a syntactically valid digest
+  is not evidence of publication. No mutable tag or user-supplied configuration is accepted.
 - Backend owns `node_agent_blazecore_desired`, independent from Xray/AWG.
   A deploy is allowed only initially or after confirmed stop. Explicit stop
   may supersede a failed or pending command. The publisher requires both
@@ -172,14 +173,15 @@ Enrollment/telemetry does not create a Core. The stable Agent is unchanged.
   generation delivered on the authenticated session. Only the matching
   action/generation and whitelisted error code can advance this state.
 - The Protobuf desired payload contains configured=true, generation, action
-  and, only for deploy, image and the exact legacy native JSON array from
-  [blazecore-private-socks.json](blazecore-private-socks.json). The legacy profile has one
-  generation-scoped private Unix SOCKS5 listener, no TCP/UDP listener,
-  UDP disabled, no credentials or subscription export. The native Stable
+  and, only for deploy, the official image digest and the private managed
+  JSON baseline from [blazecore-managed-pilot.json](blazecore-managed-pilot.json).
+  Its SOCKS5 and managed VLESS listeners are private Unix sockets. The Node
+  generates the management bearer locally; none of these are public ports. The native Stable
   parser accepts JSON as well as YAML; WayLane uses JSON.
 - The Node stages private configuration and checks the immutable image's
-  reported version (0.1 for the legacy profile, 0.1.3 for the pinned managed
-  profile) and native CLI validation before launch.
+  reported version (exact 0.1.3 for the original Stable image, semver plus
+  optional source revision for other official digests), native CLI validation
+  and authenticated local management readiness before launch.
   The child has a fixed owned name and generation label, read-only rootfs,
   dropped capabilities, no-new-privileges, host networking, no host port
   publishing, and only its own config and private socket directory mounted.
@@ -203,10 +205,14 @@ The verified Stable index is
 source revision `e6faf513bfd32ac6dd34f0d4929df7ab98e11dbe`. The Linux amd64
 manifest and its actual binary layer were verified by SHA-256. The binary
 reports BlazeCore 0.1.3 and runs on Debian 12 / GLIBC 2.36.
-Only this known digest selects the managed profile
-[blazecore-managed-pilot.json](blazecore-managed-pilot.json); both saved and
-current-session capabilities must include `blazecore.management.v1` before
-a deploy is sent. Legacy deploy/stop semantics are preserved.
+This digest remains the known Stable 0.1.3 compatibility target. Other
+immutable official published digests select the same managed baseline and
+local Management API; both saved and current-session capabilities must
+include `blazecore.management.v1` for any deploy. For another digest
+both sides must additionally advertise `blazecore.release-selection.v1`.
+No Node build, floating tag, automatic channel update or silent fallback is
+permitted. A version switch is a confirmed stop and a new desired generation;
+profile and group must be explicitly reapplied and new leases confirmed.
 
 The stable profile adds a private Unix VLESS listener with managed_users=true
 and UDP disabled. The Node adds the management listener and random 256-bit
@@ -228,7 +234,7 @@ totals, and never retries ambiguous mutations blindly.
 
 The new access lane requires all three BlazeCore capabilities on the
 authenticated session and stored Node registration, plus a confirmed running
-deployment of the pinned Stable profile. Panel advertises blazecore.access.v1
+deployment of an accepted managed image. Panel advertises blazecore.access.v1
 in hello_ack server_capabilities; Node sends no access messages to a legacy
 or downgraded Panel that does not advertise it. It does not itself expose
 a public listener or inherit Xray admission.

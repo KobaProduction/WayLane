@@ -55,7 +55,7 @@ func blazeTestMessage(t *testing.T, generation int, action string) *controlEnvel
 	payload := map[string]any{"configured": true, "generation": float64(generation), "action": action}
 	if action == "deploy" {
 		var config any
-		if err := json.Unmarshal([]byte(blazeConfigJSON), &config); err != nil {
+		if err := json.Unmarshal([]byte(blazeConfigForImage(blazeTestImage())), &config); err != nil {
 			t.Fatal(err)
 		}
 		payload["image"] = blazeTestImage()

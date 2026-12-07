@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 BLAZE_CORE_ID = "blazecore/default"
 BLAZE_CAPABILITY = "blazecore.private-socks.v1"
 BLAZE_MANAGEMENT_CAPABILITY = "blazecore.management.v1"
+BLAZE_RELEASE_SELECTION_CAPABILITY = "blazecore.release-selection.v1"
 BLAZE_STABLE_IMAGE = (
     "ghcr.io/arthurkoba/blazecore@sha256:"
     "dd39f14b937ac842ee9dc280b0d3acd541338b75897a5b50fea21eedde3b14c3"
@@ -28,13 +29,17 @@ def blaze_pilot_config(image: str | None = None) -> list[dict]:
         "path": "/run/waylane-blazecore/proxy.sock",
         "protocol": {"type": "socks", "udp_enabled": False},
     }]
-    if image == BLAZE_STABLE_IMAGE:
+    if valid_blaze_image(image):
         config.append({
             "name": "waylane-blazecore-managed",
             "path": "/run/waylane-blazecore/vless.sock",
             "protocol": {"type": "vless", "managed_users": True, "udp_enabled": False},
         })
     return config
+
+
+def blaze_image_prefix() -> str:
+    return "ghcr.io/arthurkoba/blazecore@sha256:"
 
 
 def valid_blaze_image(image: str | None) -> bool:

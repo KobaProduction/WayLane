@@ -27,7 +27,7 @@ from app.db.models import (
     subscriptions_groups_association,
 )
 from app.node_blazecore_contract import (
-    BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_STABLE_IMAGE, blaze_pilot_config,
+    BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, blaze_pilot_config, valid_blaze_image,
 )
 from app.node_subscription_desired import subscription_admission_predicates, enqueue_managed_subscription_changes
 
@@ -109,10 +109,10 @@ async def lock_running_blaze(db: AsyncSession, node_uuid: str, generation: int, 
         return None
     row = (await db.execute(select(node_agent_blazecore_desired).where(
         node_agent_blazecore_desired.c.node_uuid == node_uuid).with_for_update())).mappings().one_or_none()
-    if (not row or row["image"] != BLAZE_STABLE_IMAGE or row["action"] != "deploy"
+    if (not row or not valid_blaze_image(row["image"]) or row["action"] != "deploy"
             or row["runtime_status"] != "running" or row["generation"] != generation
             or row["applied_generation"] != generation
-            or row["config"] != blaze_pilot_config(BLAZE_STABLE_IMAGE)):
+            or row["config"] != blaze_pilot_config(row["image"])):
         return None
     return row
 

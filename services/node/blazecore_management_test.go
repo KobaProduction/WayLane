@@ -431,9 +431,18 @@ func TestBlazeManagementCounterPrecisionAndInvalidSnapshots(t *testing.T) {
 
 func TestBlazeStableDesiredRejectsMixedProfiles(t *testing.T) {
 	msg := blazeTestMessage(t, 1, "deploy")
+	var oldConfig any
+	if err := json.Unmarshal([]byte(blazeConfigJSON), &oldConfig); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := structpb.NewValue(oldConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg.Payload.Fields["config"] = legacy
 	msg.Payload.Fields["image"] = structpb.NewStringValue(blazeStableImage)
 	if _, err := decodeBlazeDesired(msg.Payload); err == nil {
-		t.Fatal("legacy config accepted with managed digest")
+		t.Fatal("unmanaged config accepted with official release")
 	}
 	var config any
 	if err := json.Unmarshal([]byte(blazeManagedConfigJSON), &config); err != nil {
@@ -451,7 +460,11 @@ func TestBlazeStableDesiredRejectsMixedProfiles(t *testing.T) {
 	driver := &blazeCoreDriver{engine: &testBlazeEngine{}, stateDir: privateBlazeTestState(t)}
 	assertBlazeResult(t, driver, msg, "running", "")
 	msg.Payload.Fields["image"] = structpb.NewStringValue(blazeTestImage())
+	if _, err = decodeBlazeDesired(msg.Payload); err != nil {
+		t.Fatal("managed config rejected for another immutable official release", err)
+	}
+	msg.Payload.Fields["config"] = legacy
 	if _, err = decodeBlazeDesired(msg.Payload); err == nil {
-		t.Fatal("managed config accepted with legacy digest")
+		t.Fatal("unmanaged config accepted for another immutable official release")
 	}
 }

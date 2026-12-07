@@ -5,12 +5,29 @@ import { toast } from 'sonner'
 import { $fetch } from '@/service/http'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Badge } from '@/components/ui/badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import type { NodeRegistration } from './node-registry-types'
 
 export const BLAZE_STABLE_IMAGE = 'ghcr.io/arthurkoba/blazecore@sha256:dd39f14b937ac842ee9dc280b0d3acd541338b75897a5b50fea21eedde3b14c3'
+export const BLAZE_NIGHTLY_IMAGE = 'ghcr.io/arthurkoba/blazecore@sha256:bcc5ab8a7e82f2e78172a577c3c463a28659e8505e70e26b685de3b31df40777'
+export const BLAZE_RELEASE_IMAGES = {
+  stable: BLAZE_STABLE_IMAGE,
+  nightly: BLAZE_NIGHTLY_IMAGE,
+} as const
+export type BlazeReleaseSelection = keyof typeof BLAZE_RELEASE_IMAGES | 'custom'
+const BLAZE_IMAGE_PREFIX = 'ghcr.io/arthurkoba/blazecore@sha256:'
+
+export function approvedBlazeImage(image: string): boolean {
+  return image.startsWith(BLAZE_IMAGE_PREFIX) && /^[0-9a-f]{64}$/.test(image.slice(BLAZE_IMAGE_PREFIX.length))
+}
+
+export function blazeReleaseImage(selection: BlazeReleaseSelection, customImage: string): string {
+  return selection === 'custom' ? customImage.trim() : BLAZE_RELEASE_IMAGES[selection]
+}
+
 const PROTOCOLS = ['vless', 'vmess', 'trojan'] as const
 type Protocol = typeof PROTOCOLS[number]
 type Ports = Partial<Record<Protocol, number>>
@@ -36,8 +53,11 @@ export function NodeBlazeCorePanel({ node, canManage, canReadGroups, canReadPres
   const tr = (key: string) => t('nodes.blazecore.' + key)
   const base = '/api/node-registry/nodes/' + node.node_uuid + '/blazecore'
   const supported = node.capabilities.includes('blazecore.private-socks.v1')
+  const releaseSelectionSupported = node.capabilities.includes('blazecore.release-selection.v1')
   const managed = ['blazecore.management.v1', 'blazecore.access.v1', 'blazecore.profile.v1'].every(c => node.capabilities.includes(c))
   const [lifecycle, setLifecycle] = useState<Lifecycle | null>(null)
+  const [releaseSelection, setReleaseSelection] = useState<BlazeReleaseSelection>('stable')
+  const [customImage, setCustomImage] = useState('')
   const [profile, setProfile] = useState<Profile | null>(null)
   const [access, setAccess] = useState<Access | null>(null)
   const [groups, setGroups] = useState<Choices[]>([])
@@ -56,8 +76,14 @@ export function NodeBlazeCorePanel({ node, canManage, canReadGroups, canReadPres
     try {
       const life = await $fetch<Lifecycle>(base)
       setLifecycle(life)
+      if (life.image) {
+        const known = (Object.keys(BLAZE_RELEASE_IMAGES) as (keyof typeof BLAZE_RELEASE_IMAGES)[])
+          .find(channel => BLAZE_RELEASE_IMAGES[channel] === life.image)
+        setReleaseSelection(known ?? 'custom')
+        if (!known) setCustomImage(life.image)
+      }
       if (!life.configured || !supported || !managed || life.status !== 'running' ||
-          life.generation !== life.applied_generation || life.image !== BLAZE_STABLE_IMAGE) {
+          life.generation !== life.applied_generation || !approvedBlazeImage(life.image ?? '')) {
         setProfile(null); setAccess(null)
         return
       }
@@ -94,7 +120,10 @@ export function NodeBlazeCorePanel({ node, canManage, canReadGroups, canReadPres
     } finally { setBusy(false) }
   }
 
-  const running = lifecycle?.status === 'running' && lifecycle.generation === lifecycle.applied_generation && lifecycle.image === BLAZE_STABLE_IMAGE
+  const running = lifecycle?.status === 'running' && lifecycle.generation === lifecycle.applied_generation && approvedBlazeImage(lifecycle.image ?? '')
+  const releaseImage = blazeReleaseImage(releaseSelection, customImage)
+  const validReleaseImage = approvedBlazeImage(releaseImage)
+  const releaseAllowed = releaseImage === BLAZE_STABLE_IMAGE || releaseSelectionSupported
   const parsed = blazePorts(ports)
   const canEdit = canManage && managed && running && !busy && !error && profile !== null && access !== null
   const validHost = host.length <= 253 && host.includes('.') && host.split('.').every(p => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(p))
@@ -110,7 +139,7 @@ export function NodeBlazeCorePanel({ node, canManage, canReadGroups, canReadPres
   return <section className="min-w-0 space-y-3 border-t pt-3" aria-label="BlazeCore">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="space-y-1">
-        <h2 className="text-base font-semibold">BlazeCore Stable 0.1.3</h2>
+        <h2 className="text-base font-semibold">BlazeCore</h2>
         <p className="text-xs text-muted-foreground">{tr('description')}</p>
       </div>
       <Button size="sm" variant="outline" disabled={busy} onClick={() => void refresh()}>{tr('refresh')}</Button>
@@ -125,11 +154,31 @@ export function NodeBlazeCorePanel({ node, canManage, canReadGroups, canReadPres
         {lifecycle.configured && <span className="text-xs text-muted-foreground">{tr('generation')}: {lifecycle.applied_generation ?? 0}/{lifecycle.generation}</span>}
       </div>
       {lifecycle.error_code && <p className="break-all text-xs text-destructive">{lifecycle.error_code}</p>}
-      {canManage && supported && <div className="flex flex-wrap gap-2">
-        <Button size="sm" disabled={busy || error || !managed || (lifecycle.configured && lifecycle.status !== 'stopped')}
-          onClick={() => ask(base, { action: 'deploy', expected_generation: lifecycle.generation, image: BLAZE_STABLE_IMAGE }, 'deploy', 'deployWarning')}>{tr('deploy')}</Button>
+      {canManage && supported && <div className="space-y-2">
+        <label className="block space-y-1 text-sm">
+          <span>{tr('releaseChannel')}</span>
+          <Select value={releaseSelection} onValueChange={value => setReleaseSelection(value as BlazeReleaseSelection)} disabled={busy || error}>
+            <SelectTrigger aria-label={tr('releaseChannel')}><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="stable">Stable 0.1.3</SelectItem>
+              <SelectItem value="nightly">Nightly · master 7eee57e (0.3.7)</SelectItem>
+              <SelectItem value="custom">{tr('customRelease')}</SelectItem>
+            </SelectContent>
+          </Select>
+        </label>
+        {releaseSelection === 'custom' && <label className="block space-y-1 text-sm">
+          <span>{tr('imageDigest')}</span>
+          <Input value={customImage} onChange={event => setCustomImage(event.target.value)} placeholder={BLAZE_IMAGE_PREFIX + '…'} spellCheck={false} autoComplete="off" disabled={busy || error} />
+        </label>}
+        <p className="break-all text-xs text-muted-foreground">{releaseSelection === 'custom' ? tr('customImageWarning') : releaseImage}</p>
+        <p className="text-xs text-muted-foreground">{tr('releaseSwitchWarning')}</p>
+        {!releaseAllowed && <p role="status" className="text-sm text-destructive">{tr('releaseUnsupported')}</p>}
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" disabled={busy || error || !managed || !validReleaseImage || !releaseAllowed || (lifecycle.configured && lifecycle.status !== 'stopped')}
+            onClick={() => ask(base, { action: 'deploy', expected_generation: lifecycle.generation, image: releaseImage }, 'deploy', 'deployWarning')}>{tr('deploy')}</Button>
         <Button size="sm" variant="outline" disabled={busy || error || !lifecycle.configured || lifecycle.status === 'stopped'}
           onClick={() => ask(base, { action: 'stop', expected_generation: lifecycle.generation }, 'stop', 'stopWarning')}>{tr('stop')}</Button>
+        </div>
       </div>}
     </div>}
     {managed && supported && lifecycle && !running && <p className="text-sm text-muted-foreground">{t('nodes.eventTable.coreNotRunning')}</p>}

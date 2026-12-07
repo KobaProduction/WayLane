@@ -1,6 +1,6 @@
 package main
 
-// Stable 0.1.3 management is local to the owned Core. No HTTP listener,
+// Published BlazeCore management is local to the owned Core. No HTTP listener,
 // credentials, destinations or raw management responses are forwarded to Panel.
 import (
 	"bytes"
@@ -22,6 +22,7 @@ import (
 const blazeStableVersion = "BlazeCore 0.1.3"
 const blazeStableImage = "ghcr.io/arthurkoba/blazecore@sha256:dd39f14b937ac842ee9dc280b0d3acd541338b75897a5b50fea21eedde3b14c3"
 const blazeManagementCapability = "blazecore.management.v1"
+const blazeReleaseSelectionCapability = "blazecore.release-selection.v1"
 const blazeManagedConfigJSON = `[{"name":"waylane-blazecore-pilot","path":"/run/waylane-blazecore/proxy.sock","protocol":{"type":"socks","udp_enabled":false}},{"name":"waylane-blazecore-managed","path":"/run/waylane-blazecore/vless.sock","protocol":{"type":"vless","managed_users":true,"udp_enabled":false}}]`
 
 var blazeUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
@@ -29,18 +30,30 @@ var blazeSecretRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var errBlazeConflict = errors.New("BlazeCore management revision conflict")
 var errBlazeRejected = errors.New("BlazeCore management rejected candidate")
 
+// Every official immutable image must provide the authenticated local management
+// contract. Unsupported releases fail preflight instead of silently losing
+// subscriber admission and traffic counters on a channel switch.
+func blazeManagedImage(image string) bool {
+	return blazeImageRE.MatchString(image)
+}
+
 func blazeConfigForImage(image string) string {
-	if image == blazeStableImage {
+	if blazeManagedImage(image) {
 		return blazeManagedConfigJSON
 	}
 	return blazeConfigJSON
 }
 
-func blazeVersionForImage(image string) string {
+// Both Stable and Nightly are versioned. The exact Stable 0.1.3 build remains
+// pinned; other releases must report a supported semantic version. Management
+// readiness is separately authenticated before a Core is considered healthy.
+var blazeVersionRE = regexp.MustCompile("^BlazeCore [0-9]+\\.[0-9]+\\.[0-9]+(?:\\+g[0-9a-f]{12})?$")
+
+func blazeVersionMatches(image, version string) bool {
 	if image == blazeStableImage {
-		return blazeStableVersion
+		return version == blazeStableVersion
 	}
-	return "BlazeCore 0.1"
+	return blazeManagedImage(image) && blazeVersionRE.MatchString(version)
 }
 
 func newBlazeSecret() (string, error) {

@@ -120,7 +120,7 @@ func (r *blazeChildRuntime) Start(ctx context.Context, generation int, image str
 	}
 	args := append([]string{"run", "--rm", "--network", "none"}, blazeContainerArgs()...)
 	out, err := r.run(ctx, 20*time.Second, append(args, image, "--version")...)
-	if err != nil || strings.SplitN(out, "\n", 2)[0] != blazeVersionForImage(image) {
+	if err != nil || !blazeVersionMatches(image, strings.SplitN(out, "\n", 2)[0]) {
 		return errors.New("BlazeCore image version mismatch")
 	}
 	base, err := r.generationDir(generation)
@@ -140,7 +140,7 @@ func (r *blazeChildRuntime) Start(ctx context.Context, generation int, image str
 	config := filepath.Join(base, "config.json")
 	content := []byte(blazeConfigJSON)
 	mountConfig := "type=bind,source=" + config + ",target=" + blazeContainerConfig + ",readonly"
-	if image == blazeStableImage {
+	if blazeManagedImage(image) {
 		secret, e := newBlazeSecret()
 		if e != nil {
 			return e
@@ -217,7 +217,7 @@ func (r *blazeChildRuntime) Healthy(ctx context.Context, generation int, image s
 	if err = r.probe(ctx, filepath.Join(run, "proxy.sock")); err != nil {
 		return err
 	}
-	if image == blazeStableImage {
+	if blazeManagedImage(image) {
 		if r.managementReady == nil {
 			return errors.New("BlazeCore management readiness unavailable")
 		}

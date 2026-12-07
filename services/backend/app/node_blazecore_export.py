@@ -3,7 +3,7 @@
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import (
@@ -14,7 +14,7 @@ from app.db.models import (
 )
 from app.db.tls import tls_presets
 from app.models.subscription import SubscriptionInboundData, TLSConfig, TCPTransportConfig
-from app.node_blazecore_contract import BLAZE_STABLE_IMAGE
+from app.node_blazecore_contract import blaze_image_prefix
 from app.node_blazecore_profile import PROFILE_PROTOCOLS, BLAZE_PROFILE_CAPABILITY, valid_host
 from app.node_blazecore_access import BLAZE_ACCESS_CAPABILITY, exact_uint64, blaze_credentials, blaze_credential_digest
 from app.node_subscription_desired import subscription_admission_predicates
@@ -64,7 +64,8 @@ async def confirmed_blazecore_endpoints(db: AsyncSession, subject: UUID) -> list
         .where(Subscription.uuid == subject, Group.is_disabled.is_(False),
                *subscription_admission_predicates(now),
                n.c.status == "approved", n.c.last_seen_at >= now - timedelta(seconds=35),
-               d.c.image == BLAZE_STABLE_IMAGE, d.c.action == "deploy", d.c.runtime_status == "running",
+               d.c.image.like(blaze_image_prefix() + "%"),
+               func.length(d.c.image) == len(blaze_image_prefix()) + 64, d.c.action == "deploy", d.c.runtime_status == "running",
                d.c.generation == p.c.generation, d.c.applied_generation == d.c.generation,
                p.c.status == "applied", p.c.revision == p.c.applied_revision,
                tls_presets.c.revision == p.c.certificate_revision, tls_presets.c.not_after > now,

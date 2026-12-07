@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -77,21 +78,46 @@ func (d *testBlazeDocker) Run(_ context.Context, args ...string) (string, error)
 	}
 }
 
+func TestBlazeCoreVersionedReleasesRequireOfficialImmutableImage(t *testing.T) {
+	nightly := blazeTestImage()
+	for _, version := range []string{"BlazeCore 0.3.7+g7eee57e668fb", "BlazeCore 0.3.7"} {
+		if !blazeVersionMatches(nightly, version) {
+			t.Fatalf("published version rejected: %s", version)
+		}
+	}
+	for _, version := range []string{"BlazeCore 0.1", "BlazeCore future", "BlazeCore 0.3.7-beta", "other 0.3.7"} {
+		if blazeVersionMatches(nightly, version) {
+			t.Fatalf("invalid release version accepted: %s", version)
+		}
+	}
+	if !blazeVersionMatches(blazeStableImage, blazeStableVersion) ||
+		blazeVersionMatches(blazeStableImage, "BlazeCore 0.3.7+g7eee57e668fb") ||
+		blazeVersionMatches("ghcr.io/arthurkoba/blazecore:latest", "BlazeCore 0.3.7") {
+		t.Fatal("official digest or Stable identity not enforced")
+	}
+	if blazeConfigForImage(nightly) != blazeManagedConfigJSON {
+		t.Fatal("nightly lost local management and admission")
+	}
+}
+
 func TestBlazeCorePrivateRuntimeLifecycle(t *testing.T) {
 	if !blazeDriverSupported() {
 		t.Skip("Linux amd64 pilot")
 	}
 	dir := privateBlazeTestState(t)
-	docker := &testBlazeDocker{version: "BlazeCore 0.1"}
+	docker := &testBlazeDocker{version: "BlazeCore 0.3.7+g7eee57e668fb"}
 	var probePath string
-	r := &blazeChildRuntime{runner: docker, stateDir: dir, probe: func(_ context.Context, path string) error { probePath = path; return nil }}
+	r := &blazeChildRuntime{runner: docker, stateDir: dir, probe: func(_ context.Context, path string) error { probePath = path; return nil }, managementReady: func(context.Context, string) error { return nil }}
 	if err := r.Start(context.Background(), 1, blazeTestImage()); err != nil {
 		t.Fatal(err)
 	}
 	base := filepath.Join(dir, "blazecore", "g-1")
-	data, err := os.ReadFile(filepath.Join(base, "config.json"))
-	if err != nil || string(data) != blazeConfigJSON {
-		t.Fatal("native canonical config was not staged", err)
+	data, err := os.ReadFile(filepath.Join(base, "config", "config.json"))
+	if err != nil || !bytes.Contains(data, []byte(`"management_api":true`)) {
+		t.Fatal("managed config was not staged", err)
+	}
+	if secret, err := os.Stat(filepath.Join(base, "admin-token")); err != nil || secret.Mode().Perm() != 0600 {
+		t.Fatal("private management token is not protected", err)
 	}
 	if probePath != filepath.Join(base, "run", "proxy.sock") {
 		t.Fatal("readiness used wrong generation socket")
@@ -154,10 +180,10 @@ func TestBlazeCoreRuntimeRefusesForeignChildAndPreflightFailure(t *testing.T) {
 			t.Fatal("failed preflight launched runtime")
 		}
 	}
-	docker = &testBlazeDocker{version: "BlazeCore 0.1.2"}
+	docker = &testBlazeDocker{version: "BlazeCore 0.1"}
 	r.runner = docker
 	if r.Start(context.Background(), 3, blazeTestImage()) == nil {
-		t.Fatal("nightly accepted as stable")
+		t.Fatal("unversioned image accepted")
 	}
 }
 

@@ -43,7 +43,8 @@ from app.node_blazecore_profile import (
     BLAZE_PROFILE_CAPABILITY, BlazeProfileInput, load_certificate, public_profile,
 )
 from app.node_blazecore_contract import (
-    BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_STABLE_IMAGE,
+    BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_RELEASE_SELECTION_CAPABILITY,
+    BLAZE_STABLE_IMAGE,
     BLAZE_MAX_GENERATION, BlazeDesiredInput, blaze_pilot_config,
 )
 from app.node_operations import NodeOperationInput
@@ -1194,9 +1195,11 @@ async def set_desired_blazecore(
     ).where(node_agent_registrations.c.node_uuid == str(node_uuid)).with_for_update())).one_or_none()
     if not node or node.status != "approved" or BLAZE_CAPABILITY not in (node.capabilities or []):
         raise HTTPException(409, "Approved Node with BlazeCore pilot capability required")
-    if (body.action == "deploy" and body.image == BLAZE_STABLE_IMAGE
-            and BLAZE_MANAGEMENT_CAPABILITY not in (node.capabilities or [])):
-        raise HTTPException(409, "Node must support the BlazeCore Stable management API")
+    if body.action == "deploy" and BLAZE_MANAGEMENT_CAPABILITY not in (node.capabilities or []):
+        raise HTTPException(409, "Node must support the BlazeCore management API")
+    if (body.action == "deploy" and body.image != BLAZE_STABLE_IMAGE
+            and BLAZE_RELEASE_SELECTION_CAPABILITY not in (node.capabilities or [])):
+        raise HTTPException(409, "Node update required for BlazeCore release selection")
     table = node_agent_blazecore_desired
     previous = (await db.execute(select(table).where(
         table.c.node_uuid == str(node_uuid)).with_for_update())).mappings().one_or_none()

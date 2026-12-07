@@ -148,7 +148,7 @@ func (r *blazeChildRuntime) Management(ctx context.Context, generation int, imag
 	var empty blazeManagement
 	child, err := r.ownedChild(ctx)
 	if err != nil || child == nil || !child.running || child.generation != generation ||
-		image != blazeStableImage || child.image != image {
+		!blazeManagedImage(image) || child.image != image {
 		return empty, errors.New("matching managed BlazeCore child unavailable")
 	}
 	base, err := r.generationDir(generation)
@@ -163,7 +163,7 @@ func (d *blazeCoreDriver) accessTarget(ctx context.Context) (blazeState, blazeMa
 	state, err := readBlazeState(d.stateDir)
 	var empty blazeManagement
 	if err != nil || state.Status != "running" || state.ResultStatus != "running" ||
-		state.AppliedGeneration != state.LastGeneration || state.Image != blazeStableImage {
+		state.AppliedGeneration != state.LastGeneration || !blazeManagedImage(state.Image) {
 		return state, empty, errors.New("confirmed managed BlazeCore generation unavailable")
 	}
 	engine, ok := d.engine.(blazeAccessEngine)

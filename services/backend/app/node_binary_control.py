@@ -38,7 +38,8 @@ from app.node_blazecore_access import (
 )
 from app.node_blazecore_contract import (
     BLAZE_CAPABILITY, BLAZE_CORE_ID, BLAZE_ERROR_CODES, BLAZE_MAX_GENERATION,
-    BLAZE_MANAGEMENT_CAPABILITY, BLAZE_STABLE_IMAGE,
+    BLAZE_MANAGEMENT_CAPABILITY, BLAZE_RELEASE_SELECTION_CAPABILITY,
+    BLAZE_STABLE_IMAGE,
     blaze_pilot_config, valid_blaze_image,
 )
 from app.node_blazecore_profile import (
@@ -641,9 +642,12 @@ class AgentBinarySession:
                 table = node_agent_blazecore_desired
                 blaze = (await db.execute(select(table).where(
                     table.c.node_uuid == self.node_uuid))).mappings().one_or_none()
-                compatible = (not blaze or blaze["action"] != "deploy" or blaze["image"] != BLAZE_STABLE_IMAGE
+                compatible = (not blaze or blaze["action"] != "deploy" or not valid_blaze_image(blaze["image"])
                               or (BLAZE_MANAGEMENT_CAPABILITY in node_capabilities
-                                  and BLAZE_MANAGEMENT_CAPABILITY in self._session_capabilities))
+                                  and BLAZE_MANAGEMENT_CAPABILITY in self._session_capabilities
+                                  and (blaze["image"] == BLAZE_STABLE_IMAGE
+                                       or (BLAZE_RELEASE_SELECTION_CAPABILITY in node_capabilities
+                                           and BLAZE_RELEASE_SELECTION_CAPABILITY in self._session_capabilities))))
                 if blaze and compatible and blaze["generation"] > self._last_sent_blaze_generation:
                     payload = {"configured": True, "generation": blaze["generation"], "action": blaze["action"]}
                     if (blaze["action"] == "deploy" and valid_blaze_image(blaze["image"])

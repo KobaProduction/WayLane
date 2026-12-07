@@ -200,7 +200,7 @@ func blazeProfileSuccess(revision int, runtime blazeRuntimeSnapshot) map[string]
 		"native_generation": strconv.FormatUint(*runtime.Generation, 10)}
 }
 func (r *blazeChildRuntime) CheckProfile(ctx context.Context, generation int, image string) error {
-	if image != blazeStableImage {
+	if !blazeManagedImage(image) {
 		return errors.New("managed Stable image required")
 	}
 	base, err := r.generationDir(generation)

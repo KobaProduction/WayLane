@@ -19,12 +19,20 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app import node_binary_control as control
 from app.db.base import Base
 from app.db.models import (
-    node_agent_awg_desired, node_agent_blazecore_desired, node_agent_events,
-    node_agent_registrations, node_agent_xray_desired,
+    node_agent_awg_desired,
+    node_agent_blazecore_desired,
+    node_agent_events,
+    node_agent_registrations,
+    node_agent_xray_desired,
 )
 from app.node_blazecore_contract import (
-    BLAZE_CAPABILITY, BLAZE_CORE_ID, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_STABLE_IMAGE,
-    BlazeDesiredInput, blaze_pilot_config,
+    BLAZE_CAPABILITY,
+    BLAZE_CORE_ID,
+    BLAZE_MANAGEMENT_CAPABILITY,
+    BLAZE_RELEASE_SELECTION_CAPABILITY,
+    BLAZE_STABLE_IMAGE,
+    BlazeDesiredInput,
+    blaze_pilot_config,
 )
 from app.routers.node_registry import get_desired_blazecore, set_desired_blazecore
 
@@ -61,9 +69,9 @@ def test_blazecore_rejects_mutable_images_arbitrary_config_and_invalid_generatio
 
 @pytest.mark.parametrize("image", [TEST_IMAGE, BLAZE_STABLE_IMAGE])
 def test_blazecore_independent_wss_capability_generation_and_results(tmp_path, monkeypatch, image):
-    capabilities = [BLAZE_CAPABILITY]
-    if image == BLAZE_STABLE_IMAGE:
-        capabilities.append(BLAZE_MANAGEMENT_CAPABILITY)
+    capabilities = [BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY]
+    if image != BLAZE_STABLE_IMAGE:
+        capabilities.append(BLAZE_RELEASE_SELECTION_CAPABILITY)
     async def exercise():
         node_uuid = uuid4()
         node = str(node_uuid)
@@ -91,15 +99,24 @@ def test_blazecore_independent_wss_capability_generation_and_results(tmp_path, m
                 await db.execute(update(node_agent_registrations).where(
                     node_agent_registrations.c.node_uuid == node).values(capabilities=[BLAZE_CAPABILITY]))
                 await db.commit()
-                if image == BLAZE_STABLE_IMAGE:
-                    with pytest.raises(HTTPException) as legacy:
+                with pytest.raises(HTTPException) as legacy:
+                    await set_desired_blazecore(node_uuid, BlazeDesiredInput(
+                        action="deploy", expected_generation=0, image=image), db=db, _=object())
+                assert legacy.value.status_code == 409
+                await db.rollback()
+                if image != BLAZE_STABLE_IMAGE:
+                    await db.execute(update(node_agent_registrations).where(
+                        node_agent_registrations.c.node_uuid == node).values(
+                            capabilities=[BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY]))
+                    await db.commit()
+                    with pytest.raises(HTTPException) as outdated:
                         await set_desired_blazecore(node_uuid, BlazeDesiredInput(
                             action="deploy", expected_generation=0, image=image), db=db, _=object())
-                    assert legacy.value.status_code == 409
+                    assert outdated.value.status_code == 409
                     await db.rollback()
-                    await db.execute(update(node_agent_registrations).where(
-                        node_agent_registrations.c.node_uuid == node).values(capabilities=capabilities))
-                    await db.commit()
+                await db.execute(update(node_agent_registrations).where(
+                    node_agent_registrations.c.node_uuid == node).values(capabilities=capabilities))
+                await db.commit()
                 queued = await set_desired_blazecore(node_uuid, BlazeDesiredInput(
                     action="deploy", expected_generation=0, image=image), db=db, _=object())
                 assert queued["generation"] == 1 and queued["status"] == "pending"
@@ -119,12 +136,11 @@ def test_blazecore_independent_wss_capability_generation_and_results(tmp_path, m
             await session.receive(control.new_message("telemetry", node, payload={
                 "node_version": "0.1.0", "capabilities": [BLAZE_CAPABILITY],
             }))
-            if image == BLAZE_STABLE_IMAGE:
-                await session.push_desired()
-                assert session.outgoing.empty(), "legacy session must not receive managed Stable profile"
-                await session.receive(control.new_message("telemetry", node, payload={
-                    "node_version": "0.1.0", "capabilities": capabilities,
-                }))
+            await session.push_desired()
+            assert session.outgoing.empty(), "legacy session must not receive managed release profile"
+            await session.receive(control.new_message("telemetry", node, payload={
+                "node_version": "0.1.0", "capabilities": capabilities,
+            }))
             with pytest.raises(ValueError):
                 await session.receive(control.new_message(
                     "result", node, core_id=BLAZE_CORE_ID, generation=1, status="running"))
