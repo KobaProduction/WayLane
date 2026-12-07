@@ -36,6 +36,10 @@ test('BlazeCore tab and localized operator warnings exist in every supported loc
     const locale = JSON.parse(readFileSync('public/statics/locales/' + lang + '.json', 'utf8'))
     assert.equal(locale.nodes.details.tabs.blazecore, 'BlazeCore')
     assert.deepEqual(Object.keys(locale.nodes.blazecore).sort(), Object.keys(ru).sort())
-    for (const key of ['applyWarning', 'groupWarning', 'billingWarning', 'releaseChannel', 'releaseSwitchWarning', 'releaseUnsupported']) assert.ok(locale.nodes.blazecore[key])
+    for (const key of ['applyWarning', 'groupWarning', 'billingWarning', 'releaseChannel', 'releaseSwitchWarning', 'releaseUnsupported']) {
+      assert.ok(locale.nodes.blazecore[key])
+    }
+    assert.ok(!locale.nodes.blazecore.deploy.includes('Stable'))
+    assert.ok(!locale.nodes.blazecore.deployWarning.includes('Stable'))
   }
 })

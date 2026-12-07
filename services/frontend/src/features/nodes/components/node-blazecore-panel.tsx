@@ -133,7 +133,7 @@ export function NodeBlazeCorePanel({ node, canManage, canReadGroups, canReadPres
   const validGroup = selectedGroup === null || (Number.isSafeInteger(selectedGroup) && selectedGroup > 0
     && groups.some(g => g.id === selectedGroup && !g.is_disabled))
   const ask = (path: string, body: Record<string, unknown>, title: string, description: string) =>
-    setAction({ path, body, title: tr(title), description: tr(description) })
+    setAction({ path, body, title: tr(title), description: tr(description) + (path === base && body.action === 'deploy' ? '\n' + String(body.image) : '') })
   const selectClass = 'border-input bg-background min-h-10 w-full min-w-0 rounded-md border px-3 text-sm'
 
   return <section className="min-w-0 space-y-3 border-t pt-3" aria-label="BlazeCore">
