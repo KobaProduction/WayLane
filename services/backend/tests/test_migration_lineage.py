@@ -73,8 +73,9 @@ def test_revision_map_cli_keeps_product_user_unavailable():
     backend_dir = Path(__file__).resolve().parents[1]
     history = ScriptDirectory.from_config(Config("alembic.ini"))
     merged_head = history.get_current_head()
-    assert merged_head == "71c37a8b5ba7", "Durable reset receipts must extend the existing migration history"
-    assert history.get_revision(merged_head).down_revision == "9c31a7de620b"
+    assert merged_head == "e42b81d3f0ac", "Native editor storage must extend the accepted migration history"
+    assert history.get_revision(merged_head).down_revision == "71c37a8b5ba7"
+    assert history.get_revision("71c37a8b5ba7").down_revision == "9c31a7de620b"
     assert history.get_revision("9c31a7de620b").down_revision == "7b2e9c04a613"
     assert history.get_revision("7b2e9c04a613").down_revision == "4f7c92b6d831"
     assert history.get_revision("4f7c92b6d831").down_revision == "d2b7f0a6234e"
