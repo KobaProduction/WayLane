@@ -145,3 +145,40 @@ func TestBlazeNativeOnlyWithoutTLSProfile(t *testing.T) {
 		t.Fatal("explicit native-only clear was not preserved")
 	}
 }
+
+// Older external VLESS issuers use canonical UUID bytes without RFC 4122
+// variant markers. Those UUIDs must be preserved, not re-issued during an
+// Xray -> BlazeCore one-time operator cutover.
+func TestBlazeNativeOutboundVLESSCanonicalLegacyUUID(t *testing.T) {
+	legacy := "11111111-2222-3333-0123-444444444444"
+	modern := "11111111-2222-4333-8123-444444444444"
+	for _, id := range []string{legacy, modern} {
+		client := map[string]any{"type": "vless", "user_id": id}
+		if !nativeClientVless(client) {
+			t.Fatalf("canonical outbound VLESS UUID rejected: %q", id)
+		}
+		chain := map[string]any{
+			"address": "192.0.2.1:443",
+			"protocol": map[string]any{
+				"type": "reality", "public_key": "synthetic", "sni_hostname": "example.org",
+				"protocol": client,
+			},
+		}
+		if !nativeChain(chain) {
+			t.Fatalf("outbound REALITY/VLESS chain rejected: %q", id)
+		}
+		transport := map[string]any{"type": "xhttp", "path": "/synthetic", "mode": "packet-up", "protocol": client}
+		chain["protocol"].(map[string]any)["protocol"] = transport
+		if !nativeChain(chain) {
+			t.Fatalf("outbound REALITY/XHTTP/VLESS chain rejected: %q", id)
+		}
+	}
+	for _, invalid := range []string{"", "00000000-0000-0000-0000-000000000000", "11111111-2222-3333-0123-44444444444", "11111111-2222-3333-xxxx-444444444444", "../../etc/shadow"} {
+		if validBlazeNativeClientUUID(invalid) {
+			t.Fatalf("malformed outbound VLESS UUID accepted: %q", invalid)
+		}
+	}
+	if blazeUUID.MatchString(legacy) {
+		t.Fatal("external UUID relaxed the internal UUIDv4 invariant")
+	}
+}

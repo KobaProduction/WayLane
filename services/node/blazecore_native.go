@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -14,6 +15,16 @@ import (
 const blazeNativeCapability = "blazecore.native-config.v1"
 
 var errBlazeNative = errors.New("invalid native BlazeCore editor graph")
+
+// Outbound VLESS credentials originate on independently managed servers.
+// A canonical non-zero 128-bit UUID is valid even when it lacks RFC 4122
+// version/variant bits. Do not reuse the strict UUIDv4 check for WayLane
+// subscription identities or internal management epochs here.
+var blazeNativeClientUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+func validBlazeNativeClientUUID(id string) bool {
+	return blazeNativeClientUUID.MatchString(id) && id != "00000000-0000-0000-0000-000000000000"
+}
 
 func nativeKeys(m map[string]any, keys string) bool {
 	if m == nil {
@@ -79,7 +90,7 @@ func nativeXhttp(p map[string]any, managed bool) bool {
 }
 func nativeClientVless(p map[string]any) bool {
 	return nativeKeys(p, "type user_id encryption") && nativeScalarFields(p) &&
-		nativeString(p["type"]) == "vless" && blazeUUID.MatchString(nativeString(p["user_id"]))
+		nativeString(p["type"]) == "vless" && validBlazeNativeClientUUID(nativeString(p["user_id"]))
 }
 func nativeChain(m map[string]any) bool {
 	if !nativeKeys(m, "address protocol") {
