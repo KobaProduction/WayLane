@@ -1,13 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { $fetch } from '@/service/http'
 
-type DNSAccount = {
-  id: string
-  name: string
-  provider: string
-}
+import type { DNSAccount } from './dns-account-contract'
 
 type ACMEOrder = {
   id: string
@@ -25,12 +22,9 @@ type ACMEOrder = {
 const api = '/api/acme'
 const message = (error: unknown) => error instanceof Error ? error.message : 'Ошибка запроса'
 
-export function ACMEPanel() {
+export function ACMEPanel({ active, onAccounts }: { active: boolean; onAccounts: () => void }) {
   const [accounts, setAccounts] = useState<DNSAccount[]>([])
   const [orders, setOrders] = useState<ACMEOrder[]>([])
-  const [accountName, setAccountName] = useState('')
-  const [dnsToken, setDnsToken] = useState('')
-  const [zoneToken, setZoneToken] = useState('')
   const [orderName, setOrderName] = useState('')
   const [domainList, setDomainList] = useState('')
   const [email, setEmail] = useState('')
@@ -40,6 +34,8 @@ export function ACMEPanel() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [deleteTarget, setDeleteTarget] = useState<ACMEOrder | null>(null)
+  const [loaded, setLoaded] = useState(false)
 
   const refresh = useCallback(async () => {
     const [dns, jobs] = await Promise.all([
@@ -47,12 +43,16 @@ export function ACMEPanel() {
       $fetch<ACMEOrder[]>(api + '/orders'),
     ])
     setAccounts(dns)
+    setAccountId(current => dns.some(account => account.id === current) ? current : '')
     setOrders(jobs)
+    setLoaded(true)
   }, [])
 
   useEffect(() => {
-    void refresh().catch(e => setError(message(e)))
-  }, [refresh])
+    if (!active) return
+    setBusy(true); setError('')
+    void refresh().catch(e => setError(message(e))).finally(() => setBusy(false))
+  }, [refresh, active])
 
   async function execute(action: () => Promise<void>) {
     setBusy(true)
@@ -68,31 +68,13 @@ export function ACMEPanel() {
     }
   }
 
-  function createAccount() {
-    void execute(async () => {
-      if (!accountName.trim() || !dnsToken.trim()) throw new Error('Укажите название и Cloudflare API-токен.')
-      await $fetch(api + '/dns-accounts', {
-        method: 'POST',
-        body: {
-          name: accountName.trim(),
-          dns_token: dnsToken.trim(),
-          zone_token: zoneToken.trim() || null,
-        },
-      })
-      setDnsToken('')
-      setZoneToken('')
-      setAccountName('')
-      setNotice('DNS-аккаунт создан. API-токены зашифрованы и больше не отображаются.')
-    })
-  }
-
   function createOrder() {
     void execute(async () => {
       const domains = domainList.split(/[\s,]+/).filter(Boolean)
       if (!orderName.trim() || !email.trim() || !accountId || !domains.length) {
         throw new Error('Укажите название, email, Cloudflare-аккаунт и домены.')
       }
-      const result = await $fetch<{ id: string }>(api + '/orders', {
+      await $fetch<{ id: string }>(api + '/orders', {
         method: 'POST',
         body: {
           name: orderName.trim(),
@@ -105,7 +87,7 @@ export function ACMEPanel() {
       })
       setOrderName('')
       setDomainList('')
-      setNotice('Заявка ' + result.id + ' создана. Нажмите «Обновить статусы» для проверки выдачи.')
+      setNotice('Заявка создана. Нажмите «Обновить статусы» для проверки выдачи.')
     })
   }
 
@@ -132,44 +114,32 @@ export function ACMEPanel() {
     })
   }
 
+  function removeOrder() {
+    if (!deleteTarget || busy || deleteTarget.status === 'running') return
+    const order = deleteTarget
+    void execute(async () => {
+      await $fetch(api + '/orders/' + encodeURIComponent(order.id), { method: 'DELETE' })
+      setDeleteTarget(null)
+      setNotice('ACME-заявка удалена. Выпущенный сертификат и его привязки сохранены.')
+    })
+  }
+
   return (
     <section className="bg-card space-y-6 rounded-xl border p-5">
       <div>
         <h2 className="text-lg font-semibold">ACME / Let's Encrypt</h2>
         <p className="text-muted-foreground mt-1 text-sm">
-          Автоматическая выдача и продление сертификатов через DNS-01 Cloudflare.
-          Основано на подходе OpenFlare с lego; новые сертификаты создаются в каталоге TLS-пресетов
-          и могут назначаться на доступные ноды.
+          Выпуск и продление через DNS-01 Cloudflare. Сертификаты сохраняются в общем каталоге TLS и могут назначаться VPN-ядрам.
         </p>
       </div>
       {error && <div role="alert" className="rounded-md border border-destructive p-3 text-sm text-destructive">{error}</div>}
       {notice && <div role="status" className="rounded-md border p-3 text-sm">{notice}</div>}
-      <div className="space-y-3 rounded-lg border p-4">
-        <h3 className="font-semibold">1. DNS-учётная запись Cloudflare</h3>
-        <p className="text-muted-foreground text-xs">
-          Рекомендуется API-токен с доступом Zone:DNS:Edit и Zone:Zone:Read только к нужной зоне.
-          При необходимости для Zone:Read укажите отдельный токен.
-        </p>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="space-y-1 text-sm">
-            <span>Название DNS-аккаунта</span>
-            <Input placeholder="Cloudflare main" value={accountName} onChange={e => setAccountName(e.target.value)} />
-          </label>
-          <label className="space-y-1 text-sm">
-            <span>DNS API Token</span>
-            <Input type="password" autoComplete="off" value={dnsToken} onChange={e => setDnsToken(e.target.value)} />
-          </label>
-          <label className="space-y-1 text-sm sm:col-span-2">
-            <span>Zone Read Token (необязательно)</span>
-            <Input type="password" autoComplete="off" value={zoneToken} onChange={e => setZoneToken(e.target.value)} />
-          </label>
-        </div>
-        <Button disabled={busy || !accountName.trim() || !dnsToken.trim()} onClick={createAccount}>
-          Добавить DNS-аккаунт
-        </Button>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+        <span className="text-muted-foreground">{accounts.length ? 'Выберите сохранённый DNS-аккаунт для выпуска.' : 'Для выпуска добавьте DNS-аккаунт.'}</span>
+        <Button size="sm" variant="outline" onClick={onAccounts}>DNS-аккаунты</Button>
       </div>
       <div className="space-y-3 rounded-lg border p-4">
-        <h3 className="font-semibold">2. Выпуск сертификата</h3>
+        <h3 className="font-semibold">Выпуск сертификата</h3>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="space-y-1 text-sm">
             <span>Название сертификата</span>
@@ -203,7 +173,7 @@ export function ACMEPanel() {
           <input type="checkbox" checked={autoRenew} onChange={e => setAutoRenew(e.target.checked)} />
           Продлевать при наступлении срока (за 7 дней, при запуске задания)
         </label>
-        <Button disabled={busy || !accountId} onClick={createOrder}>Запросить сертификат</Button>
+        <Button disabled={busy || !loaded || !accountId || !orderName.trim() || !email.trim() || !domainList.trim()} onClick={createOrder}>Запросить сертификат</Button>
         <p className="text-muted-foreground text-xs">
           Выпуск выполняется на сервере в отдельной задаче. Для регулярного продления нужно
           запланировать одноразовую команду <code>waylane acme-renew-due</code> во внешнем оркестраторе.
@@ -211,20 +181,22 @@ export function ACMEPanel() {
       </div>
       <div className="space-y-3 rounded-lg border p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-semibold">3. ACME-заявки и продление</h3>
+          <h3 className="font-semibold">ACME-заявки и продление</h3>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" disabled={busy} onClick={() => void execute(refresh)}>Обновить статусы</Button>
             <Button variant="outline" size="sm" disabled={busy} onClick={renewDue}>Продлить истекающие</Button>
           </div>
         </div>
-        {!orders.length && <p className="text-muted-foreground text-sm">Заявок пока нет.</p>}
+        {!loaded && busy && <p role="status" className="text-sm text-muted-foreground">Загрузка ACME-заявок…</p>}
+        {loaded && !orders.length && <p className="text-muted-foreground text-sm">Заявок пока нет.</p>}
         {orders.map(order => (
           <div key={order.id} className="space-y-2 rounded-md border p-3 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <strong>{order.name}</strong>
               <span>{order.status} · {order.environment}</span>
             </div>
-            <div className="break-all text-muted-foreground">{order.domains.join(', ')}</div>
+            <div className="break-words text-muted-foreground">{order.domains.join(', ')}</div>
+            <div className="text-muted-foreground">DNS-аккаунт: {accounts.find(account => account.id === order.dns_account_id)?.name ?? 'Недоступен'}</div>
             {order.preset_id && <div className="text-muted-foreground">TLS-пресет: <code>{order.preset_id}</code></div>}
             {order.next_renewal_at && <div className="text-muted-foreground">
               Следующее продление: {new Date(order.next_renewal_at).toLocaleString()}
@@ -237,10 +209,25 @@ export function ACMEPanel() {
               <Button size="sm" variant="outline" disabled={busy} onClick={() => toggleRenew(order)}>
                 {order.auto_renew ? 'Отключить автопродление' : 'Включить автопродление'}
               </Button>
+              <Button size="sm" variant="destructive" disabled={busy || order.status === 'running'} onClick={() => setDeleteTarget(order)}>
+                Удалить заявку
+              </Button>
             </div>
           </div>
         ))}
       </div>
+      <AlertDialog open={deleteTarget !== null} onOpenChange={open => { if (!open && !busy) setDeleteTarget(null) }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Удалить ACME-заявку?</AlertDialogTitle>
+            <AlertDialogDescription>Автоматизация выпуска для {deleteTarget?.name} будет удалена. Уже выпущенный сертификат и его привязки останутся.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>Отмена</AlertDialogCancel>
+            <AlertDialogAction disabled={busy} onClick={e => { e.preventDefault(); removeOrder() }}>Удалить заявку</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   )
 }

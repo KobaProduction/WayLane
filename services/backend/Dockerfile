@@ -38,6 +38,22 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && update-ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
+# ACME DNS-01 is part of the backend runtime, not a mutable host installation.
+# Official immutable v5.9.0 release assets, verified SHA-256 per architecture.
+ARG TARGETARCH
+RUN set -eu; \
+    case "$TARGETARCH" in \
+      amd64) sha=996d191bd3684e812df703d8dd72cf4f8afe8965f41c5bf49da1f2df9904a793 ;; \
+      arm64) sha=3bce4a80ae89416ce3f31dc661e2a6e3c1e98e2c96217091f20bee46a9647dcc ;; \
+      *) echo "Unsupported lego architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    curl --fail --silent --show-error --location --retry 3 --connect-timeout 15 --max-time 180 \
+      "https://github.com/go-acme/lego/releases/download/v5.9.0/lego_v5.9.0_linux_${TARGETARCH}.tar.gz" -o /tmp/lego.tar.gz; \
+    echo "$sha  /tmp/lego.tar.gz" | sha256sum --check; \
+    tar -xzf /tmp/lego.tar.gz -C /usr/local/bin lego; \
+    rm /tmp/lego.tar.gz; \
+    /usr/local/bin/lego --version
+
 COPY cli_wrapper.sh /usr/bin/waylane-cli
 RUN chmod +x /usr/bin/waylane-cli
 # Temporary backwards-compatible entry point for existing operators.

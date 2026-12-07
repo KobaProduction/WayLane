@@ -34,6 +34,7 @@ jobs:
           tests/test_init_owner_cli.py
           tests/test_tls_presets.py
           tests/test_acme.py
+          tests/test_acme_dns_accounts.py
           tests/test_migration_lineage.py
           tests/test_migration_reconciliation.py
           tests/test_xray_loopback_migration.py

@@ -1,4 +1,5 @@
 import { ACMEPanel } from '@/features/tls/acme-panel'
+import { DNSAccountsPanel } from '@/features/tls/dns-accounts-panel'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
@@ -278,7 +279,8 @@ export default function TlsPresetsPage() {
       <Tabs value={tab} onValueChange={selectTab} className="space-y-4">
         <TabsList className="h-auto w-full flex-wrap justify-start gap-1 sm:w-fit" aria-label="Разделы TLS">
           <TabsTrigger value="catalog" className="min-h-10 flex-1 sm:flex-none">Каталог</TabsTrigger>
-          <TabsTrigger value="acme" className="min-h-10 flex-1 sm:flex-none">ACME / DNS</TabsTrigger>
+          <TabsTrigger value="dns-accounts" className="min-h-10 flex-1 sm:flex-none">DNS-аккаунты</TabsTrigger>
+          <TabsTrigger value="acme" className="min-h-10 flex-1 sm:flex-none">ACME</TabsTrigger>
           <TabsTrigger value="bindings" className="min-h-10 flex-1 sm:flex-none">Привязки Node</TabsTrigger>
           <TabsTrigger value="webhook" className="min-h-10 flex-1 sm:flex-none">Webhook</TabsTrigger>
         </TabsList>
@@ -370,8 +372,11 @@ export default function TlsPresetsPage() {
           onClick={() => void saveCertificate()}>Сохранить сертификат</Button>}
       </section>
         </TabsContent>
-        <TabsContent value="acme" forceMount={acmeOpened ? true : undefined} className="space-y-4">
-          <ACMEPanel />
+        <TabsContent value="dns-accounts" className="space-y-4">
+          {tab === 'dns-accounts' && <DNSAccountsPanel onOrders={() => selectTab('acme')} />}
+        </TabsContent>
+        <TabsContent value="acme" forceMount={acmeOpened ? true : undefined} className="space-y-4 data-[state=inactive]:hidden">
+          <ACMEPanel active={tab === 'acme'} onAccounts={() => selectTab('dns-accounts')} />
         </TabsContent>
         <TabsContent value="bindings" className="space-y-4">
           <TlsPresetPicker presets={presets} value={activeId} onChange={choosePreset} />
@@ -483,7 +488,7 @@ export default function TlsPresetsPage() {
                   onClick={() => void updateViaWebhook()}>Применить PEM через сервисный webhook</Button>
               </div>
             )}
-            <p className="text-muted-foreground text-xs">Выпуск и продление через ACME доступны во вкладке «ACME / DNS». Сервисный webhook предназначен только для обновления выбранного пресета.</p>
+            <p className="text-muted-foreground text-xs">Выпуск и продление через ACME доступны во вкладке «ACME». Сервисный webhook предназначен только для обновления выбранного пресета.</p>
           </section>
           </>}
         </TabsContent>

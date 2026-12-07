@@ -345,19 +345,25 @@ encrypted DNS credentials, a managed ACME account/order lifecycle,
 Cloudflare DNS-01, renewal due seven days before expiry and certificate
 deployment to bound nodes. No OpenFlare implementation source was copied.
 
-Install **lego v5** (https://go-acme.github.io/lego/) on the control-plane
-host and set `WAYLANE_LEGO_BIN` to the trusted absolute executable path,
+The Backend Dockerfile includes **lego v5.9.0** from the official immutable
+release with architecture-specific SHA-256 verification. For non-container
+installs set `WAYLANE_LEGO_BIN` to the trusted absolute executable path,
 `WAYLANE_ACME_WORK_DIR` to a private 0700 filesystem directory, and
 `WAYLANE_TLS_SECRET_KEY` to the same backed-up Fernet key used by TLS
 presets. Only explicitly selected CA endpoints are accepted:
 `letsencrypt-staging` (default) or `letsencrypt` (production).
 A Cloudflare token needs Zone/DNS:Edit and Zone/Zone:Read, ideally scoped
-to one DNS zone. The token is Fernet-encrypted in PostgreSQL.
+to one DNS zone. The token is Fernet-encrypted in PostgreSQL. Account
+verification checks active token status and zone read access; successful
+DNS-01 issuance separately proves write access. PATCH keeps omitted tokens,
+allows explicit removal of the optional Zone Read token, and preserves
+account identity and linked orders.
 Lego account and certificate files exist in private temporary directories
 only while issuing; their persisted archive is encrypted.
 
-In the TLS Presets admin section create a DNS account, issue an ACME
-certificate for one or more DNS names (wildcards require DNS-01), then
+In the TLS workspace, use **DNS accounts** to create, rename, verify,
+replace write-only credentials or remove an unused DNS account. The separate
+**ACME** tab issues a certificate for one or more DNS names (wildcards require DNS-01), then
 attach the resulting TLS preset to chosen Xray node inbounds.
 The issuance endpoint enqueues an application background task and returns
 immediately; check `/api/acme/orders` to see persistent state.

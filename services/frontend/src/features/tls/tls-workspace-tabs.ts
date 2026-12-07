@@ -1,4 +1,4 @@
-export const TLS_WORKSPACE_TABS = ['catalog', 'acme', 'bindings', 'webhook'] as const
+export const TLS_WORKSPACE_TABS = ['catalog', 'dns-accounts', 'acme', 'bindings', 'webhook'] as const
 export type TlsWorkspaceTab = typeof TLS_WORKSPACE_TABS[number]
 
 /** Invalid direct links return to the catalogue, without mutating a certificate. */
