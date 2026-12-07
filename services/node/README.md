@@ -138,3 +138,18 @@ See the [shared control contract](../../shared/contracts/NODE_CONTROL.md#experim
 The official OCI binary passed native JSON, managed VLESS, reload, revoke,
 counter, WSS lease replacement, reconnect, expiry and restart tests. Actual private Rootless Docker acceptance and
 Node release remain distinct gates.
+
+### Native BlazeCore JSON editor
+
+The operator can edit bounded native BlazeCore listener JSON directly from
+the Node's existing UI with Monaco/Ace. The editor is not a permanent Xray
+converter: its own graph is encrypted at rest in WayLane PostgreSQL and
+passed only through the bilateral `blazecore.native-config.v1` WSS capability.
+The Node independently validates the supported listener/route subset and
+preflights the native binary before applying the existing CAS profile revision.
+Only the editor's explicitly authorized GET reveals credentials; ordinary Node
+metadata contains no decrypted JSON. The Node retains ownership of private
+management API, TLS material, granted subscriber identities and rollback.
+This source feature does not imply a deployed compatible Node image,
+subscribers assigned to managed XHTTP, or accepted public VPN traffic.
+Details and current constraints: [Node Control](../../shared/contracts/NODE_CONTROL.md).

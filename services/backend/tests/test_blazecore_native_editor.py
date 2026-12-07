@@ -1,0 +1,126 @@
+"""Native BlazeCore operator JSON, synthetic credentials and isolated SQL state."""
+
+import asyncio
+import hashlib
+import json
+from datetime import UTC, datetime
+from uuid import uuid4
+
+import pytest
+from cryptography.fernet import Fernet
+from fastapi import HTTPException
+from pydantic import ValidationError
+from sqlalchemy import insert, select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.db.base import Base
+from app.db.models import (
+    node_agent_blazecore_desired, node_agent_blazecore_profiles, node_agent_registrations,
+)
+from app.node_blazecore_access import BLAZE_ACCESS_CAPABILITY
+from app.node_blazecore_contract import (
+    BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_STABLE_IMAGE, blaze_pilot_config,
+)
+from app.node_blazecore_native import (
+    BLAZE_NATIVE_CAPABILITY, BlazeNativeEditorInput, decode_native_entries,
+    read_native_editor, set_native_editor, validate_native_entries,
+)
+from app.node_blazecore_profile import BLAZE_PROFILE_CAPABILITY, profile_payload, public_profile
+
+CAPABILITIES = [BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY,
+                BLAZE_PROFILE_CAPABILITY, BLAZE_NATIVE_CAPABILITY]
+
+
+def native_fixture():
+    return [{
+        "name": "fixture-proxy", "address": "127.0.0.1:12345", "transport": "tcp",
+        "protocol": {"type": "socks", "username": "synthetic-user", "password": "synthetic-secret", "udp_enabled": False},
+        "rules": [{"conditions": {"any_destination": True}, "action": "allow",
+                   "client_chain": {"protocol": {"type": "direct"}}}],
+    }]
+
+
+def test_native_input_is_bounded_and_guarded(monkeypatch):
+    entry = native_fixture()[0]
+    assert BlazeNativeEditorInput(expected_generation=1, expected_revision=0, entries=[entry]).entries == [entry]
+    assert validate_native_entries([entry], {"vless": 18443}) == ["fixture-proxy"]
+    for changed in (
+        {**entry, "name": "waylane-overwrite"},
+        {**entry, "address": "0.0.0.0:12345"},
+        {**entry, "address": "127.0.0.1:443"},
+        {**entry, "management_api": True},
+        {**entry, "protocol": {"type": "vmess"}},
+    ):
+        with pytest.raises(ValidationError):
+            BlazeNativeEditorInput(expected_generation=1, expected_revision=0, entries=[changed])
+    with pytest.raises(ValueError):
+        validate_native_entries([entry], {"vless": 12345})
+    with pytest.raises(ValidationError):
+        BlazeNativeEditorInput(expected_generation=1, expected_revision=0,
+                               entries=[entry, {**entry, "name": "duplicate", "address": "127.0.0.1:12345"}])
+    assert BlazeNativeEditorInput(expected_generation=1, expected_revision=0, entries=[]).entries == []
+
+
+def test_native_editor_encrypted_cas_and_clear(tmp_path, monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+
+    async def exercise():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/native.db")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        node = str(uuid4())
+        try:
+            async with sessions() as db:
+                await db.execute(insert(node_agent_registrations).values(
+                    node_uuid=node, secret_hash=hashlib.sha256(b"test-only").hexdigest(),
+                    invitation_id=None, display_name="native-config-qa", agent_version="test",
+                    status="approved", capabilities=CAPABILITIES, created_at=datetime.now(UTC)))
+                await db.execute(insert(node_agent_blazecore_desired).values(
+                    node_uuid=node, generation=1, applied_generation=1, action="deploy",
+                    image=BLAZE_STABLE_IMAGE, config=blaze_pilot_config(BLAZE_STABLE_IMAGE),
+                    runtime_status="running", updated_at=datetime.now(UTC)))
+                await db.commit()
+            async with sessions() as db:
+                candidate = native_fixture()
+                first = await set_native_editor(db, node, BlazeNativeEditorInput(
+                    expected_generation=1, expected_revision=0, entries=candidate))
+                assert first["revision"] == 1 and first["status"] == "pending"
+                row = (await db.execute(select(node_agent_blazecore_profiles))).mappings().one()
+                assert row["encrypted_native_config"] is not None
+                assert "synthetic-secret" not in row["encrypted_native_config"]
+                assert row["native_summary"] == {"listener_count": 1, "names": ["fixture-proxy"], "ports": [12345]}
+                assert decode_native_entries(row["encrypted_native_config"]) == candidate
+                assert (await read_native_editor(db, node)) == {"revision": 1, "entries": candidate}
+                with pytest.raises(ValueError, match="capability"):
+                    await profile_payload(db, dict(row), native_capable=False)
+                payload = await profile_payload(db, dict(row), native_capable=True)
+                assert payload["native_entries"] == candidate
+                assert "encrypted_native_config" not in public_profile(dict(row))
+                assert "native_entries" not in public_profile(dict(row))
+            async with sessions() as db:
+                with pytest.raises(HTTPException) as stale:
+                    await set_native_editor(db, node, BlazeNativeEditorInput(
+                        expected_generation=1, expected_revision=0, entries=[]))
+                assert stale.value.status_code == 409
+                await db.rollback()
+            async with sessions() as db:
+                second = await set_native_editor(db, node, BlazeNativeEditorInput(
+                    expected_generation=1, expected_revision=1, entries=[]))
+                assert second["revision"] == 2
+                row = (await db.execute(select(node_agent_blazecore_profiles))).mappings().one()
+                assert row["encrypted_native_config"] is None and row["native_summary"] is None
+                assert (await read_native_editor(db, node)) == {"revision": 2, "entries": []}
+                assert (await profile_payload(db, dict(row), native_capable=True))["native_entries"] == []
+        finally:
+            await engine.dispose()
+    asyncio.run(exercise())
+
+
+def test_encrypted_state_rejects_mismatched_key(monkeypatch):
+    from app.operation.tls_presets import encrypt_private_key
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+    raw = encrypt_private_key(json.dumps(native_fixture()))
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+    with pytest.raises(ValueError, match="unavailable"):
+        decode_native_entries(raw)

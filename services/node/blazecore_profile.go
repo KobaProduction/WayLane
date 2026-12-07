@@ -27,11 +27,12 @@ const blazeProfileKind = "blazecore_config"
 const blazeProfileResultKind = "blazecore_config_result"
 
 type blazeProfile struct {
-	Revision    int            `json:"revision"`
-	Host        *string        `json:"host"`
-	Ports       map[string]int `json:"ports"`
-	Certificate string         `json:"certificate,omitempty"`
-	PrivateKey  string         `json:"private_key,omitempty"`
+	Revision      int              `json:"revision"`
+	Host          *string          `json:"host"`
+	Ports         map[string]int   `json:"ports"`
+	Certificate   string           `json:"certificate,omitempty"`
+	PrivateKey    string           `json:"private_key,omitempty"`
+	NativeEntries []map[string]any `json:"native_entries"`
 }
 
 type blazeProfileJournal struct {
@@ -42,6 +43,7 @@ type blazeProfileJournal struct {
 	Epoch            string   `json:"epoch,omitempty"`
 	NativeGeneration uint64   `json:"native_generation,omitempty"`
 	Protocols        []string `json:"protocols,omitempty"`
+	NativeConfig     bool     `json:"native_config,omitempty"`
 }
 
 type blazeProfileEngine interface {
@@ -85,6 +87,9 @@ func decodeBlazeProfile(message *controlEnvelope) (blazeProfile, error) {
 	if err = decoder.Decode(&trailing); err != io.EOF {
 		return p, errors.New("invalid BlazeCore profile")
 	}
+	if err := validateBlazeNative(p.NativeEntries, p.Ports); err != nil {
+		return p, err
+	}
 	if len(p.Ports) == 0 {
 		if p.Host != nil || p.Certificate != "" || p.PrivateKey != "" {
 			return p, errors.New("disabled profile contains TLS material")
@@ -123,7 +128,8 @@ func materializeBlazeProfile(p blazeProfile, secret string) ([]byte, error) {
 		return nil, err
 	}
 	if len(p.Ports) == 0 {
-		return raw, nil
+		entries = append(entries, p.NativeEntries...)
+		return json.Marshal(entries)
 	}
 	// Inline named PEMs are native BlazeCore entries. They live only inside
 	// the owner-only file and never in Docker command arguments.
@@ -149,6 +155,7 @@ func materializeBlazeProfile(p blazeProfile, secret string) ([]byte, error) {
 			}},
 		})
 	}
+	entries = append(entries, p.NativeEntries...)
 	return json.Marshal(entries)
 }
 
@@ -252,6 +259,9 @@ func (d *blazeCoreDriver) ApplyProfile(ctx context.Context, message *controlEnve
 	if err != nil {
 		return blazeProfileFailure(p.Revision, "profile_unavailable")
 	}
+	if j.NativeConfig && p.NativeEntries == nil {
+		return blazeProfileFailure(p.Revision, "invalid_profile")
+	}
 	if p.Revision < j.Revision {
 		return blazeProfileFailure(p.Revision, "stale_profile")
 	}
@@ -298,7 +308,7 @@ func (d *blazeCoreDriver) ApplyProfile(ctx context.Context, message *controlEnve
 		return blazeProfileFailure(p.Revision, "profile_preflight")
 	}
 	j = blazeProfileJournal{Revision: p.Revision, Hash: hash, Status: "pending", Epoch: current.Epoch,
-		NativeGeneration: *current.Generation}
+		NativeGeneration: *current.Generation, NativeConfig: len(p.NativeEntries) > 0}
 	for _, protocol := range []string{"vless", "vmess", "trojan"} {
 		if _, ok := p.Ports[protocol]; ok {
 			j.Protocols = append(j.Protocols, protocol)

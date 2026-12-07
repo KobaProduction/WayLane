@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import type { NodeRegistration } from './node-registry-types'
+import { NodeBlazeCoreNativeEditor } from './node-blazecore-native-editor'
 
 export const BLAZE_STABLE_IMAGE = 'ghcr.io/arthurkoba/blazecore@sha256:dd39f14b937ac842ee9dc280b0d3acd541338b75897a5b50fea21eedde3b14c3'
 export const BLAZE_NIGHTLY_IMAGE = 'ghcr.io/arthurkoba/blazecore@sha256:bcc5ab8a7e82f2e78172a577c3c463a28659e8505e70e26b685de3b31df40777'
@@ -54,6 +55,7 @@ export function NodeBlazeCorePanel({ node, canManage, canReadGroups, canReadPres
   const base = '/api/node-registry/nodes/' + node.node_uuid + '/blazecore'
   const supported = node.capabilities.includes('blazecore.private-socks.v1')
   const releaseSelectionSupported = node.capabilities.includes('blazecore.release-selection.v1')
+  const nativeEditorSupported = node.capabilities.includes('blazecore.native-config.v1')
   const managed = ['blazecore.management.v1', 'blazecore.access.v1', 'blazecore.profile.v1'].every(c => node.capabilities.includes(c))
   const [lifecycle, setLifecycle] = useState<Lifecycle | null>(null)
   const [releaseSelection, setReleaseSelection] = useState<BlazeReleaseSelection>('stable')
@@ -234,6 +236,9 @@ export function NodeBlazeCorePanel({ node, canManage, canReadGroups, canReadPres
         </div>}
       </section>
     </div>}
+    {nativeEditorSupported && running && managed && profile && canManage && canBindTLS && lifecycle &&
+      <NodeBlazeCoreNativeEditor base={base} generation={lifecycle.generation} revision={profile.revision}
+        disabled={busy || error || profile.status === 'pending'} onApplied={refresh} />}
     {lifecycle?.configured && <div className="rounded-md border">
       <Button type="button" variant="ghost" className="w-full justify-between px-3 text-sm" aria-expanded={showUsage}
         onClick={() => setShowUsage(value => !value)}>{t('nodes.eventTable.traffic')} <span aria-hidden>{showUsage ? '−' : '+'}</span></Button>

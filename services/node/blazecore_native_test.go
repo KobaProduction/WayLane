@@ -1,0 +1,147 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func nativeTestEntries(t *testing.T) []map[string]any {
+	t.Helper()
+	var entries []map[string]any
+	if err := json.Unmarshal([]byte(`[
+      {"name":"synthetic-xhttp","address":"127.0.0.1:30001","transport":"tcp",
+       "protocol":{"type":"xhttp","path":"/synthetic","mode":"packet-up",
+         "protocol":{"type":"vless","managed_users":true,"udp_enabled":true}},
+       "rules":[{"conditions":{"ip_cidr":["127.0.0.0/8"]},"action":"block"},
+         {"conditions":{"any_destination":true},"action":"allow","client_chain":{"protocol":{"type":"direct"}}}]},
+      {"name":"synthetic-mixed","address":"127.0.0.1:30002","transport":"tcp",
+       "protocol":{"type":"mixed","username":"fixture","password":"fixture-password","udp_enabled":false},
+       "rules":[{"conditions":{"any_destination":true},"action":"block"}]}
+    ]`), &entries); err != nil {
+		t.Fatal(err)
+	}
+	return entries
+}
+
+func TestBlazeNativeProfileValidation(t *testing.T) {
+	for name, mutate := range map[string]func([]map[string]any){
+		"management":          func(v []map[string]any) { v[0]["clash_api_path"] = "/tmp/admin.sock" },
+		"public bind":         func(v []map[string]any) { v[0]["address"] = "0.0.0.0:30001" },
+		"local proxy exposed": func(v []map[string]any) { v[1]["address"] = "10.0.0.1:30002" },
+		"reserved name":       func(v []map[string]any) { v[0]["name"] = "waylane-blazecore-pilot" },
+		"duplicate port":      func(v []map[string]any) { v[1]["address"] = "127.0.0.1:30001" },
+		"static vless":        func(v []map[string]any) { nativeMap(nativeMap(v[0]["protocol"])["protocol"])["user_id"] = testSubjectA },
+		"missing auth":        func(v []map[string]any) { delete(nativeMap(v[1]["protocol"]), "password") },
+		"rule source": func(v []map[string]any) {
+			nativeMap(v[0]["rules"].([]any)[0])["conditions"] = map[string]any{"path": "/etc/passwd"}
+		},
+		"missing terminal rule": func(v []map[string]any) { v[0]["rules"] = v[0]["rules"].([]any)[:1] },
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := nativeTestEntries(t)
+			mutate(v)
+			if validateBlazeNative(v, nil) == nil {
+				t.Fatal("unsafe graph accepted")
+			}
+		})
+	}
+	v := nativeTestEntries(t)
+	if err := validateBlazeNative(v, map[string]int{"vless": 18443}); err != nil {
+		t.Fatal(err)
+	}
+	if validateBlazeNative(v, map[string]int{"vless": 30001}) == nil {
+		t.Fatal("TLS port collision accepted")
+	}
+}
+
+func TestBlazeNativeProfileMaterialize(t *testing.T) {
+	binary := os.Getenv("BLAZECORE_TEST_BINARY")
+	if binary == "" {
+		t.Skip("verified Stable binary required")
+	}
+	cert, key, _ := blazeTestCertificate(t)
+	host := blazeTestHostname
+	p, err := decodeBlazeProfile(blazeProfileMessage(t, 1, &host, map[string]int{"vless": 18443}, cert, key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.NativeEntries = nativeTestEntries(t)
+	secret, err := newBlazeSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := materializeBlazeProfile(p, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp("", "bc-native-check-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	raw = []byte(strings.ReplaceAll(strings.ReplaceAll(string(raw), blazeContainerSocketDir, dir), "0.0.0.0:", "127.0.0.1:"))
+	config := filepath.Join(dir, "config.json")
+	if err = writeBlazePrivate(config, raw); err != nil {
+		t.Fatal(err)
+	}
+	if err = exec.Command(binary, "check", config).Run(); err != nil {
+		t.Fatal("native graph rejected", err)
+	}
+}
+
+func TestBlazeNativeOnlyWithoutTLSProfile(t *testing.T) {
+	entries := nativeTestEntries(t)
+	encodedEntries := make([]any, len(entries))
+	for i, entry := range entries {
+		encodedEntries[i] = entry
+	}
+	wire := map[string]any{"revision": float64(1), "ports": map[string]any{},
+		"host": nil, "native_entries": encodedEntries}
+	message, err := newControlMessage(testSubjectA, blazeProfileKind, blazeCoreID, 1, wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	message.Operation = "reload"
+	profile, err := decodeBlazeProfile(message)
+	if err != nil {
+		t.Fatal("native-only profile rejected", err)
+	}
+	if len(profile.NativeEntries) != len(entries) {
+		t.Fatal("native-only entries lost")
+	}
+	secret, err := newBlazeSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := materializeBlazeProfile(profile, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var materialized []map[string]any
+	if err := json.Unmarshal(raw, &materialized); err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, entry := range materialized {
+		if entry["name"] == "synthetic-xhttp" || entry["name"] == "synthetic-mixed" {
+			found++
+		}
+	}
+	if found != len(entries) {
+		t.Fatal("native-only listeners missing from materialized config")
+	}
+	wire["native_entries"] = []any{}
+	cleared, err := newControlMessage(testSubjectA, blazeProfileKind, blazeCoreID, 1, wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleared.Operation = "reload"
+	p, err := decodeBlazeProfile(cleared)
+	if err != nil || p.NativeEntries == nil || len(p.NativeEntries) != 0 {
+		t.Fatal("explicit native-only clear was not preserved")
+	}
+}

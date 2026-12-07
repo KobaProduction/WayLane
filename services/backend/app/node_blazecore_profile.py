@@ -3,6 +3,7 @@
 A profile is desired configuration, not listener readiness or a commercial
 entitlement. Secrets are materialized only for an authenticated Node frame.
 """
+import json
 from datetime import UTC, datetime
 import re
 from typing import Annotated, Literal
@@ -83,13 +84,20 @@ async def load_certificate(db: AsyncSession, preset_id: str, host: str) -> tuple
     return dict(row), key
 
 
-async def profile_payload(db: AsyncSession, row: dict) -> dict:
+async def profile_payload(db: AsyncSession, row: dict, *, native_capable: bool = False) -> dict:
     body = {"revision": row["revision"], "host": row["host"], "ports": row["ports"]}
     if row["ports"]:
         cert, key = await load_certificate(db, row["preset_id"], row["host"])
         if cert["revision"] != row["certificate_revision"]:
             raise ValueError("TLS preset revision changed; reapply profile")
         body.update(certificate=cert["certificate_pem"], private_key=key)
+    if row.get("encrypted_native_config") and not native_capable:
+        raise ValueError("Native BlazeCore config capability required")
+    if native_capable:
+        from app.node_blazecore_native import decode_native_entries
+        body["native_entries"] = decode_native_entries(row.get("encrypted_native_config"))
+        if len(json.dumps(body, separators=(",", ":")).encode()) > 170_000:
+            raise ValueError("Native profile exceeds wire limit")
     return body
 
 
@@ -98,7 +106,7 @@ def public_profile(row: dict | None) -> dict:
         return {"configured": False, "revision": 0, "ports": {}, "experimental": True}
     return {k: row[k] for k in ("generation", "revision", "applied_revision", "host", "ports",
                                 "preset_id", "certificate_revision", "status", "last_error", "reported_at")} | {
-        "configured": True, "experimental": True,
+        "configured": True, "experimental": True, "native_summary": row.get("native_summary"),
     }
 
 

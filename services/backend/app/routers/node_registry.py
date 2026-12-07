@@ -10,7 +10,7 @@ from ipaddress import IPv4Address, IPv6Address, ip_address, ip_network
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.exc import IntegrityError
@@ -39,6 +39,9 @@ from app.db.tls import agent_tls_bindings, tls_presets
 from app.models.admin import AdminDetails
 from app.node_awg_contract import AWG_ENDPOINT_CAPABILITY, requires_peer_endpoint, validate_peer_endpoint
 from app.node_blazecore_access import BLAZE_ACCESS_CAPABILITY, invalidate_blaze_billing, lock_running_blaze
+from app.node_blazecore_native import (
+    BlazeNativeEditorInput, read_native_editor, set_native_editor,
+)
 from app.node_blazecore_profile import (
     BLAZE_PROFILE_CAPABILITY, BlazeProfileInput, load_certificate, public_profile,
 )
@@ -1262,6 +1265,10 @@ async def set_blazecore_profile(
     revision = old["revision"] if old else 0
     if revision != body.expected_revision or revision >= BLAZE_MAX_GENERATION:
         raise HTTPException(409, "Reload current profile revision")
+    if old and old.get("encrypted_native_config"):
+        native_ports = (old.get("native_summary") or {}).get("ports", [])
+        if set(body.ports.values()) & set(native_ports):
+            raise HTTPException(422, "TLS ports collide with the native configuration")
     certificate_revision = None
     if body.ports:
         try:
@@ -1282,6 +1289,26 @@ async def set_blazecore_profile(
     await db.commit()
     return {"generation": body.expected_generation, "revision": revision + 1, "status": "pending"}
 
+
+
+@node_registry_router.get("/nodes/{node_uuid}/blazecore/native")
+async def get_blazecore_native_editor(
+    node_uuid: UUID, response: Response, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("nodes", "update_core")),
+    _cores_admin: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    # This explicit privileged request contains credentials. Never cache it.
+    response.headers["Cache-Control"] = "no-store"
+    return await read_native_editor(db, str(node_uuid))
+
+
+@node_registry_router.put("/nodes/{node_uuid}/blazecore/native")
+async def update_blazecore_native_editor(
+    node_uuid: UUID, body: BlazeNativeEditorInput, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("nodes", "update_core")),
+    _cores_admin: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    return await set_native_editor(db, str(node_uuid), body)
 
 
 class BlazeGroupInput(BaseModel):

@@ -1,0 +1,115 @@
+import { useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+import { $fetch } from '@/service/http'
+import { Button } from '@/components/ui/button'
+import { CodeEditorPanel } from '@/components/common/code-editor-panel'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
+
+type NativeSnapshot = { revision: number; entries: Record<string, unknown>[] }
+
+type Props = {
+  base: string
+  generation: number
+  revision: number
+  disabled: boolean
+  onApplied: () => Promise<void>
+}
+
+/** Explicit operator action: never fetch or cache credential-bearing JSON in a list view. */
+export function NodeBlazeCoreNativeEditor({ base, generation, revision, disabled, onApplied }: Props) {
+  const { t } = useTranslation()
+  const tr = (key: string) => t('nodes.blazecore.' + key)
+  const [open, setOpen] = useState(false)
+  const [draft, setDraft] = useState('[]')
+  const [loadedRevision, setLoadedRevision] = useState<number | null>(null)
+  const [original, setOriginal] = useState('[]')
+  const [pending, setPending] = useState(false)
+  const [loadError, setLoadError] = useState(false)
+  const [confirm, setConfirm] = useState(false)
+  const parsed = useMemo(() => {
+    try {
+      const entries: unknown = JSON.parse(draft)
+      if (!Array.isArray(entries) || entries.length > 32 || entries.some(v => !v || typeof v !== 'object' || Array.isArray(v))) return null
+      return entries as Record<string, unknown>[]
+    } catch { return null }
+  }, [draft])
+
+  const canSave = !disabled && !pending && !loadError && loadedRevision !== null &&
+    revision === loadedRevision && parsed !== null && original !== draft
+
+  async function load() {
+    if (disabled) return
+    setOpen(true); setLoadError(false); setPending(true); setLoadedRevision(null)
+    try {
+      const snapshot = await $fetch<NativeSnapshot>(base + '/native')
+      const formatted = JSON.stringify(snapshot.entries, null, 2)
+      setDraft(formatted); setOriginal(formatted); setLoadedRevision(snapshot.revision)
+    } catch {
+      setLoadError(true)
+      toast.error(tr('nativeLoadFailed'))
+    } finally { setPending(false) }
+  }
+
+  function close() {
+    if (pending) return
+    setOpen(false); setConfirm(false); setDraft('[]'); setOriginal('[]'); setLoadedRevision(null)
+  }
+
+  async function apply() {
+    if (!canSave || parsed === null || loadedRevision === null) return
+    setPending(true)
+    try {
+      await $fetch(base + '/native', { method: 'PUT', body: {
+        expected_generation: generation, expected_revision: loadedRevision, entries: parsed,
+      } })
+      toast.success(tr('queued'))
+      setPending(false); close()
+      await onApplied()
+    } catch {
+      setPending(false); setConfirm(false)
+      toast.error(tr('nativeSaveFailed'))
+    }
+  }
+
+  return <section className="space-y-2 border-t pt-4" aria-label={tr('nativeTitle')}>
+    <h3 className="text-sm font-semibold">{tr('nativeTitle')}</h3>
+    <p className="text-xs text-muted-foreground">{tr('nativeDescription')}</p>
+    <Button size="sm" variant="outline" disabled={disabled} onClick={() => void load()}>{tr('nativeOpen')}</Button>
+    <Dialog open={open} onOpenChange={value => { if (!value) close() }}>
+      <DialogContent className="flex max-h-[92dvh] w-[calc(100vw-1.5rem)] max-w-5xl min-w-0 flex-col overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{tr('nativeTitle')}</DialogTitle>
+          <DialogDescription>{tr('nativeWarning')}</DialogDescription>
+        </DialogHeader>
+        {pending && loadedRevision === null ? <p role="status" className="text-sm text-muted-foreground">{tr('nativeLoading')}</p> : null}
+        {loadError ? <p role="alert" className="text-sm text-destructive">{tr('nativeLoadFailed')}</p> : null}
+        {!loadError && loadedRevision !== null ? <>
+          <p className="text-xs text-muted-foreground">{tr('revision')}: {loadedRevision}</p>
+          <CodeEditorPanel value={draft} onChange={setDraft} language="json" readOnly={pending}
+            enableFullscreen dialogOpen={open}
+            embeddedContainerClassName="h-[46dvh] min-h-56 sm:h-[58dvh]" />
+          {parsed === null ? <p role="alert" className="text-xs text-destructive">{tr('nativeInvalid')}</p> : null}
+          {revision !== loadedRevision ? <p role="alert" className="text-xs text-destructive">{tr('nativeStale')}</p> : null}
+        </> : null}
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={pending} onClick={close}>{tr('cancel')}</Button>
+          <Button type="button" disabled={!canSave} onClick={() => setConfirm(true)}>{tr('nativeApply')}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+    <AlertDialog open={confirm} onOpenChange={setConfirm}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{tr('nativeApply')}</AlertDialogTitle>
+          <AlertDialogDescription>{tr('nativeConfirm')}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={pending}>{tr('cancel')}</AlertDialogCancel>
+          <AlertDialogAction disabled={!canSave} onClick={event => { event.preventDefault(); void apply() }}>{tr('confirm')}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  </section>
+}

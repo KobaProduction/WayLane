@@ -234,6 +234,7 @@ def test_blaze_profile_migration_preserves_usage(tmp_path):
 
     old = load("7b2e9c04a613_blazecore_access_usage.py")
     new = load("9c31a7de620b_blazecore_profiles.py")
+    editor = load("e42b81d3f0ac_blazecore_native_config.py")
     engine = create_engine(f"sqlite:///{tmp_path}/migration.db")
     try:
         with engine.begin() as conn:
@@ -247,8 +248,15 @@ def test_blaze_profile_migration_preserves_usage(tmp_path):
             new.upgrade()
             assert {c["name"] for c in inspect(conn).get_columns(node_agent_blazecore_usage.name)} == {
                 c.name for c in node_agent_blazecore_usage.columns}
+            existing_columns = {c["name"] for c in inspect(conn).get_columns(node_agent_blazecore_profiles.name)}
+            native_columns = {"encrypted_native_config", "native_summary"}
+            assert existing_columns == {c.name for c in node_agent_blazecore_profiles.columns} - native_columns
+            editor.op = Operations(MigrationContext.configure(conn))
+            editor.upgrade()
             assert {c["name"] for c in inspect(conn).get_columns(node_agent_blazecore_profiles.name)} == {
                 c.name for c in node_agent_blazecore_profiles.columns}
+            editor.downgrade()
+            assert {c["name"] for c in inspect(conn).get_columns(node_agent_blazecore_profiles.name)} == existing_columns
             new.downgrade()
             assert {c["name"] for c in inspect(conn).get_columns(node_agent_blazecore_usage.name)} == before
             assert "preserved_xray" in inspect(conn).get_table_names()
