@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { $fetch } from '@/service/http'
 import { Button } from '@/components/ui/button'
+import { Textarea } from '@/components/ui/textarea'
 import { CodeEditorPanel } from '@/components/common/code-editor-panel'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
@@ -28,6 +29,7 @@ export function NodeBlazeCoreNativeEditor({ base, generation, revision, disabled
   const [pending, setPending] = useState(false)
   const [loadError, setLoadError] = useState(false)
   const [confirm, setConfirm] = useState(false)
+  const [plainInput, setPlainInput] = useState(false)
   const parsed = useMemo(() => {
     try {
       const entries: unknown = JSON.parse(draft)
@@ -54,7 +56,7 @@ export function NodeBlazeCoreNativeEditor({ base, generation, revision, disabled
 
   function close() {
     if (pending) return
-    setOpen(false); setConfirm(false); setDraft('[]'); setOriginal('[]'); setLoadedRevision(null)
+    setOpen(false); setConfirm(false); setPlainInput(false); setDraft('[]'); setOriginal('[]'); setLoadedRevision(null)
   }
 
   async function apply() {
@@ -86,10 +88,20 @@ export function NodeBlazeCoreNativeEditor({ base, generation, revision, disabled
         {pending && loadedRevision === null ? <p role="status" className="text-sm text-muted-foreground">{tr('nativeLoading')}</p> : null}
         {loadError ? <p role="alert" className="text-sm text-destructive">{tr('nativeLoadFailed')}</p> : null}
         {!loadError && loadedRevision !== null ? <>
-          <p className="text-xs text-muted-foreground">{tr('revision')}: {loadedRevision}</p>
-          <CodeEditorPanel value={draft} onChange={setDraft} language="json" readOnly={pending}
-            enableFullscreen dialogOpen={open}
-            embeddedContainerClassName="h-[46dvh] min-h-56 sm:h-[58dvh]" />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-muted-foreground">{tr('revision')}: {loadedRevision}</p>
+            <Button type="button" size="sm" variant="outline" disabled={pending}
+              onClick={() => setPlainInput(value => !value)}>
+              {tr(plainInput ? 'nativeCodeMode' : 'nativePlainMode')}
+            </Button>
+          </div>
+          {plainInput ? <Textarea aria-label={tr('nativePlainMode')} value={draft}
+            onChange={event => setDraft(event.target.value)} disabled={pending} spellCheck={false}
+            autoCapitalize="off" autoComplete="off" autoCorrect="off" rows={18}
+            className="h-[46dvh] min-h-56 resize-y font-mono text-xs sm:h-[58dvh]" /> :
+            <CodeEditorPanel value={draft} onChange={setDraft} language="json" readOnly={pending}
+              enableFullscreen dialogOpen={open}
+              embeddedContainerClassName="h-[46dvh] min-h-56 sm:h-[58dvh]" />}
           {parsed === null ? <p role="alert" className="text-xs text-destructive">{tr('nativeInvalid')}</p> : null}
           {revision !== loadedRevision ? <p role="alert" className="text-xs text-destructive">{tr('nativeStale')}</p> : null}
         </> : null}
