@@ -165,6 +165,8 @@ def _run_lego(
             args.extend(("--domains", domain))
         # Do not pass account credentials on the command line or in logs.
         process_env = {key: value for key, value in os.environ.items() if not key.startswith("CF_")}
+        if not process_env.get("LEGO_DNS_RESOLVERS", "").strip():
+            process_env.pop("LEGO_DNS_RESOLVERS", None)
         process_env["CF_DNS_API_TOKEN"] = dns_token
         if zone_token:
             process_env["CF_ZONE_API_TOKEN"] = zone_token

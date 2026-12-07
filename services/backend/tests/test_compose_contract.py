@@ -128,6 +128,8 @@ def test_split_apps_do_not_bundle_postgres_or_other_service():
     assert adapter_env["DEPLOYMENT_ENVIRONMENT"] == environment["DEPLOYMENT_ENVIRONMENT"]
     assert environment["LEGO_DNS_PROPAGATION_DISABLE_ANS"] == "${LEGO_DNS_PROPAGATION_DISABLE_ANS:-false}"
     assert adapter_env["LEGO_DNS_PROPAGATION_DISABLE_ANS"] == environment["LEGO_DNS_PROPAGATION_DISABLE_ANS"]
+    assert environment["LEGO_DNS_RESOLVERS"] == "${LEGO_DNS_RESOLVERS:-}"
+    assert adapter_env["LEGO_DNS_RESOLVERS"] == environment["LEGO_DNS_RESOLVERS"]
     assert environment["WAYLANE_DEV_ALLOW_UNPAID_SUBSCRIPTIONS"] == "${WAYLANE_DEV_ALLOW_UNPAID_SUBSCRIPTIONS:-false}"
     assert adapter_env["WAYLANE_DEV_ALLOW_UNPAID_SUBSCRIPTIONS"] == environment["WAYLANE_DEV_ALLOW_UNPAID_SUBSCRIPTIONS"]
     assert "OTEL_SERVICE_NAMESPACE" not in environment

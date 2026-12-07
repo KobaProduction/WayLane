@@ -358,6 +358,9 @@ query authoritative nameservers directly, set the native Lego option
 The default is false. This disables only local authoritative propagation
 waiting; recursive checks and CA domain-ownership validation remain enabled.
 Do not enable it as a blanket default or disable CA TLS verification.
+If the system resolver cannot see current challenge records, use the native
+`LEGO_DNS_RESOLVERS` setting with a comma-separated list of working
+recursive resolvers (e.g. `1.1.1.1:53,8.8.8.8:53`). Empty uses Lego defaults.
 
 A Cloudflare token needs Zone/DNS:Edit and Zone/Zone:Read, ideally scoped
 to one DNS zone. The token is Fernet-encrypted in PostgreSQL. Account
