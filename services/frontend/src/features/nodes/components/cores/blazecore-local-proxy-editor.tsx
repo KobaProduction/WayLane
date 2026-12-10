@@ -10,13 +10,17 @@ type Editor = { id: string; name: string; revision: number; items: ProxyEntry[] 
 type Draft = { name: string; kind: 'mixed' | 'socks'; port: string; username: string; password: string }
 const emptyDraft: Draft = { name: '', kind: 'mixed', port: '', username: '', password: '' }
 
-export default function BlazeCoreLocalProxyEditor({ configId, onSaved }: { configId: string; onSaved: () => void }) {
+export default function BlazeCoreLocalProxyEditor({ configId, onSaved, onDirtyChange, totalListenerCount }: { configId: string; onSaved: () => void; onDirtyChange?: (dirty: boolean) => void; totalListenerCount?: number }) {
   const [document, setDocument] = useState<Editor | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
   const [editing, setEditing] = useState<ProxyEntry | 'new' | null>(null)
   const [draft, setDraft] = useState<Draft>(emptyDraft)
+  const [initialDraft, setInitialDraft] = useState<Draft>(emptyDraft)
   const [saving, setSaving] = useState(false)
+  useEffect(() => {
+    onDirtyChange?.(editing !== null && JSON.stringify(draft) !== JSON.stringify(initialDraft))
+  }, [editing, draft, initialDraft, onDirtyChange])
   const url = `/api/core-configurations/blazecore/${configId}/local-proxies`
   const refresh = useCallback(async () => {
     setLoading(true)
@@ -29,9 +33,12 @@ export default function BlazeCoreLocalProxyEditor({ configId, onSaved }: { confi
 
   function openEditor(item: ProxyEntry | 'new') {
     setEditing(item)
-    if (item === 'new') setDraft(emptyDraft)
-    else setDraft({ name: item.name, kind: item.kind, port: item.address.split(':').slice(-1)[0] ?? '',
-                    username: '', password: '' })
+    const next = item === 'new' ? emptyDraft : {
+      name: item.name, kind: item.kind, port: item.address.split(':').slice(-1)[0] ?? '',
+      username: '', password: '',
+    }
+    setDraft(next)
+    setInitialDraft(next)
   }
   const port = Number(draft.port)
   const validPort = /^\d+$/.test(draft.port) && Number.isInteger(port) && port >= 1024 && port <= 65535
@@ -63,19 +70,22 @@ export default function BlazeCoreLocalProxyEditor({ configId, onSaved }: { confi
     finally { setSaving(false) }
   }
 
-  return <section className="space-y-3 rounded-lg border p-3" aria-label="Редактор локальных прокси BlazeCore">
+  return <section className="space-y-3" aria-label="Редактор локальных прокси BlazeCore">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div>
-        <h3 className="font-semibold">{document?.name ?? 'Редактор BlazeCore'}</h3>
-        <p className="text-xs text-muted-foreground">Mixed и SOCKS — отдельные поля. Пароль никогда не читается из Backend, при редактировании пустое поле сохраняет прежний пароль.</p>
+        <h3 className="font-semibold">Локальные inbound</h3>
+        <p className="text-xs text-muted-foreground">Mixed и SOCKS доступны для редактирования. Секреты не читаются из Backend; пустые поля при редактировании сохраняют прежний логин и пароль.</p>
       </div>
-      <Button variant="outline" size="sm" disabled={loading} onClick={() => void refresh()}>Обновить</Button>
+      <Button variant="outline" size="sm" disabled={loading || editing !== null} onClick={() => void refresh()}>Обновить соединения</Button>
     </div>
     {loadError && <p role="alert" className="text-sm text-destructive">Не удалось загрузить документ или нет прав редактирования.</p>}
     {loading && <p role="status" className="text-sm text-muted-foreground">Загрузка…</p>}
     {document && !loading && <>
+      {(totalListenerCount ?? document.items.length) > document.items.length && <p role="status" className="rounded-md border bg-muted/40 p-3 text-sm text-muted-foreground">
+        Показаны {document.items.length} из {totalListenerCount} inbound. Остальные протоколы сохранены в документе, но пока недоступны для редактирования в этой форме.
+      </p>}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-sm text-muted-foreground">Ревизия v{document.revision} · изменения не применяются к Node автоматически.</span>
+        <span className="text-sm text-muted-foreground">Ревизия v{document.revision} · только сохранённый документ, без применения к Node.</span>
         <Button size="sm" onClick={() => openEditor('new')}>Добавить Mixed/SOCKS inbound</Button>
       </div>
       {document.items.length === 0 && <p className="text-sm text-muted-foreground">Локальных Mixed/SOCKS inbound пока нет.</p>}
