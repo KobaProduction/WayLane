@@ -15,7 +15,11 @@ from uuid import uuid4
 from sqlalchemy import func, insert, select
 
 ROOT = Path(__file__).resolve().parents[2]
-RUNTIME = ROOT / ".runtime/ui-review"
+DEFAULT_RUNTIME = ROOT / ".runtime/ui-review"
+AGENT_RUNTIME = ROOT / ".runtime/agent-local"
+RUNTIME = Path(os.environ.get("WAYLANE_UI_REVIEW_RUNTIME_DIR", str(DEFAULT_RUNTIME)))
+if RUNTIME not in (DEFAULT_RUNTIME, AGENT_RUNTIME):
+    raise SystemExit("UI review runtime must be one of the two approved local fixture paths")
 DATABASE = RUNTIME / "waylane-ui-review.sqlite3"
 CREDENTIALS = RUNTIME / "owner-credentials.json"
 EXPECTED_DSN = f"sqlite+aiosqlite:///{DATABASE}"
@@ -24,15 +28,21 @@ if os.environ.get("WAYLANE_UI_REVIEW_BOOTSTRAP") != "yes":
     raise SystemExit("Isolated UI review bootstrap must be explicitly enabled")
 if os.environ.get("SQLALCHEMY_DATABASE_URL") != EXPECTED_DSN:
     raise SystemExit("Refusing non-isolated UI review database URL")
-if RUNTIME.is_symlink() or DATABASE.is_symlink() or CREDENTIALS.is_symlink():
+if (RUNTIME.parent.is_symlink() or RUNTIME.is_symlink()
+        or DATABASE.is_symlink() or CREDENTIALS.is_symlink()):
     raise SystemExit("Symlinked UI review paths are not permitted")
 
-from app.db.base import Base, SessionLocal, engine  # noqa: E402
-from app.db.models import (  # noqa: E402
-    Admin, AdminRole, JWT, Settings, System,
-    node_agent_events, node_agent_registrations,
+from app.db.base import Base, SessionLocal, engine
+from app.db.models import (
+    JWT,
+    Admin,
+    AdminRole,
+    Settings,
+    System,
+    node_agent_events,
+    node_agent_registrations,
 )
-from app.models.admin import hash_password  # noqa: E402
+from app.models.admin import hash_password
 
 
 async def main() -> None:

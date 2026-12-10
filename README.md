@@ -53,6 +53,9 @@ ancestries; their historical paths are unchanged. Historical commits remain avai
 former standalone repositories were retired. Do not restore their links
 in current runtime or release consumers.
 Read docs/deployment/README.md for gates and topology.
+For **local live editor development** (real FastAPI + Vite HMR, synthetic SQLite
+and Internal Playwright, no Docker or live VPN), follow
+[scripts/ui-review/README.md](scripts/ui-review/README.md).
 For all-in-one and external-dependency Compose variants, use the
 [deployment contracts](deploy/compose/README.md).
 

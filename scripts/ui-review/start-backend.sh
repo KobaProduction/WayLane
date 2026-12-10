@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# Use a dedicated fresh agent fixture without altering historical UI-review data.
+RUNTIME="${WAYLANE_UI_REVIEW_RUNTIME_DIR:-$ROOT/.runtime/ui-review}"
+case "$RUNTIME" in
+  "$ROOT/.runtime/ui-review"|"$ROOT/.runtime/agent-local") ;;
+  *) echo "Refusing non-local UI review runtime: $RUNTIME" >&2; exit 2 ;;
+esac
+[[ ! -L "$ROOT/.runtime" && ! -L "$RUNTIME" ]] || { echo "Symlinked runtime refused" >&2; exit 2; }
+umask 077
 cd "$ROOT/services/backend"
-export SQLALCHEMY_DATABASE_URL="sqlite+aiosqlite:///$ROOT/.runtime/ui-review/waylane-ui-review.sqlite3"
+export SQLALCHEMY_DATABASE_URL="sqlite+aiosqlite:///$RUNTIME/waylane-ui-review.sqlite3"
 export NATS_ENABLED=false
 export TESTING=true
 export DOCS=false
@@ -10,7 +18,7 @@ export OTEL_SDK_DISABLED=true
 WAYLANE_UI_REVIEW_BOOTSTRAP=yes PYTHONPATH=. .venv/bin/python "$ROOT/scripts/ui-review/seed.py"
 # Local-only synthetic Fernet vault, separate from every Coolify/production key.
 # It remains in the ignored isolated fixture, never in Git or command output.
-VAULT_FILE="$ROOT/.runtime/ui-review/vault.key"
+VAULT_FILE="$RUNTIME/vault.key"
 if [[ ! -e "$VAULT_FILE" ]]; then
   .venv/bin/python - "$VAULT_FILE" <<'PYVAULT'
 import os, sys
