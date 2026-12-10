@@ -33,11 +33,12 @@ const PROTOCOLS = ['vless', 'vmess', 'trojan'] as const
 type Protocol = typeof PROTOCOLS[number]
 type Ports = Partial<Record<Protocol, number>>
 type Lifecycle = { configured: boolean; generation: number; applied_generation?: number; image?: string; status?: string; error_code?: string | null }
-type Profile = { configured: boolean; revision: number; applied_revision?: number; host?: string | null; preset_id?: string | null; ports: Ports; status?: string; last_error?: string | null }
+type Profile = { configured: boolean; revision: number; applied_revision?: number; host?: string | null; preset_id?: string | null; ports: Ports; status?: string; last_error?: string | null; source_config_id?: string | null; source_config_revision?: number | null }
 type Access = { group_id: number | null; generation: number | null; billing: boolean }
 type Usage = { epoch: string; subscription_uuid: string; uplink: string; downlink: string; observed_at: string; lease_expires_at: string | null }
 type Choices = { id: number; name: string; is_disabled: boolean }
 type Preset = { id: string; name: string }
+type SavedConfig = { id: string; name: string; revision: number; native_summary: { listener_count?: number } }
 type Action = { path: string; body: Record<string, unknown>; title: string; description: string }
 
 export function blazePorts(draft: Record<Protocol, string>): Ports | null {
@@ -64,6 +65,8 @@ export function NodeBlazeCorePanel({ node, canManage, canReadGroups, canReadPres
   const [access, setAccess] = useState<Access | null>(null)
   const [groups, setGroups] = useState<Choices[]>([])
   const [presets, setPresets] = useState<Preset[]>([])
+  const [savedConfigs, setSavedConfigs] = useState<SavedConfig[]>([])
+  const [selectedSavedConfigId, setSelectedSavedConfigId] = useState('')
   const [host, setHost] = useState('')
   const [presetId, setPresetId] = useState('')
   const [groupId, setGroupId] = useState('')
@@ -89,9 +92,12 @@ export function NodeBlazeCorePanel({ node, canManage, canReadGroups, canReadPres
         setProfile(null); setAccess(null)
         return
       }
-      const [nextProfile, nextAccess] = await Promise.all([
+      const [nextProfile, nextAccess, configList] = await Promise.all([
         $fetch<Profile>(base + '/profile'), $fetch<Access>(base + '/access'),
+        canManage ? $fetch<{ items: SavedConfig[] }>('/api/core-configurations/blazecore').catch(() => ({ items: [] })) : Promise.resolve({ items: [] }),
       ])
+      setSavedConfigs(configList.items)
+      setSelectedSavedConfigId(nextProfile.source_config_id ?? '')
       setProfile(nextProfile); setAccess(nextAccess)
       setHost(nextProfile.host ?? ''); setPresetId(nextProfile.preset_id ?? '')
       setGroupId(nextAccess.group_id?.toString() ?? '')
@@ -104,7 +110,7 @@ export function NodeBlazeCorePanel({ node, canManage, canReadGroups, canReadPres
       setGroups(groupChoices); setPresets(tlsChoices)
     } catch { setError(true); setLifecycle(null); setProfile(null); setAccess(null) }
     finally { setBusy(false) }
-  }, [base, canReadGroups, canReadPresets, supported, managed])
+  }, [base, canManage, canReadGroups, canReadPresets, supported, managed])
   useEffect(() => { void refresh() }, [refresh])
 
   async function submit() {
@@ -131,6 +137,7 @@ export function NodeBlazeCorePanel({ node, canManage, canReadGroups, canReadPres
   const validHost = host.length <= 253 && host.includes('.') && host.split('.').every(p => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(p))
     && !/^\d+$/.test(host.slice(host.lastIndexOf('.') + 1))
   const canSave = canEdit && canBindTLS && parsed !== null && Object.keys(parsed).length > 0 && validHost && !!presetId
+  const selectedSavedConfig = savedConfigs.find(item => item.id === selectedSavedConfigId)
   const selectedGroup = groupId ? Number(groupId) : null
   const validGroup = selectedGroup === null || (Number.isSafeInteger(selectedGroup) && selectedGroup > 0
     && groups.some(g => g.id === selectedGroup && !g.is_disabled))
@@ -217,6 +224,31 @@ export function NodeBlazeCorePanel({ node, canManage, canReadGroups, canReadPres
             onClick={() => ask(base + '/profile', { expected_generation: lifecycle.generation,
               expected_revision: profile.revision, ports: {} }, 'disablePublic', 'disableWarning')}>{tr('disablePublic')}</Button>
         </div>}
+      </section>
+      <section className="space-y-3 border-t pt-4" aria-label="Назначение сохранённой конфигурации">
+        <h3 className="text-sm font-semibold">Конфигурация ядра</h3>
+        <p className="text-xs text-muted-foreground">Выберите сохранённый документ BlazeCore из каталога. Применение отдельно от сохранения и требует подтверждения.</p>
+        {profile.source_config_id && <p className="text-xs text-muted-foreground">Источник: {savedConfigs.find(item => item.id === profile.source_config_id)?.name ?? 'Сохранённая конфигурация'} · v{profile.source_config_revision ?? '?'}</p>}
+        <label className="block space-y-1 text-sm"><span>Сохранённая конфигурация</span>
+          <select className={selectClass} value={selectedSavedConfigId} onChange={event => setSelectedSavedConfigId(event.target.value)} disabled={!canEdit}>
+            <option value="">Выберите конфигурацию из каталога</option>
+            {savedConfigs.map(item => <option key={item.id} value={item.id}>{item.name} · v{item.revision}</option>)}
+          </select>
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <Link className="inline-flex h-9 items-center rounded-md border px-3 text-sm hover:bg-muted" to="/nodes/cores?engine=blazecore">Открыть каталог</Link>
+          <Button size="sm" disabled={!canEdit || !selectedSavedConfig || profile.status === 'pending'}
+            onClick={() => {
+              if (!selectedSavedConfig || !lifecycle) return
+              setAction({
+                path: `/api/core-configurations/blazecore/${selectedSavedConfig.id}/assign`,
+                body: { node_uuid: node.node_uuid, expected_generation: lifecycle.generation,
+                  expected_profile_revision: profile.revision, expected_config_revision: selectedSavedConfig.revision },
+                title: 'Применить сохранённую конфигурацию?',
+                description: `Будет запрошено применение «${selectedSavedConfig.name}» v${selectedSavedConfig.revision} на этом сервере. Текущий профиль изменится после проверки Node.`,
+              })
+            }}>Назначить и применить</Button>
+        </div>
       </section>
       <section className="space-y-3 border-t pt-4">
         <h3 className="text-sm font-semibold">{tr('accessTitle')}</h3>

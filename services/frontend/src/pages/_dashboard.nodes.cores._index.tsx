@@ -9,12 +9,14 @@ import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescript
 import { LoaderButton } from '@/components/ui/loader-button'
 import { useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle } from 'lucide-react'
+import BlazeCoreSavedCatalog from '@/features/nodes/components/cores/blazecore-saved-catalog'
+import { Button } from '@/components/ui/button'
 import { useAdmin } from '@/hooks/use-admin'
 import { hasPermission } from '@/utils/rbac'
 import { translateHtml } from '@/utils/html-translation'
 
 export default function CoresIndexPage() {
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const { admin } = useAdmin()
   const canCreateCores = hasPermission(admin, 'cores', 'create')
   const canUpdateCores = hasPermission(admin, 'cores', 'update')
@@ -147,6 +149,13 @@ export default function CoresIndexPage() {
 
   const cores = useMemo(() => coresData?.cores ?? [], [coresData?.cores])
 
+  const selectedEngine = searchParams.get('engine') === 'blazecore' ? 'blazecore' : 'xray'
+  const setEngine = (engine: 'xray' | 'blazecore') => {
+    const next = new URLSearchParams(searchParams)
+    if (engine === 'blazecore') next.set('engine', 'blazecore')
+    else next.delete('engine')
+    setSearchParams(next)
+  }
   const oldPresetParam = searchParams.get('presets')
   if (oldPresetParam) {
     const kind = ['reality', 'vless', 'routing'].includes(oldPresetParam) ? oldPresetParam : 'reality'
@@ -154,7 +163,14 @@ export default function CoresIndexPage() {
   }
 
   return (
-    <div className="flex flex-col px-4">
+    <div className="flex flex-col gap-3 px-4">
+      <div role="group" aria-label="Тип VPN-конфигураций" className="flex gap-2 border-b pb-3">
+        <Button variant={selectedEngine === 'xray' ? 'default' : 'outline'} size="sm"
+          aria-pressed={selectedEngine === 'xray'} onClick={() => setEngine('xray')}>Xray и существующие конфигурации</Button>
+        <Button variant={selectedEngine === 'blazecore' ? 'default' : 'outline'} size="sm"
+          aria-pressed={selectedEngine === 'blazecore'} onClick={() => setEngine('blazecore')}>BlazeCore</Button>
+      </div>
+      {selectedEngine === 'blazecore' ? <BlazeCoreSavedCatalog /> : <>
       <Cores
         cores={cores}
         catalogState={catalogState}
@@ -167,6 +183,7 @@ export default function CoresIndexPage() {
         canDelete={canDeleteCores}
       />
 
+      </>}
       <AlertDialog open={deleteDialogOpen} onOpenChange={handleDeleteDialogClose}>
         <AlertDialogContent>
           <AlertDialogHeader>

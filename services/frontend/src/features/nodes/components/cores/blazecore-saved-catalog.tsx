@@ -1,0 +1,103 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router'
+import { toast } from 'sonner'
+import { $fetch } from '@/service/http'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { useAdmin } from '@/hooks/use-admin'
+import { hasPermission } from '@/utils/rbac'
+
+type Saved = {
+  id: string
+  name: string
+  revision: number
+  native_summary: { listener_count?: number; names?: string[] }
+  updated_at: string
+}
+type NodeChoice = { node_uuid: string; display_name: string; status: string }
+const library = '/api/core-configurations/blazecore'
+
+/** A document catalog, not a second editor attached to a runtime Node. */
+export default function BlazeCoreSavedCatalog() {
+  const { admin } = useAdmin()
+  const canCreate = hasPermission(admin, 'cores', 'create') && hasPermission(admin, 'nodes', 'read')
+  const [items, setItems] = useState<Saved[]>([])
+  const [nodes, setNodes] = useState<NodeChoice[]>([])
+  const [nodeId, setNodeId] = useState('')
+  const [name, setName] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState(false)
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError(false)
+    try {
+      const [configs, available] = await Promise.all([
+        $fetch<{ items: Saved[] }>(library),
+        canCreate ? $fetch<{ nodes: NodeChoice[] }>('/api/node-registry/nodes') : Promise.resolve({ nodes: [] }),
+      ])
+      setItems(configs.items)
+      setNodes(available.nodes.filter(node => node.status === 'approved'))
+    } catch { setError(true) }
+    finally { setLoading(false) }
+  }, [canCreate])
+  useEffect(() => { void load() }, [load])
+
+  async function capture() {
+    if (!canCreate || !nodeId || !name.trim() || saving) return
+    setSaving(true)
+    try {
+      await $fetch(library + '/from-node', {
+        method: 'POST', body: { node_uuid: nodeId, name: name.trim() },
+      })
+      setName('')
+      toast.success('Конфигурация сохранена отдельно от сервера')
+      await load()
+    } catch { toast.error('Не удалось сохранить конфигурацию: проверьте состояние Node и уникальность имени') }
+    finally { setSaving(false) }
+  }
+  return <section className="space-y-4" aria-label="Каталог конфигураций BlazeCore">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h2 className="text-base font-semibold">Конфигурации BlazeCore</h2>
+        <p className="text-sm text-muted-foreground">Зашифрованные документы отдельно от серверов. Сохранение не перезапускает ядро.</p>
+      </div>
+      <Button variant="outline" size="sm" disabled={loading} onClick={() => void load()}>Обновить</Button>
+    </div>
+    {canCreate && <div className="space-y-3 rounded-lg border p-3">
+      <div className="font-medium">Сохранить текущую конфигурацию сервера в каталог</div>
+      <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] md:items-end">
+        <label className="block space-y-1 text-sm"><span>Сервер-источник</span>
+          <select className="h-9 w-full rounded-md border bg-background px-2" value={nodeId} onChange={event => setNodeId(event.target.value)} disabled={saving}>
+            <option value="">Выберите сервер</option>
+            {nodes.map(node => <option key={node.node_uuid} value={node.node_uuid}>{node.display_name}</option>)}
+          </select>
+        </label>
+        <label className="block space-y-1 text-sm"><span>Имя конфигурации</span>
+          <Input maxLength={128} value={name} onChange={event => setName(event.target.value)} disabled={saving} placeholder="Например, Основной BlazeCore" />
+        </label>
+        <Button onClick={() => void capture()} disabled={!nodeId || !name.trim() || saving || loading}>Сохранить отдельно</Button>
+      </div>
+    </div>}
+    {error && <p role="alert" className="text-sm text-destructive">Не удалось загрузить каталог. Повторите запрос.</p>}
+    {loading && <p role="status" className="text-sm text-muted-foreground">Загрузка конфигураций…</p>}
+    {!loading && !error && items.length === 0 && <p className="rounded-md border p-4 text-sm text-muted-foreground">Сохранённых конфигураций BlazeCore пока нет. Снимите зашифрованную конфигурацию с уже работающего Node.</p>}
+    {!loading && !error && items.length > 0 && <div className="overflow-x-auto rounded-md border">
+      <table className="w-full text-start text-sm"><thead className="border-b bg-muted/40"><tr>
+        <th scope="col" className="px-3 py-2 text-start">Имя</th>
+        <th scope="col" className="px-3 py-2 text-start">Движок</th>
+        <th scope="col" className="px-3 py-2 text-start">Ревизия</th>
+        <th scope="col" className="px-3 py-2 text-start">Listener’ы</th>
+        <th scope="col" className="px-3 py-2 text-start">Использование</th>
+      </tr></thead><tbody>
+        {items.map(item => <tr key={item.id} className="border-b last:border-b-0">
+          <td className="px-3 py-2 font-medium">{item.name}</td>
+          <td className="px-3 py-2">BlazeCore</td>
+          <td className="px-3 py-2 tabular-nums">{item.revision}</td>
+          <td className="px-3 py-2 tabular-nums">{item.native_summary?.listener_count ?? 0}</td>
+          <td className="px-3 py-2"><Link className="text-primary underline-offset-2 hover:underline" to="/nodes">Назначить на сервере</Link></td>
+        </tr>)}
+      </tbody></table>
+    </div>}
+  </section>
+}

@@ -44,6 +44,17 @@ built, to avoid breaking client links. Commercial subscriptions stay in
 Intens vpn-core. For attribution and legal terms see UPSTREAM.md and LICENSE.
 
 
+### BlazeCore saved configuration catalog (incremental #29)
+
+`/nodes/cores?engine=blazecore` is the first engine-specific view in
+the existing VPN configuration catalog. Authorized operators can save a
+currently applied native BlazeCore profile as a separate encrypted document.
+A Node's BlazeCore panel can then select a saved document and explicitly
+queue application through the Backend's versioned Node preflight pipeline.
+This does not reveal saved credentials in the list or automatically deploy
+when a document is saved. The standalone typed editor and compatibility
+review for cross-host addresses/ingress are not complete yet.
+
 ## AI workflow and verification
 
 Read `AGENTS.md` and the task-specific rules from
