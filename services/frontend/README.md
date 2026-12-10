@@ -52,8 +52,12 @@ currently applied native BlazeCore profile as a separate encrypted document.
 A Node's BlazeCore panel can then select a saved document and explicitly
 queue application through the Backend's versioned Node preflight pipeline.
 This does not reveal saved credentials in the list or automatically deploy
-when a document is saved. The standalone typed editor and compatibility
-review for cross-host addresses/ingress are not complete yet.
+when a document is saved. Operators can also create a new empty BlazeCore document and edit local
+Mixed/SOCKS inbound listeners in a dedicated form for name, kind, port and
+write-only credentials. The editor only updates the saved document revision,
+not the assigned Node. Full XHTTP/REALITY, WireGuard, DNS, balanced routes,
+per-host address/ingress overrides, and unified engine-specific presets remain
+next stages of #29/#30, and must be accepted separately.
 
 ## AI workflow and verification
 

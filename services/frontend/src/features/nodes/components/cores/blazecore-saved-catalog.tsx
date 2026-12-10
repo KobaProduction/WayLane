@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
+import BlazeCoreLocalProxyEditor from './blazecore-local-proxy-editor'
 import { toast } from 'sonner'
 import { $fetch } from '@/service/http'
 import { Button } from '@/components/ui/button'
@@ -25,6 +26,9 @@ export default function BlazeCoreSavedCatalog() {
   const [nodes, setNodes] = useState<NodeChoice[]>([])
   const [nodeId, setNodeId] = useState('')
   const [name, setName] = useState('')
+  const [newName, setNewName] = useState('')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const selectedConfigId = searchParams.get('config')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(false)
@@ -43,6 +47,24 @@ export default function BlazeCoreSavedCatalog() {
   }, [canCreate])
   useEffect(() => { void load() }, [load])
 
+  async function createBlank() {
+    if (!canCreate || !newName.trim() || saving) return
+    setSaving(true)
+    try {
+      const created = await $fetch<{ id: string }>(library, { method: 'POST', body: { name: newName.trim() } })
+      setNewName('')
+      toast.success('Создан отдельный документ BlazeCore. Node не изменён.')
+      await load()
+      chooseConfig(created.id)
+    } catch { toast.error('Не удалось создать документ — проверьте уникальность имени.') }
+    finally { setSaving(false) }
+  }
+  function chooseConfig(id: string | null) {
+    const next = new URLSearchParams(searchParams)
+    if (id) next.set('config', id)
+    else next.delete('config')
+    setSearchParams(next)
+  }
   async function capture() {
     if (!canCreate || !nodeId || !name.trim() || saving) return
     setSaving(true)
@@ -64,6 +86,16 @@ export default function BlazeCoreSavedCatalog() {
       </div>
       <Button variant="outline" size="sm" disabled={loading} onClick={() => void load()}>Обновить</Button>
     </div>
+    {canCreate && <div className="space-y-3 rounded-lg border p-3">
+      <div className="font-medium">Создать новую конфигурацию BlazeCore</div>
+      <p className="text-xs text-muted-foreground">Создайте независимый документ, затем добавляйте Mixed/SOCKS inbound в редакторе. Другие протоколы будут расширяться отдельно.</p>
+      <div className="flex flex-wrap gap-2">
+        <label className="min-w-0 flex-1 space-y-1 text-sm"><span>Имя новой конфигурации</span>
+          <Input maxLength={128} value={newName} disabled={saving} onChange={event => setNewName(event.target.value)} placeholder="Название BlazeCore документа"/>
+        </label>
+        <Button className="self-end" disabled={!newName.trim() || saving || loading} onClick={() => void createBlank()}>Создать документ</Button>
+      </div>
+    </div>}
     {canCreate && <div className="space-y-3 rounded-lg border p-3">
       <div className="font-medium">Сохранить текущую конфигурацию сервера в каталог</div>
       <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] md:items-end">
@@ -95,9 +127,16 @@ export default function BlazeCoreSavedCatalog() {
           <td className="px-3 py-2">BlazeCore</td>
           <td className="px-3 py-2 tabular-nums">{item.revision}</td>
           <td className="px-3 py-2 tabular-nums">{item.native_summary?.listener_count ?? 0}</td>
-          <td className="px-3 py-2"><Link className="text-primary underline-offset-2 hover:underline" to="/nodes">Назначить на сервере</Link></td>
+          <td className="px-3 py-2"><div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" onClick={() => chooseConfig(item.id)} disabled={loading}>Редактировать</Button>
+            <Link className="text-primary underline-offset-2 hover:underline" to="/nodes">Назначить на сервере</Link>
+          </div></td>
         </tr>)}
       </tbody></table>
+    </div>}
+    {selectedConfigId && items.some(item => item.id === selectedConfigId) && <div className="space-y-2">
+      <div className="flex justify-end"><Button variant="ghost" size="sm" onClick={() => chooseConfig(null)}>Закрыть редактор</Button></div>
+      <BlazeCoreLocalProxyEditor key={selectedConfigId} configId={selectedConfigId} onSaved={() => void load()} />
     </div>}
   </section>
 }

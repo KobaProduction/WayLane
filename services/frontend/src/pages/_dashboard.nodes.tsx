@@ -51,14 +51,13 @@ const Settings = () => {
 
   const getPageHeaderProps = () => {
     if (location.pathname.startsWith('/nodes/cores')) {
+      const blazeLibrary = location.pathname === '/nodes/cores' && new URLSearchParams(location.search).get('engine') === 'blazecore'
       return {
         title: 'nodes.infrastructure.configurations',
         description: 'nodes.infrastructure.configurationsHint',
-        buttonIcon: canCreateCores ? Plus : undefined,
-        buttonText: canCreateCores ? 'nodes.infrastructure.createConfiguration' : undefined,
-        onButtonClick: canCreateCores
-          ? handleCreateCore
-          : undefined,
+        buttonIcon: canCreateCores && !blazeLibrary ? Plus : undefined,
+        buttonText: canCreateCores && !blazeLibrary ? 'nodes.infrastructure.createConfiguration' : undefined,
+        onButtonClick: canCreateCores && !blazeLibrary ? handleCreateCore : undefined,
       }
     }
     if (location.pathname === '/nodes/wireguard') {
