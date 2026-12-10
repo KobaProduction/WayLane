@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import insert, select, update
+from sqlalchemy import delete, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import (
@@ -102,3 +102,57 @@ async def replace_saved_entries(db: AsyncSession, config_id: str, revision: int,
         return False
     await db.commit()
     return True
+
+
+async def copy_saved(db: AsyncSession, config_id: str, expected_revision: int,
+                     name: str) -> dict | None:
+    """Copy encrypted document bytes under a source-revision lock, without touching Node."""
+    row = (await db.execute(select(blazecore_saved_configs).where(
+        blazecore_saved_configs.c.id == config_id,
+    ).with_for_update())).mappings().one_or_none()
+    if row is None or row["revision"] != expected_revision:
+        return None
+    identifier = str(uuid4())
+    now = datetime.now(UTC)
+    await db.execute(insert(blazecore_saved_configs).values(
+        id=identifier, name=name, revision=1,
+        encrypted_native_config=row["encrypted_native_config"],
+        encrypted_xhttp_publications=row["encrypted_xhttp_publications"],
+        native_summary=row["native_summary"], created_at=now, updated_at=now,
+    ))
+    await db.commit()
+    return {"id": identifier, "name": name, "revision": 1,
+            "native_summary": row["native_summary"], "created_at": now, "updated_at": now}
+
+
+async def list_assignments(db: AsyncSession, config_id: str) -> list[dict]:
+    profile = node_agent_blazecore_profiles
+    registrations = node_agent_registrations
+    rows = (await db.execute(select(
+        profile.c.node_uuid, registrations.c.display_name,
+        profile.c.source_config_revision, profile.c.revision.label("profile_revision"),
+        profile.c.applied_revision, profile.c.status,
+    ).join(registrations, registrations.c.node_uuid == profile.c.node_uuid).where(
+        profile.c.source_config_id == config_id,
+    ).order_by(registrations.c.display_name, profile.c.node_uuid))).mappings().all()
+    return [dict(row) for row in rows]
+
+
+async def delete_unassigned(db: AsyncSession, config_id: str, expected_revision: int) -> str:
+    """Delete only a current, unused document; lock its FK target against assignment races."""
+    row = (await db.execute(select(blazecore_saved_configs.c.revision).where(
+        blazecore_saved_configs.c.id == config_id,
+    ).with_for_update())).one_or_none()
+    if row is None or row[0] != expected_revision:
+        return "changed"
+    used = (await db.execute(select(node_agent_blazecore_profiles.c.node_uuid).where(
+        node_agent_blazecore_profiles.c.source_config_id == config_id,
+    ).limit(1))).first()
+    if used is not None:
+        return "assigned"
+    await db.execute(delete(blazecore_saved_configs).where(
+        blazecore_saved_configs.c.id == config_id,
+        blazecore_saved_configs.c.revision == expected_revision,
+    ))
+    await db.commit()
+    return "deleted"

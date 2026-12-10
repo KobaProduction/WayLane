@@ -53,6 +53,12 @@ class UpdateLocalProxyInput(BaseModel):
     port: int | None = Field(default=None, strict=True, ge=1024, le=65535)
 
 
+class CopyInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=128)
+    expected_revision: int = Field(strict=True, ge=1)
+
+
 class ApplyInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     node_uuid: UUID
@@ -172,3 +178,47 @@ async def assign_blazecore_config(
         )
     except application.SavedConfigurationError as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/{config_id}/copy", status_code=201)
+async def copy_blazecore_config(
+    config_id: UUID, body: CopyInput, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "create")),
+    __: AdminDetails = Depends(require_permission("cores", "read")),
+):
+    try:
+        return await application.duplicate_saved_configuration(
+            db, str(config_id), body.expected_revision, body.name,
+        )
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(409, "Configuration name already exists") from None
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/{config_id}/assignments")
+async def blazecore_config_assignments(
+    config_id: UUID, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "read")),
+    __: AdminDetails = Depends(require_permission("nodes", "read")),
+):
+    if await repository.saved_row(db, str(config_id)) is None:
+        raise HTTPException(404, "Saved BlazeCore configuration was not found")
+    items = await repository.list_assignments(db, str(config_id))
+    return {"items": items, "count": len(items)}
+
+
+@router.delete("/{config_id}", status_code=204)
+async def delete_blazecore_config(
+    config_id: UUID, expected_revision: int,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "delete")),
+):
+    try:
+        await application.remove_saved_configuration(db, str(config_id), expected_revision)
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return None

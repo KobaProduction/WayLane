@@ -113,3 +113,20 @@ async def update_local_proxy(db: AsyncSession, config_id: str, revision: int,
     if not 1 <= len(protocol["username"].encode()) <= 255 or not 1 <= len(protocol["password"].encode()) <= 255:
         raise SavedConfigurationError("Credentials must be 1–255 bytes")
     return await _write_local_proxy_draft(db, row, entries)
+
+
+async def duplicate_saved_configuration(db: AsyncSession, config_id: str,
+                                        expected_revision: int, name: str) -> dict:
+    copied = await repository.copy_saved(db, config_id, expected_revision, configuration_name(name))
+    if copied is None:
+        raise SavedConfigurationError("Saved configuration changed or was removed")
+    return copied
+
+
+async def remove_saved_configuration(db: AsyncSession, config_id: str,
+                                     expected_revision: int) -> None:
+    result = await repository.delete_unassigned(db, config_id, expected_revision)
+    if result == "changed":
+        raise SavedConfigurationError("Saved configuration changed or was removed")
+    if result == "assigned":
+        raise SavedConfigurationError("Configuration is assigned to a Node; unassign it before deleting")

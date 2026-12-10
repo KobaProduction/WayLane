@@ -165,3 +165,71 @@ def test_standalone_local_proxy_creation_and_write_only_credentials(tmp_path, mo
             await engine.dispose()
 
     asyncio.run(exercise())
+
+
+def test_saved_config_copy_assignment_usage_and_safe_delete(tmp_path, monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+
+    async def exercise():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'lifecycle.db'}")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with sessions() as db:
+                created = await application.create_saved_configuration(db, "Independent source")
+                identifier = created["id"]
+                await application.add_local_proxy(db, identifier, 1, "private-socks", "socks",
+                                                  32081, "qa-user", "do-not-disclose")
+                original = await repository.saved_row(db, identifier)
+                with pytest.raises(application.SavedConfigurationError, match="changed"):
+                    await application.duplicate_saved_configuration(db, identifier, 1, "Wrong version")
+                copied = await application.duplicate_saved_configuration(
+                    db, identifier, 2, "  Independent copy  ",
+                )
+                assert copied["name"] == "Independent copy" and copied["revision"] == 1
+                assert copied["id"] != identifier
+                duplicate = await repository.saved_row(db, copied["id"])
+                assert original["encrypted_native_config"] == duplicate["encrypted_native_config"]
+                assert original["encrypted_xhttp_publications"] == duplicate["encrypted_xhttp_publications"]
+                assert duplicate["native_summary"] == original["native_summary"]
+                assert "do-not-disclose" not in str(copied)
+                assert (await db.execute(select(node_agent_blazecore_profiles))).first() is None
+
+                node = str(uuid4())
+                now = datetime.now(UTC)
+                await db.execute(insert(node_agent_registrations).values(
+                    node_uuid=node, secret_hash=hashlib.sha256(b"test-identity").hexdigest(),
+                    invitation_id=None, display_name="QA node", agent_version="0.1.0",
+                    status="approved", capabilities=CAPABILITIES, created_at=now,
+                ))
+                await db.execute(insert(node_agent_blazecore_profiles).values(
+                    node_uuid=node, generation=4, revision=6, applied_revision=6,
+                    encrypted_native_config=duplicate["encrypted_native_config"],
+                    encrypted_xhttp_publications=None,
+                    source_config_id=copied["id"], source_config_revision=1,
+                    native_summary=duplicate["native_summary"], host=None,
+                    ports={}, status="applied", updated_at=now,
+                ))
+                await db.commit()
+                assigned = await repository.list_assignments(db, copied["id"])
+                assert assigned == [{
+                    "node_uuid": node, "display_name": "QA node",
+                    "source_config_revision": 1, "profile_revision": 6,
+                    "applied_revision": 6, "status": "applied",
+                }]
+                assert "do-not-disclose" not in str(assigned)
+                with pytest.raises(application.SavedConfigurationError, match="assigned"):
+                    await application.remove_saved_configuration(db, copied["id"], 1)
+                assert await repository.saved_row(db, copied["id"]) is not None
+                with pytest.raises(application.SavedConfigurationError, match="changed"):
+                    await application.remove_saved_configuration(db, identifier, 1)
+                await application.remove_saved_configuration(db, identifier, 2)
+                assert await repository.saved_row(db, identifier) is None
+                assert await repository.saved_row(db, copied["id"]) is not None
+                remaining = (await db.execute(select(node_agent_blazecore_profiles))).mappings().one()
+                assert remaining["source_config_id"] == copied["id"]
+        finally:
+            await engine.dispose()
+
+    asyncio.run(exercise())
