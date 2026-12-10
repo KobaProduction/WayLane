@@ -16,7 +16,7 @@ _URL = "http://127.0.0.1:8765/v1/integrations/waylane/subscription-authorization
 _SECRET = "test-only-synthetic-core-authentication-signing-key"
 
 
-def test_independent_subscriptions_never_require_intens_core(monkeypatch):
+def test_independent_subscriptions_never_require_external_core(monkeypatch):
     monkeypatch.delenv("WAYLANE_CORE_AUTHORIZATION_URL", raising=False)
     standalone = SimpleNamespace(uuid=uuid4(), entitlement_revision=0, policy_revision=0)
     asyncio.run(auth.authorize_core_subscription(standalone))

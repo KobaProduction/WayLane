@@ -1,7 +1,7 @@
 [project]
 name = "waylane-backend"
 version = "5.5.0"
-description = "WayLane VPN control plane (Intens)"
+description = "KobaProduction WayLane VPN control plane"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [

@@ -1,6 +1,6 @@
 # WayLane Compose deployment variants
 
-WayLane is independent of Intens infrastructure. The canonical source is the
+WayLane is the standalone KobaProduction VPN control panel. The canonical source is the
 WayLane monorepo; one Coolify application can switch between the two profiles
 below. VPN nodes are deployed separately and are never added to these manifests.
 The public frontend proxies the private backend's `/api/`, binary Agent WSS,

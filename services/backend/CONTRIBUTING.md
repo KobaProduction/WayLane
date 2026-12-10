@@ -1,6 +1,6 @@
 # Contributing to WayLane
 
-**Project owner:** Intens. Primary repository: https://github.com/KobaProduction/WayLane/tree/main/services/backend
+**Project owner:** KobaProduction. Primary repository: https://github.com/KobaProduction/WayLane/tree/main/services/backend
 
 WayLane is an open-source project derived from upstream PasarGuard. Preserve attribution, the AGPL-3.0/GPL-3.0 notices and upstream license terms.
 
@@ -19,4 +19,4 @@ WayLane is an open-source project derived from upstream PasarGuard. Preserve att
 - Frontend: independent React build during transition; target Vue 3 and subscriber UI.
 - Node: Go, Xray/WireGuard runtime, future switchable cores.
 
-The public Intens commercial subscription gateway remains in `vpn-core`. CDN, anti-DDoS and a future VPN client are separate concerns.
+The KobaProduction WayLane panel has its own subscriptions and deployment. Any optional external commercial authorization is an integration boundary, not the product owner. CDN, anti-DDoS and VPN clients are separate concerns.

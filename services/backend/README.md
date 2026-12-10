@@ -1,6 +1,6 @@
 # WayLane Backend
 
-Repository owner: **Koba Production**; original integration: Intens. Python FastAPI control-plane backend derived from PasarGuard Panel.
+Repository owner: **KobaProduction**. Independent FastAPI VPN control-plane backend derived from PasarGuard Panel.
 
 WayLane uses UUID-first commercial `Subscription` identities and independent
 Agent/Node over authenticated binary WSS. The historic PasarGuard NodeService
@@ -28,8 +28,9 @@ verification, follow the [deployment owner matrix](../../deploy/README.md).
 The new Vue admin dashboard and subscription view will replace the temporary
 React UI and built-in HTML page in separate migration steps.
 
-The real public Intens Subscription Gateway remains in vpn-core.
-Do not migrate tokens, clients or production nodes as part of this bootstrap.
+WayLane is a standalone KobaProduction panel; an external commercial Core
+receiver is optional and is never a default dependency for Koba. Do not
+migrate client tokens or production Nodes as part of an unrelated build.
 Build and deployment are not validated until runtime/container tests are performed.
 See UPSTREAM.md for copyright and AGPL-3.0 obligations.
 
@@ -132,7 +133,7 @@ the flag on either side destroys the retained configuration. Always verify
 the stopped generation before issuing deploy, and validate the new image's
 immutable digest before changing the desired Core generation.
 
-## Reusable BlazeCore configuration catalog (first migration slice)
+## Reusable BlazeCore configuration catalog (incremental Issue #29)
 
 `blazecore_saved_configs` stores independently named, revisioned BlazeCore
 native documents encrypted with the existing WayLane TLS vault. The initial
@@ -167,6 +168,17 @@ literal listen addresses and XHTTP ingress identities must be reviewed before
 applying the same document to a different host; the API does not promise port
 remapping or replace per-host firewall/ingress. Existing profiles, groups,
 leases and Xray CoreConfigs are unchanged by this additive migration.
+
+
+**Document lifecycle:** authorized operators can copy a protected BlazeCore
+configuration without decrypting credentials into an API response; the copy
+starts at revision 1 with no Node assignment. `GET /api/core-configurations/blazecore/{id}/assignments`
+requires both `cores:read` and `nodes:read` and returns only Node identity and
+source/profile revision/status. `DELETE /api/core-configurations/blazecore/{id}?expected_revision=N`
+requires `cores:delete` and rejects stale revisions or any active assignment;
+it never detaches a running Node. Standalone document creation requires only
+`cores:create`, not Node read permission. All changes to a saved document
+remain separate from explicit Node Apply/CAS and the protected native profile.
 
 ## Database migrations — existing PasarGuard databases are supported
 
@@ -204,7 +216,7 @@ rehearse a full upgrade on a restored nonproduction clone. JSON-to-JSONB
 conversion obtains PostgreSQL DDL locks and normalizes JSON representation;
 validate stored settings, device keys, nodes, users, custom extensions, and
 application compatibility before planning a maintenance window. Never stamp
-an unknown revision or run migrations against Intens production without
+an unknown revision or run migrations against any production database without
 explicit deployment authorization. The restored historical files are
 protected by `app/db/migrations/legacy_history_sha256.json` and the verify
 script, so future modifications cannot silently rewrite migration history.
@@ -460,7 +472,7 @@ not HTTP-01, EAB, DNS providers beyond Cloudflare, or an always-on scheduler.
 
 ## Embedded Subscription Firewall and device webhooks
 
-The old Intens Subscription Firewall proxied PasarGuard subscription responses,
+The predecessor standalone Subscription Firewall proxied PasarGuard subscription responses,
 converted certain errors to Base64-encoded informational Shadowsocks links and
 verified client device access via a Telegram-bot check endpoint. WayLane embeds
 this behavior in the panel without a reverse proxy or second device database.
@@ -637,7 +649,7 @@ telemetry collection change is involved. Deleted users/nodes may be missing
 from the historical joins due to existing cascades. The issue's future
 inbound-to-outbound path tracing is not implemented in this read-only scope.
 
-### Intens Core-managed commercial subscriptions
+### Optional external Core-managed commercial subscriptions
 
 Native `/sub/<UUIDv4>.<access-code>` responses for subscriptions with
 `entitlement_revision > 0` or `policy_revision > 0` require a fresh signed
@@ -649,6 +661,7 @@ including HTML/HEAD/info/raw/apps/usage and explicit client formats.
 
 Set `WAYLANE_CORE_AUTHORIZATION_URL` to the approved private receiver and
 reuse the existing `WAYLANE_DEVICE_WEBHOOK_SECRET` (separate HMAC purpose).
-Only the Intens external DEV Compose adapter supplies the approved internal
-`vpn-core-api:8000` default. Independent WayLane deployments keep their
-standalone zero-revision admission policy without a Core dependency.
+No external authorization receiver is configured by default for KobaProduction
+WayLane. Standalone subscriptions use zero-revision admission without a
+Core dependency. If an operator explicitly connects an external commercial
+Core, its signing/receiver contract must be validated independently.

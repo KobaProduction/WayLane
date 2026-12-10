@@ -1,7 +1,7 @@
 # WayLane — flat service-folder monorepo
 
-The monorepo was merged into main on 2026-10-26; this did not deploy
-WayLane to production. One Git source has independent service owners.
+WayLane is the independent KobaProduction VPN management panel.
+The monorepo was merged into main on 2026-10-26; that source migration alone did not deploy a production release. One Git source has independent service owners.
 The former frontend and node repositories were removed. The canonical
 GitHub source for all services is KobaProduction/WayLane.
 
@@ -79,10 +79,10 @@ backend/frontend with external DB and API ingress. The deployment inputs,
 credentials, smoke commands and security constraints are documented at
 [deploy/compose/README.md](deploy/compose/README.md).
 
-For Intens VPN, deployment definitions live in
-[intens-cloud/infrastructure/deploy/vpn/waylane](https://gitlab.com/intens-cloud/infrastructure/-/tree/master/deploy/vpn/waylane).
-The backend and frontend build inputs belong to this monorepo; the customer
-Web App and VPN Core are separate services.
+Koba deployment state, host topology and live network ownership belong to
+[ArthurKoba/infrastructure](https://github.com/ArthurKoba/infrastructure).
+WayLane Backend, Frontend, Agent and Node build inputs all belong to this
+monorepo; do not treat unrelated external VPN systems as WayLane owners.
 
 ## WayLane Agent → Node → VPN Cores
 

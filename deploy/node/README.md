@@ -173,8 +173,9 @@ Confirmed on the live machine **after a Coolify Agent restart**:
   pointing to `62051` (Google SNI), unchanged by the Agent restart
 
 For this historical Koba pilot, the operator restricted tests to **Tambov → Tambov**.
-The later Intens DEV pilot has its own approved host and scope. A same-host
-handshake validates Xray locally, but does not independently prove WAN reachability.
+Other deployment pilots have distinct infrastructure owners and scopes; they
+are not part of this KobaProduction acceptance. A same-host handshake validates
+Xray locally but does not independently prove WAN reachability.
 
 The **OpenWrt WAN → Tambov LAN** forward for TCP `62051` is still needed
 because Tambov itself has a private LAN address. RootlessKit no longer

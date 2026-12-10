@@ -18,6 +18,9 @@ from app.observability.operations import emit
 from app.subscription.entitlements import is_core_managed
 
 _AUTH_PATH = "/v1/integrations/waylane/subscription-authorizations"
+# Wire-format compatibility only: this prefix belongs to the OPTIONAL external
+# commercial Core receiver's HMAC contract, not to the KobaProduction panel.
+# Changing it without the receiver is a signature-breaking protocol migration.
 _PURPOSE = b"intens:waylane:subscription-access:v1\n"
 
 

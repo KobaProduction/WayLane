@@ -11,12 +11,11 @@ Read the upstream workflow AGENTS.md and load only task-relevant skills.
 - `dashboard/__init__.py`: adapter for the separately built frontend.
 - `scripts/verify.sh`: backend checks, also used by GitHub Actions.
 - `UPSTREAM.md` and `LICENSING.md`: source provenance and license scope.
-- Intens `vpn-core` owns commercial subscriptions and the current public gateway.
-- Shared Intens contracts: `intens-cloud/infrastructure`.
+- KobaProduction owns the WayLane panel, its standalone subscriptions and deployment. The Koba runtime topology is maintained in `ArthurKoba/infrastructure`.
+- A separately configured external commercial Core may own specific subscription policies; this optional integration is not a WayLane product owner or a default Koba dependency.
 
 Preserve API and migration compatibility by default; do not change production without authorization.
-**Intens DEV breaking-contract decision:** [infrastructure #22](https://gitlab.com/intens-cloud/infrastructure/-/work_items/22)
-authorizes replacing the former technical `User` with UUID-first `Subscription`.
+**WayLane UUID-only identity decision (Issue #21):** the former technical `User` model is replaced with UUID-first `Subscription`.
 Remove public `/api/user*`/numeric-ID routes **with their consumers and tests**, not as aliases.
 **Current UUID-only identity decision:** `Subscription.uuid` is the sole persisted
 subscription primary key (UUIDv4). All subscription foreign keys (`subscription_uuid`), node telemetry
@@ -27,9 +26,11 @@ There is no `Subscription.id` synonym or other alternate identity: application c
 `Subscription.uuid` and explicit `subscription_uuid` names. Admin and Node IDs remain
 their own entities. Preserve data through versioned Alembic migrations; keep DEV
 rollout separate from production.
-VPN Core owns commercial entitlement and tariff policy; WayLane must reject
-administrator or legacy changes to Core-managed group/traffic/expiry/admission
-state, including indirect bulk and administrative operations.
+For explicitly Core-managed subscriptions, the configured external Core owns
+commercial entitlement and tariff policy. WayLane must reject administrator
+or legacy changes to their group/traffic/expiry/admission state, including
+indirect bulk operations. Standalone Koba subscriptions do not require a
+separate Core service.
 
 WayLane Node registration/Discovery and the associated IP registry live in
 `app/routers/node_registry.py`; the authenticated binary WSS transport lives in

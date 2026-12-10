@@ -6,7 +6,7 @@ The former frontend and node repositories have been removed. No separate
 repository is authoritative for backend/frontend/node builds or deployments.
 
 Read ArthurKoba/ai-agent-workflow/AGENTS.md and the skill for the task.
-Read intens-cloud/infrastructure/AGENTS.md before infrastructure operations.
+For Koba infrastructure operations, read ArthurKoba/infrastructure/AGENTS.md and the affected current-state documents. The WayLane panel belongs to KobaProduction, not to an external commercial VPN deployment.
 
 ## Ownership
 

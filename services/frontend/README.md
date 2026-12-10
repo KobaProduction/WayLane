@@ -1,6 +1,6 @@
 # WayLane Frontend
 
-Repository owner: **Koba Production**; source is `KobaProduction/waylane/services/frontend/` in the sole WayLane monorepo. This directory contains the admin dashboard and future subscriber landing page.
+Repository owner: **Koba Production**; source is `KobaProduction/WayLane/services/frontend/` in the sole WayLane monorepo. This directory contains the admin dashboard and future subscriber landing page.
 
 Current source: the upstream React/TypeScript dashboard (transitional).
 Target: Vue 3 with separate admin and subscription-page routes. Do not claim
@@ -9,7 +9,7 @@ Vue has been implemented yet.
 ### Initial build
 - Install compatible Bun/Node toolchain.
 - Run `bun install --frozen-lockfile` and `VITE_BASE_API=/ bun run build`.
-- Build frontend from `services/frontend/` inside the single `KobaProduction/waylane` repository. No additional source checkout is required.
+- Build frontend from `services/frontend/` inside the single `KobaProduction/WayLane` repository. No additional source checkout is required.
 - This directory builds its own `frontend` image inside the same monorepo; the backend image is built independently from `services/backend/`.
 - Coolify DEV deploys **Backend**, **Frontend**, **Dependencies** (PostgreSQL) and
   **Node** as four independently owned Compose resources in the `WayLane`
@@ -40,8 +40,9 @@ Vue has been implemented yet.
   state instead of misrepresenting it as a network latency measurement.
 
 The existing subscription-page HTML lives in backend until Vue replacement is
-built, to avoid breaking client links. Commercial subscriptions stay in
-Intens vpn-core. For attribution and legal terms see UPSTREAM.md and LICENSE.
+built, to avoid breaking client links. WayLane subscriptions belong to this
+KobaProduction panel; a separately configured external Core authorization
+receiver is optional. For attribution and legal terms see UPSTREAM.md and LICENSE.
 
 
 ### BlazeCore saved configuration catalog (incremental #29)
@@ -58,6 +59,13 @@ write-only credentials. The editor only updates the saved document revision,
 not the assigned Node. Full XHTTP/REALITY, WireGuard, DNS, balanced routes,
 per-host address/ingress overrides, and unified engine-specific presets remain
 next stages of #29/#30, and must be accepted separately.
+Operators can now copy a saved BlazeCore document, view which Nodes reference
+its revision and delete an unassigned document after confirmation. The
+Backend enforces revision CAS, permission checks and rejects deleting any
+currently assigned document; no secret values enter the catalog response.
+Standalone document creation does not require `nodes:read`; snapshot capture
+and usage details do. CI verifies source behavior; DEV browser acceptance of
+these new actions remains separate.
 
 ## AI workflow and verification
 
