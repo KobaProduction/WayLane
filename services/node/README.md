@@ -141,12 +141,20 @@ Node release remain distinct gates.
 
 ### Native BlazeCore JSON editor
 
-The operator can edit bounded native BlazeCore listener JSON directly from
-the Node's existing UI with Monaco/Ace. The editor is not a permanent Xray
-converter: its own graph is encrypted at rest in WayLane PostgreSQL and
-passed only through the bilateral `blazecore.native-config.v1` WSS capability.
-The Node independently validates the supported listener/route subset and
-preflights the native binary before applying the existing CAS profile revision.
+The operator can edit bounded native BlazeCore JSON through Monaco/Ace
+in the existing Node UI, including templated Reality/TLS, Hysteria2/QUIC,
+WireGuard/AmneziaWG, outbound proxy chains, and native client groups with
+round-robin, selector or URL-test policies. Inline named PEM data is allowed;
+references to arbitrary files, host TUN configuration and global kernel
+routing settings are excluded. The editor is not an Xray converter: the
+operator-owned graph is encrypted at rest in WayLane PostgreSQL and delivered
+only through the bilateral `blazecore.native-config.v1` WSS capability.
+Expanded listener types, routing groups and inline PEMs require the additional
+`blazecore.native-config.v2` capability on both sides; old Node images keep
+their existing restricted editor until explicitly replaced.
+Backend and Node separately validate ownership and socket collisions; Node
+runs the selected immutable BlazeCore binary's native preflight before CAS
+reload. Templates contain placeholders and must be completed by the operator.
 Only the editor's explicitly authorized GET reveals credentials; ordinary Node
 metadata contains no decrypted JSON. The Node retains ownership of private
 management API, TLS material, granted subscriber identities and rollback.

@@ -305,19 +305,30 @@ not private Rootless Docker / live Panel-to-Node WSS deployment acceptance.
 ### Operator-managed native JSON editor (bounded, not Xray migration)
 
 The native editor reuses the established Node BlazeCore panel and Monaco/Ace
-JSON component. The only source format is a JSON array of **BlazeCore listener
-entries**; routing rules, outbound client chains and DNS are nested inside
-those entries. No Xray reading, automatic translation, temporary converter,
-legacy source generation, or separate adapter service is involved. It is not
-yet a general-purpose editor for every BlazeCore configuration object; the
-current allowlist covers managed private XHTTP and authenticated loopback
-SOCKS/Mixed listeners, direct or VLESS/REALITY outbound chains, permitted
-route conditions, and explicit DNS servers. The native CLI remains the final
-syntax/semantic authority before any reload. Reaching the UI is not evidence
-that the requested traffic was accepted.
+JSON component. It accepts a bounded array of operator-owned **listeners,
+reusable client groups and inline named PEM objects**. The allowed listener
+set includes private managed XHTTP, loopback SOCKS/Mixed/HTTP, TLS/REALITY,
+Hysteria2 and TUIC over QUIC, WireGuard/AmneziaWG over UDP, and other supported
+native encrypted proxy listeners. Reusable `client_group` policies include
+round-robin, selector and URL-test; named routes and multi-hop chains can use
+those groups. The UI offers editable templates, not usable credentials.
+All candidate configurations still pass the actual selected BlazeCore binary's
+`check` command before a private CAS reload. A selected image that lacks a
+feature rejects its config rather than bypassing preflight. There is no Xray
+conversion or separate adapter service.
+
+This editor does **not** own the OS network namespace. Top-level host TUN,
+kernel WireGuard profiles, arbitrary global settings, host path-based PEM
+reads, control sockets and dynamic subscription admission are not accepted.
+The portable WG/AWG packet endpoints and routing groups can be configured
+without changing host routes. Replacement of an existing host VPN requires
+a separate, tested system-route transition; editor save never takes over or
+deletes a host interface.
 
 - The editor requires the Node's current-session `blazecore.native-config.v1`
-  and the Panel's corresponding `hello_ack` capability. The separate
+  and the Panel's corresponding `hello_ack` capability. Extended entries
+  require the additional bilateral `blazecore.native-config.v2` capability;
+  old v1 Nodes retain only their existing listener subset. The separate
   `GET/PUT /api/node-registry/nodes/{node_uuid}/blazecore/native` endpoints
   require **both** `nodes.update_core` and `cores.update`. Ordinary Node and
   profile reads return at most sanitized listener names/port summaries, not
@@ -326,9 +337,9 @@ that the requested traffic was accepted.
   replies with `Cache-Control: no-store`; the UI clears its draft on close.
 - An update carries exact expected Core lifecycle generation and profile
   revision. The backend locks the running managed Core and profile state,
-  validates a bounded 32-listener / 90 KiB JSON payload, rejects reserved
-  owner names, privileged listeners, public unauthenticated SOCKS/Mixed and
-  collisions with existing managed TLS ports, then encrypts the full native
+  validates a bounded 32-entry / 90 KiB JSON payload, rejects reserved
+  owner names, privileged listeners, publicly bound local proxies and
+  per-transport collisions with existing managed TLS ports, then encrypts the full native
   array at rest with the existing WayLane Fernet vault. The protected JSON is
   never included in normal profile GET, CI fixtures or operator logs. The
   Node receives it only on the already authenticated binary WSS after
@@ -340,7 +351,7 @@ that the requested traffic was accepted.
   the private local Management API. Uncertain reloads fail closed. A prior
   native graph must not be silently removed by an older Panel unaware of
   this capability. An explicit editor update to `[]` clears manually
-  configured listeners while leaving the Node-owned baseline intact.
+  configured operator entries while leaving the Node-owned baseline intact.
 - Saved JSON does not grant subscriptions or change billing automatically.
   Managed XHTTP client admission and subscription rendering remain separate
   integration/acceptance gates; users are not migrated from Xray by opening

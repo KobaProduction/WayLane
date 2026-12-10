@@ -13,6 +13,7 @@ import (
 )
 
 const blazeNativeCapability = "blazecore.native-config.v1"
+const blazeNativeExtendedCapability = "blazecore.native-config.v2"
 
 var errBlazeNative = errors.New("invalid native BlazeCore editor graph")
 
@@ -93,24 +94,30 @@ func nativeClientVless(p map[string]any) bool {
 		nativeString(p["type"]) == "vless" && validBlazeNativeClientUUID(nativeString(p["user_id"]))
 }
 func nativeChain(m map[string]any) bool {
-	if !nativeKeys(m, "address protocol") {
+	if !nativeKeys(m, "address protocol name transport tcp_settings quic_settings bind_interface") {
 		return false
 	}
-	p := nativeMap(m["protocol"])
-	if nativeString(p["type"]) == "direct" {
-		return len(m) == 1 && len(p) == 1
+	protocol := nativeMap(m["protocol"])
+	kind := nativeString(protocol["type"])
+	if kind == "direct" {
+		return len(m) == 1 && len(protocol) == 1
 	}
-	if !nativeKeys(p, "type public_key sni_hostname short_id fingerprint vision protocol") ||
-		nativeString(p["type"]) != "reality" || !nativeScalarFields(p, "protocol") {
+	switch kind {
+	case "reality":
+		inner := nativeMap(protocol["protocol"])
+		if !nativeClientVless(inner) && !nativeXhttp(inner, false) {
+			return false
+		}
+	case "wireguard", "tls", "xhttp", "socks", "http", "vless", "vmess",
+		"trojan", "shadowsocks", "hysteria2", "tuic", "anytls", "naive",
+		"snell", "shadowtls":
+		// The native CLI parser validates nested protocol and transport details.
+	default:
 		return false
 	}
 	host, port, err := net.SplitHostPort(nativeString(m["address"]))
-	n, e := strconv.Atoi(port)
-	if err != nil || e != nil || host == "" || n < 1 || n > 65535 {
-		return false
-	}
-	inner := nativeMap(p["protocol"])
-	return nativeClientVless(inner) || nativeXhttp(inner, false)
+	number, parseErr := strconv.Atoi(port)
+	return err == nil && parseErr == nil && host != "" && number >= 1 && number <= 65535
 }
 func nativeConditions(m map[string]any) bool {
 	if !nativeKeys(m, "ip_cidr domain_keyword any_destination") || len(m) != 1 {
@@ -138,36 +145,76 @@ func nativeConditions(m map[string]any) bool {
 	}
 	return true
 }
-func nativeRules(v any) bool {
-	rules, ok := v.([]any)
+func nativeMasks(value any) bool {
+	switch masks := value.(type) {
+	case string:
+		return masks != "" && len(masks) <= 256
+	case []any:
+		if len(masks) == 0 || len(masks) > 256 {
+			return false
+		}
+		for _, mask := range masks {
+			name := nativeString(mask)
+			if name == "" || len(name) > 256 {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
+}
+
+func nativeRules(value any) bool {
+	rules, ok := value.([]any)
 	if !ok || len(rules) == 0 || len(rules) > 64 {
 		return false
 	}
 	for i, raw := range rules {
-		m := nativeMap(raw)
-		conditions := nativeMap(m["conditions"])
-		if !nativeKeys(m, "conditions action client_chain no_resolve") || !nativeConditions(conditions) {
+		rule := nativeMap(raw)
+		if !nativeKeys(rule, "conditions mask masks action client_chain client_chains no_resolve") {
 			return false
 		}
-		if v, ok := m["no_resolve"]; ok {
-			if _, ok := v.(bool); !ok {
+		conditions, hasConditions := rule["conditions"]
+		mask, hasMask := rule["mask"]
+		masks, hasMasks := rule["masks"]
+		if hasConditions == (hasMask || hasMasks) || hasMask && hasMasks {
+			return false
+		}
+		if hasConditions {
+			parsed := nativeMap(conditions)
+			if !nativeConditions(parsed) || (parsed["any_destination"] == true) != (i == len(rules)-1) {
+				return false
+			}
+		} else {
+			candidate := mask
+			if hasMasks {
+				candidate = masks
+			}
+			if !nativeMasks(candidate) {
 				return false
 			}
 		}
-		switch nativeString(m["action"]) {
+		if flag, ok := rule["no_resolve"]; ok {
+			if _, isBool := flag.(bool); !isBool {
+				return false
+			}
+		}
+		chain, hasChain := rule["client_chain"]
+		chains, hasChains := rule["client_chains"]
+		if hasChain && hasChains {
+			return false
+		}
+		switch nativeString(rule["action"]) {
 		case "allow":
-			if !nativeChain(nativeMap(m["client_chain"])) {
+			if hasChain && !nativeRoute(chain, 0) || hasChains && !nativeRoute(chains, 0) {
 				return false
 			}
 		case "block":
-			if _, ok := m["client_chain"]; ok {
+			if hasChain || hasChains {
 				return false
 			}
 		default:
-			return false
-		}
-		terminal := conditions["any_destination"] == true
-		if terminal != (i == len(rules)-1) {
 			return false
 		}
 	}
@@ -194,53 +241,209 @@ func nativeDNS(v any) bool {
 	}
 	return true
 }
+
+// Native entries are validated twice: Backend bounds the operator request,
+// while Node enforces owned resources before invoking the BlazeCore parser.
+func nativeIdentity(name string, names map[string]bool) bool {
+	if name == "" || len(name) > 128 || strings.HasPrefix(name, "waylane-") || names[name] {
+		return false
+	}
+	names[name] = true
+	return true
+}
+
+func nativeRoute(value any, depth int) bool {
+	if depth > 8 {
+		return false
+	}
+	switch route := value.(type) {
+	case string:
+		return route != "" && len(route) <= 128 && !strings.HasPrefix(route, "waylane-")
+	case []any:
+		if len(route) == 0 || len(route) > 16 {
+			return false
+		}
+		for _, item := range route {
+			if !nativeRoute(item, depth+1) {
+				return false
+			}
+		}
+		return true
+	case map[string]any:
+		if pool, ok := route["pool"]; ok {
+			return len(route) == 1 && nativeRoute(pool, depth+1)
+		}
+		if chain, ok := route["chain"]; ok {
+			if !nativeKeys(route, "name chain") {
+				return false
+			}
+			if name, ok := route["name"]; ok && nativeString(name) == "" {
+				return false
+			}
+			return nativeRoute(chain, depth+1)
+		}
+		return nativeChain(route)
+	default:
+		return false
+	}
+}
+
+func nativeGroup(group map[string]any) bool {
+	if !nativeKeys(group, "client_group type default client_chains client_chain url interval timeout tolerance lazy") {
+		return false
+	}
+	kind := nativeString(group["type"])
+	if kind == "" {
+		kind = "round-robin"
+	}
+	if kind != "round-robin" && kind != "selector" && kind != "url-test" {
+		return false
+	}
+	if _, ok := group["default"]; ok && kind != "selector" {
+		return false
+	}
+	if kind != "url-test" {
+		for _, key := range []string{"url", "interval", "timeout", "tolerance", "lazy"} {
+			if _, ok := group[key]; ok {
+				return false
+			}
+		}
+	}
+	chains, multi := group["client_chains"]
+	chain, single := group["client_chain"]
+	if multi == single {
+		return false
+	}
+	if single {
+		chains = chain
+	}
+	return nativeRoute(chains, 0)
+}
+
+func nativeListener(listener map[string]any, sockets map[string]bool) bool {
+	if !nativeKeys(listener, "name address transport protocol rules dns sniff tcp_settings quic_settings") {
+		return false
+	}
+	protocol := nativeMap(listener["protocol"])
+	kind := nativeString(protocol["type"])
+	transport := nativeString(listener["transport"])
+	if transport == "" {
+		transport = "tcp"
+		if kind == "wireguard" {
+			transport = "udp"
+		}
+	}
+	if transport != "tcp" && transport != "udp" && transport != "quic" {
+		return false
+	}
+	switch kind {
+	case "xhttp":
+		if !nativeXhttp(protocol, true) {
+			return false
+		}
+	case "mixed", "socks":
+		if !nativeKeys(protocol, "type username password udp_enabled") || !nativeScalarFields(protocol) ||
+			nativeString(protocol["username"]) == "" || nativeString(protocol["password"]) == "" {
+			return false
+		}
+	case "http", "shadowsocks", "trojan", "vmess", "vless", "anytls", "naive", "snell":
+		// Native CLI preflight checks the actual protocol credentials.
+	case "tls":
+		present := false
+		for _, key := range []string{"tls_targets", "sni_targets", "reality_targets", "default_target"} {
+			if targets := nativeMap(protocol[key]); len(targets) > 0 {
+				present = true
+			}
+		}
+		if !present {
+			return false
+		}
+	case "wireguard":
+		peers, ok := protocol["peers"].([]any)
+		if !ok || len(peers) == 0 || transport != "udp" {
+			return false
+		}
+	case "hysteria2", "tuic":
+		if transport != "quic" || len(nativeMap(listener["quic_settings"])) == 0 {
+			return false
+		}
+		if kind == "hysteria2" && nativeString(protocol["password"]) == "" {
+			return false
+		}
+		if kind == "tuic" && (nativeString(protocol["uuid"]) == "" || nativeString(protocol["password"]) == "") {
+			return false
+		}
+	default:
+		return false
+	}
+	if transport == "udp" && kind != "wireguard" || transport == "quic" &&
+		kind != "hysteria2" && kind != "tuic" && kind != "xhttp" {
+		return false
+	}
+	if transport == "quic" && len(nativeMap(listener["quic_settings"])) == 0 {
+		return false
+	}
+	if address, ok := listener["address"]; ok {
+		host, port, err := net.SplitHostPort(nativeString(address))
+		ip := net.ParseIP(host)
+		number, parseErr := strconv.Atoi(port)
+		network := "tcp"
+		if transport != "tcp" {
+			network = "udp"
+		}
+		socket := network + ":" + port
+		if err != nil || parseErr != nil || ip == nil || number < 1024 || number > 65535 || sockets[socket] {
+			return false
+		}
+		sockets[socket] = true
+		if kind == "xhttp" && !ip.IsLoopback() && !ip.IsPrivate() {
+			return false
+		}
+		if (kind == "socks" || kind == "mixed" || kind == "http") && !ip.IsLoopback() {
+			return false
+		}
+	} else if kind != "wireguard" || protocol["peer_client_chain"] == nil {
+		return false
+	}
+	if value, ok := listener["rules"]; ok && !nativeRules(value) {
+		return false
+	}
+	if value, ok := listener["dns"]; ok && !nativeDNS(value) {
+		return false
+	}
+	if value, ok := listener["sniff"]; ok {
+		if _, valid := value.(bool); !valid {
+			return false
+		}
+	}
+	return true
+}
+
 func validateBlazeNative(entries []map[string]any, ports map[string]int) error {
 	if len(entries) > 32 {
 		return errBlazeNative
 	}
-	seen := map[int]bool{}
-	for _, p := range ports {
-		seen[p] = true
-	}
 	names := map[string]bool{}
-	for _, m := range entries {
-		if !nativeKeys(m, "name address transport protocol rules dns sniff") || nativeString(m["transport"]) != "tcp" {
+	sockets := map[string]bool{}
+	for _, port := range ports {
+		sockets["tcp:"+strconv.Itoa(port)] = true
+	}
+	for _, entry := range entries {
+		switch {
+		case entry == nil:
 			return errBlazeNative
-		}
-		name := nativeString(m["name"])
-		if name == "" || len(name) > 128 || strings.HasPrefix(name, "waylane-") || names[name] {
-			return errBlazeNative
-		}
-		names[name] = true
-		host, port, err := net.SplitHostPort(nativeString(m["address"]))
-		ip := net.ParseIP(host)
-		n, e := strconv.Atoi(port)
-		if err != nil || e != nil || ip == nil || n < 1024 || n > 65535 || seen[n] {
-			return errBlazeNative
-		}
-		seen[n] = true
-		p := nativeMap(m["protocol"])
-		switch nativeString(p["type"]) {
-		case "xhttp":
-			if !(ip.IsLoopback() || ip.IsPrivate()) || !nativeXhttp(p, true) {
+		case entry["pem"] != nil:
+			if len(entry) != 2 || !nativeKeys(entry, "pem data") ||
+				!nativeIdentity(nativeString(entry["pem"]), names) ||
+				nativeString(entry["data"]) == "" {
 				return errBlazeNative
 			}
-		case "mixed", "socks":
-			if !ip.IsLoopback() || !nativeKeys(p, "type username password udp_enabled") || !nativeScalarFields(p) ||
-				nativeString(p["username"]) == "" || nativeString(p["password"]) == "" {
+		case entry["client_group"] != nil:
+			if !nativeIdentity(nativeString(entry["client_group"]), names) || !nativeGroup(entry) {
 				return errBlazeNative
 			}
 		default:
-			return errBlazeNative
-		}
-		if !nativeRules(m["rules"]) {
-			return errBlazeNative
-		}
-		if v, ok := m["dns"]; ok && !nativeDNS(v) {
-			return errBlazeNative
-		}
-		if v, ok := m["sniff"]; ok {
-			if _, ok := v.(bool); !ok {
+			if !nativeIdentity(nativeString(entry["name"]), names) || !nativeListener(entry, sockets) {
 				return errBlazeNative
 			}
 		}

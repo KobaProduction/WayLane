@@ -58,6 +58,68 @@ func TestBlazeNativeProfileValidation(t *testing.T) {
 	}
 }
 
+func TestBlazeNativeExtendedGraph(t *testing.T) {
+	group := map[string]any{
+		"client_group": "synthetic-balance", "type": "round-robin",
+		"client_chains": []any{map[string]any{"chain": []any{map[string]any{
+			"address": "edge.example.org:443",
+			"protocol": map[string]any{
+				"type": "reality", "public_key": "synthetic-public-key",
+				"sni_hostname": "edge.example.org",
+				"protocol":     map[string]any{"type": "vless", "user_id": "550e8400-e29b-41d4-a716-446655440000"},
+			},
+		}}}},
+	}
+	pem := map[string]any{"pem": "synthetic-cert", "data": "synthetic-inline-pem"}
+	reality := map[string]any{
+		"name": "synthetic-reality", "address": "0.0.0.0:12346",
+		"protocol": map[string]any{"type": "tls", "reality_targets": map[string]any{
+			"example.org": map[string]any{"private_key": "synthetic-private-key",
+				"short_ids": []any{"01020304"}, "dest": "example.org:443",
+				"protocol": map[string]any{"type": "vless", "user_id": "550e8400-e29b-41d4-a716-446655440000"}},
+		}},
+	}
+	hysteria := map[string]any{
+		"name": "synthetic-hysteria2", "address": "0.0.0.0:12347",
+		"transport": "quic", "quic_settings": map[string]any{"cert": "synthetic-cert", "key": "synthetic-cert"},
+		"protocol": map[string]any{"type": "hysteria2", "password": "synthetic-password"},
+	}
+	wireguard := map[string]any{
+		"name": "synthetic-wireguard", "address": "0.0.0.0:51820",
+		"protocol": map[string]any{"type": "wireguard", "traffic": "raw_ip",
+			"peers": []any{map[string]any{"public_key": "synthetic-public-key", "allowed_ips": []any{"10.77.0.2/32"}}}},
+		"rules": []any{map[string]any{"masks": "10.77.0.0/24", "action": "allow"}},
+	}
+	entries := []map[string]any{group, pem, reality, hysteria, wireguard}
+	if err := validateBlazeNative(entries, nil); err != nil {
+		t.Fatal("native graph rejected", err)
+	}
+	bad := []map[string]any{group, pem, reality, hysteria,
+		{"name": "overlap", "address": "0.0.0.0:12347", "protocol": wireguard["protocol"]}}
+	if validateBlazeNative(bad, nil) == nil {
+		t.Fatal("UDP collision between QUIC and WireGuard was accepted")
+	}
+	if validateBlazeNative(entries, map[string]int{"vless": 12346}) == nil {
+		t.Fatal("managed TCP listener collision was accepted")
+	}
+	invalidPEM := []map[string]any{{"pem": "synthetic-cert", "data": "synthetic", "path": "/etc/shadow"}}
+	if validateBlazeNative(invalidPEM, nil) == nil {
+		t.Fatal("filesystem-backed PEM was accepted")
+	}
+	rogue := []map[string]any{{"name": "rogue-tun", "device_name": "wg-host", "stack": "raw_ip"}}
+	if validateBlazeNative(rogue, nil) == nil {
+		t.Fatal("host TUN ownership escaped native editor")
+	}
+	viaGroup := nativeTestEntries(t)
+	viaGroup[0]["rules"] = []any{
+		map[string]any{"conditions": map[string]any{"any_destination": true},
+			"action": "allow", "client_chain": "synthetic-balance"},
+	}
+	if err := validateBlazeNative(append(viaGroup, group), nil); err != nil {
+		t.Fatal("named group rule rejected", err)
+	}
+}
+
 func TestBlazeNativeProfileMaterialize(t *testing.T) {
 	binary := os.Getenv("BLAZECORE_TEST_BINARY")
 	if binary == "" {

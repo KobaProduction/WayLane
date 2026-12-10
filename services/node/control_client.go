@@ -160,7 +160,7 @@ func controlTelemetryPayload(state string) (map[string]any, error) {
 		capabilities = append(capabilities, "awg.protobuf.binary", "awg.peer.endpoint.v1")
 	}
 	if blazeDriverSupported() {
-		capabilities = append(capabilities, blazeCapability, blazeManagementCapability, blazeAccessCapability, blazeProfileCapability, blazeReleaseSelectionCapability, blazeNativeCapability)
+		capabilities = append(capabilities, blazeCapability, blazeManagementCapability, blazeAccessCapability, blazeProfileCapability, blazeReleaseSelectionCapability, blazeNativeCapability, blazeNativeExtendedCapability)
 	}
 	check, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()

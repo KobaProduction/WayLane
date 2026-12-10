@@ -10,7 +10,7 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db.base import Base
@@ -22,13 +22,15 @@ from app.node_blazecore_contract import (
     BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_STABLE_IMAGE, blaze_pilot_config,
 )
 from app.node_blazecore_native import (
-    BLAZE_NATIVE_CAPABILITY, BlazeNativeEditorInput, decode_native_entries,
+    BLAZE_NATIVE_CAPABILITY, BLAZE_NATIVE_EXTENDED_CAPABILITY,
+    BlazeNativeEditorInput, decode_native_entries, native_requires_extended_capability,
     read_native_editor, set_native_editor, validate_native_entries,
 )
 from app.node_blazecore_profile import BLAZE_PROFILE_CAPABILITY, profile_payload, public_profile
 
 CAPABILITIES = [BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY,
-                BLAZE_PROFILE_CAPABILITY, BLAZE_NATIVE_CAPABILITY]
+                BLAZE_PROFILE_CAPABILITY, BLAZE_NATIVE_CAPABILITY,
+                BLAZE_NATIVE_EXTENDED_CAPABILITY]
 
 
 def native_fixture():
@@ -49,7 +51,7 @@ def test_native_input_is_bounded_and_guarded(monkeypatch):
         {**entry, "address": "0.0.0.0:12345"},
         {**entry, "address": "127.0.0.1:443"},
         {**entry, "management_api": True},
-        {**entry, "protocol": {"type": "vmess"}},
+        {**entry, "protocol": {"type": "unsupported"}},
     ):
         with pytest.raises(ValidationError):
             BlazeNativeEditorInput(expected_generation=1, expected_revision=0, entries=[changed])
@@ -59,6 +61,61 @@ def test_native_input_is_bounded_and_guarded(monkeypatch):
         BlazeNativeEditorInput(expected_generation=1, expected_revision=0,
                                entries=[entry, {**entry, "name": "duplicate", "address": "127.0.0.1:12345"}])
     assert BlazeNativeEditorInput(expected_generation=1, expected_revision=0, entries=[]).entries == []
+
+def test_native_extended_protocols_groups_and_socket_ownership():
+    group = {
+        "client_group": "synthetic-balance", "type": "round-robin",
+        "client_chains": [
+            {"chain": [{"address": "edge.example.org:443", "protocol": {
+                "type": "reality", "public_key": "synthetic-public-key",
+                "sni_hostname": "edge.example.org", "protocol": {
+                    "type": "vless", "user_id": "550e8400-e29b-41d4-a716-446655440000",
+                },
+            }}]},
+        ],
+    }
+    certificate = {"pem": "synthetic-cert", "data": "synthetic-inline-pem"}
+    tls = {
+        "name": "synthetic-reality", "address": "0.0.0.0:12346",
+        "protocol": {"type": "tls", "reality_targets": {
+            "example.org": {"private_key": "synthetic-private-key",
+                            "short_ids": ["01020304"], "dest": "example.org:443",
+                            "protocol": {"type": "vless", "user_id": "550e8400-e29b-41d4-a716-446655440000"}},
+        }},
+    }
+    quic = {
+        "name": "synthetic-hysteria2", "address": "0.0.0.0:12347",
+        "transport": "quic", "quic_settings": {"cert": "synthetic-cert", "key": "synthetic-cert"},
+        "protocol": {"type": "hysteria2", "password": "synthetic-password"},
+    }
+    wireguard = {
+        "name": "synthetic-wireguard", "address": "0.0.0.0:51820",
+        "protocol": {"type": "wireguard", "traffic": "raw_ip", "peers": [
+            {"public_key": "synthetic-public-key", "allowed_ips": ["10.77.0.2/32"]},
+        ]},
+        "rules": [{"masks": "10.77.0.0/24", "action": "allow"}],
+    }
+    entries = [group, certificate, tls, quic, wireguard]
+    assert validate_native_entries(entries, {}) == [
+        "synthetic-hysteria2", "synthetic-reality", "synthetic-wireguard",
+    ]
+    assert BlazeNativeEditorInput(expected_generation=1, expected_revision=0, entries=entries).entries == entries
+    assert native_requires_extended_capability(entries)
+    assert not native_requires_extended_capability(native_fixture())
+    with pytest.raises(ValueError):
+        validate_native_entries(entries, {"vless": 12346})
+    with pytest.raises(ValueError):
+        validate_native_entries(entries + [{**quic, "name": "duplicate-udp", "address": "0.0.0.0:51820"}], {})
+    with pytest.raises(ValueError):
+        validate_native_entries([group, {**certificate, "pem": "synthetic-balance"}], {})
+    with pytest.raises(ValueError):
+        validate_native_entries([{**certificate, "path": "/etc/shadow"}], {})
+    with pytest.raises(ValueError):
+        validate_native_entries([{**wireguard, "name": "waylane-core"}], {})
+    with pytest.raises(ValueError):
+        validate_native_entries([{**quic, "quic_settings": {}}], {})
+    with pytest.raises(ValueError):
+        validate_native_entries([{**group, "type": "round-robin", "url": "http://example.org"}], {})
 
 
 def test_native_editor_encrypted_cas_and_clear(tmp_path, monkeypatch):
@@ -80,6 +137,25 @@ def test_native_editor_encrypted_cas_and_clear(tmp_path, monkeypatch):
                     node_uuid=node, generation=1, applied_generation=1, action="deploy",
                     image=BLAZE_STABLE_IMAGE, config=blaze_pilot_config(BLAZE_STABLE_IMAGE),
                     runtime_status="running", updated_at=datetime.now(UTC)))
+                await db.commit()
+            async with sessions() as db:
+                await db.execute(update(node_agent_registrations).where(
+                    node_agent_registrations.c.node_uuid == node
+                ).values(capabilities=CAPABILITIES[:-1]))
+                await db.commit()
+            async with sessions() as db:
+                expanded = [{"client_group": "test-pool", "client_chains": [
+                    {"chain": [{"address": "edge.example.org:1080", "protocol": {"type": "socks"}}]},
+                ]}]
+                with pytest.raises(HTTPException) as unsupported:
+                    await set_native_editor(db, node, BlazeNativeEditorInput(
+                        expected_generation=1, expected_revision=0, entries=expanded))
+                assert unsupported.value.status_code == 409
+                await db.rollback()
+            async with sessions() as db:
+                await db.execute(update(node_agent_registrations).where(
+                    node_agent_registrations.c.node_uuid == node
+                ).values(capabilities=CAPABILITIES))
                 await db.commit()
             async with sessions() as db:
                 candidate = native_fixture()
@@ -112,6 +188,17 @@ def test_native_editor_encrypted_cas_and_clear(tmp_path, monkeypatch):
                 assert row["encrypted_native_config"] is None and row["native_summary"] is None
                 assert (await read_native_editor(db, node)) == {"revision": 2, "entries": []}
                 assert (await profile_payload(db, dict(row), native_capable=True))["native_entries"] == []
+            async with sessions() as db:
+                group = [{"client_group": "synthetic-pool", "type": "round-robin",
+                          "client_chains": [{"chain": [{"address": "edge.example.org:1080",
+                                                        "protocol": {"type": "socks"}}]}]}]
+                third = await set_native_editor(db, node, BlazeNativeEditorInput(
+                    expected_generation=1, expected_revision=2, entries=group))
+                assert third["revision"] == 3 and third["native_summary"]["groups"] == ["synthetic-pool"]
+                row = (await db.execute(select(node_agent_blazecore_profiles))).mappings().one()
+                assert row["encrypted_native_config"] is not None
+                assert decode_native_entries(row["encrypted_native_config"]) == group
+                assert (await profile_payload(db, dict(row), native_capable=True))["native_entries"] == group
         finally:
             await engine.dispose()
     asyncio.run(exercise())

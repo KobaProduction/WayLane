@@ -56,6 +56,7 @@ export function NodeBlazeCorePanel({ node, canManage, canReadGroups, canReadPres
   const supported = node.capabilities.includes('blazecore.private-socks.v1')
   const releaseSelectionSupported = node.capabilities.includes('blazecore.release-selection.v1')
   const nativeEditorSupported = node.capabilities.includes('blazecore.native-config.v1')
+  const nativeAdvancedSupported = node.capabilities.includes('blazecore.native-config.v2')
   const managed = ['blazecore.management.v1', 'blazecore.access.v1', 'blazecore.profile.v1'].every(c => node.capabilities.includes(c))
   const [lifecycle, setLifecycle] = useState<Lifecycle | null>(null)
   const [releaseSelection, setReleaseSelection] = useState<BlazeReleaseSelection>('stable')
@@ -238,7 +239,7 @@ export function NodeBlazeCorePanel({ node, canManage, canReadGroups, canReadPres
     </div>}
     {nativeEditorSupported && running && managed && profile && canManage && canBindTLS && lifecycle &&
       <NodeBlazeCoreNativeEditor base={base} generation={lifecycle.generation} revision={profile.revision}
-        disabled={busy || error || profile.status === 'pending'} onApplied={refresh} />}
+        disabled={busy || error || profile.status === 'pending'} advanced={nativeAdvancedSupported} onApplied={refresh} />}
     {lifecycle?.configured && <div className="rounded-md border">
       <Button type="button" variant="ghost" className="w-full justify-between px-3 text-sm" aria-expanded={showUsage}
         onClick={() => setShowUsage(value => !value)}>{t('nodes.eventTable.traffic')} <span aria-hidden>{showUsage ? '−' : '+'}</span></Button>

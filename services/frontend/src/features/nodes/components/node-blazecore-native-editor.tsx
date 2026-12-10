@@ -5,6 +5,21 @@ import { $fetch } from '@/service/http'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { CodeEditorPanel } from '@/components/common/code-editor-panel'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { NATIVE_TEMPLATE_TYPES, appendNativeTemplate, type NativeTemplateType } from './native-editor-templates'
+
+const NATIVE_TEMPLATE_LABELS: Record<NativeTemplateType, string> = {
+  'reality-server': 'REALITY · server',
+  'hysteria2-server': 'Hysteria2 · server',
+  'wireguard-server': 'WireGuard · server',
+  'amneziawg-server': 'AmneziaWG · server',
+  'wireguard-client': 'WireGuard · client',
+  'amneziawg-client': 'AmneziaWG · client',
+  'round-robin': 'Round-robin · group',
+  'selector': 'Selector · group',
+  'url-test': 'URL-test · group',
+  'multi-hop': 'Multi-hop · chain',
+}
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 
@@ -15,11 +30,12 @@ type Props = {
   generation: number
   revision: number
   disabled: boolean
+  advanced: boolean
   onApplied: () => Promise<void>
 }
 
 /** Explicit operator action: never fetch or cache credential-bearing JSON in a list view. */
-export function NodeBlazeCoreNativeEditor({ base, generation, revision, disabled, onApplied }: Props) {
+export function NodeBlazeCoreNativeEditor({ base, generation, revision, disabled, advanced, onApplied }: Props) {
   const { t } = useTranslation()
   const tr = (key: string) => t('nodes.blazecore.' + key)
   const [open, setOpen] = useState(false)
@@ -30,6 +46,7 @@ export function NodeBlazeCoreNativeEditor({ base, generation, revision, disabled
   const [loadError, setLoadError] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [plainInput, setPlainInput] = useState(false)
+  const [template, setTemplate] = useState<NativeTemplateType>('wireguard-server')
   const parsed = useMemo(() => {
     try {
       const entries: unknown = JSON.parse(draft)
@@ -40,6 +57,16 @@ export function NodeBlazeCoreNativeEditor({ base, generation, revision, disabled
 
   const canSave = !disabled && !pending && !loadError && loadedRevision !== null &&
     revision === loadedRevision && parsed !== null && original !== draft
+
+  function insertTemplate() {
+    if (pending || !advanced || parsed === null) return
+    const next = appendNativeTemplate(parsed, template)
+    if (next === null) {
+      toast.error(tr('nativeTemplateLimit'))
+      return
+    }
+    setDraft(JSON.stringify(next, null, 2))
+  }
 
   async function load() {
     if (disabled) return
@@ -95,6 +122,21 @@ export function NodeBlazeCoreNativeEditor({ base, generation, revision, disabled
               {tr(plainInput ? 'nativeCodeMode' : 'nativePlainMode')}
             </Button>
           </div>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <Select value={template} onValueChange={value => setTemplate(value as NativeTemplateType)} disabled={!advanced || pending}>
+              <SelectTrigger className="w-full sm:w-64" aria-label={tr('nativeTemplateChoice')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {NATIVE_TEMPLATE_TYPES.map(kind => (
+                  <SelectItem key={kind} value={kind}>{NATIVE_TEMPLATE_LABELS[kind]}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button type="button" size="sm" variant="outline" disabled={!advanced || pending || parsed === null}
+              onClick={insertTemplate}>{tr('nativeAddTemplate')}</Button>
+          </div>
+          <p className="text-xs text-muted-foreground">{tr(advanced ? 'nativeTemplateHint' : 'nativeTemplateRequiresUpdate')}</p>
           {plainInput ? <Textarea aria-label={tr('nativePlainMode')} value={draft}
             onChange={event => setDraft(event.target.value)} disabled={pending} spellCheck={false}
             autoCapitalize="off" autoComplete="off" autoCorrect="off" rows={18}

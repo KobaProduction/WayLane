@@ -42,7 +42,10 @@ from app.node_blazecore_contract import (
     BLAZE_STABLE_IMAGE,
     blaze_pilot_config, valid_blaze_image,
 )
-from app.node_blazecore_native import BLAZE_NATIVE_CAPABILITY
+from app.node_blazecore_native import (
+    BLAZE_NATIVE_CAPABILITY, BLAZE_NATIVE_EXTENDED_CAPABILITY,
+    decode_native_entries, native_requires_extended_capability,
+)
 from app.node_blazecore_profile import (
     BLAZE_PROFILE_CAPABILITY, BlazeProfileResult, mark_profile_error, profile_payload,
 )
@@ -171,7 +174,8 @@ class AgentBinarySession:
                 new_message(
                     "hello_ack", self.node_uuid, payload={
                         "transport_protocol": "protobuf-v1", "binary_only": True,
-                        "server_capabilities": [BLAZE_ACCESS_CAPABILITY, BLAZE_PROFILE_CAPABILITY, BLAZE_NATIVE_CAPABILITY],
+                        "server_capabilities": [BLAZE_ACCESS_CAPABILITY, BLAZE_PROFILE_CAPABILITY,
+                                                BLAZE_NATIVE_CAPABILITY, BLAZE_NATIVE_EXTENDED_CAPABILITY],
                     }
                 )
             )
@@ -407,6 +411,15 @@ class AgentBinarySession:
             native_capable = BLAZE_NATIVE_CAPABILITY in self._session_capabilities
             if profile.get("encrypted_native_config") and not native_capable:
                 return
+            if (profile.get("encrypted_native_config") and
+                    BLAZE_NATIVE_EXTENDED_CAPABILITY not in self._session_capabilities):
+                try:
+                    if native_requires_extended_capability(
+                            decode_native_entries(profile["encrypted_native_config"])):
+                        return
+                except ValueError:
+                    await mark_profile_error(db, profile, "profile_unavailable")
+                    return
             if profile["ports"]:
                 revision = await db.scalar(select(tls_presets.c.revision).where(
                     tls_presets.c.id == profile["preset_id"]))
