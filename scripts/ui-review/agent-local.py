@@ -18,6 +18,7 @@ import shutil
 import signal
 import socket
 import sqlite3
+import stat
 import subprocess
 import time
 from contextlib import contextmanager
@@ -130,17 +131,36 @@ def port_in_use(host: str, port: int) -> bool:
 
 
 def prepared() -> None:
+    """Use existing locked dependencies or install missing ones locally."""
     if not (ROOT / ".git").exists():
         raise LocalError("Run only inside the existing WayLane Git repository")
     if not (BACKEND / "app/db/models.py").is_file() or not (FRONTEND / "vite.config.mts").is_file():
         raise LocalError("The WayLane frontend/backend sources are missing")
-    if not shutil.which("bun"):
-        raise LocalError("Bun not available; use the existing WayLane toolchain")
-    if not (BACKEND / ".venv/bin/python").is_file():
-        raise LocalError("Backend .venv missing; install with uv sync --frozen in services/backend")
-    if not (FRONTEND / "node_modules/.bin/vite").exists():
-        raise LocalError("Frontend dependencies missing; run bun install --frozen-lockfile")
+    if not (BACKEND / "uv.lock").is_file() or not (FRONTEND / "bun.lock").is_file():
+        raise LocalError("The WayLane dependency lockfiles are missing")
     ensure_state()
+    bun = shutil.which("bun")
+    if not bun:
+        raise LocalError("Bun not available; install the repo's supported Bun toolchain")
+    if not (BACKEND / ".venv/bin/python").is_file():
+        uv = shutil.which("uv")
+        if not uv:
+            raise LocalError("uv required for the pinned Python 3.14 backend environment")
+        print("Installing locked WayLane Backend dependencies locally", flush=True)
+        try:
+            subprocess.run([uv, "sync", "--frozen"], cwd=BACKEND,
+                           env=environment("127.0.0.1"), check=True)
+        except subprocess.CalledProcessError as exc:
+            raise LocalError("Backend uv sync failed; no server started") from exc
+    if not (FRONTEND / "node_modules/.bin/vite").exists():
+        print("Installing locked WayLane Frontend dependencies locally", flush=True)
+        try:
+            subprocess.run([bun, "install", "--frozen-lockfile"], cwd=FRONTEND,
+                           env=environment("127.0.0.1"), check=True)
+        except subprocess.CalledProcessError as exc:
+            raise LocalError("Frontend bun install failed; no server started") from exc
+    if not (BACKEND / ".venv/bin/python").is_file() or not (FRONTEND / "node_modules/.bin/vite").exists():
+        raise LocalError("Locked local dependencies are incomplete; no server started")
 
 
 def environment(host: str) -> dict[str, str]:
@@ -223,6 +243,27 @@ def stop_owned(name: str) -> None:
     raise LocalError(f"{name} did not terminate after SIGTERM; inspect its PID and logs")
 
 
+def credentials() -> None:
+    """Reveal only the synthetic local login on explicit operator request."""
+    db_path = STATE / "waylane-ui-review.sqlite3"
+    path = STATE / "owner-credentials.json"
+    if path.is_symlink() or db_path.is_symlink() or not path.is_file() or not db_path.is_file():
+        raise LocalError("Local fixture not initialized; run `up` first")
+    metadata = path.stat()
+    if metadata.st_uid != os.getuid() or stat.S_IMODE(metadata.st_mode) != 0o600:
+        raise LocalError("Local credential file ownership or mode is unsafe; refusing to display")
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise LocalError("Local credentials are unreadable; refusing to reset them") from exc
+    if (not isinstance(payload, dict) or
+            not isinstance(payload.get("username"), str) or not payload["username"] or
+            not isinstance(payload.get("password"), str) or not payload["password"]):
+        raise LocalError("Invalid local credential record; refusing to reset it")
+    print(json.dumps({"username": payload["username"], "password": payload["password"]},
+                     ensure_ascii=False))
+
+
 def browser_url(host: str) -> str:
     return f"http://{host}:{FRONTEND_PORT}/#/nodes/cores"
 
@@ -233,6 +274,7 @@ def status(host: str) -> None:
         print(f"{name}: {'running (pid ' + str(pid) + ')' if pid else 'stopped'}")
     print(f"Live Vite/HMR URL (Internal Playwright): {browser_url(host)}")
     print(f"Local fixture: {STATE} (no external Core/Node)")
+    print("Local login: ui_review_owner; password: agent-local.py credentials (explicit read)")
 
 
 def check_hmr_websocket(host: str) -> None:
@@ -317,13 +359,15 @@ def up(host: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Isolated WayLane FastAPI + live Vite/HMR fixture")
-    parser.add_argument("action", choices=("setup", "up", "status", "check", "down"))
+    parser.add_argument("action", choices=("setup", "up", "status", "check", "down", "credentials"))
     args = parser.parse_args()
     try:
         with exclusive():
             if args.action == "setup":
                 prepared()
                 print("WayLane isolated local fixture prerequisites ready")
+            elif args.action == "credentials":
+                credentials()
             elif args.action == "down":
                 for name in ("frontend", "backend"):
                     stop_owned(name)
