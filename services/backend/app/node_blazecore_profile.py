@@ -4,13 +4,12 @@ A profile is desired configuration, not listener readiness or a commercial
 entitlement. Secrets are materialized only for an authenticated Node frame.
 """
 import json
-from datetime import UTC, datetime
 import re
+from datetime import UTC, datetime
 from typing import Annotated, Literal
-from uuid import UUID
 
 from cryptography import x509
-from pydantic import BaseModel, ConfigDict, Field, UUID4, field_validator, model_validator
+from pydantic import UUID4, BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -102,7 +101,8 @@ def public_profile(row: dict | None) -> dict:
     if row is None:
         return {"configured": False, "revision": 0, "ports": {}, "experimental": True}
     return {k: row[k] for k in ("generation", "revision", "applied_revision", "host", "ports",
-                                "preset_id", "certificate_revision", "status", "last_error", "reported_at")} | {
+                                "preset_id", "certificate_revision", "source_config_id",
+                                "source_config_revision", "status", "last_error", "reported_at")} | {
         "configured": True, "experimental": True, "native_summary": row.get("native_summary"),
     }
 

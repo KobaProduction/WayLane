@@ -1,0 +1,121 @@
+"""Standalone BlazeCore documents: encrypted source snapshots and explicit Node CAS."""
+
+import asyncio
+import hashlib
+import json
+from datetime import UTC, datetime
+from uuid import uuid4
+
+import pytest
+from cryptography.fernet import Fernet
+from sqlalchemy import insert, select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.core_configs_catalog import application, repository
+from app.db.base import Base
+from app.db.models import (
+    blazecore_saved_configs,
+    node_agent_blazecore_desired,
+    node_agent_blazecore_profiles,
+    node_agent_registrations,
+)
+from app.node_blazecore_access import BLAZE_ACCESS_CAPABILITY
+from app.node_blazecore_contract import (
+    BLAZE_CAPABILITY,
+    BLAZE_MANAGEMENT_CAPABILITY,
+    BLAZE_STABLE_IMAGE,
+    blaze_pilot_config,
+)
+from app.node_blazecore_native import BLAZE_NATIVE_CAPABILITY
+from app.node_blazecore_profile import BLAZE_PROFILE_CAPABILITY, public_profile
+from app.operation.tls_presets import decrypt_private_key, encrypt_private_key
+from app.routers.saved_core_configs import list_blazecore_configs
+
+CAPABILITIES = [BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY,
+                BLAZE_PROFILE_CAPABILITY, BLAZE_NATIVE_CAPABILITY]
+
+
+def synthetic_native():
+    return [{
+        "name": "fixture", "address": "127.0.0.1:32081", "transport": "tcp",
+        "protocol": {"type": "socks", "username": "synthetic-user", "password": "synthetic-password", "udp_enabled": False},
+        "rules": [{"conditions": {"any_destination": True}, "action": "allow",
+                   "client_chain": {"protocol": {"type": "direct"}}}],
+    }]
+
+
+def test_saved_config_preserves_secrets_and_requires_explicit_assignment(tmp_path, monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+
+    async def exercise():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'saved.db'}")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        now = datetime.now(UTC)
+        node = str(uuid4())
+        source = encrypt_private_key(json.dumps(synthetic_native()))
+        try:
+            async with sessions() as db:
+                await db.execute(insert(node_agent_registrations).values(
+                    node_uuid=node, secret_hash=hashlib.sha256(b"synthetic-only").hexdigest(),
+                    invitation_id=None, display_name="test-node", agent_version="0.1.0",
+                    status="approved", capabilities=CAPABILITIES, created_at=now,
+                ))
+                await db.execute(insert(node_agent_blazecore_desired).values(
+                    node_uuid=node, generation=3, applied_generation=3, action="deploy",
+                    image=BLAZE_STABLE_IMAGE, config=blaze_pilot_config(BLAZE_STABLE_IMAGE),
+                    runtime_status="running", updated_at=now,
+                ))
+                await db.execute(insert(node_agent_blazecore_profiles).values(
+                    node_uuid=node, generation=3, revision=8, applied_revision=8,
+                    encrypted_native_config=source, encrypted_xhttp_publications=None,
+                    native_summary={"listener_count": 1, "names": ["fixture"], "ports": [32081]},
+                    host=None, ports={}, status="applied", updated_at=now,
+                ))
+                await db.commit()
+                document = await application.capture_node_configuration(db, node, "  Blazecore baseline  ")
+                assert document["name"] == "Blazecore baseline"
+                assert document["revision"] == 1
+                assert "encrypted_native_config" not in document
+                listing = await repository.list_saved(db)
+                assert len(listing) == 1
+                assert "encrypted_native_config" not in listing[0]
+                assert "synthetic-password" not in str(listing)
+                row = await repository.saved_row(db, document["id"])
+                assert row["encrypted_native_config"] == source
+                assert "synthetic-password" not in str(row)
+                assert row["native_summary"]["listener_count"] == 1
+                current = (await db.execute(select(node_agent_blazecore_profiles))).mappings().one()
+                assert current["revision"] == 8  # Save never deploys.
+                with pytest.raises(application.SavedConfigurationError, match="changed"):
+                    await application.apply_saved_configuration(db, node, document["id"],
+                        expected_generation=3, expected_profile_revision=8,
+                        expected_config_revision=999)
+                outcome = await application.apply_saved_configuration(db, node, document["id"],
+                    expected_generation=3, expected_profile_revision=8,
+                    expected_config_revision=1)
+                assert outcome["revision"] == 9 and outcome["status"] == "pending"
+                profile = (await db.execute(select(node_agent_blazecore_profiles))).mappings().one()
+                assert profile["source_config_id"] == document["id"]
+                assert profile["source_config_revision"] == 1
+                assert json.loads(decrypt_private_key(profile["encrypted_native_config"])) == synthetic_native()
+                assert public_profile(profile)["source_config_id"] == document["id"]
+                # Saved document is immutable across assignment; no secrets to clients.
+                listing_http = await list_blazecore_configs(db=db, _=object())
+                assert "synthetic-password" not in str(listing_http)
+                assert len(listing_http["items"]) == 1
+                assert (await db.execute(select(blazecore_saved_configs))).mappings().one()["revision"] == 1
+        finally:
+            await engine.dispose()
+
+    asyncio.run(exercise())
+
+
+def test_saved_config_name_validation():
+    from app.core_configs_catalog.domain import configuration_name
+
+    assert configuration_name("  production sample  ") == "production sample"
+    for value in ("", " ", "x" * 129, "bad\nname"):
+        with pytest.raises(ValueError):
+            configuration_name(value)

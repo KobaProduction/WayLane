@@ -988,6 +988,20 @@ node_agent_blazecore_usage = Table(
 )
 
 
+# Reusable BlazeCore documents are encrypted independently of a Node lifecycle.
+blazecore_saved_configs = Table(
+    "blazecore_saved_configs", Base.metadata,
+    Column("id", String(36), primary_key=True),
+    Column("name", String(128), nullable=False, unique=True),
+    Column("revision", Integer, nullable=False),
+    Column("encrypted_native_config", Text, nullable=False),
+    Column("encrypted_xhttp_publications", Text, nullable=True),
+    Column("native_summary", JSON(), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
+
 # Public TLS profile is independent of the child lifecycle. Only references
 # and public parameters are stored here; TLS secrets are hydrated for WSS.
 node_agent_blazecore_profiles = Table(
@@ -1001,6 +1015,8 @@ node_agent_blazecore_profiles = Table(
     Column("ports", JSON(), nullable=False),
     Column("encrypted_native_config", Text, nullable=True),
     Column("encrypted_xhttp_publications", Text, nullable=True),
+    Column("source_config_id", String(36), ForeignKey("blazecore_saved_configs.id", ondelete="SET NULL"), nullable=True),
+    Column("source_config_revision", Integer, nullable=True),
     Column("xhttp_publications_revision", Integer, nullable=True),
     Column("native_summary", JSON(), nullable=True),
     Column("preset_id", String(36), ForeignKey("tls_presets.id", ondelete="RESTRICT"), nullable=True),

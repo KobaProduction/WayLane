@@ -204,7 +204,10 @@ async def read_native_editor(db: AsyncSession, node_uuid: str) -> dict:
             "publications": [item.model_dump() for item in publications]}
 
 
-async def set_native_editor(db: AsyncSession, node_uuid: str, body: BlazeNativeEditorInput) -> dict:
+async def set_native_editor(
+    db: AsyncSession, node_uuid: str, body: BlazeNativeEditorInput, *,
+    source_config_id: str | None = None, source_config_revision: int | None = None,
+) -> dict:
     if await lock_running_blaze(db, node_uuid, body.expected_generation) is None:
         raise HTTPException(409, "Running managed BlazeCore required")
     capabilities = await db.scalar(select(node_agent_registrations.c.capabilities).where(
@@ -234,7 +237,8 @@ async def set_native_editor(db: AsyncSession, node_uuid: str, body: BlazeNativeE
     groups = sorted(entry["client_group"] for entry in body.entries if "client_group" in entry)
     if groups:
         summary = (summary or {"listener_count": 0, "names": [], "ports": []}) | {"groups": groups}
-    fields = dict(revision=revision + 1, encrypted_native_config=protected,
+    fields = dict(source_config_id=source_config_id, source_config_revision=source_config_revision,
+                  revision=revision + 1, encrypted_native_config=protected,
                   encrypted_xhttp_publications=protected_public,
                   xhttp_publications_revision=revision + 1 if protected_public else None,
                   native_summary=summary, status="pending", last_error=None,

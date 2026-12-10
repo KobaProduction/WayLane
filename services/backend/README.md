@@ -132,6 +132,32 @@ the flag on either side destroys the retained configuration. Always verify
 the stopped generation before issuing deploy, and validate the new image's
 immutable digest before changing the desired Core generation.
 
+## Reusable BlazeCore configuration catalog (first migration slice)
+
+`blazecore_saved_configs` stores independently named, revisioned BlazeCore
+native documents encrypted with the existing WayLane TLS vault. The initial
+`POST /api/core-configurations/blazecore/from-node` command captures only
+an **applied, running** Node profile; it copies the encrypted native entries
+and public XHTTP metadata without decrypting credentials into the browser.
+The read-only catalog endpoint exposes only name, ID, revision, safe native
+summary and timestamps. Name changes use expected-revision CAS.
+
+`PUT /api/core-configurations/blazecore/{id}/assign` requires Node and
+Core RBAC and explicit expected Node/profile/document revisions. It loads the
+protected document inside Backend, reuses the established native validator,
+Node preflight and desired-profile CAS, and records the source document ID
+and revision on the Node profile. Save/rename is never implicit apply; a
+source document remains unchanged by applying it. Direct native-editor
+changes clear this association to avoid stale provenance.
+
+This is the **first** #29 slice, not complete native document authoring:
+new documents are captured from applied Nodes. The typed standalone builder,
+per-engine editor and per-Node listener/network overrides are subsequent
+work. Saved literal listen addresses and XHTTP ingress identities must be
+reviewed before applying the same document to a different host; this API
+does not promise port remapping or replace per-host firewall/ingress.
+All migrations are additive; existing profiles/groups/leases remain untouched.
+
 ## Database migrations — existing PasarGuard databases are supported
 
 The original **160 Alembic revisions** from PasarGuard Panel (pinned in

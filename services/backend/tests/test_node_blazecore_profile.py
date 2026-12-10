@@ -260,6 +260,7 @@ def test_blaze_profile_migration_preserves_usage(tmp_path):
     new = load("9c31a7de620b_blazecore_profiles.py")
     editor = load("e42b81d3f0ac_blazecore_native_config.py")
     publication = load("8bbf4e3a79c2_blazecore_xhttp_publications.py")
+    catalog = load("71e63d5b9c10_blazecore_saved_configs.py")
     engine = create_engine(f"sqlite:///{tmp_path}/migration.db")
     try:
         with engine.begin() as conn:
@@ -276,14 +277,21 @@ def test_blaze_profile_migration_preserves_usage(tmp_path):
             existing_columns = {c["name"] for c in inspect(conn).get_columns(node_agent_blazecore_profiles.name)}
             native_columns = {"encrypted_native_config", "native_summary"}
             public_columns = {"encrypted_xhttp_publications", "xhttp_publications_revision"}
+            catalog_columns = {"source_config_id", "source_config_revision"}
             all_columns = {c.name for c in node_agent_blazecore_profiles.columns}
-            assert existing_columns == all_columns - native_columns - public_columns
+            assert existing_columns == all_columns - native_columns - public_columns - catalog_columns
             editor.op = Operations(MigrationContext.configure(conn))
             editor.upgrade()
-            assert {c["name"] for c in inspect(conn).get_columns(node_agent_blazecore_profiles.name)} == all_columns - public_columns
+            assert {c["name"] for c in inspect(conn).get_columns(node_agent_blazecore_profiles.name)} == all_columns - public_columns - catalog_columns
             publication.op = Operations(MigrationContext.configure(conn))
             publication.upgrade()
+            assert {c["name"] for c in inspect(conn).get_columns(node_agent_blazecore_profiles.name)} == all_columns - catalog_columns
+            catalog.op = Operations(MigrationContext.configure(conn))
+            catalog.upgrade()
+            assert "blazecore_saved_configs" in inspect(conn).get_table_names()
             assert {c["name"] for c in inspect(conn).get_columns(node_agent_blazecore_profiles.name)} == all_columns
+            catalog.downgrade()
+            assert "blazecore_saved_configs" not in inspect(conn).get_table_names()
             publication.downgrade()
             editor.downgrade()
             assert {c["name"] for c in inspect(conn).get_columns(node_agent_blazecore_profiles.name)} == existing_columns
