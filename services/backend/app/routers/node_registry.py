@@ -38,20 +38,29 @@ from app.db.models import (
 from app.db.tls import agent_tls_bindings, tls_presets
 from app.models.admin import AdminDetails
 from app.node_awg_contract import AWG_ENDPOINT_CAPABILITY, requires_peer_endpoint, validate_peer_endpoint
-from app.node_blazecore_access import BLAZE_ACCESS_CAPABILITY, invalidate_blaze_billing, lock_running_blaze
+from app.node_blazecore_access import invalidate_blaze_billing, lock_running_blaze
+from app.node_blazecore_contract import (
+    BLAZE_CAPABILITY,
+    BLAZE_MANAGEMENT_CAPABILITY,
+    BLAZE_MAX_GENERATION,
+    BLAZE_RELEASE_SELECTION_CAPABILITY,
+    BLAZE_STABLE_IMAGE,
+    BlazeDesiredInput,
+    blaze_pilot_config,
+)
 from app.node_blazecore_native import (
-    BlazeNativeEditorInput, read_native_editor, set_native_editor,
+    BlazeNativeEditorInput,
+    read_native_editor,
+    set_native_editor,
 )
 from app.node_blazecore_profile import (
-    BLAZE_PROFILE_CAPABILITY, BlazeProfileInput, load_certificate, public_profile,
+    BLAZE_PROFILE_CAPABILITY,
+    BlazeProfileInput,
+    load_certificate,
+    public_profile,
 )
-from app.node_blazecore_contract import (
-    BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_RELEASE_SELECTION_CAPABILITY,
-    BLAZE_STABLE_IMAGE,
-    BLAZE_MAX_GENERATION, BlazeDesiredInput, blaze_pilot_config,
-)
-from app.node_operations import NodeOperationInput
 from app.node_image_repositories import valid_pinned_image
+from app.node_operations import NodeOperationInput
 from app.node_registry_settings import RegistryDefault, RegistryDelete, RegistryUpdate
 from app.node_shared_ghcr import SharedGHCRWrite, clear_shared_ghcr, save_shared_ghcr, shared_ghcr_metadata
 from app.node_subscription_desired import (
@@ -836,7 +845,6 @@ class XrayDesiredInput(BaseModel):
     @field_validator("image_version")
     @classmethod
     def official_version(cls, value: str | None) -> str | None:
-        import re
 
         if value is not None and not re.fullmatch(r"\d{2}\.\d{1,2}\.\d{1,2}", value):
             raise ValueError("Xray image version must be a pinned official release tag")
@@ -1186,6 +1194,17 @@ async def get_desired_blazecore(
     }
 
 
+async def _retain_blazecore_configuration(db: AsyncSession, node_uuid: str, generation: int) -> None:
+    """Keep encrypted native material across an explicit Core image upgrade."""
+    await db.execute(update(node_agent_blazecore_profiles).where(
+        node_agent_blazecore_profiles.c.node_uuid == node_uuid,
+    ).values(generation=generation, applied_revision=0, status="pending", last_error=None,
+             epoch=None, native_generation=None, reported_at=None, updated_at=datetime.now(UTC)))
+    await db.execute(update(node_agent_blazecore_groups).where(
+        node_agent_blazecore_groups.c.node_uuid == node_uuid,
+    ).values(generation=generation))
+
+
 @node_registry_router.put("/nodes/{node_uuid}/blazecore")
 async def set_desired_blazecore(
     node_uuid: UUID, body: BlazeDesiredInput, db: AsyncSession = Depends(get_db),
@@ -1227,11 +1246,14 @@ async def set_desired_blazecore(
     else:
         await db.execute(insert(table).values(node_uuid=str(node_uuid), **fields))
     await invalidate_blaze_billing(db, str(node_uuid))
-    # Every explicit deploy/stop invalidates the previous opt-in/profile.
-    await db.execute(delete(node_agent_blazecore_profiles).where(
-        node_agent_blazecore_profiles.c.node_uuid == str(node_uuid)))
-    await db.execute(delete(node_agent_blazecore_groups).where(
-        node_agent_blazecore_groups.c.node_uuid == str(node_uuid)))
+    # Keeping configuration is an explicit upgrade choice, never the default.
+    if body.preserve_configuration:
+        await _retain_blazecore_configuration(db, str(node_uuid), generation + 1)
+    else:
+        await db.execute(delete(node_agent_blazecore_profiles).where(
+            node_agent_blazecore_profiles.c.node_uuid == str(node_uuid)))
+        await db.execute(delete(node_agent_blazecore_groups).where(
+            node_agent_blazecore_groups.c.node_uuid == str(node_uuid)))
     await db.commit()
     return {"generation": generation + 1, "status": "pending",
             "experimental": True, "action": body.action}

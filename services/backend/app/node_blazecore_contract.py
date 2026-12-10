@@ -51,6 +51,7 @@ class BlazeDesiredInput(BaseModel):
     action: Literal["deploy", "stop"]
     expected_generation: int = Field(strict=True, ge=0, le=BLAZE_MAX_GENERATION)
     image: str | None = Field(default=None, max_length=128)
+    preserve_configuration: bool = Field(default=False, strict=True)
 
     @model_validator(mode="after")
     def check_action(self):

@@ -113,6 +113,25 @@ as billing metadata while the DEV access is allowed. Never enable this switch
 in a production deployment. Core's scoped entitlement API and its RBAC are
 unchanged. See [deployment contract](../../deploy/README.md).
 
+## BlazeCore release upgrades without losing protected native configuration
+
+The `PUT /api/node-registry/nodes/{node_uuid}/blazecore` lifecycle endpoint
+accepts an explicit `preserve_configuration: true` flag on both the
+`stop` and subsequent `deploy` requests. Only use this for an authorized
+image upgrade on the same approved Node. It retains the encrypted native
+profile/public XHTTP mappings and the exact group binding, while advancing
+the desired generation and invalidating all previous access leases. After
+new-image deployment the existing profile revision is requeued for Node's
+normal native CLI preflight and authenticated WSS receipt; failed profiles
+must not expose subscription endpoints. Never accept image readiness alone
+as proof of VPN handshakes or complete IP routing.
+
+The default, `preserve_configuration: false`, preserves the existing
+explicit stop/deploy semantics: delete profile and group bindings. Skipping
+the flag on either side destroys the retained configuration. Always verify
+the stopped generation before issuing deploy, and validate the new image's
+immutable digest before changing the desired Core generation.
+
 ## Database migrations — existing PasarGuard databases are supported
 
 The original **160 Alembic revisions** from PasarGuard Panel (pinned in
