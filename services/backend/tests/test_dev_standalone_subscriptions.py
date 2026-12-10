@@ -116,3 +116,45 @@ def test_unpaid_client_is_injected_only_in_standalone_dev(monkeypatch, tmp_path)
             await engine.dispose()
 
     asyncio.run(run())
+
+
+def test_dev_unpaid_blazecore_grants_obey_commercial_revision(monkeypatch, tmp_path):
+    """The existing DEV-only gate must apply equally to Node's native leases."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy import insert, select, update
+
+    from app.db.models import Group, Subscription, node_agent_blazecore_groups
+    from app.node_blazecore_access import build_blaze_grants
+
+    async def exercise():
+        engine, factory, _agent, node_uuid, paid, unpaid = await setup_db(tmp_path)
+        try:
+            async with factory() as db:
+                group_id = await db.scalar(select(Group.id).where(Group.name == "paid-group"))
+                await db.execute(insert(node_agent_blazecore_groups).values(
+                    node_uuid=str(node_uuid), group_id=group_id, generation=1))
+                await db.commit()
+                async def subjects():
+                    grants = await build_blaze_grants(db, str(node_uuid), 1, datetime.now(UTC))
+                    return {grant["subscription_uuid"] for grant in grants}
+
+                for enabled, environment, expected in (
+                    (False, "development", {str(paid)}),
+                    (True, "production", {str(paid)}),
+                    (True, "development", {str(paid), str(unpaid)}),
+                ):
+                    _set_standalone(monkeypatch, enabled=enabled, environment=environment)
+                    assert await subjects() == expected
+                await db.execute(update(Subscription).where(Subscription.uuid == unpaid).values(
+                    entitlement_revision=1))
+                await db.commit()
+                assert await subjects() == {str(paid)}
+                await db.execute(update(Subscription).where(Subscription.uuid == unpaid).values(
+                    entitlement_revision=0, policy_revision=1))
+                await db.commit()
+                assert await subjects() == {str(paid)}
+        finally:
+            await engine.dispose()
+
+    asyncio.run(exercise())

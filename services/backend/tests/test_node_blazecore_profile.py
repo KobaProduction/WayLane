@@ -410,6 +410,21 @@ def test_confirmed_native_xhttp_export_is_revision_and_lease_bound(tmp_path, mon
                     proxy_settings={"vless": {"id": str(uuid4())}}))
                 await db.commit()
                 assert await confirmed_blazecore_endpoints(db, subject) == []
+                # A DEV-only unpaid subscription can use the same confirmed
+                # native lease; production or Core-owned state cannot.
+                await db.execute(update(Subscription).where(Subscription.uuid == subject).values(
+                    proxy_settings=settings, entitlement="payment_required"))
+                await db.commit()
+                monkeypatch.setattr("config.subscription_env_settings.dev_allow_unpaid", True)
+                monkeypatch.setenv("DEPLOYMENT_ENVIRONMENT", "development")
+                assert len(await confirmed_blazecore_endpoints(db, subject)) == 1
+                monkeypatch.setenv("DEPLOYMENT_ENVIRONMENT", "production")
+                assert await confirmed_blazecore_endpoints(db, subject) == []
+                monkeypatch.setenv("DEPLOYMENT_ENVIRONMENT", "development")
+                await db.execute(update(Subscription).where(Subscription.uuid == subject).values(
+                    entitlement_revision=1))
+                await db.commit()
+                assert await confirmed_blazecore_endpoints(db, subject) == []
         finally:
             await engine.dispose()
     asyncio.run(exercise())

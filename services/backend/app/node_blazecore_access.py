@@ -6,9 +6,9 @@ Commercial counters change only behind an independent explicit accounting gate;
 read-only observations remain the default.
 """
 
-import math
 import hashlib
 import json
+import math
 import re
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
@@ -21,15 +21,25 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.base import begin_immediate_if_sqlite
 from app.db.crud.settings import read_blazecore_traffic_accounting
 from app.db.models import (
-    Admin, AdminRole, Group, Subscription,
-    node_agent_blazecore_desired, node_agent_blazecore_groups,
-    node_agent_blazecore_usage, node_agent_blazecore_profiles, node_agent_registrations,
+    Admin,
+    AdminRole,
+    Group,
+    Subscription,
+    node_agent_blazecore_desired,
+    node_agent_blazecore_groups,
+    node_agent_blazecore_profiles,
+    node_agent_blazecore_usage,
+    node_agent_registrations,
     subscriptions_groups_association,
 )
 from app.node_blazecore_contract import (
-    BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, blaze_pilot_config, valid_blaze_image,
+    BLAZE_CAPABILITY,
+    BLAZE_MANAGEMENT_CAPABILITY,
+    blaze_pilot_config,
+    valid_blaze_image,
 )
-from app.node_subscription_desired import subscription_admission_predicates, enqueue_managed_subscription_changes
+from app.node_subscription_desired import enqueue_managed_subscription_changes, subscription_admission_predicates
+from app.subscription.entitlements import dev_unpaid_access_enabled
 
 BLAZE_ACCESS_CAPABILITY = "blazecore.access.v1"
 MAX_GRANTS = 1024
@@ -170,7 +180,7 @@ async def build_blaze_grants(db: AsyncSession, node_uuid: str, generation: int, 
         .outerjoin(Admin, Admin.id == Subscription.admin_id)
         .outerjoin(AdminRole, AdminRole.id == Admin.role_id)
         .where(Group.id == group_id, Group.is_disabled.is_(False))
-        .where(*subscription_admission_predicates(now))
+        .where(*subscription_admission_predicates(now, allow_dev_unpaid=dev_unpaid_access_enabled()))
         .order_by(Subscription.uuid).limit(MAX_GRANTS + 1)
     )).all()
     # Do not silently truncate an eligible set or choose one of two colliding

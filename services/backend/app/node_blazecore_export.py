@@ -36,6 +36,7 @@ from app.node_blazecore_xhttp_publication import (
     xhttp_subscription_inbound,
 )
 from app.node_subscription_desired import subscription_admission_predicates
+from app.subscription.entitlements import dev_unpaid_access_enabled
 
 
 def _credential(protocol: str, grant: dict) -> dict | None:
@@ -152,7 +153,7 @@ def _eligible_conditions(p, d, n, u, subject: UUID, now: datetime) -> tuple:
     return (
         Subscription.uuid == subject,
         Group.is_disabled.is_(False),
-        *subscription_admission_predicates(now),
+        *subscription_admission_predicates(now, allow_dev_unpaid=dev_unpaid_access_enabled()),
         n.c.status == "approved",
         n.c.last_seen_at >= now - timedelta(seconds=35),
         d.c.image.like(blaze_image_prefix() + "%"),
