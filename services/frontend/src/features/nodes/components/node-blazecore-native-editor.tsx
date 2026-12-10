@@ -30,12 +30,11 @@ type Props = {
   generation: number
   revision: number
   disabled: boolean
-  advanced: boolean
   onApplied: () => Promise<void>
 }
 
 /** Explicit operator action: never fetch or cache credential-bearing JSON in a list view. */
-export function NodeBlazeCoreNativeEditor({ base, generation, revision, disabled, advanced, onApplied }: Props) {
+export function NodeBlazeCoreNativeEditor({ base, generation, revision, disabled, onApplied }: Props) {
   const { t } = useTranslation()
   const tr = (key: string) => t('nodes.blazecore.' + key)
   const [open, setOpen] = useState(false)
@@ -59,7 +58,7 @@ export function NodeBlazeCoreNativeEditor({ base, generation, revision, disabled
     revision === loadedRevision && parsed !== null && original !== draft
 
   function insertTemplate() {
-    if (pending || !advanced || parsed === null) return
+    if (pending || parsed === null) return
     const next = appendNativeTemplate(parsed, template)
     if (next === null) {
       toast.error(tr('nativeTemplateLimit'))
@@ -123,7 +122,7 @@ export function NodeBlazeCoreNativeEditor({ base, generation, revision, disabled
             </Button>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <Select value={template} onValueChange={value => setTemplate(value as NativeTemplateType)} disabled={!advanced || pending}>
+            <Select value={template} onValueChange={value => setTemplate(value as NativeTemplateType)} disabled={pending}>
               <SelectTrigger className="w-full sm:w-64" aria-label={tr('nativeTemplateChoice')}>
                 <SelectValue />
               </SelectTrigger>
@@ -133,10 +132,10 @@ export function NodeBlazeCoreNativeEditor({ base, generation, revision, disabled
                 ))}
               </SelectContent>
             </Select>
-            <Button type="button" size="sm" variant="outline" disabled={!advanced || pending || parsed === null}
+            <Button type="button" size="sm" variant="outline" disabled={pending || parsed === null}
               onClick={insertTemplate}>{tr('nativeAddTemplate')}</Button>
           </div>
-          <p className="text-xs text-muted-foreground">{tr(advanced ? 'nativeTemplateHint' : 'nativeTemplateRequiresUpdate')}</p>
+          <p className="text-xs text-muted-foreground">{tr('nativeTemplateHint')}</p>
           {plainInput ? <Textarea aria-label={tr('nativePlainMode')} value={draft}
             onChange={event => setDraft(event.target.value)} disabled={pending} spellCheck={false}
             autoCapitalize="off" autoComplete="off" autoCorrect="off" rows={18}

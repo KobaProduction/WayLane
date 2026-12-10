@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import node_agent_blazecore_profiles
 from app.db.tls import tls_presets
 from app.node_blazecore_contract import BLAZE_MAX_GENERATION
+from app.node_blazecore_native import decode_native_entries
 from app.operation.tls_presets import decrypt_private_key, validate_certificate_pair
 
 BLAZE_PROFILE_CAPABILITY = "blazecore.profile.v1"
@@ -84,20 +85,16 @@ async def load_certificate(db: AsyncSession, preset_id: str, host: str) -> tuple
     return dict(row), key
 
 
-async def profile_payload(db: AsyncSession, row: dict, *, native_capable: bool = False) -> dict:
+async def profile_payload(db: AsyncSession, row: dict) -> dict:
     body = {"revision": row["revision"], "host": row["host"], "ports": row["ports"]}
     if row["ports"]:
         cert, key = await load_certificate(db, row["preset_id"], row["host"])
         if cert["revision"] != row["certificate_revision"]:
             raise ValueError("TLS preset revision changed; reapply profile")
         body.update(certificate=cert["certificate_pem"], private_key=key)
-    if row.get("encrypted_native_config") and not native_capable:
-        raise ValueError("Native BlazeCore config capability required")
-    if native_capable:
-        from app.node_blazecore_native import decode_native_entries
-        body["native_entries"] = decode_native_entries(row.get("encrypted_native_config"))
-        if len(json.dumps(body, separators=(",", ":")).encode()) > 170_000:
-            raise ValueError("Native profile exceeds wire limit")
+    body["native_entries"] = decode_native_entries(row.get("encrypted_native_config"))
+    if len(json.dumps(body, separators=(",", ":")).encode()) > 170_000:
+        raise ValueError("Native profile exceeds wire limit")
     return body
 
 

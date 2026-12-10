@@ -58,7 +58,7 @@ func TestBlazeNativeProfileValidation(t *testing.T) {
 	}
 }
 
-func TestBlazeNativeExtendedGraph(t *testing.T) {
+func TestBlazeNativeRoutingGraph(t *testing.T) {
 	group := map[string]any{
 		"client_group": "synthetic-balance", "type": "round-robin",
 		"client_chains": []any{map[string]any{"chain": []any{map[string]any{

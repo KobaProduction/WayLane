@@ -19,8 +19,7 @@ from app.node_blazecore_access import invalidate_blaze_billing, lock_running_bla
 from app.node_blazecore_contract import BLAZE_MAX_GENERATION
 from app.operation.tls_presets import decrypt_private_key, encrypt_private_key
 
-BLAZE_NATIVE_CAPABILITY = "blazecore.native-config.v1"
-BLAZE_NATIVE_EXTENDED_CAPABILITY = "blazecore.native-config.v2"
+BLAZE_NATIVE_CAPABILITY = "blazecore.native-config"
 MAX_NATIVE_BYTES = 90_000
 NativeEntry = dict[str, Any]
 
@@ -124,31 +123,6 @@ def _native_listener(entry: NativeEntry, sockets: set[tuple[str, int]]) -> int |
     return port
 
 
-def native_requires_extended_capability(entries: list[NativeEntry]) -> bool:
-    """Keep legacy v1 Nodes on the exact listener/route subset they understand."""
-    for entry in entries:
-        if "pem" in entry or "client_group" in entry:
-            return True
-        if entry.get("transport") != "tcp" or entry.get("protocol", {}).get("type") not in {
-            "xhttp", "socks", "mixed",
-        }:
-            return True
-        if set(entry) - {"name", "address", "transport", "protocol", "rules", "dns", "sniff"}:
-            return True
-        for rule in entry.get("rules", []):
-            if (not isinstance(rule, dict) or set(rule) - {
-                "conditions", "action", "client_chain", "no_resolve",
-            }):
-                return True
-            if "client_chain" in rule:
-                chain = rule["client_chain"]
-                if not isinstance(chain, dict) or not isinstance(chain.get("protocol"), dict):
-                    return True
-                if chain["protocol"].get("type") not in {"direct", "reality"}:
-                    return True
-    return False
-
-
 def validate_native_entries(entries: list[NativeEntry], ports: dict[str, int]) -> list[str]:
     """Bound operator-owned config entries before the Node's native CLI preflight."""
     if not isinstance(entries, list) or len(entries) > 32:
@@ -227,9 +201,6 @@ async def set_native_editor(db: AsyncSession, node_uuid: str, body: BlazeNativeE
     ))
     if BLAZE_NATIVE_CAPABILITY not in (capabilities or []):
         raise HTTPException(409, "Node must support the native BlazeCore editor")
-    if (native_requires_extended_capability(body.entries)
-            and BLAZE_NATIVE_EXTENDED_CAPABILITY not in (capabilities or [])):
-        raise HTTPException(409, "Node must be upgraded for extended native BlazeCore configurations")
     table = node_agent_blazecore_profiles
     old = (
         (await db.execute(select(table).where(table.c.node_uuid == node_uuid).with_for_update()))

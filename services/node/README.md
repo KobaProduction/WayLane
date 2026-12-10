@@ -148,10 +148,9 @@ round-robin, selector or URL-test policies. Inline named PEM data is allowed;
 references to arbitrary files, host TUN configuration and global kernel
 routing settings are excluded. The editor is not an Xray converter: the
 operator-owned graph is encrypted at rest in WayLane PostgreSQL and delivered
-only through the bilateral `blazecore.native-config.v1` WSS capability.
-Expanded listener types, routing groups and inline PEMs require the additional
-`blazecore.native-config.v2` capability on both sides; old Node images keep
-their existing restricted editor until explicitly replaced.
+through the single bilateral `blazecore.native-config` WSS capability.
+All supported operator entries use one validation and application contract;
+there is no legacy subset or version-based fallback.
 Backend and Node separately validate ownership and socket collisions; Node
 runs the selected immutable BlazeCore binary's native preflight before CAS
 reload. Templates contain placeholders and must be completed by the operator.

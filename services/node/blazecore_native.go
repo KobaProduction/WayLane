@@ -12,8 +12,7 @@ import (
 	"strings"
 )
 
-const blazeNativeCapability = "blazecore.native-config.v1"
-const blazeNativeExtendedCapability = "blazecore.native-config.v2"
+const blazeNativeCapability = "blazecore.native-config"
 
 var errBlazeNative = errors.New("invalid native BlazeCore editor graph")
 

@@ -22,15 +22,13 @@ from app.node_blazecore_contract import (
     BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_STABLE_IMAGE, blaze_pilot_config,
 )
 from app.node_blazecore_native import (
-    BLAZE_NATIVE_CAPABILITY, BLAZE_NATIVE_EXTENDED_CAPABILITY,
-    BlazeNativeEditorInput, decode_native_entries, native_requires_extended_capability,
+    BLAZE_NATIVE_CAPABILITY, BlazeNativeEditorInput, decode_native_entries,
     read_native_editor, set_native_editor, validate_native_entries,
 )
 from app.node_blazecore_profile import BLAZE_PROFILE_CAPABILITY, profile_payload, public_profile
 
 CAPABILITIES = [BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY,
-                BLAZE_PROFILE_CAPABILITY, BLAZE_NATIVE_CAPABILITY,
-                BLAZE_NATIVE_EXTENDED_CAPABILITY]
+                BLAZE_PROFILE_CAPABILITY, BLAZE_NATIVE_CAPABILITY]
 
 
 def native_fixture():
@@ -62,7 +60,7 @@ def test_native_input_is_bounded_and_guarded(monkeypatch):
                                entries=[entry, {**entry, "name": "duplicate", "address": "127.0.0.1:12345"}])
     assert BlazeNativeEditorInput(expected_generation=1, expected_revision=0, entries=[]).entries == []
 
-def test_native_extended_protocols_groups_and_socket_ownership():
+def test_native_protocols_groups_and_socket_ownership():
     group = {
         "client_group": "synthetic-balance", "type": "round-robin",
         "client_chains": [
@@ -100,8 +98,6 @@ def test_native_extended_protocols_groups_and_socket_ownership():
         "synthetic-hysteria2", "synthetic-reality", "synthetic-wireguard",
     ]
     assert BlazeNativeEditorInput(expected_generation=1, expected_revision=0, entries=entries).entries == entries
-    assert native_requires_extended_capability(entries)
-    assert not native_requires_extended_capability(native_fixture())
     with pytest.raises(ValueError):
         validate_native_entries(entries, {"vless": 12346})
     with pytest.raises(ValueError):
@@ -168,9 +164,7 @@ def test_native_editor_encrypted_cas_and_clear(tmp_path, monkeypatch):
                 assert row["native_summary"] == {"listener_count": 1, "names": ["fixture-proxy"], "ports": [12345]}
                 assert decode_native_entries(row["encrypted_native_config"]) == candidate
                 assert (await read_native_editor(db, node)) == {"revision": 1, "entries": candidate}
-                with pytest.raises(ValueError, match="capability"):
-                    await profile_payload(db, dict(row), native_capable=False)
-                payload = await profile_payload(db, dict(row), native_capable=True)
+                payload = await profile_payload(db, dict(row))
                 assert payload["native_entries"] == candidate
                 assert "encrypted_native_config" not in public_profile(dict(row))
                 assert "native_entries" not in public_profile(dict(row))
@@ -187,7 +181,7 @@ def test_native_editor_encrypted_cas_and_clear(tmp_path, monkeypatch):
                 row = (await db.execute(select(node_agent_blazecore_profiles))).mappings().one()
                 assert row["encrypted_native_config"] is None and row["native_summary"] is None
                 assert (await read_native_editor(db, node)) == {"revision": 2, "entries": []}
-                assert (await profile_payload(db, dict(row), native_capable=True))["native_entries"] == []
+                assert (await profile_payload(db, dict(row)))["native_entries"] == []
             async with sessions() as db:
                 group = [{"client_group": "synthetic-pool", "type": "round-robin",
                           "client_chains": [{"chain": [{"address": "edge.example.org:1080",
@@ -198,7 +192,7 @@ def test_native_editor_encrypted_cas_and_clear(tmp_path, monkeypatch):
                 row = (await db.execute(select(node_agent_blazecore_profiles))).mappings().one()
                 assert row["encrypted_native_config"] is not None
                 assert decode_native_entries(row["encrypted_native_config"]) == group
-                assert (await profile_payload(db, dict(row), native_capable=True))["native_entries"] == group
+                assert (await profile_payload(db, dict(row)))["native_entries"] == group
         finally:
             await engine.dispose()
     asyncio.run(exercise())

@@ -26,12 +26,14 @@ from app.models.settings import TrafficAccountingSettings
 from app.node_blazecore_access import BLAZE_ACCESS_CAPABILITY
 from app.node_blazecore_contract import BLAZE_CAPABILITY, BLAZE_CORE_ID, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_STABLE_IMAGE, BlazeDesiredInput
 from app.node_blazecore_export import confirmed_blazecore_endpoints
+from app.node_blazecore_native import BLAZE_NATIVE_CAPABILITY
 from app.node_blazecore_profile import BLAZE_PROFILE_CAPABILITY, BlazeProfileInput, certificate_covers_host
 from app.operation.tls_presets import encrypt_private_key, validate_certificate_pair
 from app.routers.node_registry import BlazeGroupInput, set_blazecore_access, set_blazecore_profile, set_desired_blazecore
 
 HOST = "vpn.example.test"
-CAPS = [BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY, BLAZE_PROFILE_CAPABILITY]
+CAPS = [BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY,
+        BLAZE_PROFILE_CAPABILITY, BLAZE_NATIVE_CAPABILITY]
 
 
 def pair():
@@ -109,7 +111,9 @@ def test_blaze_profile_wss_export_and_accounting(tmp_path, monkeypatch):
                     image=BLAZE_STABLE_IMAGE), db=db, _=object())
             session = control.AgentBinarySession(node, token)
             await session.receive(control.new_message("hello", node))
-            assert BLAZE_PROFILE_CAPABILITY in MessageToDict(pop(session,"hello_ack").payload)["server_capabilities"]
+            capabilities = MessageToDict(pop(session,"hello_ack").payload)["server_capabilities"]
+            assert BLAZE_PROFILE_CAPABILITY in capabilities
+            assert capabilities.count(BLAZE_NATIVE_CAPABILITY) == 1
             await session.receive(control.new_message("telemetry", node, payload={"node_version":"test","capabilities":CAPS}))
             await session.push_desired()
             pop(session, "desired")
@@ -127,6 +131,7 @@ def test_blaze_profile_wss_export_and_accounting(tmp_path, monkeypatch):
             await session.push_desired()
             config=MessageToDict(pop(session,"blazecore_config").payload)
             assert config["certificate"]==cert and config["private_key"]==key
+            assert config["native_entries"] == []
             assert session.outgoing.empty(), "pending public profile must not issue grants"
             await session.receive(control.new_message("blazecore_config_result",node,core_id=BLAZE_CORE_ID,generation=1,
                 payload={"revision":1,"status":"applied","epoch":str(epoch),"native_generation":"2"}))

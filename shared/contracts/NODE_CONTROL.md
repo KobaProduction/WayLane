@@ -155,7 +155,7 @@ The independent Core ID is `blazecore/default`; its base capability is
 `blazecore.profile.v1` for private admission, accounting and public
 TLS profile lifecycle. The bilateral `blazecore.release-selection.v1`
 capability allows other immutable official digests beyond Stable 0.1.3.
-The additional bilateral `blazecore.native-config.v1` capability enables
+The bilateral `blazecore.native-config` capability enables
 an operator-owned, bounded native JSON editor; it does not convert Xray
 configuration or auto-migrate any existing Core. Capabilities are code support, not proof
 of runtime readiness or billing acceptance.
@@ -325,10 +325,9 @@ without changing host routes. Replacement of an existing host VPN requires
 a separate, tested system-route transition; editor save never takes over or
 deletes a host interface.
 
-- The editor requires the Node's current-session `blazecore.native-config.v1`
-  and the Panel's corresponding `hello_ack` capability. Extended entries
-  require the additional bilateral `blazecore.native-config.v2` capability;
-  old v1 Nodes retain only their existing listener subset. The separate
+- The editor requires the Node's current-session `blazecore.native-config`
+  and the Panel's corresponding `hello_ack` capability. All operator entries
+  share the same validation, transport and application path. The separate
   `GET/PUT /api/node-registry/nodes/{node_uuid}/blazecore/native` endpoints
   require **both** `nodes.update_core` and `cores.update`. Ordinary Node and
   profile reads return at most sanitized listener names/port summaries, not
@@ -349,9 +348,9 @@ deletes a host interface.
   management sockets/PEM material/grants, builds the candidate alongside
   generated managed entries, runs native CLI preflight and reloads through
   the private local Management API. Uncertain reloads fail closed. A prior
-  native graph must not be silently removed by an older Panel unaware of
-  this capability. An explicit editor update to `[]` clears manually
-  configured operator entries while leaving the Node-owned baseline intact.
+  native graph is never cleared implicitly. An explicit editor update to
+  `[]` clears manually configured operator entries while leaving the
+  Node-owned baseline intact.
 - Saved JSON does not grant subscriptions or change billing automatically.
   Managed XHTTP client admission and subscription rendering remain separate
   integration/acceptance gates; users are not migrated from Xray by opening

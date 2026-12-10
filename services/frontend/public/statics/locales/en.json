@@ -246,7 +246,6 @@
       "nativeAddTemplate": "Insert template",
       "nativeTemplateHint": "Templates contain placeholders. Replace keys, addresses and subnets before applying.",
       "nativeTemplateLimit": "A maximum of 32 native entries is supported",
-      "nativeTemplateRequiresUpdate": "Update the Node image to enable advanced BlazeCore templates.",
       "nativeOpen": "Open JSON editor",
       "nativeWarning": "Configuration may contain credentials. Only administrators can open it. Changes use the Node revisioned apply pipeline.",
       "nativeLoading": "Loading configuration…",
