@@ -1,21 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-# Use a dedicated fresh agent fixture without altering historical UI-review data.
-RUNTIME="${WAYLANE_UI_REVIEW_RUNTIME_DIR:-$ROOT/.runtime/ui-review}"
-case "$RUNTIME" in
-  "$ROOT/.runtime/ui-review"|"$ROOT/.runtime/agent-local") ;;
-  *) echo "Refusing non-local UI review runtime: $RUNTIME" >&2; exit 2 ;;
-esac
+# Only the repository-owned local SQLite database is accepted.
+RUNTIME="$ROOT/.runtime/local-dev"
 [[ ! -L "$ROOT/.runtime" && ! -L "$RUNTIME" ]] || { echo "Symlinked runtime refused" >&2; exit 2; }
 umask 077
 cd "$ROOT/services/backend"
-export SQLALCHEMY_DATABASE_URL="sqlite+aiosqlite:///$RUNTIME/waylane-ui-review.sqlite3"
+export SQLALCHEMY_DATABASE_URL="sqlite+aiosqlite:///$RUNTIME/waylane-local.sqlite3"
 export NATS_ENABLED=false
-export TESTING=true
-export DOCS=false
+export TESTING=false
+export ROLE=all-in-one
+export UVICORN_WORKERS=1
+export DOCS=true
 export OTEL_SDK_DISABLED=true
-WAYLANE_UI_REVIEW_BOOTSTRAP=yes PYTHONPATH=. .venv/bin/python "$ROOT/scripts/ui-review/seed.py"
+WAYLANE_LOCAL_DEV_BOOTSTRAP=yes PYTHONPATH=. .venv/bin/python "$ROOT/scripts/local-dev/bootstrap.py"
 # Local-only synthetic Fernet vault, separate from every Coolify/production key.
 # It remains in the ignored isolated fixture, never in Git or command output.
 VAULT_FILE="$RUNTIME/vault.key"
@@ -30,5 +28,6 @@ PYVAULT
 fi
 [[ -f "$VAULT_FILE" && ! -L "$VAULT_FILE" ]] || exit 1
 export WAYLANE_TLS_SECRET_KEY="$(< "$VAULT_FILE")"
-# Do not start scheduler/background jobs in a disposable UI fixture.
-exec .venv/bin/uvicorn app.app_factory:create_app --factory --host 127.0.0.1 --port 8321 --no-access-log --lifespan off
+# Run the actual application lifespan, including local scheduler and service
+# initialization; only synthetic local data and loopback backend are available.
+exec .venv/bin/uvicorn app.app_factory:create_app --factory --host 127.0.0.1 --port 8321 --no-access-log --lifespan on

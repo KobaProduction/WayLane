@@ -1,7 +1,7 @@
-"""Create a tiny, disposable WayLane UI dataset in the isolated SQLite fixture.
+"""Initialize a private WayLane local-development database and owner.
 
-Never provision owners or test nodes against a real WayLane database.
-Only the dedicated .runtime/ui-review/waylane-ui-review.sqlite3 path is allowed.
+Never provision owners or test nodes against a remote database.
+The bootstrap only accepts its dedicated .runtime/local-dev/waylane-local.sqlite3.
 """
 
 import asyncio
@@ -15,22 +15,18 @@ from uuid import uuid4
 from sqlalchemy import func, insert, select
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_RUNTIME = ROOT / ".runtime/ui-review"
-AGENT_RUNTIME = ROOT / ".runtime/agent-local"
-RUNTIME = Path(os.environ.get("WAYLANE_UI_REVIEW_RUNTIME_DIR", str(DEFAULT_RUNTIME)))
-if RUNTIME not in (DEFAULT_RUNTIME, AGENT_RUNTIME):
-    raise SystemExit("UI review runtime must be one of the two approved local fixture paths")
-DATABASE = RUNTIME / "waylane-ui-review.sqlite3"
+RUNTIME = ROOT / ".runtime/local-dev"
+DATABASE = RUNTIME / "waylane-local.sqlite3"
 CREDENTIALS = RUNTIME / "owner-credentials.json"
 EXPECTED_DSN = f"sqlite+aiosqlite:///{DATABASE}"
 
-if os.environ.get("WAYLANE_UI_REVIEW_BOOTSTRAP") != "yes":
-    raise SystemExit("Isolated UI review bootstrap must be explicitly enabled")
+if os.environ.get("WAYLANE_LOCAL_DEV_BOOTSTRAP") != "yes":
+    raise SystemExit("WayLane local database bootstrap must be explicitly enabled")
 if os.environ.get("SQLALCHEMY_DATABASE_URL") != EXPECTED_DSN:
-    raise SystemExit("Refusing non-isolated UI review database URL")
+    raise SystemExit("Refusing nonlocal WayLane database URL")
 if (RUNTIME.parent.is_symlink() or RUNTIME.is_symlink()
         or DATABASE.is_symlink() or CREDENTIALS.is_symlink()):
-    raise SystemExit("Symlinked UI review paths are not permitted")
+    raise SystemExit("Symlinked local development paths are not permitted")
 
 from app.db.base import Base, SessionLocal, engine
 from app.db.models import (
@@ -55,16 +51,16 @@ async def main() -> None:
         if await db.scalar(select(func.count()).select_from(Admin)):
             if not CREDENTIALS.is_file():
                 raise SystemExit("Existing isolated admin has no credential file; refusing to replace credentials")
-            print("Existing isolated UI review fixture retained")
+            print("Existing local development database and owner retained")
             return
 
         if CREDENTIALS.exists():
             raise SystemExit("Existing credential file with empty database; manual fixture diagnosis required")
-        role = AdminRole(name="UI Review Owner", is_owner=True)
+        role = AdminRole(name="Local Development Owner", is_owner=True)
         db.add(role)
         await db.flush()
-        username = "ui_review_owner"
-        password = "UiReview42!_" + secrets.token_urlsafe(16)
+        username = "waylane_local_admin"
+        password = "WayLaneLocal42!_" + secrets.token_urlsafe(16)
         db.add(Admin(username=username, hashed_password=await hash_password(password), role_id=role.id))
         db.add(JWT(secret_key=secrets.token_hex(32)))
         db.add(System())
@@ -75,8 +71,8 @@ async def main() -> None:
 
         now = datetime.now(UTC)
         for name, status, capabilities in (
-            ("test-node-alpha", "approved", ["docker.rootless.inspect", "xray.protobuf.binary"]),
-            ("test-node-beta", "pending", []),
+            ("local-node-alpha", "approved", ["docker.rootless.inspect", "xray.protobuf.binary"]),
+            ("local-node-beta", "pending", []),
         ):
             node_uuid = str(uuid4())
             await db.execute(insert(node_agent_registrations).values(
@@ -117,7 +113,7 @@ async def main() -> None:
             output.flush()
             os.fsync(output.fileno())
         await db.commit()
-        print("Isolated UI review seeded: one synthetic owner, two nodes, six events")
+        print("WayLane local database initialized: owner, two example nodes and six events")
 
     await engine.dispose()
 

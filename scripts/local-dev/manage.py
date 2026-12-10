@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Manage WayLane's isolated FastAPI + HMR Vite fixture in one Server workspace.
+"""Manage WayLane standalone local backend and live frontend development.
 
-Never talks to Coolify, public DEV/PROD, VPN Core, or an external database.
+Run real application APIs and business logic against private SQLite; never contact live infra.
 Only two fixed local ports and the repository-owned ignored runtime are used.
 """
 
@@ -27,7 +27,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[2]
-STATE = ROOT / ".runtime/agent-local"
+STATE = ROOT / ".runtime/local-dev"
 LOGS = STATE / "logs"
 BACKEND = ROOT / "services/backend"
 FRONTEND = ROOT / "services/frontend"
@@ -130,6 +130,24 @@ def port_in_use(host: str, port: int) -> bool:
         return False
 
 
+def ci_bun_binary() -> str:
+    """Use exactly the Bun version from the WayLane GitHub CI matrix."""
+    candidates = (STATE / "toolchains/bun", shutil.which("bun"))
+    for binary in candidates:
+        if not binary or not os.access(binary, os.X_OK):
+            continue
+        try:
+            version = subprocess.run(
+                [str(binary), "--version"], capture_output=True, text=True,
+                timeout=5, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if version.returncode == 0 and version.stdout.strip() == "1.4.4":
+            return str(binary)
+    raise LocalError("WayLane CI requires Bun 1.4.4; install it in PATH or .runtime/local-dev/toolchains/bun")
+
+
 def prepared() -> None:
     """Use existing locked dependencies or install missing ones locally."""
     if not (ROOT / ".git").exists():
@@ -139,9 +157,7 @@ def prepared() -> None:
     if not (BACKEND / "uv.lock").is_file() or not (FRONTEND / "bun.lock").is_file():
         raise LocalError("The WayLane dependency lockfiles are missing")
     ensure_state()
-    bun = shutil.which("bun")
-    if not bun:
-        raise LocalError("Bun not available; install the repo's supported Bun toolchain")
+    bun = ci_bun_binary()
     if not (BACKEND / ".venv/bin/python").is_file():
         uv = shutil.which("uv")
         if not uv:
@@ -168,22 +184,25 @@ def environment(host: str) -> dict[str, str]:
     # tokens or environment-specific gateway config from the caller.
     allowed = ("HOME", "PATH", "LANG", "LC_ALL", "TMPDIR", "TERM", "USER")
     base = {key: os.environ[key] for key in allowed if key in os.environ}
-    base["WAYLANE_UI_REVIEW_RUNTIME_DIR"] = str(STATE)
-    base["WAYLANE_UI_REVIEW_HOST"] = host
+    base["WAYLANE_LOCAL_DEV_STATE"] = str(STATE)
+    base["WAYLANE_LOCAL_DEV_HOST"] = host
     base["PYTHONDONTWRITEBYTECODE"] = "1"
     base["NODE_OPTIONS"] = "--max-old-space-size=2048"
     return base
 
 
 def launch(name: str, host: str) -> int:
-    script = ROOT / f"scripts/ui-review/start-{name}.sh"
+    script = ROOT / f"scripts/local-dev/start-{name}.sh"
     logfile = LOGS / (name + ".log")
     if logfile.is_symlink():
         raise LocalError(f"Refusing symlinked {name} log")
     fd = os.open(logfile, os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    env = environment(host)
+    if name == "frontend":
+        env["PATH"] = str(Path(ci_bun_binary()).parent) + os.pathsep + env.get("PATH", "")
     with os.fdopen(fd, "ab", buffering=0) as output:
         process = subprocess.Popen(
-            ["bash", str(script)], cwd=ROOT, env=environment(host),
+            ["bash", str(script)], cwd=ROOT, env=env,
             stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
             start_new_session=True, close_fds=True, umask=0o077,
         )
@@ -199,9 +218,9 @@ def launch(name: str, host: str) -> int:
     return process.pid
 
 
-def http_status(url: str) -> tuple[int, str] | None:
+def http_status(url: str, *, timeout: float = 2) -> tuple[int, str] | None:
     try:
-        with urlopen(url, timeout=2) as reply:
+        with urlopen(url, timeout=timeout) as reply:
             return reply.status, reply.headers.get("Content-Type", "")
     except HTTPError as exc:
         return exc.code, exc.headers.get("Content-Type", "")
@@ -209,8 +228,8 @@ def http_status(url: str) -> tuple[int, str] | None:
         return None
 
 
-def require_http(name: str, url: str, expected: int, *, json_type: bool = False) -> None:
-    outcome = http_status(url)
+def require_http(name: str, url: str, expected: int, *, json_type: bool = False, timeout: float = 2) -> None:
+    outcome = http_status(url, timeout=timeout)
     if outcome is None or outcome[0] != expected or (json_type and "json" not in outcome[1]):
         raise LocalError(f"{name} failed: expected HTTP {expected} at {url}, got {outcome}")
 
@@ -244,11 +263,11 @@ def stop_owned(name: str) -> None:
 
 
 def credentials() -> None:
-    """Reveal only the synthetic local login on explicit operator request."""
-    db_path = STATE / "waylane-ui-review.sqlite3"
+    """Reveal only the isolated local admin login on explicit operator request."""
+    db_path = STATE / "waylane-local.sqlite3"
     path = STATE / "owner-credentials.json"
     if path.is_symlink() or db_path.is_symlink() or not path.is_file() or not db_path.is_file():
-        raise LocalError("Local fixture not initialized; run `up` first")
+        raise LocalError("Local environment not initialized; run `up` first")
     metadata = path.stat()
     if metadata.st_uid != os.getuid() or stat.S_IMODE(metadata.st_mode) != 0o600:
         raise LocalError("Local credential file ownership or mode is unsafe; refusing to display")
@@ -265,7 +284,7 @@ def credentials() -> None:
 
 
 def browser_url(host: str) -> str:
-    return f"http://{host}:{FRONTEND_PORT}/#/nodes/cores"
+    return f"http://{host}:{FRONTEND_PORT}/#/"
 
 
 def status(host: str) -> None:
@@ -273,8 +292,8 @@ def status(host: str) -> None:
         pid = owned_pid(name)
         print(f"{name}: {'running (pid ' + str(pid) + ')' if pid else 'stopped'}")
     print(f"Live Vite/HMR URL (Internal Playwright): {browser_url(host)}")
-    print(f"Local fixture: {STATE} (no external Core/Node)")
-    print("Local login: ui_review_owner; password: agent-local.py credentials (explicit read)")
+    print(f"Local development state: {STATE} (standalone backend, no external Core/Node)")
+    print("Local login: waylane_local_admin; password: manage.py credentials (explicit read)")
 
 
 def check_hmr_websocket(host: str) -> None:
@@ -312,22 +331,27 @@ def check(host: str) -> None:
     backend = f"http://127.0.0.1:{BACKEND_PORT}"
     frontend = f"http://{host}:{FRONTEND_PORT}"
     require_http("FastAPI health", backend + "/health", 200)
+    require_http("FastAPI OpenAPI", backend + "/openapi.json", 200, json_type=True, timeout=12)
+    require_http("Authentication required for catalog", backend + "/api/core-configurations/blazecore", 401, json_type=True)
     require_http("Vite UI", frontend + "/", 200)
     require_http("Vite HMR client", frontend + "/@vite/client", 200)
     check_hmr_websocket(host)
     require_http("Vite API proxy (not SPA fallback)",
-                 frontend + "/api/waylane-agent-local-missing-route", 404, json_type=True)
-    database = STATE / "waylane-ui-review.sqlite3"
+                 frontend + "/api/waylane-local-dev-missing-route", 404, json_type=True)
+    database = STATE / "waylane-local.sqlite3"
     if database.is_symlink() or not database.exists():
-        raise LocalError("Local fixture database missing or symlinked")
+        raise LocalError("Local development database missing or symlinked")
     with sqlite3.connect(f"file:{database}?mode=ro", uri=True) as db:
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        if not {"admins", "blazecore_saved_configs", "node_agent_blazecore_profiles"} <= tables:
-            raise LocalError("Synthetic fixture does not match current WayLane tables")
+        if not {"admins", "subscriptions", "core_configs", "blazecore_saved_configs", "node_agent_blazecore_profiles"} <= tables:
+            raise LocalError("Local database does not match current WayLane tables")
+        accounts = db.execute("SELECT username FROM admins").fetchall()
+        if ("waylane_local_admin",) not in accounts:
+            raise LocalError("Default local admin is missing from the SQLite database")
         columns = {row[1] for row in db.execute("PRAGMA table_info(node_agent_blazecore_profiles)")}
         if not {"source_config_id", "source_config_revision"} <= columns:
-            raise LocalError("Local fixture lacks current BlazeCore assignment schema")
-    print("READY: FastAPI 200; Vite 200; HMR WebSocket 101; proxied JSON 404; current isolated SQLite schema")
+            raise LocalError("Local database lacks current BlazeCore assignment schema")
+    print("READY: real FastAPI lifespan + OpenAPI; local API auth 401; Vite 200; HMR WebSocket 101; API proxy 404; SQLite schema")
     print(f"Playwright MCP URL: {browser_url(host)}")
 
 
@@ -358,14 +382,14 @@ def up(host: str) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Isolated WayLane FastAPI + live Vite/HMR fixture")
+    parser = argparse.ArgumentParser(description="Standalone WayLane local backend/frontend with live Vite HMR")
     parser.add_argument("action", choices=("setup", "up", "status", "check", "down", "credentials"))
     args = parser.parse_args()
     try:
         with exclusive():
             if args.action == "setup":
                 prepared()
-                print("WayLane isolated local fixture prerequisites ready")
+                print("WayLane local backend/frontend prerequisites ready")
             elif args.action == "credentials":
                 credentials()
             elif args.action == "down":
@@ -381,7 +405,7 @@ def main() -> None:
                 else:
                     status(host)
     except LocalError as exc:
-        raise SystemExit("WayLane agent-local: " + str(exc)) from exc
+        raise SystemExit("WayLane local-dev: " + str(exc)) from exc
 
 
 if __name__ == "__main__":
