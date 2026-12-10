@@ -23,7 +23,7 @@ const NATIVE_TEMPLATE_LABELS: Record<NativeTemplateType, string> = {
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 
-type NativeSnapshot = { revision: number; entries: Record<string, unknown>[] }
+type NativeSnapshot = { revision: number; entries: Record<string, unknown>[]; publications: Record<string, unknown>[] }
 
 type Props = {
   base: string
@@ -39,8 +39,10 @@ export function NodeBlazeCoreNativeEditor({ base, generation, revision, disabled
   const tr = (key: string) => t('nodes.blazecore.' + key)
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState('[]')
+  const [publicationsDraft, setPublicationsDraft] = useState('[]')
   const [loadedRevision, setLoadedRevision] = useState<number | null>(null)
   const [original, setOriginal] = useState('[]')
+  const [originalPublications, setOriginalPublications] = useState('[]')
   const [pending, setPending] = useState(false)
   const [loadError, setLoadError] = useState(false)
   const [confirm, setConfirm] = useState(false)
@@ -54,8 +56,18 @@ export function NodeBlazeCoreNativeEditor({ base, generation, revision, disabled
     } catch { return null }
   }, [draft])
 
+  const parsedPublications = useMemo(() => {
+    try {
+      const entries: unknown = JSON.parse(publicationsDraft)
+      if (!Array.isArray(entries) || entries.length > 16 ||
+          entries.some(value => !value || typeof value !== 'object' || Array.isArray(value))) return null
+      return entries as Record<string, unknown>[]
+    } catch { return null }
+  }, [publicationsDraft])
+
   const canSave = !disabled && !pending && !loadError && loadedRevision !== null &&
-    revision === loadedRevision && parsed !== null && original !== draft
+    revision === loadedRevision && parsed !== null && parsedPublications !== null &&
+    (original !== draft || originalPublications !== publicationsDraft)
 
   function insertTemplate() {
     if (pending || parsed === null) return
@@ -73,7 +85,10 @@ export function NodeBlazeCoreNativeEditor({ base, generation, revision, disabled
     try {
       const snapshot = await $fetch<NativeSnapshot>(base + '/native')
       const formatted = JSON.stringify(snapshot.entries, null, 2)
-      setDraft(formatted); setOriginal(formatted); setLoadedRevision(snapshot.revision)
+      const publicRoutes = JSON.stringify(snapshot.publications ?? [], null, 2)
+      setDraft(formatted); setOriginal(formatted)
+      setPublicationsDraft(publicRoutes); setOriginalPublications(publicRoutes)
+      setLoadedRevision(snapshot.revision)
     } catch {
       setLoadError(true)
       toast.error(tr('nativeLoadFailed'))
@@ -82,15 +97,18 @@ export function NodeBlazeCoreNativeEditor({ base, generation, revision, disabled
 
   function close() {
     if (pending) return
-    setOpen(false); setConfirm(false); setPlainInput(false); setDraft('[]'); setOriginal('[]'); setLoadedRevision(null)
+    setOpen(false); setConfirm(false); setPlainInput(false)
+    setDraft('[]'); setOriginal('[]')
+    setPublicationsDraft('[]'); setOriginalPublications('[]'); setLoadedRevision(null)
   }
 
   async function apply() {
-    if (!canSave || parsed === null || loadedRevision === null) return
+    if (!canSave || parsed === null || parsedPublications === null || loadedRevision === null) return
     setPending(true)
     try {
       await $fetch(base + '/native', { method: 'PUT', body: {
-        expected_generation: generation, expected_revision: loadedRevision, entries: parsed,
+        expected_generation: generation, expected_revision: loadedRevision,
+        entries: parsed, publications: parsedPublications,
       } })
       toast.success(tr('queued'))
       setPending(false); close()
@@ -143,6 +161,15 @@ export function NodeBlazeCoreNativeEditor({ base, generation, revision, disabled
             <CodeEditorPanel value={draft} onChange={setDraft} language="json" readOnly={pending}
               enableFullscreen dialogOpen={open}
               embeddedContainerClassName="h-[46dvh] min-h-56 sm:h-[58dvh]" />}
+          <div className="space-y-2 border-t pt-3">
+            <h4 className="text-sm font-semibold">{tr('nativePublicTitle')}</h4>
+            <p className="text-xs text-muted-foreground">{tr('nativePublicHint')}</p>
+            <Textarea aria-label={tr('nativePublicTitle')} value={publicationsDraft}
+              onChange={event => setPublicationsDraft(event.target.value)} disabled={pending} spellCheck={false}
+              autoCapitalize="off" autoComplete="off" autoCorrect="off" rows={8}
+              className="min-h-28 resize-y font-mono text-xs" />
+            {parsedPublications === null ? <p role="alert" className="text-xs text-destructive">{tr('nativePublicInvalid')}</p> : null}
+          </div>
           {parsed === null ? <p role="alert" className="text-xs text-destructive">{tr('nativeInvalid')}</p> : null}
           {revision !== loadedRevision ? <p role="alert" className="text-xs text-destructive">{tr('nativeStale')}</p> : null}
         </> : null}

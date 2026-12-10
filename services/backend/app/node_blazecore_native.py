@@ -7,7 +7,7 @@ only by the explicit privileged editor endpoint and never by ordinary Node APIs.
 import json
 from datetime import UTC, datetime
 from ipaddress import ip_address
-from typing import Any, Annotated
+from typing import Annotated, Any
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -17,6 +17,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import node_agent_blazecore_profiles, node_agent_registrations
 from app.node_blazecore_access import invalidate_blaze_billing, lock_running_blaze
 from app.node_blazecore_contract import BLAZE_MAX_GENERATION
+from app.node_blazecore_xhttp_publication import (
+    XHTTPPublication,
+    decode_xhttp_publications,
+    encode_xhttp_publications,
+    validate_xhttp_publications,
+)
 from app.operation.tls_presets import decrypt_private_key, encrypt_private_key
 
 BLAZE_NATIVE_CAPABILITY = "blazecore.native-config"
@@ -158,12 +164,14 @@ class BlazeNativeEditorInput(BaseModel):
     expected_generation: Annotated[int, Field(strict=True, ge=1, le=BLAZE_MAX_GENERATION)]
     expected_revision: Annotated[int, Field(strict=True, ge=0, le=BLAZE_MAX_GENERATION)]
     entries: list[NativeEntry] = Field(max_length=32)
+    publications: list[XHTTPPublication] = Field(default_factory=list, max_length=16)
 
     @model_validator(mode="after")
     def bounded_native_json(self):
         # The Node independently validates nested BlazeCore types/rules and
         # performs native binary preflight before CAS reload.
         validate_native_entries(self.entries, {})
+        validate_xhttp_publications(self.entries, self.publications)
         return self
 
 
@@ -188,9 +196,12 @@ async def read_native_editor(db: AsyncSession, node_uuid: str) -> dict:
     )
     try:
         entries = decode_native_entries(row["encrypted_native_config"] if row else None)
+        publications = decode_xhttp_publications(row["encrypted_xhttp_publications"] if row else None)
+        validate_xhttp_publications(entries, publications)
     except ValueError:
         raise HTTPException(409, "Protected native configuration is unavailable") from None
-    return {"revision": row["revision"] if row else 0, "entries": entries}
+    return {"revision": row["revision"] if row else 0, "entries": entries,
+            "publications": [item.model_dump() for item in publications]}
 
 
 async def set_native_editor(db: AsyncSession, node_uuid: str, body: BlazeNativeEditorInput) -> dict:
@@ -214,6 +225,7 @@ async def set_native_editor(db: AsyncSession, node_uuid: str, body: BlazeNativeE
         protected = encrypt_private_key(json.dumps(
             body.entries, ensure_ascii=False, separators=(",", ":"), sort_keys=True, allow_nan=False
         )) if body.entries else None
+        protected_public = encode_xhttp_publications(body.publications)
     except ValueError:
         raise HTTPException(422, "Invalid or unavailable native BlazeCore configuration") from None
     summary = {"listener_count": len(names), "names": names,
@@ -223,6 +235,8 @@ async def set_native_editor(db: AsyncSession, node_uuid: str, body: BlazeNativeE
     if groups:
         summary = (summary or {"listener_count": 0, "names": [], "ports": []}) | {"groups": groups}
     fields = dict(revision=revision + 1, encrypted_native_config=protected,
+                  encrypted_xhttp_publications=protected_public,
+                  xhttp_publications_revision=revision + 1 if protected_public else None,
                   native_summary=summary, status="pending", last_error=None,
                   epoch=None, native_generation=None, reported_at=None, updated_at=datetime.now(UTC))
     if old:

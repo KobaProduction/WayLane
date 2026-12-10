@@ -1000,6 +1000,8 @@ node_agent_blazecore_profiles = Table(
     Column("host", String(253), nullable=True),
     Column("ports", JSON(), nullable=False),
     Column("encrypted_native_config", Text, nullable=True),
+    Column("encrypted_xhttp_publications", Text, nullable=True),
+    Column("xhttp_publications_revision", Integer, nullable=True),
     Column("native_summary", JSON(), nullable=True),
     Column("preset_id", String(36), ForeignKey("tls_presets.id", ondelete="RESTRICT"), nullable=True),
     Column("certificate_revision", Integer, nullable=True),

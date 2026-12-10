@@ -15,17 +15,31 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db.base import Base
 from app.db.models import (
-    node_agent_blazecore_desired, node_agent_blazecore_profiles, node_agent_registrations,
+    node_agent_blazecore_desired,
+    node_agent_blazecore_profiles,
+    node_agent_registrations,
 )
 from app.node_blazecore_access import BLAZE_ACCESS_CAPABILITY
 from app.node_blazecore_contract import (
-    BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_STABLE_IMAGE, blaze_pilot_config,
+    BLAZE_CAPABILITY,
+    BLAZE_MANAGEMENT_CAPABILITY,
+    BLAZE_STABLE_IMAGE,
+    blaze_pilot_config,
 )
 from app.node_blazecore_native import (
-    BLAZE_NATIVE_CAPABILITY, BlazeNativeEditorInput, decode_native_entries,
-    read_native_editor, set_native_editor, validate_native_entries,
+    BLAZE_NATIVE_CAPABILITY,
+    BlazeNativeEditorInput,
+    decode_native_entries,
+    read_native_editor,
+    set_native_editor,
+    validate_native_entries,
 )
 from app.node_blazecore_profile import BLAZE_PROFILE_CAPABILITY, profile_payload, public_profile
+from app.node_blazecore_xhttp_publication import (
+    XHTTPPublication,
+    decode_xhttp_publications,
+    xhttp_subscription_inbound,
+)
 
 CAPABILITIES = [BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY,
                 BLAZE_PROFILE_CAPABILITY, BLAZE_NATIVE_CAPABILITY]
@@ -38,6 +52,64 @@ def native_fixture():
         "rules": [{"conditions": {"any_destination": True}, "action": "allow",
                    "client_chain": {"protocol": {"type": "direct"}}}],
     }]
+
+
+def xhttp_fixture():
+    return [{
+        "name": "native-packet-up", "address": "10.0.56.1:28401", "transport": "tcp",
+        "protocol": {"type": "xhttp", "path": "/up", "mode": "packet-up",
+                     "protocol": {"type": "vless", "decryption": "synthetic-mlkem-private",
+                                  "managed_users": True},
+                     "xPaddingBytes": "50-100", "sessionIDPlacement": "path"},
+        "rules": [{"conditions": {"any_destination": True}, "action": "allow",
+                   "client_chain": {"protocol": {"type": "direct"}}}],
+    }]
+
+
+def xhttp_publication(**changes):
+    values = {
+        "name": "native-packet-up", "public_host": "edge.example.test", "public_port": 443,
+        "tls_sni": "edge.example.test", "http_host": "edge.example.test",
+        "ingress_owner": "waylane-ingress", "client_encryption": "synthetic-mlkem-client",
+        "enabled": True,
+    }
+    return XHTTPPublication(**(values | changes))
+
+
+def test_native_publication_rejects_unmanaged_and_incomplete_routes():
+    entries = xhttp_fixture()
+    publication = xhttp_publication()
+    data = dict(expected_generation=1, expected_revision=0, entries=entries,
+                publications=[publication])
+    assert BlazeNativeEditorInput(**data).publications == [publication]
+    for changes in (
+        {"public_host": "127.0.0.1"}, {"tls_sni": "localhost"},
+        {"public_port": 0}, {"public_port": "443"}, {"ingress_owner": ""},
+        {"client_encryption": "none"}, {"enabled": "true"},
+        {"http_host": "edge.example.test\r\nAuthorization: bypass"},
+    ):
+        with pytest.raises(ValidationError):
+            BlazeNativeEditorInput(**(data | {"publications": [xhttp_publication(**changes)]}))
+    with pytest.raises(ValidationError):
+        BlazeNativeEditorInput(**(data | {"publications": [publication, publication]}))
+    with pytest.raises(ValidationError):
+        BlazeNativeEditorInput(**(data | {"entries": native_fixture()}))
+    with pytest.raises(ValidationError):
+        BlazeNativeEditorInput(**(data | {"entries": [
+            {**entries[0], "protocol": {**entries[0]["protocol"], "mode": "stream-one"}}
+        ]}))
+    with pytest.raises(ValidationError):
+        BlazeNativeEditorInput(**(data | {"entries": [
+            {**entries[0], "protocol": {**entries[0]["protocol"], "protocol": {
+                "type": "vless", "managed_users": False, "decryption": "synthetic-private"}}}
+        ]}))
+    inbound = xhttp_subscription_inbound("qa-node", publication, entries[0])
+    assert inbound.network == "xhttp" and inbound.protocol == "vless"
+    assert inbound.transport_config.path == "/up"
+    assert inbound.transport_config.x_padding_bytes == "50-100"
+    assert inbound.transport_config.session_placement == "path"
+    assert inbound.encryption == "synthetic-mlkem-client"
+    assert inbound.port == 443 and inbound.tls_config.sni == "edge.example.test"
 
 
 def test_native_input_is_bounded_and_guarded(monkeypatch):
@@ -163,7 +235,7 @@ def test_native_editor_encrypted_cas_and_clear(tmp_path, monkeypatch):
                 assert "synthetic-secret" not in row["encrypted_native_config"]
                 assert row["native_summary"] == {"listener_count": 1, "names": ["fixture-proxy"], "ports": [12345]}
                 assert decode_native_entries(row["encrypted_native_config"]) == candidate
-                assert (await read_native_editor(db, node)) == {"revision": 1, "entries": candidate}
+                assert (await read_native_editor(db, node)) == {"revision": 1, "entries": candidate, "publications": []}
                 payload = await profile_payload(db, dict(row))
                 assert payload["native_entries"] == candidate
                 assert "encrypted_native_config" not in public_profile(dict(row))
@@ -180,7 +252,7 @@ def test_native_editor_encrypted_cas_and_clear(tmp_path, monkeypatch):
                 assert second["revision"] == 2
                 row = (await db.execute(select(node_agent_blazecore_profiles))).mappings().one()
                 assert row["encrypted_native_config"] is None and row["native_summary"] is None
-                assert (await read_native_editor(db, node)) == {"revision": 2, "entries": []}
+                assert (await read_native_editor(db, node)) == {"revision": 2, "entries": [], "publications": []}
                 assert (await profile_payload(db, dict(row)))["native_entries"] == []
             async with sessions() as db:
                 group = [{"client_group": "synthetic-pool", "type": "round-robin",
@@ -193,6 +265,24 @@ def test_native_editor_encrypted_cas_and_clear(tmp_path, monkeypatch):
                 assert row["encrypted_native_config"] is not None
                 assert decode_native_entries(row["encrypted_native_config"]) == group
                 assert (await profile_payload(db, dict(row)))["native_entries"] == group
+            async with sessions() as db:
+                entries, publications = xhttp_fixture(), [xhttp_publication()]
+                fourth = await set_native_editor(db, node, BlazeNativeEditorInput(
+                    expected_generation=1, expected_revision=3,
+                    entries=entries, publications=publications))
+                assert fourth["revision"] == 4
+                row = (await db.execute(select(node_agent_blazecore_profiles))).mappings().one()
+                assert row["xhttp_publications_revision"] == 4
+                assert row["encrypted_xhttp_publications"] is not None
+                assert "synthetic-mlkem-client" not in row["encrypted_xhttp_publications"]
+                assert decode_xhttp_publications(row["encrypted_xhttp_publications"]) == publications
+                assert (await read_native_editor(db, node)) == {
+                    "revision": 4, "entries": entries,
+                    "publications": [p.model_dump() for p in publications]}
+                payload = await profile_payload(db, dict(row))
+                assert payload["native_entries"] == entries
+                assert "publications" not in payload and "client_encryption" not in str(payload)
+                assert "encrypted_xhttp_publications" not in public_profile(dict(row))
         finally:
             await engine.dispose()
     asyncio.run(exercise())

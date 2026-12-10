@@ -10,7 +10,6 @@ from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
-from fastapi import HTTPException
 from google.protobuf.json_format import MessageToDict
 from pydantic import ValidationError
 from sqlalchemy import insert, select, update
@@ -20,16 +19,34 @@ from app import node_binary_control as control
 from app.db.base import Base
 from app.db.crud.settings import read_blazecore_traffic_accounting, write_blazecore_traffic_accounting
 from app.db.crud.subscription import revoke_subscription_sub
-from app.db.models import Group, Settings, Subscription, node_agent_blazecore_profiles, node_agent_registrations, subscriptions_groups_association
+from app.db.models import (
+    Group,
+    Settings,
+    Subscription,
+    node_agent_blazecore_profiles,
+    node_agent_registrations,
+    subscriptions_groups_association,
+)
 from app.db.tls import tls_presets
 from app.models.settings import TrafficAccountingSettings
 from app.node_blazecore_access import BLAZE_ACCESS_CAPABILITY
-from app.node_blazecore_contract import BLAZE_CAPABILITY, BLAZE_CORE_ID, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_STABLE_IMAGE, BlazeDesiredInput
+from app.node_blazecore_contract import (
+    BLAZE_CAPABILITY,
+    BLAZE_CORE_ID,
+    BLAZE_MANAGEMENT_CAPABILITY,
+    BLAZE_STABLE_IMAGE,
+    BlazeDesiredInput,
+)
 from app.node_blazecore_export import confirmed_blazecore_endpoints
 from app.node_blazecore_native import BLAZE_NATIVE_CAPABILITY
 from app.node_blazecore_profile import BLAZE_PROFILE_CAPABILITY, BlazeProfileInput, certificate_covers_host
 from app.operation.tls_presets import encrypt_private_key, validate_certificate_pair
-from app.routers.node_registry import BlazeGroupInput, set_blazecore_access, set_blazecore_profile, set_desired_blazecore
+from app.routers.node_registry import (
+    BlazeGroupInput,
+    set_blazecore_access,
+    set_blazecore_profile,
+    set_desired_blazecore,
+)
 
 HOST = "vpn.example.test"
 CAPS = [BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY,
@@ -223,9 +240,11 @@ def test_blaze_profile_wss_export_and_accounting(tmp_path, monkeypatch):
 def test_blaze_profile_migration_preserves_usage(tmp_path):
     import importlib.util
     from pathlib import Path
+
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
     from sqlalchemy import create_engine, inspect
+
     from app.db.models import node_agent_blazecore_usage
 
     root = Path(__file__).resolve().parents[1] / "app/db/migrations/versions"
@@ -240,6 +259,7 @@ def test_blaze_profile_migration_preserves_usage(tmp_path):
     old = load("7b2e9c04a613_blazecore_access_usage.py")
     new = load("9c31a7de620b_blazecore_profiles.py")
     editor = load("e42b81d3f0ac_blazecore_native_config.py")
+    publication = load("8bbf4e3a79c2_blazecore_xhttp_publications.py")
     engine = create_engine(f"sqlite:///{tmp_path}/migration.db")
     try:
         with engine.begin() as conn:
@@ -255,11 +275,16 @@ def test_blaze_profile_migration_preserves_usage(tmp_path):
                 c.name for c in node_agent_blazecore_usage.columns}
             existing_columns = {c["name"] for c in inspect(conn).get_columns(node_agent_blazecore_profiles.name)}
             native_columns = {"encrypted_native_config", "native_summary"}
-            assert existing_columns == {c.name for c in node_agent_blazecore_profiles.columns} - native_columns
+            public_columns = {"encrypted_xhttp_publications", "xhttp_publications_revision"}
+            all_columns = {c.name for c in node_agent_blazecore_profiles.columns}
+            assert existing_columns == all_columns - native_columns - public_columns
             editor.op = Operations(MigrationContext.configure(conn))
             editor.upgrade()
-            assert {c["name"] for c in inspect(conn).get_columns(node_agent_blazecore_profiles.name)} == {
-                c.name for c in node_agent_blazecore_profiles.columns}
+            assert {c["name"] for c in inspect(conn).get_columns(node_agent_blazecore_profiles.name)} == all_columns - public_columns
+            publication.op = Operations(MigrationContext.configure(conn))
+            publication.upgrade()
+            assert {c["name"] for c in inspect(conn).get_columns(node_agent_blazecore_profiles.name)} == all_columns
+            publication.downgrade()
             editor.downgrade()
             assert {c["name"] for c in inspect(conn).get_columns(node_agent_blazecore_profiles.name)} == existing_columns
             new.downgrade()
@@ -268,3 +293,123 @@ def test_blaze_profile_migration_preserves_usage(tmp_path):
             assert node_agent_blazecore_profiles.name not in inspect(conn).get_table_names()
     finally:
         engine.dispose()
+
+
+def test_confirmed_native_xhttp_export_is_revision_and_lease_bound(tmp_path, monkeypatch):
+    """Native XHTTP is exported only through an explicitly enabled, applied mapping."""
+    import json
+
+    from app.db.models import (
+        node_agent_blazecore_desired,
+        node_agent_blazecore_groups,
+        node_agent_blazecore_usage,
+    )
+    from app.node_blazecore_access import blaze_credential_digest, blaze_credentials
+    from app.node_blazecore_xhttp_publication import XHTTPPublication, encode_xhttp_publications
+    from app.operation.tls_presets import encrypt_private_key
+    from app.subscription.links import StandardLinks
+    from app.subscription.xray import XrayConfiguration
+
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+    async def exercise():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/xhttp.db")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        node, subject, epoch = uuid4(), uuid4(), uuid4()
+        now = datetime.now(UTC)
+        settings = {"vless": {"id": str(uuid4())}}
+        publication = XHTTPPublication(
+            name="native-qa", public_host="edge.example.test", public_port=443,
+            tls_sni="edge.example.test", http_host="edge.example.test",
+            ingress_owner="test-ingress", client_encryption="mlkem768x25519plus.native.synthetic",
+            enabled=True,
+        )
+        entries = [{
+            "name": "native-qa", "address": "10.0.56.1:28401", "transport": "tcp",
+            "protocol": {"type": "xhttp", "path": "/private-up", "mode": "packet-up",
+                         "xPaddingBytes": "50-100", "sessionIDKey": "session",
+                         "protocol": {"type": "vless", "managed_users": True,
+                                      "decryption": "synthetic-server"}},
+            "rules": [{"conditions": {"any_destination": True}, "action": "block"}],
+        }]
+        grant = blaze_credentials(subject, settings, set())
+        assert grant is not None
+        try:
+            async with sessions() as db:
+                group = Group(name="Blaze native QA", inbounds=[])
+                db.add_all([group, Subscription(uuid=subject, entitlement="active",
+                                                proxy_settings=settings)])
+                await db.flush()
+                await db.execute(insert(subscriptions_groups_association).values(
+                    subscription_uuid=subject, groups_id=group.id))
+                await db.execute(insert(node_agent_registrations).values(
+                    node_uuid=str(node), secret_hash="synthetic", invitation_id=None,
+                    display_name="native-xhttp-qa", agent_version="test", status="approved",
+                    capabilities=CAPS, created_at=now, last_seen_at=now))
+                await db.execute(insert(node_agent_blazecore_desired).values(
+                    node_uuid=str(node), generation=1, applied_generation=1, action="deploy",
+                    image=BLAZE_STABLE_IMAGE, config=control.blaze_pilot_config(BLAZE_STABLE_IMAGE),
+                    runtime_status="running", updated_at=now))
+                await db.execute(insert(node_agent_blazecore_groups).values(
+                    node_uuid=str(node), generation=1, group_id=group.id))
+                await db.execute(insert(node_agent_blazecore_profiles).values(
+                    node_uuid=str(node), generation=1, revision=2, applied_revision=2,
+                    host=None, ports={}, status="applied", epoch=str(epoch),
+                    native_generation="2", updated_at=now, reported_at=now,
+                    encrypted_native_config=encrypt_private_key(json.dumps(entries)),
+                    encrypted_xhttp_publications=encode_xhttp_publications([publication]),
+                    xhttp_publications_revision=2))
+                await db.execute(insert(node_agent_blazecore_usage).values(
+                    node_uuid=str(node), epoch=str(epoch), subscription_uuid=subject,
+                    generation=1, uplink="0", downlink="0", issued_at=now,
+                    lease_expires_at=str(int(now.timestamp()) + 90),
+                    confirmed_profile_revision=2, confirmed_credential_digest=blaze_credential_digest(grant),
+                    lease_observed_at=now))
+                await db.commit()
+                endpoints = await confirmed_blazecore_endpoints(db, subject)
+                assert len(endpoints) == 1
+                inbound, credentials = endpoints[0]
+                assert credentials == {"id": settings["vless"]["id"]}
+                assert inbound.network == "xhttp" and inbound.address == "edge.example.test"
+                assert inbound.port == 443 and inbound.encryption == publication.client_encryption
+                assert inbound.transport_config.path == "/private-up"
+                assert inbound.transport_config.x_padding_bytes == "50-100"
+                links = StandardLinks()
+                links.add(inbound.remark, inbound.address, inbound, credentials)
+                assert "mode=packet-up" in links.render()
+                assert "encryption=mlkem768x25519plus.native.synthetic" in links.render()
+                xray = XrayConfiguration(xray_template_content='{"outbounds":[]}')
+                xray.add(inbound.remark, inbound.address, inbound, credentials)
+                result = json.loads(xray.render())
+                assert result[0]["outbounds"][0]["streamSettings"]["network"] == "xhttp"
+                assert result[0]["outbounds"][0]["settings"]["vnext"][0]["users"][0]["encryption"] == publication.client_encryption
+                await db.execute(update(node_agent_blazecore_profiles).values(
+                    encrypted_xhttp_publications=encode_xhttp_publications([
+                        publication.model_copy(update={"enabled": False})])))
+                await db.commit()
+                assert await confirmed_blazecore_endpoints(db, subject) == []
+                await db.execute(update(node_agent_blazecore_profiles).values(
+                    encrypted_xhttp_publications=encode_xhttp_publications([publication])))
+                await db.execute(update(node_agent_blazecore_profiles).values(
+                    xhttp_publications_revision=1))
+                await db.commit()
+                assert await confirmed_blazecore_endpoints(db, subject) == []
+                await db.execute(update(node_agent_blazecore_profiles).values(
+                    xhttp_publications_revision=2, status="pending"))
+                await db.commit()
+                assert await confirmed_blazecore_endpoints(db, subject) == []
+                await db.execute(update(node_agent_blazecore_profiles).values(status="applied"))
+                await db.execute(update(node_agent_blazecore_usage).values(
+                    confirmed_profile_revision=1))
+                await db.commit()
+                assert await confirmed_blazecore_endpoints(db, subject) == []
+                await db.execute(update(node_agent_blazecore_usage).values(
+                    confirmed_profile_revision=2))
+                await db.execute(update(Subscription).where(Subscription.uuid == subject).values(
+                    proxy_settings={"vless": {"id": str(uuid4())}}))
+                await db.commit()
+                assert await confirmed_blazecore_endpoints(db, subject) == []
+        finally:
+            await engine.dispose()
+    asyncio.run(exercise())
