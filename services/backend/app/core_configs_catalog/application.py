@@ -1,15 +1,19 @@
 """Save and apply named BlazeCore documents without exposing their credentials."""
 
+import json
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core_configs_catalog import repository
-from app.core_configs_catalog.domain import configuration_name
+from app.core_configs_catalog.domain import configuration_name, local_proxy_entry, public_local_proxies
 from app.node_blazecore_native import (
     BlazeNativeEditorInput,
     decode_native_entries,
     set_native_editor,
+    validate_native_entries,
 )
 from app.node_blazecore_xhttp_publication import decode_xhttp_publications
+from app.operation.tls_presets import encrypt_private_key
 
 
 class SavedConfigurationError(ValueError):
@@ -47,3 +51,65 @@ async def apply_saved_configuration(
     return await set_native_editor(db, node_uuid, body,
                                    source_config_id=config_id,
                                    source_config_revision=row["revision"])
+
+
+async def create_saved_configuration(db: AsyncSession, name: str) -> dict:
+    """Create a standalone draft without touching any Node or plaintext secret."""
+    return await repository.create_empty_saved(db, configuration_name(name), encrypt_private_key("[]"))
+
+
+async def list_local_proxy_editor(db: AsyncSession, config_id: str) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None:
+        raise SavedConfigurationError("Saved BlazeCore configuration was not found")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    return {"id": row["id"], "name": row["name"], "revision": row["revision"],
+            "items": public_local_proxies(entries)}
+
+
+async def _write_local_proxy_draft(db: AsyncSession, row: dict, entries: list[dict]) -> dict:
+    names = validate_native_entries(entries, {})
+    summary = {"listener_count": len(names), "names": names,
+               "ports": [int(entry["address"].rsplit(":", 1)[-1])
+                         for entry in entries if "name" in entry and "address" in entry]}
+    blob = encrypt_private_key(json.dumps(entries, ensure_ascii=False,
+                                         separators=(",", ":"), sort_keys=True, allow_nan=False))
+    if not await repository.replace_saved_entries(db, row["id"], row["revision"], blob, summary):
+        raise SavedConfigurationError("Configuration changed; reload editor before saving")
+    return {"id": row["id"], "revision": row["revision"] + 1, "native_summary": summary}
+
+
+async def add_local_proxy(db: AsyncSession, config_id: str, revision: int,
+                          name: str, kind: str, port: int, username: str, password: str) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Configuration changed or does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    entries.append(local_proxy_entry(name, kind, port, username, password))
+    return await _write_local_proxy_draft(db, row, entries)
+
+
+async def update_local_proxy(db: AsyncSession, config_id: str, revision: int,
+                             entry_name: str, username: str | None,
+                             password: str | None, port: int | None = None) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Configuration changed or does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    targets = [entry for entry in entries if entry.get("name") == entry_name
+               and entry.get("protocol", {}).get("type") in {"mixed", "socks"}]
+    if len(targets) != 1:
+        raise SavedConfigurationError("Local proxy entry not found")
+    protocol = targets[0]["protocol"]
+    if port is not None:
+        if not 1024 <= port <= 65535:
+            raise SavedConfigurationError("Local proxy port must be 1024–65535")
+        host, _ = targets[0]["address"].rsplit(":", 1)
+        targets[0]["address"] = f"{host}:{port}"
+    if username is not None:
+        protocol["username"] = username
+    if password is not None:
+        protocol["password"] = password
+    if not 1 <= len(protocol["username"].encode()) <= 255 or not 1 <= len(protocol["password"].encode()) <= 255:
+        raise SavedConfigurationError("Credentials must be 1–255 bytes")
+    return await _write_local_proxy_draft(db, row, entries)

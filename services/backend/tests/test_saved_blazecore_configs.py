@@ -119,3 +119,49 @@ def test_saved_config_name_validation():
     for value in ("", " ", "x" * 129, "bad\nname"):
         with pytest.raises(ValueError):
             configuration_name(value)
+
+
+def test_standalone_local_proxy_creation_and_write_only_credentials(tmp_path, monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+
+    async def exercise():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'draft.db'}")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with sessions() as db:
+                created = await application.create_saved_configuration(db, " Standalone proxy ")
+                identifier = created["id"]
+                assert created["name"] == "Standalone proxy"
+                assert (await db.execute(select(node_agent_blazecore_profiles))).first() is None
+                initial = await application.list_local_proxy_editor(db, identifier)
+                assert initial["items"] == [] and initial["revision"] == 1
+
+                result = await application.add_local_proxy(db, identifier, 1, "internal-proxy", "mixed",
+                                                           2080, "login", "never-leak-this-pass")
+                assert result["revision"] == 2
+                public = await application.list_local_proxy_editor(db, identifier)
+                assert public["items"] == [{"name": "internal-proxy", "kind": "mixed",
+                                             "address": "127.0.0.1:2080", "has_credentials": True}]
+                assert "login" not in str(public) and "never-leak-this-pass" not in str(public)
+                with pytest.raises(application.SavedConfigurationError, match="changed"):
+                    await application.update_local_proxy(db, identifier, 1, "internal-proxy",
+                                                         "new", "new-password")
+                with pytest.raises(ValueError, match="Duplicated|duplicated"):
+                    await application.add_local_proxy(db, identifier, 2, "internal-proxy", "socks",
+                                                      2081, "login", "password")
+                edited = await application.update_local_proxy(db, identifier, 2, "internal-proxy",
+                                                              "new-login", "new-pass", port=2081)
+                assert edited["revision"] == 3
+                row = await repository.saved_row(db, identifier)
+                assert "never-leak-this-pass" not in str(row)
+                plaintext = json.loads(decrypt_private_key(row["encrypted_native_config"]))
+                assert plaintext[0]["protocol"]["username"] == "new-login"
+                assert plaintext[0]["protocol"]["password"] == "new-pass"
+                assert plaintext[0]["address"] == "127.0.0.1:2081"
+                assert (await db.execute(select(node_agent_blazecore_profiles))).first() is None
+        finally:
+            await engine.dispose()
+
+    asyncio.run(exercise())

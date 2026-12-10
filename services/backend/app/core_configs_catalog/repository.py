@@ -74,3 +74,31 @@ async def rename_saved(db: AsyncSession, config_id: str, revision: int, name: st
         return False
     await db.commit()
     return True
+
+
+async def create_empty_saved(db: AsyncSession, name: str, ciphertext: str) -> dict:
+    identifier = str(uuid4())
+    now = datetime.now(UTC)
+    summary = {"listener_count": 0, "names": [], "ports": []}
+    await db.execute(insert(blazecore_saved_configs).values(
+        id=identifier, name=name, revision=1,
+        encrypted_native_config=ciphertext, encrypted_xhttp_publications=None,
+        native_summary=summary, created_at=now, updated_at=now,
+    ))
+    await db.commit()
+    return {"id": identifier, "name": name, "revision": 1,
+            "native_summary": summary, "created_at": now, "updated_at": now}
+
+
+async def replace_saved_entries(db: AsyncSession, config_id: str, revision: int,
+                                ciphertext: str, summary: dict) -> bool:
+    result = await db.execute(update(blazecore_saved_configs).where(
+        blazecore_saved_configs.c.id == config_id,
+        blazecore_saved_configs.c.revision == revision,
+    ).values(encrypted_native_config=ciphertext, native_summary=summary,
+             revision=revision + 1, updated_at=datetime.now(UTC)))
+    if result.rowcount != 1:
+        await db.rollback()
+        return False
+    await db.commit()
+    return True

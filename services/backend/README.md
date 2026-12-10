@@ -150,13 +150,23 @@ and revision on the Node profile. Save/rename is never implicit apply; a
 source document remains unchanged by applying it. Direct native-editor
 changes clear this association to avoid stale provenance.
 
-This is the **first** #29 slice, not complete native document authoring:
-new documents are captured from applied Nodes. The typed standalone builder,
-per-engine editor and per-Node listener/network overrides are subsequent
-work. Saved literal listen addresses and XHTTP ingress identities must be
-reviewed before applying the same document to a different host; this API
-does not promise port remapping or replace per-host firewall/ingress.
-All migrations are additive; existing profiles/groups/leases remain untouched.
+The standalone catalog also supports creating **empty encrypted drafts**
+without a Node (`POST /api/core-configurations/blazecore`). Its typed
+Mixed/SOCKS editor uses `GET/POST /{id}/local-proxies` and
+`PATCH /{id}/local-proxies/{entry_name}` with revision CAS. It never returns
+proxy usernames or passwords: blank credential fields preserve old values,
+and writes re-encrypt the entire native document. Newly created local proxy
+listeners bind **127.0.0.1** with explicit DIRECT routing, never public
+unauthenticated sockets. Editing a catalog document does not restart Node;
+an operator must explicitly reapply the new revision. The editor intentionally
+keeps existing XHTTP/REALITY, WireGuard peers, DNS and routing entries without
+exposing those fields; typed editors for these are future work.
+
+This is an incremental #29 slice, not full cross-engine authoring. Saved
+literal listen addresses and XHTTP ingress identities must be reviewed before
+applying the same document to a different host; the API does not promise port
+remapping or replace per-host firewall/ingress. Existing profiles, groups,
+leases and Xray CoreConfigs are unchanged by this additive migration.
 
 ## Database migrations — existing PasarGuard databases are supported
 

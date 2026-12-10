@@ -1,8 +1,10 @@
 """Thin HTTP adapter for encrypted, named BlazeCore configuration documents."""
 
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
+
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,6 +30,29 @@ class RenameInput(BaseModel):
     expected_revision: int = Field(strict=True, ge=1)
 
 
+class NewConfigInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=128)
+
+
+class NewLocalProxyInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(strict=True, ge=1)
+    name: str = Field(min_length=1, max_length=128)
+    kind: Literal["mixed", "socks"]
+    port: int = Field(strict=True, ge=1024, le=65535)
+    username: str = Field(min_length=1, max_length=255)
+    password: str = Field(min_length=1, max_length=255)
+
+
+class UpdateLocalProxyInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(strict=True, ge=1)
+    username: str | None = Field(default=None, max_length=255)
+    password: str | None = Field(default=None, max_length=255)
+    port: int | None = Field(default=None, strict=True, ge=1024, le=65535)
+
+
 class ApplyInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     node_uuid: UUID
@@ -43,6 +68,60 @@ async def list_blazecore_configs(
 ):
     items = await repository.list_saved(db)
     return {"items": items, "count": len(items)}
+
+
+@router.post("", status_code=201)
+async def create_blazecore_config(
+    body: NewConfigInput, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "create")),
+):
+    try:
+        return await application.create_saved_configuration(db, body.name)
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(409, "Configuration name already exists") from None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/{config_id}/local-proxies")
+async def list_blazecore_local_proxies(
+    config_id: UUID, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.list_local_proxy_editor(db, str(config_id))
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.post("/{config_id}/local-proxies")
+async def create_blazecore_local_proxy(
+    config_id: UUID, body: NewLocalProxyInput, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.add_local_proxy(db, str(config_id), body.expected_revision,
+            body.name, body.kind, body.port, body.username, body.password)
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.patch("/{config_id}/local-proxies/{entry_name}")
+async def patch_blazecore_local_proxy(
+    config_id: UUID, entry_name: str, body: UpdateLocalProxyInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.update_local_proxy(db, str(config_id), body.expected_revision,
+            entry_name, body.username, body.password, body.port)
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @router.post("/from-node", status_code=201)
