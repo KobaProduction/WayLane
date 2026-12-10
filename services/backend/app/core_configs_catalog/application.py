@@ -5,14 +5,22 @@ import json
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core_configs_catalog import repository
-from app.core_configs_catalog.domain import configuration_name, local_proxy_entry, public_local_proxies
+from app.core_configs_catalog.domain import (
+    configuration_name,
+    editable_managed_xhttp,
+    local_proxy_entry,
+    managed_xhttp_entry,
+    managed_xhttp_fields,
+    public_local_proxies,
+    public_managed_xhttp,
+)
 from app.node_blazecore_native import (
     BlazeNativeEditorInput,
     decode_native_entries,
     set_native_editor,
     validate_native_entries,
 )
-from app.node_blazecore_xhttp_publication import decode_xhttp_publications
+from app.node_blazecore_xhttp_publication import decode_xhttp_publications, validate_xhttp_publications
 from app.operation.tls_presets import encrypt_private_key
 
 
@@ -67,8 +75,10 @@ async def list_local_proxy_editor(db: AsyncSession, config_id: str) -> dict:
             "items": public_local_proxies(entries)}
 
 
-async def _write_local_proxy_draft(db: AsyncSession, row: dict, entries: list[dict]) -> dict:
+async def _write_native_document(db: AsyncSession, row: dict, entries: list[dict]) -> dict:
     names = validate_native_entries(entries, {})
+    publications = decode_xhttp_publications(row["encrypted_xhttp_publications"])
+    validate_xhttp_publications(entries, publications)
     summary = {"listener_count": len(names), "names": names,
                "ports": [int(entry["address"].rsplit(":", 1)[-1])
                          for entry in entries if "name" in entry and "address" in entry]}
@@ -86,7 +96,7 @@ async def add_local_proxy(db: AsyncSession, config_id: str, revision: int,
         raise SavedConfigurationError("Configuration changed or does not exist")
     entries = decode_native_entries(row["encrypted_native_config"])
     entries.append(local_proxy_entry(name, kind, port, username, password))
-    return await _write_local_proxy_draft(db, row, entries)
+    return await _write_native_document(db, row, entries)
 
 
 async def update_local_proxy(db: AsyncSession, config_id: str, revision: int,
@@ -112,7 +122,42 @@ async def update_local_proxy(db: AsyncSession, config_id: str, revision: int,
         protocol["password"] = password
     if not 1 <= len(protocol["username"].encode()) <= 255 or not 1 <= len(protocol["password"].encode()) <= 255:
         raise SavedConfigurationError("Credentials must be 1–255 bytes")
-    return await _write_local_proxy_draft(db, row, entries)
+    return await _write_native_document(db, row, entries)
+
+
+async def list_managed_xhttp_editor(db: AsyncSession, config_id: str) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None:
+        raise SavedConfigurationError("Saved BlazeCore configuration was not found")
+    return {"id": row["id"], "name": row["name"], "revision": row["revision"],
+            "items": public_managed_xhttp(decode_native_entries(row["encrypted_native_config"]))}
+
+
+async def add_managed_xhttp(db: AsyncSession, config_id: str, revision: int,
+                            name: str, bind_host: str, port: int, path: str) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Configuration changed or does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    entries.append(managed_xhttp_entry(name, bind_host, port, path))
+    return await _write_native_document(db, row, entries)
+
+
+async def update_managed_xhttp(db: AsyncSession, config_id: str, revision: int,
+                               entry_name: str, bind_host: str, port: int,
+                               path: str) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Configuration changed or does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    targets = [entry for entry in entries if entry.get("name") == entry_name
+               and editable_managed_xhttp(entry)]
+    if len(targets) != 1:
+        raise SavedConfigurationError("Managed XHTTP listener not found")
+    address, validated_path = managed_xhttp_fields(bind_host, port, path)
+    targets[0]["address"] = address
+    targets[0]["protocol"]["path"] = validated_path
+    return await _write_native_document(db, row, entries)
 
 
 async def duplicate_saved_configuration(db: AsyncSession, config_id: str,

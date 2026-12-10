@@ -3,6 +3,7 @@ import { Link, useBeforeUnload, useBlocker, useSearchParams } from 'react-router
 import { ArrowLeft, Copy, EllipsisVertical, Pencil, Plus, RefreshCw, Search, Server, Trash2, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import BlazeCoreLocalProxyEditor from './blazecore-local-proxy-editor'
+import BlazeCoreXhttpEditor from './blazecore-xhttp-editor'
 import { filterSavedDocuments, selectSavedDocument } from './blazecore-catalog-utils'
 import { $fetch } from '@/service/http'
 import { Button } from '@/components/ui/button'
@@ -101,7 +102,10 @@ export default function BlazeCoreSavedCatalog() {
   const [usageRows, setUsageRows] = useState<Assignment[]>([])
   const [usageLoading, setUsageLoading] = useState(false)
   const [usageError, setUsageError] = useState(false)
-  const [editorDirty, setEditorDirty] = useState(false)
+  const [proxyDirty, setProxyDirty] = useState(false)
+  const [xhttpDirty, setXhttpDirty] = useState(false)
+  const [xhttpCount, setXhttpCount] = useState<number | null>(null)
+  const editorDirty = proxyDirty || xhttpDirty
   const blocker = useBlocker(({ currentLocation, nextLocation }) => editorDirty && (
     currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search
   ))
@@ -207,7 +211,16 @@ export default function BlazeCoreSavedCatalog() {
         </div>
         <Button variant="outline" size="sm" disabled={loading || editorDirty} onClick={() => void load()}><RefreshCw className="me-2 size-4" />Обновить</Button>
       </div>
-      {canEdit ? <BlazeCoreLocalProxyEditor key={selected.id} configId={selected.id} totalListenerCount={selected.native_summary?.listener_count} onDirtyChange={setEditorDirty} onSaved={() => void load()} />
+      {canEdit ? <div className="space-y-5">
+          <BlazeCoreXhttpEditor key={`xhttp:${selected.id}`} configId={selected.id} sourceRevision={selected.revision}
+            onCountChange={setXhttpCount} onDirtyChange={setXhttpDirty} onSaved={() => void load()} />
+          <div className="border-t pt-4">
+            <BlazeCoreLocalProxyEditor key={`proxies:${selected.id}`} configId={selected.id}
+              sourceRevision={selected.revision} additionalEditableCount={xhttpCount}
+              totalListenerCount={selected.native_summary?.listener_count}
+              onDirtyChange={setProxyDirty} onSaved={() => void load()} />
+          </div>
+        </div>
         : <div className="space-y-2 rounded-md border p-4 text-sm">
           <p className="text-muted-foreground">Нет прав изменения конфигураций. Доступно только описание сохранённого документа.</p>
           <p>Inbound: {selected.native_summary?.listener_count ?? 0}</p>

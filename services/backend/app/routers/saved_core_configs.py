@@ -4,7 +4,6 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -51,6 +50,23 @@ class UpdateLocalProxyInput(BaseModel):
     username: str | None = Field(default=None, max_length=255)
     password: str | None = Field(default=None, max_length=255)
     port: int | None = Field(default=None, strict=True, ge=1024, le=65535)
+
+
+class NewManagedXhttpInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(strict=True, ge=1)
+    name: str = Field(min_length=1, max_length=128)
+    bind_host: str = Field(min_length=7, max_length=15)
+    port: int = Field(strict=True, ge=1024, le=65535)
+    path: str = Field(min_length=1, max_length=256)
+
+
+class UpdateManagedXhttpInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(strict=True, ge=1)
+    bind_host: str = Field(min_length=7, max_length=15)
+    port: int = Field(strict=True, ge=1024, le=65535)
+    path: str = Field(min_length=1, max_length=256)
 
 
 class CopyInput(BaseModel):
@@ -124,6 +140,52 @@ async def patch_blazecore_local_proxy(
     try:
         return await application.update_local_proxy(db, str(config_id), body.expected_revision,
             entry_name, body.username, body.password, body.port)
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/{config_id}/xhttp-listeners")
+async def list_saved_managed_xhttp(
+    config_id: UUID, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.list_managed_xhttp_editor(db, str(config_id))
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, "Protected native configuration is unavailable") from exc
+
+
+@router.post("/{config_id}/xhttp-listeners", status_code=201)
+async def create_saved_managed_xhttp(
+    config_id: UUID, body: NewManagedXhttpInput, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.add_managed_xhttp(
+            db, str(config_id), body.expected_revision, body.name,
+            body.bind_host, body.port, body.path,
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.patch("/{config_id}/xhttp-listeners/{entry_name}")
+async def patch_saved_managed_xhttp(
+    config_id: UUID, entry_name: str, body: UpdateManagedXhttpInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.update_managed_xhttp(
+            db, str(config_id), body.expected_revision, entry_name,
+            body.bind_host, body.port, body.path,
+        )
     except application.SavedConfigurationError as exc:
         raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
@@ -221,4 +283,3 @@ async def delete_blazecore_config(
         await application.remove_saved_configuration(db, str(config_id), expected_revision)
     except application.SavedConfigurationError as exc:
         raise HTTPException(409, str(exc)) from exc
-    return None

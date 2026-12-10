@@ -10,7 +10,14 @@ type Editor = { id: string; name: string; revision: number; items: ProxyEntry[] 
 type Draft = { name: string; kind: 'mixed' | 'socks'; port: string; username: string; password: string }
 const emptyDraft: Draft = { name: '', kind: 'mixed', port: '', username: '', password: '' }
 
-export default function BlazeCoreLocalProxyEditor({ configId, onSaved, onDirtyChange, totalListenerCount }: { configId: string; onSaved: () => void; onDirtyChange?: (dirty: boolean) => void; totalListenerCount?: number }) {
+export default function BlazeCoreLocalProxyEditor({ configId, onSaved, onDirtyChange, totalListenerCount, additionalEditableCount, sourceRevision }: {
+  configId: string
+  onSaved: () => void
+  onDirtyChange?: (dirty: boolean) => void
+  totalListenerCount?: number
+  additionalEditableCount?: number | null
+  sourceRevision: number
+}) {
   const [document, setDocument] = useState<Editor | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
@@ -21,6 +28,7 @@ export default function BlazeCoreLocalProxyEditor({ configId, onSaved, onDirtyCh
   useEffect(() => {
     onDirtyChange?.(editing !== null && JSON.stringify(draft) !== JSON.stringify(initialDraft))
   }, [editing, draft, initialDraft, onDirtyChange])
+  useEffect(() => () => { onDirtyChange?.(false) }, [onDirtyChange])
   const url = `/api/core-configurations/blazecore/${configId}/local-proxies`
   const refresh = useCallback(async () => {
     setLoading(true)
@@ -29,7 +37,7 @@ export default function BlazeCoreLocalProxyEditor({ configId, onSaved, onDirtyCh
     catch { setLoadError(true); setDocument(null) }
     finally { setLoading(false) }
   }, [url])
-  useEffect(() => { void refresh() }, [refresh])
+  useEffect(() => { void refresh() }, [refresh, sourceRevision])
 
   function openEditor(item: ProxyEntry | 'new') {
     setEditing(item)
@@ -74,16 +82,18 @@ export default function BlazeCoreLocalProxyEditor({ configId, onSaved, onDirtyCh
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div>
         <h3 className="font-semibold">Локальные inbound</h3>
-        <p className="text-xs text-muted-foreground">Mixed и SOCKS доступны для редактирования. Секреты не читаются из Backend; пустые поля при редактировании сохраняют прежний логин и пароль.</p>
+        <p className="text-xs text-muted-foreground">Локальные Mixed/SOCKS с авторизацией. Секреты не читаются из Backend; пустые поля сохраняют прежний логин и пароль.</p>
       </div>
       <Button variant="outline" size="sm" disabled={loading || editing !== null} onClick={() => void refresh()}>Обновить соединения</Button>
     </div>
     {loadError && <p role="alert" className="text-sm text-destructive">Не удалось загрузить документ или нет прав редактирования.</p>}
     {loading && <p role="status" className="text-sm text-muted-foreground">Загрузка…</p>}
     {document && !loading && <>
-      {(totalListenerCount ?? document.items.length) > document.items.length && <p role="status" className="rounded-md border bg-muted/40 p-3 text-sm text-muted-foreground">
-        Показаны {document.items.length} из {totalListenerCount} inbound. Остальные протоколы сохранены в документе, но пока недоступны для редактирования в этой форме.
-      </p>}
+      {additionalEditableCount !== null && additionalEditableCount !== undefined &&
+        (totalListenerCount ?? document.items.length) > document.items.length + additionalEditableCount &&
+        <p role="status" className="rounded-md border bg-muted/40 p-3 text-sm text-muted-foreground">
+          Другие протоколы сохранены в документе, но пока недоступны для редактирования в этих формах.
+        </p>}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-sm text-muted-foreground">Ревизия v{document.revision} · только сохранённый документ, без применения к Node.</span>
         <Button size="sm" onClick={() => openEditor('new')}>Добавить Mixed/SOCKS inbound</Button>

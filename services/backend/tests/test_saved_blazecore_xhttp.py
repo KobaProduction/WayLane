@@ -1,0 +1,154 @@
+"""Saved native packet-up XHTTP/VLESS editor: encryption, CAS and isolation."""
+
+import asyncio
+import json
+
+import pytest
+from cryptography.fernet import Fernet
+from pydantic import ValidationError
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.core_configs_catalog import application, repository
+from app.core_configs_catalog.domain import editable_managed_xhttp, managed_xhttp_entry, public_managed_xhttp
+from app.db.base import Base
+from app.db.models import blazecore_saved_configs, node_agent_blazecore_profiles
+from app.node_blazecore_native import BlazeNativeEditorInput, decode_native_entries
+from app.node_blazecore_xhttp_publication import XHTTPPublication, encode_xhttp_publications
+from app.operation.tls_presets import encrypt_private_key
+from app.routers.saved_core_configs import NewManagedXhttpInput, UpdateManagedXhttpInput
+
+
+def test_managed_xhttp_is_private_and_validates_node_contract():
+    entry = managed_xhttp_entry("private-up", "10.20.30.40", 29351, "/up")
+    assert BlazeNativeEditorInput(
+        expected_generation=1, expected_revision=0, entries=[entry],
+    ).entries == [entry]
+    assert entry["protocol"]["protocol"]["managed_users"] is True
+    assert entry["protocol"]["mode"] == "packet-up"
+    assert entry["protocol"]["protocol"]["decryption"] == "none"
+    assert entry["address"] == "10.20.30.40:29351"
+    for invalid in ("0.0.0.0", "8.8.8.8", "169.254.1.1", "192.0.2.1", "::1"):
+        with pytest.raises(ValueError, match="private IPv4"):
+            managed_xhttp_entry("private-up", invalid, 29351, "/up")
+    for path in ("up", "//proxy", "/?key=secret", "/#fragment", "/foo\nbar", "/with space"):
+        with pytest.raises(ValueError, match="path"):
+            managed_xhttp_entry("private-up", "127.0.0.1", 29351, path)
+    with pytest.raises(ValueError, match="port"):
+        managed_xhttp_entry("private-up", "127.0.0.1", 443, "/up")
+    with pytest.raises(ValueError, match="name"):
+        managed_xhttp_entry("waylane-admin", "127.0.0.1", 29351, "/up")
+    with pytest.raises(ValidationError):
+        NewManagedXhttpInput(expected_revision=1, name="private-up", bind_host="127.0.0.1",
+                             port="29351", path="/up")
+    with pytest.raises(ValidationError):
+        UpdateManagedXhttpInput(expected_revision=1, bind_host="127.0.0.1",
+                                port=29351, path="/up", arbitrary=True)
+
+
+def test_saved_xhttp_projections_keep_private_decryption_hidden():
+    entry = managed_xhttp_entry("private-up", "10.20.30.40", 29351, "/up")
+    entry["protocol"]["protocol"]["decryption"] = "sensitive-private-mlkem-key"
+    public = public_managed_xhttp([entry])
+    assert public == [{"name": "private-up", "bind_host": "10.20.30.40",
+                       "port": 29351, "path": "/up", "has_private_decryption": True}]
+    assert "sensitive-private-mlkem-key" not in str(public)
+
+
+def test_typed_xhttp_does_not_claim_unmanaged_or_quic_native_listeners():
+    entry = managed_xhttp_entry("private-up", "10.20.30.40", 29351, "/up")
+    quic = {**entry, "transport": "quic", "quic_settings": {"cert": "synthetic-cert"}}
+    unmanaged = {**entry, "protocol": {**entry["protocol"], "protocol": {
+        "type": "vless", "managed_users": False,
+    }}}
+    assert editable_managed_xhttp(entry)
+    assert not editable_managed_xhttp(quic)
+    assert not editable_managed_xhttp(unmanaged)
+    assert public_managed_xhttp([quic, unmanaged]) == []
+
+
+def test_saved_managed_xhttp_cas_and_preserved_publications(tmp_path, monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+
+    async def exercise():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'xhttp.db'}")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with sessions() as db:
+                saved = await application.create_saved_configuration(db, "Standalone XHTTP")
+                document_id = saved["id"]
+                await application.add_local_proxy(db, document_id, 1, "local-socks", "socks",
+                                                  32851, "user-qa", "protected-qa-secret")
+                changed = await application.add_managed_xhttp(
+                    db, document_id, 2, "private-up", "10.20.30.40", 29351, "/up",
+                )
+                assert changed["revision"] == 3
+                assert changed["native_summary"]["listener_count"] == 2
+                visible = await application.list_managed_xhttp_editor(db, document_id)
+                assert visible["revision"] == 3
+                assert visible["items"][0]["path"] == "/up"
+                assert "protected-qa-secret" not in str(visible)
+                with pytest.raises(application.SavedConfigurationError, match="changed"):
+                    await application.update_managed_xhttp(
+                        db, document_id, 2, "private-up", "127.0.0.1", 29351, "/next",
+                    )
+                with pytest.raises(ValueError, match="conflicting"):
+                    await application.add_managed_xhttp(
+                        db, document_id, 3, "new", "127.0.0.1", 32851, "/up",
+                    )
+                await db.rollback()
+                # Imported native REALITY/TLS data is outside this typed editor.
+                # Saving XHTTP must preserve its private key and entire entry unchanged.
+                foreign = {
+                    "name": "existing-reality", "address": "0.0.0.0:29550",
+                    "protocol": {"type": "tls", "reality_targets": {
+                        "edge.example.org": {
+                            "private_key": "synthetic-reality-private", "short_ids": ["01020304"],
+                            "dest": "edge.example.org:443",
+                            "protocol": {"type": "vless", "user_id": "550e8400-e29b-41d4-a716-446655440000"},
+                        },
+                    }},
+                }
+                current = await repository.saved_row(db, document_id)
+                imported = decode_native_entries(current["encrypted_native_config"])
+                imported.append(foreign)
+                await db.execute(update(blazecore_saved_configs).where(
+                    blazecore_saved_configs.c.id == document_id,
+                ).values(encrypted_native_config=encrypt_private_key(json.dumps(imported))))
+                await db.commit()
+                publication = XHTTPPublication(
+                    name="private-up", public_host="edge.example.test", public_port=443,
+                    tls_sni="edge.example.test", http_host="edge.example.test",
+                    ingress_owner="isolated-qa", client_encryption="none", enabled=False,
+                )
+                encrypted_publication = encode_xhttp_publications([publication])
+                await db.execute(update(blazecore_saved_configs).where(
+                    blazecore_saved_configs.c.id == document_id,
+                ).values(encrypted_xhttp_publications=encrypted_publication))
+                await db.commit()
+                renamed = await application.update_managed_xhttp(
+                    db, document_id, 3, "private-up", "127.0.0.1", 29352, "/new-up",
+                )
+                assert renamed["revision"] == 4
+                row = await repository.saved_row(db, document_id)
+                assert row["encrypted_xhttp_publications"] == encrypted_publication
+                assert "protected-qa-secret" not in json.dumps(row, default=str)
+                entries = decode_native_entries(row["encrypted_native_config"])
+                assert entries[0]["name"] == "local-socks"
+                assert entries[0]["protocol"]["password"] == "protected-qa-secret"
+                assert entries[1]["address"] == "127.0.0.1:29352"
+                assert entries[1]["protocol"]["path"] == "/new-up"
+                assert entries[2] == foreign
+                assert row["native_summary"]["listener_count"] == 3
+                assert "synthetic-reality-private" not in str(await application.list_managed_xhttp_editor(db, document_id))
+                assert (await db.execute(select(node_agent_blazecore_profiles))).all() == []
+                with pytest.raises(application.SavedConfigurationError, match="not found"):
+                    await application.update_managed_xhttp(
+                        db, document_id, 4, "local-socks", "127.0.0.1", 29353, "/up",
+                    )
+        finally:
+            await engine.dispose()
+
+    asyncio.run(exercise())
