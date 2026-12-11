@@ -23,7 +23,10 @@ from app.core_configs_catalog.egress import (
     append_native_egress_path,
     change_native_egress_hop_endpoint,
     create_native_egress_group,
+    patch_native_egress_hop,
+    remove_native_egress_hop,
     remove_native_egress_path,
+    reorder_native_egress_hop,
 )
 from app.core_configs_catalog.reality import (
     change_reality_listener,
@@ -397,4 +400,45 @@ async def patch_saved_native_egress_endpoint(
         entries, group_name=group_name, path_name=path_name,
         hop_index=hop_index, endpoint=endpoint,
     )
+    return await _write_native_document(db, row, updated)
+
+
+async def patch_saved_native_egress_hop(
+    db: AsyncSession, config_id: str, revision: int, *, group_name: str,
+    path_name: str, hop_index: int, changes: dict,
+) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Saved configuration changed or does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    updated = patch_native_egress_hop(
+        entries, group_name=group_name, path_name=path_name,
+        hop_index=hop_index, changes=changes,
+    )
+    return await _write_native_document(db, row, updated)
+
+
+async def reorder_saved_native_egress_hop(
+    db: AsyncSession, config_id: str, revision: int, *, group_name: str,
+    path_name: str, from_index: int, to_index: int,
+) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Saved configuration changed or does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    updated = reorder_native_egress_hop(entries, group_name=group_name, path_name=path_name,
+                                        from_index=from_index, to_index=to_index)
+    return await _write_native_document(db, row, updated)
+
+
+async def remove_saved_native_egress_hop(
+    db: AsyncSession, config_id: str, revision: int, *, group_name: str,
+    path_name: str, hop_index: int,
+) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Saved configuration changed or does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    updated = remove_native_egress_hop(entries, group_name=group_name,
+                                       path_name=path_name, hop_index=hop_index)
     return await _write_native_document(db, row, updated)

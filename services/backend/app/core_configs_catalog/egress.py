@@ -149,15 +149,10 @@ def remove_native_egress_path(entries: list[dict], *, group_name: str,
     return updated
 
 
-def change_native_egress_hop_endpoint(
-    entries: list[dict], *, group_name: str, path_name: str, hop_index: int, endpoint: str,
-) -> list[dict]:
-    """Change only the remote endpoint of one existing WG/REALITY hop.
 
-    This is a write-only patch: all private keys, protocol attributes, other
-    hops, selector defaults and routing links remain untouched.
-    """
-    address = _endpoint(endpoint)
+def _editable_native_egress_chain(
+    entries: list[dict], *, group_name: str, path_name: str,
+) -> tuple[int, list[dict]]:
     matches = [item for item in entries if isinstance(item, dict) and item.get("client_group") == group_name]
     if len(matches) != 1:
         raise ValueError("Outgoing native client group is not uniquely available")
@@ -168,17 +163,172 @@ def change_native_egress_hop_endpoint(
             or not isinstance(chains, list) or not 1 <= len(chains) <= 16
             or len(names) != len(chains) or names.count(path_name) != 1):
         raise ValueError("Outgoing path requires Advanced JSON for this policy")
-    path_index = names.index(path_name)
-    chain = chains[path_index].get("chain")
-    if (not isinstance(chain, list) or not 1 <= len(chain) <= 3
-            or type(hop_index) is not int or not 0 <= hop_index < len(chain)):
+    index = names.index(path_name)
+    candidate = chains[index]
+    chain = candidate.get("chain") if isinstance(candidate, dict) else None
+    if not isinstance(chain, list) or not 1 <= len(chain) <= 3:
+        raise ValueError("Outgoing path requires 1–3 editable native hops")
+    return index, chain
+
+
+def _topology_editable_hops(chain: list[dict], path_name: str) -> None:
+    # The visual builder stores a single path label on its first hop. Moving
+    # or removing hops must not accidentally change custom native references.
+    if not all(isinstance(item, dict) and isinstance(item.get("address"), str)
+               and isinstance(item.get("protocol"), dict)
+               and item["protocol"].get("type") in NATIVE_EGRESS_HOP_TYPES
+               for item in chain):
+        raise ValueError("Outgoing topology requires Advanced JSON")
+    if chain[0].get("name") != path_name or any("name" in hop for hop in chain[1:]):
+        raise ValueError("Outgoing named topology requires Advanced JSON")
+
+
+def reorder_native_egress_hop(
+    entries: list[dict], *, group_name: str, path_name: str,
+    from_index: int, to_index: int,
+) -> list[dict]:
+    path_index, chain = _editable_native_egress_chain(entries, group_name=group_name, path_name=path_name)
+    _topology_editable_hops(chain, path_name)
+    if (type(from_index) is not int or type(to_index) is not int
+            or not 0 <= from_index < len(chain) or not 0 <= to_index < len(chain)
+            or from_index == to_index):
+        raise ValueError("Outgoing hop reorder indices must identify distinct existing hops")
+    updated = deepcopy(entries)
+    target = next(item for item in updated if item.get("client_group") == group_name)
+    hops = target["client_chains"][path_index]["chain"]
+    previous_first = hops[0]
+    moved = hops.pop(from_index)
+    hops.insert(to_index, moved)
+    if hops[0] is not previous_first:
+        previous_first.pop("name", None)
+        hops[0]["name"] = path_name
+    return updated
+
+
+def remove_native_egress_hop(
+    entries: list[dict], *, group_name: str, path_name: str, hop_index: int,
+) -> list[dict]:
+    path_index, chain = _editable_native_egress_chain(entries, group_name=group_name, path_name=path_name)
+    _topology_editable_hops(chain, path_name)
+    if len(chain) <= 1:
+        raise ValueError("An outgoing path must retain at least one hop")
+    if type(hop_index) is not int or not 0 <= hop_index < len(chain):
+        raise ValueError("Outgoing hop position is unavailable")
+    updated = deepcopy(entries)
+    target = next(item for item in updated if item.get("client_group") == group_name)
+    hops = target["client_chains"][path_index]["chain"]
+    hops.pop(hop_index)
+    if hop_index == 0:
+        hops[0]["name"] = path_name
+    return updated
+
+
+def patch_native_egress_hop(
+    entries: list[dict], *, group_name: str, path_name: str, hop_index: int,
+    changes: dict,
+) -> list[dict]:
+    """Patch only explicitly supplied fields of one existing, protected hop.
+
+    No credentials, address or native graph is projected to the browser. All
+    other protocol values, path names, policies and peer credentials survive.
+    Unsupported nested/native shapes must be edited in Advanced JSON.
+    """
+    if not isinstance(changes, dict):
+        raise TypeError("Outgoing hop patch must contain typed fields")
+    if not changes:
+        raise ValueError("Outgoing hop requires at least one changed field")
+    path_index, chain = _editable_native_egress_chain(
+        entries, group_name=group_name, path_name=path_name,
+    )
+    if type(hop_index) is not int or not 0 <= hop_index < len(chain):
         raise ValueError("Outgoing hop position is unavailable")
     hop = chain[hop_index]
     if (not isinstance(hop, dict) or not isinstance(hop.get("address"), str)
-            or not isinstance(hop.get("protocol"), dict)
-            or hop["protocol"].get("type") not in NATIVE_EGRESS_HOP_TYPES):
-        raise ValueError("Outgoing hop requires Advanced JSON")
+            or not isinstance(hop.get("protocol"), dict)):
+        raise TypeError("Outgoing hop requires Advanced JSON")
+    kind = hop["protocol"].get("type")
+    if kind not in NATIVE_EGRESS_HOP_TYPES:
+        raise ValueError("Outgoing hop protocol requires Advanced JSON")
+
+    shared = {"endpoint"}
+    wg_fields = {"private_key", "peer_public_key", "pre_shared_key", "clear_pre_shared_key",
+                 "tunnel_address", "allowed_ip", "mtu", "keepalive", "amnezia", "clear_amnezia"}
+    reality_fields = {"public_key", "sni", "user_id"}
+    allowed = shared | (wg_fields if kind == "wireguard" else reality_fields)
+    if changes.keys() - allowed:
+        raise ValueError("Selected outgoing hop has incompatible changed fields")
+    if any(value is None for value in changes.values()):
+        raise ValueError("Use omission, not null, to preserve protected fields")
+    if changes.get("clear_pre_shared_key") and "pre_shared_key" in changes:
+        raise ValueError("Cannot replace and clear the same WireGuard PSK")
+    if changes.get("clear_pre_shared_key") is False:
+        raise ValueError("Omit PSK clear flag when no removal is requested")
+    if changes.get("clear_amnezia") and "amnezia" in changes:
+        raise ValueError("Cannot replace and clear the same AmneziaWG parameters")
+    if changes.get("clear_amnezia") is False:
+        raise ValueError("Omit AmneziaWG clear flag when no removal is requested")
+
     updated = deepcopy(entries)
-    changed_group = next(item for item in updated if item.get("client_group") == group_name)
-    changed_group["client_chains"][path_index]["chain"][hop_index]["address"] = address
+    target = next(item for item in updated if item.get("client_group") == group_name)
+    replacement = target["client_chains"][path_index]["chain"][hop_index]
+    protocol = replacement["protocol"]
+    if "endpoint" in changes:
+        replacement["address"] = _endpoint(changes["endpoint"])
+    if kind == "wireguard":
+        for field in ("private_key", "peer_public_key", "pre_shared_key"):
+            if field in changes:
+                name = "public_key" if field == "peer_public_key" else field
+                protocol[name] = _key(changes[field])
+        if changes.get("clear_pre_shared_key"):
+            protocol.pop("pre_shared_key", None)
+        if "amnezia" in changes:
+            protocol["amnezia"] = _amnezia(changes["amnezia"])
+        elif changes.get("clear_amnezia"):
+            protocol.pop("amnezia", None)
+        for field, stored in (("tunnel_address", "addresses"), ("allowed_ip", "allowed_ips")):
+            if field not in changes:
+                continue
+            current = protocol.get(stored)
+            if not isinstance(current, list) or len(current) != 1 or not isinstance(current[0], str):
+                raise ValueError("Outgoing WireGuard network list requires Advanced JSON")
+            value = changes[field]
+            if not isinstance(value, str):
+                raise TypeError("WireGuard network must use CIDR")
+            try:
+                canonical = (str(ip_interface(value)) if field == "tunnel_address"
+                             else str(ip_network(value, strict=True)))
+            except ValueError:
+                raise ValueError("Outgoing WireGuard network must use canonical CIDR") from None
+            if canonical != value:
+                raise ValueError("Outgoing WireGuard CIDR must be canonical")
+            protocol[stored] = [value]
+        for field, stored, minimum, maximum in (
+            ("mtu", "mtu", 576, 9000), ("keepalive", "persistent_keepalive", 0, 600),
+        ):
+            if field in changes:
+                value = changes[field]
+                if type(value) is not int or not minimum <= value <= maximum:
+                    raise ValueError("Outgoing WireGuard MTU or keepalive is out of range")
+                protocol[stored] = value
+    else:
+        child = protocol.get("protocol")
+        if (not isinstance(child, dict) or child.get("type") != "vless"
+                or not isinstance(child.get("user_id"), str)):
+            raise ValueError("Outgoing REALITY hop requires Advanced JSON")
+        if "public_key" in changes:
+            protocol["public_key"] = _private_key(changes["public_key"])
+        if "sni" in changes:
+            protocol["sni_hostname"] = _dns(changes["sni"])
+        if "user_id" in changes:
+            child["user_id"] = _client_uuid(changes["user_id"])
     return updated
+
+
+def change_native_egress_hop_endpoint(
+    entries: list[dict], *, group_name: str, path_name: str, hop_index: int, endpoint: str,
+) -> list[dict]:
+    """Preserve the existing endpoint-only contract through the typed patch."""
+    return patch_native_egress_hop(
+        entries, group_name=group_name, path_name=path_name,
+        hop_index=hop_index, changes={"endpoint": endpoint},
+    )

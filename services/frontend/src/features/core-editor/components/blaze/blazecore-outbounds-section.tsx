@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
 import { Eye, Plus, RefreshCw } from 'lucide-react'
-import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -14,7 +13,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { CoreEditorDataTable } from '@/features/core-editor/components/shared/core-editor-data-table'
 import { BlazeCoreEgressPaths } from './blazecore-egress-paths'
 import { BlazeCoreEgressEditor } from './blazecore-egress-editor'
-import { validEgressEndpoint, type NativeEgressProtocol } from './native-egress-fields'
+import type { NativeEgressProtocol } from './native-egress-fields'
+import { BlazeCoreEgressHopDialog, type NativeHopSelection } from './blazecore-egress-hop-dialog'
 import type { NativeGroup, NativeRoutingGraph } from '@/features/core-editor/components/blaze/routing-links'
 import { $fetch } from '@/service/http'
 import type { NativeTemplateType } from '@/features/nodes/components/native-editor-templates'
@@ -27,7 +27,9 @@ type EgressCapabilities = {
 }
 type CreateState = { groupName?: string; protocol: NativeEgressProtocol; awg?: boolean }
 type PathToRemove = { groupName: string; pathName: string }
-type HopEndpointToEdit = { groupName: string; pathName: string; hopIndex: number }
+type HopTopologyAction =
+  | { kind: 'move'; groupName: string; pathName: string; fromIndex: number; toIndex: number }
+  | { kind: 'remove'; groupName: string; pathName: string; hopIndex: number }
 
 /** Native client groups occupy the same Outbounds workspace as PasarGuard Xray. */
 export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, onCreateTemplate, onNavigateRouting, onDirtyChange, onSaved }: {
@@ -44,9 +46,9 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
   const [creating, setCreating] = useState<CreateState | null>(null)
   const [formDirty, setFormDirty] = useState(false)
   const [removePath, setRemovePath] = useState<PathToRemove | null>(null)
-  const [endpointEdit, setEndpointEdit] = useState<HopEndpointToEdit | null>(null)
-  const [endpointDraft, setEndpointDraft] = useState('')
-  const [endpointConfirm, setEndpointConfirm] = useState(false)
+  const [hopAction, setHopAction] = useState<HopTopologyAction | null>(null)
+  const [hopEdit, setHopEdit] = useState<NativeHopSelection | null>(null)
+  const [hopDirty, setHopDirty] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
   const { t } = useTranslation()
@@ -80,7 +82,7 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
   useEffect(() => { void refresh(); return () => { sequence.current += 1 } }, [refresh, sourceRevision])
   const policyDirty = editing !== null && (strategy !== editing.strategy ||
     (strategy === 'selector' && defaultMember !== (editing.default ?? '')))
-  const dirty = formDirty || policyDirty || (endpointEdit !== null && endpointDraft !== '')
+  const dirty = formDirty || policyDirty || hopDirty
   useEffect(() => { onDirtyChange(dirty) }, [dirty, onDirtyChange])
   useEffect(() => () => { onDirtyChange(false) }, [onDirtyChange])
   const usage = useMemo(() => new Map((graph?.groups ?? []).map(group => [group.name,
@@ -109,25 +111,34 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
     if (!canEdit || !capabilities?.protocols.includes(protocol) || editing || pending) return
     setCreating({ protocol, awg, groupName })
   }
-  function editEndpoint(pathName: string, hopIndex: number) {
+  function editHop(pathName: string, hopIndex: number, protocol: NativeEgressProtocol) {
     if (!selectedGroup || !canEdit || pending || creating || editing || removePath ||
-      endpointEdit || graph?.revision !== sourceRevision || !selectedGroup.editable_policy) return
-    setEndpointEdit({ groupName: selectedGroup.name, pathName, hopIndex })
-    setEndpointDraft('')
+      hopEdit || graph?.revision !== sourceRevision || !selectedGroup.editable_policy) return
+    setHopEdit({ groupName: selectedGroup.name, pathName, hopIndex, protocol })
   }
-  const canSaveEndpoint = !!endpointEdit && canEdit && !pending &&
-    graph?.revision === sourceRevision && validEgressEndpoint(endpointDraft)
-  async function saveEndpoint() {
-    setEndpointConfirm(false)
-    if (!canSaveEndpoint || !endpointEdit) return
+  function reorderHop(pathName: string, fromIndex: number, toIndex: number) {
+    if (!selectedGroup || !canEdit || pending || graph?.revision !== sourceRevision || hopEdit) return
+    setHopAction({ kind: 'move', groupName: selectedGroup.name, pathName, fromIndex, toIndex })
+  }
+  function removeHop(pathName: string, hopIndex: number) {
+    if (!selectedGroup || !canEdit || pending || graph?.revision !== sourceRevision || hopEdit) return
+    setHopAction({ kind: 'remove', groupName: selectedGroup.name, pathName, hopIndex })
+  }
+  async function applyHopAction() {
+    if (!hopAction || !canEdit || pending || graph?.revision !== sourceRevision) return
     setPending(true)
     try {
-      await $fetch(`/api/core-configurations/blazecore/${configId}/egress-groups/${encodeURIComponent(endpointEdit.groupName)}/paths/${encodeURIComponent(endpointEdit.pathName)}/hops/${endpointEdit.hopIndex}/endpoint`, {
-        method: 'PATCH', body: { expected_revision: sourceRevision, endpoint: endpointDraft },
-      })
-      setEndpointEdit(null)
-      setEndpointDraft('')
-      toast.success(tr('egressEndpointSaved'))
+      const base = `/api/core-configurations/blazecore/${configId}/egress-groups/${encodeURIComponent(hopAction.groupName)}/paths/${encodeURIComponent(hopAction.pathName)}`
+      if (hopAction.kind === 'move') {
+        await $fetch(`${base}/hop-order`, { method: 'PATCH', body: {
+          expected_revision: sourceRevision, from_index: hopAction.fromIndex, to_index: hopAction.toIndex,
+        } })
+        toast.success(tr('egressHopMoved'))
+      } else {
+        await $fetch(`${base}/hops/${hopAction.hopIndex}?expected_revision=${sourceRevision}`, { method: 'DELETE' })
+        toast.success(tr('egressHopRemoved'))
+      }
+      setHopAction(null)
       await refresh()
       onSaved()
     } catch (reason) {
@@ -211,8 +222,8 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
       {!capabilities && canEdit && <p role="status" className="text-xs text-muted-foreground">{tr('egressCapabilitiesUnavailable')}</p>}
       {graph.revision !== sourceRevision && <p role="status" className="text-xs text-muted-foreground">{tr('outboundStale')}</p>}
     </>}
-    <Dialog open={!!selectedGroup && !editing && !creating && !endpointEdit && !removePath}
-      onOpenChange={open => { if (!open && !editing && !creating && !endpointEdit && !removePath) setSelected(null) }}>
+    <Dialog open={!!selectedGroup && !editing && !creating && !hopEdit && !hopAction && !removePath}
+      onOpenChange={open => { if (!open && !editing && !creating && !hopEdit && !hopAction && !removePath) setSelected(null) }}>
       <DialogContent className="flex max-h-[90dvh] w-[calc(100vw-2rem)] max-w-4xl flex-col gap-4 overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="break-all">{selectedGroup?.name ?? tr('outboundDetailsTitle')}</DialogTitle>
@@ -237,8 +248,12 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
             </Button>}
           </div>
           <BlazeCoreEgressPaths group={selectedGroup}
-            onChangeEndpoint={canEdit && !pending && selectedGroup.editable_policy && graph?.revision === sourceRevision
-              ? editEndpoint : undefined}
+            onEditHop={canEdit && !pending && selectedGroup.editable_policy && graph?.revision === sourceRevision
+              ? editHop : undefined}
+            onMoveHop={canEdit && !pending && selectedGroup.editable_policy && graph?.revision === sourceRevision
+              ? reorderHop : undefined}
+            onRemoveHop={canEdit && !pending && selectedGroup.editable_policy && graph?.revision === sourceRevision
+              ? removeHop : undefined}
             onRemovePath={canEdit && !pending && selectedGroup.editable_policy && graph?.revision === sourceRevision
               ? pathName => setRemovePath({ groupName: selectedGroup.name, pathName }) : undefined} />
         </>}
@@ -258,18 +273,12 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
       initialProtocol={creating.protocol} initialAmnezia={creating.awg}
       supportedProtocols={capabilities.protocols}
       onClose={() => setCreating(null)} onSaved={onSaved} onDirtyChange={setFormDirty} />}
-    {endpointEdit && <CoreEditorFormDialog isDialogOpen
-      title={tr('egressEndpointEditTitle')} description={tr('egressEndpointWriteOnly')} showDescription
-      onOpenChange={open => { if (!open && !pending) { setEndpointEdit(null); setEndpointDraft('') } }}
-      initialData={{ endpoint: '' }} getCurrentData={() => ({ endpoint: endpointDraft })}
-      inlinePersistValidation={false}
-      footerExtra={<Button type="button" size="sm" disabled={!canSaveEndpoint}
-        onClick={() => setEndpointConfirm(true)}>{tr('egressSave')}</Button>}>
-      <label className="block space-y-2 text-sm"><span>{tr('egressEndpoint')}</span>
-        <Input dir="ltr" aria-label={tr('egressEndpoint')} value={endpointDraft} disabled={pending}
-          onChange={event => setEndpointDraft(event.target.value.trim())} placeholder="edge.example.org:443" />
-      </label>
-    </CoreEditorFormDialog>}
+    {hopEdit && <BlazeCoreEgressHopDialog
+      key={`${hopEdit.groupName}:${hopEdit.pathName}:${hopEdit.hopIndex}:${sourceRevision}`}
+      configId={configId} revision={sourceRevision} target={hopEdit}
+      onClose={() => { setHopEdit(null); setHopDirty(false) }}
+      onSaved={() => { setHopEdit(null); setHopDirty(false); void refresh(); onSaved() }}
+      onDirtyChange={setHopDirty} />}
     {editing && <CoreEditorFormDialog isDialogOpen onOpenChange={open => { if (!open && !pending) setEditing(null) }}
       title={tr('groupEditTitle')} description={tr('groupEditDescription')} showDescription
       initialData={{ strategy: editing.strategy, default: editing.default ?? '' }}
@@ -297,13 +306,13 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
         <p className="text-xs text-muted-foreground">{tr('groupCredentialsProtected')}</p>
       </div>
     </CoreEditorFormDialog>}
-    <AlertDialog open={endpointConfirm} onOpenChange={setEndpointConfirm}>
+    <AlertDialog open={hopAction !== null} onOpenChange={open => { if (!open && !pending) setHopAction(null) }}>
       <AlertDialogContent><AlertDialogHeader>
-        <AlertDialogTitle>{tr('egressEndpointEditTitle')}</AlertDialogTitle>
-        <AlertDialogDescription>{tr('egressEndpointChangeWarning')}</AlertDialogDescription>
-      </AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
-        <AlertDialogAction disabled={!canSaveEndpoint}
-          onClick={event => { event.preventDefault(); void saveEndpoint() }}>{tr('egressSave')}</AlertDialogAction>
+        <AlertDialogTitle>{tr('egressHopConfirm')}</AlertDialogTitle>
+        <AlertDialogDescription>{tr('egressHopConfirmDescription')}</AlertDialogDescription>
+      </AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={pending}>{t('cancel')}</AlertDialogCancel>
+        <AlertDialogAction disabled={pending || graph?.revision !== sourceRevision}
+          onClick={event => { event.preventDefault(); void applyHopAction() }}>{tr('routeConfirmSave')}</AlertDialogAction>
       </AlertDialogFooter></AlertDialogContent>
     </AlertDialog>
     <AlertDialog open={removePath !== null} onOpenChange={open => { if (!open && !pending) setRemovePath(null) }}>

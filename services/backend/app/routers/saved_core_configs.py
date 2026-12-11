@@ -156,6 +156,34 @@ class NewNativePathInput(BaseModel):
     hops: list[NativeHopInput] = Field(min_length=1, max_length=3)
 
 
+class NativeEgressHopPatchInput(BaseModel):
+    """Write-only fields: omitted values retain the protected stored value."""
+
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(strict=True, ge=1)
+    endpoint: str | None = Field(default=None, min_length=3, max_length=265)
+    private_key: str | None = Field(default=None, min_length=44, max_length=44)
+    peer_public_key: str | None = Field(default=None, min_length=44, max_length=44)
+    pre_shared_key: str | None = Field(default=None, min_length=44, max_length=44)
+    clear_pre_shared_key: bool | None = Field(default=None, strict=True)
+    tunnel_address: str | None = Field(default=None, min_length=3, max_length=64)
+    allowed_ip: str | None = Field(default=None, min_length=3, max_length=64)
+    mtu: int | None = Field(default=None, strict=True, ge=576, le=9000)
+    keepalive: int | None = Field(default=None, strict=True, ge=0, le=600)
+    amnezia: AmneziaWGInput | None = None
+    clear_amnezia: bool | None = Field(default=None, strict=True)
+    public_key: str | None = Field(default=None, min_length=43, max_length=43)
+    sni: str | None = Field(default=None, min_length=4, max_length=253)
+    user_id: UUID | None = None
+
+
+class NativeHopOrderInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(strict=True, ge=1)
+    from_index: int = Field(strict=True, ge=0, le=2)
+    to_index: int = Field(strict=True, ge=0, le=2)
+
+
 class NativeEgressEndpointInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(strict=True, ge=1)
@@ -433,6 +461,59 @@ async def remove_blazecore_egress_path(
     except application.SavedConfigurationError as exc:
         raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.patch("/{config_id}/egress-groups/{group_name}/paths/{path_name}/hop-order")
+async def reorder_blazecore_egress_hop(
+    config_id: UUID, group_name: str, path_name: str, body: NativeHopOrderInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.reorder_saved_native_egress_hop(
+            db, str(config_id), body.expected_revision, group_name=group_name,
+            path_name=path_name, from_index=body.from_index, to_index=body.to_index,
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.delete("/{config_id}/egress-groups/{group_name}/paths/{path_name}/hops/{hop_index}")
+async def remove_blazecore_egress_hop(
+    config_id: UUID, group_name: str, path_name: str, hop_index: int, expected_revision: int,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.remove_saved_native_egress_hop(
+            db, str(config_id), expected_revision, group_name=group_name,
+            path_name=path_name, hop_index=hop_index,
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.patch("/{config_id}/egress-groups/{group_name}/paths/{path_name}/hops/{hop_index}")
+async def patch_blazecore_egress_hop(
+    config_id: UUID, group_name: str, path_name: str, hop_index: int,
+    body: NativeEgressHopPatchInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        changes = body.model_dump(mode="json", exclude_unset=True, exclude={"expected_revision"})
+        return await application.patch_saved_native_egress_hop(
+            db, str(config_id), body.expected_revision, group_name=group_name,
+            path_name=path_name, hop_index=hop_index, changes=changes,
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (ValueError, TypeError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
 
