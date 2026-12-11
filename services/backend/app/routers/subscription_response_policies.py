@@ -116,7 +116,10 @@ async def preview_response_policy(
         'language': client_language(body.accept_language),
         'preview_title': notice.title if response is not None and notice else None,
         'preview_lines': notice.lines if response is not None and notice else [],
-        'response_headers': dict(response.headers) if response is not None else {},
+        'response_headers': dict(response.headers) if response is not None else (
+            {**rule.response_headers, 'Cache-Control': 'no-store'}
+            if rule is not None and rule.mode == 'http_error' and rule.response_headers else {}
+        ),
         'wire_format': 'links_base64' if response is not None and body.client_format == 'links_base64'
                        else 'links' if response is not None else None,
         'note': 'Preview only: not a real entitlement check, VPN connection, or client refresh.',

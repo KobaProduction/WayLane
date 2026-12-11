@@ -17,6 +17,7 @@ from app.subscription.response_policy import (
     evaluate_response,
     failure_reason,
     load_response_policy,
+    matching_rule,
 )
 
 MESSAGE_LINK_PREFIX = (
@@ -79,7 +80,7 @@ async def response_for_failure(
     client_format: str | None = None,
 ) -> Response | None:
     """Handle response representation after a denial. Never generate a VPN grant."""
-    policy, _ = await load_response_policy(db)
+    policy, revision = await load_response_policy(db)
     reason = failure_reason(exc)
     if reason is None:
         return None  # Core unavailable or unexpected failures are always denied.
@@ -87,11 +88,20 @@ async def response_for_failure(
         policy, reason=reason, user_agent=user_agent, accept=client_accept,
         language=accept_language, client_format=client_format,
     )
-    if response is not None or policy.enabled:
+    if response is not None:
         return response
+    # Keep HTTP status/body and allow only validated static headers when a rule
+    # deliberately chooses ordinary HTTP errors. Inert notice responses are
+    # returned above; no rule can grant access.
+    rule = matching_rule(policy, user_agent, reason)
+    if rule is not None and rule.mode == 'http_error' and rule.response_headers:
+        exc.headers = {**(exc.headers or {}), **rule.response_headers, 'Cache-Control': 'no-store'}
+    if revision > 0:
+        return None
 
-    # Historical scenario templates remain compatible while operators migrate
-    # them to explicit rules. No default scenario is activated automatically.
+    # The explicitly enabled historical adapter is used only for installations
+    # with no saved response policy. Once a modern policy has been saved, its
+    # inactive/removed rules cannot resurrect older fallback 200 responses.
     if reason in ('invalid_link', 'unsupported_client', 'bot_unavailable'):
         return None
     agent = user_agent.lower()

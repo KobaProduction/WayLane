@@ -238,8 +238,8 @@ export default function SubscriptionResponsePoliciesPage() {
                 {rule.reason==='client_blocked' && <p className="text-xs text-muted-foreground">{tc('blockedNote')}</p>}
                 {rule.mode==='notice_200' && <>
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed p-3 text-xs"><p className="max-w-xl text-muted-foreground">{tc('noticeHelp')}</p><Button type="button" size="sm" variant="outline" onClick={()=>{setEditedReason(rule.reason);navigate('messages')}}>{tc('editMessages')}</Button></div>
-                  <ResponseRuleHeadersEditor headers={rule.response_headers ?? {}} disabled={!canEdit} onChange={response_headers => updateRule(index, { response_headers })} />
                 </>}
+                <ResponseRuleHeadersEditor headers={rule.response_headers ?? {}} disabled={!canEdit} onChange={response_headers => updateRule(index, { response_headers })} />
               </section>)}
             </div>
           </TabsContent>
@@ -264,7 +264,41 @@ export default function SubscriptionResponsePoliciesPage() {
               <div className="grid gap-3 sm:grid-cols-2"><label className="block space-y-1 text-sm"><span>User-Agent</span><Input aria-label={tc('previewUserAgent')} value={previewAgent} maxLength={512} onChange={e=>setPreviewAgent(e.target.value)} /></label><label className="block space-y-1 text-sm"><span>{tc('previewReason')}</span><select aria-label={tc('previewReason')} value={reasons.includes(previewReason)?previewReason:'device_limit'} className="bg-background h-10 w-full rounded-md border px-3" onChange={e=>setPreviewReason(e.target.value as PolicyReason)}>{reasons.map(reason=><option key={reason} value={reason}>{describeReason(reason)}</option>)}</select></label><label className="block space-y-1 text-sm"><span>{tc('previewFormat')}</span><select aria-label={tc('previewFormat')} className="bg-background h-10 w-full rounded-md border px-3" value={previewFormat} onChange={e=>setPreviewFormat(e.target.value as typeof previewFormat)}>{formats.map(value=><option key={value} value={value}>{tc(`format.${value}`)}</option>)}</select></label><label className="block space-y-1 text-sm"><span>HTTP Accept</span><Input aria-label={tc('previewAccept')} value={previewAccept} maxLength={512} onChange={e=>setPreviewAccept(e.target.value)} /></label></div>
               <Button disabled={previewPending || validation.length>0} onClick={()=>void runPreview()}>{previewPending ? tc('previewRunning') : tc('previewRun')}</Button>
               {preview && preview.signature !== previewSignature && <p role="status" className="text-sm text-muted-foreground">{tc('previewStale')}</p>}
-              {preview && preview.signature === previewSignature && <div role="status" className="space-y-2 rounded-lg border p-4" data-testid="response-policy-preview-result"><div className="flex flex-wrap items-center gap-2"><Badge variant="outline">HTTP {preview.data.status}</Badge><Badge variant="outline">{preview.data.decision === 'notice_200' ? tc('previewNotice') : preview.data.decision === 'normal_subscription' ? tc('previewNormal') : tc('previewDenied')}</Badge></div><p className="text-sm text-muted-foreground">{tc('matchedRule')}: {draft.rules.find(rule=>rule.id===preview.data.matched_rule_id)?.name ?? tc('noMatch')} · {tc('previewLanguage')}: {LANGUAGE_LABELS[preview.data.language]}</p>{previewIsExplicitlyInert(preview.data) && <div className="space-y-2"><p className="font-medium">{preview.data.preview_title}</p>{preview.data.preview_lines.map((line,index)=><p key={index} className="break-words text-sm">{line}</p>)}{Object.keys(preview.data.response_headers ?? {}).length > 0 && <div className="space-y-1"><p className="text-xs font-medium">{tc('previewHeaders')}</p><dl className="grid gap-1 text-xs">{Object.entries(preview.data.response_headers ?? {}).map(([name,value]) => <div key={name} className="flex min-w-0 flex-wrap gap-2"><dt className="font-mono font-semibold">{name}:</dt><dd className="break-all font-mono">{value}</dd></div>)}</dl></div>}<p className="text-xs text-muted-foreground">{tc('previewInert')}</p></div>}</div>}
+              {preview && preview.signature === previewSignature && (
+                <div role="status" className="space-y-2 rounded-lg border p-4" data-testid="response-policy-preview-result">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="outline">HTTP {preview.data.status}</Badge>
+                    <Badge variant="outline">
+                      {preview.data.decision === 'notice_200' ? tc('previewNotice') :
+                        preview.data.decision === 'normal_subscription' ? tc('previewNormal') : tc('previewDenied')}
+                    </Badge>
+                  </div>
+                  <p className="text-sm text-muted-foreground">
+                    {tc('matchedRule')}: {draft.rules.find(rule => rule.id === preview.data.matched_rule_id)?.name ?? tc('noMatch')}
+                    {' · '}{tc('previewLanguage')}: {LANGUAGE_LABELS[preview.data.language]}
+                  </p>
+                  {previewIsExplicitlyInert(preview.data) && (
+                    <div className="space-y-2">
+                      <p className="font-medium">{preview.data.preview_title}</p>
+                      {preview.data.preview_lines.map((line, index) => <p key={index} className="break-words text-sm">{line}</p>)}
+                      <p className="text-xs text-muted-foreground">{tc('previewInert')}</p>
+                    </div>
+                  )}
+                  {Object.keys(preview.data.response_headers ?? {}).length > 0 && (
+                    <div className="space-y-1">
+                      <p className="text-xs font-medium">{tc('previewHeaders')}</p>
+                      <dl className="grid gap-1 text-xs">
+                        {Object.entries(preview.data.response_headers ?? {}).map(([name, value]) => (
+                          <div key={name} className="flex min-w-0 flex-wrap gap-2">
+                            <dt className="font-mono font-semibold">{name}:</dt>
+                            <dd className="break-all font-mono">{value}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    </div>
+                  )}
+                </div>
+              )}
             </section>
           </TabsContent>
         </Tabs>
