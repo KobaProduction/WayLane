@@ -1,4 +1,5 @@
 import { AmneziaWGSettingsForm } from './amneziawg-settings-form'
+import { WireGuardPresharedKeyInput } from '@/features/core-editor/components/shared/wireguard-psk-input'
 import { Button } from '@/components/ui/button'
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
@@ -47,14 +48,6 @@ function orderedWireGuardFieldKeys(fieldOrder: readonly WireGuardCoreFieldKey[])
   return [...preferred, ...rest]
 }
 
-function generateWireGuardPreSharedKey(): string {
-  const bytes = new Uint8Array(32)
-  globalThis.crypto.getRandomValues(bytes)
-  let binary = ''
-  for (const byte of bytes) binary += String.fromCharCode(byte)
-  return btoa(binary)
-}
-
 export function WireGuardCoreForm({ className }: { className?: string }) {
   const { t } = useTranslation()
   const dir = useDirDetection()
@@ -96,17 +89,6 @@ export function WireGuardCoreForm({ className }: { className?: string }) {
       toast.success(t('coreEditor.wg.keysRegenerated', { defaultValue: 'New keypair generated' }))
     } catch {
       toast.error(t('coreEditor.wg.keysFailed', { defaultValue: 'Could not generate keys' }))
-    }
-  }
-
-  const regenPreSharedKey = () => {
-    try {
-      const key = generateWireGuardPreSharedKey()
-      form.setValue('preSharedKey', key, { shouldDirty: true })
-      onField('preSharedKey', key)
-      toast.success(t('coreEditor.wg.preSharedKeyGenerated', { defaultValue: 'Pre-shared key generated' }))
-    } catch {
-      toast.error(t('coreEditor.wg.preSharedKeyFailed', { defaultValue: 'Could not generate pre-shared key' }))
     }
   }
 
@@ -168,7 +150,12 @@ export function WireGuardCoreForm({ className }: { className?: string }) {
                     <FormItem className={fieldClassName}>
                       <FormLabel>{label}</FormLabel>
                       <FormControl>
-                        {showKeygen || showPreSharedKeygen ? (
+                        {showPreSharedKeygen ? (
+                          <WireGuardPresharedKeyInput {...f} value={f.value ?? ''}
+                            generateLabel={t('coreEditor.wg.generatePreSharedKey', { defaultValue: 'Generate pre-shared key' })}
+                            onChange={value => { f.onChange(value); onField('preSharedKey', value) }}
+                            onGenerated={() => toast.success(t('coreEditor.wg.preSharedKeyGenerated', { defaultValue: 'Pre-shared key generated' }))} />
+                        ) : showKeygen ? (
                           <div dir="ltr" className={cn('flex items-center gap-2', dir === 'rtl' ? 'flex-row-reverse' : 'flex-row')}>
                             <div className="min-w-0 flex-1">
                               <PasswordInput
@@ -187,12 +174,8 @@ export function WireGuardCoreForm({ className }: { className?: string }) {
                               size="icon"
                               variant="ghost"
                               className="h-9 w-9 shrink-0"
-                              onClick={showPreSharedKeygen ? regenPreSharedKey : regenKeys}
-                              title={
-                                showPreSharedKeygen
-                                  ? t('coreEditor.wg.generatePreSharedKey', { defaultValue: 'Generate pre-shared key' })
-                                  : t('coreEditor.wg.regenerateKeys', { defaultValue: 'Regenerate keypair' })
-                              }
+                              onClick={regenKeys}
+                              title={t('coreEditor.wg.regenerateKeys', { defaultValue: 'Regenerate keypair' })}
                             >
                               <RefreshCcw className="h-3 w-3" />
                             </Button>

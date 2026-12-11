@@ -11,7 +11,7 @@ import { applyAmneziaPreset } from '../kit/amneziawg-settings'
 
 export type XrayCoreSection = 'bindings' | 'inbounds' | 'outbounds' | 'routing' | 'balancers' | 'dns' | 'presets' | 'api' | 'advanced'
 
-export type WgCoreSection = 'interface' | 'advanced'
+export type WgCoreSection = 'inbounds' | 'advanced'
 
 function cloneProfile(p: Profile): Profile {
   return JSON.parse(JSON.stringify(p)) as Profile
@@ -53,7 +53,7 @@ function captureSnapshot(s: CoreEditorStoreState): PersistedSnapshot {
 /** Legacy snapshots used `overview`; map to current sections. */
 function normalizePersistedActiveSection(snapshot: PersistedSnapshot): XrayCoreSection | WgCoreSection {
   const s = snapshot.activeSection as string
-  if (snapshot.kind === 'wg' && s === 'overview') return 'interface'
+  if (snapshot.kind === 'wg' && (s === 'overview' || s === 'interface')) return 'inbounds'
   if (snapshot.kind === 'xray' && s === 'overview') return 'bindings'
   return snapshot.activeSection
 }
@@ -146,7 +146,7 @@ export interface CoreEditorStoreState {
   applyMonacoJson: () => { ok: true } | { ok: false; error: string }
 }
 
-const defaultSection = (kind: CoreKind): XrayCoreSection | WgCoreSection => (kind === 'wg' ? 'interface' : 'inbounds')
+const defaultSection = (_kind: CoreKind): XrayCoreSection | WgCoreSection => 'inbounds'
 
 export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
   hydrated: false,

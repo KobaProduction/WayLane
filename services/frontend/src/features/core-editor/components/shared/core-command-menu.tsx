@@ -17,7 +17,7 @@ const xraySections: { id: XrayCoreSection; labelKey: string; defaultLabel: strin
 ]
 
 const wgSections: { id: WgCoreSection; labelKey: string; defaultLabel: string }[] = [
-  { id: 'interface', labelKey: 'coreEditor.section.interface', defaultLabel: 'Interface' },
+  { id: 'inbounds', labelKey: 'coreEditor.section.inbounds', defaultLabel: 'Inbounds' },
   { id: 'advanced', labelKey: 'coreEditor.section.advanced', defaultLabel: 'Advanced (JSON)' },
 ]
 

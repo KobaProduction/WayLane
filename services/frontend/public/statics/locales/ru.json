@@ -2842,6 +2842,7 @@
     "download": "Получено"
   },
   "coreEditor": {
+    "presentation": {"label": "Представление редактора", "form": "Формы", "json": "JSON", "jsonFragments": "JSON-фрагменты"},
     "blaze": {
       "assignments": "Назначения",
       "assignmentsHint": "Серверы, использующие сохранённую конфигурацию BlazeCore, и состояние их применения.",
@@ -3038,6 +3039,13 @@
     "wgSaveError": "Не удалось сохранить WireGuard: проверьте параметры и актуальность ревизии.",
     "presetNativeOverlayLink": "Привязать защищённый блок по JSON Pointer в Native JSON",
     "presetChooseBlock": "Выберите защищённый блок",
+      "presetValueShape_string": "Строка",
+      "presetValueShape_object": "Объект",
+      "presetValueShape_array": "Массив",
+      "presetValueShape_number": "Число",
+      "presetValueShape_boolean": "Булево",
+      "presetValueShape_null": "Null",
+      "presetValueShape_unknown": "Тип проверит Backend",
     "presetNoCompatible": "Для этого режима нет совместимых блоков. Создайте блок в каталоге либо выберите другой режим.",
     "presetShortcutTitle": "Часто используемые поля",
     "presetShortcutPem": "Содержимое PEM",

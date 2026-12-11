@@ -8,7 +8,8 @@ import { PasswordInput } from '@/components/ui/password-input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { CoreEditorFormDialog } from '@/features/core-editor/components/shared/core-editor-form-dialog'
-import { generateWireGuardKeyPair, generateWireGuardPresharedKey, getWireGuardPublicKey } from '@/utils/wireguard'
+import { WireGuardPresharedKeyInput } from '@/features/core-editor/components/shared/wireguard-psk-input'
+import { generateWireGuardKeyPair, getWireGuardPublicKey } from '@/utils/wireguard'
 import { $fetch } from '@/service/http'
 import { NATIVE_AWG_NUMBER_FIELDS } from './native-wireguard-fields'
 import {
@@ -162,17 +163,11 @@ export function BlazeCoreEgressEditor({ configId, revision, groupName, initialPr
             </label>
             <div className="space-y-2 rounded-md border p-3">
               <label className="block space-y-1.5 text-sm"><span>{tr('wgPeerPresharedKey')}</span>
-                <PasswordInput aria-label={tr('wgPeerPresharedKey')} autoComplete="new-password" dir="ltr"
-                  value={hop.preSharedKey} disabled={saving}
-                  onChange={event => update(hop.id, { preSharedKey: event.target.value.trim() })} />
+                <WireGuardPresharedKeyInput value={hop.preSharedKey} disabled={saving}
+                  aria-label={tr('wgPeerPresharedKey')} generateLabel={tr('wgPeerGeneratePsk')}
+                  onChange={value => update(hop.id, { preSharedKey: value.trim() })} />
               </label>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs text-muted-foreground">{tr('wgPeerPskOptionalHint')}</p>
-                <Button type="button" size="sm" variant="outline" disabled={saving}
-                  onClick={() => update(hop.id, { preSharedKey: generateWireGuardPresharedKey() })}>
-                  {tr('wgPeerGeneratePsk')}
-                </Button>
-              </div>
+              <p className="text-xs text-muted-foreground">{tr('wgPeerPskOptionalHint')}</p>
             </div>
             <div className="grid min-w-0 gap-3 sm:grid-cols-2">
               <label className="block min-w-0 space-y-1.5 text-sm"><span>{tr('egressTunnel')}</span>

@@ -4,11 +4,13 @@ Saved documents contain no expanded block secrets: references live in the
 binding catalog, while trusted composition runs on explicit Node assignment.
 """
 
+import json
+
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.composable_presets import application as presets, repository as blocks
-from app.composable_presets.domain import CompositionError
+from app.composable_presets.domain import CompositionError, parse_reference
 from app.core_configs_catalog import repository as cores
 from app.core_configs_catalog.preset_composition import (
     NATIVE_BLOCK_KINDS,
@@ -19,10 +21,39 @@ from app.core_configs_catalog.preset_overlays import apply_overlay, check_overla
 from app.db.base import begin_immediate_if_sqlite
 from app.node_blazecore_native import decode_native_entries
 from app.node_blazecore_xhttp_publication import decode_xhttp_publications, validate_xhttp_publications
+from app.operation.tls_presets import decrypt_private_key
 
 
 class BindingConflict(ValueError):
     """Saved revisions or ownership conditions no longer match."""
+
+
+def _public_value_shape(ciphertext: str) -> str:
+    """Reveal only a protected block's coarse JSON type, never its body.
+
+    A whole-value reference can expand to a different shape; mark it unknown
+    instead of misleading the form selector. Trusted composition checks it.
+    """
+    try:
+        value = json.loads(decrypt_private_key(ciphertext))
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return "unknown"
+    if isinstance(value, dict):
+        if set(value) == {"$concat"}:
+            return "array"
+        return "object"
+    if isinstance(value, list):
+        return "array"
+    if isinstance(value, str):
+        try:
+            return "unknown" if parse_reference(value) is not None else "string"
+        except CompositionError:
+            return "unknown"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, (int, float)):
+        return "number"
+    return "null" if value is None else "unknown"
 
 
 def _compatible(row: dict) -> bool:
@@ -53,6 +84,7 @@ async def list_saved_bindings(db: AsyncSession, config_id: str) -> dict:
         "candidates": [{
             "id": row["id"], "name": row["name"], "kind": row["kind"],
             "engine": row["engine"], "revision": row["revision"],
+            "value_shape": _public_value_shape(row["encrypted_document"]),
             "compatible": _compatible(row) and row["id"] not in attached_ids,
             "overlay_compatible": row["engine"] in {"any", "blazecore"} and row["id"] not in attached_ids,
             "overlay_reason": ("already_bound" if row["id"] in attached_ids else

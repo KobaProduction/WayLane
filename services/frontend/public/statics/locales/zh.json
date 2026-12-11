@@ -2910,6 +2910,7 @@
     "download": "下载"
   },
   "coreEditor": {
+    "presentation": {"label": "编辑器视图", "form": "表单", "json": "JSON", "jsonFragments": "JSON 片段"},
     "blaze": {
       "assignments": "分配",
       "assignmentsHint": "使用此已保存 BlazeCore 配置的服务器及应用状态。",
@@ -3106,6 +3107,13 @@
     "wgSaveError": "无法保存 WireGuard，请检查字段和版本。",
     "presetNativeOverlayLink": "通过 JSON Pointer 绑定受保护的原生配置块",
     "presetChooseBlock": "选择受保护的配置块",
+      "presetValueShape_string": "字符串",
+      "presetValueShape_object": "对象",
+      "presetValueShape_array": "数组",
+      "presetValueShape_number": "数字",
+      "presetValueShape_boolean": "布尔值",
+      "presetValueShape_null": "空值",
+      "presetValueShape_unknown": "由 Backend 确认类型",
     "presetNoCompatible": "当前插入方式没有兼容的配置块。请在目录中创建或切换方式。",
     "presetShortcutTitle": "常用原生字段",
     "presetShortcutPem": "PEM 内容",

@@ -7,7 +7,8 @@ import { Badge } from '@/components/ui/badge'
 import PageHeader from '@/components/layout/page-header'
 import { StickySaveBar } from '@/features/core-editor/components/shell/sticky-save-bar'
 import { BlazeCorePresetsSection } from '@/features/core-editor/components/blaze/blazecore-presets-section'
-import { BLAZE_CORE_SECTION_NAV } from '@/features/core-editor/kit/core-section-nav'
+import { CORE_EDITOR_ENGINE_MANIFEST } from '@/features/core-editor/kit/core-engine-manifest'
+import { CoreEditorViewSwitch } from '@/features/core-editor/components/shell/core-editor-view-switch'
 import type { BlazeCoreSection } from '@/features/core-editor/kit/core-section-nav'
 import { BlazeCoreOutboundsSection } from '@/features/core-editor/components/blaze/blazecore-outbounds-section'
 import { BlazeCoreNativeTemplatesSection } from '@/features/core-editor/components/blaze/blazecore-native-templates-section'
@@ -41,6 +42,8 @@ type Assignment = {
   status: string
 }
 
+const BLAZE_CORE_SECTION_NAV = CORE_EDITOR_ENGINE_MANIFEST.blazecore.sections
+
 /** BlazeCore uses its native encrypted graph; this page reuses the PasarGuard editor shell, not Xray JSON conversion. */
 export default function BlazeCoreDocumentPage() {
   const { coreId } = useParams<{ coreId: string }>()
@@ -59,6 +62,8 @@ export default function BlazeCoreDocumentPage() {
   const [editorDirty, setEditorDirty] = useState(false)
   const [nameDraft, setNameDraft] = useState('')
   const [savingName, setSavingName] = useState(false)
+  const lastVisualTab = useRef<BlazeCoreSection>('inbounds')
+  useEffect(() => { if (tab !== 'advanced') lastVisualTab.current = tab }, [tab])
   const nameTouched = useRef(false)
   const nameDirty = saved !== null && nameDraft !== saved.name
   const dirty = nameDirty || editorDirty
@@ -208,6 +213,9 @@ export default function BlazeCoreDocumentPage() {
         className="flex-wrap gap-x-3 gap-y-2 py-2.5 sm:gap-4 sm:py-4 md:pt-6" />}
       tabs={<CoreEditorSectionTabs
         active={tab} onSelect={selectTab} label={t('coreEditor.section.label', { defaultValue: 'Раздел редактора' })}
+        modeSwitch={<CoreEditorViewSwitch mode={tab === 'advanced' ? 'json' : 'visual'} fragments
+          disabled={dirty || loading || savingName}
+          onChange={next => selectTab(next === 'json' ? 'advanced' : lastVisualTab.current)} />}
         items={BLAZE_CORE_SECTION_NAV.filter(item => item.id !== 'assignments' || canReadNodes).map(item => ({
           id: item.id, label: t(item.labelKey, { defaultValue: item.defaultLabel }), icon: item.icon,
           disabled: dirty && item.id !== tab,

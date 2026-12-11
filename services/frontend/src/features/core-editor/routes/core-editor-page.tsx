@@ -11,7 +11,8 @@ import { CoreSectionTabsPlaceholder } from '@/features/core-editor/components/sh
 import { CoreValidationOverview, filterValidationListBlockingErrors, type ValidationListItem } from '@/features/core-editor/components/shared/validation-summary'
 import type { SectionHeaderAddPulse } from '@/features/core-editor/hooks/use-section-header-add-pulse'
 import { useXrayPersistValidationItems } from '@/features/core-editor/hooks/use-xray-persist-validation-items'
-import { WireGuardCoreEditor } from '@/features/core-editor/components/wg/wireguard-core-editor'
+import { WireGuardCoreForm } from '@/features/core-editor/components/wg/wireguard-form'
+import { XrayAdvancedSection } from '@/features/core-editor/components/xray/xray-advanced-section'
 import { XrayCoreEditor } from '@/features/core-editor/components/xray/xray-core-editor'
 import { profileToPersistedConfig } from '@/features/core-editor/kit/xray-adapter'
 import { getWireGuardPersistConfig } from '@/features/core-editor/kit/wireguard-adapter'
@@ -36,7 +37,7 @@ type LoadingCoreKind = 'xray' | 'wg'
 function loadingSectionPageHeaderProps(coreKind?: LoadingCoreKind): { title: string; description?: string } {
   if (coreKind === 'wg') {
     return {
-      title: 'coreEditor.section.interface',
+      title: 'coreEditor.section.inbounds',
       description: 'coreEditor.sectionDesc.wgInterface',
     }
   }
@@ -459,8 +460,8 @@ export default function CoreEditorPage() {
     if (kind === 'wg') {
       const section = activeSection as WgCoreSection
       return {
-        interface: {
-          title: 'coreEditor.section.interface',
+        inbounds: {
+          title: 'coreEditor.section.inbounds',
           description: 'coreEditor.sectionDesc.wgInterface',
         },
         advanced: {
@@ -588,7 +589,7 @@ export default function CoreEditorPage() {
             </Alert>}
             {rawPending && <Alert><AlertDescription>{t('coreEditor.session.rawPending')}</AlertDescription></Alert>}
             <CoreValidationOverview items={preSaveIssues} />
-            {kind === 'wg' ? <WireGuardCoreEditor /> : <XrayCoreEditor headerAddPulse={headerAddPulse} headerAddEpoch={headerAddEpoch}
+            {kind === 'wg' ? (activeSection === 'advanced' ? <XrayAdvancedSection /> : <WireGuardCoreForm />) : <XrayCoreEditor headerAddPulse={headerAddPulse} headerAddEpoch={headerAddEpoch}
               onPresetPendingChange={handlePresetPendingChange} />}
           </div>
         }

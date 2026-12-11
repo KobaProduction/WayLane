@@ -9,7 +9,8 @@ import { Input } from '@/components/ui/input'
 import { PasswordInput } from '@/components/ui/password-input'
 import { Switch } from '@/components/ui/switch'
 import { CoreEditorFormDialog } from '@/features/core-editor/components/shared/core-editor-form-dialog'
-import { generateWireGuardKeyPair, generateWireGuardPresharedKey, getWireGuardPublicKey } from '@/utils/wireguard'
+import { WireGuardPresharedKeyInput } from '@/features/core-editor/components/shared/wireguard-psk-input'
+import { generateWireGuardKeyPair, getWireGuardPublicKey } from '@/utils/wireguard'
 import { $fetch } from '@/service/http'
 import {
   initialNativeWgDraft, nativeWgDraftValid, nativeWgObfuscation, nativeWgRequest,
@@ -199,17 +200,11 @@ export function BlazeCoreWireGuardDialog({ configId, revision, item, newAmnezia,
           </label>
           <div className="space-y-2">
             <label className="block space-y-1.5 text-sm"><span>{tr('wgPeerPresharedKey')}</span>
-              <PasswordInput aria-label={tr('wgPeerPresharedKey')} autoComplete="new-password" dir="ltr"
-                value={draft.peerPresharedKey} disabled={saving}
-                onChange={event => setDraft(value => ({ ...value, peerPresharedKey: event.target.value.trim() }))} />
+              <WireGuardPresharedKeyInput value={draft.peerPresharedKey} disabled={saving}
+                aria-label={tr('wgPeerPresharedKey')} generateLabel={tr('wgPeerGeneratePsk')}
+                onChange={value => setDraft(draft => ({ ...draft, peerPresharedKey: value.trim() }))} />
             </label>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs text-muted-foreground">{tr('wgPeerPskOptionalHint')}</p>
-              <Button type="button" variant="outline" size="sm" disabled={saving}
-                onClick={() => setDraft(value => ({ ...value, peerPresharedKey: generateWireGuardPresharedKey() }))}>
-                {tr('wgPeerGeneratePsk')}
-              </Button>
-            </div>
+            <p className="text-xs text-muted-foreground">{tr('wgPeerPskOptionalHint')}</p>
           </div>
         </div>
       </> : <p className="rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground">
@@ -262,19 +257,15 @@ export function BlazeCoreWireGuardDialog({ configId, revision, item, newAmnezia,
           </label>
           <div className="space-y-2 rounded-md border p-3">
             <label className="block space-y-1.5 text-sm"><span>{tr('wgPeerPresharedKey')}</span>
-              <PasswordInput aria-label={tr('wgPeerPresharedKey')} autoComplete="new-password" dir="ltr"
-                value={peerDraft.presharedKey} disabled={saving || peerDraft.clearPresharedKey}
-                onChange={event => setPeerDraft(value => value ? { ...value,
-                  presharedKey: event.target.value.trim(), clearPresharedKey: false } : value)} />
+              <WireGuardPresharedKeyInput value={peerDraft.presharedKey}
+                disabled={saving || peerDraft.clearPresharedKey}
+                aria-label={tr('wgPeerPresharedKey')} generateLabel={tr('wgPeerGeneratePsk')}
+                onChange={text => setPeerDraft(value => value ? { ...value,
+                  presharedKey: text.trim(), clearPresharedKey: false } : value)} />
             </label>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs text-muted-foreground">{tr(peerDraft.hadPresharedKey ? 'wgPeerPskProtectedHint' : 'wgPeerPskOptionalHint')}</p>
-              <Button type="button" variant="outline" size="sm" disabled={saving || peerDraft.clearPresharedKey}
-                onClick={() => setPeerDraft(value => value ? { ...value,
-                  presharedKey: generateWireGuardPresharedKey(), clearPresharedKey: false } : value)}>
-                {tr('wgPeerGeneratePsk')}
-              </Button>
-            </div>
+            <p className="text-xs text-muted-foreground">
+              {tr(peerDraft.hadPresharedKey ? 'wgPeerPskProtectedHint' : 'wgPeerPskOptionalHint')}
+            </p>
             {peerDraft.index !== null && peerDraft.hadPresharedKey && <label className="flex items-center gap-2 text-sm">
               <Switch checked={peerDraft.clearPresharedKey} disabled={saving}
                 onCheckedChange={checked => setPeerDraft(value => value ? { ...value,

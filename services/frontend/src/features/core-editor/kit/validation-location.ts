@@ -8,7 +8,7 @@ export type ValidationSection = XrayCoreSection | WgCoreSection | 'other'
 export function validationSection(kind: CoreKind, path: string): ValidationSection {
   const root = path.split('/')[1]
   if (kind === 'wg') {
-    return ['interface_name', 'interfaceName', 'private_key', 'privateKey', 'public_key', 'publicKey', 'pre_shared_key', 'preSharedKey', 'listen_port', 'listenPort', 'address', 'mtu', 'engine', 'amnezia'].includes(root) ? 'interface' : 'other'
+    return ['interface_name', 'interfaceName', 'private_key', 'privateKey', 'public_key', 'publicKey', 'pre_shared_key', 'preSharedKey', 'listen_port', 'listenPort', 'address', 'mtu', 'engine', 'amnezia'].includes(root) ? 'inbounds' : 'other'
   }
   switch (root) {
     case 'inbounds': return 'inbounds'

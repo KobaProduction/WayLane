@@ -3,6 +3,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { StringArrayPopoverInput } from '@/components/common/string-array-popover-input'
 import { Input } from '@/components/ui/input'
+import { WireGuardPresharedKeyInput } from '@/features/core-editor/components/shared/wireguard-psk-input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
@@ -1231,18 +1232,13 @@ function OutboundWireGuardSettings({ ob, patchOutbound, t }: { ob: Outbound; pat
 
                     <div className="flex min-w-0 flex-col gap-1.5 sm:col-span-2">
                       <Label className="text-muted-foreground text-xs font-medium">{t('coreEditor.outbound.wireguard.preSharedKey', { defaultValue: 'PreShared Key' })}</Label>
-                      <Input
-                        type="password"
-                        autoComplete="new-password"
-                        dir="ltr"
-                        className="h-10 w-full min-w-0 text-xs"
-                        value={peer.preSharedKey ?? ''}
-                        onChange={e => {
+                      <WireGuardPresharedKeyInput value={peer.preSharedKey ?? ''}
+                        generateLabel={t('coreEditor.wg.generatePreSharedKey', { defaultValue: 'Generate pre-shared key' })}
+                        onChange={value => {
                           const next = [...peers]
-                          next[index] = { ...next[index], preSharedKey: e.target.value.trim() === '' ? undefined : e.target.value }
+                          next[index] = { ...next[index], preSharedKey: value.trim() === '' ? undefined : value }
                           commitPeers(next)
-                        }}
-                      />
+                        }} />
                     </div>
 
                     <div className="flex min-w-0 flex-col gap-1.5">

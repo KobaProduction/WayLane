@@ -3,9 +3,10 @@ import { usePersistValidationItems } from '@/features/core-editor/components/sha
 import { filterValidationListBlockingErrors } from '@/features/core-editor/components/shared/validation-summary'
 import { groupValidationIssues } from '@/features/core-editor/kit/validation-location'
 import { useCoreEditorStore } from '@/features/core-editor/state/core-editor-store'
-import { WG_CORE_SECTION_NAV, XRAY_CORE_SECTION_NAV } from '@/features/core-editor/kit/core-section-nav'
+import { CORE_EDITOR_ENGINE_MANIFEST } from '@/features/core-editor/kit/core-engine-manifest'
+import { CoreEditorViewSwitch } from './core-editor-view-switch'
 import { useTranslation } from 'react-i18next'
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import type { LucideIcon } from 'lucide-react'
 
 /** Horizontal section tabs — same spacing and triggers as `_dashboard.nodes` primary tabs. */
@@ -17,11 +18,19 @@ export function CoreSectionTabs({ className }: { className?: string }) {
   const rawPending = useCoreEditorStore(s => s.monacoDirty || s.rawSectionPending)
   const validation = usePersistValidationItems()
   const groups = groupValidationIssues(kind, filterValidationListBlockingErrors(validation))
-  const items = kind === 'wg' ? WG_CORE_SECTION_NAV : XRAY_CORE_SECTION_NAV
+  const items = CORE_EDITOR_ENGINE_MANIFEST[kind].sections
+  const lastVisual = useRef('inbounds')
+  useEffect(() => {
+    if (active !== 'advanced') lastVisual.current = active
+  }, [active, kind])
 
   return <CoreEditorSectionTabs
     className={className}
     active={active}
+    modeSwitch={<CoreEditorViewSwitch
+      mode={active === 'advanced' ? 'json' : 'visual'} disabled={rawPending}
+      onChange={next => setActive(next === 'json' ? 'advanced' : lastVisual.current as typeof active)} />}
+
     onSelect={id => setActive(id as typeof active)}
     label={t('coreEditor.section.label', { defaultValue: 'Section' })}
     items={items.map(item => ({
@@ -36,15 +45,16 @@ export function CoreSectionTabs({ className }: { className?: string }) {
 }
 
 /** Shared accessible tab strip for the PasarGuard editor and engine-specific workspaces. */
-export function CoreEditorSectionTabs({ items, active, onSelect, label, className }: {
+export function CoreEditorSectionTabs({ items, active, onSelect, label, className, modeSwitch }: {
   items: ReadonlyArray<{ id: string; label: ReactNode; icon: LucideIcon; count?: number; countLabel?: string; disabled?: boolean }>
   active: string
   onSelect: (id: string) => void
   label: string
   className?: string
+  modeSwitch?: ReactNode
 }) {
-  return <div className={cn('flex w-full border-b px-4', className)} role="tablist" aria-label={label}>
-    <div className="scrollbar-none flex min-w-0 flex-1 overflow-x-auto">
+  return <div className={cn('flex w-full items-center border-b px-4', className)}>
+    <div className="scrollbar-none flex min-w-0 flex-1 overflow-x-auto" role="tablist" aria-label={label}>
       {items.map(item => {
         const Icon = item.icon
         const selected = item.id === active
@@ -60,6 +70,7 @@ export function CoreEditorSectionTabs({ items, active, onSelect, label, classNam
         </button>
       })}
     </div>
+    {modeSwitch && <div className="shrink-0 border-s ps-2 sm:ps-3">{modeSwitch}</div>}
   </div>
 }
 
@@ -70,13 +81,13 @@ export function CoreSectionTabsPlaceholder({
   className,
 }: {
   kind: 'xray' | 'wg'
-  /** Defaults: inbounds (xray) / interface (wg). */
+  /** Defaults to the unified Inbounds section for Xray and WireGuard. */
   activeSectionId?: string
   className?: string
 }) {
   const { t } = useTranslation()
-  const items = kind === 'wg' ? WG_CORE_SECTION_NAV : XRAY_CORE_SECTION_NAV
-  const active = activeSectionId ?? (kind === 'wg' ? 'interface' : 'inbounds')
+  const items = CORE_EDITOR_ENGINE_MANIFEST[kind].sections
+  const active = activeSectionId ?? 'inbounds'
 
   return (
     <div className={cn('flex w-full border-b px-4', className)} role="presentation" aria-busy="true" aria-label={t('coreEditor.section.label', { defaultValue: 'Section' })}>

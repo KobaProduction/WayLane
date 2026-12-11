@@ -80,6 +80,7 @@ def test_overlay_references_only_compile_privately_with_copy_and_rotation(tmp_pa
                 candidate = next(c for c in listing["candidates"] if c["id"] == block["id"])
                 assert not candidate["compatible"] and candidate["reason"] == "unsupported_kind"
                 assert candidate["overlay_compatible"] and candidate["overlay_reason"] is None
+                assert candidate["value_shape"] == "string"
                 pointer = "/0/protocol/password"
                 with pytest.raises(ValueError, match="incompatible"):
                     await preview_attach(db, saved["id"], 2, block["id"], 1)

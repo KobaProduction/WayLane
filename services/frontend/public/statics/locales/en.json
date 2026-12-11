@@ -2957,6 +2957,7 @@
     "download": "Download"
   },
   "coreEditor": {
+    "presentation": {"label": "Editor view", "form": "Forms", "json": "JSON", "jsonFragments": "JSON fragments"},
     "blaze": {
       "assignments": "Assignments",
       "assignmentsHint": "Servers using this saved BlazeCore document and their apply status.",
@@ -3153,6 +3154,13 @@
     "wgSaveError": "Could not save WireGuard. Check the fields and document revision.",
     "presetNativeOverlayLink": "Attach a protected block at a Native JSON Pointer",
     "presetChooseBlock": "Choose a protected block",
+      "presetValueShape_string": "String",
+      "presetValueShape_object": "Object",
+      "presetValueShape_array": "Array",
+      "presetValueShape_number": "Number",
+      "presetValueShape_boolean": "Boolean",
+      "presetValueShape_null": "Null",
+      "presetValueShape_unknown": "Resolved on Backend",
     "presetNoCompatible": "No compatible blocks for this placement. Create one in the catalog or choose a different mode.",
     "presetShortcutTitle": "Suggested native fields",
     "presetShortcutPem": "PEM content",

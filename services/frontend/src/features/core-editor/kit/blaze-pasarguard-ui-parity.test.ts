@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { nativePresetTargetShortcuts } from './blaze-native-preset-targets'
+import { nativePresetExpectedShape, nativePresetShapeCompatible, nativePresetTargetShortcuts } from './blaze-native-preset-targets'
 
 const readBlaze = (file: string) => readFileSync(`src/features/core-editor/components/blaze/${file}`, 'utf8')
 
@@ -46,29 +46,37 @@ test('JSON Pointer shortcuts suggest only schema paths, never secret values', ()
   const pem = { index: 4, name: 'identity', kind: 'pem' }
   const egress = { index: 3, name: 'exit', kind: 'egress' }
   assert.deepEqual(nativePresetTargetShortcuts(listener, 'replace'), [
-    { pointer: '/0/protocol/password', labelKey: 'presetShortcutPassword' },
+    { pointer: '/0/protocol/password', labelKey: 'presetShortcutPassword', expectedShape: 'string' },
   ])
   assert.deepEqual(nativePresetTargetShortcuts(listener, 'merge'), [
-    { pointer: '/0/protocol', labelKey: 'presetShortcutProtocol' },
+    { pointer: '/0/protocol', labelKey: 'presetShortcutProtocol', expectedShape: 'object' },
   ])
   assert.deepEqual(nativePresetTargetShortcuts(listener, 'concat'), [
-    { pointer: '/0/rules', labelKey: 'presetShortcutRules' },
+    { pointer: '/0/rules', labelKey: 'presetShortcutRules', expectedShape: 'array' },
   ])
   assert.deepEqual(nativePresetTargetShortcuts(pem, 'replace'), [
-    { pointer: '/4/data', labelKey: 'presetShortcutPem' },
+    { pointer: '/4/data', labelKey: 'presetShortcutPem', expectedShape: 'string' },
   ])
   assert.deepEqual(nativePresetTargetShortcuts(egress, 'concat'), [
-    { pointer: '/3/client_chains', labelKey: 'presetShortcutPaths' },
+    { pointer: '/3/client_chains', labelKey: 'presetShortcutPaths', expectedShape: 'array' },
   ])
   assert.deepEqual(nativePresetTargetShortcuts(egress, 'append'), [])
   assert.deepEqual(nativePresetTargetShortcuts(undefined, 'replace'), [])
+  assert.equal(nativePresetExpectedShape('replace', '/4/data', nativePresetTargetShortcuts(pem, 'replace')), 'string')
+  assert.equal(nativePresetExpectedShape('merge', '/0/protocol', []), 'object')
+  assert.equal(nativePresetExpectedShape('concat', '/0/rules', []), 'array')
+  assert.equal(nativePresetExpectedShape('replace', '/0/unknown', []), null)
+  assert.equal(nativePresetShapeCompatible('string', 'array'), false)
+  assert.equal(nativePresetShapeCompatible('array', 'array'), true)
+  assert.equal(nativePresetShapeCompatible('unknown', 'array'), true)
 })
 
 test('New group and preset actions are translated in all supported locales', () => {
   const required = ['outboundDetailsTitle', 'presetChooseBlock', 'presetNoCompatible',
     'presetShortcutTitle', 'presetShortcutPem', 'presetShortcutPassword',
     'presetShortcutProtocol', 'presetShortcutRules', 'presetShortcutPaths', 'presetShortcutWarning',
-    'routeShowTopology', 'routeHideTopology', 'routeManageOutbounds']
+    'routeShowTopology', 'routeHideTopology', 'routeManageOutbounds',
+    'presetValueShape_string', 'presetValueShape_object', 'presetValueShape_array', 'presetValueShape_unknown']
   for (const language of ['en', 'ru', 'fa', 'zh']) {
     const translations = JSON.parse(readFileSync(`public/statics/locales/${language}.json`, 'utf8')).coreEditor.blaze
     for (const key of required) assert.ok(translations[key]?.trim(), `${language}: ${key}`)

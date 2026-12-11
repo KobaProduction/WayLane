@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
-import { ArrowDownToLine, ArrowUpFromLine, Braces, Cable, Globe, Link2, Layers, Scale, Server, Waypoints, Webhook } from 'lucide-react'
+import { ArrowDownToLine, ArrowUpFromLine, Braces, Globe, Link2, Layers, Scale, Server, Waypoints, Webhook } from 'lucide-react'
 import type { WgCoreSection, XrayCoreSection } from '@/features/core-editor/state/core-editor-store'
 
 export type XraySectionNavItem = {
@@ -29,7 +29,7 @@ export const XRAY_CORE_SECTION_NAV: XraySectionNavItem[] = [
 ]
 
 export const WG_CORE_SECTION_NAV: WgSectionNavItem[] = [
-  { id: 'interface', labelKey: 'coreEditor.section.interface', defaultLabel: 'Interface', icon: Cable },
+  { id: 'inbounds', labelKey: 'coreEditor.section.inbounds', defaultLabel: 'Inbounds', icon: ArrowDownToLine },
   { id: 'advanced', labelKey: 'coreEditor.section.advanced', defaultLabel: 'Advanced', icon: Braces },
 ]
 

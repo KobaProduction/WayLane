@@ -57,6 +57,8 @@ def test_bindings_do_not_expose_secret_and_can_compile_only_during_explicit_assi
                 assert candidates[block["id"]]["compatible"] is True
                 assert candidates[wrong_engine["id"]]["reason"] == "engine_mismatch"
                 assert candidates[wrong_kind["id"]]["reason"] == "unsupported_kind"
+                assert candidates[block["id"]]["value_shape"] == "object"
+                assert candidates[wrong_kind["id"]]["value_shape"] == "object"
                 assert "synthetic-secret" not in json.dumps(listing)
                 preview = await preview_attach(db, identifier, 1, block["id"], 1)
                 assert preview["added_entries"] == [{"name": "linked-proxy", "kind": "listener"}]

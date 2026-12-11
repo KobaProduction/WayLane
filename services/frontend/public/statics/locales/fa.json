@@ -2867,6 +2867,7 @@
     "download": "دریافت"
   },
   "coreEditor": {
+    "presentation": {"label": "نمایش ویرایشگر", "form": "فرم‌ها", "json": "JSON", "jsonFragments": "قطعه‌های JSON"},
     "blaze": {
       "assignments": "اختصاص‌ها",
       "assignmentsHint": "سرورهای استفاده‌کننده از سند ذخیره‌شده BlazeCore و وضعیت اعمال آن.",
@@ -3063,6 +3064,13 @@
     "wgSaveError": "ذخیره WireGuard ناموفق بود. فیلدها و نسخه سند را بررسی کنید.",
     "presetNativeOverlayLink": "اتصال بلوک محافظت‌شده به JSON Pointer در پیکربندی بومی",
     "presetChooseBlock": "انتخاب بلوک محافظت‌شده",
+      "presetValueShape_string": "رشته",
+      "presetValueShape_object": "شیء",
+      "presetValueShape_array": "آرایه",
+      "presetValueShape_number": "عدد",
+      "presetValueShape_boolean": "بولی",
+      "presetValueShape_null": "تهی",
+      "presetValueShape_unknown": "نوع با Backend تعیین می‌شود",
     "presetNoCompatible": "برای این روش هیچ بلوک سازگاری وجود ندارد. در فهرست بلوک بسازید یا روش دیگری انتخاب کنید.",
     "presetShortcutTitle": "فیلدهای پرکاربرد",
     "presetShortcutPem": "محتوای PEM",

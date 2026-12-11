@@ -13,7 +13,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { $fetch } from '@/service/http'
-import { nativePresetTargetShortcuts, type NativePresetPlacement, type NativePresetTarget } from '@/features/core-editor/kit/blaze-native-preset-targets'
+import { nativePresetTargetShortcuts, nativePresetExpectedShape, nativePresetShapeCompatible, type NativePresetPlacement, type NativePresetTarget, type NativePresetValueShape } from '@/features/core-editor/kit/blaze-native-preset-targets'
 import { validNativePresetPointer } from '@/features/nodes/components/composable-preset-insertion'
 
 type PresetCandidate = {
@@ -26,6 +26,7 @@ type PresetCandidate = {
   reason: 'engine_mismatch' | 'unsupported_kind' | 'already_bound' | null
   overlay_compatible: boolean
   overlay_reason: 'engine_mismatch' | 'already_bound' | null
+  value_shape?: NativePresetValueShape
 }
 type Bound = {
   block_id: string
@@ -104,14 +105,16 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
   useEffect(() => { void refresh(); return () => { request.current += 1 } }, [refresh, revision])
   useEffect(() => { onPendingChange?.(pending); return () => { onPendingChange?.(false) } }, [pending, onPendingChange])
 
-  const compatibleCandidates = (workspace?.candidates ?? []).filter(candidate =>
-    isOverlay ? candidate.overlay_compatible : candidate.compatible)
   const selectedEntryIndex = /^\/(0|[1-9]\d*)(?:\/|$)/.exec(targetPointer)?.[1] ?? ''
   const selectedTarget = workspace?.targets.find(entry => String(entry.index) === selectedEntryIndex)
   const shortcuts = nativePresetTargetShortcuts(selectedTarget, placement)
+  const expectedShape = nativePresetExpectedShape(placement, targetPointer.trim(), shortcuts)
+  const compatibleCandidates = (workspace?.candidates ?? []).filter(candidate =>
+    (isOverlay ? candidate.overlay_compatible : candidate.compatible) &&
+    nativePresetShapeCompatible(candidate.value_shape, expectedShape))
   const selected = workspace?.candidates.find(candidate => candidate.id === selectedId)
   const attached = workspace?.bindings.find(binding => binding.block_id === detachId)
-  const selectedCompatible = selected && (isOverlay ? selected.overlay_compatible : selected.compatible)
+  const selectedCompatible = !!selected && compatibleCandidates.some(candidate => candidate.id === selected.id)
   const input = (block: PresetCandidate) => ({
     expected_revision: revision, block_id: block.id, expected_block_revision: block.revision, pin,
     insertion_mode: placement, ...(isOverlay ? { target_pointer: targetPointer.trim() } : {}),
@@ -216,13 +219,13 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
               onValueChange={value => { setSelectedId(value); setPreview(null) }}>
               <SelectTrigger aria-label={tr('presetChooseBlock')}><SelectValue placeholder={tr('presetChooseBlock')} /></SelectTrigger>
               <SelectContent>{compatibleCandidates.map(candidate => <SelectItem key={candidate.id} value={candidate.id}>
-                {candidate.name} · {candidate.kind} · v{candidate.revision}
+                {candidate.name} · {tr(`presetValueShape_${candidate.value_shape ?? 'unknown'}`)} · v{candidate.revision}
               </SelectItem>)}</SelectContent>
             </Select>
           </label>
           {isOverlay && <label className="block min-w-0 space-y-2 text-sm"><span>{tr('presetPointerEntry')}</span>
             <Select value={selectedEntryIndex} disabled={!canMutate || !workspace.targets.length}
-              onValueChange={value => { setTargetPointer(`/${value}`); setPreview(null) }}>
+              onValueChange={value => { setTargetPointer(`/${value}`); setSelectedId(''); setPreview(null) }}>
               <SelectTrigger aria-label={tr('presetPointerEntry')}>
                 <SelectValue placeholder={tr('presetPointerChoose')} />
               </SelectTrigger>
@@ -240,13 +243,13 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
           {!!shortcuts.length && <div className="flex flex-wrap gap-2" role="group" aria-label={tr('presetShortcutTitle')}>
             {shortcuts.map(shortcut => <Button key={shortcut.pointer} type="button" size="sm"
               variant={targetPointer === shortcut.pointer ? 'secondary' : 'outline'} disabled={!canMutate}
-              onClick={() => { setTargetPointer(shortcut.pointer); setPreview(null) }}>
+              onClick={() => { setTargetPointer(shortcut.pointer); setSelectedId(''); setPreview(null) }}>
               {tr(shortcut.labelKey)}
             </Button>)}
           </div>}
           <label className="block space-y-2 text-sm"><span>{tr('presetPointer')}</span>
             <Input dir="ltr" aria-label={tr('presetPointer')} value={targetPointer} disabled={!canMutate}
-              placeholder="/0/protocol/password" onChange={event => { setTargetPointer(event.target.value); setPreview(null) }} />
+              placeholder="/0/protocol/password" onChange={event => { setTargetPointer(event.target.value); setSelectedId(''); setPreview(null) }} />
           </label>
           {!pointerReady && <p role="alert" className="text-xs text-destructive">{tr('presetPointerInvalid')}</p>}
           <p className="text-xs text-muted-foreground">{tr('presetShortcutWarning')}</p>
