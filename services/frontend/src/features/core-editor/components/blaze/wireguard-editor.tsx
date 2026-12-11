@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input'
 import { PasswordInput } from '@/components/ui/password-input'
 import { Switch } from '@/components/ui/switch'
 import { CoreEditorFormDialog } from '@/features/core-editor/components/shared/core-editor-form-dialog'
-import { generateWireGuardKeyPair, getWireGuardPublicKey } from '@/utils/wireguard'
+import { generateWireGuardKeyPair, generateWireGuardPresharedKey, getWireGuardPublicKey } from '@/utils/wireguard'
 import { $fetch } from '@/service/http'
 import {
   initialNativeWgDraft, nativeWgDraftValid, nativeWgObfuscation, nativeWgRequest,
@@ -20,7 +20,15 @@ export type { WireGuardListener } from './native-wireguard-fields'
 
 type Peer = { index: number; allowed_ip: string; has_preshared_key: boolean }
 type PeerInventory = { revision: number; name: string; peer_count: number; editable: boolean; peers: Peer[] }
-type PeerDraft = { index: number | null; allowedIp: string; originalAllowedIp: string; publicKey: string }
+type PeerDraft = {
+  index: number | null
+  allowedIp: string
+  originalAllowedIp: string
+  publicKey: string
+  presharedKey: string
+  clearPresharedKey: boolean
+  hadPresharedKey: boolean
+}
 
 /** PasarGuard editor form for native WG/AWG; existing keys and peers are write-only. */
 export function BlazeCoreWireGuardDialog({ configId, revision, item, newAmnezia, onClose, onSaved, onDirtyChange }: {
@@ -44,7 +52,8 @@ export function BlazeCoreWireGuardDialog({ configId, revision, item, newAmnezia,
   const [removingPeer, setRemovingPeer] = useState<Peer | null>(null)
   const isNew = item === 'new'
   const formDirty = JSON.stringify(draft) !== JSON.stringify(baseline)
-  const peerDirty = !!peerDraft && (peerDraft.allowedIp !== peerDraft.originalAllowedIp || !!peerDraft.publicKey)
+  const peerDirty = !!peerDraft && (peerDraft.allowedIp !== peerDraft.originalAllowedIp ||
+    !!peerDraft.publicKey || !!peerDraft.presharedKey || peerDraft.clearPresharedKey)
   const dirty = formDirty || peerDirty
   const currentKey = useMemo(() => getWireGuardPublicKey(draft.privateKey), [draft.privateKey])
   useEffect(() => { onDirtyChange(dirty) }, [dirty, onDirtyChange])
@@ -69,15 +78,18 @@ export function BlazeCoreWireGuardDialog({ configId, revision, item, newAmnezia,
   const peerRevisionMatches = peerInventory?.revision === revision
   const canEditPeers = !isNew && !saving && !formDirty && !!peerInventory?.editable && peerRevisionMatches
   const canSavePeer = !!peerDraft && canEditPeers && nativeWireGuardCidr(peerDraft.allowedIp, true)
+    && (!peerDraft.presharedKey || nativeWireGuardKey(peerDraft.presharedKey))
+    && !(peerDraft.clearPresharedKey && !!peerDraft.presharedKey)
     && (peerDraft.index === null ? nativeWireGuardKey(peerDraft.publicKey) :
-      peerDraft.allowedIp !== peerDraft.originalAllowedIp)
+      peerDraft.allowedIp !== peerDraft.originalAllowedIp || !!peerDraft.presharedKey || peerDraft.clearPresharedKey)
 
   function beginPeer(index: number | null) {
     if (!canEditPeers) return
     const peer = peerInventory?.peers.find(item => item.index === index)
     if (index !== null && !peer) return
     setPeerDraft({ index, originalAllowedIp: peer?.allowed_ip ?? '',
-      allowedIp: peer?.allowed_ip ?? '', publicKey: '' })
+      allowedIp: peer?.allowed_ip ?? '', publicKey: '', presharedKey: '',
+      clearPresharedKey: false, hadPresharedKey: peer?.has_preshared_key ?? false })
   }
 
   async function savePeer() {
@@ -85,7 +97,10 @@ export function BlazeCoreWireGuardDialog({ configId, revision, item, newAmnezia,
     setSaving(true)
     try {
       const body = { expected_revision: revision, allowed_ip: peerDraft.allowedIp,
-        ...(peerDraft.index === null ? { public_key: peerDraft.publicKey } : {}) }
+        ...(peerDraft.index === null ? { public_key: peerDraft.publicKey } : {}),
+        ...(peerDraft.presharedKey ? { preshared_key: peerDraft.presharedKey } : {}),
+        ...(peerDraft.clearPresharedKey ? { clear_preshared_key: true } : {}),
+      }
       if (peerDraft.index === null) await $fetch(peersUrl, { method: 'POST', body })
       else await $fetch(`${peersUrl}/${peerDraft.index}`, { method: 'PATCH', body })
       toast.success(tr('wgPeerSaved'))
@@ -231,6 +246,29 @@ export function BlazeCoreWireGuardDialog({ configId, revision, item, newAmnezia,
             <Input aria-label={tr('wgPeerAllowedIp')} dir="ltr" value={peerDraft.allowedIp} disabled={saving}
               onChange={event => setPeerDraft(value => value ? { ...value, allowedIp: event.target.value.trim() } : value)} />
           </label>
+          <div className="space-y-2 rounded-md border p-3">
+            <label className="block space-y-1.5 text-sm"><span>{tr('wgPeerPresharedKey')}</span>
+              <PasswordInput aria-label={tr('wgPeerPresharedKey')} autoComplete="new-password" dir="ltr"
+                value={peerDraft.presharedKey} disabled={saving || peerDraft.clearPresharedKey}
+                onChange={event => setPeerDraft(value => value ? { ...value,
+                  presharedKey: event.target.value.trim(), clearPresharedKey: false } : value)} />
+            </label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-muted-foreground">{tr(peerDraft.hadPresharedKey ? 'wgPeerPskProtectedHint' : 'wgPeerPskOptionalHint')}</p>
+              <Button type="button" variant="outline" size="sm" disabled={saving || peerDraft.clearPresharedKey}
+                onClick={() => setPeerDraft(value => value ? { ...value,
+                  presharedKey: generateWireGuardPresharedKey(), clearPresharedKey: false } : value)}>
+                {tr('wgPeerGeneratePsk')}
+              </Button>
+            </div>
+            {peerDraft.index !== null && peerDraft.hadPresharedKey && <label className="flex items-center gap-2 text-sm">
+              <Switch checked={peerDraft.clearPresharedKey} disabled={saving}
+                onCheckedChange={checked => setPeerDraft(value => value ? { ...value,
+                  clearPresharedKey: checked, presharedKey: checked ? '' : value.presharedKey } : value)}
+                aria-label={tr('wgPeerClearPsk')} />
+              {tr('wgPeerClearPsk')}
+            </label>}
+          </div>
           <p className="text-xs text-muted-foreground">{tr('wgPeerModifyHint')}</p>
           <div className="flex flex-wrap justify-end gap-2">
             <Button type="button" variant="outline" size="sm" disabled={saving} onClick={() => setPeerDraft(null)}>{t('cancel')}</Button>

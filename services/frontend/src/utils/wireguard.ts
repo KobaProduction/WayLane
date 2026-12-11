@@ -17,6 +17,9 @@ const base64ToBytes = (value: string) => {
   return bytes
 }
 
+/** WireGuard PSKs are uniform random bytes, not clamped X25519 private scalars. */
+export const generateWireGuardPresharedKey = (): string => bytesToBase64(crypto.getRandomValues(new Uint8Array(32)))
+
 export const generateWireGuardKeyPair = () => {
   const keyPair = generateKeyPair()
   return {

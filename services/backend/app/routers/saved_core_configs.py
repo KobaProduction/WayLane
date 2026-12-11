@@ -102,12 +102,15 @@ class WireguardPeerAddInput(BaseModel):
     expected_revision: int = Field(strict=True, ge=1)
     public_key: str = Field(min_length=44, max_length=44)
     allowed_ip: str = Field(min_length=3, max_length=64)
+    preshared_key: str | None = Field(default=None, min_length=44, max_length=44)
 
 
 class WireguardPeerEditInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(strict=True, ge=1)
     allowed_ip: str = Field(min_length=3, max_length=64)
+    preshared_key: str | None = Field(default=None, min_length=44, max_length=44)
+    clear_preshared_key: bool = Field(default=False, strict=True)
 
 
 class NativeWireguardHopInput(BaseModel):
@@ -514,6 +517,7 @@ async def create_blazecore_wireguard_peer(
         return await application.save_saved_wireguard_peer(
             db, str(config_id), body.expected_revision, entry_name, index=None,
             allowed_ip=body.allowed_ip, public_key=body.public_key,
+            preshared_key=body.preshared_key,
         )
     except application.SavedConfigurationError as exc:
         raise HTTPException(409, str(exc)) from exc
@@ -530,7 +534,8 @@ async def update_blazecore_wireguard_peer(
     try:
         return await application.save_saved_wireguard_peer(
             db, str(config_id), body.expected_revision, entry_name, index=index,
-            allowed_ip=body.allowed_ip,
+            allowed_ip=body.allowed_ip, preshared_key=body.preshared_key,
+            clear_preshared_key=body.clear_preshared_key,
         )
     except application.SavedConfigurationError as exc:
         raise HTTPException(409, str(exc)) from exc

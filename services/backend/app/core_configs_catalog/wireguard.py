@@ -224,8 +224,9 @@ def _no_peer_overlap(peers: list[dict], candidate: str, *, skip: int | None = No
 
 
 def change_wg_peer(entries: list[dict], *, name: str, index: int | None,
-                   allowed_ip: str, public_key: str | None = None) -> list[dict]:
-    """Insert or edit one peer and its exact owned route without changing PSKs."""
+                   allowed_ip: str, public_key: str | None = None,
+                   preshared_key: str | None = None, clear_preshared_key: bool = False) -> list[dict]:
+    """Insert or edit a peer, preserving PSK unless explicitly replaced or cleared."""
     result = deepcopy(entries)
     listener = _wg_peer_target(result, name)
     peers = listener["protocol"]["peers"]
@@ -233,7 +234,11 @@ def change_wg_peer(entries: list[dict], *, name: str, index: int | None,
     if ip_network(cidr).version != 4:
         raise ValueError("Native visual WireGuard peers require IPv4 CIDR")
     rule_masks = listener["rules"][0]["masks"]
+    if clear_preshared_key and preshared_key is not None:
+        raise ValueError("Cannot replace and clear the same WireGuard preshared key")
     if index is None:
+        if clear_preshared_key:
+            raise ValueError("New WireGuard peers have no preshared key to clear")
         if len(peers) >= 32:
             raise ValueError("WireGuard visual editor supports up to 32 peers")
         if public_key is None:
@@ -242,7 +247,10 @@ def change_wg_peer(entries: list[dict], *, name: str, index: int | None,
         if any(peer["public_key"] == key for peer in peers):
             raise ValueError("WireGuard peer public key is already configured")
         _no_peer_overlap(peers, cidr)
-        peers.append({"public_key": key, "allowed_ips": [cidr]})
+        peer = {"public_key": key, "allowed_ips": [cidr]}
+        if preshared_key is not None:
+            peer["preshared_key"] = _key(preshared_key)
+        peers.append(peer)
         rule_masks.append(cidr)
     else:
         if type(index) is not int or not 0 <= index < len(peers):
@@ -251,6 +259,10 @@ def change_wg_peer(entries: list[dict], *, name: str, index: int | None,
             raise ValueError("Editing a peer cannot replace its public key")
         _no_peer_overlap(peers, cidr, skip=index)
         peers[index]["allowed_ips"] = [cidr]
+        if preshared_key is not None:
+            peers[index]["preshared_key"] = _key(preshared_key)
+        elif clear_preshared_key:
+            peers[index].pop("preshared_key", None)
         rule_masks[index] = cidr
     return result
 

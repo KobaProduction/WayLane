@@ -328,13 +328,17 @@ async def list_saved_wireguard_peers(db: AsyncSession, config_id: str, name: str
 
 async def save_saved_wireguard_peer(db: AsyncSession, config_id: str, revision: int,
                                    name: str, *, index: int | None, allowed_ip: str,
-                                   public_key: str | None = None) -> dict:
+                                   public_key: str | None = None,
+                                   preshared_key: str | None = None,
+                                   clear_preshared_key: bool = False) -> dict:
     row = await repository.saved_row(db, config_id)
     if row is None or row["revision"] != revision:
         raise SavedConfigurationError("Saved configuration changed or does not exist")
     entries = decode_native_entries(row["encrypted_native_config"])
     updated = change_wg_peer(entries, name=name, index=index,
-                             allowed_ip=allowed_ip, public_key=public_key)
+                             allowed_ip=allowed_ip, public_key=public_key,
+                             preshared_key=preshared_key,
+                             clear_preshared_key=clear_preshared_key)
     return await _write_native_document(db, row, updated)
 
 
