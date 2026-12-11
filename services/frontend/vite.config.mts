@@ -5,6 +5,12 @@ import svgr from 'vite-plugin-svgr'
 import path from 'path'
 import { VitePWA } from 'vite-plugin-pwa'
 
+// Only the explicitly selected loopback port of the isolated local Backend
+// may be proxied. Reject arbitrary URLs and any noncanonical port spelling.
+const localBackendMatch = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{3,4})$/.exec(process.env.WAYLANE_LOCAL_DEV_API ?? '')
+const localBackend = localBackendMatch && Number(localBackendMatch[1]) >= 1024 && Number(localBackendMatch[1]) <= 65535
+  ? `http://127.0.0.1:${localBackendMatch[1]}` : undefined
+
 const shellJavaScript = new Set<string>()
 
 export default defineConfig({
@@ -14,9 +20,7 @@ export default defineConfig({
     host: true,
     // Explicit local development only: proxy browser requests to a LOCAL
     // backend process, never to Coolify, production or another network host.
-    proxy: process.env.WAYLANE_LOCAL_DEV_API === 'http://127.0.0.1:8321'
-      ? { '/api': 'http://127.0.0.1:8321', '/sub': 'http://127.0.0.1:8321' }
-      : undefined,
+    proxy: localBackend ? { '/api': localBackend, '/sub': localBackend } : undefined,
     watch: {
       ignored: ['**/build/**'],
     },

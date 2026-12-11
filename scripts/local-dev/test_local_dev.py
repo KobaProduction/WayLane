@@ -36,6 +36,29 @@ class LocalLauncherTests(unittest.TestCase):
         self.assertEqual(env["WAYLANE_LOCAL_DEV_STATE"], str(launcher.STATE))
         self.assertEqual(env["WAYLANE_LOCAL_DEV_HOST"], "10.0.38.15")
 
+    def test_per_worktree_ports_are_strict_and_do_not_change_defaults(self) -> None:
+        names = {"WAYLANE_LOCAL_DEV_BACKEND_PORT", "WAYLANE_LOCAL_DEV_FRONTEND_PORT"}
+        with patch.dict(os.environ, {k: v for k, v in os.environ.items() if k not in names}, clear=True):
+            self.assertEqual(launcher.local_ports(), (8321, 5174))
+            with patch.dict(os.environ, {"WAYLANE_LOCAL_DEV_BACKEND_PORT": "8431",
+                                         "WAYLANE_LOCAL_DEV_FRONTEND_PORT": "5281"}):
+                self.assertEqual(launcher.local_ports(), (8431, 5281))
+                with (patch.object(launcher, "BACKEND_PORT", 8431),
+                      patch.object(launcher, "FRONTEND_PORT", 5281)):
+                    self.assertEqual(launcher.browser_url("10.0.38.15"), "http://10.0.38.15:5281/#/")
+                    scoped = launcher.environment("10.0.38.15")
+                    self.assertEqual(scoped["WAYLANE_LOCAL_DEV_BACKEND_PORT"], "8431")
+                    self.assertEqual(scoped["WAYLANE_LOCAL_DEV_FRONTEND_PORT"], "5281")
+            for invalid in ["80", "1023", "65536", "0001", "08431", "8431 ", " 8431", "-1", "abc", "8431/evil"]:
+                with (patch.dict(os.environ, {"WAYLANE_LOCAL_DEV_BACKEND_PORT": invalid,
+                                          "WAYLANE_LOCAL_DEV_FRONTEND_PORT": "5281"}),
+                      self.assertRaises(launcher.LocalError)):
+                    launcher.local_ports()
+            with (patch.dict(os.environ, {"WAYLANE_LOCAL_DEV_BACKEND_PORT": "5281",
+                                      "WAYLANE_LOCAL_DEV_FRONTEND_PORT": "5281"}),
+                  self.assertRaises(launcher.LocalError)):
+                launcher.local_ports()
+
     def test_launcher_restricts_process_names(self) -> None:
         for name in ("", "postgres", "../backend"):
             with self.assertRaises(launcher.LocalError):
@@ -97,6 +120,7 @@ class LocalLauncherTests(unittest.TestCase):
                 if cwd == backend:
                     (backend / ".venv/bin").mkdir(parents=True)
                     (backend / ".venv/bin/python").touch()
+                    (backend / ".venv/bin/uvicorn").touch()
                 elif cwd == frontend:
                     (frontend / "node_modules/.bin").mkdir(parents=True)
                     (frontend / "node_modules/.bin/vite").touch()
@@ -131,6 +155,20 @@ class LocalLauncherTests(unittest.TestCase):
               patch.object(launcher.subprocess, "run", return_value=CompletedProcess(
                   [binary, "--version"], 0, stdout="1.4.4\n"))):
             self.assertEqual(launcher.ci_bun_binary(), binary)
+
+    def test_local_wrappers_use_selected_ports_without_external_proxy(self) -> None:
+        backend = SCRIPT.with_name("start-backend.sh").read_text()
+        frontend = SCRIPT.with_name("start-frontend.sh").read_text()
+        vite = (SCRIPT.parents[2] / "services/frontend/vite.config.mts").read_text()
+        self.assertIn('BACKEND_PORT="${WAYLANE_LOCAL_DEV_BACKEND_PORT:-8321}"', backend)
+        self.assertIn('--port "$BACKEND_PORT"', backend)
+        self.assertIn('BACKEND_PORT="${WAYLANE_LOCAL_DEV_BACKEND_PORT:-8321}"', frontend)
+        self.assertIn('FRONTEND_PORT="${WAYLANE_LOCAL_DEV_FRONTEND_PORT:-5174}"', frontend)
+        self.assertIn('http://127.0.0.1:${BACKEND_PORT}', frontend)
+        self.assertIn('--port "$FRONTEND_PORT"', frontend)
+        self.assertIn('proxy: localBackend ?', vite)
+        self.assertIn('127\\.0\\.0\\.1', vite)
+        self.assertNotIn('WAYLANE_LOCAL_DEV_API ===', vite)
 
     def test_backend_starts_with_full_application_lifespan(self) -> None:
         wrapper = SCRIPT.with_name("start-backend.sh").read_text()
