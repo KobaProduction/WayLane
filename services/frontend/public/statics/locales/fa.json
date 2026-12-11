@@ -3183,6 +3183,8 @@
     "egressPathName": "نام مسیر",
     "egressWarning": "ترتیب مراحل، ترتیب اتصال‌ها را تعیین می‌کند. ذخیره کارکرد واقعی VPN را تأیید نمی‌کند و بر Node اعمال نمی‌شود.",
     "egressHopCount": "مراحل: {{count}}",
+    "egressInsertHopTitle": "درج گام در مسیر موجود",
+    "egressInsertHop": "درج گام",
     "egressAddHop": "افزودن مرحله",
     "egressHop": "مرحله {{number}}",
     "egressMoveUp": "بالاتر",

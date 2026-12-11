@@ -13,6 +13,8 @@ test('Native egress chain graph uses ordered API paths and hides host/key attrib
   assert.ok(outbound.includes('<BlazeCoreEgressPaths group={selectedGroup}'))
   assert.ok(outbound.includes('onEditHop='))
   assert.ok(source.includes('onEditHop(path.member, step, layers[0] as'))
+  assert.ok(source.includes('position={0}'))
+  assert.ok(source.includes('position={step + 1}'))
   assert.ok(!source.includes('private_key'))
   assert.ok(!source.includes('password'))
   assert.ok(!source.includes('address'))

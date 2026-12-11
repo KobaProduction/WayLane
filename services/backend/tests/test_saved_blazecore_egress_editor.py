@@ -17,6 +17,7 @@ from app.core_configs_catalog.egress import (
     append_native_egress_path,
     change_native_egress_hop_endpoint,
     create_native_egress_group,
+    insert_native_egress_hop,
     native_egress_path,
     patch_native_egress_hop,
     remove_native_egress_hop,
@@ -27,6 +28,7 @@ from app.db.base import Base
 from app.node_blazecore_native import BlazeNativeEditorInput, decode_native_entries
 from app.routers.saved_core_configs import (
     NativeEgressEndpointInput,
+    NativeEgressHopInsertInput,
     NativeEgressHopPatchInput,
     NativeHopOrderInput,
     NewNativeGroupInput,
@@ -481,6 +483,110 @@ def test_saved_native_hop_topology_changes_revision_and_keep_ciphertext(tmp_path
                 entries = decode_native_entries(row["encrypted_native_config"])
                 assert entries[0]["client_chains"][0]["chain"][0]["name"] == "edge"
                 assert entries[0]["client_chains"][0]["chain"][0]["protocol"]["private_key"] == first["private_key"]
+                assert await repository.list_assignments(db, identifier) == []
+        finally:
+            await engine.dispose()
+
+    asyncio.run(exercise())
+
+
+def test_insert_native_egress_hop_preserves_existing_credentials_and_path_identity():
+    first, second, inserted = wg_hop(), reality_hop(), wg_hop(awg=True)
+    original = create_native_egress_group([], name="vpn-egress", path_name="edge", hops=[first, second])
+    original_chain = original[0]["client_chains"][0]["chain"]
+    for position in range(3):
+        changed = insert_native_egress_hop(
+            original, group_name="vpn-egress", path_name="edge",
+            position=position, hop=inserted,
+        )
+        chain = changed[0]["client_chains"][0]["chain"]
+        assert len(chain) == 3
+        assert chain[position]["protocol"]["private_key"] == inserted["private_key"]
+        assert chain[position]["protocol"]["amnezia"]["version"] == "3.1"
+        assert chain[0]["name"] == "edge"
+        assert all("name" not in item for item in chain[1:])
+        for original_index in range(2):
+            target_index = original_index + (1 if position <= original_index else 0)
+            old = original_chain[original_index]
+            expected = deepcopy(old)
+            if position == 0:
+                expected.pop("name", None)
+            assert chain[target_index] == expected
+        overview = public_native_routes(changed)
+        assert overview["groups"][0]["paths"][0]["member"] == "edge"
+        assert [item[0] for item in overview["groups"][0]["paths"][0]["hops"]] == [
+            item["protocol"]["type"] for item in chain
+        ]
+        assert first["private_key"] not in str(overview)
+    assert original[0]["client_chains"][0]["chain"] == original_chain
+    model = NativeEgressHopInsertInput(expected_revision=3, position=1, hop=inserted)
+    assert model.hop.protocol == "wireguard"
+    assert model.model_dump(mode="json")["hop"]["private_key"] == inserted["private_key"]
+
+
+def test_insert_native_hop_rejects_bad_position_unsupported_shapes_and_full_paths():
+    original = create_native_egress_group([], name="vpn-egress", path_name="edge", hops=[wg_hop(), reality_hop()])
+    valid = wg_hop()
+    for position in (-1, 4, True):
+        with pytest.raises((ValueError, TypeError)):
+            insert_native_egress_hop(original, group_name="vpn-egress", path_name="edge",
+                                      position=position, hop=valid)
+    for group_name, path_name in (("missing", "edge"), ("vpn-egress", "missing")):
+        with pytest.raises(ValueError):
+            insert_native_egress_hop(original, group_name=group_name, path_name=path_name,
+                                      position=1, hop=valid)
+    custom = deepcopy(original)
+    custom[0]["client_chains"][0]["chain"][1]["name"] = "foreign-hop"
+    with pytest.raises(ValueError, match="Advanced JSON"):
+        insert_native_egress_hop(custom, group_name="vpn-egress", path_name="edge",
+                                  position=1, hop=valid)
+    for wrong in ({**valid, "endpoint": "http://wrong.example.org:443"},
+                  {**valid, "protocol": "wrong"}):
+        with pytest.raises(ValueError):
+            insert_native_egress_hop(original, group_name="vpn-egress", path_name="edge",
+                                      position=1, hop=wrong)
+    full = insert_native_egress_hop(original, group_name="vpn-egress", path_name="edge",
+                                    position=1, hop=valid)
+    with pytest.raises(ValueError, match="at most three"):
+        insert_native_egress_hop(full, group_name="vpn-egress", path_name="edge",
+                                  position=0, hop=valid)
+    with pytest.raises(ValidationError):
+        NativeEgressHopInsertInput(expected_revision=3, position=True, hop=valid)
+    with pytest.raises(ValidationError):
+        NativeEgressHopInsertInput(expected_revision=3, position=1, hop={**valid, "private_key": "bad"})
+
+
+def test_saved_native_insert_hop_revision_protects_secrets_and_avoids_node_apply(tmp_path, monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+
+    async def exercise():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'insert-egress-hop.db'}")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with sessions() as db:
+                saved = await application.create_saved_configuration(db, "Insert protected hop")
+                identifier = saved["id"]
+                first, second = wg_hop(), reality_hop()
+                created = await application.add_saved_native_egress(db, identifier, 1,
+                    name="vpn-egress", path_name="edge", hops=[first, second])
+                assert created["revision"] == 2
+                added = wg_hop(awg=True)
+                changed = await application.insert_saved_native_egress_hop(db, identifier, 2,
+                    group_name="vpn-egress", path_name="edge", position=0, hop=added)
+                assert changed["revision"] == 3
+                with pytest.raises(application.SavedConfigurationError, match="changed"):
+                    await application.insert_saved_native_egress_hop(db, identifier, 2,
+                        group_name="vpn-egress", path_name="edge", position=1, hop=added)
+                row = await repository.saved_row(db, identifier)
+                for secret in (first["private_key"], added["private_key"], second["user_id"]):
+                    assert secret not in row["encrypted_native_config"]
+                chain = decode_native_entries(row["encrypted_native_config"])[0]["client_chains"][0]["chain"]
+                assert chain[0]["name"] == "edge"
+                assert chain[0]["protocol"]["private_key"] == added["private_key"]
+                assert chain[1]["protocol"]["private_key"] == first["private_key"]
+                assert "name" not in chain[1]
                 assert await repository.list_assignments(db, identifier) == []
         finally:
             await engine.dispose()

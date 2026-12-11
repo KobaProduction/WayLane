@@ -1,6 +1,6 @@
 /** Write-only native egress edits. Empty form fields preserve encrypted values. */
 import { NATIVE_AWG_31, nativeWgObfuscation, nativeWireGuardCidr, nativeWireGuardKey, type NativeAwgField } from './native-wireguard-fields'
-import { validEgressEndpoint, type NativeEgressProtocol } from './native-egress-fields'
+import { validEgressEndpoint, type EgressHopDraft, type NativeEgressProtocol } from './native-egress-fields'
 import { realityPrivateKey } from './native-reality-fields'
 
 export type NativeEgressHopPatchDraft = {
@@ -100,4 +100,49 @@ export function nativeEgressHopChanges(protocol: NativeEgressProtocol, draft: Na
     }
   }
   return Object.keys(changes).length ? changes : null
+}
+
+
+/** A complete new hop is adapted to the same fields as a write-only patch.
+ * These two modes share UI controls but never share secret hydration. */
+export function newEgressHopFormValues(hop: EgressHopDraft): NativeEgressHopPatchDraft {
+  return {
+    endpoint: hop.endpoint,
+    privateKey: hop.privateKey,
+    peerPublicKey: hop.peerPublicKey,
+    preSharedKey: hop.preSharedKey,
+    clearPreSharedKey: false,
+    tunnelAddress: hop.address,
+    allowedIp: hop.allowedIp,
+    mtu: hop.mtu,
+    keepalive: hop.keepalive,
+    amneziaMode: hop.awg ? 'replace' : 'keep',
+    amnezia: hop.amnezia,
+    realityPublicKey: hop.realityPublicKey,
+    realitySni: hop.realitySni,
+    realityUserId: hop.realityUserId,
+  }
+}
+
+/** Update only the draft fields the user changed; protocol payload contracts
+ * and full-create validation stay owned by the native egress adapter. */
+export function updateNewEgressHop(
+  hop: EgressHopDraft, changes: Partial<NativeEgressHopPatchDraft>,
+): EgressHopDraft {
+  return {
+    ...hop,
+    endpoint: changes.endpoint ?? hop.endpoint,
+    privateKey: changes.privateKey ?? hop.privateKey,
+    peerPublicKey: changes.peerPublicKey ?? hop.peerPublicKey,
+    preSharedKey: changes.preSharedKey ?? hop.preSharedKey,
+    address: changes.tunnelAddress ?? hop.address,
+    allowedIp: changes.allowedIp ?? hop.allowedIp,
+    mtu: changes.mtu ?? hop.mtu,
+    keepalive: changes.keepalive ?? hop.keepalive,
+    awg: changes.amneziaMode ? changes.amneziaMode === 'replace' : hop.awg,
+    amnezia: changes.amnezia ?? hop.amnezia,
+    realityPublicKey: changes.realityPublicKey ?? hop.realityPublicKey,
+    realitySni: changes.realitySni ?? hop.realitySni,
+    realityUserId: changes.realityUserId ?? hop.realityUserId,
+  }
 }

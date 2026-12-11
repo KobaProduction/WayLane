@@ -3158,6 +3158,8 @@
     "egressPathName": "Имя пути",
     "egressWarning": "Порядок переходов задаёт последовательность нативных соединений. Сохранение не проверяет работоспособность VPN-трафика и не применяется автоматически на Node.",
     "egressHopCount": "Этапов: {{count}}",
+    "egressInsertHopTitle": "Вставить hop в существующую цепочку",
+    "egressInsertHop": "Вставить hop",
     "egressAddHop": "Добавить этап",
     "egressHop": "Этап {{number}}",
     "egressMoveUp": "Переместить выше",

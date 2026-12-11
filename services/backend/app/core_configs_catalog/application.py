@@ -23,6 +23,7 @@ from app.core_configs_catalog.egress import (
     append_native_egress_path,
     change_native_egress_hop_endpoint,
     create_native_egress_group,
+    insert_native_egress_hop,
     patch_native_egress_hop,
     remove_native_egress_hop,
     remove_native_egress_path,
@@ -414,6 +415,21 @@ async def patch_saved_native_egress_hop(
     updated = patch_native_egress_hop(
         entries, group_name=group_name, path_name=path_name,
         hop_index=hop_index, changes=changes,
+    )
+    return await _write_native_document(db, row, updated)
+
+
+async def insert_saved_native_egress_hop(
+    db: AsyncSession, config_id: str, revision: int, *, group_name: str,
+    path_name: str, position: int, hop: dict,
+) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Saved configuration changed or does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    updated = insert_native_egress_hop(
+        entries, group_name=group_name, path_name=path_name,
+        position=position, hop=hop,
     )
     return await _write_native_document(db, row, updated)
 

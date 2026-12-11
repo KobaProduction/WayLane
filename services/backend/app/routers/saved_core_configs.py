@@ -156,6 +156,13 @@ class NewNativePathInput(BaseModel):
     hops: list[NativeHopInput] = Field(min_length=1, max_length=3)
 
 
+class NativeEgressHopInsertInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(strict=True, ge=1)
+    position: int = Field(strict=True, ge=0, le=3)
+    hop: NativeHopInput
+
+
 class NativeEgressHopPatchInput(BaseModel):
     """Write-only fields: omitted values retain the protected stored value."""
 
@@ -461,6 +468,24 @@ async def remove_blazecore_egress_path(
     except application.SavedConfigurationError as exc:
         raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/{config_id}/egress-groups/{group_name}/paths/{path_name}/hops", status_code=201)
+async def insert_blazecore_egress_hop(
+    config_id: UUID, group_name: str, path_name: str, body: NativeEgressHopInsertInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.insert_saved_native_egress_hop(
+            db, str(config_id), body.expected_revision, group_name=group_name,
+            path_name=path_name, position=body.position,
+            hop=body.hop.model_dump(mode="json"),
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (ValueError, TypeError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
 

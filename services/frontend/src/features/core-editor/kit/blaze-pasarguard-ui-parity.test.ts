@@ -14,6 +14,7 @@ test('Native egress opens a shared group-detail dialog with actions on each path
   assert.ok(outbounds.includes('<DialogContent'))
   assert.ok(outbounds.includes('onRemovePath={canEdit'))
   assert.ok(outbounds.includes('onEditHop={canEdit'))
+  assert.ok(outbounds.includes('onInsertHop={canEdit'))
   assert.ok(outbounds.includes('onMoveHop={canEdit'))
   assert.ok(outbounds.includes('onRemoveHop={canEdit'))
   assert.ok(paths.includes('onRemovePath(path.member)'))

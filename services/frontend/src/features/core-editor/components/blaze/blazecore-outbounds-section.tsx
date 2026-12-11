@@ -25,7 +25,13 @@ type EgressCapabilities = {
   max_group_paths: number
   runtime_state: 'not_queued'
 }
-type CreateState = { groupName?: string; protocol: NativeEgressProtocol; awg?: boolean }
+type CreateState = {
+  groupName?: string
+  pathName?: string
+  insertPosition?: number
+  protocol: NativeEgressProtocol
+  awg?: boolean
+}
 type PathToRemove = { groupName: string; pathName: string }
 type HopTopologyAction =
   | { kind: 'move'; groupName: string; pathName: string; fromIndex: number; toIndex: number }
@@ -110,6 +116,14 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
   function beginCreate(protocol: NativeEgressProtocol, awg = false, groupName?: string) {
     if (!canEdit || !capabilities?.protocols.includes(protocol) || editing || pending) return
     setCreating({ protocol, awg, groupName })
+  }
+  function beginInsert(pathName: string, position: number, protocol: NativeEgressProtocol, awg = false) {
+    if (!selectedGroup || !canEdit || !capabilities || pending || creating || editing || removePath || hopAction || hopEdit ||
+      graph?.revision !== sourceRevision || !selectedGroup.editable_policy ||
+      !capabilities.protocols.includes(protocol)) return
+    const path = selectedGroup.paths.find(item => item.member === pathName)
+    if (!path || path.hops.length >= capabilities.max_hops || position < 0 || position > path.hops.length) return
+    setCreating({ groupName: selectedGroup.name, pathName, insertPosition: position, protocol, awg })
   }
   function editHop(pathName: string, hopIndex: number, protocol: NativeEgressProtocol) {
     if (!selectedGroup || !canEdit || pending || creating || editing || removePath ||
@@ -248,6 +262,9 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
             </Button>}
           </div>
           <BlazeCoreEgressPaths group={selectedGroup}
+            supportedProtocols={capabilities?.protocols} maxHops={capabilities?.max_hops ?? 3}
+            onInsertHop={canEdit && !pending && !!capabilities && selectedGroup.editable_policy &&
+              graph?.revision === sourceRevision ? beginInsert : undefined}
             onEditHop={canEdit && !pending && selectedGroup.editable_policy && graph?.revision === sourceRevision
               ? editHop : undefined}
             onMoveHop={canEdit && !pending && selectedGroup.editable_policy && graph?.revision === sourceRevision
@@ -268,8 +285,9 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
       </DialogContent>
     </Dialog>
     {creating && capabilities && <BlazeCoreEgressEditor
-      key={`${creating.groupName ?? 'new'}:${creating.protocol}:${creating.awg ?? false}`}
+      key={`${creating.groupName ?? 'new'}:${creating.pathName ?? 'path'}:${creating.insertPosition ?? -1}:${creating.protocol}:${creating.awg ?? false}`}
       configId={configId} revision={sourceRevision} groupName={creating.groupName}
+      pathName={creating.pathName} insertPosition={creating.insertPosition}
       initialProtocol={creating.protocol} initialAmnezia={creating.awg}
       supportedProtocols={capabilities.protocols}
       onClose={() => setCreating(null)} onSaved={onSaved} onDirtyChange={setFormDirty} />}

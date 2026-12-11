@@ -46,3 +46,21 @@ test('Native REALITY patch leaves unmodified credentials absent and rejects bad 
   draft.endpoint = 'https://proxy.example.org:443'
   assert.equal(nativeEgressHopChanges('reality', draft), null)
 })
+
+test('Create, insert and edit share values while keeping private patch semantics', async () => {
+  const { newEgressHop } = await import('./native-egress-fields')
+  const { newEgressHopFormValues, updateNewEgressHop } = await import('./native-egress-hop-patch')
+  const initial = newEgressHop('wireguard', true)
+  const form = newEgressHopFormValues(initial)
+  assert.equal(form.amneziaMode, 'replace')
+  assert.equal(form.tunnelAddress, initial.address)
+  const changed = updateNewEgressHop(initial, {
+    tunnelAddress: '10.77.0.5/32', privateKey: wgKey(3), amneziaMode: 'keep',
+  })
+  assert.equal(changed.address, '10.77.0.5/32')
+  assert.equal(changed.privateKey, wgKey(3))
+  assert.equal(changed.awg, false)
+  assert.equal(initial.address, '10.77.0.2/32')
+  assert.equal(initial.awg, true)
+  assert.equal(newEgressHopFormValues(changed).tunnelAddress, changed.address)
+})

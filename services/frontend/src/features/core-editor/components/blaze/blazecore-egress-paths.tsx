@@ -1,21 +1,63 @@
-import { ArrowRight, ArrowUp, ArrowDown, Trash2 } from 'lucide-react'
+import { ArrowRight, ArrowUp, ArrowDown, Plus, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import type { NativeEgressProtocol } from './native-egress-fields'
 import { useTranslation } from 'react-i18next'
 import type { NativeGroup } from './routing-links'
+
+function EgressHopInsertMenu({ pathName, position, protocols, onInsert, compact = false }: {
+  pathName: string
+  position: number
+  protocols: NativeEgressProtocol[]
+  onInsert: (pathName: string, position: number, protocol: NativeEgressProtocol, awg?: boolean) => void
+  compact?: boolean
+}) {
+  const { t } = useTranslation()
+  const label = t('coreEditor.blaze.egressInsertHop')
+  return <DropdownMenu>
+    <DropdownMenuTrigger asChild>
+      <Button type="button" size={compact ? 'icon' : 'sm'} variant="outline"
+        className={compact ? 'size-7 shrink-0' : undefined}
+        aria-label={`${label} · ${pathName} · ${position + 1}`}>
+        <Plus className={compact ? 'size-3.5' : 'me-1.5 size-3.5'} aria-hidden />
+        {!compact && label}
+      </Button>
+    </DropdownMenuTrigger>
+    <DropdownMenuContent align="end">
+      {protocols.includes('wireguard') && <>
+        <DropdownMenuItem onSelect={() => onInsert(pathName, position, 'wireguard')}>
+          WireGuard
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => onInsert(pathName, position, 'wireguard', true)}>
+          AmneziaWG 3.1
+        </DropdownMenuItem>
+      </>}
+      {protocols.includes('reality') && <DropdownMenuItem
+        onSelect={() => onInsert(pathName, position, 'reality')}>REALITY / VLESS</DropdownMenuItem>}
+    </DropdownMenuContent>
+  </DropdownMenu>
+}
 
 /** A safe ordered path graph: each hop is one actual native chain element.
  * Protocol layers within a hop are displayed together, not as invented hops.
  * Address, credential, TLS material and generated secrets are never projected. */
-export function BlazeCoreEgressPaths({ group, onEditHop, onMoveHop, onRemoveHop, onRemovePath }: {
+export function BlazeCoreEgressPaths({ group, onEditHop, onMoveHop, onRemoveHop, onRemovePath,
+  onInsertHop, supportedProtocols, maxHops = 3 }: {
   group: NativeGroup
   onEditHop?: (pathName: string, hopIndex: number, protocol: 'wireguard' | 'reality') => void
   onMoveHop?: (pathName: string, fromIndex: number, toIndex: number) => void
   onRemoveHop?: (pathName: string, hopIndex: number) => void
   onRemovePath?: (pathName: string) => void
+  onInsertHop?: (pathName: string, position: number, protocol: NativeEgressProtocol, awg?: boolean) => void
+  supportedProtocols?: NativeEgressProtocol[]
+  maxHops?: number
 }) {
   const { t } = useTranslation()
   const tr = (key: string, values?: Record<string, string | number>) => t(`coreEditor.blaze.${key}`, values)
+  const canInsertInto = (path: NativeGroup['paths'][number]) =>
+    path.hops.length < maxHops && path.hops.length > 0 &&
+    path.hops.every(layers => layers[0] === 'wireguard' || layers[0] === 'reality')
 
   return <section className="min-w-0 space-y-3" aria-label={tr('egressPathTitle')}>
     <h4 className="text-sm font-semibold">{tr('egressPathTitle')}</h4>
@@ -26,12 +68,17 @@ export function BlazeCoreEgressPaths({ group, onEditHop, onMoveHop, onRemoveHop,
           <span className="break-all font-medium">{path.member}</span>
           {group.default === path.member && <Badge variant="secondary">{tr('egressPathDefault')}</Badge>}
         </div>
-        {onRemovePath && group.paths.length > 1 && <Button
+        <div className="flex min-w-0 flex-wrap gap-2">
+          {onInsertHop && supportedProtocols?.length && canInsertInto(path) &&
+            <EgressHopInsertMenu pathName={path.member} position={0}
+              protocols={supportedProtocols} onInsert={onInsertHop} />}
+          {onRemovePath && group.paths.length > 1 && <Button
           type="button" size="sm" variant="outline" disabled={group.default === path.member}
           title={group.default === path.member ? tr('egressRemovePathHint') : undefined}
           onClick={() => onRemovePath(path.member)}>
           <Trash2 className="me-1.5 size-3.5" aria-hidden />{tr('egressRemovePath')}
         </Button>}
+        </div>
       </div>
       <div className="min-w-0 overflow-x-auto" role="group" aria-label={tr('egressPathMember', { name: path.member })}>
         <div className="inline-flex min-w-full items-center gap-2 pb-1">
@@ -44,7 +91,12 @@ export function BlazeCoreEgressPaths({ group, onEditHop, onMoveHop, onRemoveHop,
                 type="button" size="sm" variant="outline" className="mt-1 h-auto min-h-7 whitespace-normal px-2 py-1 text-[11px]"
                 aria-label={`${tr('egressHopEditTitle')} · ${path.member} · ${step + 1}`}
                 onClick={() => onEditHop(path.member, step, layers[0] as 'wireguard' | 'reality')}>{tr('egressHopConfigure')}</Button>}
-              {path.hops.length > 1 && (onMoveHop || onRemoveHop) && <div className="mt-1 flex justify-center gap-1">
+              {((path.hops.length > 1 && (onMoveHop || onRemoveHop)) ||
+                (onInsertHop && supportedProtocols?.length && canInsertInto(path))) &&
+                <div className="mt-1 flex justify-center gap-1">
+                {onInsertHop && supportedProtocols?.length && canInsertInto(path) &&
+                  <EgressHopInsertMenu compact pathName={path.member} position={step + 1}
+                    protocols={supportedProtocols} onInsert={onInsertHop} />}
                 {onMoveHop && <>
                   <Button type="button" size="icon" variant="ghost" className="size-7"
                     disabled={step === 0} title={tr('egressMoveUp')}

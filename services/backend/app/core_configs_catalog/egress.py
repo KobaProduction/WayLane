@@ -183,6 +183,34 @@ def _topology_editable_hops(chain: list[dict], path_name: str) -> None:
         raise ValueError("Outgoing named topology requires Advanced JSON")
 
 
+def insert_native_egress_hop(
+    entries: list[dict], *, group_name: str, path_name: str,
+    position: int, hop: dict,
+) -> list[dict]:
+    """Insert one typed hop without retrieving or rewriting adjacent credentials.
+
+    This is permitted only on simple paths created by the native visual
+    adapter; custom named/multi-layered paths stay in Advanced JSON.
+    """
+    path_index, existing = _editable_native_egress_chain(
+        entries, group_name=group_name, path_name=path_name,
+    )
+    _topology_editable_hops(existing, path_name)
+    if len(existing) >= 3:
+        raise ValueError("An outgoing visual path allows at most three hops")
+    if type(position) is not int or not 0 <= position <= len(existing):
+        raise ValueError("Outgoing hop insert position is unavailable")
+    created = _new_hop(hop)
+    updated = deepcopy(entries)
+    group = next(item for item in updated if item.get("client_group") == group_name)
+    chain = group["client_chains"][path_index]["chain"]
+    chain.insert(position, created)
+    if position == 0:
+        chain[1].pop("name", None)
+        created["name"] = path_name
+    return updated
+
+
 def reorder_native_egress_hop(
     entries: list[dict], *, group_name: str, path_name: str,
     from_index: int, to_index: int,

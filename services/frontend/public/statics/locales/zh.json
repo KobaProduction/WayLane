@@ -3226,6 +3226,8 @@
     "egressPathName": "路径名称",
     "egressWarning": "跳数顺序决定原生连接顺序。保存不代表真实 VPN 流量已验证，也不会自动应用到 Node。",
     "egressHopCount": "跳数：{{count}}",
+    "egressInsertHopTitle": "向现有链路插入节点",
+    "egressInsertHop": "插入节点",
     "egressAddHop": "添加一跳",
     "egressHop": "第 {{number}} 跳",
     "egressMoveUp": "上移",
