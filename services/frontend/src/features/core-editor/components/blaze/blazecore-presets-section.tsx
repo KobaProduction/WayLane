@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import type { ColumnDef } from '@tanstack/react-table'
 import { RefreshCw, ShieldCheck } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -13,8 +12,8 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { CoreEditorDataTable } from '@/features/core-editor/components/shared/core-editor-data-table'
 import { $fetch } from '@/service/http'
+import { nativePresetTargetShortcuts, type NativePresetPlacement, type NativePresetTarget } from '@/features/core-editor/kit/blaze-native-preset-targets'
 import { validNativePresetPointer } from '@/features/nodes/components/composable-preset-insertion'
 
 type PresetCandidate = {
@@ -40,7 +39,7 @@ type Bound = {
   target_pointer: string | null
 }
 type Workspace = { config_id: string; revision: number; candidates: PresetCandidate[]; bindings: Bound[];
-  targets: Array<{ index: number; name: string; kind: string }> }
+  targets: NativePresetTarget[] }
 type Preview = {
   config_id: string
   core_revision: number
@@ -74,7 +73,7 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
   const [error, setError] = useState(false)
   const [selectedId, setSelectedId] = useState('')
   const [pin, setPin] = useState(true)
-  const [placement, setPlacement] = useState<'append' | 'replace' | 'merge' | 'concat'>('append')
+  const [placement, setPlacement] = useState<NativePresetPlacement>('append')
   const [targetPointer, setTargetPointer] = useState('')
   const [preview, setPreview] = useState<Preview | null>(null)
   const [detachId, setDetachId] = useState<string | null>(null)
@@ -105,16 +104,11 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
   useEffect(() => { void refresh(); return () => { request.current += 1 } }, [refresh, revision])
   useEffect(() => { onPendingChange?.(pending); return () => { onPendingChange?.(false) } }, [pending, onPendingChange])
 
-  const columns = useMemo((): ColumnDef<PresetCandidate, unknown>[] => [
-    { accessorKey: 'name', header: tx('name'), cell: ({ row }) => <span className="break-words font-medium">{row.original.name}</span> },
-    { accessorKey: 'kind', header: tx('kind'), cell: ({ row }) => <span className="break-all font-mono text-xs">{row.original.kind}</span> },
-    { accessorKey: 'engine', header: tx('engine'), cell: ({ row }) => <Badge variant="outline">{row.original.engine}</Badge> },
-    { id: 'status', header: tr('presetStatus'), cell: ({ row }) => <span className="text-xs text-muted-foreground">
-      {(isOverlay ? row.original.overlay_compatible : row.original.compatible) ? tr('presetCompatible') :
-        tr(`presetReason_${(isOverlay ? row.original.overlay_reason : row.original.reason) ?? 'unsupported_kind'}`)}
-    </span> },
-    { id: 'revision', header: tx('revision'), cell: ({ row }) => `v${row.original.revision}` },
-  ], [t, isOverlay])
+  const compatibleCandidates = (workspace?.candidates ?? []).filter(candidate =>
+    isOverlay ? candidate.overlay_compatible : candidate.compatible)
+  const selectedEntryIndex = /^\/(0|[1-9]\d*)(?:\/|$)/.exec(targetPointer)?.[1] ?? ''
+  const selectedTarget = workspace?.targets.find(entry => String(entry.index) === selectedEntryIndex)
+  const shortcuts = nativePresetTargetShortcuts(selectedTarget, placement)
   const selected = workspace?.candidates.find(candidate => candidate.id === selectedId)
   const attached = workspace?.bindings.find(binding => binding.block_id === detachId)
   const selectedCompatible = selected && (isOverlay ? selected.overlay_compatible : selected.compatible)
@@ -206,64 +200,77 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
             onClick={() => setDetachId(binding.block_id)}>{tr('presetDetach')}</Button>}
         </div>)}
       </div>
-      <div className="space-y-3 border-t pt-4">
+      <div className="space-y-4 border-t pt-4">
         <h3 className="text-sm font-semibold">{tr('presetAvailable')}</h3>
-        <div className="space-y-2 rounded-md border p-3">
-          <label className="block space-y-1.5 text-sm"><span>{tr('presetPlacement')}</span>
-            <Select value={placement} disabled={!canMutate}
-              onValueChange={value => { setPlacement(value as typeof placement); setPreview(null) }}>
-              <SelectTrigger aria-label={tr('presetPlacement')}><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="append">{tr('presetPlacementAppend')}</SelectItem>
-                <SelectItem value="replace">{tr('presetPlacementReplace')}</SelectItem>
-                <SelectItem value="merge">{tr('presetPlacementMerge')}</SelectItem>
-                <SelectItem value="concat">{tr('presetPlacementConcat')}</SelectItem>
-              </SelectContent>
+        <div className="flex flex-wrap gap-2" role="group" aria-label={tr('presetPlacement')}>
+          {(['append', 'replace', 'merge', 'concat'] as const).map(mode => <Button key={mode}
+            type="button" size="sm" disabled={!canMutate} aria-pressed={placement === mode}
+            variant={placement === mode ? 'default' : 'outline'}
+            onClick={() => { setPlacement(mode); setSelectedId(''); setPreview(null) }}>
+            {tr(`presetPlacement${mode[0].toUpperCase()}${mode.slice(1)}`)}
+          </Button>)}
+        </div>
+        <div className="grid max-w-4xl gap-3 sm:grid-cols-2">
+          <label className="block min-w-0 space-y-2 text-sm"><span>{tr('presetChooseBlock')}</span>
+            <Select value={selectedId} disabled={!canMutate || !compatibleCandidates.length}
+              onValueChange={value => { setSelectedId(value); setPreview(null) }}>
+              <SelectTrigger aria-label={tr('presetChooseBlock')}><SelectValue placeholder={tr('presetChooseBlock')} /></SelectTrigger>
+              <SelectContent>{compatibleCandidates.map(candidate => <SelectItem key={candidate.id} value={candidate.id}>
+                {candidate.name} · {candidate.kind} · v{candidate.revision}
+              </SelectItem>)}</SelectContent>
             </Select>
           </label>
-          {isOverlay && <>
-            <p className="text-xs text-muted-foreground">{tr('presetPointerDescription')}</p>
-            {!!workspace.targets.length && <label className="block space-y-1.5 text-sm"><span>{tr('presetPointerEntry')}</span>
-              <Select value={/^\/(0|[1-9]\d*)(?:\/|$)/.exec(targetPointer)?.[1] ?? ''} disabled={!canMutate}
-                onValueChange={value => { setTargetPointer(`/${value}`); setPreview(null) }}>
-                <SelectTrigger aria-label={tr('presetPointerEntry')}><SelectValue placeholder={tr('presetPointerChoose')} /></SelectTrigger>
-                <SelectContent>{workspace.targets.map(target => <SelectItem key={target.index} value={String(target.index)}>
-                  {target.index} · {target.kind} · {target.name}
-                </SelectItem>)}</SelectContent>
-              </Select>
-            </label>}
-            <label className="block space-y-1.5 text-sm"><span>{tr('presetPointer')}</span>
-              <Input dir="ltr" aria-label={tr('presetPointer')} value={targetPointer} disabled={!canMutate}
-                placeholder="/0/protocol/password" onChange={event => { setTargetPointer(event.target.value); setPreview(null) }} />
-            </label>
-            {!pointerReady && <p role="alert" className="text-xs text-destructive">{tr('presetPointerInvalid')}</p>}
-          </>}
+          {isOverlay && <label className="block min-w-0 space-y-2 text-sm"><span>{tr('presetPointerEntry')}</span>
+            <Select value={selectedEntryIndex} disabled={!canMutate || !workspace.targets.length}
+              onValueChange={value => { setTargetPointer(`/${value}`); setPreview(null) }}>
+              <SelectTrigger aria-label={tr('presetPointerEntry')}>
+                <SelectValue placeholder={tr('presetPointerChoose')} />
+              </SelectTrigger>
+              <SelectContent>{workspace.targets.map(target => <SelectItem key={target.index} value={String(target.index)}>
+                {target.index} · {target.kind} · {target.name}
+              </SelectItem>)}</SelectContent>
+            </Select>
+          </label>}
         </div>
-        <CoreEditorDataTable columns={columns} data={workspace.candidates} enableSelection={false}
-          getRowId={candidate => candidate.id}
-          getSearchableText={candidate => `${candidate.name} ${candidate.engine} ${candidate.kind}`}
-          onRowClick={candidate => { setSelectedId(candidate.id); setPreview(null) }} canEditRow={() => false}
-          searchPlaceholder={tx('search')} emptyLabel={tx('empty')} />
-        {selected && <div className="space-y-3 rounded-md border p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="break-words text-sm font-medium">{selected.name}</span>
-            <Badge variant="outline">{selected.engine} / {selected.kind} · v{selected.revision}</Badge>
+        {!compatibleCandidates.length && <p role="status" className="text-sm text-muted-foreground">
+          {tr('presetNoCompatible')}
+        </p>}
+        {isOverlay && <div className="max-w-4xl space-y-2 rounded-md border p-3">
+          <p className="text-xs text-muted-foreground">{tr('presetPointerDescription')}</p>
+          {!!shortcuts.length && <div className="flex flex-wrap gap-2" role="group" aria-label={tr('presetShortcutTitle')}>
+            {shortcuts.map(shortcut => <Button key={shortcut.pointer} type="button" size="sm"
+              variant={targetPointer === shortcut.pointer ? 'secondary' : 'outline'} disabled={!canMutate}
+              onClick={() => { setTargetPointer(shortcut.pointer); setPreview(null) }}>
+              {tr(shortcut.labelKey)}
+            </Button>)}
+          </div>}
+          <label className="block space-y-2 text-sm"><span>{tr('presetPointer')}</span>
+            <Input dir="ltr" aria-label={tr('presetPointer')} value={targetPointer} disabled={!canMutate}
+              placeholder="/0/protocol/password" onChange={event => { setTargetPointer(event.target.value); setPreview(null) }} />
+          </label>
+          {!pointerReady && <p role="alert" className="text-xs text-destructive">{tr('presetPointerInvalid')}</p>}
+          <p className="text-xs text-muted-foreground">{tr('presetShortcutWarning')}</p>
+        </div>}
+        {selected && <div className="flex max-w-4xl flex-wrap items-center justify-between gap-3 rounded-md border p-3">
+          <div className="min-w-0 space-y-1">
+            <span className="block break-words text-sm font-medium">{selected.name}</span>
+            <p className="text-xs text-muted-foreground">{selected.engine} / {selected.kind} · v{selected.revision}</p>
           </div>
+          {selectedCompatible && <label className="flex items-center gap-2 text-sm">
+            <span>{tr('presetPin')}</span>
+            <Switch checked={pin} disabled={!canMutate}
+              onCheckedChange={value => { setPin(value); setPreview(null) }} aria-label={tr('presetPin')} />
+          </label>}
           {!selectedCompatible && <p role="alert" className="text-xs text-destructive">
             {tr(`presetReason_${(isOverlay ? selected.overlay_reason : selected.reason) ?? 'unsupported_kind'}`)}
           </p>}
-          {selectedCompatible && <>
-            <label className="flex items-center justify-between gap-3 rounded-md border p-2 text-sm">
-              <span>{tr('presetPin')}</span>
-              <Switch checked={pin} disabled={!canMutate} onCheckedChange={value => { setPin(value); setPreview(null) }}
-                aria-label={tr('presetPin')} />
-            </label>
-            <p className="text-xs text-muted-foreground">{tr('presetNoSecrets')}</p>
-            <Button type="button" size="sm" disabled={!canMutate || !pointerReady} onClick={() => void prepare()}>
-              <ShieldCheck className="me-2 size-4" aria-hidden />{previewLoading ? tr('presetPreviewLoading') : tr('presetPreview')}
-            </Button>
-          </>}
         </div>}
+        <p className="text-xs text-muted-foreground">{tr('presetNoSecrets')}</p>
+        {canEdit && <Button type="button" size="sm" disabled={!canMutate || !selectedCompatible || !pointerReady}
+          onClick={() => void prepare()}>
+          <ShieldCheck className="me-2 size-4" aria-hidden />
+          {previewLoading ? tr('presetPreviewLoading') : tr('presetPreview')}
+        </Button>}
       </div>
       {serverStale && <p role="alert" className="rounded-md border border-destructive/40 p-3 text-xs text-destructive">
         {tr('presetConflict')}

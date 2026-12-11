@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
-import { Plus, RefreshCw } from 'lucide-react'
+import { Eye, Plus, RefreshCw } from 'lucide-react'
 import { Input } from '@/components/ui/input'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -186,6 +187,11 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
       <CoreEditorDataTable columns={columns} data={graph.groups} enableSelection={false}
         getRowId={group => group.name} getSearchableText={group => `${group.name} ${group.strategy} ${group.protocols.join(' ')}`}
         onRowClick={openGroup} canEditRow={() => false}
+        getRowActions={group => [{
+          key: 'details', label: tr('outboundDetailsTitle'),
+          icon: <Eye className="size-4 shrink-0" aria-hidden />,
+          onSelect: () => openGroup(group),
+        }]}
         emptyLabel={tr('outboundEmpty')}
         searchPlaceholder={tr('outboundSearch')}
         toolbarActions={canEdit ? <DropdownMenu>
@@ -203,39 +209,49 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
         </DropdownMenu> : undefined}
       />
       {!capabilities && canEdit && <p role="status" className="text-xs text-muted-foreground">{tr('egressCapabilitiesUnavailable')}</p>}
-      {selectedGroup && !editing && <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-md border px-3 py-3">
-        <div className="space-y-1 text-sm">
-          <h3 className="break-all font-medium">{selectedGroup.name}</h3>
-          <p className="text-xs text-muted-foreground">{selectedGroup.strategy} · {selectedGroup.protocols.join(' → ') || 'Native'} · {tr('outboundUsedBy', { count: usage.get(selectedGroup.name) ?? 0 })}</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {canEdit && selectedGroup.editable_policy && <Button variant="outline" size="sm" type="button"
-            disabled={pending || creating !== null || graph.revision !== sourceRevision}
-            onClick={() => editGroupPolicy(selectedGroup)}>{tr('egressEditPolicy')}</Button>}
-          {canEdit && selectedGroup.editable_policy && !!capabilities?.protocols.length && <Button type="button" size="sm"
-            variant="outline" disabled={pending || creating !== null || graph.revision !== sourceRevision || selectedGroup.paths.length >= capabilities.max_group_paths}
-            onClick={() => beginCreate(capabilities.protocols[0], false, selectedGroup.name)}>
-            <Plus className="me-2 size-4" aria-hidden />{tr('egressAddPath')}
-          </Button>}
-          <Button variant="outline" size="sm" type="button" onClick={onNavigateRouting}>{tr('outboundRouting')}</Button>
-        </div>
-      </div>}
-      {selectedGroup && !editing && <BlazeCoreEgressPaths group={selectedGroup}
-        onChangeEndpoint={canEdit && !pending && !creating && !endpointEdit &&
-          selectedGroup.editable_policy && graph?.revision === sourceRevision ? editEndpoint : undefined} />}
-      {selectedGroup && !editing && canEdit && selectedGroup.editable_policy && selectedGroup.paths.length > 1 && <div className="space-y-2">
-        <p className="text-xs text-muted-foreground">{tr('egressRemovePathHint')}</p>
-        {selectedGroup.paths.map(path => <div key={path.member} className="flex min-w-0 items-center justify-between gap-2 rounded-md border px-3 py-2">
-          <span className="min-w-0 break-all text-sm">{path.member}</span>
-          <Button type="button" size="sm" variant="outline"
-            disabled={pending || !!creating || graph?.revision !== sourceRevision || selectedGroup.default === path.member}
-            onClick={() => setRemovePath({ groupName: selectedGroup.name, pathName: path.member })}>
-            {tr('egressRemovePath')}
-          </Button>
-        </div>)}
-      </div>}
       {graph.revision !== sourceRevision && <p role="status" className="text-xs text-muted-foreground">{tr('outboundStale')}</p>}
     </>}
+    <Dialog open={!!selectedGroup && !editing && !creating && !endpointEdit && !removePath}
+      onOpenChange={open => { if (!open && !editing && !creating && !endpointEdit && !removePath) setSelected(null) }}>
+      <DialogContent className="flex max-h-[90dvh] w-[calc(100vw-2rem)] max-w-4xl flex-col gap-4 overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle className="break-all">{selectedGroup?.name ?? tr('outboundDetailsTitle')}</DialogTitle>
+          <DialogDescription className="flex flex-wrap items-center gap-2">
+            <span>{selectedGroup?.strategy}</span>
+            <span aria-hidden>·</span>
+            <span>{selectedGroup?.protocols.join(' → ') || tr('outboundNativeChain')}</span>
+            <span aria-hidden>·</span>
+            <span>{tr('outboundUsedBy', { count: usage.get(selectedGroup?.name ?? '') ?? 0 })}</span>
+          </DialogDescription>
+        </DialogHeader>
+        {selectedGroup && <>
+          <div className="flex flex-wrap gap-2">
+            {canEdit && selectedGroup.editable_policy && <Button variant="outline" size="sm" type="button"
+              disabled={pending || graph?.revision !== sourceRevision}
+              onClick={() => editGroupPolicy(selectedGroup)}>{tr('egressEditPolicy')}</Button>}
+            {canEdit && selectedGroup.editable_policy && !!capabilities?.protocols.length && <Button
+              type="button" size="sm" variant="outline"
+              disabled={pending || graph?.revision !== sourceRevision || selectedGroup.paths.length >= capabilities.max_group_paths}
+              onClick={() => beginCreate(capabilities.protocols[0], false, selectedGroup.name)}>
+              <Plus className="me-2 size-4" aria-hidden />{tr('egressAddPath')}
+            </Button>}
+          </div>
+          <BlazeCoreEgressPaths group={selectedGroup}
+            onChangeEndpoint={canEdit && !pending && selectedGroup.editable_policy && graph?.revision === sourceRevision
+              ? editEndpoint : undefined}
+            onRemovePath={canEdit && !pending && selectedGroup.editable_policy && graph?.revision === sourceRevision
+              ? pathName => setRemovePath({ groupName: selectedGroup.name, pathName }) : undefined} />
+        </>}
+        <DialogFooter className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" variant="outline" onClick={() => setSelected(null)}>
+            {tr('routeClose')}
+          </Button>
+          <Button type="button" size="sm" onClick={() => { setSelected(null); onNavigateRouting() }}>
+            {tr('outboundRouting')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
     {creating && capabilities && <BlazeCoreEgressEditor
       key={`${creating.groupName ?? 'new'}:${creating.protocol}:${creating.awg ?? false}`}
       configId={configId} revision={sourceRevision} groupName={creating.groupName}

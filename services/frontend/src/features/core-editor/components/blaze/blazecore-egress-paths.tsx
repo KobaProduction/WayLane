@@ -1,4 +1,4 @@
-import { ArrowRight } from 'lucide-react'
+import { ArrowRight, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useTranslation } from 'react-i18next'
@@ -7,9 +7,10 @@ import type { NativeGroup } from './routing-links'
 /** A safe ordered path graph: each hop is one actual native chain element.
  * Protocol layers within a hop are displayed together, not as invented hops.
  * Address, credential, TLS material and generated secrets are never projected. */
-export function BlazeCoreEgressPaths({ group, onChangeEndpoint }: {
+export function BlazeCoreEgressPaths({ group, onChangeEndpoint, onRemovePath }: {
   group: NativeGroup
   onChangeEndpoint?: (pathName: string, hopIndex: number) => void
+  onRemovePath?: (pathName: string) => void
 }) {
   const { t } = useTranslation()
   const tr = (key: string, values?: Record<string, string | number>) => t(`coreEditor.blaze.${key}`, values)
@@ -18,9 +19,17 @@ export function BlazeCoreEgressPaths({ group, onChangeEndpoint }: {
     <h4 className="text-sm font-semibold">{tr('egressPathTitle')}</h4>
     {!group.paths?.length && <p className="text-xs text-muted-foreground">{tr('egressPathUnknown')}</p>}
     {group.paths?.map((path, index) => <div key={`${index}:${path.member}`} className="min-w-0 space-y-2 rounded-md border p-3">
-      <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
-        <span className="break-all font-medium">{path.member}</span>
-        {group.default === path.member && <Badge variant="secondary">{tr('egressPathDefault')}</Badge>}
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-sm">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className="break-all font-medium">{path.member}</span>
+          {group.default === path.member && <Badge variant="secondary">{tr('egressPathDefault')}</Badge>}
+        </div>
+        {onRemovePath && group.paths.length > 1 && <Button
+          type="button" size="sm" variant="outline" disabled={group.default === path.member}
+          title={group.default === path.member ? tr('egressRemovePathHint') : undefined}
+          onClick={() => onRemovePath(path.member)}>
+          <Trash2 className="me-1.5 size-3.5" aria-hidden />{tr('egressRemovePath')}
+        </Button>}
       </div>
       <div className="min-w-0 overflow-x-auto" role="group" aria-label={tr('egressPathMember', { name: path.member })}>
         <div className="inline-flex min-w-full items-center gap-2 pb-1">
