@@ -7,12 +7,15 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Switch } from '@/components/ui/switch'
+import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { CoreEditorDataTable } from '@/features/core-editor/components/shared/core-editor-data-table'
 import { $fetch } from '@/service/http'
+import { validNativePresetPointer } from '@/features/nodes/components/composable-preset-insertion'
 
 type PresetCandidate = {
   id: string
@@ -22,6 +25,8 @@ type PresetCandidate = {
   revision: number
   compatible: boolean
   reason: 'engine_mismatch' | 'unsupported_kind' | 'already_bound' | null
+  overlay_compatible: boolean
+  overlay_reason: 'engine_mismatch' | 'already_bound' | null
 }
 type Bound = {
   block_id: string
@@ -31,8 +36,11 @@ type Bound = {
   pinned_revision: number | null
   current_revision: number
   stale: boolean
+  insertion_mode: 'append' | 'replace' | 'merge' | 'concat'
+  target_pointer: string | null
 }
-type Workspace = { config_id: string; revision: number; candidates: PresetCandidate[]; bindings: Bound[] }
+type Workspace = { config_id: string; revision: number; candidates: PresetCandidate[]; bindings: Bound[];
+  targets: Array<{ index: number; name: string; kind: string }> }
 type Preview = {
   config_id: string
   core_revision: number
@@ -41,6 +49,8 @@ type Preview = {
   block_name: string
   kind: string
   added_entries: Array<{ name: string; kind: string }>
+  insertion_mode: 'append' | 'replace' | 'merge' | 'concat'
+  target_pointer: string | null
   runtime_state: 'not_queued'
   requires_manual_node_apply: true
 }
@@ -64,12 +74,16 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
   const [error, setError] = useState(false)
   const [selectedId, setSelectedId] = useState('')
   const [pin, setPin] = useState(true)
+  const [placement, setPlacement] = useState<'append' | 'replace' | 'merge' | 'concat'>('append')
+  const [targetPointer, setTargetPointer] = useState('')
   const [preview, setPreview] = useState<Preview | null>(null)
   const [detachId, setDetachId] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   const [previewLoading, setPreviewLoading] = useState(false)
   const request = useRef(0)
   const endpoint = `/api/core-configurations/blazecore/${configId}/preset-bindings`
+  const isOverlay = placement !== 'append'
+  const pointerReady = !isOverlay || validNativePresetPointer(targetPointer.trim())
   const serverStale = !workspace || workspace.revision !== revision
   const canMutate = canEdit && !serverStale && !loading && !pending && !previewLoading
 
@@ -96,18 +110,21 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
     { accessorKey: 'kind', header: tx('kind'), cell: ({ row }) => <span className="break-all font-mono text-xs">{row.original.kind}</span> },
     { accessorKey: 'engine', header: tx('engine'), cell: ({ row }) => <Badge variant="outline">{row.original.engine}</Badge> },
     { id: 'status', header: tr('presetStatus'), cell: ({ row }) => <span className="text-xs text-muted-foreground">
-      {row.original.compatible ? tr('presetCompatible') : tr(`presetReason_${row.original.reason ?? 'unsupported_kind'}`)}
+      {(isOverlay ? row.original.overlay_compatible : row.original.compatible) ? tr('presetCompatible') :
+        tr(`presetReason_${(isOverlay ? row.original.overlay_reason : row.original.reason) ?? 'unsupported_kind'}`)}
     </span> },
     { id: 'revision', header: tx('revision'), cell: ({ row }) => `v${row.original.revision}` },
-  ], [t])
+  ], [t, isOverlay])
   const selected = workspace?.candidates.find(candidate => candidate.id === selectedId)
   const attached = workspace?.bindings.find(binding => binding.block_id === detachId)
+  const selectedCompatible = selected && (isOverlay ? selected.overlay_compatible : selected.compatible)
   const input = (block: PresetCandidate) => ({
     expected_revision: revision, block_id: block.id, expected_block_revision: block.revision, pin,
+    insertion_mode: placement, ...(isOverlay ? { target_pointer: targetPointer.trim() } : {}),
   })
 
   async function prepare() {
-    if (!selected || !selected.compatible || !canMutate) return
+    if (!selected || !selectedCompatible || !canMutate || !pointerReady) return
     setPreviewLoading(true)
     setPreview(null)
     try {
@@ -121,7 +138,9 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
 
   async function attach() {
     if (!preview || !selected || preview.block_id !== selected.id ||
-        preview.core_revision !== revision || preview.block_revision !== selected.revision || !canMutate) return
+        preview.core_revision !== revision || preview.block_revision !== selected.revision ||
+        preview.insertion_mode !== placement || preview.target_pointer !== (isOverlay ? targetPointer.trim() : null) ||
+        !selectedCompatible || !pointerReady || !canMutate) return
     setPending(true)
     try {
       await $fetch(endpoint, { method: 'POST', body: input(selected) })
@@ -177,14 +196,49 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
               {binding.pinned_revision !== null ? tr('presetPinned', { version: binding.pinned_revision }) : tr('presetFloating')}
               {' · '}{tr('presetCurrent', { version: binding.current_revision })}
             </p>
+            <p className="break-all font-mono text-xs text-muted-foreground">
+              {binding.insertion_mode === 'append' ? tr('presetPlacementAppend') :
+                `${binding.insertion_mode} · ${binding.target_pointer}`}
+            </p>
             {binding.stale && <p role="alert" className="text-xs text-destructive">{tr('presetStale')}</p>}
           </div>
           {canEdit && <Button type="button" size="sm" variant="outline" disabled={!canMutate}
             onClick={() => setDetachId(binding.block_id)}>{tr('presetDetach')}</Button>}
         </div>)}
       </div>
-      <div className="space-y-2 border-t pt-4">
+      <div className="space-y-3 border-t pt-4">
         <h3 className="text-sm font-semibold">{tr('presetAvailable')}</h3>
+        <div className="space-y-2 rounded-md border p-3">
+          <label className="block space-y-1.5 text-sm"><span>{tr('presetPlacement')}</span>
+            <Select value={placement} disabled={!canMutate}
+              onValueChange={value => { setPlacement(value as typeof placement); setPreview(null) }}>
+              <SelectTrigger aria-label={tr('presetPlacement')}><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="append">{tr('presetPlacementAppend')}</SelectItem>
+                <SelectItem value="replace">{tr('presetPlacementReplace')}</SelectItem>
+                <SelectItem value="merge">{tr('presetPlacementMerge')}</SelectItem>
+                <SelectItem value="concat">{tr('presetPlacementConcat')}</SelectItem>
+              </SelectContent>
+            </Select>
+          </label>
+          {isOverlay && <>
+            <p className="text-xs text-muted-foreground">{tr('presetPointerDescription')}</p>
+            {!!workspace.targets.length && <label className="block space-y-1.5 text-sm"><span>{tr('presetPointerEntry')}</span>
+              <Select value={/^\/(0|[1-9]\d*)(?:\/|$)/.exec(targetPointer)?.[1] ?? ''} disabled={!canMutate}
+                onValueChange={value => { setTargetPointer(`/${value}`); setPreview(null) }}>
+                <SelectTrigger aria-label={tr('presetPointerEntry')}><SelectValue placeholder={tr('presetPointerChoose')} /></SelectTrigger>
+                <SelectContent>{workspace.targets.map(target => <SelectItem key={target.index} value={String(target.index)}>
+                  {target.index} · {target.kind} · {target.name}
+                </SelectItem>)}</SelectContent>
+              </Select>
+            </label>}
+            <label className="block space-y-1.5 text-sm"><span>{tr('presetPointer')}</span>
+              <Input dir="ltr" aria-label={tr('presetPointer')} value={targetPointer} disabled={!canMutate}
+                placeholder="/0/protocol/password" onChange={event => { setTargetPointer(event.target.value); setPreview(null) }} />
+            </label>
+            {!pointerReady && <p role="alert" className="text-xs text-destructive">{tr('presetPointerInvalid')}</p>}
+          </>}
+        </div>
         <CoreEditorDataTable columns={columns} data={workspace.candidates} enableSelection={false}
           getRowId={candidate => candidate.id}
           getSearchableText={candidate => `${candidate.name} ${candidate.engine} ${candidate.kind}`}
@@ -195,17 +249,17 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
             <span className="break-words text-sm font-medium">{selected.name}</span>
             <Badge variant="outline">{selected.engine} / {selected.kind} · v{selected.revision}</Badge>
           </div>
-          {!selected.compatible && <p role="alert" className="text-xs text-destructive">
-            {tr(`presetReason_${selected.reason ?? 'unsupported_kind'}`)}
+          {!selectedCompatible && <p role="alert" className="text-xs text-destructive">
+            {tr(`presetReason_${(isOverlay ? selected.overlay_reason : selected.reason) ?? 'unsupported_kind'}`)}
           </p>}
-          {selected.compatible && <>
+          {selectedCompatible && <>
             <label className="flex items-center justify-between gap-3 rounded-md border p-2 text-sm">
               <span>{tr('presetPin')}</span>
               <Switch checked={pin} disabled={!canMutate} onCheckedChange={value => { setPin(value); setPreview(null) }}
                 aria-label={tr('presetPin')} />
             </label>
             <p className="text-xs text-muted-foreground">{tr('presetNoSecrets')}</p>
-            <Button type="button" size="sm" disabled={!canMutate} onClick={() => void prepare()}>
+            <Button type="button" size="sm" disabled={!canMutate || !pointerReady} onClick={() => void prepare()}>
               <ShieldCheck className="me-2 size-4" aria-hidden />{previewLoading ? tr('presetPreviewLoading') : tr('presetPreview')}
             </Button>
           </>}
@@ -232,7 +286,9 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
       </AlertDialogHeader>
         <div className="space-y-2 rounded-md border p-3 text-sm">
           <p className="font-medium">{preview?.block_name} · v{preview?.block_revision}</p>
-          <p className="text-xs text-muted-foreground">{tr('presetPreviewCount', { count: preview?.added_entries.length ?? 0 })}</p>
+          {preview?.insertion_mode === 'append'
+            ? <p className="text-xs text-muted-foreground">{tr('presetPreviewCount', { count: preview?.added_entries.length ?? 0 })}</p>
+            : <p className="break-all text-xs text-muted-foreground">{preview?.insertion_mode} · {preview?.target_pointer}</p>}
           {preview?.added_entries.map((entry, index) => <div key={`${index}:${entry.name}`}
             className="flex min-w-0 items-center justify-between gap-3 text-xs">
             <span className="min-w-0 break-all">{entry.name}</span><Badge variant="outline">{entry.kind}</Badge>

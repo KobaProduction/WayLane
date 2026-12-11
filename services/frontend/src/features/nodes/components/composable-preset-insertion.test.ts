@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { insertPresetAtPointer, presetReference, presetWholeValue } from './composable-preset-insertion'
+import { insertPresetAtPointer, presetReference, presetWholeValue, validNativePresetPointer } from './composable-preset-insertion'
 
 const id = '7c08dd83-e188-43da-8aa2-644ad4486e7c'
 const block = { kind: 'block' as const, id, revision: 3 }
@@ -28,6 +28,16 @@ test('Layer complete object and list blocks without duplicating secret values', 
     { routes: [`%preset:block:${id}@3%`] })
   assert.deepEqual(JSON.parse(insertPresetAtPointer('{"rules":{}}', block, 'replace', '/rules/selected')),
     { rules: { selected: `%preset:block:${id}@3%` } })
+})
+
+test('Native preset target pointer requires an existing entry index and safe escapes', () => {
+  for (const value of ['/0', '/12/protocol/password', '/0/routes/1', '/0/tls~1cert']) {
+    assert.equal(validNativePresetPointer(value), true, value)
+  }
+  for (const value of ['', '/', '/a/protocol', '/00/protocol', '/-1/protocol', '/0/__proto__',
+    '/0/constructor', '/0/~2', '/0//password', '/0/' + 'a'.repeat(260)]) {
+    assert.equal(validNativePresetPointer(value), false, value)
+  }
 })
 
 test('Pointer operations cannot escape JSON document or construct partial-string secrets', () => {

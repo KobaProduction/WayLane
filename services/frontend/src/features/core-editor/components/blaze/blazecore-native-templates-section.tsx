@@ -213,7 +213,10 @@ export function BlazeCoreNativeTemplatesSection({ configId, revision, canEdit, i
     {!canEdit && <p className="text-xs text-muted-foreground">{tr('nativeNoAccess')}</p>}
     {currentRevision.current !== revision && dirty && <p role="alert" className="text-xs text-destructive">{tr('nativeStale')}</p>}
     <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
-      <Link to="/nodes/presets?section=blocks" className="text-sm text-primary hover:underline">{tr('presetCatalog')}</Link>
+      <div className="flex flex-wrap gap-3 text-sm">
+        <Link to={`/nodes/cores/${configId}?tab=presets`} className="text-primary hover:underline">{tr('presetNativeOverlayLink')}</Link>
+        <Link to="/nodes/presets?section=blocks" className="text-primary hover:underline">{tr('presetCatalog')}</Link>
+      </div>
       <div className="flex flex-wrap gap-2">
         <Button type="button" size="sm" variant="outline" disabled={pending || !dirty} onClick={discard}>
           <RotateCcw className="me-2 size-4" aria-hidden />{tr('nativeDiscard')}

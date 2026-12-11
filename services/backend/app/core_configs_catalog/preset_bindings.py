@@ -15,6 +15,7 @@ from app.core_configs_catalog.preset_composition import (
     merge_native_blocks,
     public_native_block_names,
 )
+from app.core_configs_catalog.preset_overlays import apply_overlay, check_overlay, target_identity
 from app.db.base import begin_immediate_if_sqlite
 from app.node_blazecore_native import decode_native_entries
 from app.node_blazecore_xhttp_publication import decode_xhttp_publications, validate_xhttp_publications
@@ -34,19 +35,28 @@ async def list_saved_bindings(db: AsyncSession, config_id: str) -> dict:
         raise BindingConflict("Saved BlazeCore configuration does not exist")
     attached = await cores.list_preset_bindings(db, config_id)
     choices = await blocks.list_blocks(db)
+    # Only identities and positions are projected; never native protocols or credentials.
+    source_entries = decode_native_entries(saved["encrypted_native_config"])
+    targets = [{"index": idx, "name": entry.get("name") or entry.get("client_group") or entry.get("pem"),
+                "kind": "listener" if "name" in entry else "egress" if "client_group" in entry else "pem"}
+               for idx, entry in enumerate(source_entries)]
     attached_ids = {row["block_id"] for row in attached}
     return {
-        "config_id": config_id, "revision": saved["revision"],
+        "config_id": config_id, "revision": saved["revision"], "targets": targets,
         "bindings": [{
             "block_id": row["block_id"], "name": row["block_name"],
             "kind": row["block_kind"], "engine": row["block_engine"],
             "pinned_revision": row["pinned_revision"], "current_revision": row["block_revision"],
             "stale": row["pinned_revision"] is not None and row["pinned_revision"] != row["block_revision"],
+            "insertion_mode": row["insertion_mode"], "target_pointer": row["target_pointer"],
         } for row in attached],
         "candidates": [{
             "id": row["id"], "name": row["name"], "kind": row["kind"],
             "engine": row["engine"], "revision": row["revision"],
             "compatible": _compatible(row) and row["id"] not in attached_ids,
+            "overlay_compatible": row["engine"] in {"any", "blazecore"} and row["id"] not in attached_ids,
+            "overlay_reason": ("already_bound" if row["id"] in attached_ids else
+                               "engine_mismatch" if row["engine"] not in {"any", "blazecore"} else None),
             "reason": ("already_bound" if row["id"] in attached_ids else
                        "engine_mismatch" if row["engine"] not in {"any", "blazecore"} else
                        "unsupported_kind" if row["kind"] not in NATIVE_BLOCK_KINDS else None),
@@ -54,13 +64,14 @@ async def list_saved_bindings(db: AsyncSession, config_id: str) -> dict:
     }
 
 
-async def _expand(db: AsyncSession, block_id: str, expected_block_revision: int | None) -> tuple[str, object, dict]:
+async def _expand(db: AsyncSession, block_id: str, expected_block_revision: int | None, *,
+                  append: bool = True) -> tuple[str, object, dict]:
     block = await blocks.read_block(db, block_id, lock=True)
     if block is None:
         raise BindingConflict("Selected protected preset block no longer exists")
     if expected_block_revision is not None and block["revision"] != expected_block_revision:
         raise BindingConflict("Preset block changed; reload its current revision")
-    if not _compatible(block):
+    if block["engine"] not in {"any", "blazecore"} or (append and block["kind"] not in NATIVE_BLOCK_KINDS):
         raise ValueError("Preset block engine or kind is incompatible with BlazeCore")
     # The entire reference occupies one JSON string value and is expanded only
     # inside the trusted Backend. Its private resolved content never goes to UI.
@@ -70,47 +81,90 @@ async def _expand(db: AsyncSession, block_id: str, expected_block_revision: int 
 
 
 async def _compose(db: AsyncSession, saved: dict, bindings: list[dict], *,
-                   extra: tuple[str, object] | None = None) -> list[dict]:
+                   extra: tuple[str, object, str, str | None, str | None] | None = None) -> list[dict]:
     original = decode_native_entries(saved["encrypted_native_config"])
-    parts = []
+    parts: list[tuple[str, object]] = []
+    overlays: list[tuple[str, str, object]] = []
     for binding in bindings:
-        kind, material, _ = await _expand(db, binding["block_id"], binding["pinned_revision"])
-        parts.append((kind, material))
+        mode = binding["insertion_mode"]
+        pointer = binding["target_pointer"]
+        check_overlay(mode, pointer)
+        if mode != "append" and (pointer is None or binding["target_identity"] != target_identity(original, pointer)):
+            raise BindingConflict("Protected native preset target identity changed; reattach the binding")
+        kind, material, _ = await _expand(
+            db, binding["block_id"], binding["pinned_revision"], append=mode == "append",
+        )
+        if mode == "append":
+            parts.append((kind, material))
+        else:
+            if pointer is None:
+                raise BindingConflict("Protected native preset target is missing")
+            overlays.append((pointer, mode, material))
     if extra is not None:
-        parts.append(extra)
+        kind, material, mode, pointer, identity = extra
+        check_overlay(mode, pointer)
+        if mode != "append" and (pointer is None or identity != target_identity(original, pointer)):
+            raise BindingConflict("Protected native preset target identity changed; reload")
+        if mode == "append":
+            parts.append((kind, material))
+        else:
+            if pointer is None:
+                raise BindingConflict("Protected native preset target is missing")
+            overlays.append((pointer, mode, material))
     merged = merge_native_blocks(original, parts)
+    for pointer, mode, material in overlays:
+        merged = apply_overlay(merged, pointer=pointer, mode=mode, material=material)
+    # The source document remains independently valid. Expanded secrets never
+    # appear in public saved-Core GET, preview, or error responses.
+    from app.node_blazecore_native import validate_native_entries
+    validate_native_entries(merged, {})
     publication = decode_xhttp_publications(saved["encrypted_xhttp_publications"])
     validate_xhttp_publications(merged, publication)
     return merged
 
 
 async def preview_attach(db: AsyncSession, config_id: str,
-                         config_revision: int, block_id: str, block_revision: int) -> dict:
+                         config_revision: int, block_id: str, block_revision: int, *,
+                         insertion_mode: str = "append", target_pointer: str | None = None) -> dict:
+    check_overlay(insertion_mode, target_pointer)
     saved = await cores.saved_row(db, config_id)
     if saved is None or saved["revision"] != config_revision:
         raise BindingConflict("Saved Core changed; reload before attaching preset")
     bindings = await cores.list_preset_bindings(db, config_id)
     if any(row["block_id"] == block_id for row in bindings):
         raise BindingConflict("Preset is already attached to this Core")
-    kind, material, block = await _expand(db, block_id, block_revision)
-    await _compose(db, saved, bindings, extra=(kind, material))
+    if target_pointer is not None and any(row["target_pointer"] == target_pointer for row in bindings):
+        raise BindingConflict("Target already contains a protected preset overlay")
+    identity = (target_identity(decode_native_entries(saved["encrypted_native_config"]), target_pointer)
+                if target_pointer is not None else None)
+    kind, material, block = await _expand(db, block_id, block_revision, append=insertion_mode == "append")
+    await _compose(db, saved, bindings, extra=(kind, material, insertion_mode, target_pointer, identity))
     return {
         "config_id": config_id, "core_revision": config_revision,
         "block_id": block_id, "block_revision": block["revision"],
         "block_name": block["name"], "kind": kind, "engine": block["engine"],
-        "added_entries": public_native_block_names(kind, material),
+        "added_entries": public_native_block_names(kind, material) if insertion_mode == "append" else [],
+        "insertion_mode": insertion_mode, "target_pointer": target_pointer,
         "runtime_state": "not_queued", "requires_manual_node_apply": True,
     }
 
 
 async def attach(db: AsyncSession, config_id: str, config_revision: int,
-                 block_id: str, block_revision: int, *, pin: bool) -> dict:
+                 block_id: str, block_revision: int, *, pin: bool,
+                 insertion_mode: str = "append", target_pointer: str | None = None) -> dict:
     await begin_immediate_if_sqlite(db)
-    preview = await preview_attach(db, config_id, config_revision, block_id, block_revision)
+    preview = await preview_attach(db, config_id, config_revision, block_id, block_revision,
+                                   insertion_mode=insertion_mode, target_pointer=target_pointer)
+    saved = await cores.saved_row(db, config_id)
+    if saved is None:
+        raise BindingConflict("Saved BlazeCore configuration no longer exists")
+    identity = (target_identity(decode_native_entries(saved["encrypted_native_config"]), target_pointer)
+                if target_pointer is not None else None)
     try:
         changed = await cores.insert_preset_binding(
             db, config_id=config_id, expected_revision=config_revision, block_id=block_id,
             pinned_revision=block_revision if pin else None,
+            insertion_mode=insertion_mode, target_pointer=target_pointer, target_identity=identity,
         )
     except IntegrityError:
         await db.rollback()

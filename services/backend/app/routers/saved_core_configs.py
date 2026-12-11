@@ -184,6 +184,8 @@ class PresetBindingAttachInput(BaseModel):
     block_id: UUID
     expected_block_revision: int = Field(strict=True, ge=1)
     pin: bool = True
+    insertion_mode: Literal["append", "replace", "merge", "concat"] = "append"
+    target_pointer: str | None = Field(default=None, max_length=256)
 
 
 class NativeEntriesAppendInput(BaseModel):
@@ -312,6 +314,8 @@ async def list_blazecore_preset_bindings(
         return await list_saved_bindings(db, str(config_id))
     except BindingConflict as exc:
         raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, "Protected native configuration is unavailable") from exc
 
 
 @router.post("/{config_id}/preset-bindings/preview")
@@ -325,7 +329,8 @@ async def preview_blazecore_preset_binding(
 
     try:
         return await preview_attach(db, str(config_id), body.expected_revision,
-                                    str(body.block_id), body.expected_block_revision)
+                                    str(body.block_id), body.expected_block_revision,
+                                    insertion_mode=body.insertion_mode, target_pointer=body.target_pointer)
     except BindingConflict as exc:
         raise HTTPException(409, str(exc)) from exc
     except (ValueError, CompositionError) as exc:
@@ -343,7 +348,8 @@ async def attach_blazecore_preset_binding(
 
     try:
         return await attach(db, str(config_id), body.expected_revision,
-                            str(body.block_id), body.expected_block_revision, pin=body.pin)
+                            str(body.block_id), body.expected_block_revision, pin=body.pin,
+                            insertion_mode=body.insertion_mode, target_pointer=body.target_pointer)
     except BindingConflict as exc:
         raise HTTPException(409, str(exc)) from exc
     except (ValueError, CompositionError) as exc:

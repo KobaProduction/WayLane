@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { readFileSync } from 'node:fs'
+
+const read = (file: string) => readFileSync(`src/features/core-editor/components/blaze/${file}`, 'utf8')
+
+test('Native overlays use the protected binding API, not unexpanded native JSON', () => {
+  const panel = read('blazecore-presets-section.tsx')
+  const native = read('blazecore-native-templates-section.tsx')
+  assert.ok(panel.includes('insertion_mode: placement'))
+  assert.ok(panel.includes('target_pointer: targetPointer.trim()'))
+  assert.ok(panel.includes('validNativePresetPointer'))
+  assert.ok(panel.includes('overlay_compatible'))
+  assert.ok(panel.includes('preview.target_pointer'))
+  assert.ok(panel.includes('presetPointerDescription'))
+  assert.ok(panel.includes('/preset-bindings'))
+  assert.ok(native.includes('?tab=presets'))
+  assert.ok(native.includes('presetNativeOverlayLink'))
+  assert.ok(!panel.includes('encrypted_document'))
+  assert.ok(!panel.includes('private_key'))
+})
+
+test('Native overlay UI provides labels across the four supported locales', () => {
+  for (const language of ['en', 'ru', 'fa', 'zh']) {
+    const labels = JSON.parse(readFileSync(`public/statics/locales/${language}.json`, 'utf8')).coreEditor.blaze
+    for (const key of ['presetPlacement', 'presetPlacementAppend', 'presetPlacementReplace',
+      'presetPlacementMerge', 'presetPlacementConcat', 'presetPointer', 'presetPointerDescription',
+      'presetPointerEntry', 'presetPointerChoose', 'presetPointerInvalid', 'presetNativeOverlayLink']) {
+      assert.ok(labels[key]?.trim(), `${language}: ${key}`)
+    }
+  }
+})

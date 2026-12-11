@@ -126,7 +126,10 @@ async def copy_saved(db: AsyncSession, config_id: str, expected_revision: int,
     for binding in current_bindings:
         await db.execute(insert(blazecore_preset_bindings).values(
             config_id=identifier, block_id=binding["block_id"],
-            pinned_revision=binding["pinned_revision"], created_at=now,
+            pinned_revision=binding["pinned_revision"],
+            insertion_mode=binding["insertion_mode"], target_pointer=binding["target_pointer"],
+            target_identity=binding["target_identity"],
+            created_at=now,
         ))
     await db.commit()
     return {"id": identifier, "name": name, "revision": 1,
@@ -174,6 +177,7 @@ async def list_preset_bindings(db: AsyncSession, config_id: str) -> list[dict]:
     blocks = composable_preset_blocks
     rows = (await db.execute(select(
         bindings.c.block_id, bindings.c.pinned_revision, bindings.c.created_at,
+        bindings.c.insertion_mode, bindings.c.target_pointer, bindings.c.target_identity,
         blocks.c.name.label("block_name"), blocks.c.kind.label("block_kind"),
         blocks.c.engine.label("block_engine"), blocks.c.revision.label("block_revision"),
     ).join(blocks, blocks.c.id == bindings.c.block_id).where(
@@ -184,7 +188,9 @@ async def list_preset_bindings(db: AsyncSession, config_id: str) -> list[dict]:
 
 async def insert_preset_binding(db: AsyncSession, *, config_id: str,
                                 expected_revision: int, block_id: str,
-                                pinned_revision: int | None) -> bool:
+                                pinned_revision: int | None, insertion_mode: str = "append",
+                                target_pointer: str | None = None,
+                                target_identity: str | None = None) -> bool:
     result = await db.execute(update(blazecore_saved_configs).where(
         blazecore_saved_configs.c.id == config_id,
         blazecore_saved_configs.c.revision == expected_revision,
@@ -194,7 +200,8 @@ async def insert_preset_binding(db: AsyncSession, *, config_id: str,
         return False
     await db.execute(insert(blazecore_preset_bindings).values(
         config_id=config_id, block_id=block_id, pinned_revision=pinned_revision,
-        created_at=datetime.now(UTC),
+        insertion_mode=insertion_mode, target_pointer=target_pointer,
+        target_identity=target_identity, created_at=datetime.now(UTC),
     ))
     await db.commit()
     return True

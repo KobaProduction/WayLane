@@ -33,6 +33,15 @@ function pointerTokens(pointer: string): string[] {
   })
 }
 
+/** Safe target syntax for attaching a protected block to saved Native JSON. */
+export function validNativePresetPointer(pointer: string): boolean {
+  if (pointer.length > 256) return false
+  try {
+    const tokens = pointerTokens(pointer)
+    return tokens.length > 0 && /^(?:0|[1-9]\d*)$/.test(tokens[0])
+  } catch { return false }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
