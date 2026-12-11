@@ -69,6 +69,25 @@ class UpdateManagedXhttpInput(BaseModel):
     path: str = Field(min_length=1, max_length=256)
 
 
+class NativeEntriesAppendInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(strict=True, ge=1)
+    entries: list[dict] = Field(min_length=1, max_length=3)
+
+
+class NativeGroupPolicyInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(strict=True, ge=1)
+    strategy: Literal["round-robin", "selector"]
+    default: str | None = Field(default=None, max_length=128)
+
+
+class NativeEntryReplaceInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(strict=True, ge=1)
+    entry: dict
+
+
 class NativeRouteLinkInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(strict=True, ge=1)
@@ -204,6 +223,58 @@ async def patch_saved_managed_xhttp(
         return await application.update_managed_xhttp(
             db, str(config_id), body.expected_revision, entry_name,
             body.bind_host, body.port, body.path,
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.put("/{config_id}/native-entries/{kind}/{entry_name}")
+async def replace_blazecore_native_entry(
+    config_id: UUID, kind: Literal["listener", "group"], entry_name: str,
+    body: NativeEntryReplaceInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    """Explicit replacement of one sealed native entry; existing secrets are not projected."""
+    try:
+        return await application.replace_saved_native_entry(
+            db, str(config_id), body.expected_revision, kind, entry_name, body.entry,
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.patch("/{config_id}/egress-groups/{group_name}/policy")
+async def patch_blazecore_egress_policy(
+    config_id: UUID, group_name: str, body: NativeGroupPolicyInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.update_saved_native_group_policy(
+            db, str(config_id), body.expected_revision, group_name,
+            body.strategy, body.default,
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/{config_id}/native-entries", status_code=201)
+async def append_blazecore_native_entries(
+    config_id: UUID, body: NativeEntriesAppendInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    """Append only; original encrypted credentials and published endpoints survive."""
+    try:
+        return await application.append_saved_native_entries(
+            db, str(config_id), body.expected_revision, body.entries,
         )
     except application.SavedConfigurationError as exc:
         raise HTTPException(409, str(exc)) from exc

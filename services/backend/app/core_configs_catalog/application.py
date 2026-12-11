@@ -6,6 +6,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core_configs_catalog import repository
 from app.core_configs_catalog.domain import (
+    append_native_operator_entries,
+    change_native_group_policy,
     configuration_name,
     editable_managed_xhttp,
     linked_native_route,
@@ -15,6 +17,7 @@ from app.core_configs_catalog.domain import (
     public_local_proxies,
     public_managed_xhttp,
     public_native_routes,
+    replace_native_operator_entry,
 )
 from app.node_blazecore_native import (
     BlazeNativeEditorInput,
@@ -83,7 +86,8 @@ async def _write_native_document(db: AsyncSession, row: dict, entries: list[dict
     validate_xhttp_publications(entries, publications)
     summary = {"listener_count": len(names), "names": names,
                "ports": [int(entry["address"].rsplit(":", 1)[-1])
-                         for entry in entries if "name" in entry and "address" in entry]}
+                         for entry in entries if "name" in entry and "address" in entry],
+               "groups": sorted(entry["client_group"] for entry in entries if "client_group" in entry)}
     blob = encrypt_private_key(json.dumps(entries, ensure_ascii=False,
                                          separators=(",", ":"), sort_keys=True, allow_nan=False))
     if not await repository.replace_saved_entries(db, row["id"], row["revision"], blob, summary):
@@ -195,4 +199,38 @@ async def update_saved_native_route(db: AsyncSession, config_id: str, revision: 
         raise SavedConfigurationError("Configuration changed or does not exist")
     entries = decode_native_entries(row["encrypted_native_config"])
     changed = linked_native_route(entries, inbound_name, mode, group_name)
+    return await _write_native_document(db, row, changed)
+
+
+async def append_saved_native_entries(db: AsyncSession, config_id: str,
+                                      revision: int, additions: list[dict]) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Saved configuration changed or does not exist")
+    current = decode_native_entries(row["encrypted_native_config"])
+    entries = append_native_operator_entries(current, additions)
+    return await _write_native_document(db, row, entries)
+
+
+async def update_saved_native_group_policy(db: AsyncSession, config_id: str,
+                                           revision: int, name: str,
+                                           strategy: str, default: str | None) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Saved configuration changed or does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    changed = change_native_group_policy(entries, name, strategy, default)
+    return await _write_native_document(db, row, changed)
+
+
+async def replace_saved_native_entry(db: AsyncSession, config_id: str,
+                                     revision: int, kind: str, name: str,
+                                     replacement: dict) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Saved configuration changed or does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    changed = replace_native_operator_entry(
+        entries, kind=kind, name=name, replacement=replacement,
+    )
     return await _write_native_document(db, row, changed)

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
 import { Plus, RefreshCw } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -8,6 +9,7 @@ import { CoreEditorDataTable } from '@/features/core-editor/components/shared/co
 import { $fetch } from '@/service/http'
 import { nativeInboundRows, type NativeInboundRow } from './inbound-list'
 import { BlazeCoreLocalProxyDialog, type ProxyEntry } from './local-proxy-editor'
+import type { NativeTemplateType } from '@/features/nodes/components/native-editor-templates'
 import { BlazeCoreXhttpDialog, type XhttpListener } from './xhttp-editor'
 
 type Snapshot = { revision: number; proxies: ProxyEntry[]; xhttp: XhttpListener[] }
@@ -15,21 +17,26 @@ type ActiveDialog =
   | { kind: 'local'; item: ProxyEntry | 'new'; newKind?: ProxyEntry['kind'] }
   | { kind: 'xhttp'; item: XhttpListener | 'new' }
 
-const columns: ColumnDef<NativeInboundRow, unknown>[] = [
-  { accessorKey: 'name', header: 'Название', cell: ({ row }) => <span className="break-all font-medium">{row.original.name}</span> },
-  { accessorKey: 'protocol', header: 'Протокол', cell: ({ row }) => <span className="text-xs">{row.original.protocol}</span> },
-  { accessorKey: 'address', header: 'Адрес', cell: ({ row }) => <span className="break-all font-mono text-xs">{row.original.address}</span> },
-  { accessorKey: 'detail', header: 'Настройки', cell: ({ row }) => <span className="break-words text-xs text-muted-foreground">{row.original.detail}</span> },
-]
 
 /** Single PasarGuard inbound list with protected native protocol adapters. */
-export function BlazeCoreInboundsSection({ configId, sourceRevision, nativeSummary, onSaved, onDirtyChange }: {
+export function BlazeCoreInboundsSection({ configId, sourceRevision, nativeSummary, canEdit, onSaved, onDirtyChange, onCreateTemplate }: {
   configId: string
   sourceRevision: number
   nativeSummary: { listener_count?: number; names?: string[] } | null
+  canEdit: boolean
   onSaved: () => void
   onDirtyChange: (dirty: boolean) => void
+  onCreateTemplate: (template: NativeTemplateType) => void
 }) {
+  const { t } = useTranslation()
+  const tr = (key: string, values?: Record<string, number | string>) => t(`coreEditor.blaze.${key}`, values)
+const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
+  { accessorKey: 'name', header: tr('outboundName'), cell: ({ row }) => <span className="break-all font-medium">{row.original.name}</span> },
+  { accessorKey: 'protocol', header: tr('routeProtocol'), cell: ({ row }) => <span className="text-xs">{row.original.protocol}</span> },
+  { accessorKey: 'address', header: tr('inboundAddress'), cell: ({ row }) => <span className="break-all font-mono text-xs">{row.original.address}</span> },
+  { accessorKey: 'detail', header: tr('inboundSettings'), cell: ({ row }) => <span className="break-words text-xs text-muted-foreground">{row.original.detail}</span> },
+], [t])
+
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
@@ -65,6 +72,7 @@ export function BlazeCoreInboundsSection({ configId, sourceRevision, nativeSumma
 
   function openRow(row: NativeInboundRow) {
     if (!snapshot) return
+    if (!canEdit) { setInspect(row); return }
     if (row.kind === 'other') { setInspect(row); return }
     if (row.kind === 'local') {
       const item = snapshot.proxies.find(entry => entry.name === row.name)
@@ -80,59 +88,63 @@ export function BlazeCoreInboundsSection({ configId, sourceRevision, nativeSumma
     onSaved()
   }
 
-  return <section className="min-w-0 space-y-3" aria-label="Входящие соединения BlazeCore">
+  return <section className="min-w-0 space-y-3" aria-label={tr('inboundAria')}>
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
       <div>
-        <h2 className="text-base font-semibold">Входящие соединения</h2>
-        <p className="text-xs text-muted-foreground">Нативные listener’ы выбранной конфигурации. Сохранение не применяет изменения к Node.</p>
+        <h2 className="text-base font-semibold">{tr('inboundTitle')}</h2>
+        <p className="text-xs text-muted-foreground">{tr('inboundDescription')}</p>
       </div>
       <Button type="button" size="sm" variant="outline" disabled={loading || !!editing} onClick={() => void load()}>
-        <RefreshCw className="me-2 size-4" aria-hidden />Обновить список
+        <RefreshCw className="me-2 size-4" aria-hidden />{tr('inboundReload')}
       </Button>
     </div>
     {error && <div role="alert" className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">
-      Не удалось получить согласованную ревизию native-конфигурации. Повторите загрузку.
+      {tr('inboundLoadError')}
     </div>}
-    {loading && <p role="status" className="text-sm text-muted-foreground">Загрузка native inbound…</p>}
+    {loading && <p role="status" className="text-sm text-muted-foreground">{tr('inboundLoading')}</p>}
     {snapshot && !loading && <>
       <CoreEditorDataTable columns={columns} data={rows}
         getRowId={entry => entry.name} getSearchableText={entry => `${entry.name} ${entry.protocol} ${entry.address} ${entry.detail}`}
-        onRowClick={openRow} canEditRow={row => row.editable} enableSelection={false}
-        getRowActions={row => row.editable ? [] : [{ key: 'info', label: 'Почему недоступно', onSelect: () => setInspect(row) }]}
-        emptyLabel="В документе пока нет входящих соединений." searchPlaceholder="Поиск inbound…"
-        toolbarActions={<DropdownMenu>
+        onRowClick={openRow} canEditRow={row => canEdit && row.editable} enableSelection={false}
+        getRowActions={row => canEdit && row.editable ? [] : [{ key: 'info', label: tr('routeWhyDisabled'), onSelect: () => setInspect(row) }]}
+        emptyLabel={tr('inboundEmpty')} searchPlaceholder={tr('inboundSearch')}
+        toolbarActions={canEdit ? <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button type="button" size="sm"><Plus className="me-2 size-4" aria-hidden />Добавить inbound</Button>
+            <Button type="button" size="sm"><Plus className="me-2 size-4" aria-hidden />{tr('inboundAdd')}</Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem onSelect={() => setEditing({ kind: 'local', item: 'new', newKind: 'mixed' })}>Mixed (HTTP + SOCKS5)</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => setEditing({ kind: 'local', item: 'new', newKind: 'socks' })}>SOCKS5</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => setEditing({ kind: 'xhttp', item: 'new' })}>VLESS / XHTTP (packet-up)</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onCreateTemplate('wireguard-server')}>WireGuard · inbound</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onCreateTemplate('amneziawg-server')}>AmneziaWG · inbound</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onCreateTemplate('reality-server')}>REALITY / VLESS · inbound</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onCreateTemplate('hysteria2-server')}>Hysteria2 · inbound</DropdownMenuItem>
           </DropdownMenuContent>
-        </DropdownMenu>}
+        </DropdownMenu> : undefined}
       />
       {(nativeSummary?.listener_count ?? rows.length) > rows.length && <p role="status" className="text-xs text-muted-foreground">
-        Сохранено native listener’ов: {nativeSummary?.listener_count}. Полный список можно просмотреть после загрузки актуальной ревизии.
+        {tr('inboundPartial', { count: nativeSummary?.listener_count ?? 0 })}
       </p>}
       {snapshot.revision !== sourceRevision && <p role="status" className="text-xs text-muted-foreground">
-        Получена ревизия v{snapshot.revision}; заголовок документа обновится после повторной загрузки.
+        {tr('inboundStale', { revision: snapshot.revision })}
       </p>}
     </>}
-    {editing?.kind === 'local' && snapshot && <BlazeCoreLocalProxyDialog
+    {canEdit && editing?.kind === 'local' && snapshot && <BlazeCoreLocalProxyDialog
       key={`local:${editing.item === 'new' ? editing.newKind : editing.item.name}`}
       configId={configId} revision={snapshot.revision} item={editing.item} kind={editing.newKind}
       onClose={() => setEditing(null)} onSaved={saved} onDirtyChange={onDirtyChange} />}
-    {editing?.kind === 'xhttp' && snapshot && <BlazeCoreXhttpDialog
+    {canEdit && editing?.kind === 'xhttp' && snapshot && <BlazeCoreXhttpDialog
       key={`xhttp:${editing.item === 'new' ? 'new' : editing.item.name}`}
       configId={configId} revision={snapshot.revision} item={editing.item}
       onClose={() => setEditing(null)} onSaved={saved} onDirtyChange={onDirtyChange} />}
     <Dialog open={inspect !== null} onOpenChange={open => { if (!open) setInspect(null) }}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Нативный inbound: {inspect?.name}</DialogTitle>
-          <DialogDescription>Этот listener сохранён в защищённом документе, но для его протокола ещё нет совместимого безопасного редактора. Применённые настройки и ключи не изменены.</DialogDescription>
+          <DialogTitle>{tr('inboundInspectTitle', { name: inspect?.name ?? '' })}</DialogTitle>
+          <DialogDescription>{tr('inboundInspectDescription')}</DialogDescription>
         </DialogHeader>
-        <DialogFooter><Button type="button" variant="outline" onClick={() => setInspect(null)}>Закрыть</Button></DialogFooter>
+        <DialogFooter><Button type="button" variant="outline" onClick={() => setInspect(null)}>{tr('routeClose')}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   </section>

@@ -172,11 +172,66 @@ def _native_route_rule(entry: dict) -> dict | None:
     return None
 
 
+def _native_named_members(entry: dict) -> list[str]:
+    """Project only operator-given member names, never endpoint/credential fields."""
+    chains = entry.get("client_chains")
+    if not isinstance(chains, list):
+        return []
+    names = []
+    for child in chains[:16]:
+        if not isinstance(child, dict):
+            continue
+        label = child.get("name")
+        if not isinstance(label, str):
+            route = child.get("chain")
+            if isinstance(route, list) and route and isinstance(route[0], dict):
+                label = route[0].get("name")
+        if isinstance(label, str) and label and label not in names:
+            names.append(label)
+    return names
+
+
+def _native_protocol_layers(protocol: Any, depth: int = 0) -> list[str]:
+    """Follow protocol wrapping order without publishing any option values."""
+    if not isinstance(protocol, dict) or depth > 7:
+        return []
+    kind = protocol.get("type")
+    layers = [kind] if isinstance(kind, str) else []
+    return layers + _native_protocol_layers(protocol.get("protocol"), depth + 1)
+
+
+def _native_public_group_paths(entry: dict) -> list[dict]:
+    """Project actual ordered candidate chains, not an alphabetic set of protocols."""
+    candidates = entry.get("client_chains")
+    if not isinstance(candidates, list):
+        return []
+    result = []
+    for index, candidate in enumerate(candidates[:16]):
+        if not isinstance(candidate, dict) or not isinstance(candidate.get("chain"), list):
+            continue
+        route = candidate["chain"][:12]
+        if not route or not all(isinstance(item, dict) for item in route):
+            continue
+        first = route[0]
+        member = candidate.get("name") or first.get("name")
+        if not isinstance(member, str) or not member:
+            member = f"Path {index + 1}"
+        result.append({
+            "member": member,
+            "hops": [_native_protocol_layers(item.get("protocol")) for item in route],
+        })
+    return result
+
+
 def public_native_routes(entries: list[dict]) -> dict:
     """Build a credential-free routing topology for the PasarGuard editor."""
     groups = [{
         "name": entry["client_group"], "strategy": entry.get("type", "round-robin"),
         "protocols": sorted(_native_egress_protocols(entry.get("client_chains", entry.get("client_chain")))),
+        "default": entry.get("default") if isinstance(entry.get("default"), str) else None,
+        "members": _native_named_members(entry),
+        "editable_policy": entry.get("type", "round-robin") in {"selector", "round-robin"},
+        "paths": _native_public_group_paths(entry),
     } for entry in entries if isinstance(entry, dict) and isinstance(entry.get("client_group"), str)]
     group_names = {group["name"] for group in groups}
     inbounds = []
@@ -217,4 +272,72 @@ def linked_native_route(entries: list[dict], inbound_name: str,
     changed = deepcopy(entries)
     rule = next(entry for entry in changed if entry.get("name") == inbound_name)["rules"][0]
     rule["client_chain"] = group_name if mode == "group" else {"protocol": {"type": "direct"}}
+    return changed
+
+
+def change_native_group_policy(entries: list[dict], name: str,
+                               strategy: str, default: str | None) -> list[dict]:
+    """Change only routing strategy metadata, keeping every credential byte intact."""
+    if strategy not in {"round-robin", "selector"}:
+        raise ValueError("Unsupported editable native group strategy")
+    matches = [entry for entry in entries if entry.get("client_group") == name]
+    if len(matches) != 1 or matches[0].get("type", "round-robin") not in {"round-robin", "selector"}:
+        raise ValueError("Native client group is not editable with the policy selector")
+    members = _native_named_members(matches[0])
+    if strategy == "selector":
+        if not members or not isinstance(default, str) or default not in members:
+            raise ValueError("Selector default must match an existing named chain")
+    elif default is not None:
+        raise ValueError("Round-robin cannot have a selector default")
+    result = deepcopy(entries)
+    target = next(item for item in result if item.get("client_group") == name)
+    target["type"] = strategy
+    if strategy == "selector":
+        target["default"] = default
+    else:
+        target.pop("default", None)
+    return result
+
+
+def _reject_native_unresolved_tokens(value: Any) -> None:
+    """Native write paths must never persist an unexpanded template as a secret."""
+    if isinstance(value, str) and value.startswith("REPLACE_WITH_"):
+        raise ValueError("Replace example credentials and keys before saving")
+    if isinstance(value, str) and ("%preset:" in value or "%{preset:" in value):
+        raise ValueError("Native reference expansion is not available for saved document writes")
+    if isinstance(value, dict):
+        for item in value.values():
+            _reject_native_unresolved_tokens(item)
+    elif isinstance(value, list):
+        for item in value:
+            _reject_native_unresolved_tokens(item)
+
+
+def append_native_operator_entries(entries: list[dict], additions: list[dict]) -> list[dict]:
+    """Append operator-owned native blocks without reading existing secrets in UI."""
+    if not additions or len(additions) > 3 or any(not isinstance(item, dict) for item in additions):
+        raise ValueError("Import 1–3 native entries at a time")
+    _reject_native_unresolved_tokens(additions)
+    return deepcopy(entries) + deepcopy(additions)
+
+
+def replace_native_operator_entry(entries: list[dict], *, kind: str,
+                                  name: str, replacement: dict) -> list[dict]:
+    """Explicit full replacement, never patching private keys from a redacted draft.
+
+    The operator must supply every required field again; the same logical
+    listener/client-group identity is preserved for inbound routing references.
+    """
+    if kind not in {"listener", "group"} or not isinstance(replacement, dict):
+        raise ValueError("Expected an explicit supported native entry replacement")
+    key = "name" if kind == "listener" else "client_group"
+    other = "client_group" if kind == "listener" else "name"
+    if replacement.get(key) != name or other in replacement:
+        raise ValueError("Replacement entry must preserve its native identity and kind")
+    matches = [index for index, value in enumerate(entries) if value.get(key) == name]
+    if len(matches) != 1:
+        raise ValueError("Selected native entry does not exist or is ambiguous")
+    _reject_native_unresolved_tokens(replacement)
+    changed = deepcopy(entries)
+    changed[matches[0]] = deepcopy(replacement)
     return changed

@@ -1,7 +1,19 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useBeforeUnload, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router'
-import { ArrowDownToLine, ArrowLeft, RefreshCw, Server, Waypoints } from 'lucide-react'
+import { ArrowLeft, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Badge } from '@/components/ui/badge'
+import PageHeader from '@/components/layout/page-header'
+import { StickySaveBar } from '@/features/core-editor/components/shell/sticky-save-bar'
+import { BlazeCorePresetsSection } from '@/features/core-editor/components/blaze/blazecore-presets-section'
+import { BLAZE_CORE_SECTION_NAV } from '@/features/core-editor/kit/core-section-nav'
+import type { BlazeCoreSection } from '@/features/core-editor/kit/core-section-nav'
+import { BlazeCoreOutboundsSection } from '@/features/core-editor/components/blaze/blazecore-outbounds-section'
+import { BlazeCoreNativeTemplatesSection } from '@/features/core-editor/components/blaze/blazecore-native-templates-section'
+import { NATIVE_TEMPLATE_TYPES, type NativeTemplateType } from '@/features/nodes/components/native-editor-templates'
+import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -34,14 +46,22 @@ export default function BlazeCoreDocumentPage() {
   const { coreId } = useParams<{ coreId: string }>()
   const navigate = useNavigate()
   const { admin } = useAdmin()
+  const { t } = useTranslation()
+  const tr = (key: string, values?: Record<string, number | string>) => t(`coreEditor.blaze.${key}`, values)
   const canEdit = hasPermission(admin, 'cores', 'update')
   const canReadNodes = hasPermission(admin, 'nodes', 'read')
   const [params, setParams] = useSearchParams()
-  const tab = canReadNodes && params.get('tab') === 'assignments' ? 'assignments' : params.get('tab') === 'routing' ? 'routing' : 'inbounds'
+  const tab = BLAZE_CORE_SECTION_NAV.some(item => item.id === params.get('tab') && (item.id !== 'assignments' || canReadNodes))
+    ? params.get('tab') as BlazeCoreSection : 'inbounds'
   const [saved, setSaved] = useState<Saved | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
   const [editorDirty, setEditorDirty] = useState(false)
+  const [nameDraft, setNameDraft] = useState('')
+  const [savingName, setSavingName] = useState(false)
+  const nameTouched = useRef(false)
+  const nameDirty = saved !== null && nameDraft !== saved.name
+  const dirty = nameDirty || editorDirty
   const [assignments, setAssignments] = useState<Assignment[]>([])
   const [assignmentsLoading, setAssignmentsLoading] = useState(false)
   const [assignmentsError, setAssignmentsError] = useState(false)
@@ -50,7 +70,11 @@ export default function BlazeCoreDocumentPage() {
   const load = useCallback(async () => {
     setLoading(true)
     setLoadError(false)
-    try { setSaved(await $fetch<Saved>(url)) }
+    try {
+      const next = await $fetch<Saved>(url)
+      setSaved(next)
+      if (!nameTouched.current) setNameDraft(next.name)
+    }
     catch { setLoadError(true) }
     finally { setLoading(false) }
   }, [url])
@@ -66,93 +90,151 @@ export default function BlazeCoreDocumentPage() {
   }, [canReadNodes, url])
   useEffect(() => { if (tab === 'assignments') void refreshAssignments() }, [tab, refreshAssignments])
 
-  const blocker = useBlocker(({ currentLocation, nextLocation }) => editorDirty &&
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty &&
     (currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search))
   useBeforeUnload(useCallback(event => {
-    if (editorDirty) { event.preventDefault(); event.returnValue = '' }
-  }, [editorDirty]))
+    if (dirty || savingName) { event.preventDefault(); event.returnValue = '' }
+  }, [dirty, savingName]))
 
   function selectTab(next: string) {
-    if (editorDirty || next === tab) return
+    if (dirty || next === tab) return
     setParams(previous => {
       const query = new URLSearchParams(previous)
-      if (next === 'assignments' || next === 'routing') query.set('tab', next)
+      if (next !== 'inbounds') query.set('tab', next)
       else query.delete('tab')
+      query.delete('template')
       return query
     })
   }
 
-  const header = <div className="flex min-w-0 flex-wrap items-start gap-3">
-    <Button type="button" variant="ghost" size="icon" className="shrink-0" aria-label="Назад к VPN-конфигурациям"
-      onClick={() => navigate('/nodes/cores?engine=blazecore')}><ArrowLeft className="size-5" /></Button>
-    <div className="min-w-0 flex-1">
-      <h1 className="break-words text-lg font-semibold">{saved?.name ?? 'Конфигурация BlazeCore'}</h1>
-      <p className="text-xs text-muted-foreground">BlazeCore · {saved ? `документ v${saved.revision}` : 'сохранённая конфигурация'} · не применяется к Node автоматически</p>
+  function startNativeTemplate(template: NativeTemplateType) {
+    if (dirty || !canEdit) return
+    setParams(previous => {
+      const query = new URLSearchParams(previous)
+      query.set('tab', 'advanced')
+      query.set('template', template)
+      return query
+    })
+  }
+
+  function discardName() {
+    if (!saved) return
+    setNameDraft(saved.name)
+    nameTouched.current = false
+  }
+
+  async function saveName() {
+    if (!saved || !nameDirty || !canEdit || editorDirty || savingName) return
+    if (!nameDraft.trim()) { toast.error(tr('pageNameRequired')); return }
+    setSavingName(true)
+    try {
+      const updated = await $fetch<{ id: string; name: string; revision: number }>(url, {
+        method: 'PATCH', body: { expected_revision: saved.revision, name: nameDraft.trim() },
+      })
+      nameTouched.current = false
+      setSaved({ ...saved, name: updated.name, revision: updated.revision })
+      setNameDraft(updated.name)
+      toast.success(tr('pageNameSaved'))
+    } catch { toast.error(tr('pageNameFailed')) }
+    finally { setSavingName(false) }
+  }
+
+  const header = <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+    <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
+      <Button type="button" variant="ghost" size="icon" className="h-11 w-11 shrink-0" aria-label={t('back', { defaultValue: 'Назад' })}
+        onClick={() => navigate('/nodes/cores?engine=blazecore')}><ArrowLeft className="size-5" /></Button>
+      <div className="grid min-w-0 flex-1 max-w-2xl grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:gap-3">
+        <Input aria-label={t('coreConfigModal.namePlaceholder', { defaultValue: 'Название Core' })}
+          className="h-10 font-medium" value={nameDraft} maxLength={128} disabled={!canEdit || savingName || !saved}
+          placeholder={saved ? saved.name : tr('pageFallbackName')}
+          onChange={event => { nameTouched.current = event.target.value !== saved?.name; setNameDraft(event.target.value) }} />
+        <Badge variant="outline" className="h-10 shrink-0 px-3 text-xs">BlazeCore</Badge>
+      </div>
     </div>
-    <Button variant="outline" size="sm" disabled={loading || editorDirty} onClick={() => void load()}>
-      <RefreshCw className="me-2 size-4" aria-hidden />Обновить
-    </Button>
   </div>
+
+  const headers: Record<BlazeCoreSection, { title: string; description: string }> = {
+    inbounds: { title: 'coreEditor.section.inbounds', description: 'coreEditor.blaze.inboundsHint' },
+    outbounds: { title: 'coreEditor.section.outbounds', description: 'coreEditor.blaze.outboundsHint' },
+    routing: { title: 'coreEditor.section.routing', description: 'coreEditor.blaze.routingHint' },
+    presets: { title: 'coreEditor.section.presets', description: 'coreEditor.blaze.presetsHint' },
+    advanced: { title: 'coreEditor.section.advanced', description: 'coreEditor.blaze.advancedHint' },
+    assignments: { title: 'coreEditor.blaze.assignments', description: 'coreEditor.blaze.assignmentsHint' },
+  }
+  const currentHeader = headers[tab]
 
   const main = <div className="space-y-4">
     {loadError && <div role="alert" className="space-y-3 rounded-md border border-destructive/40 p-4 text-sm">
-      <p>Не удалось открыть сохранённую конфигурацию. Документ удалён или недоступен.</p>
-      <Button type="button" variant="outline" size="sm" onClick={() => void load()}>Повторить запрос</Button>
+      <p>{tr('pageLoadError')}</p>
+      <Button type="button" variant="outline" size="sm" onClick={() => void load()}>{tr('pageRetry')}</Button>
     </div>}
-    {loading && !saved && <p role="status" className="text-sm text-muted-foreground">Загрузка конфигурации…</p>}
-    {saved && !loadError && tab === 'inbounds' && <>
-      {canEdit ? <BlazeCoreInboundsSection key={saved.id} configId={saved.id}
-        sourceRevision={saved.revision} nativeSummary={saved.native_summary}
-        onDirtyChange={setEditorDirty} onSaved={() => void load()} /> : <section className="space-y-3 rounded-md border p-4 text-sm">
-        <p className="text-muted-foreground">Для изменения требуется право редактирования Core. Доступно безопасное описание документа.</p>
-        <p>Native listener’ы: {saved.native_summary?.listener_count ?? 0}</p>
-        {!!saved.native_summary?.names?.length && <ul className="list-inside list-disc break-all text-muted-foreground">
-          {saved.native_summary.names.map(name => <li key={name}>{name}</li>)}
-        </ul>}
-      </section>}
-    </>}
+    {loading && !saved && <p role="status" className="text-sm text-muted-foreground">{tr('pageLoading')}</p>}
+    {saved && !loadError && tab === 'inbounds' && <BlazeCoreInboundsSection key={saved.id} configId={saved.id}
+      sourceRevision={saved.revision} nativeSummary={saved.native_summary} canEdit={canEdit}
+      onDirtyChange={setEditorDirty} onSaved={() => void load()} onCreateTemplate={startNativeTemplate} />}
+    {saved && !loadError && tab === 'outbounds' && <BlazeCoreOutboundsSection
+      configId={saved.id} sourceRevision={saved.revision} canEdit={canEdit}
+      onCreateTemplate={startNativeTemplate} onNavigateRouting={() => selectTab('routing')}
+      onDirtyChange={setEditorDirty} onSaved={() => void load()} />}
     {saved && !loadError && tab === 'routing' && <BlazeCoreRoutingSection key={saved.id}
       configId={saved.id} revision={saved.revision} canEdit={canEdit}
       onDirtyChange={setEditorDirty} onSaved={() => void load()} />}
+    {saved && !loadError && tab === 'presets' && <BlazeCorePresetsSection />}
+    {saved && !loadError && tab === 'advanced' && <BlazeCoreNativeTemplatesSection
+      configId={saved.id} revision={saved.revision} canEdit={canEdit}
+      initialTemplate={NATIVE_TEMPLATE_TYPES.find(value => value === params.get('template'))}
+      onDirtyChange={setEditorDirty} onSaved={() => void load()} />}
     {saved && !loadError && tab === 'assignments' && canReadNodes && <section className="space-y-3" aria-label="Использование конфигурации">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-medium">Назначенные серверы</h2>
-        <Button type="button" size="sm" variant="outline" disabled={assignmentsLoading} onClick={() => void refreshAssignments()}>Обновить назначения</Button>
+        <h2 className="font-medium">{tr('pageAssignedTitle')}</h2>
+        <Button type="button" size="sm" variant="outline" disabled={assignmentsLoading} onClick={() => void refreshAssignments()}>{tr('pageAssignedReload')}</Button>
       </div>
-      {assignmentsLoading && <p role="status" className="text-sm text-muted-foreground">Загрузка назначений…</p>}
-      {assignmentsError && <p role="alert" className="text-sm text-destructive">Не удалось загрузить назначения.</p>}
-      {!assignmentsLoading && !assignmentsError && assignments.length === 0 && <p className="rounded-md border p-4 text-sm text-muted-foreground">Документ ещё не назначен ни одному Node.</p>}
+      {assignmentsLoading && <p role="status" className="text-sm text-muted-foreground">{tr('pageAssignedLoading')}</p>}
+      {assignmentsError && <p role="alert" className="text-sm text-destructive">{tr('pageAssignedError')}</p>}
+      {!assignmentsLoading && !assignmentsError && assignments.length === 0 && <p className="rounded-md border p-4 text-sm text-muted-foreground">{tr('pageAssignedEmpty')}</p>}
       {!assignmentsLoading && !assignmentsError && assignments.map(item => <div key={item.node_uuid} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-md border p-3 text-sm">
         <Link className="break-words font-medium text-primary hover:underline" to={`/nodes/registry/${item.node_uuid}`}>{item.display_name}</Link>
-        <span className="text-xs text-muted-foreground">Документ v{item.source_config_revision} · Node {item.applied_revision}/{item.profile_revision} · {item.status}</span>
+        <span className="text-xs text-muted-foreground">{tr('pageAssignmentRevision', { version: item.source_config_revision, applied: item.applied_revision, profile: item.profile_revision, status: item.status })}</span>
       </div>)}
     </section>}
   </div>
 
   return <>
     <CoreEditorFrame header={header}
+      sectionHeader={<PageHeader title={currentHeader.title} description={currentHeader.description}
+        className="flex-wrap gap-x-3 gap-y-2 py-2.5 sm:gap-4 sm:py-4 md:pt-6" />}
       tabs={<CoreEditorSectionTabs
-        active={tab} onSelect={selectTab} label="Разделы редактора BlazeCore"
-        items={[
-          { id: 'inbounds', label: 'Входящие', icon: ArrowDownToLine, disabled: editorDirty },
-          { id: 'routing', label: 'Маршрутизация', icon: Waypoints, disabled: editorDirty },
-          ...(canReadNodes ? [{ id: 'assignments', label: 'Назначения', icon: Server, disabled: editorDirty }] : []),
-        ]}
+        active={tab} onSelect={selectTab} label={t('coreEditor.section.label', { defaultValue: 'Раздел редактора' })}
+        items={BLAZE_CORE_SECTION_NAV.filter(item => item.id !== 'assignments' || canReadNodes).map(item => ({
+          id: item.id, label: t(item.labelKey, { defaultValue: item.defaultLabel }), icon: item.icon,
+          disabled: dirty && item.id !== tab,
+        }))}
       />}
-      main={main}
-      footer={<div className="border-t px-4 py-3 text-xs text-muted-foreground">
-        Сохранение изменяет только документ BlazeCore. Применение к серверу — отдельная операция.
-      </div>}
+      main={<>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+          <span>{saved ? tr('nativeVersion', { revision: saved.revision }) : tr('pageFallbackName')}</span>
+          <Button type="button" variant="ghost" size="sm" disabled={loading || dirty || savingName}
+            onClick={() => void load()}><RefreshCw className="me-2 size-4" aria-hidden />{tr('routeReload')}</Button>
+        </div>
+        {main}
+      </>}
+      footer={nameDirty ? <StickySaveBar dirty canSave={canEdit && !editorDirty}
+        saveLabel={tr('pageSaveName')} saving={savingName} onSave={() => void saveName()}
+        onDiscard={discardName} onCancel={() => navigate('/nodes/cores?engine=blazecore')}
+        restartNodes={false} onRestartChange={() => {}} /> :
+        <div className="border-t px-4 py-3 text-xs text-muted-foreground">
+          {tr('pageSaveNotice')}
+        </div>}
     />
     <AlertDialog open={blocker.state === 'blocked'} onOpenChange={open => { if (!open && blocker.state === 'blocked') blocker.reset() }}>
       <AlertDialogContent>
-        <AlertDialogHeader><AlertDialogTitle>Закрыть без сохранения?</AlertDialogTitle>
-          <AlertDialogDescription>Изменения в открытой форме ещё не сохранены. Переход приведёт к их потере.</AlertDialogDescription></AlertDialogHeader>
-        <AlertDialogFooter><AlertDialogCancel>Продолжить редактирование</AlertDialogCancel>
+        <AlertDialogHeader><AlertDialogTitle>{tr('pageDiscardTitle')}</AlertDialogTitle>
+          <AlertDialogDescription>{tr('pageDiscardDescription')}</AlertDialogDescription></AlertDialogHeader>
+        <AlertDialogFooter><AlertDialogCancel>{tr('pageContinueEditing')}</AlertDialogCancel>
           <AlertDialogAction variant="destructive" onClick={event => {
             event.preventDefault()
             if (blocker.state === 'blocked') blocker.proceed()
-          }}>Не сохранять</AlertDialogAction></AlertDialogFooter>
+          }}>{tr('pageDiscard')}</AlertDialogAction></AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
   </>

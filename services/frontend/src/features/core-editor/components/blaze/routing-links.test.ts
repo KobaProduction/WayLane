@@ -4,8 +4,8 @@ import { nativeRoutingChoice, nativeRoutingDestination, nativeRoutingUpdate } fr
 import type { NativeGroup, NativeInboundRoute } from './routing-links'
 
 const groups: NativeGroup[] = [
-  { name: 'reality-egress', strategy: 'selector', protocols: ['reality', 'vless'] },
-  { name: 'wg-egress', strategy: 'round-robin', protocols: ['wireguard'] },
+  { name: 'reality-egress', strategy: 'selector', protocols: ['reality', 'vless'], default: 'edge-a', members: ['edge-a'], editable_policy: true, paths: [{ member: 'edge-a', hops: [['reality','vless']] }] },
+  { name: 'wg-egress', strategy: 'round-robin', protocols: ['wireguard'], default: null, members: [], editable_policy: true, paths: [] },
 ]
 const inbound: NativeInboundRoute = {
   name: 'wg-inbound', protocol: 'wireguard', mode: 'unassigned', group_name: null,

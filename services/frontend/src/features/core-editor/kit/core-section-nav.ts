@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
-import { ArrowDownToLine, ArrowUpFromLine, Braces, Cable, Globe, Link2, Layers, Scale, Waypoints, Webhook } from 'lucide-react'
+import { ArrowDownToLine, ArrowUpFromLine, Braces, Cable, Globe, Link2, Layers, Scale, Server, Waypoints, Webhook } from 'lucide-react'
 import type { WgCoreSection, XrayCoreSection } from '@/features/core-editor/state/core-editor-store'
 
 export type XraySectionNavItem = {
@@ -32,3 +32,17 @@ export const WG_CORE_SECTION_NAV: WgSectionNavItem[] = [
   { id: 'interface', labelKey: 'coreEditor.section.interface', defaultLabel: 'Interface', icon: Cable },
   { id: 'advanced', labelKey: 'coreEditor.section.advanced', defaultLabel: 'Advanced', icon: Braces },
 ]
+
+
+/** BlazeCore uses the very same PasarGuard editor navigation vocabulary.
+ * Engine-specific sections stay data-adapted, never Xray-JSON disguised as native. */
+export const BLAZE_CORE_SECTION_NAV = [
+  { id: 'inbounds', labelKey: 'coreEditor.section.inbounds', defaultLabel: 'Inbounds', icon: ArrowDownToLine },
+  { id: 'outbounds', labelKey: 'coreEditor.section.outbounds', defaultLabel: 'Outbounds', icon: ArrowUpFromLine },
+  { id: 'routing', labelKey: 'coreEditor.section.routing', defaultLabel: 'Routing', icon: Waypoints },
+  { id: 'presets', labelKey: 'coreEditor.section.presets', defaultLabel: 'Presets', icon: Layers },
+  { id: 'advanced', labelKey: 'coreEditor.section.advanced', defaultLabel: 'Advanced', icon: Braces },
+  { id: 'assignments', labelKey: 'coreEditor.blaze.assignments', defaultLabel: 'Assignments', icon: Server },
+] as const
+
+export type BlazeCoreSection = typeof BLAZE_CORE_SECTION_NAV[number]['id']

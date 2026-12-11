@@ -1,5 +1,13 @@
 /** Safe projection only. Never transfer BlazeCore native chain credentials to the browser. */
-export type NativeGroup = { name: string; strategy: string; protocols: string[] }
+export type NativeGroup = {
+  name: string
+  strategy: string
+  protocols: string[]
+  default: string | null
+  members: string[]
+  editable_policy: boolean
+  paths: Array<{ member: string; hops: string[][] }>
+}
 export type NativeInboundRoute = {
   name: string
   protocol: string
