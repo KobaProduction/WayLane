@@ -69,6 +69,58 @@ class UpdateManagedXhttpInput(BaseModel):
     path: str = Field(min_length=1, max_length=256)
 
 
+class AmneziaWGInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: Literal["3.1"] = "3.1"
+    s1: int = Field(strict=True, ge=0, le=1024)
+    s2: int = Field(strict=True, ge=0, le=1024)
+    h1: int = Field(strict=True, ge=1, le=2**32 - 1)
+    h2: int = Field(strict=True, ge=1, le=2**32 - 1)
+    h3: int = Field(strict=True, ge=1, le=2**32 - 1)
+    h4: int = Field(strict=True, ge=1, le=2**32 - 1)
+
+
+class WireguardUpdateInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(strict=True, ge=1)
+    bind_host: str = Field(min_length=7, max_length=45)
+    port: int = Field(strict=True, ge=1024, le=65535)
+    mtu: int = Field(strict=True, ge=576, le=9000)
+    amnezia: AmneziaWGInput | None
+
+
+class WireguardCreateInput(WireguardUpdateInput):
+    name: str = Field(min_length=1, max_length=128)
+    private_key: str = Field(min_length=44, max_length=44)
+    address: str = Field(min_length=3, max_length=64)
+    peer_public_key: str = Field(min_length=44, max_length=44)
+    peer_allowed_ip: str = Field(min_length=3, max_length=64)
+
+
+class NativeRealityUpdateInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(strict=True, ge=1)
+    bind_host: str = Field(min_length=7, max_length=45)
+    port: int = Field(strict=True, ge=1024, le=65535)
+
+
+class NativeRealityCreateInput(NativeRealityUpdateInput):
+    name: str = Field(min_length=1, max_length=128)
+    sni: str = Field(min_length=4, max_length=253)
+    destination: str = Field(min_length=6, max_length=260)
+    private_key: str = Field(min_length=43, max_length=43)
+    short_id: str = Field(min_length=2, max_length=16)
+    vless_user_id: UUID
+
+
+class PresetBindingAttachInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(strict=True, ge=1)
+    block_id: UUID
+    expected_block_revision: int = Field(strict=True, ge=1)
+    pin: bool = True
+
+
 class NativeEntriesAppendInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(strict=True, ge=1)
@@ -178,6 +230,163 @@ async def patch_blazecore_local_proxy(
     try:
         return await application.update_local_proxy(db, str(config_id), body.expected_revision,
             entry_name, body.username, body.password, body.port)
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/{config_id}/preset-bindings")
+async def list_blazecore_preset_bindings(
+    config_id: UUID, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "read")),
+):
+    from app.core_configs_catalog.preset_bindings import BindingConflict, list_saved_bindings
+
+    try:
+        return await list_saved_bindings(db, str(config_id))
+    except BindingConflict as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.post("/{config_id}/preset-bindings/preview")
+async def preview_blazecore_preset_binding(
+    config_id: UUID, body: PresetBindingAttachInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "read")),
+):
+    from app.composable_presets.domain import CompositionError
+    from app.core_configs_catalog.preset_bindings import BindingConflict, preview_attach
+
+    try:
+        return await preview_attach(db, str(config_id), body.expected_revision,
+                                    str(body.block_id), body.expected_block_revision)
+    except BindingConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (ValueError, CompositionError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/{config_id}/preset-bindings", status_code=201)
+async def attach_blazecore_preset_binding(
+    config_id: UUID, body: PresetBindingAttachInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    from app.composable_presets.domain import CompositionError
+    from app.core_configs_catalog.preset_bindings import BindingConflict, attach
+
+    try:
+        return await attach(db, str(config_id), body.expected_revision,
+                            str(body.block_id), body.expected_block_revision, pin=body.pin)
+    except BindingConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (ValueError, CompositionError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.delete("/{config_id}/preset-bindings/{block_id}")
+async def detach_blazecore_preset_binding(
+    config_id: UUID, block_id: UUID, expected_revision: int,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    from app.core_configs_catalog.preset_bindings import BindingConflict, detach
+
+    try:
+        return await detach(db, str(config_id), expected_revision, str(block_id))
+    except BindingConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.get("/{config_id}/reality-listeners")
+async def list_saved_reality_listeners(
+    config_id: UUID, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.list_saved_reality_editor(db, str(config_id))
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, "Protected native REALITY document is unavailable") from exc
+
+
+@router.post("/{config_id}/reality-listeners", status_code=201)
+async def create_saved_reality_listener(
+    config_id: UUID, body: NativeRealityCreateInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.add_saved_reality_listener(
+            db, str(config_id), body.expected_revision,
+            **body.model_dump(exclude={"expected_revision"}, mode="json"),
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.patch("/{config_id}/reality-listeners/{entry_name}")
+async def patch_saved_reality_listener(
+    config_id: UUID, entry_name: str, body: NativeRealityUpdateInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.patch_saved_reality_listener(
+            db, str(config_id), body.expected_revision, entry_name,
+            body.bind_host, body.port,
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/{config_id}/wireguard-listeners")
+async def list_saved_wireguard_listeners(
+    config_id: UUID, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.list_saved_wireguard_editor(db, str(config_id))
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, "Protected native WireGuard document is unavailable") from exc
+
+
+@router.post("/{config_id}/wireguard-listeners", status_code=201)
+async def create_saved_wireguard_listener(
+    config_id: UUID, body: WireguardCreateInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.add_saved_wireguard_listener(
+            db, str(config_id), body.expected_revision,
+            **body.model_dump(exclude={"expected_revision"}),
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.patch("/{config_id}/wireguard-listeners/{entry_name}")
+async def patch_saved_wireguard_listener(
+    config_id: UUID, entry_name: str, body: WireguardUpdateInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.patch_saved_wireguard_listener(
+            db, str(config_id), body.expected_revision, entry_name,
+            **body.model_dump(exclude={"expected_revision"}),
+        )
     except application.SavedConfigurationError as exc:
         raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
@@ -359,6 +568,9 @@ async def assign_blazecore_config(
         )
     except application.SavedConfigurationError as exc:
         raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        # Includes stale/missing protected preset binding preflight failure.
+        raise HTTPException(409, "Saved Core preset binding is stale or incompatible") from exc
 
 
 @router.post("/{config_id}/copy", status_code=201)

@@ -22,3 +22,46 @@ test('preserve unknown entries from native document summary even when no editabl
   assert.equal(rows.length, 2)
   assert.equal(rows.every(row => !row.editable), true)
 })
+
+
+test('native WireGuard and AmneziaWG become editable native PasarGuard inbound rows without exposing keys', () => {
+  const rows = nativeInboundRows([], [], ['wg-peer', 'awg-peer', 'unmanaged'], [
+    { name: 'wg-peer', bind_host: '0.0.0.0', port: 51821, mtu: 1408,
+      peer_count: 2, has_private_key: true, amnezia: null },
+    { name: 'awg-peer', bind_host: '127.0.0.1', port: 51822, mtu: 1412,
+      peer_count: 1, has_private_key: true, amnezia: {
+        version: '3.1', s1: 12, s2: 24, h1: 101, h2: 201, h3: 301, h4: 401,
+      } },
+  ])
+  assert.deepEqual(rows.map(row => row.name), ['awg-peer','unmanaged','wg-peer'])
+  assert.deepEqual(rows.map(row => row.kind), ['wg','other','wg'])
+  assert.deepEqual(rows.map(row => row.editable), [true,false,true])
+  assert.ok(rows[0].protocol.includes('AmneziaWG'))
+  assert.equal(JSON.stringify(rows).includes('private_key'), false)
+})
+
+
+test('native REALITY/VLESS is a native editable inbound row while SNI and keys remain concealed', () => {
+  const rows = nativeInboundRows([], [], ['reality-entry'], [], [
+    { name: 'reality-entry', bind_host: '0.0.0.0', port: 29443, target_count: 1, has_private_key: true },
+  ])
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].kind, 'reality')
+  assert.equal(rows[0].protocol, 'REALITY / VLESS')
+  assert.equal(rows[0].editable, true)
+  assert.equal(rows[0].address, '0.0.0.0:29443')
+  assert.ok(!JSON.stringify(rows).includes('short_id'))
+  assert.ok(!JSON.stringify(rows).includes('sni_hostname'))
+})
+
+test('Native inbound formatting adapts detail strings without changing protected row projections', () => {
+  const labels = (key: string, values?: Record<string, number>) => `${key}:${values?.count ?? 0}`
+  const rows = nativeInboundRows([], [], ['legacy-native'], [
+    { name: 'wg', bind_host: '127.0.0.1', port: 51821, mtu: 1408,
+      peer_count: 7, has_private_key: true, amnezia: null },
+  ], [], labels)
+  assert.ok(rows.find(item => item.name === 'wg')?.detail.includes('inboundPeerCount:7'))
+  assert.ok(rows.find(item => item.name === 'wg')?.detail.includes('inboundProtectedKey:0'))
+  assert.ok(rows.find(item => item.name === 'legacy-native')?.protocol.includes('inboundOtherProtocol'))
+  assert.equal(JSON.stringify(rows).includes('private_key'), false)
+})

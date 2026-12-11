@@ -19,6 +19,16 @@ from app.core_configs_catalog.domain import (
     public_native_routes,
     replace_native_operator_entry,
 )
+from app.core_configs_catalog.reality import (
+    change_reality_listener,
+    native_reality_entry,
+    public_reality_listeners,
+)
+from app.core_configs_catalog.wireguard import (
+    new_wg_listener,
+    public_wg_listeners,
+    update_wg_listener,
+)
 from app.node_blazecore_native import (
     BlazeNativeEditorInput,
     decode_native_entries,
@@ -54,7 +64,9 @@ async def apply_saved_configuration(
         raise SavedConfigurationError("Saved BlazeCore configuration was not found")
     if row["revision"] != expected_config_revision:
         raise SavedConfigurationError("Saved configuration changed; reload before applying")
-    entries = decode_native_entries(row["encrypted_native_config"])
+    from app.core_configs_catalog.preset_bindings import compiled_saved_entries
+
+    entries = await compiled_saved_entries(db, row)
     publications = decode_xhttp_publications(row["encrypted_xhttp_publications"])
     body = BlazeNativeEditorInput(
         expected_generation=expected_generation, expected_revision=expected_profile_revision,
@@ -233,4 +245,65 @@ async def replace_saved_native_entry(db: AsyncSession, config_id: str,
     changed = replace_native_operator_entry(
         entries, kind=kind, name=name, replacement=replacement,
     )
+    return await _write_native_document(db, row, changed)
+
+
+async def list_saved_wireguard_editor(db: AsyncSession, config_id: str) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None:
+        raise SavedConfigurationError("Saved BlazeCore configuration was not found")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    return {"id": row["id"], "revision": row["revision"],
+            "items": public_wg_listeners(entries)}
+
+
+async def add_saved_wireguard_listener(
+    db: AsyncSession, config_id: str, revision: int, **fields,
+) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Configuration changed or does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    entries.append(new_wg_listener(**fields))
+    return await _write_native_document(db, row, entries)
+
+
+async def patch_saved_wireguard_listener(
+    db: AsyncSession, config_id: str, revision: int, name: str, **fields,
+) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Configuration changed or does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    changed = update_wg_listener(entries, name=name, **fields)
+    return await _write_native_document(db, row, changed)
+
+
+async def list_saved_reality_editor(db: AsyncSession, config_id: str) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None:
+        raise SavedConfigurationError("Saved BlazeCore configuration was not found")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    return {"id": row["id"], "revision": row["revision"],
+            "items": public_reality_listeners(entries)}
+
+
+async def add_saved_reality_listener(db: AsyncSession, config_id: str,
+                                    revision: int, **fields) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Configuration changed or does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    entries.append(native_reality_entry(**fields))
+    return await _write_native_document(db, row, entries)
+
+
+async def patch_saved_reality_listener(db: AsyncSession, config_id: str,
+                                      revision: int, name: str,
+                                      bind_host: str, port: int) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Configuration changed or does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    changed = change_reality_listener(entries, name=name, bind_host=bind_host, port=port)
     return await _write_native_document(db, row, changed)

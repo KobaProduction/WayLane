@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useBeforeUnload, useBlocker } from 'react-router'
+import { Link, useBeforeUnload, useBlocker } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import type { ColumnDef } from '@tanstack/react-table'
 import { toast } from 'sonner'
 import { Plus, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Textarea } from '@/components/ui/textarea'
+import { JsonCodeEditorPanel } from '@/features/core-editor/components/shared/json-code-editor-panel'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Badge } from '@/components/ui/badge'
 import { CopyButton } from '@/components/common/copy-button'
 import { CoreEditorDataTable } from '@/features/core-editor/components/shared/core-editor-data-table'
@@ -18,8 +19,11 @@ type BlockEngine = 'any' | 'xray' | 'blazecore' | 'wg'
 type Block = { id: string; name: string; kind: string; engine: BlockEngine; schema_version: number;
   revision: number; dependencies: Array<{ kind: 'block' | 'tls'; id: string }> }
 type TlsResource = { id: string; name: string; revision: number; fingerprint_sha256: string }
-type Impact = { dependent_blocks: Block[]; count: number; runtime_state: 'not_queued'; requires_node_apply: boolean }
+type Impact = { dependent_blocks: Block[]; dependent_cores: Array<{id: string; name: string; revision: number}>;
+  count: number; runtime_state: 'not_queued'; requires_node_apply: boolean }
 type Draft = { name: string; engine: BlockEngine; kind: string; json: string }
+type BlockCapabilities = { blazecore: Array<{ kind: string; shape: 'object' | 'array' }>;
+  blazecore_default_kind: string; revision_model: string; requires_manual_node_apply: boolean }
 const emptyDraft = (): Draft => ({ name: '', engine: 'any', kind: 'proxy-users', json: '{\n  \n}' })
 const endpoint = '/api/composable-presets'
 
@@ -31,6 +35,7 @@ export function ComposablePresetsPanel({ canCreate, canUpdate, canDelete }: {
   const tx = (key: string) => t(`nodes.presets.blocks.${key}`)
   const [blocks, setBlocks] = useState<Block[]>([])
   const [tls, setTls] = useState<TlsResource[]>([])
+  const [capabilities, setCapabilities] = useState<BlockCapabilities | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
   const [selectedId, setSelectedId] = useState('')
@@ -54,12 +59,14 @@ export function ComposablePresetsPanel({ canCreate, canUpdate, canDelete }: {
     setLoading(true)
     setLoadError(false)
     try {
-      const [items, certificates] = await Promise.all([
+      const [items, certificates, manifest] = await Promise.all([
         $fetch<Block[]>(endpoint, { retry: 0 }),
-        $fetch<TlsResource[]>('/api/tls-presets', { retry: 0 }),
+        $fetch<TlsResource[]>('/api/tls-presets', { retry: 0 }).catch(() => []),
+        $fetch<BlockCapabilities>(`${endpoint}/capabilities`, { retry: 0 }).catch(() => null),
       ])
       setBlocks(items)
       setTls(certificates)
+      setCapabilities(manifest)
     } catch { setLoadError(true) }
     finally { setLoading(false) }
   }, [])
@@ -197,9 +204,22 @@ export function ComposablePresetsPanel({ canCreate, canUpdate, canDelete }: {
       {impactError && <p role="alert" className="text-xs text-destructive">{tx('loadError')}</p>}
       {impact && <>
         <p className="text-xs text-muted-foreground">{tx('impactDisclaimer')}</p>
-        {impact.count === 0 ? <p className="text-sm text-muted-foreground">{tx('unused')}</p> :
-          <ul className="list-inside list-disc space-y-1 text-sm">{impact.dependent_blocks.map(item =>
-            <li key={item.id} className="break-words">{item.name} · v{item.revision} ({item.engine})</li>)}</ul>}
+        {impact.count === 0 && <p className="text-sm text-muted-foreground">{tx('unused')}</p>}
+        {!!impact.dependent_blocks.length && <ul className="list-inside list-disc space-y-1 text-sm">
+          {impact.dependent_blocks.map(item => <li key={item.id} className="break-words">
+            {item.name} · v{item.revision} ({item.engine})
+          </li>)}
+        </ul>}
+        {!!impact.dependent_cores?.length && <div className="space-y-2">
+          <h5 className="text-sm font-semibold">{t('coreEditor.blaze.presetDependentCores')}</h5>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {impact.dependent_cores.map(item => <Link key={item.id} to={`/nodes/cores/${item.id}?tab=presets`}
+              className="min-w-0 rounded-md border p-3 text-sm text-primary hover:bg-muted/40 hover:underline">
+              <span className="block break-words font-medium">{item.name}</span>
+              <span className="text-xs text-muted-foreground">v{item.revision} · BlazeCore</span>
+            </Link>)}
+          </div>
+        </div>}
       </>}
     </div>}
     {!!tls.length && <div className="space-y-2 border-t pt-3">
@@ -227,22 +247,46 @@ export function ComposablePresetsPanel({ canCreate, canUpdate, canDelete }: {
         </label>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="block space-y-1 text-sm"><span>{tx('engine')}</span>
-            <select aria-label={tx('engine')} className="h-9 w-full rounded-md border bg-background px-2" value={draft.engine} disabled={pending}
-              onChange={event => setDraft(value => ({ ...value, engine: event.target.value as BlockEngine }))}>
-              <option value="any">{tx('allEngines')}</option><option value="xray">Xray</option>
-              <option value="blazecore">BlazeCore</option><option value="wg">WireGuard / AWG</option>
-            </select>
+            <Select value={draft.engine} disabled={pending}
+              onValueChange={engine => setDraft(value => ({
+                ...value, engine: engine as BlockEngine,
+                kind: engine === 'blazecore' && value.kind === 'proxy-users' && capabilities?.blazecore.length
+                  ? capabilities.blazecore_default_kind : value.kind,
+              }))}>
+              <SelectTrigger aria-label={tx('engine')}><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="any">{tx('allEngines')}</SelectItem>
+                <SelectItem value="xray">Xray</SelectItem>
+                <SelectItem value="blazecore">BlazeCore</SelectItem>
+                <SelectItem value="wg">WireGuard / AWG</SelectItem>
+              </SelectContent>
+            </Select>
           </label>
           <label className="block space-y-1 text-sm"><span>{tx('kind')}</span>
             <Input aria-label={tx('kind')} value={draft.kind} maxLength={63} autoComplete="off" disabled={pending}
               onChange={event => setDraft(value => ({ ...value, kind: event.target.value }))} />
           </label>
         </div>
-        <label className="block space-y-1 text-sm"><span>{tx('json')}</span>
-          <Textarea aria-label={tx('json')} rows={10} value={draft.json} className="min-h-44 font-mono text-xs" spellCheck={false}
-            autoComplete="off" disabled={pending} placeholder='{"accounts":["%preset:block:UUID%"]}'
-            onChange={event => setDraft(value => ({ ...value, json: event.target.value }))} />
-        </label>
+        {draft.engine === 'blazecore' && !!capabilities?.blazecore.length && <div className="space-y-2">
+          <p className="text-sm font-medium">{t('coreEditor.blaze.presetManifestTitle')}</p>
+          <Select value={capabilities.blazecore.some(option => option.kind === draft.kind) ? draft.kind : ''}
+            onValueChange={kind => setDraft(value => ({ ...value, kind }))} disabled={pending}>
+            <SelectTrigger aria-label={t('coreEditor.blaze.presetManifestTitle')}>
+              <SelectValue placeholder={t('coreEditor.blaze.presetManifestChoose')} />
+            </SelectTrigger>
+            <SelectContent>{capabilities.blazecore.map(option => <SelectItem key={option.kind} value={option.kind}>
+              {option.kind} · {option.shape === 'array' ? 'JSON Array' : 'JSON Object'}
+            </SelectItem>)}</SelectContent>
+          </Select>
+          <p className="text-xs text-muted-foreground">{t('coreEditor.blaze.presetManifestHint')}</p>
+        </div>}
+        <div className="min-w-0 space-y-2">
+          <p className="text-sm font-medium">{tx('json')}</p>
+          <div className="min-w-0 overflow-hidden rounded-md border">
+            <JsonCodeEditorPanel value={draft.json} onChange={json => setDraft(value => ({ ...value, json }))}
+              readOnly={pending} className="h-[40dvh] min-h-56 sm:h-[50dvh]" />
+          </div>
+        </div>
         <p className="text-xs text-muted-foreground">{tx('syntaxHelp')}</p>
       </div>
     </CoreEditorFormDialog>}

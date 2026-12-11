@@ -179,7 +179,9 @@ export default function BlazeCoreDocumentPage() {
     {saved && !loadError && tab === 'routing' && <BlazeCoreRoutingSection key={saved.id}
       configId={saved.id} revision={saved.revision} canEdit={canEdit}
       onDirtyChange={setEditorDirty} onSaved={() => void load()} />}
-    {saved && !loadError && tab === 'presets' && <BlazeCorePresetsSection />}
+    {saved && !loadError && tab === 'presets' && <BlazeCorePresetsSection
+      configId={saved.id} revision={saved.revision} canEdit={canEdit}
+      onPendingChange={setEditorDirty} onSaved={() => void load()} />}
     {saved && !loadError && tab === 'advanced' && <BlazeCoreNativeTemplatesSection
       configId={saved.id} revision={saved.revision} canEdit={canEdit}
       initialTemplate={NATIVE_TEMPLATE_TYPES.find(value => value === params.get('template'))}

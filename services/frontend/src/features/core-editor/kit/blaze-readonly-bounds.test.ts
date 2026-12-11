@@ -1,0 +1,12 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+
+test('Native saved Core read-only user sees summary but does not request cores.update projections', () => {
+  const source = readFileSync('src/features/core-editor/components/blaze/blazecore-inbounds-section.tsx', 'utf8')
+  assert.ok(source.includes('if (!canEdit)'))
+  assert.ok(source.includes('setSnapshot({ revision: sourceRevision, proxies: [], xhttp: [], wireguard: [], reality: [] })'))
+  assert.ok(source.includes('getRowActions={row => canEdit && row.editable ? []'))
+  assert.ok(source.includes('toolbarActions={canEdit ?'))
+  assert.ok(source.includes('canEdit ? tr(\'inboundInspectDescription\') : tr(\'nativeNoAccess\')'))
+})

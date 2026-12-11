@@ -41,6 +41,24 @@ async def list_reusable_blocks(
         raise HTTPException(409, str(exc)) from exc
 
 
+@router.get("/capabilities")
+async def list_reusable_block_capabilities(
+    _: AdminDetails = Depends(require_permission("cores", "read")),
+):
+    """The Backend declares compatible saved-Core block kinds and JSON shapes.
+
+    Other kinds may still be authored as nested dependencies, but are not
+    advertised as directly bindable native listener/client-group fragments.
+    """
+    from app.core_configs_catalog.preset_composition import NATIVE_BLOCK_KINDS
+
+    shape = {"native.listener": "object", "native.egress": "object", "native.entries": "array"}
+    return {"blazecore": [{"kind": kind, "shape": shape[kind]}
+                           for kind in sorted(NATIVE_BLOCK_KINDS)],
+            "blazecore_default_kind": "native.listener",
+            "revision_model": "pinned-or-floating", "requires_manual_node_apply": True}
+
+
 @router.post("", status_code=201)
 async def create_reusable_block(
     body: NewBlock, db: AsyncSession = Depends(get_db),

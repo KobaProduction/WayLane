@@ -10,12 +10,16 @@ import { $fetch } from '@/service/http'
 import { nativeInboundRows, type NativeInboundRow } from './inbound-list'
 import { BlazeCoreLocalProxyDialog, type ProxyEntry } from './local-proxy-editor'
 import type { NativeTemplateType } from '@/features/nodes/components/native-editor-templates'
+import { BlazeCoreRealityDialog, type RealityListener } from './reality-editor'
+import { BlazeCoreWireGuardDialog, type WireGuardListener } from './wireguard-editor'
 import { BlazeCoreXhttpDialog, type XhttpListener } from './xhttp-editor'
 
-type Snapshot = { revision: number; proxies: ProxyEntry[]; xhttp: XhttpListener[] }
+type Snapshot = { revision: number; proxies: ProxyEntry[]; xhttp: XhttpListener[]; wireguard: WireGuardListener[]; reality: RealityListener[] }
 type ActiveDialog =
   | { kind: 'local'; item: ProxyEntry | 'new'; newKind?: ProxyEntry['kind'] }
   | { kind: 'xhttp'; item: XhttpListener | 'new' }
+  | { kind: 'wg'; item: WireGuardListener | 'new'; newAmnezia?: boolean }
+  | { kind: 'reality'; item: RealityListener | 'new' }
 
 
 /** Single PasarGuard inbound list with protected native protocol adapters. */
@@ -49,26 +53,35 @@ const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
     const request = ++readSequence.current
     setLoading(true)
     setError(false)
+    if (!canEdit) {
+      // cores.read may see safe summary names, but typed editor projections require
+      // cores.update. Never issue privileged private metadata queries for read-only roles.
+      setSnapshot({ revision: sourceRevision, proxies: [], xhttp: [], wireguard: [], reality: [] })
+      setLoading(false)
+      return
+    }
     try {
-      const [proxies, xhttp] = await Promise.all([
+      const [proxies, xhttp, wireguard, reality] = await Promise.all([
         $fetch<{ revision: number; items: ProxyEntry[] }>(`${url}/local-proxies`),
         $fetch<{ revision: number; items: XhttpListener[] }>(`${url}/xhttp-listeners`),
+        $fetch<{ revision: number; items: WireGuardListener[] }>(`${url}/wireguard-listeners`),
+        $fetch<{ revision: number; items: RealityListener[] }>(`${url}/reality-listeners`),
       ])
       // Independent concurrent reads must refer to the same protected document revision.
-      if (proxies.revision !== xhttp.revision) throw new Error('Native document changed during read')
-      if (request === readSequence.current) setSnapshot({ revision: proxies.revision, proxies: proxies.items, xhttp: xhttp.items })
+      if (proxies.revision !== xhttp.revision || proxies.revision !== wireguard.revision || proxies.revision !== reality.revision) throw new Error('Native document changed during read')
+      if (request === readSequence.current) setSnapshot({ revision: proxies.revision, proxies: proxies.items, xhttp: xhttp.items, wireguard: wireguard.items, reality: reality.items })
     } catch {
       if (request === readSequence.current) { setError(true); setSnapshot(null) }
     } finally { if (request === readSequence.current) setLoading(false) }
-  }, [url])
+  }, [url, canEdit, sourceRevision])
   useEffect(() => {
     void load()
     return () => { readSequence.current++ }
   }, [load, sourceRevision])
 
   const rows = useMemo(() => snapshot
-    ? nativeInboundRows(snapshot.proxies, snapshot.xhttp, nativeSummary?.names ?? []) : [],
-    [snapshot, nativeSummary])
+    ? nativeInboundRows(snapshot.proxies, snapshot.xhttp, nativeSummary?.names ?? [], snapshot.wireguard, snapshot.reality, tr) : [],
+    [snapshot, nativeSummary, t])
 
   function openRow(row: NativeInboundRow) {
     if (!snapshot) return
@@ -77,6 +90,12 @@ const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
     if (row.kind === 'local') {
       const item = snapshot.proxies.find(entry => entry.name === row.name)
       if (item) setEditing({ kind: 'local', item })
+    } else if (row.kind === 'reality') {
+      const item = snapshot.reality.find(entry => entry.name === row.name)
+      if (item) setEditing({ kind: 'reality', item })
+    } else if (row.kind === 'wg') {
+      const item = snapshot.wireguard.find(entry => entry.name === row.name)
+      if (item) setEditing({ kind: 'wg', item })
     } else {
       const item = snapshot.xhttp.find(entry => entry.name === row.name)
       if (item) setEditing({ kind: 'xhttp', item })
@@ -116,9 +135,9 @@ const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
             <DropdownMenuItem onSelect={() => setEditing({ kind: 'local', item: 'new', newKind: 'mixed' })}>Mixed (HTTP + SOCKS5)</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => setEditing({ kind: 'local', item: 'new', newKind: 'socks' })}>SOCKS5</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => setEditing({ kind: 'xhttp', item: 'new' })}>VLESS / XHTTP (packet-up)</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => onCreateTemplate('wireguard-server')}>WireGuard · inbound</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => onCreateTemplate('amneziawg-server')}>AmneziaWG · inbound</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => onCreateTemplate('reality-server')}>REALITY / VLESS · inbound</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setEditing({ kind: 'wg', item: 'new', newAmnezia: false })}>WireGuard · inbound</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setEditing({ kind: 'wg', item: 'new', newAmnezia: true })}>AmneziaWG · inbound</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setEditing({ kind: 'reality', item: 'new' })}>REALITY / VLESS · inbound</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => onCreateTemplate('hysteria2-server')}>Hysteria2 · inbound</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu> : undefined}
@@ -138,11 +157,19 @@ const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
       key={`xhttp:${editing.item === 'new' ? 'new' : editing.item.name}`}
       configId={configId} revision={snapshot.revision} item={editing.item}
       onClose={() => setEditing(null)} onSaved={saved} onDirtyChange={onDirtyChange} />}
+    {canEdit && editing?.kind === 'wg' && snapshot && <BlazeCoreWireGuardDialog
+      key={`wg:${editing.item === 'new' ? String(editing.newAmnezia) : editing.item.name}`}
+      configId={configId} revision={snapshot.revision} item={editing.item} newAmnezia={editing.newAmnezia}
+      onClose={() => setEditing(null)} onSaved={saved} onDirtyChange={onDirtyChange} />}
+    {canEdit && editing?.kind === 'reality' && snapshot && <BlazeCoreRealityDialog
+      key={`reality:${editing.item === 'new' ? 'new' : editing.item.name}`}
+      configId={configId} revision={snapshot.revision} item={editing.item}
+      onClose={() => setEditing(null)} onSaved={saved} onDirtyChange={onDirtyChange} />}
     <Dialog open={inspect !== null} onOpenChange={open => { if (!open) setInspect(null) }}>
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>{tr('inboundInspectTitle', { name: inspect?.name ?? '' })}</DialogTitle>
-          <DialogDescription>{tr('inboundInspectDescription')}</DialogDescription>
+          <DialogDescription>{canEdit ? tr('inboundInspectDescription') : tr('nativeNoAccess')}</DialogDescription>
         </DialogHeader>
         <DialogFooter><Button type="button" variant="outline" onClick={() => setInspect(null)}>{tr('routeClose')}</Button></DialogFooter>
       </DialogContent>

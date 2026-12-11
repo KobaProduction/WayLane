@@ -15,6 +15,7 @@ from app.composable_presets.domain import (
     dependency_keys,
     inspect_document,
 )
+from app.core_configs_catalog import repository as saved_cores
 from app.db.base import begin_immediate_if_sqlite
 from app.operation.tls_presets import decrypt_private_key, encrypt_private_key
 
@@ -118,9 +119,20 @@ async def replace_block(db: AsyncSession, block_id: str, revision: int, *,
 async def block_impact(db: AsyncSession, *, kind: str, identifier: str) -> dict:
     rows = await repository.list_blocks(db)
     affected = affected_blocks(rows, kind=kind, identifier=identifier)
-    # Impact is a saved-document dependency set, not proof of Node delivery.
+    # Include Core documents bound directly or transitively through other blocks.
+    # Do not expose Node identifiers without the separate nodes.read permission.
+    affected_block_ids = {row["id"] for row in affected}
+    if kind == "block":
+        affected_block_ids.add(identifier)
+    all_bindings = await saved_cores.cores_using_blocks(db, affected_block_ids)
+    unique_cores = {row["id"]: {"id": row["id"], "name": row["name"],
+                                 "revision": row["revision"]} for row in all_bindings}
+    # Do not expose Node assignment counts to a caller with only cores.read;
+    # the existing saved-Core /assignments API enforces nodes.read separately.
+    # Impact is an advisory reference graph, not confirmation of runtime delivery.
     return {"source_kind": kind, "source_id": identifier,
-            "dependent_blocks": affected, "count": len(affected),
+            "dependent_blocks": affected, "dependent_cores": list(unique_cores.values()),
+            "count": len(affected) + len(unique_cores),
             "runtime_state": "not_queued", "requires_node_apply": True}
 
 
