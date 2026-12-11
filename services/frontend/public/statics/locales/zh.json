@@ -1217,7 +1217,6 @@
     "telegramId": "Telegram ID",
     "discord": "Discord Webhook",
     "supportUrl": "支持链接",
-    "subDomain": "订阅域名",
     "profile": "个人资料标题",
     "subTemplate": "订阅模板路径",
     "customVariables": {

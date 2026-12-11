@@ -1210,7 +1210,6 @@
     "telegramId": "Telegram ID",
     "discord": "Вебхук Discord",
     "supportUrl": "URL поддержки",
-    "subDomain": "Домен подписки",
     "profile": "Заголовок профиля",
     "subTemplate": "Путь шаблона подписки",
     "customVariables": {

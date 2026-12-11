@@ -257,7 +257,6 @@ export default function AdminModal({ isDialogOpen, onOpenChange, editingAdminId,
         password: values.password || undefined,
         ...(form.formState.dirtyFields.status ? { status: values.status || 'active' } : {}),
         ...dataLimitPayload,
-        sub_domain: values.sub_domain,
         sub_template: values.sub_template,
         support_url: values.support_url,
         profile_title: values.profile_title,
@@ -298,7 +297,6 @@ export default function AdminModal({ isDialogOpen, onOpenChange, editingAdminId,
           password: values.password, // Ensure password is present
           status: values.status || 'active',
           ...dataLimitPayload,
-          sub_domain: values.sub_domain,
           sub_template: values.sub_template,
           support_url: values.support_url,
           profile_title: values.profile_title,
@@ -329,7 +327,6 @@ export default function AdminModal({ isDialogOpen, onOpenChange, editingAdminId,
         'role_id',
         'status',
         'data_limit',
-        'sub_domain',
         'sub_template',
         'support_url',
         'profile_title',
@@ -568,19 +565,6 @@ export default function AdminModal({ isDialogOpen, onOpenChange, editingAdminId,
                             </div>
                             <FormControl>
                               <Input placeholder={t('admins.profile')} autoComplete="off" {...field} />
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                      <FormField
-                        control={form.control}
-                        name="sub_domain"
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>{t('admins.subDomain')}</FormLabel>
-                            <FormControl>
-                              <Input placeholder={t('admins.subDomain')} autoComplete="off" {...field} />
                             </FormControl>
                             <FormMessage />
                           </FormItem>

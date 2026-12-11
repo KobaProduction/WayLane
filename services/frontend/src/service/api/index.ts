@@ -361,7 +361,6 @@ export interface AdminContactInfo {
   id?: number | null;
   notification_enable?: SubscriptionNotificationEnable | null;
   profile_title?: string | null;
-  sub_domain?: string | null;
   support_url?: string | null;
   username: string;
 }
@@ -399,7 +398,6 @@ export interface AdminCreate {
   profile_title?: string | null;
   role_id: number;
   status?: AdminCreateStatus;
-  sub_domain?: string | null;
   sub_template?: string | null;
   support_url?: string | null;
   username: string;
@@ -477,7 +475,6 @@ export interface AdminDetails {
   profile_title?: string | null;
   role?: AdminRoleData | null;
   status?: AdminStatus;
-  sub_domain?: string | null;
   sub_template?: string | null;
   support_url?: string | null;
   total_users?: number;
@@ -503,7 +500,6 @@ export interface AdminModify {
   profile_title?: string | null;
   role_id?: number | null;
   status?: AdminModifyStatus;
-  sub_domain?: string | null;
   sub_template?: string | null;
   support_url?: string | null;
 }

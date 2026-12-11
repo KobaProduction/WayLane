@@ -16,7 +16,7 @@ from sqlalchemy.orm import selectinload
 
 from app.db import AsyncSession, get_db
 from app.db.base import begin_immediate_if_sqlite
-from app.db.models import Admin, Subscription, SubscriptionStatus
+from app.db.models import Subscription, SubscriptionStatus
 from app.models.admin import AdminDetails
 from app.models.stats import (
     Period,
@@ -38,7 +38,7 @@ from app.operation.permissions import PermissionDenied, enforce_permission, is_s
 from app.operation.subscription_management import SubscriptionManagementOperation
 from app.settings import subscription_settings
 from app.subscription.entitlements import SubscriptionEntitlement, is_core_managed
-from app.subscription.identity import subscription_token
+from app.subscription.public_url import issue_public_subscription_url
 from app.subscription_delivery import reconcile_subscriptions, sync_subscription_access
 
 from .authentication import get_current, require_permission
@@ -608,7 +608,7 @@ async def reissue_subscription(
     operation = SubscriptionManagementOperation(operator_type=OperatorType.API)
     await operation.revoke_subscription_sub_by_uuid(db, subscription_uuid=subscription.uuid, admin=admin)
     await db.refresh(subscription)
-    return await _subscription_link(db, subscription)
+    return await _subscription_link(subscription)
 
 
 @router.post("/{subscription_uuid}/rotate-access", response_model=SubscriptionLink)
@@ -620,7 +620,7 @@ async def rotate_subscription_access(
     subscription = await _find_subscription(db, subscription_uuid, admin, action="update", lock=True)
     subscription.access_generation += 1
     await db.commit()
-    return await _subscription_link(db, subscription)
+    return await _subscription_link(subscription)
 
 
 @router.get("/{subscription_uuid}/link", response_model=SubscriptionLink)
@@ -630,18 +630,12 @@ async def get_subscription_link(
     admin: AdminDetails = Depends(require_permission("subscriptions", "read")),
 ):
     subscription = await _find_subscription(db, subscription_uuid, admin)
-    return await _subscription_link(db, subscription)
+    return await _subscription_link(subscription)
 
 
-async def _subscription_link(db: AsyncSession, subscription: Subscription) -> SubscriptionLink:
+async def _subscription_link(subscription: Subscription) -> SubscriptionLink:
     settings = await subscription_settings()
-    origin = settings.url_prefix
-    if subscription.admin_id is not None:
-        admin = await db.get(Admin, subscription.admin_id)
-        if admin is not None and admin.sub_domain:
-            origin = admin.sub_domain
-    # Wildcard domains remain stable for the lifetime of this UUID rather than
-    # changing with every API read.
-    origin = origin.replace("*", subscription.uuid.hex[:16]).rstrip("/")
-    token = await subscription_token(subscription)
-    return SubscriptionLink(subscription_uuid=subscription.uuid, url=f"{origin}/sub/{token}")
+    return SubscriptionLink(
+        subscription_uuid=subscription.uuid,
+        url=await issue_public_subscription_url(subscription, url_prefix=settings.url_prefix),
+    )

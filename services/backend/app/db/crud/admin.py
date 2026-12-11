@@ -88,7 +88,6 @@ def build_admin_details(
         used_traffic=used_traffic,
         data_limit=db_admin.data_limit,
         status=db_admin.status,
-        sub_domain=db_admin.sub_domain,
         profile_title=db_admin.profile_title,
         support_url=db_admin.support_url,
         custom_variables=db_admin.custom_variables or [],
@@ -215,8 +214,6 @@ async def update_admin(db: AsyncSession, db_admin: Admin, modified_admin: AdminM
         db_admin.permission_overrides = modified_admin.permission_overrides.model_dump()
     if modified_admin.sub_template is not None:
         db_admin.sub_template = modified_admin.sub_template
-    if modified_admin.sub_domain is not None:
-        db_admin.sub_domain = modified_admin.sub_domain
     if modified_admin.support_url is not None:
         db_admin.support_url = modified_admin.support_url
     if modified_admin.profile_title is not None:

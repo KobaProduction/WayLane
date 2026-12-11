@@ -147,7 +147,6 @@ class Admin(Base, CreatedAtUTCMixin):
     )
     last_status_change: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None)
     sub_template: Mapped[str | None] = mapped_column(String(1024), default=None)
-    sub_domain: Mapped[str | None] = mapped_column(String(256), default=None)
     profile_title: Mapped[str | None] = mapped_column(String(512), default=None)
     support_url: Mapped[str | None] = mapped_column(String(1024), default=None)
     custom_variables: Mapped[list[dict[str, str]] | None] = mapped_column(PostgresJSONB, default=None)

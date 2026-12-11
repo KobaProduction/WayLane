@@ -1,6 +1,5 @@
 import asyncio
 import os
-import re
 from concurrent.futures import ThreadPoolExecutor
 from enum import Enum
 from typing import Literal
@@ -12,7 +11,6 @@ from app.db.models import AdminStatus
 from app.models.admin_role import RoleAccess, RoleFeatures, RoleHWIDSettings, RoleLimits, RolePermissions
 from app.models.settings import CustomVariable, validate_custom_variables
 from app.models.stats import Period
-from app.utils.helpers import has_markup_unsafe_chars
 
 from .notification_enable import SubscriptionNotificationEnable
 from .validators import (
@@ -89,7 +87,6 @@ class AdminBase(BaseModel):
 class AdminContactInfo(AdminBase):
     """Base model containing the core admin identification fields."""
 
-    sub_domain: str | None = None
     profile_title: str | None = None
     support_url: str | None = None
     custom_variables: list[CustomVariable] = Field(default_factory=list)
@@ -166,7 +163,6 @@ class AdminModify(BaseModel):
     status: AdminStatusModify | None = None
     data_limit: int | None = None
     sub_template: str | None = None
-    sub_domain: str | None = None
     profile_title: str | None = None
     support_url: str | None = None
     custom_variables: list[CustomVariable] | None = None
@@ -186,14 +182,6 @@ class AdminModify(BaseModel):
     @classmethod
     def validate_password(cls, value: str | None):
         return PasswordValidator.validate_password(value)
-
-    @field_validator("sub_domain")
-    @classmethod
-    def validate_sub_domain(cls, value: str | None):
-        # The prefix becomes part of subscription URLs that pages and clients open.
-        if value and (has_markup_unsafe_chars(value) or re.match(r"(javascript|data|vbscript):", value, re.IGNORECASE)):
-            raise ValueError("Subscription domain must be a plain URL prefix, such as https://sub.example.com")
-        return value
 
 
 class AdminCreate(AdminModify):

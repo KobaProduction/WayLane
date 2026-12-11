@@ -1223,7 +1223,6 @@
     "telegramId": "Telegram ID",
     "discord": "Discord Webhook",
     "supportUrl": "Support URL",
-    "subDomain": "Subscription Domain",
     "profile": "Profile Title",
     "subTemplate": "Subscription Template Path",
     "customVariables": {

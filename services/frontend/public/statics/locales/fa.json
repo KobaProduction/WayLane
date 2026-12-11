@@ -852,7 +852,6 @@
     "telegramId": "شناسه تلگرام",
     "discord": "وبهوک دیسکورد",
     "supportUrl": "آدرس پشتیبانی",
-    "subDomain": "دامنه اشتراک",
     "profile": "عنوان پروفایل",
     "subTemplate": "مسیر قالب اشتراک",
     "customVariables": {

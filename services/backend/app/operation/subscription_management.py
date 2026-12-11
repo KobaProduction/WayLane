@@ -106,7 +106,7 @@ from app.operation.permissions import (
 )
 from app.settings import hwid_settings, subscription_settings
 from app.subscription.entitlements import is_core_managed
-from app.subscription.identity import subscription_token
+from app.subscription.public_url import issue_public_subscription_url
 from app.subscription_delivery import (
     node_payload_signature,
     remove_subscription as sync_remove_subscription,
@@ -120,7 +120,7 @@ from app.utils.hwid import resolve_effective_hwid_settings
 from app.utils.logger import get_logger
 from app.utils.system import readable_duration, readable_size
 from app.utils.wireguard import prepare_wireguard_keys
-from config import subscription_env_settings, usage_settings
+from config import usage_settings
 
 
 def _has_permission(admin: AdminDetails, resource: str, action: str) -> bool:
@@ -229,17 +229,8 @@ class SubscriptionManagementOperation(BaseOperation):
         """
         if user.uuid != db_user.uuid:
             raise ValueError("Subscription UUID differs from loaded access identity")
-        token = await subscription_token(db_user)
-        # Wildcard vanity hosts must be stable across refreshes and never depend
-        # on technical usernames or a random value generated per HTTP response.
-        stable_host_label = db_user.uuid.hex[:16]
         settings = await subscription_settings()
-        url_prefix = (
-            user.admin.sub_domain.replace("*", stable_host_label)
-            if user.admin and user.admin.sub_domain
-            else settings.url_prefix.replace("*", stable_host_label)
-        )
-        return f"{url_prefix.rstrip('/')}/{subscription_env_settings.path}/{token}"
+        return await issue_public_subscription_url(db_user, url_prefix=settings.url_prefix)
 
     async def validate_subscription(
         self, db_user: Subscription, include_subscription_url: bool = True
