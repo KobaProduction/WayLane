@@ -46,3 +46,20 @@ test('WireGuard PSK generator is reused by three engine forms, without exposing 
   ]) assert.ok(source(path).includes('<WireGuardPresharedKeyInput'), path)
   assert.ok(!source('components/blaze/blazecore-presets-section.tsx').includes('encrypted_document'))
 })
+
+test('Native inbound field actions preselect compatible protected preset slots', () => {
+  const inbound = source('components/blaze/blazecore-inbounds-section.tsx')
+  const route = source('routes/blazecore-document-page.tsx')
+  const presets = source('components/blaze/blazecore-presets-section.tsx')
+  assert.ok(inbound.includes('onBindPreset(row.name'))
+  assert.ok(inbound.includes("'/protocol/private_key'"))
+  assert.ok(inbound.includes("'/protocol/password'"))
+  assert.ok(route.includes("query.set('presetTarget', entryName)"))
+  assert.ok(route.includes("query.set('presetField', fieldPath)"))
+  assert.ok(presets.includes('workspace.targets.find(target => target.name === initialTargetName'))
+  assert.ok(presets.includes('setTargetPointer(`/${native.index}${initialFieldPath}`)'))
+  for (const language of ['en', 'ru', 'fa', 'zh']) {
+    const labels = JSON.parse(readFileSync(`public/statics/locales/${language}.json`, 'utf8')).coreEditor.blaze
+    assert.ok(labels.presetLinkToField)
+  }
+})

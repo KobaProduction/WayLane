@@ -58,12 +58,15 @@ type TLSResource = { id: string; name: string; revision: number }
 
 /** A binding selector inside the original PasarGuard editor, not another catalog.
  * Secret-bearing block bodies remain encrypted and never enter browser state. */
-export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, onPendingChange }: {
+export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, onPendingChange,
+  initialTargetName, initialFieldPath }: {
   configId: string
   revision: number
   canEdit: boolean
   onSaved: () => void
   onPendingChange?: (pending: boolean) => void
+  initialTargetName?: string | null
+  initialFieldPath?: string | null
 }) {
   const { t } = useTranslation()
   const tx = (key: string) => t(`nodes.presets.blocks.${key}`)
@@ -81,6 +84,7 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
   const [pending, setPending] = useState(false)
   const [previewLoading, setPreviewLoading] = useState(false)
   const request = useRef(0)
+  const appliedInitialTarget = useRef(false)
   const endpoint = `/api/core-configurations/blazecore/${configId}/preset-bindings`
   const isOverlay = placement !== 'append'
   const pointerReady = !isOverlay || validNativePresetPointer(targetPointer.trim())
@@ -103,6 +107,15 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
   }, [endpoint])
 
   useEffect(() => { void refresh(); return () => { request.current += 1 } }, [refresh, revision])
+  useEffect(() => {
+    if (!workspace || appliedInitialTarget.current || !initialTargetName || !initialFieldPath) return
+    appliedInitialTarget.current = true
+    const native = workspace.targets.find(target => target.name === initialTargetName && target.kind === 'listener')
+    if (!native) return
+    setPlacement('replace')
+    setTargetPointer(`/${native.index}${initialFieldPath}`)
+    setSelectedId('')
+  }, [workspace, initialTargetName, initialFieldPath])
   useEffect(() => { onPendingChange?.(pending); return () => { onPendingChange?.(false) } }, [pending, onPendingChange])
 
   const selectedEntryIndex = /^\/(0|[1-9]\d*)(?:\/|$)/.exec(targetPointer)?.[1] ?? ''

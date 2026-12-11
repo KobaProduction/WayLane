@@ -23,7 +23,7 @@ type ActiveDialog =
 
 
 /** Single PasarGuard inbound list with protected native protocol adapters. */
-export function BlazeCoreInboundsSection({ configId, sourceRevision, nativeSummary, canEdit, onSaved, onDirtyChange, onCreateTemplate }: {
+export function BlazeCoreInboundsSection({ configId, sourceRevision, nativeSummary, canEdit, onSaved, onDirtyChange, onCreateTemplate, onBindPreset }: {
   configId: string
   sourceRevision: number
   nativeSummary: { listener_count?: number; names?: string[] } | null
@@ -31,6 +31,7 @@ export function BlazeCoreInboundsSection({ configId, sourceRevision, nativeSumma
   onSaved: () => void
   onDirtyChange: (dirty: boolean) => void
   onCreateTemplate: (template: NativeTemplateType) => void
+  onBindPreset: (entryName: string, fieldPath: '/protocol/password' | '/protocol/private_key') => void
 }) {
   const { t } = useTranslation()
   const tr = (key: string, values?: Record<string, number | string>) => t(`coreEditor.blaze.${key}`, values)
@@ -125,7 +126,13 @@ const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
       <CoreEditorDataTable columns={columns} data={rows}
         getRowId={entry => entry.name} getSearchableText={entry => `${entry.name} ${entry.protocol} ${entry.address} ${entry.detail}`}
         onRowClick={openRow} canEditRow={row => canEdit && row.editable} enableSelection={false}
-        getRowActions={row => canEdit && row.editable ? [] : [{ key: 'info', label: tr('routeWhyDisabled'), onSelect: () => setInspect(row) }]}
+        getRowActions={row => {
+          if (canEdit && row.editable && (row.kind === 'local' || row.kind === 'wg')) {
+            return [{ key: 'bind-preset', label: tr('presetLinkToField'),
+              onSelect: () => onBindPreset(row.name, row.kind === 'wg' ? '/protocol/private_key' : '/protocol/password') }]
+          }
+          return !row.editable ? [{ key: 'info', label: tr('routeWhyDisabled'), onSelect: () => setInspect(row) }] : []
+        }}
         emptyLabel={tr('inboundEmpty')} searchPlaceholder={tr('inboundSearch')}
         toolbarActions={canEdit ? <DropdownMenu>
           <DropdownMenuTrigger asChild>

@@ -3038,6 +3038,7 @@
     "wgConflict": "Документ изменился. Обновите редактор перед сохранением.",
     "wgSaveError": "Не удалось сохранить WireGuard: проверьте параметры и актуальность ревизии.",
     "presetNativeOverlayLink": "Привязать защищённый блок по JSON Pointer в Native JSON",
+      "presetLinkToField": "Привязать защищённый пресет к полю",
     "presetChooseBlock": "Выберите защищённый блок",
       "presetValueShape_string": "Строка",
       "presetValueShape_object": "Объект",

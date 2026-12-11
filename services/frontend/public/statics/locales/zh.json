@@ -3106,6 +3106,7 @@
     "wgConflict": "文档版本已改变，请刷新编辑器后保存。",
     "wgSaveError": "无法保存 WireGuard，请检查字段和版本。",
     "presetNativeOverlayLink": "通过 JSON Pointer 绑定受保护的原生配置块",
+      "presetLinkToField": "为字段绑定受保护的预设",
     "presetChooseBlock": "选择受保护的配置块",
       "presetValueShape_string": "字符串",
       "presetValueShape_object": "对象",

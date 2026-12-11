@@ -3153,6 +3153,7 @@
     "wgConflict": "Document revision changed. Reload the editor before saving.",
     "wgSaveError": "Could not save WireGuard. Check the fields and document revision.",
     "presetNativeOverlayLink": "Attach a protected block at a Native JSON Pointer",
+      "presetLinkToField": "Attach protected preset to field",
     "presetChooseBlock": "Choose a protected block",
       "presetValueShape_string": "String",
       "presetValueShape_object": "Object",

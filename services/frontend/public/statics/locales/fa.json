@@ -3063,6 +3063,7 @@
     "wgConflict": "نسخه سند تغییر کرده؛ قبل از ذخیره بازخوانی کنید.",
     "wgSaveError": "ذخیره WireGuard ناموفق بود. فیلدها و نسخه سند را بررسی کنید.",
     "presetNativeOverlayLink": "اتصال بلوک محافظت‌شده به JSON Pointer در پیکربندی بومی",
+      "presetLinkToField": "اتصال پیش‌تنظیم محافظت‌شده به فیلد",
     "presetChooseBlock": "انتخاب بلوک محافظت‌شده",
       "presetValueShape_string": "رشته",
       "presetValueShape_object": "شیء",

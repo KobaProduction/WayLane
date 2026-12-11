@@ -108,6 +108,20 @@ export default function BlazeCoreDocumentPage() {
       if (next !== 'inbounds') query.set('tab', next)
       else query.delete('tab')
       query.delete('template')
+      query.delete('presetTarget')
+      query.delete('presetField')
+      return query
+    })
+  }
+
+  function openPresetForInbound(entryName: string, fieldPath: '/protocol/password' | '/protocol/private_key') {
+    if (dirty || !canEdit) return
+    setParams(previous => {
+      const query = new URLSearchParams(previous)
+      query.set('tab', 'presets')
+      query.set('presetTarget', entryName)
+      query.set('presetField', fieldPath)
+      query.delete('template')
       return query
     })
   }
@@ -176,7 +190,8 @@ export default function BlazeCoreDocumentPage() {
     {loading && !saved && <p role="status" className="text-sm text-muted-foreground">{tr('pageLoading')}</p>}
     {saved && !loadError && tab === 'inbounds' && <BlazeCoreInboundsSection key={saved.id} configId={saved.id}
       sourceRevision={saved.revision} nativeSummary={saved.native_summary} canEdit={canEdit}
-      onDirtyChange={setEditorDirty} onSaved={() => void load()} onCreateTemplate={startNativeTemplate} />}
+      onDirtyChange={setEditorDirty} onSaved={() => void load()} onCreateTemplate={startNativeTemplate}
+      onBindPreset={openPresetForInbound} />}
     {saved && !loadError && tab === 'outbounds' && <BlazeCoreOutboundsSection
       configId={saved.id} sourceRevision={saved.revision} canEdit={canEdit}
       onCreateTemplate={startNativeTemplate} onNavigateRouting={() => selectTab('routing')}
@@ -187,6 +202,9 @@ export default function BlazeCoreDocumentPage() {
       onDirtyChange={setEditorDirty} onSaved={() => void load()} />}
     {saved && !loadError && tab === 'presets' && <BlazeCorePresetsSection
       configId={saved.id} revision={saved.revision} canEdit={canEdit}
+      initialTargetName={params.get('presetTarget')}
+      initialFieldPath={['/protocol/password', '/protocol/private_key'].includes(params.get('presetField') ?? '')
+        ? params.get('presetField') : null}
       onPendingChange={setEditorDirty} onSaved={() => void load()} />}
     {saved && !loadError && tab === 'advanced' && <BlazeCoreNativeTemplatesSection
       configId={saved.id} revision={saved.revision} canEdit={canEdit}
