@@ -73,8 +73,9 @@ def test_revision_map_cli_keeps_product_user_unavailable():
     backend_dir = Path(__file__).resolve().parents[1]
     history = ScriptDirectory.from_config(Config("alembic.ini"))
     merged_head = history.get_current_head()
-    assert merged_head == "71e63d5b9c10", "Saved native config catalog must follow protected XHTTP mappings"
-    assert history.get_revision(merged_head).down_revision == "8bbf4e3a79c2"
+    assert merged_head == "5c81ae320d19", "Composable blocks must extend the saved native Core catalog"
+    assert history.get_revision(merged_head).down_revision == "71e63d5b9c10"
+    assert history.get_revision("71e63d5b9c10").down_revision == "8bbf4e3a79c2"
     assert history.get_revision("8bbf4e3a79c2").down_revision == "e42b81d3f0ac"
     assert history.get_revision("e42b81d3f0ac").down_revision == "71c37a8b5ba7"
     assert history.get_revision("71c37a8b5ba7").down_revision == "9c31a7de620b"

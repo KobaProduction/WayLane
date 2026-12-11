@@ -20,7 +20,7 @@ def upgrade() -> None:
         sa.Column("name", sa.String(120), nullable=False),
         sa.Column("kind", sa.String(64), nullable=False),
         sa.Column("engine", sa.String(24), nullable=False),
-    sa.Column("schema_version", sa.Integer, nullable=False, server_default="1"),
+        sa.Column("schema_version", sa.Integer, nullable=False, server_default="1"),
         sa.Column("revision", sa.Integer(), nullable=False, server_default="1"),
         sa.Column("encrypted_document", sa.Text(), nullable=False),
         sa.Column("dependencies", sa.JSON(), nullable=False),
