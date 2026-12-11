@@ -9,6 +9,8 @@ import { Input } from '@/components/ui/input'
 import { JsonCodeEditorPanel } from '@/features/core-editor/components/shared/json-code-editor-panel'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Badge } from '@/components/ui/badge'
+import { Switch } from '@/components/ui/switch'
+import { insertPresetAtPointer, type PresetInsertion, type ProtectedReference } from './composable-preset-insertion'
 import { CopyButton } from '@/components/common/copy-button'
 import { CoreEditorDataTable } from '@/features/core-editor/components/shared/core-editor-data-table'
 import { CoreEditorFormDialog } from '@/features/core-editor/components/shared/core-editor-form-dialog'
@@ -36,6 +38,10 @@ export function ComposablePresetsPanel({ canCreate, canUpdate, canDelete }: {
   const [blocks, setBlocks] = useState<Block[]>([])
   const [tls, setTls] = useState<TlsResource[]>([])
   const [capabilities, setCapabilities] = useState<BlockCapabilities | null>(null)
+  const [referenceId, setReferenceId] = useState('')
+  const [referenceMode, setReferenceMode] = useState<PresetInsertion>('merge')
+  const [referencePointer, setReferencePointer] = useState('')
+  const [referencePinned, setReferencePinned] = useState(false)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
   const [selectedId, setSelectedId] = useState('')
@@ -99,6 +105,10 @@ export function ComposablePresetsPanel({ canCreate, canUpdate, canDelete }: {
       : emptyDraft()
     setDraft(value)
     setOriginal(value)
+    setReferenceId('')
+    setReferenceMode('merge')
+    setReferencePointer('')
+    setReferencePinned(false)
     setEditing(item ?? null)
   }
   function closeEditor() {
@@ -106,6 +116,25 @@ export function ComposablePresetsPanel({ canCreate, canUpdate, canDelete }: {
     setEditing(undefined)
     setDraft(emptyDraft())
     setOriginal(emptyDraft())
+  }
+
+  const compatibleBlocks = blocks.filter(block => block.id !== editing?.id &&
+    (block.engine === 'any' || (draft.engine !== 'any' && block.engine === draft.engine)))
+  const selectedRefBlock = referenceId.startsWith('block:')
+    ? compatibleBlocks.find(block => block.id === referenceId.slice(6)) : null
+  const selectedRefTls = referenceId.startsWith('tls:')
+    ? tls.find(resource => resource.id === referenceId.slice(4)) : null
+  const canInsertRef = !!selectedRefBlock || !!selectedRefTls
+
+  function insertReference() {
+    if (!canInsertRef || pending || editing === undefined) return
+    const ref: ProtectedReference = selectedRefBlock
+      ? { kind: 'block', id: selectedRefBlock.id, revision: referencePinned ? selectedRefBlock.revision : null }
+      : { kind: 'tls', id: selectedRefTls!.id, revision: referencePinned ? selectedRefTls!.revision : null }
+    try {
+      const json = insertPresetAtPointer(draft.json, ref, referenceMode, referencePointer.trim())
+      setDraft(old => ({ ...old, json }))
+    } catch { toast.error(t('coreEditor.blaze.presetInsertError')) }
   }
 
   const canWrite = !!draft.name.trim() && !!draft.kind.trim() && !!draft.json.trim() &&
@@ -285,6 +314,50 @@ export function ComposablePresetsPanel({ canCreate, canUpdate, canDelete }: {
           <div className="min-w-0 overflow-hidden rounded-md border">
             <JsonCodeEditorPanel value={draft.json} onChange={json => setDraft(value => ({ ...value, json }))}
               readOnly={pending} className="h-[40dvh] min-h-56 sm:h-[50dvh]" />
+          </div>
+        </div>
+        <div className="space-y-3 border-t pt-3">
+          <h4 className="text-sm font-semibold">{t('coreEditor.blaze.presetInsertTitle')}</h4>
+          <p className="text-xs text-muted-foreground">{t('coreEditor.blaze.presetInsertHint')}</p>
+          <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+            <label className="block min-w-0 space-y-1.5 text-sm"><span>{t('coreEditor.blaze.presetInsertSource')}</span>
+              <Select value={referenceId} disabled={pending}
+                onValueChange={value => { setReferenceId(value); setReferenceMode('replace') }}>
+                <SelectTrigger aria-label={t('coreEditor.blaze.presetInsertSource')}><SelectValue placeholder={t('coreEditor.blaze.presetInsertChoose')} /></SelectTrigger>
+                <SelectContent>
+                  {compatibleBlocks.map(block => <SelectItem key={`block:${block.id}`} value={`block:${block.id}`}>
+                    {block.name} · {block.engine} / {block.kind} v{block.revision}
+                  </SelectItem>)}
+                  {tls.map(cert => <SelectItem key={`tls:${cert.id}`} value={`tls:${cert.id}`}>
+                    TLS · {cert.name} · v{cert.revision}
+                  </SelectItem>)}
+                </SelectContent>
+              </Select>
+            </label>
+            <label className="block min-w-0 space-y-1.5 text-sm"><span>{t('coreEditor.blaze.presetInsertMode')}</span>
+              <Select value={referenceMode} disabled={pending} onValueChange={value => setReferenceMode(value as PresetInsertion)}>
+                <SelectTrigger aria-label={t('coreEditor.blaze.presetInsertMode')}><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="replace">{t('coreEditor.blaze.presetInsertReplace')}</SelectItem>
+                  <SelectItem value="merge">{t('coreEditor.blaze.presetInsertMerge')}</SelectItem>
+                  <SelectItem value="concat" disabled={!!selectedRefTls}>{t('coreEditor.blaze.presetInsertConcat')}</SelectItem>
+                </SelectContent>
+              </Select>
+            </label>
+          </div>
+          <label className="block space-y-1.5 text-sm"><span>{t('coreEditor.blaze.presetInsertPointer')}</span>
+            <Input aria-label={t('coreEditor.blaze.presetInsertPointer')} dir="ltr"
+              value={referencePointer} placeholder="/tls" disabled={pending}
+              onChange={event => setReferencePointer(event.target.value)} />
+          </label>
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+            <label className="flex items-center gap-2 text-sm">
+              <Switch checked={referencePinned} disabled={pending} onCheckedChange={setReferencePinned}
+                aria-label={t('coreEditor.blaze.presetInsertPinned')} />
+              {t('coreEditor.blaze.presetInsertPinned')}
+            </label>
+            <Button type="button" size="sm" variant="outline" disabled={!canInsertRef || pending}
+              onClick={insertReference}>{t('coreEditor.blaze.presetInsertAction')}</Button>
           </div>
         </div>
         <p className="text-xs text-muted-foreground">{tx('syntaxHelp')}</p>

@@ -151,3 +151,119 @@ def update_wg_listener(entries: list[dict], *, name: str, bind_host: str,
     else:
         target["protocol"]["amnezia"] = obfuscation
     return changed
+
+
+def editable_wg_peers(entry: dict) -> bool:
+    """Only a single owned masks/allow rule permits peer-list modifications.
+
+    Multi-rule imported listeners and custom masks keep all their data but are
+    edited in Native JSON instead. This prevents peer changes from silently
+    overwriting access policy or disconnecting unrelated routes.
+    """
+    if not editable_wg_listener(entry):
+        return False
+    peers = entry["protocol"]["peers"]
+    rules = entry.get("rules")
+    if not isinstance(peers, list) or not 1 <= len(peers) <= 32:
+        return False
+    if not isinstance(rules, list) or len(rules) != 1 or not isinstance(rules[0], dict):
+        return False
+    rule = rules[0]
+    if rule.get("action") != "allow" or set(rule) - {"action", "masks", "client_chain"}:
+        return False
+    masks = rule.get("masks")
+    if not isinstance(masks, list) or len(masks) != len(peers):
+        return False
+    networks = []
+    try:
+        for index, peer in enumerate(peers):
+            if not isinstance(peer, dict) or not isinstance(peer.get("allowed_ips"), list):
+                return False
+            if len(peer["allowed_ips"]) != 1 or peer["allowed_ips"][0] != masks[index]:
+                return False
+            _key(peer["public_key"])
+            networks.append(ip_network(_cidr(masks[index])))
+    except (ValueError, KeyError, TypeError):
+        return False
+    return all(not network.overlaps(other) for idx, network in enumerate(networks)
+               for other in networks[idx + 1:])
+
+
+def _wg_peer_target(entries: list[dict], name: str) -> dict:
+    matches = [entry for entry in entries if entry.get("name") == name and editable_wg_peers(entry)]
+    if len(matches) != 1:
+        raise ValueError("WireGuard peer list is not safely editable; use Native JSON")
+    return matches[0]
+
+
+def public_wg_peers(entries: list[dict], name: str) -> dict:
+    """Return only peer index, public CIDR and a protected PSK indicator."""
+    matches = [entry for entry in entries if entry.get("name") == name and editable_wg_listener(entry)]
+    if len(matches) != 1:
+        raise ValueError("WireGuard listener is unavailable")
+    listener = matches[0]
+    editable = editable_wg_peers(listener)
+    peer_items = listener["protocol"]["peers"]
+    return {
+        "name": name, "editable": editable, "peer_count": len(peer_items),
+        "peers": [{"index": index, "allowed_ip": peer["allowed_ips"][0],
+                   "has_preshared_key": bool(peer.get("preshared_key"))}
+                  for index, peer in enumerate(peer_items)
+                  if editable],
+    }
+
+
+def _no_peer_overlap(peers: list[dict], candidate: str, *, skip: int | None = None) -> None:
+    proposed = ip_network(candidate)
+    for index, peer in enumerate(peers):
+        if index == skip:
+            continue
+        for subnet in peer.get("allowed_ips", []):
+            if proposed.overlaps(ip_network(subnet)):
+                raise ValueError("WireGuard AllowedIPs overlaps another peer")
+
+
+def change_wg_peer(entries: list[dict], *, name: str, index: int | None,
+                   allowed_ip: str, public_key: str | None = None) -> list[dict]:
+    """Insert or edit one peer and its exact owned route without changing PSKs."""
+    result = deepcopy(entries)
+    listener = _wg_peer_target(result, name)
+    peers = listener["protocol"]["peers"]
+    cidr = _cidr(allowed_ip)
+    if ip_network(cidr).version != 4:
+        raise ValueError("Native visual WireGuard peers require IPv4 CIDR")
+    rule_masks = listener["rules"][0]["masks"]
+    if index is None:
+        if len(peers) >= 32:
+            raise ValueError("WireGuard visual editor supports up to 32 peers")
+        if public_key is None:
+            raise ValueError("New WireGuard peer requires a public key")
+        key = _key(public_key)
+        if any(peer["public_key"] == key for peer in peers):
+            raise ValueError("WireGuard peer public key is already configured")
+        _no_peer_overlap(peers, cidr)
+        peers.append({"public_key": key, "allowed_ips": [cidr]})
+        rule_masks.append(cidr)
+    else:
+        if type(index) is not int or not 0 <= index < len(peers):
+            raise ValueError("WireGuard peer position no longer exists")
+        if public_key is not None:
+            raise ValueError("Editing a peer cannot replace its public key")
+        _no_peer_overlap(peers, cidr, skip=index)
+        peers[index]["allowed_ips"] = [cidr]
+        rule_masks[index] = cidr
+    return result
+
+
+def remove_wg_peer(entries: list[dict], *, name: str, index: int) -> list[dict]:
+    """Delete only a selected peer and its owned mask; never drop the final peer."""
+    result = deepcopy(entries)
+    listener = _wg_peer_target(result, name)
+    peers = listener["protocol"]["peers"]
+    if type(index) is not int or not 0 <= index < len(peers):
+        raise ValueError("WireGuard peer position no longer exists")
+    if len(peers) == 1:
+        raise ValueError("WireGuard listener requires at least one peer")
+    peers.pop(index)
+    listener["rules"][0]["masks"].pop(index)
+    return result

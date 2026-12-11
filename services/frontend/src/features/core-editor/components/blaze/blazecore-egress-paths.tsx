@@ -1,12 +1,16 @@
 import { ArrowRight } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { useTranslation } from 'react-i18next'
 import type { NativeGroup } from './routing-links'
 
 /** A safe ordered path graph: each hop is one actual native chain element.
  * Protocol layers within a hop are displayed together, not as invented hops.
  * Address, credential, TLS material and generated secrets are never projected. */
-export function BlazeCoreEgressPaths({ group }: { group: NativeGroup }) {
+export function BlazeCoreEgressPaths({ group, onChangeEndpoint }: {
+  group: NativeGroup
+  onChangeEndpoint?: (pathName: string, hopIndex: number) => void
+}) {
   const { t } = useTranslation()
   const tr = (key: string, values?: Record<string, string | number>) => t(`coreEditor.blaze.${key}`, values)
 
@@ -25,6 +29,10 @@ export function BlazeCoreEgressPaths({ group }: { group: NativeGroup }) {
             <div className="min-w-20 rounded-md border bg-muted/40 px-2.5 py-2 text-center">
               <span className="block whitespace-nowrap text-xs font-medium">{layers.length ? layers.map(name => name.toUpperCase()).join(' / ') : tr('egressPathUnknownHop')}</span>
               <span className="block text-[11px] text-muted-foreground">{tr('egressPathHop', { number: step + 1 })}</span>
+              {onChangeEndpoint && (layers[0] === 'wireguard' || layers[0] === 'reality') && <Button
+                type="button" size="sm" variant="outline" className="mt-1 h-auto min-h-7 whitespace-normal px-2 py-1 text-[11px]"
+                aria-label={`${tr('egressEndpointChange')} · ${path.member} · ${step + 1}`}
+                onClick={() => onChangeEndpoint(path.member, step)}>{tr('egressEndpointChange')}</Button>}
             </div>
           </div>)}
         </div>

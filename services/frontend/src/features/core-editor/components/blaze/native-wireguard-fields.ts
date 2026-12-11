@@ -61,7 +61,7 @@ function number(raw: string, min: number, max: number): number | null {
   return Number.isSafeInteger(n) && n >= min && n <= max ? n : null
 }
 
-export function nativeWgObfuscation(draft: NativeWgDraft): NativeAwg | null | undefined {
+export function nativeWgObfuscation(draft: Pick<NativeWgDraft, 'awg' | 'amnezia'>): NativeAwg | null | undefined {
   if (!draft.awg) return null
   const values = NATIVE_AWG_NUMBER_FIELDS.map(key => number(draft.amnezia[key], key.startsWith('h') ? 1 : 0,
     key.startsWith('h') ? 4294967295 : 1024))
@@ -72,7 +72,7 @@ export function nativeWgObfuscation(draft: NativeWgDraft): NativeAwg | null | un
 }
 
 /** Native single-peer visual form uses canonical IPv4 CIDR; JSON mode covers IPv6. */
-function ipv4Cidr(value: string, networkOnly: boolean): boolean {
+export function nativeWireGuardCidr(value: string, networkOnly: boolean): boolean {
   const match = /^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/.exec(value)
   if (!match) return false
   const parts = match[1].split('.')
@@ -91,7 +91,7 @@ export function nativeWgDraftValid(draft: NativeWgDraft, isNew: boolean): boolea
   if (number(draft.port, 1024, 65535) === null || number(draft.mtu, 576, 9000) === null) return false
   if (nativeWgObfuscation(draft) === undefined) return false
   return !isNew || (nativeWireGuardKey(draft.privateKey) && nativeWireGuardKey(draft.peerPublicKey) &&
-    ipv4Cidr(draft.tunnelAddress, false) && ipv4Cidr(draft.peerAllowedIp, true))
+    nativeWireGuardCidr(draft.tunnelAddress, false) && nativeWireGuardCidr(draft.peerAllowedIp, true))
 }
 
 export function nativeWgRequest(draft: NativeWgDraft, isNew: boolean) {

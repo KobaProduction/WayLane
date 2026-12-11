@@ -33,8 +33,8 @@ export function BlazeCoreRoutingTopology({ graph }: { graph: NativeRoutingGraph 
         const group = graph.groups.find(entry => entry.name === item.group_name)
         const hasTarget = item.mode === 'group' && !!group
         const label = hasTarget ? group.name : item.mode === 'direct' ? 'DIRECT'
-          : item.mode === 'unassigned' ? 'Не задан' : item.mode === 'custom' ? 'Сложное правило'
-          : 'Группа отсутствует'
+          : item.mode === 'unassigned' ? tr('topologyUnassigned') : item.mode === 'custom' ? tr('topologyComplex')
+          : tr('topologyMissingGroup')
         return <div key={item.name} role="listitem" className="min-w-0 rounded-md border p-3">
           <div className="flex min-w-0 items-center gap-2 text-sm">
             <div className="min-w-0 flex-1 space-y-1">
@@ -50,6 +50,21 @@ export function BlazeCoreRoutingTopology({ graph }: { graph: NativeRoutingGraph 
               {!hasTarget && <span className="block text-xs text-muted-foreground">{item.mode}</span>}
             </div>
           </div>
+          {hasTarget && !!group.paths?.length && <div className="mt-3 space-y-2 border-t pt-3">
+            {group.paths.slice(0, 4).map((path, index) => <div key={`${index}:${path.member}`} className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+              <Badge variant="outline" className="max-w-full break-all">{path.member}</Badge>
+              <div className="flex min-w-0 flex-wrap items-center gap-1 text-muted-foreground">
+                {path.hops.map((hop, hopIndex) => <span key={hopIndex} className="inline-flex items-center gap-1">
+                  {hopIndex > 0 && <ArrowRight className="size-3 shrink-0" aria-label={tr('topologyTo')} />}
+                  <span className="whitespace-nowrap">{hop.map(label => label.toUpperCase()).join(' / ') || tr('egressPathUnknownHop')}</span>
+                </span>)}
+              </div>
+              {group.default === path.member && <Badge variant="secondary">{tr('egressPathDefault')}</Badge>}
+            </div>)}
+            {group.paths.length > 4 && <p className="text-xs text-muted-foreground">
+              {tr('topologyMorePaths', { count: group.paths.length - 4 })}
+            </p>}
+          </div>}
           {(item.missing_group || item.mode === 'unassigned') && <p role="status" className="mt-2 flex items-center gap-2 border-t pt-2 text-xs text-destructive">
             <ShieldAlert className="size-3.5 shrink-0" aria-hidden />
             {item.missing_group ? tr('topologyDangling', { name: item.group_name ?? '' }) : tr('topologyNoRoute')}

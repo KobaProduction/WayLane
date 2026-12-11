@@ -32,7 +32,13 @@ const dnsPart = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
 const dns = (value: string): boolean => value.length <= 253 && value.includes('.') && value.split('.').every(part => dnsPart.test(part))
 const port = (value: string, min: number): boolean => /^\d+$/.test(value) && Number.isInteger(Number(value)) && Number(value) >= min && Number(value) <= 65535
 const host = (value: string): boolean => /^\d{1,3}(?:\.\d{1,3}){3}$/.test(value) && value.split('.').every(part => Number(part) <= 255 && String(Number(part)) === part)
-export const realityPrivateKey = (value: string): boolean => /^[A-Za-z0-9_-]{43}$/.test(value)
+export const realityPrivateKey = (value: string): boolean => {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(value)) return false
+  try {
+    const binary = atob(value.replace(/-/g, '+').replace(/_/g, '/') + '=')
+    return binary.length === 32 && btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '') === value
+  } catch { return false }
+}
 const userUuid = (value: string): boolean => /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value)
 
 export function validNativeRealityDraft(draft: NativeRealityDraft, isNew: boolean): boolean {

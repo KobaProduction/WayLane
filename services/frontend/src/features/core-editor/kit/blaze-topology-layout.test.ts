@@ -10,6 +10,8 @@ test('native routing reuses PasarGuard overview layout without relying on raw pr
   assert.ok(topology.includes('role="list"'))
   assert.ok(topology.includes('item.mode === \'group\''))
   assert.ok(topology.includes('item.missing_group'))
+  assert.ok(topology.includes('path.hops.map'))
+  assert.ok(topology.includes('group.paths.slice(0, 4)'))
   assert.ok(topology.includes('topologyDescription'))
   assert.ok(editor.includes('<BlazeCoreRoutingTopology graph={graph} />'))
   assert.ok(!topology.includes('private_key'))

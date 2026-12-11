@@ -19,14 +19,23 @@ from app.core_configs_catalog.domain import (
     public_native_routes,
     replace_native_operator_entry,
 )
+from app.core_configs_catalog.egress import (
+    append_native_egress_path,
+    change_native_egress_hop_endpoint,
+    create_native_egress_group,
+    remove_native_egress_path,
+)
 from app.core_configs_catalog.reality import (
     change_reality_listener,
     native_reality_entry,
     public_reality_listeners,
 )
 from app.core_configs_catalog.wireguard import (
+    change_wg_peer,
     new_wg_listener,
     public_wg_listeners,
+    public_wg_peers,
+    remove_wg_peer,
     update_wg_listener,
 )
 from app.node_blazecore_native import (
@@ -307,3 +316,81 @@ async def patch_saved_reality_listener(db: AsyncSession, config_id: str,
     entries = decode_native_entries(row["encrypted_native_config"])
     changed = change_reality_listener(entries, name=name, bind_host=bind_host, port=port)
     return await _write_native_document(db, row, changed)
+
+
+async def list_saved_wireguard_peers(db: AsyncSession, config_id: str, name: str) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None:
+        raise SavedConfigurationError("Saved BlazeCore configuration does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    return {"revision": row["revision"], **public_wg_peers(entries, name)}
+
+
+async def save_saved_wireguard_peer(db: AsyncSession, config_id: str, revision: int,
+                                   name: str, *, index: int | None, allowed_ip: str,
+                                   public_key: str | None = None) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Saved configuration changed or does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    updated = change_wg_peer(entries, name=name, index=index,
+                             allowed_ip=allowed_ip, public_key=public_key)
+    return await _write_native_document(db, row, updated)
+
+
+async def delete_saved_wireguard_peer(db: AsyncSession, config_id: str, revision: int,
+                                     name: str, index: int) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Saved configuration changed or does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    updated = remove_wg_peer(entries, name=name, index=index)
+    return await _write_native_document(db, row, updated)
+
+
+async def add_saved_native_egress(db: AsyncSession, config_id: str, revision: int,
+                                  *, name: str, path_name: str, hops: list[dict]) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Saved configuration changed or does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    updated = create_native_egress_group(entries, name=name, path_name=path_name, hops=hops)
+    return await _write_native_document(db, row, updated)
+
+
+async def add_saved_native_egress_path(db: AsyncSession, config_id: str, revision: int,
+                                       *, group_name: str, path_name: str,
+                                       hops: list[dict]) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Saved configuration changed or does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    updated = append_native_egress_path(entries, group_name=group_name,
+                                        path_name=path_name, hops=hops)
+    return await _write_native_document(db, row, updated)
+
+
+async def delete_saved_native_egress_path(db: AsyncSession, config_id: str,
+                                          revision: int, *, group_name: str,
+                                          path_name: str) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Saved configuration changed or does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    updated = remove_native_egress_path(entries, group_name=group_name, path_name=path_name)
+    return await _write_native_document(db, row, updated)
+
+
+async def patch_saved_native_egress_endpoint(
+    db: AsyncSession, config_id: str, revision: int, *, group_name: str,
+    path_name: str, hop_index: int, endpoint: str,
+) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Saved configuration changed or does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    updated = change_native_egress_hop_endpoint(
+        entries, group_name=group_name, path_name=path_name,
+        hop_index=hop_index, endpoint=endpoint,
+    )
+    return await _write_native_document(db, row, updated)

@@ -1,6 +1,6 @@
 """Thin HTTP adapter for encrypted, named BlazeCore configuration documents."""
 
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -95,6 +95,66 @@ class WireguardCreateInput(WireguardUpdateInput):
     address: str = Field(min_length=3, max_length=64)
     peer_public_key: str = Field(min_length=44, max_length=44)
     peer_allowed_ip: str = Field(min_length=3, max_length=64)
+
+
+class WireguardPeerAddInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(strict=True, ge=1)
+    public_key: str = Field(min_length=44, max_length=44)
+    allowed_ip: str = Field(min_length=3, max_length=64)
+
+
+class WireguardPeerEditInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(strict=True, ge=1)
+    allowed_ip: str = Field(min_length=3, max_length=64)
+
+
+class NativeWireguardHopInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    protocol: Literal["wireguard"]
+    endpoint: str = Field(min_length=3, max_length=265)
+    private_key: str = Field(min_length=44, max_length=44)
+    peer_public_key: str = Field(min_length=44, max_length=44)
+    address: str = Field(min_length=3, max_length=64)
+    allowed_ip: str = Field(min_length=3, max_length=64)
+    mtu: int = Field(default=1408, strict=True, ge=576, le=9000)
+    keepalive: int = Field(default=25, strict=True, ge=0, le=600)
+    amnezia: AmneziaWGInput | None = None
+
+
+class NativeRealityHopInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    protocol: Literal["reality"]
+    endpoint: str = Field(min_length=3, max_length=265)
+    public_key: str = Field(min_length=43, max_length=43)
+    sni: str = Field(min_length=4, max_length=253)
+    user_id: UUID
+
+
+NativeHopInput = Annotated[NativeWireguardHopInput | NativeRealityHopInput,
+                           Field(discriminator="protocol")]
+
+
+class NewNativeGroupInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(strict=True, ge=1)
+    name: str = Field(min_length=1, max_length=128)
+    path_name: str = Field(min_length=1, max_length=128)
+    hops: list[NativeHopInput] = Field(min_length=1, max_length=3)
+
+
+class NewNativePathInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(strict=True, ge=1)
+    path_name: str = Field(min_length=1, max_length=128)
+    hops: list[NativeHopInput] = Field(min_length=1, max_length=3)
+
+
+class NativeEgressEndpointInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(strict=True, ge=1)
+    endpoint: str = Field(min_length=3, max_length=265)
 
 
 class NativeRealityUpdateInput(BaseModel):
@@ -299,6 +359,90 @@ async def detach_blazecore_preset_binding(
         raise HTTPException(409, str(exc)) from exc
 
 
+@router.get("/{config_id}/egress-capabilities")
+async def get_blazecore_egress_capabilities(
+    config_id: UUID, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "read")),
+):
+    from app.core_configs_catalog.egress import NATIVE_EGRESS_HOP_TYPES
+
+    if await repository.saved_row(db, str(config_id)) is None:
+        raise HTTPException(404, "Saved BlazeCore configuration does not exist")
+    return {"protocols": list(NATIVE_EGRESS_HOP_TYPES), "max_hops": 3,
+            "max_group_paths": 16, "runtime_state": "not_queued"}
+
+
+@router.post("/{config_id}/egress-groups", status_code=201)
+async def create_blazecore_egress_group(
+    config_id: UUID, body: NewNativeGroupInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.add_saved_native_egress(
+            db, str(config_id), body.expected_revision, name=body.name,
+            path_name=body.path_name,
+            hops=[hop.model_dump(mode="json") for hop in body.hops],
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/{config_id}/egress-groups/{group_name}/paths", status_code=201)
+async def add_blazecore_egress_path(
+    config_id: UUID, group_name: str, body: NewNativePathInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.add_saved_native_egress_path(
+            db, str(config_id), body.expected_revision, group_name=group_name,
+            path_name=body.path_name,
+            hops=[hop.model_dump(mode="json") for hop in body.hops],
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.delete("/{config_id}/egress-groups/{group_name}/paths/{path_name}")
+async def remove_blazecore_egress_path(
+    config_id: UUID, group_name: str, path_name: str, expected_revision: int,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.delete_saved_native_egress_path(
+            db, str(config_id), expected_revision, group_name=group_name,
+            path_name=path_name,
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.patch("/{config_id}/egress-groups/{group_name}/paths/{path_name}/hops/{hop_index}/endpoint")
+async def patch_blazecore_egress_endpoint(
+    config_id: UUID, group_name: str, path_name: str, hop_index: int,
+    body: NativeEgressEndpointInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.patch_saved_native_egress_endpoint(
+            db, str(config_id), body.expected_revision, group_name=group_name,
+            path_name=path_name, hop_index=hop_index, endpoint=body.endpoint,
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @router.get("/{config_id}/reality-listeners")
 async def list_saved_reality_listeners(
     config_id: UUID, db: AsyncSession = Depends(get_db),
@@ -339,6 +483,70 @@ async def patch_saved_reality_listener(
         return await application.patch_saved_reality_listener(
             db, str(config_id), body.expected_revision, entry_name,
             body.bind_host, body.port,
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/{config_id}/wireguard-listeners/{entry_name}/peers")
+async def list_blazecore_wireguard_peers(
+    config_id: UUID, entry_name: str,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.list_saved_wireguard_peers(db, str(config_id), entry_name)
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/{config_id}/wireguard-listeners/{entry_name}/peers", status_code=201)
+async def create_blazecore_wireguard_peer(
+    config_id: UUID, entry_name: str, body: WireguardPeerAddInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.save_saved_wireguard_peer(
+            db, str(config_id), body.expected_revision, entry_name, index=None,
+            allowed_ip=body.allowed_ip, public_key=body.public_key,
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.patch("/{config_id}/wireguard-listeners/{entry_name}/peers/{index}")
+async def update_blazecore_wireguard_peer(
+    config_id: UUID, entry_name: str, index: int, body: WireguardPeerEditInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.save_saved_wireguard_peer(
+            db, str(config_id), body.expected_revision, entry_name, index=index,
+            allowed_ip=body.allowed_ip,
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.delete("/{config_id}/wireguard-listeners/{entry_name}/peers/{index}")
+async def remove_blazecore_wireguard_peer(
+    config_id: UUID, entry_name: str, index: int, expected_revision: int,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.delete_saved_wireguard_peer(
+            db, str(config_id), expected_revision, entry_name, index,
         )
     except application.SavedConfigurationError as exc:
         raise HTTPException(409, str(exc)) from exc

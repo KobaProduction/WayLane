@@ -10,7 +10,9 @@ test('Native egress chain graph uses ordered API paths and hides host/key attrib
   assert.ok(source.includes('path.hops.map'))
   assert.ok(source.includes('join(\' / \')'))
   assert.ok(source.includes('overflow-x-auto'))
-  assert.ok(outbound.includes('<BlazeCoreEgressPaths group={selectedGroup} />'))
+  assert.ok(outbound.includes('<BlazeCoreEgressPaths group={selectedGroup}'))
+  assert.ok(outbound.includes('onChangeEndpoint='))
+  assert.ok(source.includes('onChangeEndpoint(path.member, step)'))
   assert.ok(!source.includes('private_key'))
   assert.ok(!source.includes('password'))
   assert.ok(!source.includes('address'))
@@ -19,7 +21,8 @@ test('Native egress chain graph uses ordered API paths and hides host/key attrib
 test('Egress path graph labels exist in all existing PasarGuard UI locales', () => {
   for (const language of ['ru', 'en', 'fa', 'zh']) {
     const labels = JSON.parse(readFileSync(`public/statics/locales/${language}.json`, 'utf8')).coreEditor.blaze
-    for (const key of ['egressPathTitle','egressPathUnknown','egressPathDefault','egressPathProtected','egressPathCount']) {
+    for (const key of ['egressPathTitle','egressPathUnknown','egressPathDefault','egressPathProtected','egressPathCount', 'egressEndpointChange',
+      'egressEndpointEditTitle', 'egressEndpointWriteOnly', 'egressEndpointSaved']) {
       assert.ok(labels[key], `${language}: ${key}`)
     }
   }

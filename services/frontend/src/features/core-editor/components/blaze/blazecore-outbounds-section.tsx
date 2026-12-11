@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
 import { Plus, RefreshCw } from 'lucide-react'
+import { Input } from '@/components/ui/input'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -11,9 +12,21 @@ import { Badge } from '@/components/ui/badge'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { CoreEditorDataTable } from '@/features/core-editor/components/shared/core-editor-data-table'
 import { BlazeCoreEgressPaths } from './blazecore-egress-paths'
+import { BlazeCoreEgressEditor } from './blazecore-egress-editor'
+import { validEgressEndpoint, type NativeEgressProtocol } from './native-egress-fields'
 import type { NativeGroup, NativeRoutingGraph } from '@/features/core-editor/components/blaze/routing-links'
 import { $fetch } from '@/service/http'
 import type { NativeTemplateType } from '@/features/nodes/components/native-editor-templates'
+
+type EgressCapabilities = {
+  protocols: NativeEgressProtocol[]
+  max_hops: number
+  max_group_paths: number
+  runtime_state: 'not_queued'
+}
+type CreateState = { groupName?: string; protocol: NativeEgressProtocol; awg?: boolean }
+type PathToRemove = { groupName: string; pathName: string }
+type HopEndpointToEdit = { groupName: string; pathName: string; hopIndex: number }
 
 /** Native client groups occupy the same Outbounds workspace as PasarGuard Xray. */
 export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, onCreateTemplate, onNavigateRouting, onDirtyChange, onSaved }: {
@@ -26,6 +39,13 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
   onSaved: () => void
 }) {
   const [graph, setGraph] = useState<NativeRoutingGraph | null>(null)
+  const [capabilities, setCapabilities] = useState<EgressCapabilities | null>(null)
+  const [creating, setCreating] = useState<CreateState | null>(null)
+  const [formDirty, setFormDirty] = useState(false)
+  const [removePath, setRemovePath] = useState<PathToRemove | null>(null)
+  const [endpointEdit, setEndpointEdit] = useState<HopEndpointToEdit | null>(null)
+  const [endpointDraft, setEndpointDraft] = useState('')
+  const [endpointConfirm, setEndpointConfirm] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
   const { t } = useTranslation()
@@ -43,15 +63,23 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
     setLoading(true)
     setError(false)
     try {
-      const result = await $fetch<NativeRoutingGraph>(`/api/core-configurations/blazecore/${configId}/routing-links`, { retry: 0 })
-      if (request === sequence.current) setGraph(result)
+      const [result, supported] = await Promise.all([
+        $fetch<NativeRoutingGraph>(`/api/core-configurations/blazecore/${configId}/routing-links`, { retry: 0 }),
+        $fetch<EgressCapabilities>(`/api/core-configurations/blazecore/${configId}/egress-capabilities`, { retry: 0 })
+          .catch(() => null),
+      ])
+      if (request === sequence.current) {
+        setGraph(result)
+        setCapabilities(supported)
+      }
     } catch { if (request === sequence.current) { setError(true); setGraph(null) } }
     finally { if (request === sequence.current) setLoading(false) }
   }, [configId])
 
   useEffect(() => { void refresh(); return () => { sequence.current += 1 } }, [refresh, sourceRevision])
-  const dirty = editing !== null && (strategy !== editing.strategy ||
+  const policyDirty = editing !== null && (strategy !== editing.strategy ||
     (strategy === 'selector' && defaultMember !== (editing.default ?? '')))
+  const dirty = formDirty || policyDirty || (endpointEdit !== null && endpointDraft !== '')
   useEffect(() => { onDirtyChange(dirty) }, [dirty, onDirtyChange])
   useEffect(() => () => { onDirtyChange(false) }, [onDirtyChange])
   const usage = useMemo(() => new Map((graph?.groups ?? []).map(group => [group.name,
@@ -69,14 +97,59 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
 
   function openGroup(item: NativeGroup) {
     setSelected(item.name)
-    if (!canEdit || !item.editable_policy) return
+  }
+  function editGroupPolicy(item: NativeGroup) {
+    if (!canEdit || !item.editable_policy || creating || pending) return
     setStrategy(item.strategy === 'selector' ? 'selector' : 'round-robin')
     setDefaultMember(item.default ?? '')
     setEditing(item)
   }
+  function beginCreate(protocol: NativeEgressProtocol, awg = false, groupName?: string) {
+    if (!canEdit || !capabilities?.protocols.includes(protocol) || editing || pending) return
+    setCreating({ protocol, awg, groupName })
+  }
+  function editEndpoint(pathName: string, hopIndex: number) {
+    if (!selectedGroup || !canEdit || pending || creating || editing || removePath ||
+      endpointEdit || graph?.revision !== sourceRevision || !selectedGroup.editable_policy) return
+    setEndpointEdit({ groupName: selectedGroup.name, pathName, hopIndex })
+    setEndpointDraft('')
+  }
+  const canSaveEndpoint = !!endpointEdit && canEdit && !pending &&
+    graph?.revision === sourceRevision && validEgressEndpoint(endpointDraft)
+  async function saveEndpoint() {
+    setEndpointConfirm(false)
+    if (!canSaveEndpoint || !endpointEdit) return
+    setPending(true)
+    try {
+      await $fetch(`/api/core-configurations/blazecore/${configId}/egress-groups/${encodeURIComponent(endpointEdit.groupName)}/paths/${encodeURIComponent(endpointEdit.pathName)}/hops/${endpointEdit.hopIndex}/endpoint`, {
+        method: 'PATCH', body: { expected_revision: sourceRevision, endpoint: endpointDraft },
+      })
+      setEndpointEdit(null)
+      setEndpointDraft('')
+      toast.success(tr('egressEndpointSaved'))
+      await refresh()
+      onSaved()
+    } catch (reason) {
+      toast.error((reason as { status?: number }).status === 409 ? tr('egressConflict') : tr('egressSaveError'))
+    } finally { setPending(false) }
+  }
+  async function deletePath() {
+    if (!removePath || !canEdit || pending || graph?.revision !== sourceRevision) return
+    setPending(true)
+    try {
+      await $fetch(`/api/core-configurations/blazecore/${configId}/egress-groups/${encodeURIComponent(removePath.groupName)}/paths/${encodeURIComponent(removePath.pathName)}?expected_revision=${sourceRevision}`,
+        { method: 'DELETE' })
+      toast.success(tr('egressPathRemoved'))
+      setRemovePath(null)
+      await refresh()
+      onSaved()
+    } catch (reason) {
+      toast.error((reason as { status?: number }).status === 409 ? tr('egressConflict') : tr('egressSaveError'))
+    } finally { setPending(false) }
+  }
   const validPolicy = strategy === 'round-robin' ||
     !!(editing?.members.length && editing.members.includes(defaultMember))
-  const canSave = canEdit && !pending && !!editing && graph?.revision === sourceRevision && dirty && validPolicy
+  const canSave = canEdit && !pending && !!editing && graph?.revision === sourceRevision && policyDirty && validPolicy
 
   async function savePolicy() {
     setConfirm(false)
@@ -112,30 +185,75 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
     {graph && !loading && <>
       <CoreEditorDataTable columns={columns} data={graph.groups} enableSelection={false}
         getRowId={group => group.name} getSearchableText={group => `${group.name} ${group.strategy} ${group.protocols.join(' ')}`}
-        onRowClick={openGroup} canEditRow={group => canEdit && group.editable_policy}
+        onRowClick={openGroup} canEditRow={() => false}
         emptyLabel={tr('outboundEmpty')}
         searchPlaceholder={tr('outboundSearch')}
         toolbarActions={canEdit ? <DropdownMenu>
           <DropdownMenuTrigger asChild><Button type="button" size="sm"><Plus className="me-2 size-4" aria-hidden />{tr('outboundAdd')}</Button></DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={() => onCreateTemplate('wireguard-client')}>WireGuard · client</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => onCreateTemplate('amneziawg-client')}>AmneziaWG · client</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => onCreateTemplate('round-robin')}>Round-robin · group</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => onCreateTemplate('selector')}>Selector · group</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => onCreateTemplate('multi-hop')}>Multi-hop · chain</DropdownMenuItem>
+            <DropdownMenuItem disabled={!capabilities?.protocols.includes('wireguard')}
+              onSelect={() => beginCreate('wireguard')}>WireGuard · client</DropdownMenuItem>
+            <DropdownMenuItem disabled={!capabilities?.protocols.includes('wireguard')}
+              onSelect={() => beginCreate('wireguard', true)}>AmneziaWG · client</DropdownMenuItem>
+            <DropdownMenuItem disabled={!capabilities?.protocols.includes('reality')}
+              onSelect={() => beginCreate('reality')}>REALITY / VLESS · client</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onCreateTemplate('selector')}>{tr('egressAdvancedSelector')}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onCreateTemplate('multi-hop')}>{tr('egressAdvancedJson')}</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu> : undefined}
       />
+      {!capabilities && canEdit && <p role="status" className="text-xs text-muted-foreground">{tr('egressCapabilitiesUnavailable')}</p>}
       {selectedGroup && !editing && <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-md border px-3 py-3">
         <div className="space-y-1 text-sm">
           <h3 className="break-all font-medium">{selectedGroup.name}</h3>
           <p className="text-xs text-muted-foreground">{selectedGroup.strategy} · {selectedGroup.protocols.join(' → ') || 'Native'} · {tr('outboundUsedBy', { count: usage.get(selectedGroup.name) ?? 0 })}</p>
         </div>
-        <Button variant="outline" size="sm" type="button" onClick={onNavigateRouting}>{tr('outboundRouting')}</Button>
+        <div className="flex flex-wrap gap-2">
+          {canEdit && selectedGroup.editable_policy && <Button variant="outline" size="sm" type="button"
+            disabled={pending || creating !== null || graph.revision !== sourceRevision}
+            onClick={() => editGroupPolicy(selectedGroup)}>{tr('egressEditPolicy')}</Button>}
+          {canEdit && selectedGroup.editable_policy && !!capabilities?.protocols.length && <Button type="button" size="sm"
+            variant="outline" disabled={pending || creating !== null || graph.revision !== sourceRevision || selectedGroup.paths.length >= capabilities.max_group_paths}
+            onClick={() => beginCreate(capabilities.protocols[0], false, selectedGroup.name)}>
+            <Plus className="me-2 size-4" aria-hidden />{tr('egressAddPath')}
+          </Button>}
+          <Button variant="outline" size="sm" type="button" onClick={onNavigateRouting}>{tr('outboundRouting')}</Button>
+        </div>
       </div>}
-      {selectedGroup && !editing && <BlazeCoreEgressPaths group={selectedGroup} />}
-      {graph.revision !== sourceRevision && <p role="status" className="text-xs text-muted-foreground">Документ обновился. Перезагрузите его перед новым изменением.</p>}
+      {selectedGroup && !editing && <BlazeCoreEgressPaths group={selectedGroup}
+        onChangeEndpoint={canEdit && !pending && !creating && !endpointEdit &&
+          selectedGroup.editable_policy && graph?.revision === sourceRevision ? editEndpoint : undefined} />}
+      {selectedGroup && !editing && canEdit && selectedGroup.editable_policy && selectedGroup.paths.length > 1 && <div className="space-y-2">
+        <p className="text-xs text-muted-foreground">{tr('egressRemovePathHint')}</p>
+        {selectedGroup.paths.map(path => <div key={path.member} className="flex min-w-0 items-center justify-between gap-2 rounded-md border px-3 py-2">
+          <span className="min-w-0 break-all text-sm">{path.member}</span>
+          <Button type="button" size="sm" variant="outline"
+            disabled={pending || !!creating || graph?.revision !== sourceRevision || selectedGroup.default === path.member}
+            onClick={() => setRemovePath({ groupName: selectedGroup.name, pathName: path.member })}>
+            {tr('egressRemovePath')}
+          </Button>
+        </div>)}
+      </div>}
+      {graph.revision !== sourceRevision && <p role="status" className="text-xs text-muted-foreground">{tr('outboundStale')}</p>}
     </>}
+    {creating && capabilities && <BlazeCoreEgressEditor
+      key={`${creating.groupName ?? 'new'}:${creating.protocol}:${creating.awg ?? false}`}
+      configId={configId} revision={sourceRevision} groupName={creating.groupName}
+      initialProtocol={creating.protocol} initialAmnezia={creating.awg}
+      supportedProtocols={capabilities.protocols}
+      onClose={() => setCreating(null)} onSaved={onSaved} onDirtyChange={setFormDirty} />}
+    {endpointEdit && <CoreEditorFormDialog isDialogOpen
+      title={tr('egressEndpointEditTitle')} description={tr('egressEndpointWriteOnly')} showDescription
+      onOpenChange={open => { if (!open && !pending) { setEndpointEdit(null); setEndpointDraft('') } }}
+      initialData={{ endpoint: '' }} getCurrentData={() => ({ endpoint: endpointDraft })}
+      inlinePersistValidation={false}
+      footerExtra={<Button type="button" size="sm" disabled={!canSaveEndpoint}
+        onClick={() => setEndpointConfirm(true)}>{tr('egressSave')}</Button>}>
+      <label className="block space-y-2 text-sm"><span>{tr('egressEndpoint')}</span>
+        <Input dir="ltr" aria-label={tr('egressEndpoint')} value={endpointDraft} disabled={pending}
+          onChange={event => setEndpointDraft(event.target.value.trim())} placeholder="edge.example.org:443" />
+      </label>
+    </CoreEditorFormDialog>}
     {editing && <CoreEditorFormDialog isDialogOpen onOpenChange={open => { if (!open && !pending) setEditing(null) }}
       title={tr('groupEditTitle')} description={tr('groupEditDescription')} showDescription
       initialData={{ strategy: editing.strategy, default: editing.default ?? '' }}
@@ -163,6 +281,24 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
         <p className="text-xs text-muted-foreground">{tr('groupCredentialsProtected')}</p>
       </div>
     </CoreEditorFormDialog>}
+    <AlertDialog open={endpointConfirm} onOpenChange={setEndpointConfirm}>
+      <AlertDialogContent><AlertDialogHeader>
+        <AlertDialogTitle>{tr('egressEndpointEditTitle')}</AlertDialogTitle>
+        <AlertDialogDescription>{tr('egressEndpointChangeWarning')}</AlertDialogDescription>
+      </AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
+        <AlertDialogAction disabled={!canSaveEndpoint}
+          onClick={event => { event.preventDefault(); void saveEndpoint() }}>{tr('egressSave')}</AlertDialogAction>
+      </AlertDialogFooter></AlertDialogContent>
+    </AlertDialog>
+    <AlertDialog open={removePath !== null} onOpenChange={open => { if (!open && !pending) setRemovePath(null) }}>
+      <AlertDialogContent><AlertDialogHeader>
+        <AlertDialogTitle>{tr('egressRemoveConfirm')}</AlertDialogTitle>
+        <AlertDialogDescription>{tr('egressRemoveDescription')}</AlertDialogDescription>
+      </AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={pending}>{t('cancel')}</AlertDialogCancel>
+        <AlertDialogAction disabled={pending || graph?.revision !== sourceRevision}
+          onClick={event => { event.preventDefault(); void deletePath() }}>{tr('egressRemovePath')}</AlertDialogAction>
+      </AlertDialogFooter></AlertDialogContent>
+    </AlertDialog>
     <AlertDialog open={confirm} onOpenChange={setConfirm}>
       <AlertDialogContent><AlertDialogHeader>
         <AlertDialogTitle>{tr('groupConfirmTitle')}</AlertDialogTitle>

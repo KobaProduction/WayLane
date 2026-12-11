@@ -1,0 +1,260 @@
+"""Visual native WG/AWG/REALITY egress authoring preserves policy and sealed credentials."""
+
+import asyncio
+import base64
+import os
+from copy import deepcopy
+from uuid import uuid4
+
+import pytest
+from cryptography.fernet import Fernet
+from pydantic import ValidationError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.core_configs_catalog import application, repository
+from app.core_configs_catalog.domain import public_native_routes
+from app.core_configs_catalog.egress import (
+    append_native_egress_path,
+    change_native_egress_hop_endpoint,
+    create_native_egress_group,
+    native_egress_path,
+    remove_native_egress_path,
+)
+from app.db.base import Base
+from app.node_blazecore_native import BlazeNativeEditorInput, decode_native_entries
+from app.routers.saved_core_configs import NativeEgressEndpointInput, NewNativeGroupInput, NewNativePathInput
+
+
+def wg_hop(*, endpoint="vpn.example.org:51820", awg=False):
+    return {
+        "protocol": "wireguard", "endpoint": endpoint,
+        "private_key": base64.b64encode(os.urandom(32)).decode(),
+        "peer_public_key": base64.b64encode(os.urandom(32)).decode(),
+        "address": "10.77.0.2/32", "allowed_ip": "0.0.0.0/0", "mtu": 1408,
+        "keepalive": 25,
+        "amnezia": ({"version": "3.1", "s1": 12, "s2": 24,
+                    "h1": 101, "h2": 201, "h3": 301, "h4": 401} if awg else None),
+    }
+
+
+def reality_hop(*, endpoint="edge.example.org:443"):
+    return {
+        "protocol": "reality", "endpoint": endpoint,
+        "public_key": base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("="),
+        "sni": "edge.example.org", "user_id": str(uuid4()),
+    }
+
+
+def test_egress_graph_keeps_real_order_of_wireguard_and_reality_hops():
+    wg, reality = wg_hop(), reality_hop()
+    generated = native_egress_path("edge-wg", [wg, reality])
+    assert generated["chain"][0]["name"] == "edge-wg"
+    assert "name" not in generated["chain"][1]
+    assert generated["chain"][0]["protocol"]["type"] == "wireguard"
+    assert "amnezia" not in generated["chain"][0]["protocol"]
+    assert generated["chain"][0]["protocol"]["private_key"] == wg["private_key"]
+    assert generated["chain"][1]["protocol"]["protocol"]["type"] == "vless"
+    assert generated["chain"][1]["protocol"]["sni_hostname"] == reality["sni"]
+    assert generated["chain"][1]["protocol"]["protocol"]["user_id"] == reality["user_id"]
+    entries = create_native_egress_group([], name="vpn-egress", path_name="edge-wg", hops=[wg, reality])
+    assert BlazeNativeEditorInput(expected_generation=1, expected_revision=0, entries=entries).entries == entries
+    overview = public_native_routes(entries)
+    assert overview["groups"][0]["paths"] == [{
+        "member": "edge-wg", "hops": [["wireguard"], ["reality", "vless"]],
+    }]
+    for secret in (wg["private_key"], wg["peer_public_key"], reality["public_key"], reality["user_id"]):
+        assert secret not in str(overview)
+    awg = create_native_egress_group([], name="obfuscated", path_name="awg-edge",
+                                     hops=[wg_hop(awg=True)])
+    assert awg[0]["client_chains"][0]["chain"][0]["protocol"]["amnezia"]["version"] == "3.1"
+
+
+def test_egress_append_remove_preserves_other_paths_and_selector_default():
+    first = reality_hop()
+    src = create_native_egress_group([], name="vpn-egress", path_name="edge-a", hops=[first])
+    second = wg_hop()
+    merged = append_native_egress_path(src, group_name="vpn-egress", path_name="edge-b", hops=[second])
+    assert src[0]["client_chains"] == [native_egress_path("edge-a", [first])]
+    assert len(merged[0]["client_chains"]) == 2
+    assert merged[0]["client_chains"][0] == src[0]["client_chains"][0]
+    with pytest.raises(ValueError, match="already exists"):
+        append_native_egress_path(merged, group_name="vpn-egress", path_name="edge-b", hops=[second])
+    selected = deepcopy(merged)
+    selected[0]["type"] = "selector"
+    selected[0]["default"] = "edge-a"
+    with pytest.raises(ValueError, match="another default"):
+        remove_native_egress_path(selected, group_name="vpn-egress", path_name="edge-a")
+    result = remove_native_egress_path(selected, group_name="vpn-egress", path_name="edge-b")
+    assert len(result[0]["client_chains"]) == 1
+    assert result[0]["default"] == "edge-a"
+    assert result[0]["client_chains"][0] == src[0]["client_chains"][0]
+    with pytest.raises(ValueError, match="at least one"):
+        remove_native_egress_path(result, group_name="vpn-egress", path_name="edge-a")
+    assert len(selected[0]["client_chains"]) == 2
+
+
+def test_egress_rejects_bad_keys_cidr_endpoint_protocol_and_incomplete_body():
+    source = wg_hop()
+    for field, value in [("private_key", "REPLACE_WITH_KEY"),
+                         ("peer_public_key", "not-base64"),
+                         ("endpoint", "http://example.org:443"),
+                         ("address", "10.77.0.2"),
+                         ("allowed_ip", "10.77.0.2/24"),
+                         ("mtu", 100), ("keepalive", 601)]:
+        with pytest.raises((ValueError, TypeError)):
+            native_egress_path("edge", [{**source, field: value}])
+    with pytest.raises(ValueError, match="not supported"):
+        native_egress_path("edge", [{**source, "protocol": "vless"}])
+    with pytest.raises(ValueError, match="1–3"):
+        native_egress_path("edge", [source] * 4)
+    with pytest.raises(ValidationError):
+        NewNativeGroupInput(expected_revision=1, name="egress", path_name="path", hops=[
+            {**source, "unexpected_password": "synthetic"},
+        ])
+    with pytest.raises(ValidationError):
+        NewNativePathInput(expected_revision="1", path_name="path", hops=[source])
+    with pytest.raises(ValueError, match="UUID"):
+        native_egress_path("edge", [{**reality_hop(), "user_id": "invalid"}])
+
+
+def test_saved_egress_forms_revisioned_and_ciphertext_protected(tmp_path, monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+
+    async def exercise():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'egress.db'}")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with sessions() as db:
+                saved = await application.create_saved_configuration(db, "Native outbound catalog")
+                identifier = saved["id"]
+                initial = wg_hop()
+                first = await application.add_saved_native_egress(
+                    db, identifier, 1, name="vpn-egress", path_name="wg-edge", hops=[initial])
+                assert first["revision"] == 2
+                with pytest.raises(application.SavedConfigurationError, match="changed"):
+                    await application.add_saved_native_egress_path(db, identifier, 1,
+                        group_name="vpn-egress", path_name="reality-edge", hops=[reality_hop()])
+                second = reality_hop()
+                changed = await application.add_saved_native_egress_path(db, identifier, 2,
+                    group_name="vpn-egress", path_name="reality-edge", hops=[second])
+                assert changed["revision"] == 3
+                info = await application.list_saved_native_routes(db, identifier)
+                assert info["groups"][0]["paths"][0]["hops"] == [["wireguard"]]
+                assert info["groups"][0]["paths"][1]["hops"] == [["reality", "vless"]]
+                assert initial["private_key"] not in str(info)
+                last = await application.delete_saved_native_egress_path(db, identifier, 3,
+                    group_name="vpn-egress", path_name="reality-edge")
+                assert last["revision"] == 4
+                row = await repository.saved_row(db, identifier)
+                assert initial["private_key"] not in row["encrypted_native_config"]
+                assert second["user_id"] not in row["encrypted_native_config"]
+                persisted = decode_native_entries(row["encrypted_native_config"])
+                assert len(persisted[0]["client_chains"]) == 1
+                assert persisted[0]["client_chains"][0]["chain"][0]["protocol"]["private_key"] == initial["private_key"]
+                assert await repository.list_assignments(db, identifier) == []
+        finally:
+            await engine.dispose()
+
+    asyncio.run(exercise())
+
+
+def test_wg_inbound_can_link_to_visual_reality_and_wireguard_egress_graphs():
+    """Source graph is valid; this does not assert live Node packet delivery."""
+    from app.core_configs_catalog.domain import linked_native_route
+    from app.core_configs_catalog.wireguard import new_wg_listener
+
+    incoming = new_wg_listener(
+        name="wg-inbound", bind_host="0.0.0.0", port=51821, private_key=wg_hop()["private_key"],
+        address="10.77.0.1/24", peer_public_key=wg_hop()["peer_public_key"],
+        peer_allowed_ip="10.77.0.2/32", mtu=1408, amnezia=None,
+    )
+    path_reality = reality_hop()
+    entry_graph = create_native_egress_group(
+        [incoming], name="reality-egress", path_name="edge-a", hops=[path_reality])
+    entry_graph = create_native_egress_group(
+        entry_graph, name="wireguard-egress", path_name="wg-edge", hops=[wg_hop()])
+    reality_route = linked_native_route(entry_graph, "wg-inbound", "group", "reality-egress")
+    network = public_native_routes(reality_route)
+    assert network["inbounds"][0]["protocol"] == "wireguard"
+    assert network["inbounds"][0]["group_name"] == "reality-egress"
+    assert network["groups"][0]["paths"] == [{"member": "edge-a", "hops": [["reality", "vless"]]}]
+    assert reality_route[0]["protocol"]["private_key"] == incoming["protocol"]["private_key"]
+    assert reality_route[0]["rules"][0]["masks"] == ["10.77.0.2/32"]
+    wireguard_route = linked_native_route(reality_route, "wg-inbound", "group", "wireguard-egress")
+    assert public_native_routes(wireguard_route)["inbounds"][0]["group_name"] == "wireguard-egress"
+    assert public_native_routes(wireguard_route)["groups"][1]["paths"][0]["hops"] == [["wireguard"]]
+    assert BlazeNativeEditorInput(expected_generation=1, expected_revision=0, entries=wireguard_route).entries == wireguard_route
+    assert entry_graph[0]["rules"][0]["masks"] == ["10.77.0.2/32"]
+
+
+def test_egress_endpoint_patch_preserves_all_other_hops_and_hidden_credentials():
+    first, second = wg_hop(), reality_hop()
+    original = create_native_egress_group(
+        [], name="private-egress", path_name="edge-primary", hops=[first, second],
+    )
+    changed = change_native_egress_hop_endpoint(
+        original, group_name="private-egress", path_name="edge-primary",
+        hop_index=1, endpoint="next.example.org:8443",
+    )
+    assert changed[0]["client_chains"][0]["chain"][1]["address"] == "next.example.org:8443"
+    assert original[0]["client_chains"][0]["chain"][1]["address"] == second["endpoint"]
+    assert changed[0]["client_chains"][0]["chain"][0] == original[0]["client_chains"][0]["chain"][0]
+    changed[0]["client_chains"][0]["chain"][1]["address"] = second["endpoint"]
+    assert changed == original
+    assert public_native_routes(changed) == public_native_routes(original)
+
+    for overrides in (
+        {"group_name": "missing"}, {"path_name": "unknown"}, {"hop_index": 2},
+        {"hop_index": -1}, {"endpoint": "https://next.example.org:443"},
+        {"endpoint": "[:::]:443"},
+    ):
+        params = {"group_name": "private-egress", "path_name": "edge-primary",
+                  "hop_index": 0, "endpoint": "edge.example.org:443"}
+        params.update(overrides)
+        with pytest.raises(ValueError):
+            change_native_egress_hop_endpoint(original, **params)
+    with pytest.raises(ValidationError):
+        NativeEgressEndpointInput(expected_revision="2", endpoint="next.example.org:443")
+    with pytest.raises(ValidationError):
+        NativeEgressEndpointInput(expected_revision=2, endpoint="")
+
+
+def test_saved_native_egress_endpoint_revision_protected_and_sealed(tmp_path, monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+
+    async def exercise():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'endpoint.db'}")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with sessions() as db:
+                saved = await application.create_saved_configuration(db, "Endpoint patch test")
+                identifier = saved["id"]
+                secret = wg_hop()
+                first = await application.add_saved_native_egress(
+                    db, identifier, 1, name="private-egress", path_name="edge-a", hops=[secret],
+                )
+                assert first["revision"] == 2
+                changed = await application.patch_saved_native_egress_endpoint(
+                    db, identifier, 2, group_name="private-egress", path_name="edge-a",
+                    hop_index=0, endpoint="new.example.org:51820",
+                )
+                assert changed["revision"] == 3
+                with pytest.raises(application.SavedConfigurationError, match="changed"):
+                    await application.patch_saved_native_egress_endpoint(
+                        db, identifier, 2, group_name="private-egress", path_name="edge-a",
+                        hop_index=0, endpoint="old.example.org:51820",
+                    )
+                row = await repository.saved_row(db, identifier)
+                assert secret["private_key"] not in row["encrypted_native_config"]
+                entries = decode_native_entries(row["encrypted_native_config"])
+                assert entries[0]["client_chains"][0]["chain"][0]["address"] == "new.example.org:51820"
+                assert entries[0]["client_chains"][0]["chain"][0]["protocol"]["private_key"] == secret["private_key"]
+                assert await repository.list_assignments(db, identifier) == []
+        finally:
+            await engine.dispose()
+
+    asyncio.run(exercise())

@@ -2,6 +2,9 @@ import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+import { Plus, Trash2 } from 'lucide-react'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Input } from '@/components/ui/input'
 import { PasswordInput } from '@/components/ui/password-input'
 import { Switch } from '@/components/ui/switch'
@@ -10,10 +13,14 @@ import { generateWireGuardKeyPair, getWireGuardPublicKey } from '@/utils/wiregua
 import { $fetch } from '@/service/http'
 import {
   initialNativeWgDraft, nativeWgDraftValid, nativeWgObfuscation, nativeWgRequest,
-  NATIVE_AWG_NUMBER_FIELDS, type WireGuardListener,
+  nativeWireGuardCidr, nativeWireGuardKey, NATIVE_AWG_NUMBER_FIELDS, type WireGuardListener,
 } from './native-wireguard-fields'
 
 export type { WireGuardListener } from './native-wireguard-fields'
+
+type Peer = { index: number; allowed_ip: string; has_preshared_key: boolean }
+type PeerInventory = { revision: number; name: string; peer_count: number; editable: boolean; peers: Peer[] }
+type PeerDraft = { index: number | null; allowedIp: string; originalAllowedIp: string; publicKey: string }
 
 /** PasarGuard editor form for native WG/AWG; existing keys and peers are write-only. */
 export function BlazeCoreWireGuardDialog({ configId, revision, item, newAmnezia, onClose, onSaved, onDirtyChange }: {
@@ -30,14 +37,79 @@ export function BlazeCoreWireGuardDialog({ configId, revision, item, newAmnezia,
   const [baseline] = useState(() => initialNativeWgDraft(item, newAmnezia))
   const [draft, setDraft] = useState(baseline)
   const [saving, setSaving] = useState(false)
+  const [peerInventory, setPeerInventory] = useState<PeerInventory | null>(null)
+  const [peerLoading, setPeerLoading] = useState(false)
+  const [peerError, setPeerError] = useState(false)
+  const [peerDraft, setPeerDraft] = useState<PeerDraft | null>(null)
+  const [removingPeer, setRemovingPeer] = useState<Peer | null>(null)
   const isNew = item === 'new'
-  const dirty = JSON.stringify(draft) !== JSON.stringify(baseline)
+  const formDirty = JSON.stringify(draft) !== JSON.stringify(baseline)
+  const peerDirty = !!peerDraft && (peerDraft.allowedIp !== peerDraft.originalAllowedIp || !!peerDraft.publicKey)
+  const dirty = formDirty || peerDirty
   const currentKey = useMemo(() => getWireGuardPublicKey(draft.privateKey), [draft.privateKey])
   useEffect(() => { onDirtyChange(dirty) }, [dirty, onDirtyChange])
   useEffect(() => () => { onDirtyChange(false) }, [onDirtyChange])
   const valid = nativeWgDraftValid(draft, isNew)
-  const canSave = !saving && valid && (isNew || dirty)
+  const canSave = !saving && valid && !peerDirty && (isNew || formDirty)
   const url = `/api/core-configurations/blazecore/${configId}/wireguard-listeners`
+  const peersUrl = !isNew ? `${url}/${encodeURIComponent(item.name)}/peers` : ''
+
+  useEffect(() => {
+    if (isNew) return
+    let cancelled = false
+    setPeerLoading(true)
+    setPeerError(false)
+    void $fetch<PeerInventory>(peersUrl, { retry: 0 })
+      .then(result => { if (!cancelled) setPeerInventory(result) })
+      .catch(() => { if (!cancelled) setPeerError(true) })
+      .finally(() => { if (!cancelled) setPeerLoading(false) })
+    return () => { cancelled = true }
+  }, [isNew, peersUrl])
+
+  const peerRevisionMatches = peerInventory?.revision === revision
+  const canEditPeers = !isNew && !saving && !formDirty && !!peerInventory?.editable && peerRevisionMatches
+  const canSavePeer = !!peerDraft && canEditPeers && nativeWireGuardCidr(peerDraft.allowedIp, true)
+    && (peerDraft.index === null ? nativeWireGuardKey(peerDraft.publicKey) :
+      peerDraft.allowedIp !== peerDraft.originalAllowedIp)
+
+  function beginPeer(index: number | null) {
+    if (!canEditPeers) return
+    const peer = peerInventory?.peers.find(item => item.index === index)
+    if (index !== null && !peer) return
+    setPeerDraft({ index, originalAllowedIp: peer?.allowed_ip ?? '',
+      allowedIp: peer?.allowed_ip ?? '', publicKey: '' })
+  }
+
+  async function savePeer() {
+    if (!peerDraft || !canSavePeer || !peerRevisionMatches) return
+    setSaving(true)
+    try {
+      const body = { expected_revision: revision, allowed_ip: peerDraft.allowedIp,
+        ...(peerDraft.index === null ? { public_key: peerDraft.publicKey } : {}) }
+      if (peerDraft.index === null) await $fetch(peersUrl, { method: 'POST', body })
+      else await $fetch(`${peersUrl}/${peerDraft.index}`, { method: 'PATCH', body })
+      toast.success(tr('wgPeerSaved'))
+      setPeerDraft(null)
+      onClose()
+      onSaved()
+    } catch (reason) {
+      toast.error((reason as { status?: number }).status === 409 ? tr('wgConflict') : tr('wgPeerError'))
+    } finally { setSaving(false) }
+  }
+
+  async function removePeer() {
+    if (!removingPeer || !canEditPeers || (peerInventory?.peer_count ?? 0) <= 1) return
+    setSaving(true)
+    try {
+      await $fetch(`${peersUrl}/${removingPeer.index}?expected_revision=${revision}`, { method: 'DELETE' })
+      toast.success(tr('wgPeerRemoved'))
+      setRemovingPeer(null)
+      onClose()
+      onSaved()
+    } catch (reason) {
+      toast.error((reason as { status?: number }).status === 409 ? tr('wgConflict') : tr('wgPeerError'))
+    } finally { setSaving(false) }
+  }
 
   function generateKeys() {
     if (saving || !isNew) return
@@ -63,7 +135,8 @@ export function BlazeCoreWireGuardDialog({ configId, revision, item, newAmnezia,
   return <CoreEditorFormDialog isDialogOpen onOpenChange={open => { if (!open && !saving) onClose() }}
     title={tr(isNew ? 'wgNewTitle' : 'wgEditTitle')}
     description={tr('wgDescription')} showDescription size="lg" inlinePersistValidation={false}
-    initialData={baseline} getCurrentData={() => draft}
+    initialData={{ ...baseline, peerChanges: null }}
+    getCurrentData={() => ({ ...draft, peerChanges: peerDirty ? peerDraft : null })}
     footerExtra={<Button type="button" disabled={!canSave} onClick={() => void save()}>
       {saving ? tr('groupSaving') : tr('routeConfirmSave')}
     </Button>}>
@@ -113,6 +186,58 @@ export function BlazeCoreWireGuardDialog({ configId, revision, item, newAmnezia,
       </> : <p className="rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground">
         {tr('wgProtectedHint')} · {tr('wgPeerCount', { count: item.peer_count })}
       </p>}
+      {!isNew && <section className="min-w-0 space-y-3 rounded-md border p-3" aria-label={tr('wgPeersTitle')}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="space-y-1">
+            <h3 className="text-sm font-semibold">{tr('wgPeersTitle')}</h3>
+            <p className="text-xs text-muted-foreground">{tr('wgPeersDescription')}</p>
+          </div>
+          <div className="flex gap-2">
+            <Button type="button" size="sm" variant="outline" disabled={!canEditPeers || !!peerDraft}
+              onClick={() => beginPeer(null)}><Plus className="me-2 size-4" aria-hidden />{tr('wgPeerAdd')}</Button>
+          </div>
+        </div>
+        {peerLoading && <p role="status" className="text-xs text-muted-foreground">{tr('wgPeersLoading')}</p>}
+        {peerError && <p role="alert" className="text-xs text-destructive">{tr('wgPeersLoadError')}</p>}
+        {peerInventory && <>
+          {!peerInventory.editable && <p role="status" className="text-xs text-muted-foreground">{tr('wgPeersCustomPolicy')}</p>}
+          {!peerRevisionMatches && <p role="alert" className="text-xs text-destructive">{tr('wgConflict')}</p>}
+          {peerInventory.peers.map(peer => <div key={peer.index} className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b pb-2 last:border-b-0 last:pb-0">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="font-medium">{tr('wgPeerNumber', { number: peer.index + 1 })}</span>
+                {peer.has_preshared_key && <Badge variant="outline">{tr('wgPeerProtectedPsk')}</Badge>}
+              </div>
+              <code className="block break-all text-xs text-muted-foreground">{peer.allowed_ip}</code>
+            </div>
+            <div className="flex gap-2">
+              <Button type="button" variant="outline" size="sm" disabled={!canEditPeers || !!peerDraft} onClick={() => beginPeer(peer.index)}>
+                {tr('wgPeerEdit')}
+              </Button>
+              <Button type="button" variant="outline" size="sm" aria-label={tr('wgPeerDelete')}
+                disabled={!canEditPeers || !!peerDraft || peerInventory.peer_count <= 1} onClick={() => setRemovingPeer(peer)}>
+                <Trash2 className="size-4" aria-hidden />
+              </Button>
+            </div>
+          </div>)}
+        </>}
+        {peerDraft && <div className="space-y-3 rounded-md bg-muted/30 p-3">
+          <h4 className="text-sm font-medium">{peerDraft.index === null ? tr('wgPeerAdd') : tr('wgPeerEdit')}</h4>
+          {peerDraft.index === null && <label className="block space-y-1.5 text-sm"><span>{tr('wgPeerPublicKey')}</span>
+            <Input aria-label={tr('wgPeerPublicKey')} dir="ltr" value={peerDraft.publicKey} disabled={saving}
+              onChange={event => setPeerDraft(value => value ? { ...value, publicKey: event.target.value.trim() } : value)} />
+          </label>}
+          <label className="block space-y-1.5 text-sm"><span>{tr('wgPeerAllowedIp')}</span>
+            <Input aria-label={tr('wgPeerAllowedIp')} dir="ltr" value={peerDraft.allowedIp} disabled={saving}
+              onChange={event => setPeerDraft(value => value ? { ...value, allowedIp: event.target.value.trim() } : value)} />
+          </label>
+          <p className="text-xs text-muted-foreground">{tr('wgPeerModifyHint')}</p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="outline" size="sm" disabled={saving} onClick={() => setPeerDraft(null)}>{t('cancel')}</Button>
+            <Button type="button" size="sm" disabled={!canSavePeer} onClick={() => void savePeer()}>{tr('routeConfirmSave')}</Button>
+          </div>
+        </div>}
+      </section>}
       <div className="space-y-3 rounded-md border p-3">
         <div className="flex items-center justify-between gap-3">
           <div className="space-y-1"><h3 className="text-sm font-semibold">AmneziaWG 3.1</h3>
@@ -131,5 +256,15 @@ export function BlazeCoreWireGuardDialog({ configId, revision, item, newAmnezia,
       {!valid && <p role="status" className="text-xs text-muted-foreground">{tr('wgValidationHint')}</p>}
       <p className="text-xs text-muted-foreground">{tr('wgNotApplied')}</p>
     </div>
+    <AlertDialog open={removingPeer !== null} onOpenChange={open => { if (!open && !saving) setRemovingPeer(null) }}>
+      <AlertDialogContent><AlertDialogHeader>
+        <AlertDialogTitle>{tr('wgPeerRemoveTitle')}</AlertDialogTitle>
+        <AlertDialogDescription>{tr('wgPeerRemoveDescription')}</AlertDialogDescription>
+      </AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={saving}>{t('cancel')}</AlertDialogCancel>
+        <AlertDialogAction disabled={!canEditPeers || (peerInventory?.peer_count ?? 0) <= 1} onClick={event => { event.preventDefault(); void removePeer() }}>
+          {tr('wgPeerDelete')}
+        </AlertDialogAction>
+      </AlertDialogFooter></AlertDialogContent>
+    </AlertDialog>
   </CoreEditorFormDialog>
 }
