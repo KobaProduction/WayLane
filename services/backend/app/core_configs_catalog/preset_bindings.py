@@ -18,6 +18,7 @@ from app.core_configs_catalog.preset_composition import (
     public_native_block_names,
 )
 from app.core_configs_catalog.preset_overlays import apply_overlay, check_overlay, target_identity
+from app.core_configs_catalog.preset_targets import public_native_preset_targets
 from app.db.base import begin_immediate_if_sqlite
 from app.node_blazecore_native import decode_native_entries
 from app.node_blazecore_xhttp_publication import decode_xhttp_publications, validate_xhttp_publications
@@ -68,9 +69,7 @@ async def list_saved_bindings(db: AsyncSession, config_id: str) -> dict:
     choices = await blocks.list_blocks(db)
     # Only identities and positions are projected; never native protocols or credentials.
     source_entries = decode_native_entries(saved["encrypted_native_config"])
-    targets = [{"index": idx, "name": entry.get("name") or entry.get("client_group") or entry.get("pem"),
-                "kind": "listener" if "name" in entry else "egress" if "client_group" in entry else "pem"}
-               for idx, entry in enumerate(source_entries)]
+    targets = public_native_preset_targets(source_entries)
     attached_ids = {row["block_id"] for row in attached}
     return {
         "config_id": config_id, "revision": saved["revision"], "targets": targets,

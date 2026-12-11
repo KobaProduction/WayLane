@@ -4,6 +4,7 @@ import json
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.composable_presets.domain import CompositionError
 from app.core_configs_catalog import repository
 from app.core_configs_catalog.domain import (
     append_native_operator_entries,
@@ -29,6 +30,7 @@ from app.core_configs_catalog.egress import (
     remove_native_egress_path,
     reorder_native_egress_hop,
 )
+from app.core_configs_catalog.preset_overlays import assert_preserved_binding_targets
 from app.core_configs_catalog.reality import (
     change_reality_listener,
     native_reality_entry,
@@ -106,6 +108,17 @@ async def list_local_proxy_editor(db: AsyncSession, config_id: str) -> dict:
 
 
 async def _write_native_document(db: AsyncSession, row: dict, entries: list[dict]) -> dict:
+    # The saved source and protected preset pointers have separate lifecycles.
+    # A native edit must not silently move a bound field to another hop/peer.
+    attached = await repository.list_preset_bindings(db, row["id"])
+    if attached:
+        previous = decode_native_entries(row["encrypted_native_config"])
+        try:
+            assert_preserved_binding_targets(previous, entries, attached)
+        except CompositionError as exc:
+            raise SavedConfigurationError(
+                "Protected preset target would change; detach its binding before editing",
+            ) from exc
     names = validate_native_entries(entries, {})
     publications = decode_xhttp_publications(row["encrypted_xhttp_publications"])
     validate_xhttp_publications(entries, publications)

@@ -11,6 +11,7 @@ import { JsonCodeEditorPanel } from '@/features/core-editor/components/shared/js
 import { type NativeTemplateType, NATIVE_TEMPLATE_TYPES } from '@/features/nodes/components/native-editor-templates'
 import { $fetch } from '@/service/http'
 import type { NativeRoutingGraph } from './routing-links'
+import { protectedNativeJsonOutline, type NativePresetTarget } from '@/features/core-editor/kit/native-preset-slots'
 import { addNativeTemplate, containsUnresolvedTemplate, parsedNativeAdditions, parsedNativeReplacement, nativeReplacementExample, nativeReplacementIdentityMatches, NATIVE_REPLACEMENT_TEMPLATES } from './native-template-append'
 
 const labels: Record<NativeTemplateType, string> = {
@@ -39,10 +40,17 @@ export function BlazeCoreNativeTemplatesSection({ configId, revision, canEdit, i
   const { t } = useTranslation()
   const tr = useCallback((key: string, values?: Record<string, string | number>) =>
     t(`coreEditor.blaze.${key}`, values), [t])
-  const [mode, setMode] = useState<'append' | 'replace'>('append')
+  const [mode, setMode] = useState<'append' | 'replace' | 'inspect'>('append')
   const [targetKind, setTargetKind] = useState<'listener' | 'group'>('listener')
   const [targetName, setTargetName] = useState('')
   const [inventory, setInventory] = useState<NativeRoutingGraph | null>(null)
+  const [outline, setOutline] = useState<{
+    revision: number
+    targets: NativePresetTarget[]
+    bindings: Array<{ target_pointer: string | null; insertion_mode: string; name: string }>
+  } | null>(null)
+  const [outlineLoading, setOutlineLoading] = useState(false)
+  const [outlineError, setOutlineError] = useState(false)
   const [inventoryError, setInventoryError] = useState(false)
   const [inventoryLoading, setInventoryLoading] = useState(false)
   const [template, setTemplate] = useState<NativeTemplateType>(initialTemplate ?? 'wireguard-server')
@@ -51,13 +59,13 @@ export function BlazeCoreNativeTemplatesSection({ configId, revision, canEdit, i
   const [confirm, setConfirm] = useState(false)
   const currentRevision = useRef(revision)
   const submitted = useRef(false)
-  const dirty = draft.trim() !== (mode === 'append' ? '[]' : '{}')
-  const parsed = useMemo(() => mode === 'append' ? parsedNativeAdditions(draft) : parsedNativeReplacement(draft), [draft, mode])
+  const dirty = mode !== 'inspect' && draft.trim() !== (mode === 'append' ? '[]' : '{}')
+  const parsed = useMemo(() => mode === 'inspect' ? null : mode === 'append' ? parsedNativeAdditions(draft) : parsedNativeReplacement(draft), [draft, mode])
   const placeholders = parsed !== null && containsUnresolvedTemplate(parsed)
   const replacementTemplate = NATIVE_REPLACEMENT_TEMPLATES[targetKind].includes(template)
     ? template : NATIVE_REPLACEMENT_TEMPLATES[targetKind][0]
   const validReplacement = mode !== 'replace' || (!Array.isArray(parsed) && nativeReplacementIdentityMatches(parsed, targetKind, targetName))
-  const canSave = canEdit && !pending && !!parsed && !placeholders && validReplacement && revision === currentRevision.current &&
+  const canSave = mode !== 'inspect' && canEdit && !pending && !!parsed && !placeholders && validReplacement && revision === currentRevision.current &&
     (mode === 'append' || !!targetName && inventory?.revision === revision)
 
   useEffect(() => {
@@ -76,6 +84,24 @@ export function BlazeCoreNativeTemplatesSection({ configId, revision, canEdit, i
       .finally(() => { if (!cancelled) setInventoryLoading(false) })
     return () => { cancelled = true }
   }, [configId, mode, revision])
+
+  useEffect(() => {
+    if (mode !== 'inspect') return
+    let cancelled = false
+    setOutlineLoading(true)
+    setOutlineError(false)
+    void $fetch<{ revision: number; targets: NativePresetTarget[];
+      bindings: Array<{ target_pointer: string | null; insertion_mode: string; name: string }> }>(
+      `/api/core-configurations/blazecore/${configId}/preset-bindings`, { retry: 0 },
+    ).then(result => { if (!cancelled) setOutline(result) })
+      .catch(() => { if (!cancelled) { setOutlineError(true); setOutline(null) } })
+      .finally(() => { if (!cancelled) setOutlineLoading(false) })
+    return () => { cancelled = true }
+  }, [configId, mode, revision])
+
+  const redactedJson = useMemo(() => outline && outline.revision === revision
+    ? JSON.stringify(protectedNativeJsonOutline(outline.targets, revision, outline.bindings), null, 2)
+    : '{}', [outline, revision])
 
   useEffect(() => {
     if (!initialTemplate || submitted.current) return
@@ -104,7 +130,7 @@ export function BlazeCoreNativeTemplatesSection({ configId, revision, canEdit, i
 
   function discard() { if (pending) return; setDraft(mode === 'append' ? '[]' : '{}'); currentRevision.current = revision }
 
-  function switchMode(next: 'append' | 'replace') {
+  function switchMode(next: 'append' | 'replace' | 'inspect') {
     if (pending || dirty || mode === next) return
     setMode(next)
     setTargetName('')
@@ -153,6 +179,8 @@ export function BlazeCoreNativeTemplatesSection({ configId, revision, canEdit, i
         variant={mode === 'append' ? 'default' : 'outline'} onClick={() => switchMode('append')}>{tr('nativeAppendMode')}</Button>
       <Button type="button" size="sm" disabled={pending || dirty} aria-pressed={mode === 'replace'}
         variant={mode === 'replace' ? 'default' : 'outline'} onClick={() => switchMode('replace')}>{tr('nativeReplaceMode')}</Button>
+      <Button type="button" size="sm" disabled={pending || dirty} aria-pressed={mode === 'inspect'}
+        variant={mode === 'inspect' ? 'default' : 'outline'} onClick={() => switchMode('inspect')}>{tr('nativeInspectMode')}</Button>
     </div>
     {mode === 'append' ? <div className="flex min-w-0 flex-wrap items-center gap-2">
       <Select value={template} onValueChange={value => setTemplate(value as NativeTemplateType)} disabled={pending || !canEdit}>
@@ -203,10 +231,16 @@ export function BlazeCoreNativeTemplatesSection({ configId, revision, canEdit, i
       {parsed && !Array.isArray(parsed) && !validReplacement && <p role="alert" className="text-xs text-destructive">{tr('nativeIdentityMismatch')}</p>}
     </div>}
     <p className="text-xs text-muted-foreground">
-      {mode === 'append' ? tr('nativeHint') : tr('nativeReplaceDescription')}
+      {mode === 'inspect' ? tr('nativeInspectDescription') :
+        mode === 'append' ? tr('nativeHint') : tr('nativeReplaceDescription')}
     </p>
+    {mode === 'inspect' && outlineLoading && <p role="status" className="text-sm text-muted-foreground">{tr('nativeInventoryLoading')}</p>}
+    {mode === 'inspect' && outlineError && <p role="alert" className="text-sm text-destructive">{tr('nativeInspectError')}</p>}
+    {mode === 'inspect' && outline && outline.revision !== revision && <p role="alert" className="text-sm text-destructive">{tr('nativeStale')}</p>}
     <div className="min-w-0 overflow-hidden rounded-md border">
-      <JsonCodeEditorPanel value={draft} onChange={setDraft} readOnly={pending || !canEdit} className="min-h-72" />
+      <JsonCodeEditorPanel value={mode === 'inspect' ? redactedJson : draft}
+        onChange={value => { if (mode !== 'inspect') setDraft(value) }}
+        readOnly={mode === 'inspect' || pending || !canEdit} className="min-h-72" />
     </div>
     {parsed === null && dirty && <p role="alert" className="text-xs text-destructive">{mode === 'append' ? tr('nativeInvalidJson') : tr('nativeInvalidReplacement')}</p>}
     {placeholders && <p role="alert" className="text-xs text-destructive">{tr('nativePlaceholder')}</p>}
@@ -217,12 +251,12 @@ export function BlazeCoreNativeTemplatesSection({ configId, revision, canEdit, i
         <Link to={`/nodes/cores/${configId}?tab=presets`} className="text-primary hover:underline">{tr('presetNativeOverlayLink')}</Link>
         <Link to="/nodes/presets?section=blocks" className="text-primary hover:underline">{tr('presetCatalog')}</Link>
       </div>
-      <div className="flex flex-wrap gap-2">
+      {mode !== 'inspect' && <div className="flex flex-wrap gap-2">
         <Button type="button" size="sm" variant="outline" disabled={pending || !dirty} onClick={discard}>
           <RotateCcw className="me-2 size-4" aria-hidden />{tr('nativeDiscard')}
         </Button>
         <Button type="button" size="sm" disabled={!canSave} onClick={() => setConfirm(true)}>{tr('nativeSave')}</Button>
-      </div>
+      </div>}
     </div>
     <AlertDialog open={confirm} onOpenChange={setConfirm}>
       <AlertDialogContent>

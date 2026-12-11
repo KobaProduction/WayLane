@@ -1,4 +1,4 @@
-import { ArrowRight, ArrowUp, ArrowDown, Plus, Trash2 } from 'lucide-react'
+import { ArrowRight, ArrowUp, ArrowDown, Link2, Plus, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -43,13 +43,14 @@ function EgressHopInsertMenu({ pathName, position, protocols, onInsert, compact 
  * Protocol layers within a hop are displayed together, not as invented hops.
  * Address, credential, TLS material and generated secrets are never projected. */
 export function BlazeCoreEgressPaths({ group, onEditHop, onMoveHop, onRemoveHop, onRemovePath,
-  onInsertHop, supportedProtocols, maxHops = 3 }: {
+  onInsertHop, onBindPreset, supportedProtocols, maxHops = 3 }: {
   group: NativeGroup
   onEditHop?: (pathName: string, hopIndex: number, protocol: 'wireguard' | 'reality') => void
   onMoveHop?: (pathName: string, fromIndex: number, toIndex: number) => void
   onRemoveHop?: (pathName: string, hopIndex: number) => void
   onRemovePath?: (pathName: string) => void
   onInsertHop?: (pathName: string, position: number, protocol: NativeEgressProtocol, awg?: boolean) => void
+  onBindPreset?: (pathName: string, hopIndex: number, field: 'wg.private_key' | 'reality.public_key') => void
   supportedProtocols?: NativeEgressProtocol[]
   maxHops?: number
 }) {
@@ -91,6 +92,12 @@ export function BlazeCoreEgressPaths({ group, onEditHop, onMoveHop, onRemoveHop,
                 type="button" size="sm" variant="outline" className="mt-1 h-auto min-h-7 whitespace-normal px-2 py-1 text-[11px]"
                 aria-label={`${tr('egressHopEditTitle')} · ${path.member} · ${step + 1}`}
                 onClick={() => onEditHop(path.member, step, layers[0] as 'wireguard' | 'reality')}>{tr('egressHopConfigure')}</Button>}
+              {onBindPreset && (layers[0] === 'wireguard' || layers[0] === 'reality') && <Button
+                type="button" size="sm" variant="ghost" className="mt-1 h-auto min-h-7 whitespace-normal px-2 py-1 text-[11px]"
+                aria-label={`${tr('egressAttachPreset')} · ${path.member} · ${step + 1}`}
+                onClick={() => onBindPreset(path.member, step, layers[0] === 'wireguard' ? 'wg.private_key' : 'reality.public_key')}>
+                <Link2 className="me-1 size-3.5" aria-hidden />{tr('egressAttachPreset')}
+              </Button>}
               {((path.hops.length > 1 && (onMoveHop || onRemoveHop)) ||
                 (onInsertHop && supportedProtocols?.length && canInsertInto(path))) &&
                 <div className="mt-1 flex justify-center gap-1">

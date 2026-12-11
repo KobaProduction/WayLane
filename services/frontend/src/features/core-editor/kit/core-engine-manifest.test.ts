@@ -41,7 +41,7 @@ test('WireGuard PSK generator is reused by three engine forms, without exposing 
   for (const path of [
     'components/wg/wireguard-form.tsx',
     'components/blaze/wireguard-editor.tsx',
-    'components/blaze/blazecore-egress-editor.tsx',
+    'components/blaze/blazecore-egress-hop-fields.tsx',
     'components/xray/outbound-special-protocol-settings.tsx',
   ]) assert.ok(source(path).includes('<WireGuardPresharedKeyInput'), path)
   assert.ok(!source('components/blaze/blazecore-presets-section.tsx').includes('encrypted_document'))
@@ -56,8 +56,9 @@ test('Native inbound field actions preselect compatible protected preset slots',
   assert.ok(inbound.includes("'/protocol/password'"))
   assert.ok(route.includes("query.set('presetTarget', entryName)"))
   assert.ok(route.includes("query.set('presetField', fieldPath)"))
-  assert.ok(presets.includes('workspace.targets.find(target => target.name === initialTargetName'))
-  assert.ok(presets.includes('setTargetPointer(`/${native.index}${initialFieldPath}`)'))
+  assert.ok(presets.includes('matchNativePresetTarget(workspace.targets, intent)'))
+  assert.ok(presets.includes('matchNativePresetSlot(target, intent)'))
+  assert.ok(presets.includes('setTargetPointer(slot?.pointer'))
   for (const language of ['en', 'ru', 'fa', 'zh']) {
     const labels = JSON.parse(readFileSync(`public/statics/locales/${language}.json`, 'utf8')).coreEditor.blaze
     assert.ok(labels.presetLinkToField)

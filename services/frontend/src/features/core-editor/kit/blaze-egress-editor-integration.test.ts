@@ -15,7 +15,10 @@ test('Native egress adapter presents typed hop forms only from Backend supported
   assert.ok(editor.includes('newEgressHop'))
   assert.ok(editor.includes('moveHop('))
   assert.ok(editor.includes("method: 'POST'"))
-  assert.ok(!panel.includes('private_key'))
+  assert.ok(!panel.includes('encrypted_native_config'))
+  assert.ok(!panel.includes('value={hop.privateKey}'))
+  assert.ok(editor.includes('<BlazeCoreEgressHopFields'))
+  assert.ok(read('blazecore-egress-hop-dialog.tsx').includes('<BlazeCoreEgressHopFields'))
 })
 
 test('Egress group and path operations require explicit confirmation and show safe revision errors', () => {
@@ -23,6 +26,6 @@ test('Egress group and path operations require explicit confirmation and show sa
   assert.ok(panel.includes('egressRemoveConfirm'))
   assert.ok(panel.includes('expected_revision=${sourceRevision}'))
   assert.ok(panel.includes("method: 'DELETE'"))
-  assert.ok(panel.includes('selectedGroup.default === path.member'))
+  assert.ok(read('blazecore-egress-paths.tsx').includes('group.default === path.member'))
   assert.ok(panel.includes('groupSaveFailed'))
 })

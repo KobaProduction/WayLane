@@ -195,11 +195,12 @@ def test_overlay_fails_closed_when_native_entry_order_changes(tmp_path, monkeypa
                              insertion_mode="replace", target_pointer="/0/protocol/password")
                 assert (await compiled_saved_entries(db, await saved_repository.saved_row(db, saved["id"])))[0]["protocol"]["password"] == "synthetic-new-password"
                 original_row = await saved_repository.saved_row(db, saved["id"])
-                await cores._write_native_document(db, original_row, [other, first])
-                with pytest.raises(BindingConflict, match="stale") as failed:
-                    await compiled_saved_entries(db, await saved_repository.saved_row(db, saved["id"]))
-                assert isinstance(failed.value.__cause__, BindingConflict)
-                assert "identity changed" in str(failed.value.__cause__)
+                with pytest.raises(cores.SavedConfigurationError, match="Protected preset target"):
+                    await cores._write_native_document(db, original_row, [other, first])
+                await db.rollback()
+                persisted = await saved_repository.saved_row(db, saved["id"])
+                assert persisted["revision"] == original_row["revision"]
+                assert (await compiled_saved_entries(db, persisted))[0]["protocol"]["password"] == "synthetic-new-password"
                 assert (await list_saved_bindings(db, saved["id"]))["bindings"][0]["target_pointer"] == "/0/protocol/password"
                 assert await saved_repository.list_assignments(db, saved["id"]) == []
         finally:

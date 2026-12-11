@@ -98,3 +98,93 @@ def apply_overlay(source: list[dict], *, pointer: str, mode: str, material: Any)
     else:
         raise CompositionError("Native preset JSON Pointer parent is not a container")
     return result
+
+
+def _get_pointer_value(source: list[dict], pointer: str) -> Any:
+    tokens = pointer_tokens(pointer)
+    current: Any = source
+    for token in tokens:
+        if isinstance(current, list):
+            if not token.isascii() or not token.isdecimal() or str(int(token)) != token:
+                raise CompositionError("Protected target array index is invalid")
+            index = int(token)
+            if index >= len(current):
+                raise CompositionError("Protected target array index is unavailable")
+            current = current[index]
+        elif isinstance(current, dict):
+            if token not in current:
+                raise CompositionError("Protected target field is unavailable")
+            current = current[token]
+        else:
+            raise CompositionError("Protected target is no longer a container")
+    return current
+
+
+def _owned_collection_identity(source: list[dict], pointer: str) -> tuple | None:
+    """Freeze owner identity for indexed path/peer fields, without exposing keys.
+
+    If a hop or peer moves, comparing only the JSON Pointer's leaf value is
+    insufficient: two peers may have identical MTU/AllowedIPs while owning
+    different credentials. All comparisons occur inside the trusted Backend.
+    """
+    parts = pointer_tokens(pointer)
+    if len(parts) < 4:
+        return None
+    if parts[1] == "client_chains" and len(parts) >= 6 and parts[3] == "chain":
+        if not (parts[2].isdecimal() and parts[4].isdecimal()):
+            raise CompositionError("Protected outgoing path indices are malformed")
+        group = source[int(parts[0])]
+        path = group["client_chains"][int(parts[2])]
+        hops = path["chain"]
+        hop = hops[int(parts[4])]
+        protocol = hop["protocol"]
+        if not isinstance(protocol, dict):
+            raise CompositionError("Protected outgoing hop protocol is unavailable")
+        kind = protocol.get("type")
+        if kind == "wireguard":
+            stable = (kind, protocol.get("private_key"), protocol.get("public_key"))
+        elif kind == "reality":
+            inner = protocol.get("protocol")
+            stable = (kind, protocol.get("public_key"),
+                      inner.get("user_id") if isinstance(inner, dict) else None)
+        else:
+            # Custom native hops are not semantically patchable through visual slots.
+            raise CompositionError("Protected outgoing hop requires native review")
+        first = hops[0]
+        owner = path.get("name") or (first.get("name") if isinstance(first, dict) else None)
+        return (group.get("client_group"), owner, int(parts[2]), int(parts[4]), stable)
+    if parts[1:3] == ["protocol", "peers"] and len(parts) >= 4:
+        if not parts[3].isdecimal():
+            raise CompositionError("Protected WireGuard peer position is invalid")
+        entry = source[int(parts[0])]
+        peer = entry["protocol"]["peers"][int(parts[3])]
+        return (entry.get("name"), "wireguard-peer", int(parts[3]), peer.get("public_key"))
+    return None
+
+
+def assert_preserved_binding_targets(
+    original: list[dict], updated: list[dict], bindings: list[dict],
+) -> None:
+    """Reject native writes that would retarget or shadow a protected preset.
+
+    A binding is a live overlay applied at the next explicit Node admission.
+    Native writes to its source leaf or owner cannot silently override it.
+    Appending a new independent path/entry still remains possible.
+    """
+    for binding in bindings:
+        pointer = binding["target_pointer"]
+        if binding["insertion_mode"] == "append":
+            continue
+        if not pointer:
+            raise CompositionError("Protected preset target is missing")
+        try:
+            if target_identity(original, pointer) != target_identity(updated, pointer):
+                raise CompositionError("Protected preset entry moved or changed")
+            old = _get_pointer_value(original, pointer)
+            new = _get_pointer_value(updated, pointer)
+            if old != new or type(old) is not type(new):
+                raise CompositionError("Protected preset field was modified")
+            if _owned_collection_identity(original, pointer) != _owned_collection_identity(updated, pointer):
+                raise CompositionError("Protected preset hop or peer moved")
+        except (IndexError, KeyError, TypeError, AttributeError) as exc:
+            raise CompositionError("Protected preset target changed") from exc

@@ -38,12 +38,15 @@ type HopTopologyAction =
   | { kind: 'remove'; groupName: string; pathName: string; hopIndex: number }
 
 /** Native client groups occupy the same Outbounds workspace as PasarGuard Xray. */
-export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, onCreateTemplate, onNavigateRouting, onDirtyChange, onSaved }: {
+export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, onCreateTemplate,
+  onNavigateRouting, onNavigatePresets, onDirtyChange, onSaved }: {
   configId: string
   sourceRevision: number
   canEdit: boolean
   onCreateTemplate: (template: NativeTemplateType) => void
   onNavigateRouting: () => void
+  onNavigatePresets: (groupName: string, pathName: string, hopIndex: number,
+                      field: 'wg.private_key' | 'reality.public_key') => void
   onDirtyChange: (dirty: boolean) => void
   onSaved: () => void
 }) {
@@ -267,6 +270,9 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
               graph?.revision === sourceRevision ? beginInsert : undefined}
             onEditHop={canEdit && !pending && selectedGroup.editable_policy && graph?.revision === sourceRevision
               ? editHop : undefined}
+            onBindPreset={canEdit && !pending && !dirty && graph?.revision === sourceRevision
+              ? (pathName, hopIndex, field) => onNavigatePresets(selectedGroup.name, pathName, hopIndex, field)
+              : undefined}
             onMoveHop={canEdit && !pending && selectedGroup.editable_policy && graph?.revision === sourceRevision
               ? reorderHop : undefined}
             onRemoveHop={canEdit && !pending && selectedGroup.editable_policy && graph?.revision === sourceRevision

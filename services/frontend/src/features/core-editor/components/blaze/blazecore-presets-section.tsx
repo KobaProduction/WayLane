@@ -13,7 +13,8 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { $fetch } from '@/service/http'
-import { nativePresetTargetShortcuts, nativePresetExpectedShape, nativePresetShapeCompatible, type NativePresetPlacement, type NativePresetTarget, type NativePresetValueShape } from '@/features/core-editor/kit/blaze-native-preset-targets'
+import { nativePresetTargetShortcuts, nativePresetExpectedShape, nativePresetShapeCompatible, type NativePresetPlacement } from '@/features/core-editor/kit/blaze-native-preset-targets'
+import { matchNativePresetSlot, matchNativePresetTarget, slotSupportsPlacement, type NativePresetIntent, type NativePresetTarget, type NativePresetValueShape } from '@/features/core-editor/kit/native-preset-slots'
 import { validNativePresetPointer } from '@/features/nodes/components/composable-preset-insertion'
 
 type PresetCandidate = {
@@ -59,7 +60,7 @@ type TLSResource = { id: string; name: string; revision: number }
 /** A binding selector inside the original PasarGuard editor, not another catalog.
  * Secret-bearing block bodies remain encrypted and never enter browser state. */
 export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, onPendingChange,
-  initialTargetName, initialFieldPath }: {
+  initialTargetName, initialFieldPath, initialIntent }: {
   configId: string
   revision: number
   canEdit: boolean
@@ -67,6 +68,7 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
   onPendingChange?: (pending: boolean) => void
   initialTargetName?: string | null
   initialFieldPath?: string | null
+  initialIntent?: NativePresetIntent | null
 }) {
   const { t } = useTranslation()
   const tx = (key: string) => t(`nodes.presets.blocks.${key}`)
@@ -79,12 +81,14 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
   const [pin, setPin] = useState(true)
   const [placement, setPlacement] = useState<NativePresetPlacement>('append')
   const [targetPointer, setTargetPointer] = useState('')
+  const [manualPointer, setManualPointer] = useState(false)
+  const [unavailableField, setUnavailableField] = useState(false)
   const [preview, setPreview] = useState<Preview | null>(null)
   const [detachId, setDetachId] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   const [previewLoading, setPreviewLoading] = useState(false)
   const request = useRef(0)
-  const appliedInitialTarget = useRef(false)
+  const appliedInitialTarget = useRef<string | null>(null)
   const endpoint = `/api/core-configurations/blazecore/${configId}/preset-bindings`
   const isOverlay = placement !== 'append'
   const pointerReady = !isOverlay || validNativePresetPointer(targetPointer.trim())
@@ -108,33 +112,47 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
 
   useEffect(() => { void refresh(); return () => { request.current += 1 } }, [refresh, revision])
   useEffect(() => {
-    if (!workspace || appliedInitialTarget.current || !initialTargetName || !initialFieldPath) return
-    appliedInitialTarget.current = true
-    const native = workspace.targets.find(target => target.name === initialTargetName && target.kind === 'listener')
-    if (!native) return
+    if (!workspace) return
+    const intent = initialIntent ?? (initialTargetName && initialFieldPath ? {
+      name: initialTargetName, kind: 'listener' as const, legacyFieldPath: initialFieldPath,
+    } : null)
+    if (!intent) return
+    const fingerprint = JSON.stringify(intent)
+    if (appliedInitialTarget.current === fingerprint) return
+    appliedInitialTarget.current = fingerprint
+    const target = matchNativePresetTarget(workspace.targets, intent)
+    const slot = target ? matchNativePresetSlot(target, intent) : undefined
     setPlacement('replace')
-    setTargetPointer(`/${native.index}${initialFieldPath}`)
+    setTargetPointer(slot?.pointer ?? (target ? `/${target.index}` : ''))
+    setUnavailableField(!slot)
+    setManualPointer(false)
     setSelectedId('')
-  }, [workspace, initialTargetName, initialFieldPath])
+  }, [workspace, initialIntent, initialTargetName, initialFieldPath])
   useEffect(() => { onPendingChange?.(pending); return () => { onPendingChange?.(false) } }, [pending, onPendingChange])
 
   const selectedEntryIndex = /^\/(0|[1-9]\d*)(?:\/|$)/.exec(targetPointer)?.[1] ?? ''
   const selectedTarget = workspace?.targets.find(entry => String(entry.index) === selectedEntryIndex)
+  const availableSlots = (selectedTarget?.slots ?? []).filter(slot =>
+    slotSupportsPlacement(slot, placement === 'append' ? 'replace' : placement))
+  const matchedSlot = availableSlots.find(slot => slot.pointer === targetPointer.trim())
   const shortcuts = nativePresetTargetShortcuts(selectedTarget, placement)
-  const expectedShape = nativePresetExpectedShape(placement, targetPointer.trim(), shortcuts)
+  const expectedShape = matchedSlot?.shape ?? nativePresetExpectedShape(placement, targetPointer.trim(), shortcuts)
   const compatibleCandidates = (workspace?.candidates ?? []).filter(candidate =>
     (isOverlay ? candidate.overlay_compatible : candidate.compatible) &&
     nativePresetShapeCompatible(candidate.value_shape, expectedShape))
+  const boundPointer = workspace?.bindings.find(binding =>
+    isOverlay && binding.target_pointer === targetPointer.trim())
   const selected = workspace?.candidates.find(candidate => candidate.id === selectedId)
   const attached = workspace?.bindings.find(binding => binding.block_id === detachId)
-  const selectedCompatible = !!selected && compatibleCandidates.some(candidate => candidate.id === selected.id)
+  const selectedCompatible = !!selected && !boundPointer && !unavailableField &&
+    compatibleCandidates.some(candidate => candidate.id === selected.id)
   const input = (block: PresetCandidate) => ({
     expected_revision: revision, block_id: block.id, expected_block_revision: block.revision, pin,
     insertion_mode: placement, ...(isOverlay ? { target_pointer: targetPointer.trim() } : {}),
   })
 
   async function prepare() {
-    if (!selected || !selectedCompatible || !canMutate || !pointerReady) return
+    if (!selected || !selectedCompatible || !canMutate || !pointerReady || (isOverlay && !manualPointer && !matchedSlot)) return
     setPreviewLoading(true)
     setPreview(null)
     try {
@@ -150,7 +168,7 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
     if (!preview || !selected || preview.block_id !== selected.id ||
         preview.core_revision !== revision || preview.block_revision !== selected.revision ||
         preview.insertion_mode !== placement || preview.target_pointer !== (isOverlay ? targetPointer.trim() : null) ||
-        !selectedCompatible || !pointerReady || !canMutate) return
+        !selectedCompatible || !pointerReady || (isOverlay && !manualPointer && !matchedSlot) || !canMutate) return
     setPending(true)
     try {
       await $fetch(endpoint, { method: 'POST', body: input(selected) })
@@ -222,7 +240,7 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
           {(['append', 'replace', 'merge', 'concat'] as const).map(mode => <Button key={mode}
             type="button" size="sm" disabled={!canMutate} aria-pressed={placement === mode}
             variant={placement === mode ? 'default' : 'outline'}
-            onClick={() => { setPlacement(mode); setSelectedId(''); setPreview(null) }}>
+            onClick={() => { setPlacement(mode); setUnavailableField(false); setSelectedId(''); setPreview(null) }}>
             {tr(`presetPlacement${mode[0].toUpperCase()}${mode.slice(1)}`)}
           </Button>)}
         </div>
@@ -238,7 +256,7 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
           </label>
           {isOverlay && <label className="block min-w-0 space-y-2 text-sm"><span>{tr('presetPointerEntry')}</span>
             <Select value={selectedEntryIndex} disabled={!canMutate || !workspace.targets.length}
-              onValueChange={value => { setTargetPointer(`/${value}`); setSelectedId(''); setPreview(null) }}>
+              onValueChange={value => { setTargetPointer(`/${value}`); setUnavailableField(false); setSelectedId(''); setPreview(null) }}>
               <SelectTrigger aria-label={tr('presetPointerEntry')}>
                 <SelectValue placeholder={tr('presetPointerChoose')} />
               </SelectTrigger>
@@ -252,7 +270,32 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
           {tr('presetNoCompatible')}
         </p>}
         {isOverlay && <div className="max-w-4xl space-y-2 rounded-md border p-3">
-          <p className="text-xs text-muted-foreground">{tr('presetPointerDescription')}</p>
+          <p className="text-xs text-muted-foreground">{tr('presetFieldHint')}</p>
+          {unavailableField && <p role="alert" className="text-xs text-destructive">{tr('presetFieldUnavailable')}</p>}
+          {boundPointer && <p role="status" className="text-xs text-muted-foreground">
+            {tr('presetFieldBound', { name: boundPointer.name })}
+          </p>}
+          {!!selectedTarget && <label className="block space-y-2 text-sm">
+            <span>{tr('presetChooseField')}</span>
+            <Select value={matchedSlot?.pointer ?? ''} disabled={!canMutate || !availableSlots.length}
+              onValueChange={pointer => { setTargetPointer(pointer); setUnavailableField(false);
+                setManualPointer(false); setSelectedId(''); setPreview(null) }}>
+              <SelectTrigger aria-label={tr('presetChooseField')}>
+                <SelectValue placeholder={tr('presetChooseField')} />
+              </SelectTrigger>
+              <SelectContent>{availableSlots.map(slot => <SelectItem key={slot.pointer} value={slot.pointer}>
+                {tr(`presetField_${slot.field.replace(/\./g, '_')}`)}
+                {slot.path_name !== null ? ` · ${slot.path_name} · ${tr('egressHop', { number: (slot.hop_index ?? 0) + 1 })}` : ''}
+                {' · '}{tr(`presetValueShape_${slot.shape}`)}
+              </SelectItem>)}</SelectContent>
+            </Select>
+          </label>}
+          <Button type="button" size="sm" variant="ghost" disabled={!canMutate}
+            aria-expanded={manualPointer} onClick={() => { setManualPointer(current => !current); setUnavailableField(false) }}>
+            {tr('presetManualPointer')}
+          </Button>
+          {manualPointer && <>
+            <p className="text-xs text-muted-foreground">{tr('presetPointerDescription')}</p>
           {!!shortcuts.length && <div className="flex flex-wrap gap-2" role="group" aria-label={tr('presetShortcutTitle')}>
             {shortcuts.map(shortcut => <Button key={shortcut.pointer} type="button" size="sm"
               variant={targetPointer === shortcut.pointer ? 'secondary' : 'outline'} disabled={!canMutate}
@@ -266,6 +309,7 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
           </label>
           {!pointerReady && <p role="alert" className="text-xs text-destructive">{tr('presetPointerInvalid')}</p>}
           <p className="text-xs text-muted-foreground">{tr('presetShortcutWarning')}</p>
+          </>}
         </div>}
         {selected && <div className="flex max-w-4xl flex-wrap items-center justify-between gap-3 rounded-md border p-3">
           <div className="min-w-0 space-y-1">
@@ -282,7 +326,7 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
           </p>}
         </div>}
         <p className="text-xs text-muted-foreground">{tr('presetNoSecrets')}</p>
-        {canEdit && <Button type="button" size="sm" disabled={!canMutate || !selectedCompatible || !pointerReady}
+        {canEdit && <Button type="button" size="sm" disabled={!canMutate || !selectedCompatible || !pointerReady || (isOverlay && !manualPointer && !matchedSlot)}
           onClick={() => void prepare()}>
           <ShieldCheck className="me-2 size-4" aria-hidden />
           {previewLoading ? tr('presetPreviewLoading') : tr('presetPreview')}

@@ -15,9 +15,9 @@ test('Native egress chain graph uses ordered API paths and hides host/key attrib
   assert.ok(source.includes('onEditHop(path.member, step, layers[0] as'))
   assert.ok(source.includes('position={0}'))
   assert.ok(source.includes('position={step + 1}'))
-  assert.ok(!source.includes('private_key'))
-  assert.ok(!source.includes('password'))
-  assert.ok(!source.includes('address'))
+  assert.ok(!source.includes('value={hop.privateKey}'))
+  assert.ok(!source.includes('hop.address'))
+  assert.ok(source.includes('onBindPreset(path.member, step'))
 })
 
 test('Egress path graph labels exist in all existing PasarGuard UI locales', () => {

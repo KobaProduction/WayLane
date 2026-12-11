@@ -54,8 +54,12 @@ export default defineConfig({
       'dayjs',
       'lodash.debounce',
       'react-use-websocket',
+      // react-ace 14 ships CommonJS. It must be prebundled for Vite's native
+      // dev ESM imports; excluding it causes the mobile JSON editor to crash.
+      'react-ace',
+      'ace-builds/src-noconflict/ace',
     ],
-    exclude: ['monaco-editor', '@monaco-editor/react', 'ace-builds', 'react-ace', 'lucide-react'],
+    exclude: ['monaco-editor', '@monaco-editor/react', 'lucide-react'],
   },
   plugins: [
     tailwindcss(),

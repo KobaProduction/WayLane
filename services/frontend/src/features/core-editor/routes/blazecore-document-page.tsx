@@ -110,6 +110,10 @@ export default function BlazeCoreDocumentPage() {
       query.delete('template')
       query.delete('presetTarget')
       query.delete('presetField')
+      query.delete('presetKind')
+      query.delete('presetPath')
+      query.delete('presetHop')
+      query.delete('presetSlot')
       return query
     })
   }
@@ -121,6 +125,29 @@ export default function BlazeCoreDocumentPage() {
       query.set('tab', 'presets')
       query.set('presetTarget', entryName)
       query.set('presetField', fieldPath)
+      query.delete('presetKind')
+      query.delete('presetPath')
+      query.delete('presetHop')
+      query.delete('presetSlot')
+      query.delete('template')
+      return query
+    })
+  }
+
+  function openPresetForOutbound(
+    groupName: string, pathName: string, hopIndex: number,
+    field: 'wg.private_key' | 'reality.public_key',
+  ) {
+    if (dirty || !canEdit) return
+    setParams(previous => {
+      const query = new URLSearchParams(previous)
+      query.set('tab', 'presets')
+      query.set('presetTarget', groupName)
+      query.set('presetKind', 'egress')
+      query.set('presetPath', pathName)
+      query.set('presetHop', String(hopIndex))
+      query.set('presetSlot', field)
+      query.delete('presetField')
       query.delete('template')
       return query
     })
@@ -195,6 +222,7 @@ export default function BlazeCoreDocumentPage() {
     {saved && !loadError && tab === 'outbounds' && <BlazeCoreOutboundsSection
       configId={saved.id} sourceRevision={saved.revision} canEdit={canEdit}
       onCreateTemplate={startNativeTemplate} onNavigateRouting={() => selectTab('routing')}
+      onNavigatePresets={openPresetForOutbound}
       onDirtyChange={setEditorDirty} onSaved={() => void load()} />}
     {saved && !loadError && tab === 'routing' && <BlazeCoreRoutingSection key={saved.id}
       configId={saved.id} revision={saved.revision} canEdit={canEdit}
@@ -203,6 +231,12 @@ export default function BlazeCoreDocumentPage() {
     {saved && !loadError && tab === 'presets' && <BlazeCorePresetsSection
       configId={saved.id} revision={saved.revision} canEdit={canEdit}
       initialTargetName={params.get('presetTarget')}
+      initialIntent={params.get('presetTarget') && params.get('presetKind') === 'egress' &&
+        params.get('presetPath') && params.get('presetSlot') &&
+        /^(0|[1-9]\d*)$/.test(params.get('presetHop') ?? '') && Number(params.get('presetHop')) < 3
+        ? { name: params.get('presetTarget')!, kind: 'egress',
+            pathName: params.get('presetPath')!, hopIndex: Number(params.get('presetHop')),
+            field: params.get('presetSlot')! } : null}
       initialFieldPath={['/protocol/password', '/protocol/private_key'].includes(params.get('presetField') ?? '')
         ? params.get('presetField') : null}
       onPendingChange={setEditorDirty} onSaved={() => void load()} />}

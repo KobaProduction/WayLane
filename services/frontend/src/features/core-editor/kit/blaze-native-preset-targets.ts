@@ -3,7 +3,7 @@
  * The server validates existence, type, and identity before attachment. */
 export type NativePresetPlacement = 'append' | 'replace' | 'merge' | 'concat'
 export type NativePresetTarget = { index: number; name: string; kind: string }
-export type NativePresetValueShape = 'string' | 'object' | 'array' | 'number' | 'boolean' | 'null' | 'unknown'
+export type NativePresetValueShape = import('./native-preset-slots').NativePresetValueShape
 export type NativePresetTargetShortcut = { pointer: string; labelKey: string; expectedShape: 'string' | 'object' | 'array' }
 
 /** A known field/mode can reject an obviously incompatible catalog block.
@@ -17,7 +17,7 @@ export function nativePresetExpectedShape(placement: NativePresetPlacement, poin
 }
 
 export function nativePresetShapeCompatible(shape: NativePresetValueShape | undefined,
-  expected: 'string' | 'object' | 'array' | null): boolean {
+  expected: NativePresetValueShape | null): boolean {
   return !expected || !shape || shape === 'unknown' || shape === expected
 }
 
