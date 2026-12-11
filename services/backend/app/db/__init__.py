@@ -20,6 +20,7 @@ __all__ = [
 # Managed Xray core security and routing presets.
 from app.db import (
     acme as _acme_tables,  # noqa: F401
+    composable_presets as _composable_presets_tables,  # noqa: F401
     core_presets as _core_presets_tables,  # noqa: F401
     host_balancer as _host_balancer_tables,  # noqa: F401
     subscription_firewall as _subscription_firewall_tables,  # noqa: F401

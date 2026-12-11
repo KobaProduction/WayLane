@@ -1,0 +1,271 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useBeforeUnload, useBlocker } from 'react-router'
+import { useTranslation } from 'react-i18next'
+import type { ColumnDef } from '@tanstack/react-table'
+import { toast } from 'sonner'
+import { Plus, RefreshCw } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
+import { Badge } from '@/components/ui/badge'
+import { CopyButton } from '@/components/common/copy-button'
+import { CoreEditorDataTable } from '@/features/core-editor/components/shared/core-editor-data-table'
+import { CoreEditorFormDialog } from '@/features/core-editor/components/shared/core-editor-form-dialog'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
+import { $fetch } from '@/service/http'
+
+type BlockEngine = 'any' | 'xray' | 'blazecore' | 'wg'
+type Block = { id: string; name: string; kind: string; engine: BlockEngine; schema_version: number;
+  revision: number; dependencies: Array<{ kind: 'block' | 'tls'; id: string }> }
+type TlsResource = { id: string; name: string; revision: number; fingerprint_sha256: string }
+type Impact = { dependent_blocks: Block[]; count: number; runtime_state: 'not_queued'; requires_node_apply: boolean }
+type Draft = { name: string; engine: BlockEngine; kind: string; json: string }
+const emptyDraft = (): Draft => ({ name: '', engine: 'any', kind: 'proxy-users', json: '{\n  \n}' })
+const endpoint = '/api/composable-presets'
+
+/** A single catalog workspace; block bodies are write-only, never rehydrated from Backend. */
+export function ComposablePresetsPanel({ canCreate, canUpdate, canDelete }: {
+  canCreate: boolean; canUpdate: boolean; canDelete: boolean
+}) {
+  const { t } = useTranslation()
+  const tx = (key: string) => t(`nodes.presets.blocks.${key}`)
+  const [blocks, setBlocks] = useState<Block[]>([])
+  const [tls, setTls] = useState<TlsResource[]>([])
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(false)
+  const [selectedId, setSelectedId] = useState('')
+  const [impact, setImpact] = useState<Impact | null>(null)
+  const [impactError, setImpactError] = useState(false)
+  const [editing, setEditing] = useState<Block | null | undefined>(undefined)
+  const [draft, setDraft] = useState<Draft>(emptyDraft)
+  const [original, setOriginal] = useState<Draft>(emptyDraft)
+  const [pending, setPending] = useState(false)
+  const [confirm, setConfirm] = useState<'overwrite' | 'delete' | null>(null)
+  const selected = blocks.find(block => block.id === selectedId)
+  const dirty = editing !== undefined && JSON.stringify(draft) !== JSON.stringify(original)
+
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty &&
+    (currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search))
+  useBeforeUnload(useCallback(event => {
+    if (dirty || pending) { event.preventDefault(); event.returnValue = '' }
+  }, [dirty, pending]))
+
+  const refresh = useCallback(async () => {
+    setLoading(true)
+    setLoadError(false)
+    try {
+      const [items, certificates] = await Promise.all([
+        $fetch<Block[]>(endpoint, { retry: 0 }),
+        $fetch<TlsResource[]>('/api/tls-presets', { retry: 0 }),
+      ])
+      setBlocks(items)
+      setTls(certificates)
+    } catch { setLoadError(true) }
+    finally { setLoading(false) }
+  }, [])
+  useEffect(() => { void refresh() }, [refresh])
+
+  useEffect(() => {
+    if (!selectedId) { setImpact(null); return }
+    let cancelled = false
+    setImpact(null)
+    setImpactError(false)
+    void $fetch<Impact>(`${endpoint}/${selectedId}/impact`, { retry: 0 })
+      .then(result => { if (!cancelled) setImpact(result) })
+      .catch(() => { if (!cancelled) setImpactError(true) })
+    return () => { cancelled = true }
+  }, [selectedId, blocks])
+
+  const columns = useMemo((): ColumnDef<Block, unknown>[] => [
+    { accessorKey: 'name', header: tx('name'), cell: ({ row }) => <span className="break-words font-medium">{row.original.name}</span> },
+    { accessorKey: 'kind', header: tx('kind'), cell: ({ row }) => <span className="break-all font-mono text-xs">{row.original.kind}</span> },
+    { accessorKey: 'engine', header: tx('engine'), cell: ({ row }) => <Badge variant="outline">{row.original.engine}</Badge> },
+    { accessorKey: 'revision', header: tx('revision'), cell: ({ row }) => `v${row.original.revision}` },
+    { id: 'links', header: tx('dependencies'), cell: ({ row }) => String(row.original.dependencies.length) },
+    { id: 'open', header: tx('actions'), cell: ({ row }) => <Button type="button" size="sm" variant="ghost"
+      onClick={event => { event.stopPropagation(); setSelectedId(row.original.id) }}>{tx('open')}</Button> },
+  ], [t])
+
+  function openEditor(item?: Block) {
+    const value = item
+      ? { name: item.name, engine: item.engine, kind: item.kind, json: '' }
+      : emptyDraft()
+    setDraft(value)
+    setOriginal(value)
+    setEditing(item ?? null)
+  }
+  function closeEditor() {
+    if (pending) return
+    setEditing(undefined)
+    setDraft(emptyDraft())
+    setOriginal(emptyDraft())
+  }
+
+  const canWrite = !!draft.name.trim() && !!draft.kind.trim() && !!draft.json.trim() &&
+    !pending && (editing === null ? canCreate : canUpdate)
+
+  async function save() {
+    if (!canWrite || editing === undefined) return
+    let document: unknown
+    try { document = JSON.parse(draft.json) }
+    catch { toast.error(tx('jsonError')); return }
+    setPending(true)
+    try {
+      const response = await $fetch<Block>(editing
+        ? `${endpoint}/${editing.id}` : endpoint, {
+        method: editing ? 'PUT' : 'POST', body: {
+          name: draft.name.trim(), engine: draft.engine, kind: draft.kind.trim(),
+          schema_version: 1, document,
+          ...(editing ? { expected_revision: editing.revision } : {}),
+        },
+      })
+      closeEditorAfterSave()
+      setSelectedId(response.id)
+      toast.success(tx('saved'))
+      await refresh()
+    } catch (error) {
+      const status = (error as { status?: number }).status
+      toast.error(status === 409 ? tx('conflict') : tx('saveError'))
+    } finally { setPending(false) }
+  }
+  function closeEditorAfterSave() {
+    setEditing(undefined)
+    setDraft(emptyDraft())
+    setOriginal(emptyDraft())
+  }
+
+  async function remove() {
+    setConfirm(null)
+    if (!selected || !canDelete || pending || (impact?.count ?? 1) > 0) return
+    setPending(true)
+    try {
+      await $fetch(`${endpoint}/${selected.id}?expected_revision=${selected.revision}`, { method: 'DELETE' })
+      setSelectedId('')
+      toast.success(tx('deleted'))
+      await refresh()
+    } catch { toast.error(tx('conflict')) }
+    finally { setPending(false) }
+  }
+
+  return <section className="min-w-0 space-y-4" data-testid="composable-preset-blocks">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h2 className="text-base font-semibold">{tx('title')}</h2>
+        <p className="max-w-3xl text-sm text-muted-foreground">{tx('description')}</p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" size="sm" variant="outline" disabled={loading || pending} onClick={() => void refresh()}>
+          <RefreshCw className="me-2 size-4" aria-hidden />{tx('reload')}
+        </Button>
+        {canCreate && <Button type="button" size="sm" disabled={pending} onClick={() => openEditor()}>
+          <Plus className="me-2 size-4" aria-hidden />{tx('new')}
+        </Button>}
+      </div>
+    </div>
+    {loadError && <p role="alert" className="rounded-md border border-destructive/40 px-3 py-2 text-sm text-destructive">{tx('loadError')}</p>}
+    {loading && <p role="status" className="text-sm text-muted-foreground">{tx('loading')}</p>}
+    {!loading && !loadError && <CoreEditorDataTable columns={columns} data={blocks}
+      getRowId={block => block.id}
+      getSearchableText={block => `${block.name} ${block.engine} ${block.kind}`}
+      onRowClick={item => setSelectedId(item.id)}
+      canEditRow={() => false} enableSelection={false}
+      searchPlaceholder={tx('search')} emptyLabel={tx('empty')} />}
+    {selected && <div className="space-y-3 rounded-md border p-3">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <h3 className="min-w-0 break-words font-medium">{selected.name}</h3>
+        <Badge variant="outline">{selected.engine} / {selected.kind} · v{selected.revision}</Badge>
+      </div>
+      <p className="text-xs text-muted-foreground">{tx('secretNote')}</p>
+      <div className="flex min-w-0 items-center gap-2">
+        <code className="min-w-0 flex-1 select-all break-all text-xs">%preset:block:{selected.id}%</code>
+        <CopyButton value={`%preset:block:${selected.id}%`} copiedMessage="copied" defaultMessage="clickToCopy" />
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {canUpdate && <Button type="button" variant="outline" size="sm" disabled={pending}
+          onClick={() => openEditor(selected)}>{tx('replace')}</Button>}
+        {canDelete && <Button type="button" size="sm" variant="outline" disabled={pending || !impact || impact.count > 0}
+          onClick={() => setConfirm('delete')}>{tx('delete')}</Button>}
+      </div>
+      <h4 className="text-sm font-semibold">{tx('dependencyHeading')}</h4>
+      {selected.dependencies.length === 0
+        ? <p className="text-xs text-muted-foreground">{tx('noDependencies')}</p>
+        : selected.dependencies.map(ref => <div key={`${ref.kind}:${ref.id}`} className="flex items-center gap-2 text-xs">
+          <code className="min-w-0 flex-1 break-all">{ref.kind}: {ref.id}</code>
+          <CopyButton value={`%preset:${ref.kind}:${ref.id}%`} />
+        </div>)}
+      <h4 className="text-sm font-semibold">{tx('impactHeading')}</h4>
+      {impactError && <p role="alert" className="text-xs text-destructive">{tx('loadError')}</p>}
+      {impact && <>
+        <p className="text-xs text-muted-foreground">{tx('impactDisclaimer')}</p>
+        {impact.count === 0 ? <p className="text-sm text-muted-foreground">{tx('unused')}</p> :
+          <ul className="list-inside list-disc space-y-1 text-sm">{impact.dependent_blocks.map(item =>
+            <li key={item.id} className="break-words">{item.name} · v{item.revision} ({item.engine})</li>)}</ul>}
+      </>}
+    </div>}
+    {!!tls.length && <div className="space-y-2 border-t pt-3">
+      <h3 className="text-sm font-semibold">{tx('tlsHeading')}</h3>
+      <p className="text-xs text-muted-foreground">{tx('tlsDescription')}</p>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {tls.map(cert => <div key={cert.id} className="min-w-0 rounded-md border p-2 text-sm">
+          <div className="flex justify-between gap-2"><span className="break-words font-medium">{cert.name} · v{cert.revision}</span>
+            <CopyButton value={`%preset:tls:${cert.id}%`} />
+          </div>
+          <code className="block break-all text-xs text-muted-foreground">%preset:tls:{cert.id}%</code>
+        </div>)}
+      </div>
+    </div>}
+    {editing !== undefined && <CoreEditorFormDialog isDialogOpen onOpenChange={open => { if (!open) closeEditor() }}
+      title={editing ? tx('replaceTitle') : tx('newTitle')} description={tx('writeOnly')}
+      showDescription size="lg" inlinePersistValidation={false}
+      initialData={original} getCurrentData={() => draft}
+      footerExtra={<Button type="button" disabled={!canWrite} onClick={() => editing ? setConfirm('overwrite') : void save()}>
+        {pending ? tx('saving') : tx('save')}
+      </Button>}>
+      <div className="space-y-3">
+        <label className="block space-y-1 text-sm"><span>{tx('name')}</span>
+          <Input aria-label={tx('name')} value={draft.name} maxLength={120} disabled={pending} onChange={event => setDraft(value => ({ ...value, name: event.target.value }))} />
+        </label>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block space-y-1 text-sm"><span>{tx('engine')}</span>
+            <select aria-label={tx('engine')} className="h-9 w-full rounded-md border bg-background px-2" value={draft.engine} disabled={pending}
+              onChange={event => setDraft(value => ({ ...value, engine: event.target.value as BlockEngine }))}>
+              <option value="any">{tx('allEngines')}</option><option value="xray">Xray</option>
+              <option value="blazecore">BlazeCore</option><option value="wg">WireGuard / AWG</option>
+            </select>
+          </label>
+          <label className="block space-y-1 text-sm"><span>{tx('kind')}</span>
+            <Input aria-label={tx('kind')} value={draft.kind} maxLength={63} autoComplete="off" disabled={pending}
+              onChange={event => setDraft(value => ({ ...value, kind: event.target.value }))} />
+          </label>
+        </div>
+        <label className="block space-y-1 text-sm"><span>{tx('json')}</span>
+          <Textarea aria-label={tx('json')} rows={10} value={draft.json} className="min-h-44 font-mono text-xs" spellCheck={false}
+            autoComplete="off" disabled={pending} placeholder='{"accounts":["%preset:block:UUID%"]}'
+            onChange={event => setDraft(value => ({ ...value, json: event.target.value }))} />
+        </label>
+        <p className="text-xs text-muted-foreground">{tx('syntaxHelp')}</p>
+      </div>
+    </CoreEditorFormDialog>}
+    <AlertDialog open={confirm !== null} onOpenChange={open => { if (!open) setConfirm(null) }}>
+      <AlertDialogContent><AlertDialogHeader>
+        <AlertDialogTitle>{confirm === 'overwrite' ? tx('replaceTitle') : tx('deleteTitle')}</AlertDialogTitle>
+        <AlertDialogDescription>{confirm === 'overwrite' ? tx('replaceWarning') : tx('deleteWarning')}</AlertDialogDescription>
+      </AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>{tx('cancel')}</AlertDialogCancel>
+        <AlertDialogAction disabled={pending} onClick={event => {
+          event.preventDefault()
+          const action = confirm
+          setConfirm(null)
+          if (action === 'overwrite') void save()
+          else if (action === 'delete') void remove()
+        }}>{tx('confirm')}</AlertDialogAction>
+      </AlertDialogFooter></AlertDialogContent>
+    </AlertDialog>
+    <AlertDialog open={blocker.state === 'blocked'} onOpenChange={open => { if (!open && blocker.state === 'blocked') blocker.reset() }}>
+      <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{tx('discardTitle')}</AlertDialogTitle>
+        <AlertDialogDescription>{tx('discardDescription')}</AlertDialogDescription>
+      </AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>{tx('cancel')}</AlertDialogCancel>
+        <AlertDialogAction onClick={() => { if (blocker.state === 'blocked') blocker.proceed() }}>{tx('discard')}</AlertDialogAction>
+      </AlertDialogFooter></AlertDialogContent>
+    </AlertDialog>
+  </section>
+}

@@ -9,6 +9,7 @@ from sqlalchemy import delete, insert, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.composable_presets.application import block_impact
 from app.db import get_db
 from app.db.tls import agent_tls_bindings, tls_presets
 from app.models.admin import AdminDetails
@@ -155,9 +156,13 @@ async def _rotate(db: AsyncSession, preset_id: str, body: CertificateRotation) -
     """Rotate secrets and queue only UUID-first autonomous Node bindings."""
     row = await _preset(db, preset_id)
     info, cipher = _validated_pair(body.certificate, body.private_key)
-    await db.execute(
+    # Record the transitive dependency impact without exposing encrypted block
+    # contents or conflating an affected saved template with an applied Node.
+    affected = await block_impact(db, kind="tls", identifier=preset_id)
+    changed = await db.execute(
         update(tls_presets)
-        .where(tls_presets.c.id == preset_id)
+        .where(tls_presets.c.id == preset_id,
+               tls_presets.c.revision == row["revision"])
         .values(
             certificate_pem=body.certificate,
             encrypted_private_key=cipher,
@@ -166,6 +171,9 @@ async def _rotate(db: AsyncSession, preset_id: str, body: CertificateRotation) -
             **info,
         )
     )
+    if changed.rowcount != 1:
+        await db.rollback()
+        raise HTTPException(409, "TLS certificate changed during rotation")
     agents = (
         (await db.execute(select(agent_tls_bindings.c.node_uuid)
                           .where(agent_tls_bindings.c.preset_id == preset_id)
@@ -174,7 +182,9 @@ async def _rotate(db: AsyncSession, preset_id: str, body: CertificateRotation) -
     for node_uuid in agents:
         await queue_xray_refresh(db, node_uuid)
     await db.commit()
-    return {"revision": row["revision"] + 1, "agent_count": len(agents)}
+    return {"revision": row["revision"] + 1, "agent_count": len(agents),
+            "dependent_block_count": affected["count"],
+            "dependent_blocks_runtime_state": "not_queued"}
 
 
 @router.put("/{preset_id}")
