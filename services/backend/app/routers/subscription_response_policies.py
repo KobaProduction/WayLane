@@ -1,4 +1,4 @@
-"""Admin-only subscription response policies, separate from device webhooks.
+"""Admin-only access/response rules, evaluated for every subscription response.
 
 The policy can change response representation or selectively deny supported
 client families. It NEVER grants access denied by VPN Core.
@@ -7,7 +7,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import insert, select, update
+from sqlalchemy import insert, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,9 +15,15 @@ from app.db import get_db
 from app.db.subscription_response_policy import subscription_response_policy
 from app.models.admin import AdminDetails
 from app.subscription.response_policy import (
-    ResponsePolicy, client_language, evaluate_response, load_response_policy,
-    matching_rule, matches_success_denial, notice_for_reason,
+    ResponsePolicy,
+    client_language,
+    evaluate_response,
+    load_response_policy,
+    matches_success_denial,
+    matching_rule,
+    notice_for_reason,
 )
+
 from .authentication import require_permission
 
 router = APIRouter(prefix='/api/subscription-response-policies', tags=['Subscription Response Policies'])
@@ -89,7 +95,7 @@ async def preview_response_policy(
     if reason != 'client_blocked':
         from app.subscription.response_policy import ResponseRule
         ResponseRule(id='preview', name='preview', reason=reason)
-    rule = matching_rule(body.config, body.user_agent, reason) if body.config.enabled else None
+    rule = matching_rule(body.config, body.user_agent, reason)
     base_http = {'invalid_link': 404, 'unsupported_client': 406, 'rate_limited': 429}.get(reason, 403)
     response = evaluate_response(
         body.config, reason=reason, user_agent=body.user_agent,
@@ -110,6 +116,7 @@ async def preview_response_policy(
         'language': client_language(body.accept_language),
         'preview_title': notice.title if response is not None and notice else None,
         'preview_lines': notice.lines if response is not None and notice else [],
+        'response_headers': dict(response.headers) if response is not None else {},
         'wire_format': 'links_base64' if response is not None and body.client_format == 'links_base64'
                        else 'links' if response is not None else None,
         'note': 'Preview only: not a real entitlement check, VPN connection, or client refresh.',

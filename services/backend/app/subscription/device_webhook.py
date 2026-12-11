@@ -436,5 +436,5 @@ async def check_legacy_device_access(
 
     if isinstance(status, str) and EXTERNAL_CODE.fullmatch(status):
         policy, _ = await load_response_policy(db)
-        if policy.enabled and status in policy.external_denial_codes:
+        if policy.external_denial_codes_active and status in policy.external_denial_codes:
             raise HTTPException(403, f"External device code: {status}")

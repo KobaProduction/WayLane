@@ -39,6 +39,15 @@ from app.db.models import (
     node_agent_registrations,
 )
 from app.models.admin import hash_password
+from app.models.settings import Subscription as SubscriptionSettings
+
+
+def local_subscription_defaults() -> dict:
+    """Use the versioned subscription seed instead of an invalid empty JSON object."""
+    seed = ROOT / "services/backend/app/db/migrations/bootstrap_seed.json"
+    data = json.loads(seed.read_text(encoding="utf-8"))
+    subscription = data["settings"][0]["subscription"]
+    return SubscriptionSettings.model_validate(subscription).model_dump(mode="json")
 
 
 async def main() -> None:
@@ -66,7 +75,7 @@ async def main() -> None:
         db.add(System())
         db.add(Settings(
             webhook={"enable": False, "webhooks": [], "days_left": [], "usage_percent": [], "timeout": 30, "recurrent": 3},
-            notification_enable={}, subscription={}, hwid={}, general={},
+            notification_enable={}, subscription=local_subscription_defaults(), hwid={}, general={},
         ))
 
         now = datetime.now(UTC)

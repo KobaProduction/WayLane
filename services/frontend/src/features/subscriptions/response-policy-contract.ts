@@ -12,20 +12,22 @@ export type PolicyMode = 'http_error' | 'notice_200'
 export type PolicyMatch = 'contains' | 'prefix' | 'exact'
 export type ResponseRule = {
   id: string; name: string; ua_match: PolicyMatch; ua_value: string
-  reason: PolicyReason; mode: PolicyMode
+  reason: PolicyReason; mode: PolicyMode; active?: boolean; response_headers?: Record<string, string>
 }
 export type ResponseNotice = { title: string; lines: string[] }
 export type ResponsePolicy = {
-  enabled: boolean
+  /** Legacy input-only compatibility; current API never emits a global switch. */
+  enabled?: boolean
   rules: ResponseRule[]
   notices: Record<string, Partial<Record<PolicyLanguage, ResponseNotice>>>
   external_denial_codes: string[]
+  external_denial_codes_active?: boolean
 }
 export type ResponsePolicySnapshot = { revision: number; config: ResponsePolicy }
 export type ResponsePreview = {
   decision: 'normal_subscription' | 'http_error' | 'notice_200'
   status: number; matched_rule_id: string | null; language: PolicyLanguage
-  preview_title: string | null; preview_lines: string[]; wire_format: string | null; note: string
+  preview_title: string | null; preview_lines: string[]; wire_format: string | null; response_headers?: Record<string, string>; note: string
 }
 export const REASON_LABELS: Record<string, string> = {
   client_blocked: 'Заблокировано по приложению',
@@ -88,11 +90,20 @@ export function responsePolicyErrors(
   const errors: string[] = []
   const ids = new Set<string>()
   for (const [index, rule] of policy.rules.entries()) {
+    const headers = rule.response_headers ?? {}
+    if (Object.keys(headers).length > 16 || Object.entries(headers).some(([name, value]) =>
+      !/^[A-Za-z][A-Za-z0-9-]{0,63}$/.test(name) ||
+      /^(announce|subscription-userinfo|cache-control|content-type|content-length|content-encoding|content-disposition|connection|transfer-encoding|authorization|proxy-authorization|cookie|set-cookie|www-authenticate|location|host|server|date|x-content-type-options)$/i.test(name) ||
+      /^(proxy-|x-forwarded-|x-accel-|access-control-)/i.test(name) ||
+      !value.trim() || value.length > 256 || /[^\x20-\x7E]|[{}]/.test(value),
+    ) || new Set(Object.keys(headers).map(name => name.toLowerCase())).size !== Object.keys(headers).length) {
+      errors.push(`${translate('rule', 'Правило')} ${index + 1}: ${translate('unsafeHeaders', 'небезопасный заголовок')}`)
+    }
     if (!rule.id || ids.has(rule.id)) errors.push(`${translate('duplicateId', 'Повтор ID правила')} ${index + 1}`)
     ids.add(rule.id)
     if (!rule.name.trim() || rule.name.length > 80) errors.push(`${translate('rule', 'Правило')} ${index + 1}: ${translate('name', 'название 1–80 символов')}`)
     if (rule.ua_value.length > 128) errors.push(`${translate('rule', 'Правило')} ${index + 1}: ${translate('uaTooLong', 'User-Agent слишком длинный')}`)
-    if (rule.mode === 'notice_200') {
+    if (rule.active !== false && rule.mode === 'notice_200') {
       const texts = Object.values(policy.notices[rule.reason] ?? {})
       if (!texts.length || !texts.some(t => t?.title.trim() && t.lines.length && t.lines.every(l => l.trim()))) {
         errors.push(`${translate('rule', 'Правило')} ${index + 1}: ${translate('missingNotice', 'заполните текст информационного ответа')}`)

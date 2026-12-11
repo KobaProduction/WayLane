@@ -1,4 +1,4 @@
-"""Subscription response policies: deny/represent only; never grant VPN entitlement.
+"""Always-evaluated subscription response policies; never grant VPN entitlement.
 
 A synthetic HTTP 200 response contains inert, non-routable notice links. It
 cannot include VPN endpoints. Only explicitly configured link subscriptions
@@ -29,6 +29,14 @@ KNOWN_REASONS = frozenset({
     'external_device_limit', 'external_access_denied', 'bot_unavailable',
 })
 EXTERNAL_CODE = re.compile(r'^[A-Z][A-Z0-9_]{0,63}$')
+HEADER_NAME = re.compile(r'^[A-Za-z][A-Za-z0-9-]{0,63}$')
+RESERVED_RESPONSE_HEADERS = frozenset({
+    'announce', 'subscription-userinfo', 'cache-control', 'content-type',
+    'content-length', 'content-encoding', 'content-disposition', 'connection',
+    'transfer-encoding', 'authorization', 'proxy-authorization', 'cookie',
+    'set-cookie', 'www-authenticate', 'location', 'host', 'server', 'date',
+    'x-content-type-options',
+})
 LOCALES: tuple[Locale, ...] = ('ru', 'en', 'fa', 'zh')
 # TEST-NET-1 (RFC 5737) is reserved for documentation, never a real
 # WayLane endpoint. Use a syntactically valid IP so compatible clients can
@@ -55,6 +63,30 @@ class ResponseRule(BaseModel):
     ua_value: str = Field(default='', max_length=128)
     reason: str = Field(min_length=1, max_length=80)
     mode: Mode = 'http_error'
+    # Disable an individual saved rule without disabling the whole pipeline.
+    active: bool = True
+    response_headers: dict[str, str] = Field(default_factory=dict, max_length=16)
+
+    @field_validator('response_headers')
+    @classmethod
+    def safe_notice_headers(cls, headers: dict[str, str]) -> dict[str, str]:
+        """Only literal presentation headers; protect transport and identity fields."""
+        seen: set[str] = set()
+        for name, value in headers.items():
+            canonical = name.casefold()
+            if (
+                not HEADER_NAME.fullmatch(name)
+                or canonical in RESERVED_RESPONSE_HEADERS
+                or canonical.startswith(('proxy-', 'x-forwarded-', 'x-accel-', 'access-control-'))
+                or canonical in seen
+            ):
+                raise ValueError('Unsafe or duplicate response header name')
+            if not isinstance(value, str) or not value.strip() or len(value) > 256 or any(
+                ord(char) < 32 or ord(char) > 126 for char in value
+            ) or '{' in value or '}' in value:
+                raise ValueError('Response header values must be static printable strings (1–256)')
+            seen.add(canonical)
+        return headers
 
     @field_validator('reason')
     @classmethod
@@ -73,13 +105,48 @@ class ResponseRule(BaseModel):
 
 
 class ResponsePolicy(BaseModel):
-    enabled: bool = False
     rules: list[ResponseRule] = Field(default_factory=list, max_length=100)
     # Keyed by reason and client language. Missing language falls back to ru/en.
     notices: dict[str, dict[Locale, Notice]] = Field(default_factory=dict)
     # Explicit codes from a trusted, configured device-check receiver which
     # must deny, not fallback to an undocumented implicit allow/deny policy.
     external_denial_codes: list[str] = Field(default_factory=list, max_length=64)
+    external_denial_codes_active: bool = True
+
+    @model_validator(mode='before')
+    @classmethod
+    def migrate_legacy_disabled_config(cls, value):
+        """Normalize legacy JSON without activating previously disabled rules.
+
+        Old JSON stored a top-level ``enabled``. Each GET/preview/PUT accepts
+        it for backward compatibility, but current API responses/persistence
+        contain only per-rule state. No schema or destructive DB migration is
+        required; a successful CAS save gradually rewrites legacy rows.
+        """
+        if not isinstance(value, dict) or 'enabled' not in value:
+            return value
+        result = {key: item for key, item in value.items() if key != 'enabled'}
+        if value['enabled'] is False:
+            result['rules'] = [
+                {**(rule.model_dump() if isinstance(rule, ResponseRule) else rule), 'active': False}
+                for rule in value.get('rules', [])
+            ]
+            result['external_denial_codes_active'] = False
+        return result
+
+    @property
+    def enabled(self) -> bool:
+        """Legacy in-process compatibility, not a persisted/global switch."""
+        return any(rule.active for rule in self.rules) or (
+            self.external_denial_codes_active and bool(self.external_denial_codes)
+        )
+
+    @enabled.setter
+    def enabled(self, value: bool) -> None:
+        """Translate old in-process callers to explicit item state."""
+        for rule in self.rules:
+            rule.active = bool(value)
+        self.external_denial_codes_active = bool(value)
 
     @field_validator('external_denial_codes')
     @classmethod
@@ -99,7 +166,7 @@ class ResponsePolicy(BaseModel):
             if not languages:
                 raise ValueError('Notice needs at least one language')
         for rule in self.rules:
-            if rule.mode == 'notice_200' and rule.reason not in self.notices:
+            if rule.active and rule.mode == 'notice_200' and rule.reason not in self.notices:
                 raise ValueError(f'Notice template is required for reason: {rule.reason}')
             if rule.reason.startswith('external:') and rule.reason.removeprefix('external:') not in self.external_denial_codes:
                 raise ValueError(f'External denial code not enabled: {rule.reason}')
@@ -126,7 +193,7 @@ def client_language(header: str) -> Locale:
 def matching_rule(policy: ResponsePolicy, user_agent: str, reason: str) -> ResponseRule | None:
     agent = user_agent[:512].casefold()
     for rule in policy.rules:
-        if rule.reason != reason:
+        if not rule.active or rule.reason != reason:
             continue
         match = rule.ua_value.casefold()
         if not match or (rule.ua_match == 'contains' and match in agent) or (
@@ -179,15 +246,15 @@ def notice_for_reason(policy: ResponsePolicy, reason: str, language: Locale) -> 
     return languages.get(language) or languages.get('ru') or languages.get('en')
 
 
-def render_inert_notice(notice: Notice, *, as_base64: bool) -> Response:
+def render_inert_notice(notice: Notice, *, as_base64: bool, response_headers: dict[str, str] | None = None) -> Response:
     """Syntactically compatible notice-only SS links, never usable servers."""
     text = '\n'.join(INERT_LINK_PREFIX + quote(line, safe='') for line in notice.lines)
     body = base64.b64encode(text.encode('utf-8')) if as_base64 else text.encode('utf-8')
     title = base64.b64encode(notice.title.encode('utf-8')).decode('ascii').rstrip('=')
     return Response(
         content=body, status_code=200, media_type='text/plain; charset=utf-8',
-        headers={'announce': f'base64:{title}', 'Cache-Control': 'no-store',
-                 'X-Content-Type-Options': 'nosniff'},
+        headers={**(response_headers or {}), 'announce': f'base64:{title}',
+                 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'},
     )
 
 
@@ -202,10 +269,12 @@ def evaluate_response(
     policy: ResponsePolicy, *, reason: str, user_agent: str, accept: str,
     language: str, client_format: str | None,
 ) -> Response | None:
-    if not policy.enabled:
-        return None
     rule = matching_rule(policy, user_agent, reason)
     if rule is None or rule.mode == 'http_error':
+        return None
+    # Invalid/revoked links, unsupported formats and unavailable admission
+    # must keep their actual HTTP error, never a notice-only 200.
+    if reason in ('invalid_link', 'unsupported_client', 'bot_unavailable'):
         return None
     accepted = accept.lower()
     if any(value in accepted for value in (
@@ -219,9 +288,12 @@ def evaluate_response(
     notice = notice_for_reason(policy, reason, client_language(language))
     if notice is None:
         return None
-    return render_inert_notice(notice, as_base64=client_format == 'links_base64')
+    return render_inert_notice(
+        notice, as_base64=client_format == 'links_base64',
+        response_headers=rule.response_headers,
+    )
 
 
 def matches_success_denial(policy: ResponsePolicy, user_agent: str) -> bool:
     """A deliberate UA-specific deny rule; never changes commercial allow semantics."""
-    return policy.enabled and matching_rule(policy, user_agent, 'client_blocked') is not None
+    return matching_rule(policy, user_agent, 'client_blocked') is not None

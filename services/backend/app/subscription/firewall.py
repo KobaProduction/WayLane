@@ -14,7 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.subscription_firewall import subscription_firewall_config
 from app.subscription.response_policy import (
-    evaluate_response, failure_reason, load_response_policy, matching_rule,
+    evaluate_response,
+    failure_reason,
+    load_response_policy,
 )
 
 MESSAGE_LINK_PREFIX = (
@@ -78,17 +80,20 @@ async def response_for_failure(
 ) -> Response | None:
     """Handle response representation after a denial. Never generate a VPN grant."""
     policy, _ = await load_response_policy(db)
-    if policy.enabled:
-        reason = failure_reason(exc)
-        if reason is None:
-            return None  # Service/Core unavailable and unknown errors are always denied.
-        return evaluate_response(
-            policy, reason=reason, user_agent=user_agent, accept=client_accept,
-            language=accept_language, client_format=client_format,
-        )
+    reason = failure_reason(exc)
+    if reason is None:
+        return None  # Core unavailable or unexpected failures are always denied.
+    response = evaluate_response(
+        policy, reason=reason, user_agent=user_agent, accept=client_accept,
+        language=accept_language, client_format=client_format,
+    )
+    if response is not None or policy.enabled:
+        return response
 
-    # Backwards compatibility for existing independent WayLane installations:
-    # the legacy fallback continues only while the new policy is disabled.
+    # Historical scenario templates remain compatible while operators migrate
+    # them to explicit rules. No default scenario is activated automatically.
+    if reason in ('invalid_link', 'unsupported_client', 'bot_unavailable'):
+        return None
     agent = user_agent.lower()
     if ("text/html" in client_accept or not hwid or
             not any(client in agent for client in ("happ", "v2raytun", "clienthub", "client hub"))):
