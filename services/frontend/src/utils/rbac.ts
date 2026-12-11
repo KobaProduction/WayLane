@@ -55,9 +55,10 @@ export const firstAllowedRoute = (admin: AdminDetails | null | undefined) => {
   if (!admin) return '/login'
   if (hasPermission(admin, 'system', 'read')) return '/'
   if (hasPermission(admin, 'subscriptions', 'read')) return '/subscriptions'
+  if (hasPermission(admin, 'settings', 'read')) return '/subscriptions/access/response-policies'
   if (hasPermission(admin, 'nodes', 'stats')) return '/statistics'
-  if (canReadResourcePage(admin, 'hosts')) return '/hosts'
-  if (canReadResourcePage(admin, 'groups')) return '/groups'
+  if (canReadResourcePage(admin, 'hosts')) return '/subscriptions/hosts'
+  if (canReadResourcePage(admin, 'groups')) return '/subscriptions/groups'
   if (canReadResourcePage(admin, 'admins')) return '/admins'
   if (canReadResourcePage(admin, 'nodes')) return '/nodes'
   if (canReadResourcePage(admin, 'cores')) return '/nodes/cores'
@@ -71,6 +72,15 @@ export const canAccessRoute = (admin: AdminDetails | null | undefined, pathname:
   if (!admin) return false
   if (pathname === '/') return hasPermission(admin, 'system', 'read')
   if (pathname.startsWith('/theme') || pathname.startsWith('/settings/theme')) return true
+  if (pathname === '/subscriptions/response-policies' || pathname === '/subscriptions/devices' || pathname === '/subscription-firewall') {
+    return hasPermission(admin, 'settings', 'read')
+  }
+  if (pathname === '/subscriptions/access/hwid' || pathname === '/subscriptions/access/notifications') {
+    return hasPermission(admin, 'settings', 'read') && hasPermission(admin, 'settings', 'update')
+  }
+  if (pathname === '/subscriptions/access' || pathname.startsWith('/subscriptions/access/')) return hasPermission(admin, 'settings', 'read')
+  if (pathname === '/subscriptions/hosts') return canReadResourcePage(admin, 'hosts')
+  if (pathname === '/subscriptions/groups') return canReadResourcePage(admin, 'groups')
   if (pathname.startsWith('/subscriptions')) return hasPermission(admin, 'subscriptions', 'read')
   if (pathname.startsWith('/statistics')) return hasPermission(admin, 'nodes', 'stats')
   if (pathname.startsWith('/hosts')) return canReadResourcePage(admin, 'hosts')

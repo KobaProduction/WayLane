@@ -3,8 +3,8 @@ import { useAdmin } from '@/hooks/use-admin'
 import { cn } from '@/lib/utils'
 import { getGetGeneralSettingsQueryKey, getGetSettingsQueryKey, useGetSettings, useModifySettings } from '@/service/api'
 import { useQueryClient } from '@tanstack/react-query'
-import { Activity, Database, Fingerprint, ListTodo, LucideIcon, Palette, Settings as SettingsIcon, Webhook } from 'lucide-react'
-import { createContext, useCallback, useContext, useMemo } from 'react'
+import { Activity, Database, LucideIcon, Palette, Settings as SettingsIcon } from 'lucide-react'
+import { createContext, useCallback, useContext, useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Outlet, useLocation, useNavigate } from 'react-router'
 import { toast } from 'sonner'
@@ -39,30 +39,16 @@ export const useSettingsContext = () => {
 const allTabs: Tab[] = [
   { id: 'general', label: 'settings.general.title', icon: SettingsIcon, url: '/settings/general' },
   { id: 'trafficAccounting', label: 'settings.trafficAccounting.title', icon: Activity, url: '/settings/traffic-accounting' },
-  { id: 'subscriptions', label: 'settings.subscriptions.title', icon: ListTodo, url: '/settings/subscriptions' },
-  { id: 'hwid', label: 'settings.hwid.title', icon: Fingerprint, url: '/settings/hwid' },
-  { id: 'webhook', label: 'settings.webhook.title', icon: Webhook, url: '/settings/webhook' },
   { id: 'cleanup', label: 'settings.cleanup.title', icon: Database, url: '/settings/cleanup' },
   { id: 'theme', label: 'theme.title', icon: Palette, url: '/settings/theme' },
 ]
 
-export default function Settings() {
+export function SettingsProvider({ activeTab, children }: { activeTab: string; children: ReactNode }) {
   const { t } = useTranslation()
-  const location = useLocation()
-  const navigate = useNavigate()
   const { admin } = useAdmin()
   const canUpdateSettings = hasPermission(admin, 'settings', 'update')
   const canReadSettings = hasPermission(admin, 'settings', 'read') && canUpdateSettings
   const canReadGeneral = hasPermission(admin, 'settings', 'read_general') && canUpdateSettings
-  const tabs = allTabs.filter(tab => {
-    if (tab.id === 'theme') return true
-    if (tab.id === 'general') return canReadGeneral
-    return canReadSettings
-  })
-
-  // Derive activeTab from current location instead of state
-  const currentTab = tabs.find(tab => location.pathname === tab.url)
-  const activeTab = currentTab?.id || (canReadGeneral ? 'general' : 'theme')
 
   const queryClient = useQueryClient()
 
@@ -197,10 +183,27 @@ export default function Settings() {
     [canReadSettings, canReadGeneral, settings, isLoading, error, isSaving, handleUpdateSettings],
   )
 
-  // Always render the provider to ensure context is available for child routes
-  // This prevents issues during HMR when components might render before parent is ready
+  return <SettingsContext.Provider value={settingsContextValue}>{children}</SettingsContext.Provider>
+}
+
+export default function Settings() {
+  const { t } = useTranslation()
+  const location = useLocation()
+  const navigate = useNavigate()
+  const { admin } = useAdmin()
+  const canUpdateSettings = hasPermission(admin, 'settings', 'update')
+  const canReadSettings = hasPermission(admin, 'settings', 'read') && canUpdateSettings
+  const canReadGeneral = hasPermission(admin, 'settings', 'read_general') && canUpdateSettings
+  const tabs = allTabs.filter(tab => {
+    if (tab.id === 'theme') return true
+    if (tab.id === 'general') return canReadGeneral
+    return canReadSettings
+  })
+  const currentTab = tabs.find(tab => location.pathname === tab.url)
+  const activeTab = currentTab?.id || (canReadGeneral ? 'general' : 'theme')
+
   return (
-    <SettingsContext.Provider value={settingsContextValue}>
+    <SettingsProvider activeTab={activeTab}>
       <div className="flex w-full flex-col items-start gap-0">
         <PageHeader title={t(`settings.${activeTab}.title`)} description="manageSettings" />
 
@@ -234,6 +237,6 @@ export default function Settings() {
           </div>
         </div>
       </div>
-    </SettingsContext.Provider>
+    </SettingsProvider>
   )
 }

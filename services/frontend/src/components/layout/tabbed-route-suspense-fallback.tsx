@@ -10,11 +10,9 @@ import {
   Database,
   FileCode2,
   FileUser,
-  ListTodo,
   LucideIcon,
   Palette,
   Settings as SettingsIcon,
-  Webhook,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useLocation } from 'react-router'
@@ -24,8 +22,6 @@ type TabDef = { id: string; labelKey: string; icon: LucideIcon; url: string }
 const SETTINGS_SUDO_TABS: TabDef[] = [
   { id: 'general', labelKey: 'settings.general.title', icon: SettingsIcon, url: '/settings/general' },
   { id: 'trafficAccounting', labelKey: 'settings.trafficAccounting.title', icon: Activity, url: '/settings/traffic-accounting' },
-  { id: 'subscriptions', labelKey: 'settings.subscriptions.title', icon: ListTodo, url: '/settings/subscriptions' },
-  { id: 'webhook', labelKey: 'settings.webhook.title', icon: Webhook, url: '/settings/webhook' },
   { id: 'cleanup', labelKey: 'settings.cleanup.title', icon: Database, url: '/settings/cleanup' },
   { id: 'theme', labelKey: 'theme.title', icon: Palette, url: '/settings/theme' },
 ]

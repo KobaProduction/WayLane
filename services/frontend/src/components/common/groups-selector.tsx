@@ -109,11 +109,11 @@ export default function GroupsSelector<T extends FieldValues>({ control, name, o
                     components={{
                       a: (
                         <a
-                          href="/groups"
+                          href="#/subscriptions/groups"
                           className="text-primary font-bold hover:underline"
                           onClick={e => {
                             e.preventDefault()
-                            navigate('/groups')
+                            navigate('/subscriptions/groups')
                           }}
                         />
                       ),

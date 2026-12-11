@@ -18,7 +18,7 @@ export default function SubscriptionFirewallPage() {
       <PageHeader title="subscriptionDevicesWorkspace.title" description="subscriptionDevicesWorkspace.description" />
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3">
         <p className="text-sm text-muted-foreground">{t('subscriptionFirewall.ui.page.description')}</p>
-        {canUpdate && <Link className="text-primary text-sm font-medium underline underline-offset-4" to="/settings/subscriptions">{t('subscriptionFirewall.ui.page.settingsLink')}</Link>}
+        {canUpdate && <Link className="text-primary text-sm font-medium underline underline-offset-4" to="/subscriptions/access">{t('subscriptionFirewall.ui.page.settingsLink')}</Link>}
       </div>
       <SubscriptionFirewallDesigner canUpdate={canUpdate} />
     </div>

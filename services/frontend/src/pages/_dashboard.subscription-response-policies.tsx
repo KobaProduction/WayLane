@@ -199,8 +199,8 @@ export default function SubscriptionResponsePoliciesPage() {
       <nav className="flex flex-wrap items-center gap-3 text-sm" aria-label={tc('subsLink')}>
         <Link className="text-primary underline underline-offset-4" to="/subscriptions">{tc('subsLink')}</Link>
         <strong>{tc('policiesLink')}</strong>
-        <Link className="text-primary underline underline-offset-4" to="/subscriptions/devices?tab=events">{tc('devicesLink')}</Link>
-        <Link className="text-primary underline underline-offset-4" to="/settings/subscriptions">{tc('formatsLink')}</Link>
+        <Link className="text-primary underline underline-offset-4" to="/subscriptions/access/devices?tab=events">{tc('devicesLink')}</Link>
+        <Link className="text-primary underline underline-offset-4" to="/subscriptions/access">{tc('formatsLink')}</Link>
       </nav>
       <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border p-4">
         <div className="space-y-1">

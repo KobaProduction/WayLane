@@ -26,7 +26,6 @@ import {
   Database,
   FileCode2,
   FileUser,
-  Fingerprint,
   GitFork,
   Group,
   Key,
@@ -46,7 +45,7 @@ import {
   UserCog,
   UserKey,
   UsersIcon,
-  Webhook,
+  ShieldCheck,
 } from 'lucide-react'
 import * as React from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -80,6 +79,20 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       { title: 'nodes.infrastructure.registries', url: '/nodes/registries', icon: Database },
     ] : []),
     ...(canReadNodeLogs ? [{ title: 'nodes.logs.title', url: '/nodes/logs', icon: Logs }] : []),
+  ]
+  const subscriptionNavItems = [
+    ...(hasPermission(admin, 'subscriptions', 'read')
+      ? [{ title: 'subscriptionAccess.list', url: '/subscriptions', icon: UsersIcon }]
+      : []),
+    ...(hasPermission(admin, 'settings', 'read')
+      ? [{ title: 'subscriptionAccess.title', url: '/subscriptions/access', icon: ShieldCheck, matchPrefix: true }]
+      : []),
+    ...(canReadGroups
+      ? [{ title: 'groups', url: '/subscriptions/groups', icon: Group }]
+      : []),
+    ...(canReadHosts
+      ? [{ title: 'hosts', url: '/subscriptions/hosts', icon: ListTodo }]
+      : []),
   ]
   const templateNavItems = [
     ...(canReadTemplates
@@ -171,26 +184,8 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
             },
           ]
         : []),
-      ...(hasPermission(admin, 'subscriptions', 'read') || hasPermission(admin, 'settings', 'read')
-        ? [
-            {
-              title: 'subscriptions',
-              url: hasPermission(admin, 'subscriptions', 'read')
-                ? '/subscriptions' : '/subscriptions/response-policies',
-              icon: UsersIcon,
-              items: [
-                ...(hasPermission(admin, 'subscriptions', 'read')
-                  ? [{ title: 'subscriptions', url: '/subscriptions', icon: UsersIcon }]
-                  : []),
-                ...(hasPermission(admin, 'settings', 'read')
-                  ? [
-                      { title: 'subscriptionResponsePolicy.title', url: '/subscriptions/response-policies', icon: RssIcon },
-                      { title: 'subscriptionDevicesWorkspace.title', url: '/subscriptions/devices', icon: RssIcon },
-                    ]
-                  : []),
-              ],
-            },
-          ]
+      ...(subscriptionNavItems.length > 0
+        ? [{ title: 'subscriptions', url: subscriptionNavItems[0].url, icon: UsersIcon, items: subscriptionNavItems }]
         : []),
       ...(hasPermission(admin, 'nodes', 'stats')
         ? [
@@ -201,24 +196,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
             },
           ]
         : []),
-      ...(canReadHosts
-        ? [
-            {
-              title: 'hosts',
-              url: '/hosts',
-              icon: ListTodo,
-            },
-          ]
-        : []),
-      ...(canReadGroups
-        ? [
-            {
-              title: 'groups',
-              url: '/groups',
-              icon: Group,
-            },
-          ]
-        : []),
+
       ...(canReadAdmins
         ? [
             {
@@ -284,21 +262,6 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                   title: 'settings.trafficAccounting.title',
                   url: '/settings/traffic-accounting',
                   icon: Activity,
-                },
-                {
-                  title: 'settings.subscriptions.title',
-                  url: '/settings/subscriptions',
-                  icon: ListTodo,
-                },
-                {
-                  title: 'settings.hwid.title',
-                  url: '/settings/hwid',
-                  icon: Fingerprint,
-                },
-                {
-                  title: 'settings.webhook.title',
-                  url: '/settings/webhook',
-                  icon: Webhook,
                 },
                 {
                   title: 'settings.cleanup.title',

@@ -46,8 +46,8 @@ const wgSections: { id: WgCoreSection; labelKey: string; defaultLabel: string }[
 
 const createRoutes: Record<CommandCreateTarget, string> = {
   subscription: '/subscriptions',
-  group: '/groups',
-  host: '/hosts',
+  group: '/subscriptions/groups',
+  host: '/subscriptions/hosts',
   node: '/nodes',
   admin: '/admins',
   template: '/templates/subscriptions',
@@ -87,8 +87,9 @@ export function CommandPalette() {
     if (hasPermission(admin, 'system', 'read')) items.push({ title: 'dashboard', url: '/', icon: LayoutDashboardIcon })
     if (hasPermission(admin, 'subscriptions', 'read')) items.push({ title: 'subscriptions', url: '/subscriptions', icon: UsersIcon })
     if (hasPermission(admin, 'nodes', 'stats')) items.push({ title: 'statistics', url: '/statistics', icon: PieChart })
-    if (canReadResourcePage(admin, 'hosts')) items.push({ title: 'hosts', url: '/hosts', icon: ListTodo })
-    if (canReadResourcePage(admin, 'groups')) items.push({ title: 'groups', url: '/groups', icon: Group })
+    if (hasPermission(admin, 'settings', 'read')) items.push({ title: 'subscriptionAccess.title', url: '/subscriptions/access', icon: ListTodo })
+    if (canReadResourcePage(admin, 'groups')) items.push({ title: 'groups', url: '/subscriptions/groups', icon: Group })
+    if (canReadResourcePage(admin, 'hosts')) items.push({ title: 'hosts', url: '/subscriptions/hosts', icon: ListTodo })
     if (canReadResourcePage(admin, 'admins')) items.push({ title: 'admins.title', url: '/admins', icon: UserCog })
     if (canReadResourcePage(admin, 'nodes')) items.push({ title: 'nodes.title', url: '/nodes', icon: Share2Icon })
     if (canReadResourcePage(admin, 'cores')) items.push({ title: 'settings.cores.title', url: '/nodes/cores', icon: Cpu })
