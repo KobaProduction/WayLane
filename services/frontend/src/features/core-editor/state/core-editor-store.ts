@@ -9,7 +9,7 @@ import { createNewXrayProfile, importRawToProfile, profileToPersistedConfig } fr
 import { createNewWireGuardDraft, draftToPersistedConfig, wireGuardConfigToDraft } from '../kit/wireguard-adapter'
 import { applyAmneziaPreset } from '../kit/amneziawg-settings'
 
-export type XrayCoreSection = 'bindings' | 'inbounds' | 'outbounds' | 'routing' | 'balancers' | 'dns' | 'api' | 'advanced'
+export type XrayCoreSection = 'bindings' | 'inbounds' | 'outbounds' | 'routing' | 'balancers' | 'dns' | 'presets' | 'api' | 'advanced'
 
 export type WgCoreSection = 'interface' | 'advanced'
 

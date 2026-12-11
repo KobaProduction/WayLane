@@ -18,12 +18,11 @@ import {
 } from '@/components/ui/alert-dialog'
 import {
   hasNewPresetMaterial, newPresetFields, presetDraftChanged, presetPublicInfo, safeExistingPresetFields,
-  validCorePresetKind, validCorePresetTab, groupPresetBindings, searchPresets, findTargetBinding, presetRevisionConflict,
+  validCorePresetKind, validCorePresetTab, groupPresetBindings, searchPresets, findTargetBinding, presetRevisionConflict, compatibleCorePresetInbounds,
 } from './core-preset-workspace'
-import type { CorePresetKind, CorePresetTab, CorePresetBinding } from './core-preset-workspace'
+import type { CorePresetKind, CorePresetTab, CorePresetBinding, CorePresetTarget } from './core-preset-workspace'
 
 type Preset = { id: string; name: string; kind: CorePresetKind; data: Record<string, unknown>; revision: number }
-type CoreTarget = { core_id: number; core_name: string; inbounds: Array<{ tag: string; protocol: string; security: string }> }
 type Binding = CorePresetBinding
 const endpoint = '/api/core-presets'
 const displayKind: Record<CorePresetKind, string> = { reality: 'REALITY', vless: 'VLESS Encryption', routing: 'Routing' }
@@ -45,7 +44,7 @@ export function CorePresetsPanel({ canCreate, canUpdate, canDelete, canReadNodes
   const tab = validCorePresetTab(params.get('tab'))
   const selectedId = params.get('preset') ?? ''
   const [presets, setPresets] = useState<Preset[]>([])
-  const [cores, setCores] = useState<CoreTarget[]>([])
+  const [cores, setCores] = useState<CorePresetTarget[]>([])
   const [bindings, setBindings] = useState<Binding[]>([])
   const [name, setName] = useState('')
   const [fields, setFields] = useState<Record<string, string>>(() => newPresetFields(kind))
@@ -68,7 +67,7 @@ export function CorePresetsPanel({ canCreate, canUpdate, canDelete, canReadNodes
     try {
       const [items, targets, attached] = await Promise.all([
         $fetch<Preset[]>(endpoint, { retry: 0, timeout: 15000 }),
-        $fetch<CoreTarget[]>(endpoint + '/targets', { retry: 0, timeout: 15000 }),
+        $fetch<CorePresetTarget[]>(endpoint + '/targets', { retry: 0, timeout: 15000 }),
         $fetch<Binding[]>(endpoint + '/bindings', { retry: 0, timeout: 15000 }),
       ])
       if (request !== loadSequence.current) return
@@ -97,9 +96,7 @@ export function CorePresetsPanel({ canCreate, canUpdate, canDelete, canReadNodes
   const canAct = ready && !busy && !revisionConflict && !missingPreset && (!selectedId || (matchesDraft && selected?.revision === draftBaseline?.preset?.revision))
   const availableInbounds = useMemo(() => {
     const target = cores.find(core => String(core.core_id) === selectedCore)
-    if (!target) return []
-    if (kind === 'routing') return [{ tag: '__routing__', protocol: 'routing', security: '' }]
-    return (target.inbounds ?? []).filter(item => kind === 'vless' ? item.protocol === 'vless' : item.security === 'reality')
+    return compatibleCorePresetInbounds(kind, target)
   }, [kind, cores, selectedCore])
   const targetBinding = findTargetBinding(bindings, kind, Number(selectedCore), selectedInbound)
   const replacingBinding = !!targetBinding && targetBinding.preset_id !== selectedId

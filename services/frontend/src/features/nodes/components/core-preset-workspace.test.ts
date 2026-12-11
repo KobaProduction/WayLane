@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { validCorePresetKind, validCorePresetTab, newPresetFields, safeExistingPresetFields, hasNewPresetMaterial, presetPublicInfo, presetDraftChanged } from './core-preset-workspace'
+import { validCorePresetKind, validCorePresetTab, newPresetFields, safeExistingPresetFields, hasNewPresetMaterial, presetPublicInfo, presetDraftChanged, compatibleCorePresetInbounds } from './core-preset-workspace'
 
 test('Xray preset routes fall back to the catalog and supported kinds', () => {
   assert.equal(validCorePresetKind('reality'), 'reality')
@@ -80,4 +80,18 @@ test('dirty revision drafts conflict after remote update or deletion, not on mat
   assert.equal(presetRevisionConflict(baseline, { ...baseline, revision: 4 }, false), false)
   assert.equal(presetRevisionConflict(baseline, undefined, true), true)
   assert.equal(presetRevisionConflict(undefined, undefined, true), false)
+})
+
+test('compatible preset targets follow authoritative saved Xray inbound capabilities', () => {
+  const target = { core_id: 17, core_name: 'Saved Xray', inbounds: [
+    { tag: 'reality-vless', protocol: 'vless', security: 'reality' },
+    { tag: 'plain-vless', protocol: 'vless', security: 'none' },
+    { tag: 'socks-only', protocol: 'socks', security: 'none' },
+    { tag: 'tls-trojan', protocol: 'trojan', security: 'tls' },
+  ] }
+  assert.deepEqual(compatibleCorePresetInbounds('vless', target).map(item => item.tag), ['reality-vless', 'plain-vless'])
+  assert.deepEqual(compatibleCorePresetInbounds('reality', target).map(item => item.tag), ['reality-vless'])
+  assert.deepEqual(compatibleCorePresetInbounds('routing', target).map(item => item.tag), ['__routing__'])
+  assert.deepEqual(compatibleCorePresetInbounds('reality', undefined), [])
+  assert.deepEqual(compatibleCorePresetInbounds('vless', undefined), [])
 })

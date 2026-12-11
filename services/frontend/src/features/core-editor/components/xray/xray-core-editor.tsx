@@ -4,6 +4,7 @@ import { XrayApiSection } from '@/features/core-editor/components/xray/xray-api-
 import { XrayBalancersSection } from '@/features/core-editor/components/xray/xray-balancers-section'
 import { XrayDnsSection } from '@/features/core-editor/components/xray/xray-dns-section'
 import { XrayInboundsSection } from '@/features/core-editor/components/xray/xray-inbounds-section'
+import { XrayPresetBindingsSection } from '@/features/core-editor/components/xray/xray-preset-bindings-section'
 import { XrayOutboundsSection } from '@/features/core-editor/components/xray/xray-outbounds-section'
 import { XrayRoutingSection } from '@/features/core-editor/components/xray/xray-routing-section'
 import type { SectionHeaderAddPulse } from '@/features/core-editor/hooks/use-section-header-add-pulse'
@@ -13,9 +14,10 @@ import type { XrayCoreSection } from '@/features/core-editor/state/core-editor-s
 interface XrayCoreEditorProps {
   headerAddPulse?: SectionHeaderAddPulse
   headerAddEpoch?: number
+  onPresetPendingChange?: (pending: boolean) => void
 }
 
-export function XrayCoreEditor({ headerAddPulse, headerAddEpoch }: XrayCoreEditorProps) {
+export function XrayCoreEditor({ headerAddPulse, headerAddEpoch, onPresetPendingChange }: XrayCoreEditorProps) {
   const section = useCoreEditorStore(s => s.activeSection) as XrayCoreSection
   const fallbacks = useCoreEditorStore(s => s.fallbacksInboundTags)
   const excludes = useCoreEditorStore(s => s.excludeInboundTags)
@@ -31,6 +33,7 @@ export function XrayCoreEditor({ headerAddPulse, headerAddEpoch }: XrayCoreEdito
       {section === 'routing' && <XrayRoutingSection headerAddPulse={headerAddPulse} headerAddEpoch={headerAddEpoch} />}
       {section === 'balancers' && <XrayBalancersSection headerAddPulse={headerAddPulse} headerAddEpoch={headerAddEpoch} />}
       {section === 'dns' && <XrayDnsSection headerAddPulse={headerAddPulse} headerAddEpoch={headerAddEpoch} />}
+      {section === 'presets' && <XrayPresetBindingsSection onPendingChange={onPresetPendingChange} />}
       {section === 'bindings' && <XrayInboundTagSelectors inboundTags={inboundTags} fallbackTags={fallbacks} excludedTags={excludes} onFallbackChange={setFallbacks} onExcludedChange={setExcludes} />}
       {section === 'api' && <XrayApiSection />}
       {section === 'advanced' && <XrayAdvancedSection />}

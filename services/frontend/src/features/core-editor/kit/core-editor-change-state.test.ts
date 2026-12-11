@@ -26,7 +26,7 @@ test('opening an existing Core and switching sections never invents an unsaved e
   assert.equal(currentActualChanges(), false)
   assert.equal(useCoreEditorStore.getState().dirty, false)
   assert.equal(useCoreEditorStore.getState().monacoDirty, false)
-  for (const section of ['balancers', 'routing', 'inbounds', 'bindings'] as const) {
+  for (const section of ['balancers', 'routing', 'inbounds', 'bindings', 'presets'] as const) {
     useCoreEditorStore.getState().setActiveSection(section)
     assert.equal(currentActualChanges(), false, `No edits while opening ${section}`)
   }

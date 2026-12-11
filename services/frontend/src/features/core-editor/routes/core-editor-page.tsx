@@ -203,6 +203,10 @@ export default function CoreEditorPage() {
   const [pendingKind, setPendingKind] = useState<CoreKind | null>(null)
   const savingRef = useRef(false)
   const [saving, setSaving] = useState(false)
+  const handlePresetPendingChange = useCallback((busy: boolean) => {
+    savingRef.current = busy
+    setSaving(busy)
+  }, [])
   const [nameSubmitAttempted, setNameSubmitAttempted] = useState(false)
   const [headerAddPulse, setHeaderAddPulse] = useState<SectionHeaderAddPulse>({ target: '', n: 0 })
   const [headerAddEpoch, setHeaderAddEpoch] = useState(0)
@@ -496,6 +500,10 @@ export default function CoreEditorPage() {
         title: 'coreEditor.section.bindings',
         description: 'coreEditor.sectionDesc.bindings',
       },
+      presets: {
+        title: 'coreEditor.section.presets',
+        description: 'coreEditor.sectionDesc.presets',
+      },
       api: {
         title: 'coreEditor.section.api',
         description: 'coreEditor.sectionDesc.api',
@@ -580,7 +588,8 @@ export default function CoreEditorPage() {
             </Alert>}
             {rawPending && <Alert><AlertDescription>{t('coreEditor.session.rawPending')}</AlertDescription></Alert>}
             <CoreValidationOverview items={preSaveIssues} />
-            {kind === 'wg' ? <WireGuardCoreEditor /> : <XrayCoreEditor headerAddPulse={headerAddPulse} headerAddEpoch={headerAddEpoch} />}
+            {kind === 'wg' ? <WireGuardCoreEditor /> : <XrayCoreEditor headerAddPulse={headerAddPulse} headerAddEpoch={headerAddEpoch}
+              onPresetPendingChange={handlePresetPendingChange} />}
           </div>
         }
         dirty={hasActualChanges}

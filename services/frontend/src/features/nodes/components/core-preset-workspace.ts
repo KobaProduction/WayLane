@@ -1,6 +1,25 @@
 export type CorePresetKind = 'reality' | 'vless' | 'routing'
 export type CorePresetTab = 'catalog' | 'details' | 'editor' | 'bindings'
 
+/** Compatibility is derived from the server-projected persisted Xray targets.
+ * Never translate a native BlazeCore/WireGuard listener to an Xray inbound. */
+export type CorePresetTarget = {
+  core_id: number
+  core_name: string
+  inbounds: Array<{ tag: string; protocol: string; security: string }>
+}
+
+export function compatibleCorePresetInbounds(
+  kind: CorePresetKind,
+  target: CorePresetTarget | undefined,
+): Array<{ tag: string; protocol: string; security: string }> {
+  if (!target) return []
+  if (kind === 'routing') return [{ tag: '__routing__', protocol: 'routing', security: '' }]
+  return (target.inbounds ?? []).filter(item => item.tag && (
+    kind === 'vless' ? item.protocol === 'vless' : item.security === 'reality'
+  ))
+}
+
 export function validCorePresetKind(value: string | null): CorePresetKind {
   return value === 'vless' || value === 'routing' ? value : 'reality'
 }
