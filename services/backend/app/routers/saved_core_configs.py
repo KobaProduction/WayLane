@@ -69,6 +69,13 @@ class UpdateManagedXhttpInput(BaseModel):
     path: str = Field(min_length=1, max_length=256)
 
 
+class NativeRouteLinkInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(strict=True, ge=1)
+    mode: Literal["direct", "group"]
+    group_name: str | None = Field(default=None, max_length=128)
+
+
 class CopyInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=128)
@@ -197,6 +204,35 @@ async def patch_saved_managed_xhttp(
         return await application.update_managed_xhttp(
             db, str(config_id), body.expected_revision, entry_name,
             body.bind_host, body.port, body.path,
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/{config_id}/routing-links")
+async def list_blazecore_routing_links(
+    config_id: UUID, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "read")),
+):
+    try:
+        return await application.list_saved_native_routes(db, str(config_id))
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, "Protected native routing graph is unavailable") from exc
+
+
+@router.patch("/{config_id}/routing-links/{inbound_name}")
+async def patch_blazecore_routing_link(
+    config_id: UUID, inbound_name: str, body: NativeRouteLinkInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.update_saved_native_route(
+            db, str(config_id), body.expected_revision, inbound_name, body.mode, body.group_name,
         )
     except application.SavedConfigurationError as exc:
         raise HTTPException(409, str(exc)) from exc

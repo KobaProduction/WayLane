@@ -8,11 +8,13 @@ from app.core_configs_catalog import repository
 from app.core_configs_catalog.domain import (
     configuration_name,
     editable_managed_xhttp,
+    linked_native_route,
     local_proxy_entry,
     managed_xhttp_entry,
     managed_xhttp_fields,
     public_local_proxies,
     public_managed_xhttp,
+    public_native_routes,
 )
 from app.node_blazecore_native import (
     BlazeNativeEditorInput,
@@ -175,3 +177,22 @@ async def remove_saved_configuration(db: AsyncSession, config_id: str,
         raise SavedConfigurationError("Saved configuration changed or was removed")
     if result == "assigned":
         raise SavedConfigurationError("Configuration is assigned to a Node; unassign it before deleting")
+
+
+async def list_saved_native_routes(db: AsyncSession, config_id: str) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None:
+        raise SavedConfigurationError("Saved BlazeCore configuration was not found")
+    topology = public_native_routes(decode_native_entries(row["encrypted_native_config"]))
+    return {"id": row["id"], "revision": row["revision"], **topology}
+
+
+async def update_saved_native_route(db: AsyncSession, config_id: str, revision: int,
+                                    inbound_name: str, mode: str,
+                                    group_name: str | None) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Configuration changed or does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    changed = linked_native_route(entries, inbound_name, mode, group_name)
+    return await _write_native_document(db, row, changed)

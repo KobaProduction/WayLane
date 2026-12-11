@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useBeforeUnload, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router'
-import { ArrowDownToLine, ArrowLeft, RefreshCw, Server } from 'lucide-react'
+import { ArrowDownToLine, ArrowLeft, RefreshCw, Server, Waypoints } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -9,6 +9,7 @@ import {
 import { CoreEditorFrame } from '@/features/core-editor/components/shell/core-editor-layout'
 import { CoreEditorSectionTabs } from '@/features/core-editor/components/shell/core-section-sidebar'
 import { BlazeCoreInboundsSection } from '@/features/core-editor/components/blaze/blazecore-inbounds-section'
+import { BlazeCoreRoutingSection } from '@/features/core-editor/components/blaze/blazecore-routing-section'
 import { useAdmin } from '@/hooks/use-admin'
 import { $fetch } from '@/service/http'
 import { hasPermission } from '@/utils/rbac'
@@ -36,7 +37,7 @@ export default function BlazeCoreDocumentPage() {
   const canEdit = hasPermission(admin, 'cores', 'update')
   const canReadNodes = hasPermission(admin, 'nodes', 'read')
   const [params, setParams] = useSearchParams()
-  const tab = canReadNodes && params.get('tab') === 'assignments' ? 'assignments' : 'inbounds'
+  const tab = canReadNodes && params.get('tab') === 'assignments' ? 'assignments' : params.get('tab') === 'routing' ? 'routing' : 'inbounds'
   const [saved, setSaved] = useState<Saved | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
@@ -75,7 +76,7 @@ export default function BlazeCoreDocumentPage() {
     if (editorDirty || next === tab) return
     setParams(previous => {
       const query = new URLSearchParams(previous)
-      if (next === 'assignments') query.set('tab', 'assignments')
+      if (next === 'assignments' || next === 'routing') query.set('tab', next)
       else query.delete('tab')
       return query
     })
@@ -110,6 +111,9 @@ export default function BlazeCoreDocumentPage() {
         </ul>}
       </section>}
     </>}
+    {saved && !loadError && tab === 'routing' && <BlazeCoreRoutingSection key={saved.id}
+      configId={saved.id} revision={saved.revision} canEdit={canEdit}
+      onDirtyChange={setEditorDirty} onSaved={() => void load()} />}
     {saved && !loadError && tab === 'assignments' && canReadNodes && <section className="space-y-3" aria-label="Использование конфигурации">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-medium">Назначенные серверы</h2>
@@ -131,6 +135,7 @@ export default function BlazeCoreDocumentPage() {
         active={tab} onSelect={selectTab} label="Разделы редактора BlazeCore"
         items={[
           { id: 'inbounds', label: 'Входящие', icon: ArrowDownToLine, disabled: editorDirty },
+          { id: 'routing', label: 'Маршрутизация', icon: Waypoints, disabled: editorDirty },
           ...(canReadNodes ? [{ id: 'assignments', label: 'Назначения', icon: Server, disabled: editorDirty }] : []),
         ]}
       />}

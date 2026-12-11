@@ -1,0 +1,36 @@
+/** Safe projection only. Never transfer BlazeCore native chain credentials to the browser. */
+export type NativeGroup = { name: string; strategy: string; protocols: string[] }
+export type NativeInboundRoute = {
+  name: string
+  protocol: string
+  editable: boolean
+  mode: 'direct' | 'group' | 'unassigned' | 'custom'
+  group_name: string | null
+  missing_group: boolean
+}
+export type NativeRoutingGraph = { id: string; revision: number; inbounds: NativeInboundRoute[]; groups: NativeGroup[] }
+
+export function nativeRoutingDestination(item: NativeInboundRoute, groups: readonly NativeGroup[]): string {
+  if (item.mode === 'direct') return 'DIRECT'
+  if (item.mode === 'unassigned') return 'Маршрут не указан'
+  if (item.mode === 'custom') return 'Сложное правило'
+  const target = groups.find(group => group.name === item.group_name)
+  return target ? `${target.name} · ${target.protocols.join(' / ') || target.strategy}` : `Нет группы: ${item.group_name ?? '—'}`
+}
+
+export function nativeRoutingChoice(item: NativeInboundRoute): string {
+  if (item.mode === 'group') return `group:${item.group_name ?? ''}`
+  if (item.mode === 'direct') return 'direct'
+  return '' // Unassigned is not equivalent to DIRECT. Custom rules cannot be edited.
+}
+
+export function nativeRoutingUpdate(revision: number, choice: string, groups: readonly NativeGroup[]): {
+  expected_revision: number
+  mode: 'direct' | 'group'
+  group_name?: string
+} | null {
+  if (choice === 'direct') return { expected_revision: revision, mode: 'direct' }
+  const target = groups.find(group => `group:${group.name}` === choice)
+  if (!target) return null
+  return { expected_revision: revision, mode: 'group', group_name: target.name }
+}

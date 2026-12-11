@@ -1,5 +1,6 @@
 """Framework-independent saved Core document invariants."""
 
+from copy import deepcopy
 from dataclasses import dataclass
 from ipaddress import IPv4Address, ip_address, ip_network
 from typing import Any
@@ -126,3 +127,94 @@ def public_managed_xhttp(entries: list[dict]) -> list[dict]:
             "has_private_decryption": inner.get("decryption", "none") != "none",
         })
     return result
+
+
+def _native_egress_protocols(value: Any, depth: int = 0) -> set[str]:
+    """Expose protocol labels, never addresses, keys or chain contents."""
+    if depth > 8:
+        return set()
+    if isinstance(value, list):
+        return set().union(*(_native_egress_protocols(child, depth + 1) for child in value)) if value else set()
+    if not isinstance(value, dict):
+        return set()
+    if isinstance(value.get("type"), str):
+        kind = value["type"]
+        result = {kind} if kind in {"wireguard", "reality", "vless", "xhttp", "socks", "http", "tls",
+                                    "trojan", "hysteria2", "shadowsocks", "direct", "vmess", "tuic"} else set()
+        return result | _native_egress_protocols(value.get("protocol"), depth + 1)
+    protocol = value.get("protocol")
+    if isinstance(protocol, dict):
+        return _native_egress_protocols(protocol, depth + 1)
+    result: set[str] = set()
+    for key in ("chain", "client_chain", "client_chains", "pool"):
+        if key in value:
+            result |= _native_egress_protocols(value[key], depth + 1)
+    return result
+
+
+def _native_route_rule(entry: dict) -> dict | None:
+    """Only a single, clear allow route is safe for typed rule linking."""
+    rules = entry.get("rules")
+    if not isinstance(rules, list) or len(rules) != 1 or not isinstance(rules[0], dict):
+        return None
+    rule = rules[0]
+    if rule.get("action") != "allow" or "client_chains" in rule:
+        return None
+    conditions = rule.get("conditions")
+    if not (isinstance(conditions, dict) and conditions == {"any_destination": True}) \
+            and "mask" not in rule and "masks" not in rule:
+        return None
+    route = rule.get("client_chain")
+    if route is None or isinstance(route, str):
+        return rule
+    if route == {"protocol": {"type": "direct"}}:
+        return rule
+    return None
+
+
+def public_native_routes(entries: list[dict]) -> dict:
+    """Build a credential-free routing topology for the PasarGuard editor."""
+    groups = [{
+        "name": entry["client_group"], "strategy": entry.get("type", "round-robin"),
+        "protocols": sorted(_native_egress_protocols(entry.get("client_chains", entry.get("client_chain")))),
+    } for entry in entries if isinstance(entry, dict) and isinstance(entry.get("client_group"), str)]
+    group_names = {group["name"] for group in groups}
+    inbounds = []
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+            continue
+        protocol = entry.get("protocol")
+        rule = _native_route_rule(entry)
+        chain = rule.get("client_chain") if rule is not None else None
+        mode = ("group" if isinstance(chain, str) else
+                "unassigned" if rule is not None and chain is None else
+                "direct" if rule is not None else "custom")
+        inbounds.append({
+            "name": entry["name"],
+            "protocol": protocol.get("type", "unknown") if isinstance(protocol, dict) else "unknown",
+            "editable": rule is not None,
+            "mode": mode,
+            "group_name": chain if isinstance(chain, str) else None,
+            "missing_group": isinstance(chain, str) and chain not in group_names,
+        })
+    return {"groups": groups, "inbounds": inbounds}
+
+
+def linked_native_route(entries: list[dict], inbound_name: str,
+                        mode: str, group_name: str | None) -> list[dict]:
+    """Rebind one supported rule, preserving all other native entries and secrets."""
+    if mode not in {"direct", "group"}:
+        raise ValueError("Unsupported native routing destination")
+    if mode == "direct" and group_name is not None:
+        raise ValueError("DIRECT route cannot refer to a client group")
+    if mode == "group" and (not isinstance(group_name, str) or not group_name):
+        raise ValueError("A saved egress group is required")
+    targets = [entry for entry in entries if entry.get("name") == inbound_name]
+    if len(targets) != 1 or _native_route_rule(targets[0]) is None:
+        raise ValueError("Native inbound has no editable single allow rule")
+    if mode == "group" and not any(entry.get("client_group") == group_name for entry in entries):
+        raise ValueError("Selected egress group does not exist in this document")
+    changed = deepcopy(entries)
+    rule = next(entry for entry in changed if entry.get("name") == inbound_name)["rules"][0]
+    rule["client_chain"] = group_name if mode == "group" else {"protocol": {"type": "direct"}}
+    return changed
