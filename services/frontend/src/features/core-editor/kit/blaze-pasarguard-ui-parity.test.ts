@@ -30,6 +30,17 @@ test('Native protected preset picker follows compact PasarGuard selectors', () =
   assert.ok(!presets.includes('encrypted_document'))
 })
 
+test('Native routing prioritizes the PasarGuard rule table and exposes topology on demand', () => {
+  const routing = readBlaze('blazecore-routing-section.tsx')
+  const page = readFileSync('src/features/core-editor/routes/blazecore-document-page.tsx', 'utf8')
+  assert.ok(routing.includes('<CoreEditorDataTable'))
+  assert.ok(routing.includes('aria-expanded={showTopology}'))
+  assert.ok(routing.includes('showTopology && <div'))
+  assert.ok(routing.includes('onNavigateOutbounds'))
+  assert.ok(!routing.includes('graph.groups.map(group => <div'))
+  assert.ok(page.includes("onNavigateOutbounds={() => selectTab('outbounds')}"))
+})
+
 test('JSON Pointer shortcuts suggest only schema paths, never secret values', () => {
   const listener = { index: 0, name: 'local-inbound', kind: 'listener' }
   const pem = { index: 4, name: 'identity', kind: 'pem' }
@@ -56,7 +67,8 @@ test('JSON Pointer shortcuts suggest only schema paths, never secret values', ()
 test('New group and preset actions are translated in all supported locales', () => {
   const required = ['outboundDetailsTitle', 'presetChooseBlock', 'presetNoCompatible',
     'presetShortcutTitle', 'presetShortcutPem', 'presetShortcutPassword',
-    'presetShortcutProtocol', 'presetShortcutRules', 'presetShortcutPaths', 'presetShortcutWarning']
+    'presetShortcutProtocol', 'presetShortcutRules', 'presetShortcutPaths', 'presetShortcutWarning',
+    'routeShowTopology', 'routeHideTopology', 'routeManageOutbounds']
   for (const language of ['en', 'ru', 'fa', 'zh']) {
     const translations = JSON.parse(readFileSync(`public/statics/locales/${language}.json`, 'utf8')).coreEditor.blaze
     for (const key of required) assert.ok(translations[key]?.trim(), `${language}: ${key}`)

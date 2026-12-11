@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
-import { ArrowRight, RefreshCw } from 'lucide-react'
+import { ArrowRight, Network, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
@@ -15,12 +15,13 @@ import { BlazeCoreRoutingTopology } from './blazecore-routing-topology'
 import type { NativeInboundRoute, NativeRoutingGraph } from './routing-links'
 
 /** A credential-free, PasarGuard-style routing-link editor for native BlazeCore. */
-export function BlazeCoreRoutingSection({ configId, revision, canEdit, onSaved, onDirtyChange }: {
+export function BlazeCoreRoutingSection({ configId, revision, canEdit, onSaved, onDirtyChange, onNavigateOutbounds }: {
   configId: string
   revision: number
   canEdit: boolean
   onSaved: () => void
   onDirtyChange: (dirty: boolean) => void
+  onNavigateOutbounds: () => void
 }) {
   const { t } = useTranslation()
   const tr = (key: string, values?: Record<string, string | number>) => t(`coreEditor.blaze.${key}`, values)
@@ -33,6 +34,7 @@ export function BlazeCoreRoutingSection({ configId, revision, canEdit, onSaved, 
   const [confirm, setConfirm] = useState(false)
   const [pending, setPending] = useState(false)
   const [inspection, setInspection] = useState<NativeInboundRoute | null>(null)
+  const [showTopology, setShowTopology] = useState(false)
   const requests = useRef(0)
   const endpoint = `/api/core-configurations/blazecore/${configId}/routing-links`
 
@@ -98,9 +100,17 @@ export function BlazeCoreRoutingSection({ configId, revision, canEdit, onSaved, 
           {tr('routeDescription')}
         </p>
       </div>
-      <Button type="button" variant="outline" size="sm" disabled={loading || !!selected || pending} onClick={() => void refresh()}>
-        <RefreshCw className="me-2 size-4" aria-hidden />{tr('routeReload')}
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="outline" size="sm" disabled={!graph || loading}
+          aria-expanded={showTopology} aria-controls="blazecore-routing-topology"
+          onClick={() => setShowTopology(value => !value)}>
+          <Network className="me-2 size-4" aria-hidden />
+          {tr(showTopology ? 'routeHideTopology' : 'routeShowTopology')}
+        </Button>
+        <Button type="button" variant="outline" size="sm" disabled={loading || !!selected || pending} onClick={() => void refresh()}>
+          <RefreshCw className="me-2 size-4" aria-hidden />{tr('routeReload')}
+        </Button>
+      </div>
     </div>
     {loading && <p role="status" className="text-sm text-muted-foreground">{tr('routeLoading')}</p>}
     {error && <p role="alert" className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">{tr('routeLoadError')}</p>}
@@ -110,23 +120,19 @@ export function BlazeCoreRoutingSection({ configId, revision, canEdit, onSaved, 
         <Badge variant="outline">{tr('routeGroupCount', { count: graph.groups.length })}</Badge>
         <Badge variant="outline">{tr('nativeVersion', { revision: graph.revision })}</Badge>
       </div>
-      <BlazeCoreRoutingTopology graph={graph} />
-      {!graph.groups.length && <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">
-        {tr('routeNoGroups')}
-      </p>}
       <CoreEditorDataTable columns={columns} data={graph.inbounds}
         getRowId={entry => entry.name} getSearchableText={entry => `${entry.name} ${entry.protocol} ${entry.group_name ?? ''}`}
         enableSelection={false} onRowClick={openRow} canEditRow={row => canEdit && row.editable}
         getRowActions={row => !row.editable ? [{ key: 'inspect', label: tr('routeWhyDisabled'), onSelect: () => setInspection(row) }] : []}
         searchPlaceholder={tr('routeSearch')} emptyLabel={tr('routeEmpty')} />
-      {!!graph.groups.length && <div className="space-y-2 border-t pt-3">
-        <h3 className="text-sm font-semibold">{tr('routeSavedGroups')}</h3>
-        <div className="grid gap-2 sm:grid-cols-2">
-          {graph.groups.map(group => <div key={group.name} className="min-w-0 rounded-md border px-3 py-2 text-sm">
-            <span className="break-all font-medium">{group.name}</span>
-            <p className="break-words text-xs text-muted-foreground">{group.protocols.join(' → ') || group.strategy} · {group.strategy}</p>
-          </div>)}
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3 text-sm">
+        {!graph.groups.length && <span className="text-muted-foreground">{tr('routeNoGroups')}</span>}
+        <Button type="button" variant="outline" size="sm" onClick={onNavigateOutbounds}>
+          {tr('routeManageOutbounds')}
+        </Button>
+      </div>
+      {showTopology && <div id="blazecore-routing-topology">
+        <BlazeCoreRoutingTopology graph={graph} />
       </div>}
       {graph.revision !== revision && <p role="status" className="text-xs text-muted-foreground">{tr('routeStale')}</p>}
     </>}
