@@ -5,6 +5,8 @@ import { groupValidationIssues } from '@/features/core-editor/kit/validation-loc
 import { useCoreEditorStore } from '@/features/core-editor/state/core-editor-store'
 import { WG_CORE_SECTION_NAV, XRAY_CORE_SECTION_NAV } from '@/features/core-editor/kit/core-section-nav'
 import { useTranslation } from 'react-i18next'
+import type { ReactNode } from 'react'
+import type { LucideIcon } from 'lucide-react'
 
 /** Horizontal section tabs — same spacing and triggers as `_dashboard.nodes` primary tabs. */
 export function CoreSectionTabs({ className }: { className?: string }) {
@@ -17,37 +19,48 @@ export function CoreSectionTabs({ className }: { className?: string }) {
   const groups = groupValidationIssues(kind, filterValidationListBlockingErrors(validation))
   const items = kind === 'wg' ? WG_CORE_SECTION_NAV : XRAY_CORE_SECTION_NAV
 
-  return (
-    <div className={cn('flex w-full border-b px-4', className)} role="tablist" aria-label={t('coreEditor.section.label', { defaultValue: 'Section' })}>
-      <div className="scrollbar-none flex min-w-0 flex-1 overflow-x-auto">
-        {items.map(item => {
-          const Icon = item.icon
-          const isActive = active === item.id
-          const count = groups.get(item.id)?.length ?? 0
-          return (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              disabled={rawPending && !isActive}
-              onClick={() => setActive(item.id)}
-              className={cn(
-                'relative shrink-0 px-3 py-2 text-sm font-medium transition-colors disabled:opacity-50',
-                isActive ? 'border-primary text-foreground border-b-2' : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <span className="flex items-center gap-1.5 whitespace-nowrap">
-                <Icon className="h-4 w-4 shrink-0" aria-hidden />
-                {t(item.labelKey, { defaultValue: item.defaultLabel })}
-                {count > 0 && <span className="text-xs font-medium tabular-nums text-destructive" aria-label={t('coreEditor.diagnostics.errorCount', { count })}>({count})</span>}
-              </span>
-            </button>
-          )
-        })}
-      </div>
+  return <CoreEditorSectionTabs
+    className={className}
+    active={active}
+    onSelect={id => setActive(id as typeof active)}
+    label={t('coreEditor.section.label', { defaultValue: 'Section' })}
+    items={items.map(item => ({
+      id: item.id,
+      icon: item.icon,
+      label: t(item.labelKey, { defaultValue: item.defaultLabel }),
+      count: groups.get(item.id)?.length ?? 0,
+      countLabel: t('coreEditor.diagnostics.errorCount', { count: groups.get(item.id)?.length ?? 0 }),
+      disabled: rawPending && active !== item.id,
+    }))}
+  />
+}
+
+/** Shared accessible tab strip for the PasarGuard editor and engine-specific workspaces. */
+export function CoreEditorSectionTabs({ items, active, onSelect, label, className }: {
+  items: ReadonlyArray<{ id: string; label: ReactNode; icon: LucideIcon; count?: number; countLabel?: string; disabled?: boolean }>
+  active: string
+  onSelect: (id: string) => void
+  label: string
+  className?: string
+}) {
+  return <div className={cn('flex w-full border-b px-4', className)} role="tablist" aria-label={label}>
+    <div className="scrollbar-none flex min-w-0 flex-1 overflow-x-auto">
+      {items.map(item => {
+        const Icon = item.icon
+        const selected = item.id === active
+        return <button key={item.id} type="button" role="tab" aria-selected={selected}
+          disabled={item.disabled} onClick={() => onSelect(item.id)}
+          className={cn('relative shrink-0 px-3 py-2 text-sm font-medium transition-colors disabled:opacity-50',
+            selected ? 'border-primary text-foreground border-b-2' : 'text-muted-foreground hover:text-foreground')}>
+          <span className="flex items-center gap-1.5 whitespace-nowrap">
+            <Icon className="h-4 w-4 shrink-0" aria-hidden />
+            {item.label}
+            {!!item.count && <span className="text-xs font-medium tabular-nums text-destructive" aria-label={item.countLabel ?? String(item.count)}>({item.count})</span>}
+          </span>
+        </button>
+      })}
     </div>
-  )
+  </div>
 }
 
 /** Non-interactive tab strip matching {@link CoreSectionTabs} (loading / skeleton shell). */

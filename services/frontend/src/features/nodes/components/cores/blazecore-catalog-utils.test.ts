@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { filterSavedDocuments, selectSavedDocument } from './blazecore-catalog-utils'
+import { filterSavedDocuments, isSavedBlazeCoreId, savedBlazeCoreEditorUrl, selectSavedDocument } from './blazecore-catalog-utils'
 
 const docs = [
   { id: 'a', name: 'Netherlands', native_summary: { names: ['home-mixed', 'vless-xhttp'] } },
@@ -22,4 +22,14 @@ test('saved editor direct links preserve engine context when switching documents
   const closed = selectSavedDocument(opened, null)
   assert.equal(closed.toString(), 'engine=blazecore&origin=node')
   assert.equal(before.get('config'), 'old')
+})
+
+test('canonical shared Core editor dispatch accepts only native UUID document IDs', () => {
+  assert.equal(isSavedBlazeCoreId('73213a45-2195-457c-adea-deead27c02b4'), true)
+  assert.equal(isSavedBlazeCoreId('17'), false)
+  assert.equal(isSavedBlazeCoreId('new'), false)
+  assert.equal(isSavedBlazeCoreId('73213a45%2fother'), false)
+  assert.equal(isSavedBlazeCoreId(undefined), false)
+  assert.equal(savedBlazeCoreEditorUrl('73213a45-2195-457c-adea-deead27c02b4'), '/nodes/cores/73213a45-2195-457c-adea-deead27c02b4?engine=blazecore')
+  assert.equal(savedBlazeCoreEditorUrl('73213a45-2195-457c-adea-deead27c02b4', 'assignments'), '/nodes/cores/73213a45-2195-457c-adea-deead27c02b4?engine=blazecore&tab=assignments')
 })

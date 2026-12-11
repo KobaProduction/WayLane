@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from uuid import UUID
 
 import pytest
 from cryptography.fernet import Fernet
@@ -86,6 +87,14 @@ def test_saved_managed_xhttp_cas_and_preserved_publications(tmp_path, monkeypatc
                 )
                 assert changed["revision"] == 3
                 assert changed["native_summary"]["listener_count"] == 2
+                # A direct editor URL resolves safely even if the global list is paginated.
+                from app.routers.saved_core_configs import get_blazecore_config
+                direct = await get_blazecore_config(UUID(document_id), db)
+                assert direct["id"] == document_id and direct["revision"] == 3
+                assert "encrypted_native_config" not in direct
+                assert "encrypted_xhttp_publications" not in direct
+                assert "protected-qa-secret" not in str(direct)
+                visible = await application.list_managed_xhttp_editor(db, document_id)
                 visible = await application.list_managed_xhttp_editor(db, document_id)
                 assert visible["revision"] == 3
                 assert visible["items"][0]["path"] == "/up"

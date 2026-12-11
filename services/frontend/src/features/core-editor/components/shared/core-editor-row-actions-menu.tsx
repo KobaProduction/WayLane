@@ -14,8 +14,8 @@ export interface CoreEditorRowAction {
 
 export interface CoreEditorRowActionsMenuProps {
   /** Edit opens the detailed editor (same as row click). */
-  onEdit: () => void
-  onRemove: () => void
+  onEdit?: () => void
+  onRemove?: () => void
   extraActions?: CoreEditorRowAction[]
   /** When true, delete is shown but not actionable (e.g. minimum list size). */
   removeDisabled?: boolean
@@ -27,28 +27,30 @@ export function CoreEditorRowActionsMenu({ onEdit, onRemove, extraActions = [], 
 
   const handleEditSelect = (event: Event) => {
     event.stopPropagation()
-    onEdit()
+    onEdit?.()
   }
 
   const handleRemoveSelect = (event: Event) => {
     event.stopPropagation()
     if (removeDisabled) return
-    onRemove()
+    onRemove?.()
   }
+
+  if (!onEdit && !onRemove && extraActions.length === 0) return null
 
   return (
     <div className={className} onClick={e => e.stopPropagation()}>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button type="button" variant="ghost" size="icon">
+          <Button type="button" variant="ghost" size="icon" aria-label={t('actions')}>
             <MoreVertical className="h-4 w-4" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          <DropdownMenuItem className="gap-2" onSelect={handleEditSelect}>
+          {onEdit && <DropdownMenuItem className="gap-2" onSelect={handleEditSelect}>
             <Pencil className="size-4 shrink-0" />
             {t('edit')}
-          </DropdownMenuItem>
+          </DropdownMenuItem>}
           {extraActions.map(action => (
             <DropdownMenuItem
               key={action.key}
@@ -63,11 +65,13 @@ export function CoreEditorRowActionsMenu({ onEdit, onRemove, extraActions = [], 
               {action.label}
             </DropdownMenuItem>
           ))}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem disabled={removeDisabled} onSelect={handleRemoveSelect} className="text-destructive focus:text-destructive gap-2 data-[disabled]:opacity-50">
-            <Trash2 className="size-4 shrink-0" />
-            {t('delete')}
-          </DropdownMenuItem>
+          {onRemove && <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem disabled={removeDisabled} onSelect={handleRemoveSelect} className="text-destructive focus:text-destructive gap-2 data-[disabled]:opacity-50">
+              <Trash2 className="size-4 shrink-0" />
+              {t('delete')}
+            </DropdownMenuItem>
+          </>}
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

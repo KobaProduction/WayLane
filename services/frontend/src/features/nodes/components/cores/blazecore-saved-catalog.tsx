@@ -1,15 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, useBeforeUnload, useBlocker, useSearchParams } from 'react-router'
-import { ArrowLeft, Copy, EllipsisVertical, Pencil, Plus, RefreshCw, Search, Server, Trash2, Users } from 'lucide-react'
+import { Link, useNavigate } from 'react-router'
+import { Copy, EllipsisVertical, Pencil, Plus, RefreshCw, Search, Server, Trash2, Users } from 'lucide-react'
 import { toast } from 'sonner'
-import BlazeCoreLocalProxyEditor from './blazecore-local-proxy-editor'
-import BlazeCoreXhttpEditor from './blazecore-xhttp-editor'
-import { filterSavedDocuments, selectSavedDocument } from './blazecore-catalog-utils'
+import { filterSavedDocuments, savedBlazeCoreEditorUrl } from './blazecore-catalog-utils'
 import { $fetch } from '@/service/http'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { useAdmin } from '@/hooks/use-admin'
 import { hasPermission } from '@/utils/rbac'
@@ -22,14 +19,6 @@ type Saved = {
   updated_at: string
 }
 type NodeChoice = { node_uuid: string; display_name: string; status: string }
-type Assignment = {
-  node_uuid: string
-  display_name: string
-  source_config_revision: number
-  profile_revision: number
-  applied_revision: number
-  status: string
-}
 type CreateMode = 'blank' | 'from-node'
 type DocumentAction = { kind: 'copy' | 'rename' | 'delete'; item: Saved }
 const library = '/api/core-configurations/blazecore'
@@ -79,6 +68,7 @@ function DocumentRow({ item, canEdit, canCopy, canDelete, canReadNodes, onOpen, 
 /** A saved Core document workspace, independent from the running Node. */
 export default function BlazeCoreSavedCatalog() {
   const { admin } = useAdmin()
+  const navigate = useNavigate()
   const canCreate = hasPermission(admin, 'cores', 'create')
   const canReadNodes = hasPermission(admin, 'nodes', 'read')
   const canEdit = hasPermission(admin, 'cores', 'update')
@@ -91,28 +81,11 @@ export default function BlazeCoreSavedCatalog() {
   const [createMode, setCreateMode] = useState<CreateMode | null>(null)
   const [nodeId, setNodeId] = useState('')
   const [name, setName] = useState('')
-  const [searchParams, setSearchParams] = useSearchParams()
-  const selectedConfigId = searchParams.get('config')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(false)
   const [action, setAction] = useState<DocumentAction | null>(null)
   const [actionName, setActionName] = useState('')
-  const [usageId, setUsageId] = useState<string | null>(null)
-  const [usageRows, setUsageRows] = useState<Assignment[]>([])
-  const [usageLoading, setUsageLoading] = useState(false)
-  const [usageError, setUsageError] = useState(false)
-  const [proxyDirty, setProxyDirty] = useState(false)
-  const [xhttpDirty, setXhttpDirty] = useState(false)
-  const [xhttpCount, setXhttpCount] = useState<number | null>(null)
-  const editorDirty = proxyDirty || xhttpDirty
-  const blocker = useBlocker(({ currentLocation, nextLocation }) => editorDirty && (
-    currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search
-  ))
-  useBeforeUnload(useCallback(event => {
-    if (editorDirty) { event.preventDefault(); event.returnValue = '' }
-  }, [editorDirty]))
-  const selected = items.find(item => item.id === selectedConfigId)
   const visible = useMemo(() => filterSavedDocuments(items, search), [items, search])
 
   const load = useCallback(async () => {
@@ -130,8 +103,8 @@ export default function BlazeCoreSavedCatalog() {
   }, [canCapture])
   useEffect(() => { void load() }, [load])
 
-  function chooseConfig(id: string | null) {
-    setSearchParams(current => selectSavedDocument(current, id))
+  function openConfig(id: string, tab?: 'assignments') {
+    navigate(savedBlazeCoreEditorUrl(id, tab))
   }
   function showCreate(mode: CreateMode) {
     setCreateMode(mode)
@@ -148,7 +121,7 @@ export default function BlazeCoreSavedCatalog() {
       setCreateMode(null)
       toast.success('Конфигурация сохранена в каталоге, без изменения Node.')
       await load()
-      chooseConfig(created.id)
+      openConfig(created.id)
     } catch { toast.error('Не удалось создать документ. Проверьте имя и исходный профиль.') }
     finally { setSaving(false) }
   }
@@ -167,14 +140,12 @@ export default function BlazeCoreSavedCatalog() {
           method: 'POST', body: { expected_revision: item.revision, name: actionName.trim() },
         })
         await load()
-        chooseConfig(result.id)
+        openConfig(result.id)
       } else if (kind === 'rename') {
         await $fetch(`${library}/${item.id}`, { method: 'PATCH', body: { expected_revision: item.revision, name: actionName.trim() } })
         await load()
       } else {
         await $fetch(`${library}/${item.id}?expected_revision=${item.revision}`, { method: 'DELETE' })
-        if (selectedConfigId === item.id) chooseConfig(null)
-        if (usageId === item.id) setUsageId(null)
         await load()
       }
       toast.success(kind === 'delete' ? 'Неиспользуемый документ удалён.' : 'Изменения сохранены в каталоге. Node не изменён.')
@@ -185,48 +156,7 @@ export default function BlazeCoreSavedCatalog() {
         : 'Не удалось сохранить: проверьте имя и ревизию документа.')
     } finally { setSaving(false) }
   }
-  async function inspectAssignments(item: Saved) {
-    if (!canReadNodes || usageLoading) return
-    if (usageId === item.id) { setUsageId(null); return }
-    setUsageId(item.id)
-    setUsageLoading(true)
-    setUsageError(false)
-    setUsageRows([])
-    try {
-      const response = await $fetch<{ items: Assignment[] }>(`${library}/${item.id}/assignments`)
-      setUsageRows(response.items)
-    } catch { setUsageError(true) }
-    finally { setUsageLoading(false) }
-  }
-
   return <section className="min-w-0 space-y-4" aria-label="Каталог конфигураций BlazeCore">
-    {selected && !error ? <div className="space-y-4">
-      <div className="flex min-w-0 flex-wrap items-start gap-3 border-b pb-3">
-        <Button type="button" variant="outline" size="icon" aria-label="Назад к каталогу конфигураций" onClick={() => chooseConfig(null)}>
-          <ArrowLeft className="size-4" aria-hidden="true" />
-        </Button>
-        <div className="min-w-0 flex-1">
-          <h2 className="break-words text-lg font-semibold">{selected.name}</h2>
-          <p className="text-xs text-muted-foreground">BlazeCore · документ v{selected.revision} · изменения не применяются к Node автоматически.</p>
-        </div>
-        <Button variant="outline" size="sm" disabled={loading || editorDirty} onClick={() => void load()}><RefreshCw className="me-2 size-4" />Обновить</Button>
-      </div>
-      {canEdit ? <div className="space-y-5">
-          <BlazeCoreXhttpEditor key={`xhttp:${selected.id}`} configId={selected.id} sourceRevision={selected.revision}
-            onCountChange={setXhttpCount} onDirtyChange={setXhttpDirty} onSaved={() => void load()} />
-          <div className="border-t pt-4">
-            <BlazeCoreLocalProxyEditor key={`proxies:${selected.id}`} configId={selected.id}
-              sourceRevision={selected.revision} additionalEditableCount={xhttpCount}
-              totalListenerCount={selected.native_summary?.listener_count}
-              onDirtyChange={setProxyDirty} onSaved={() => void load()} />
-          </div>
-        </div>
-        : <div className="space-y-2 rounded-md border p-4 text-sm">
-          <p className="text-muted-foreground">Нет прав изменения конфигураций. Доступно только описание сохранённого документа.</p>
-          <p>Inbound: {selected.native_summary?.listener_count ?? 0}</p>
-          {!!selected.native_summary?.names?.length && <ul className="list-inside list-disc break-all text-muted-foreground">{selected.native_summary.names.map(label => <li key={label}>{label}</li>)}</ul>}
-        </div>}
-    </div> : <>
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-base font-semibold">Конфигурации BlazeCore</h2>
@@ -249,43 +179,10 @@ export default function BlazeCoreSavedCatalog() {
       {loading && <p role="status" className="text-sm text-muted-foreground">Загрузка конфигураций…</p>}
       {!loading && !error && <div className="overflow-hidden rounded-md border">
         {visible.length ? visible.map(item => <DocumentRow key={item.id} item={item} canEdit={canEdit}
-          canCopy={canCopy} canDelete={canDelete} canReadNodes={canReadNodes} onOpen={() => chooseConfig(item.id)}
-          onUsage={() => void inspectAssignments(item)} onAction={kind => startAction(kind, item)} />)
+          canCopy={canCopy} canDelete={canDelete} canReadNodes={canReadNodes} onOpen={() => openConfig(item.id)}
+          onUsage={() => openConfig(item.id, 'assignments')} onAction={kind => startAction(kind, item)} />)
           : <p className="p-5 text-sm text-muted-foreground">{items.length ? 'По запросу конфигурации не найдены.' : 'Сохранённых конфигураций пока нет. Создайте документ или сохраните профиль сервера.'}</p>}
       </div>}
-      {usageId && <div className="space-y-2 rounded-md border p-3" aria-label="Использование конфигурации">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="break-words font-medium">Назначения: {items.find(item => item.id === usageId)?.name ?? 'BlazeCore'}</h3>
-          <Button size="sm" variant="ghost" onClick={() => setUsageId(null)}>Закрыть</Button>
-        </div>
-        {usageLoading && <p role="status" className="text-sm text-muted-foreground">Загрузка назначений…</p>}
-        {usageError && <p role="alert" className="text-sm text-destructive">Не удалось загрузить назначения.</p>}
-        {!usageLoading && !usageError && usageRows.length === 0 && <p className="text-sm text-muted-foreground">Документ ещё не назначен ни одному Node.</p>}
-        {!usageLoading && !usageError && usageRows.map(assignment => <div key={assignment.node_uuid} className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t pt-2 text-sm">
-          <Link className="break-all text-primary hover:underline" to={`/nodes/registry/${assignment.node_uuid}`}>{assignment.display_name}</Link>
-          <span className="text-muted-foreground">Документ v{assignment.source_config_revision} · Node {assignment.applied_revision}/{assignment.profile_revision} · {assignment.status}</span>
-        </div>)}
-      </div>}
-      {selectedConfigId && !loading && !error && !selected && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/40 p-3 text-sm text-destructive">
-        <span>Документ не найден или был удалён.</span>
-        <Button type="button" size="sm" variant="outline" onClick={() => chooseConfig(null)}>Вернуться к каталогу</Button>
-      </div>}
-    </>}
-    <AlertDialog open={blocker.state === 'blocked'} onOpenChange={open => { if (!open && blocker.state === 'blocked') blocker.reset() }}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Закрыть без сохранения?</AlertDialogTitle>
-          <AlertDialogDescription>Введённые в редакторе изменения ещё не сохранены. Если перейти дальше, они будут потеряны.</AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Продолжить редактирование</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" onClick={event => {
-            event.preventDefault()
-            if (blocker.state === 'blocked') blocker.proceed()
-          }}>Не сохранять</AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
     <Dialog open={createMode !== null} onOpenChange={open => { if (!open && !saving) setCreateMode(null) }}>
       <DialogContent className="max-w-md">
         <DialogHeader>

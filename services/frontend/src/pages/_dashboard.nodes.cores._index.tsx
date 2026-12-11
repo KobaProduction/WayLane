@@ -10,6 +10,7 @@ import { LoaderButton } from '@/components/ui/loader-button'
 import { useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle } from 'lucide-react'
 import BlazeCoreSavedCatalog from '@/features/nodes/components/cores/blazecore-saved-catalog'
+import { isSavedBlazeCoreId, savedBlazeCoreEditorUrl } from '@/features/nodes/components/cores/blazecore-catalog-utils'
 import { Button } from '@/components/ui/button'
 import { useAdmin } from '@/hooks/use-admin'
 import { hasPermission } from '@/utils/rbac'
@@ -155,6 +156,10 @@ export default function CoresIndexPage() {
     if (engine === 'blazecore') next.set('engine', 'blazecore')
     else next.delete('engine')
     setSearchParams(next)
+  }
+  const oldBlazeDocument = searchParams.get('config')
+  if (selectedEngine === 'blazecore' && oldBlazeDocument && isSavedBlazeCoreId(oldBlazeDocument)) {
+    return <Navigate to={savedBlazeCoreEditorUrl(oldBlazeDocument)} replace />
   }
   const oldPresetParam = searchParams.get('presets')
   if (oldPresetParam) {

@@ -106,6 +106,18 @@ async def create_blazecore_config(
         raise HTTPException(422, str(exc)) from exc
 
 
+@router.get("/{config_id}")
+async def get_blazecore_config(
+    config_id: UUID, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "read")),
+):
+    """Resolve a direct document URL without exposing protected native entries."""
+    row = await repository.saved_row(db, str(config_id))
+    if row is None:
+        raise HTTPException(404, "Saved BlazeCore configuration was not found")
+    return repository.metadata(row)
+
+
 @router.get("/{config_id}/local-proxies")
 async def list_blazecore_local_proxies(
     config_id: UUID, db: AsyncSession = Depends(get_db),

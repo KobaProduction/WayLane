@@ -20,27 +20,44 @@ interface CoreEditorLayoutProps {
   className?: string
 }
 
-export function CoreEditorLayout({ header, sectionHeader, main, dirty, canSave, saveLabel, onSave, onDiscard, onCancel, saving, showRestart, restartNodes, onRestartChange, className }: CoreEditorLayoutProps) {
-  return (
-    <div className={cn('flex min-h-0 flex-1 flex-col gap-0', className)}>
-      <div className="px-4 pt-3 pb-2 md:pt-6 md:pb-0">{header}</div>
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {sectionHeader}
-        <CoreSectionTabs />
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-4">{main}</div>
-      </div>
-      <StickySaveBar
-        dirty={dirty}
-        canSave={canSave}
-        saveLabel={saveLabel}
-        onSave={onSave}
-        onDiscard={onDiscard}
-        onCancel={onCancel}
-        saving={saving}
-        showRestart={showRestart}
-        restartNodes={restartNodes}
-        onRestartChange={onRestartChange}
-      />
+/** Shared PasarGuard editor workspace geometry. Engine adapters own tabs and save semantics. */
+export function CoreEditorFrame({ header, sectionHeader, tabs, main, footer, className }: {
+  header: ReactNode
+  sectionHeader?: ReactNode
+  tabs: ReactNode
+  main: ReactNode
+  footer?: ReactNode
+  className?: string
+}) {
+  return <div className={cn('flex min-h-0 flex-1 flex-col gap-0', className)}>
+    <div className="px-4 pt-3 pb-2 md:pt-6 md:pb-0">{header}</div>
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      {sectionHeader}
+      {tabs}
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-4">{main}</div>
     </div>
-  )
+    {footer}
+  </div>
+}
+
+export function CoreEditorLayout({ header, sectionHeader, main, dirty, canSave, saveLabel, onSave, onDiscard, onCancel, saving, showRestart, restartNodes, onRestartChange, className }: CoreEditorLayoutProps) {
+  return <CoreEditorFrame
+    className={className}
+    header={header}
+    sectionHeader={sectionHeader}
+    tabs={<CoreSectionTabs />}
+    main={main}
+    footer={<StickySaveBar
+      dirty={dirty}
+      canSave={canSave}
+      saveLabel={saveLabel}
+      onSave={onSave}
+      onDiscard={onDiscard}
+      onCancel={onCancel}
+      saving={saving}
+      showRestart={showRestart}
+      restartNodes={restartNodes}
+      onRestartChange={onRestartChange}
+    />}
+  />
 }

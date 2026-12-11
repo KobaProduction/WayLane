@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { emptyXhttpDraft, isPrivateXhttpBind, validXhttpDraft } from './blazecore-xhttp-fields'
+import { emptyXhttpDraft, isPrivateXhttpBind, validXhttpDraft } from './xhttp-fields'
 
 test('private VLESS/XHTTP listener accepts loopback and RFC1918 addresses only', () => {
   for (const host of ['127.0.0.1', '10.20.30.40', '172.16.0.1', '172.31.255.254', '192.168.1.1']) {

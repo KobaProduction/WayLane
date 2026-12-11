@@ -76,10 +76,12 @@ export interface CoreEditorDataTableProps<TData> {
   validationCollection?: Parameters<typeof validationRowPrefix>[0]
   getRowId?: (row: TData, index: number) => string
   onRowClick?: (row: TData, rowIndex: number) => void
+  /** Disable editing individual rows when the current native API has no safe mutation contract. */
+  canEditRow?: (row: TData) => boolean
   /** Remove single row index (menus + dialogs stay in sections). */
-  onRemoveRow: (index: number) => void
+  onRemoveRow?: (index: number) => void
   /** Indices of rows to remove after bulk confirmation (typically many at once). */
-  onBulkRemove: (indices: number[]) => void
+  onBulkRemove?: (indices: number[]) => void
   /** When set, row remove and bulk remove cannot drop the list below this count. */
   minRowCount?: number
   /** Toast (and guard) when remove would violate {@link minRowCount}. */
@@ -107,6 +109,7 @@ export function CoreEditorDataTable<TData>({
   validationCollection,
   getRowId,
   onRowClick,
+  canEditRow,
   onRemoveRow,
   onBulkRemove,
   minRowCount,
@@ -128,7 +131,7 @@ export function CoreEditorDataTable<TData>({
   const dir = useDirDetection()
   const [viewMode, setViewMode] = usePersistedViewMode(CORE_EDITOR_VIEW_MODE_STORAGE_KEY, DEFAULT_CORE_EDITOR_VIEW_MODE)
   const [searchQuery, setSearchQuery] = useState('')
-  const selectionEnabled = enableSelection !== false
+  const selectionEnabled = !!onRemoveRow && !!onBulkRemove && enableSelection !== false
   const [selectedRows, setSelectedRows] = useState<Array<string | number>>([])
   const [bulkOpen, setBulkOpen] = useState(false)
 
@@ -267,8 +270,8 @@ export function CoreEditorDataTable<TData>({
           const originalIdx = originalIndices[displayIdx]
           return (
             <CoreEditorRowActionsMenu
-              onEdit={() => onRowClick?.(item, originalIdx)}
-              onRemove={() => onRemoveRow(originalIdx)}
+              onEdit={onRowClick && (!canEditRow || canEditRow(item)) ? () => onRowClick(item, originalIdx) : undefined}
+              onRemove={onRemoveRow ? () => onRemoveRow(originalIdx) : undefined}
               extraActions={getRowActions?.(item, originalIdx)}
               removeDisabled={removeDisabled}
             />
@@ -276,7 +279,7 @@ export function CoreEditorDataTable<TData>({
         },
       },
     ]
-  }, [listColumnsSansMenu, displayData, originalIndices, onRowClick, onRemoveRow, getRowActions, removeDisabled])
+  }, [listColumnsSansMenu, displayData, originalIndices, onRowClick, onRemoveRow, getRowActions, removeDisabled, canEditRow])
 
   const empty = emptyLabel ?? t('noResults', { defaultValue: 'No results' })
   const emptyDisplay = hasActiveSearch && data.length > 0 ? t('noSearchResults', { defaultValue: 'No results match your search.' }) : empty
@@ -315,7 +318,7 @@ export function CoreEditorDataTable<TData>({
       setBulkOpen(false)
       return
     }
-    onBulkRemove(Array.from(rm))
+    onBulkRemove?.(Array.from(rm))
     setSelectedRows([])
     setBulkOpen(false)
   }
@@ -352,8 +355,8 @@ export function CoreEditorDataTable<TData>({
 
     const menu = (
       <CoreEditorRowActionsMenu
-        onEdit={() => onRowClick?.(item, originalIndex)}
-        onRemove={() => onRemoveRow(originalIndex)}
+        onEdit={onRowClick && (!canEditRow || canEditRow(item)) ? () => onRowClick(item, originalIndex) : undefined}
+        onRemove={onRemoveRow ? () => onRemoveRow(originalIndex) : undefined}
         extraActions={getRowActions?.(item, originalIndex)}
         removeDisabled={removeDisabled}
       />
