@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   egressHopPayload, nativeEgressRequest, newEgressHop, validEgressEndpoint,
-  validNativeEgressDraft,
+  validEgressHop, validNativeEgressDraft,
 } from './native-egress-fields'
 
 const wgKey = (byte: number) => Buffer.alloc(32, byte).toString('base64')
@@ -29,6 +29,19 @@ test('Native egress authoring supports ordered WG → REALITY/VLESS hops without
   assert.equal(validNativeEgressDraft({ ...draft, hops: [wg, reality, wg, reality] }, false), false)
   assert.equal(validNativeEgressDraft({ ...draft, name: '' }, false), false)
   assert.ok(validNativeEgressDraft({ ...draft, name: '' }, true))
+})
+
+test('Native WireGuard egress includes optional BlazeCore pre_shared_key in protected payload only', () => {
+  const hop = newEgressHop('wireguard')
+  hop.privateKey = wgKey(1)
+  hop.peerPublicKey = wgKey(2)
+  assert.ok(validEgressHop(hop))
+  assert.ok(!('pre_shared_key' in egressHopPayload(hop)))
+  hop.preSharedKey = wgKey(5)
+  assert.ok(validEgressHop(hop))
+  assert.equal((egressHopPayload(hop) as Record<string, unknown>).pre_shared_key, wgKey(5))
+  hop.preSharedKey = 'invalid'
+  assert.equal(validEgressHop(hop), false)
 })
 
 test('Native egress input rejects malformed remote endpoints and incomplete credentials', () => {

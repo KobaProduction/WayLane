@@ -162,3 +162,30 @@ def test_saved_wg_editor_is_revisioned_encrypted_and_never_mutates_node(tmp_path
             await engine.dispose()
 
     asyncio.run(exercise())
+
+
+def test_first_peer_psk_is_optional_validated_and_hidden_in_saved_listener_projection():
+    private, public = keys()
+    psk = keys()[0]
+    fields = {
+        "name": "wg-psk", "bind_host": "127.0.0.1", "port": 51821,
+        "private_key": private, "address": "10.77.0.1/24",
+        "peer_public_key": public, "peer_allowed_ip": "10.77.0.2/32",
+        "mtu": 1408, "amnezia": None,
+    }
+    original = new_wg_listener(**fields)
+    assert "pre_shared_key" not in original["protocol"]["peers"][0]
+    listener = new_wg_listener(**fields, peer_pre_shared_key=psk)
+    assert listener["protocol"]["peers"][0]["pre_shared_key"] == psk
+    assert BlazeNativeEditorInput(expected_generation=1, expected_revision=0,
+                                  entries=[listener]).entries == [listener]
+    visible = public_wg_listeners([listener])
+    assert visible[0]["peer_count"] == 1
+    assert psk not in json.dumps(visible)
+    assert WireguardCreateInput(expected_revision=1, peer_pre_shared_key=psk,
+                                **fields).peer_pre_shared_key == psk
+    for bad in ("invalid", "REPLACE_WITH_PSK"):
+        with pytest.raises(ValueError):
+            new_wg_listener(**fields, peer_pre_shared_key=bad)
+        with pytest.raises(ValidationError):
+            WireguardCreateInput(expected_revision=1, peer_pre_shared_key=bad, **fields)

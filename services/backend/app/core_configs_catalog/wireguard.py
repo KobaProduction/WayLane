@@ -70,7 +70,8 @@ def _amnezia(value: dict | None) -> dict | None:
 
 def new_wg_listener(*, name: str, bind_host: str, port: int,
                     private_key: str, address: str, peer_public_key: str,
-                    peer_allowed_ip: str, mtu: int, amnezia: dict | None) -> dict:
+                    peer_allowed_ip: str, mtu: int, amnezia: dict | None,
+                    peer_pre_shared_key: str | None = None) -> dict:
     """Make a single explicit WG peer listener, matching existing BlazeCore templates."""
     _operator_listener_name(name)
     bind_address = _bind(bind_host, port)
@@ -85,7 +86,9 @@ def new_wg_listener(*, name: str, bind_host: str, port: int,
             "private_key": _key(private_key), "addresses": [_cidr(address, is_interface=True)],
             "mtu": mtu,
             "peers": [{"public_key": _key(peer_public_key),
-                       "allowed_ips": [_cidr(peer_allowed_ip)]}],
+                       "allowed_ips": [_cidr(peer_allowed_ip)],
+                       **({"pre_shared_key": _key(peer_pre_shared_key)}
+                          if peer_pre_shared_key is not None else {})}],
             **({"amnezia": _amnezia(amnezia)} if amnezia is not None else {}),
         },
         "rules": [{"masks": [_cidr(peer_allowed_ip)], "action": "allow"}],
@@ -207,7 +210,7 @@ def public_wg_peers(entries: list[dict], name: str) -> dict:
     return {
         "name": name, "editable": editable, "peer_count": len(peer_items),
         "peers": [{"index": index, "allowed_ip": peer["allowed_ips"][0],
-                   "has_preshared_key": bool(peer.get("preshared_key"))}
+                   "has_pre_shared_key": bool(peer.get("pre_shared_key"))}
                   for index, peer in enumerate(peer_items)
                   if editable],
     }
@@ -225,7 +228,7 @@ def _no_peer_overlap(peers: list[dict], candidate: str, *, skip: int | None = No
 
 def change_wg_peer(entries: list[dict], *, name: str, index: int | None,
                    allowed_ip: str, public_key: str | None = None,
-                   preshared_key: str | None = None, clear_preshared_key: bool = False) -> list[dict]:
+                   pre_shared_key: str | None = None, clear_pre_shared_key: bool = False) -> list[dict]:
     """Insert or edit a peer, preserving PSK unless explicitly replaced or cleared."""
     result = deepcopy(entries)
     listener = _wg_peer_target(result, name)
@@ -234,10 +237,10 @@ def change_wg_peer(entries: list[dict], *, name: str, index: int | None,
     if ip_network(cidr).version != 4:
         raise ValueError("Native visual WireGuard peers require IPv4 CIDR")
     rule_masks = listener["rules"][0]["masks"]
-    if clear_preshared_key and preshared_key is not None:
+    if clear_pre_shared_key and pre_shared_key is not None:
         raise ValueError("Cannot replace and clear the same WireGuard preshared key")
     if index is None:
-        if clear_preshared_key:
+        if clear_pre_shared_key:
             raise ValueError("New WireGuard peers have no preshared key to clear")
         if len(peers) >= 32:
             raise ValueError("WireGuard visual editor supports up to 32 peers")
@@ -248,8 +251,8 @@ def change_wg_peer(entries: list[dict], *, name: str, index: int | None,
             raise ValueError("WireGuard peer public key is already configured")
         _no_peer_overlap(peers, cidr)
         peer = {"public_key": key, "allowed_ips": [cidr]}
-        if preshared_key is not None:
-            peer["preshared_key"] = _key(preshared_key)
+        if pre_shared_key is not None:
+            peer["pre_shared_key"] = _key(pre_shared_key)
         peers.append(peer)
         rule_masks.append(cidr)
     else:
@@ -259,10 +262,10 @@ def change_wg_peer(entries: list[dict], *, name: str, index: int | None,
             raise ValueError("Editing a peer cannot replace its public key")
         _no_peer_overlap(peers, cidr, skip=index)
         peers[index]["allowed_ips"] = [cidr]
-        if preshared_key is not None:
-            peers[index]["preshared_key"] = _key(preshared_key)
-        elif clear_preshared_key:
-            peers[index].pop("preshared_key", None)
+        if pre_shared_key is not None:
+            peers[index]["pre_shared_key"] = _key(pre_shared_key)
+        elif clear_pre_shared_key:
+            peers[index].pop("pre_shared_key", None)
         rule_masks[index] = cidr
     return result
 

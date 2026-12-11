@@ -258,3 +258,26 @@ def test_saved_native_egress_endpoint_revision_protected_and_sealed(tmp_path, mo
             await engine.dispose()
 
     asyncio.run(exercise())
+
+
+def test_native_egress_wireguard_uses_blazecore_pre_shared_key_contract():
+    outbound = wg_hop()
+    psk = base64.b64encode(os.urandom(32)).decode()
+    typed = NewNativeGroupInput(expected_revision=1, name="egress", path_name="path",
+                                hops=[{**outbound, "pre_shared_key": psk}])
+    assert typed.hops[0].pre_shared_key == psk
+    built = native_egress_path("path", [typed.hops[0].model_dump(mode="json")])
+    assert built["chain"][0]["protocol"]["pre_shared_key"] == psk
+    assert "preshared_key" not in built["chain"][0]["protocol"]
+    group = create_native_egress_group([], name="vpn-egress", path_name="path",
+                                       hops=[{**outbound, "pre_shared_key": psk}])
+    assert psk not in str(public_native_routes(group))
+    assert BlazeNativeEditorInput(expected_generation=1, expected_revision=0, entries=group).entries == group
+    assert "pre_shared_key" not in native_egress_path("path", [outbound])["chain"][0]["protocol"]
+    with pytest.raises(ValueError):
+        native_egress_path("path", [{**outbound, "pre_shared_key": "invalid"}])
+    with pytest.raises(ValidationError):
+        NewNativePathInput(expected_revision=1, path_name="path",
+                           hops=[{**outbound, "pre_shared_key": "invalid"}])
+    with pytest.raises(ValueError, match="complete typed hop"):
+        native_egress_path("path", [{**outbound, "preshared_key": psk}])

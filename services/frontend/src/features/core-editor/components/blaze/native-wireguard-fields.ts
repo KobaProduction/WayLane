@@ -23,6 +23,7 @@ export type NativeWgDraft = {
   privateKey: string
   peerPublicKey: string
   peerAllowedIp: string
+  peerPresharedKey: string
   awg: boolean
   amnezia: Record<NativeAwgField, string>
 }
@@ -36,12 +37,12 @@ const obfs = (values?: NativeAwg | null): Record<NativeAwgField, string> => ({
 export function initialNativeWgDraft(item: WireGuardListener | 'new', awg = false): NativeWgDraft {
   if (item === 'new') return {
     name: '', bindHost: '0.0.0.0', port: '51820', mtu: '1408', tunnelAddress: '10.77.0.1/24',
-    privateKey: '', peerPublicKey: '', peerAllowedIp: '10.77.0.2/32', awg,
+    privateKey: '', peerPublicKey: '', peerAllowedIp: '10.77.0.2/32', peerPresharedKey: '', awg,
     amnezia: obfs(),
   }
   return {
     name: item.name, bindHost: item.bind_host, port: String(item.port), mtu: String(item.mtu),
-    tunnelAddress: '', privateKey: '', peerPublicKey: '', peerAllowedIp: '',
+    tunnelAddress: '', privateKey: '', peerPublicKey: '', peerAllowedIp: '', peerPresharedKey: '',
     awg: !!item.amnezia, amnezia: obfs(item.amnezia),
   }
 }
@@ -90,6 +91,7 @@ export function nativeWgDraftValid(draft: NativeWgDraft, isNew: boolean): boolea
   if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(draft.bindHost) || draft.bindHost.split('.').some(segment => Number(segment) > 255)) return false
   if (number(draft.port, 1024, 65535) === null || number(draft.mtu, 576, 9000) === null) return false
   if (nativeWgObfuscation(draft) === undefined) return false
+  if (isNew && draft.peerPresharedKey && !nativeWireGuardKey(draft.peerPresharedKey)) return false
   return !isNew || (nativeWireGuardKey(draft.privateKey) && nativeWireGuardKey(draft.peerPublicKey) &&
     nativeWireGuardCidr(draft.tunnelAddress, false) && nativeWireGuardCidr(draft.peerAllowedIp, true))
 }
@@ -100,5 +102,7 @@ export function nativeWgRequest(draft: NativeWgDraft, isNew: boolean) {
     amnezia: nativeWgObfuscation(draft) ?? null,
   }
   return isNew ? { ...base, name: draft.name, private_key: draft.privateKey,
-    address: draft.tunnelAddress, peer_public_key: draft.peerPublicKey, peer_allowed_ip: draft.peerAllowedIp } : base
+    address: draft.tunnelAddress, peer_public_key: draft.peerPublicKey, peer_allowed_ip: draft.peerAllowedIp,
+    ...(draft.peerPresharedKey ? { peer_pre_shared_key: draft.peerPresharedKey } : {}),
+  } : base
 }

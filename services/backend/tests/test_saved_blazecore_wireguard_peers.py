@@ -38,7 +38,7 @@ def sample() -> dict:
 def test_peer_create_update_remove_keeps_original_secrets_and_mask_policy():
     entry = sample()
     entry["rules"][0]["client_chain"] = "reality-egress"
-    entry["protocol"]["peers"][0]["preshared_key"] = "synthetic-private-psk"
+    entry["protocol"]["peers"][0]["pre_shared_key"] = "synthetic-private-psk"
     original = deepcopy(entry)
     second_key = key()
     assert editable_wg_peers(entry)
@@ -55,8 +55,8 @@ def test_peer_create_update_remove_keeps_original_secrets_and_mask_policy():
     }]
     visible = public_wg_peers(new, "wg-native")
     assert visible == {"name": "wg-native", "editable": True, "peer_count": 2,
-                       "peers": [{"index": 0, "allowed_ip": "10.77.0.2/32", "has_preshared_key": True},
-                                 {"index": 1, "allowed_ip": "10.77.0.3/32", "has_preshared_key": False}]}
+                       "peers": [{"index": 0, "allowed_ip": "10.77.0.2/32", "has_pre_shared_key": True},
+                                 {"index": 1, "allowed_ip": "10.77.0.3/32", "has_pre_shared_key": False}]}
     assert original["protocol"]["private_key"] not in str(visible)
     assert second_key not in str(visible)
     assert "synthetic-private-psk" not in str(visible)
@@ -154,48 +154,48 @@ def test_peer_catalog_persists_encrypted_revisioned_drafts_without_node_changes(
     asyncio.run(exercise())
 
 
-def test_peer_preshared_key_add_rotate_and_clear_preserves_routes():
+def test_peer_pre_shared_key_add_rotate_and_clear_preserves_routes():
     listener = sample()
     second_key, original_psk, rotated_psk = key(), key(), key()
     with_psk = change_wg_peer([listener], name="wg-native", index=None,
                               allowed_ip="10.77.0.3/32", public_key=second_key,
-                              preshared_key=original_psk)
+                              pre_shared_key=original_psk)
     assert len(listener["protocol"]["peers"]) == 1
-    assert with_psk[0]["protocol"]["peers"][1]["preshared_key"] == original_psk
+    assert with_psk[0]["protocol"]["peers"][1]["pre_shared_key"] == original_psk
     visible = public_wg_peers(with_psk, "wg-native")
-    assert visible["peers"][1]["has_preshared_key"] is True
+    assert visible["peers"][1]["has_pre_shared_key"] is True
     assert original_psk not in str(visible)
 
     cidr_change = change_wg_peer(with_psk, name="wg-native", index=1, allowed_ip="10.77.0.4/32")
-    assert cidr_change[0]["protocol"]["peers"][1]["preshared_key"] == original_psk
+    assert cidr_change[0]["protocol"]["peers"][1]["pre_shared_key"] == original_psk
     rotated = change_wg_peer(cidr_change, name="wg-native", index=1,
-                             allowed_ip="10.77.0.4/32", preshared_key=rotated_psk)
-    assert rotated[0]["protocol"]["peers"][1]["preshared_key"] == rotated_psk
+                             allowed_ip="10.77.0.4/32", pre_shared_key=rotated_psk)
+    assert rotated[0]["protocol"]["peers"][1]["pre_shared_key"] == rotated_psk
     assert rotated[0]["rules"] == cidr_change[0]["rules"]
     assert rotated[0]["protocol"]["peers"][0] == listener["protocol"]["peers"][0]
 
     cleared = change_wg_peer(rotated, name="wg-native", index=1,
-                             allowed_ip="10.77.0.4/32", clear_preshared_key=True)
-    assert "preshared_key" not in cleared[0]["protocol"]["peers"][1]
+                             allowed_ip="10.77.0.4/32", clear_pre_shared_key=True)
+    assert "pre_shared_key" not in cleared[0]["protocol"]["peers"][1]
     assert cleared[0]["rules"] == rotated[0]["rules"]
-    assert public_wg_peers(cleared, "wg-native")["peers"][1]["has_preshared_key"] is False
-    assert rotated[0]["protocol"]["peers"][1]["preshared_key"] == rotated_psk
+    assert public_wg_peers(cleared, "wg-native")["peers"][1]["has_pre_shared_key"] is False
+    assert rotated[0]["protocol"]["peers"][1]["pre_shared_key"] == rotated_psk
 
     with pytest.raises(ValueError, match="replace and clear"):
         change_wg_peer(rotated, name="wg-native", index=1, allowed_ip="10.77.0.4/32",
-                       preshared_key=rotated_psk, clear_preshared_key=True)
+                       pre_shared_key=rotated_psk, clear_pre_shared_key=True)
     with pytest.raises(ValueError, match="no preshared key to clear"):
         change_wg_peer([listener], name="wg-native", index=None,
-                       allowed_ip="10.77.0.3/32", public_key=key(), clear_preshared_key=True)
+                       allowed_ip="10.77.0.3/32", public_key=key(), clear_pre_shared_key=True)
     with pytest.raises(ValueError):
         change_wg_peer(rotated, name="wg-native", index=1,
-                       allowed_ip="10.77.0.4/32", preshared_key="invalid")
+                       allowed_ip="10.77.0.4/32", pre_shared_key="invalid")
     with pytest.raises(ValidationError):
         WireguardPeerAddInput(expected_revision=1, public_key=key(),
-                              allowed_ip="10.77.0.5/32", preshared_key="invalid")
+                              allowed_ip="10.77.0.5/32", pre_shared_key="invalid")
     with pytest.raises(ValidationError):
         WireguardPeerEditInput(expected_revision=1, allowed_ip="10.77.0.4/32",
-                               clear_preshared_key="yes")
+                               clear_pre_shared_key="yes")
 
 
 def test_peer_psk_persists_encrypted_and_is_absent_from_public_inventory(tmp_path, monkeypatch):
@@ -213,27 +213,27 @@ def test_peer_psk_persists_encrypted_and_is_absent_from_public_inventory(tmp_pat
                 await application.append_saved_native_entries(db, identifier, 1, [sample()])
                 original_psk, rotated_psk, peer_key = key(), key(), key()
                 await application.save_saved_wireguard_peer(db, identifier, 2, "wg-native", index=None,
-                    allowed_ip="10.77.0.3/32", public_key=peer_key, preshared_key=original_psk)
+                    allowed_ip="10.77.0.3/32", public_key=peer_key, pre_shared_key=original_psk)
                 changed = await application.save_saved_wireguard_peer(db, identifier, 3,
-                    "wg-native", index=1, allowed_ip="10.77.0.3/32", preshared_key=rotated_psk)
+                    "wg-native", index=1, allowed_ip="10.77.0.3/32", pre_shared_key=rotated_psk)
                 assert changed["revision"] == 4
                 with pytest.raises(application.SavedConfigurationError, match="changed"):
                     await application.save_saved_wireguard_peer(db, identifier, 3,
-                        "wg-native", index=1, allowed_ip="10.77.0.3/32", clear_preshared_key=True)
+                        "wg-native", index=1, allowed_ip="10.77.0.3/32", clear_pre_shared_key=True)
                 public = await application.list_saved_wireguard_peers(db, identifier, "wg-native")
-                assert public["peers"][1]["has_preshared_key"] is True
+                assert public["peers"][1]["has_pre_shared_key"] is True
                 assert original_psk not in str(public) and rotated_psk not in str(public)
                 row = await repository.saved_row(db, identifier)
                 assert original_psk not in row["encrypted_native_config"]
                 assert rotated_psk not in row["encrypted_native_config"]
                 entries = decode_native_entries(row["encrypted_native_config"])
-                assert entries[0]["protocol"]["peers"][1]["preshared_key"] == rotated_psk
+                assert entries[0]["protocol"]["peers"][1]["pre_shared_key"] == rotated_psk
                 cleared = await application.save_saved_wireguard_peer(db, identifier, 4,
-                    "wg-native", index=1, allowed_ip="10.77.0.3/32", clear_preshared_key=True)
+                    "wg-native", index=1, allowed_ip="10.77.0.3/32", clear_pre_shared_key=True)
                 assert cleared["revision"] == 5
                 row = await repository.saved_row(db, identifier)
                 entries = decode_native_entries(row["encrypted_native_config"])
-                assert "preshared_key" not in entries[0]["protocol"]["peers"][1]
+                assert "pre_shared_key" not in entries[0]["protocol"]["peers"][1]
                 assert entries[0]["rules"][0]["masks"] == ["10.77.0.2/32", "10.77.0.3/32"]
                 assert (await repository.list_assignments(db, identifier)) == []
         finally:

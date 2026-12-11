@@ -24,6 +24,24 @@ test('Native WG new form accepts exact standard X25519 key pairs and creates a s
   assert.equal(nativeWireGuardKey('not-base64'), false)
 })
 
+test('Native WG new listener accepts an optional first-peer PSK without exposing it in edits', () => {
+  const draft = initialNativeWgDraft('new')
+  draft.name = 'wg-psk'
+  draft.privateKey = synthetic(11)
+  draft.peerPublicKey = synthetic(12)
+  assert.ok(nativeWgDraftValid(draft, true))
+  assert.ok(!('peer_pre_shared_key' in nativeWgRequest(draft, true)))
+  draft.peerPresharedKey = synthetic(13)
+  assert.ok(nativeWgDraftValid(draft, true))
+  assert.equal((nativeWgRequest(draft, true) as Record<string, unknown>).peer_pre_shared_key, synthetic(13))
+  draft.peerPresharedKey = 'invalid'
+  assert.equal(nativeWgDraftValid(draft, true), false)
+  const existing = initialNativeWgDraft({ name: 'wg-psk', bind_host: '127.0.0.1', port: 51820,
+    mtu: 1408, peer_count: 2, has_private_key: true, amnezia: null })
+  assert.equal(existing.peerPresharedKey, '')
+  assert.ok(!('peer_pre_shared_key' in nativeWgRequest(existing, false)))
+})
+
 test('Native AWG 3.1 obfuscation parameters are explicit, bounded and distinct', () => {
   const draft = initialNativeWgDraft('new', true)
   draft.name = 'awg-native'

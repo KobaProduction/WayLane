@@ -13,6 +13,7 @@ export type EgressHopDraft = {
   endpoint: string
   privateKey: string
   peerPublicKey: string
+  preSharedKey: string
   address: string
   allowedIp: string
   mtu: string
@@ -33,7 +34,7 @@ export function newEgressHop(protocol: NativeEgressProtocol, awg = false): Egres
   return {
     id: crypto.randomUUID(), protocol,
     endpoint: protocol === 'wireguard' ? 'vpn.example.org:51820' : 'edge.example.org:443',
-    privateKey: '', peerPublicKey: '', address: '10.77.0.2/32',
+    privateKey: '', peerPublicKey: '', preSharedKey: '', address: '10.77.0.2/32',
     allowedIp: '0.0.0.0/0', mtu: '1408', keepalive: '25', awg,
     amnezia: obfuscation(), realityPublicKey: '', realitySni: 'edge.example.org',
     realityUserId: '',
@@ -68,6 +69,7 @@ export function validEgressHop(hop: EgressHopDraft): boolean {
   if (!validEgressEndpoint(hop.endpoint)) return false
   if (hop.protocol === 'wireguard') {
     return nativeWireGuardKey(hop.privateKey) && nativeWireGuardKey(hop.peerPublicKey)
+      && (!hop.preSharedKey || nativeWireGuardKey(hop.preSharedKey))
       && nativeWireGuardCidr(hop.address, false) && nativeWireGuardCidr(hop.allowedIp, true)
       && integer(hop.mtu, 576, 9000) && integer(hop.keepalive, 0, 600)
       && nativeWgObfuscation(hop) !== undefined
@@ -86,6 +88,7 @@ export function egressHopPayload(hop: EgressHopDraft) {
     return {
       protocol: 'wireguard' as const, endpoint: hop.endpoint,
       private_key: hop.privateKey, peer_public_key: hop.peerPublicKey,
+      ...(hop.preSharedKey ? { pre_shared_key: hop.preSharedKey } : {}),
       address: hop.address, allowed_ip: hop.allowedIp,
       mtu: Number(hop.mtu), keepalive: Number(hop.keepalive),
       amnezia: nativeWgObfuscation(hop),

@@ -49,7 +49,7 @@ def _new_hop(entry: dict, *, name: str | None = None) -> dict:
     if kind == "wireguard":
         required = {"protocol", "endpoint", "private_key", "peer_public_key", "address",
                     "allowed_ip", "mtu", "keepalive", "amnezia"}
-        if set(entry) != required:
+        if set(entry) - {"pre_shared_key"} != required:
             raise ValueError("WireGuard client requires a complete typed hop")
         if not isinstance(entry["address"], str) or not isinstance(entry["allowed_ip"], str):
             raise ValueError("WireGuard egress address must use CIDR")
@@ -72,6 +72,8 @@ def _new_hop(entry: dict, *, name: str | None = None) -> dict:
             "allowed_ips": [entry["allowed_ip"]],
             "mtu": entry["mtu"], "persistent_keepalive": entry["keepalive"],
         }
+        if entry.get("pre_shared_key") is not None:
+            protocol["pre_shared_key"] = _key(entry["pre_shared_key"])
         if entry["amnezia"] is not None:
             protocol["amnezia"] = _amnezia(entry["amnezia"])
     else:
