@@ -26,9 +26,9 @@ export const CORE_EDITOR_ENGINE_MANIFEST = {
     userDocumentFormat: 'json',
     nativeConfigFormat: 'yaml-compatible-json',
     jsonShape: 'array',
-    // The existing Advanced UI edits protected fragments, not a fully
-    // round-trippable, plaintext native graph. Do not promise otherwise.
-    rawEditing: 'protected-fragments',
+    // Advanced supports fragment authoring plus guarded write-only editing
+    // of existing native fields; full plaintext round-trip is prohibited.
+    rawEditing: 'guarded-document-and-fragments',
     presetBinding: 'typed-protected',
     sections: BLAZE_CORE_SECTION_NAV,
   },

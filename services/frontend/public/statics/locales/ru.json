@@ -2842,7 +2842,7 @@
     "download": "Получено"
   },
   "coreEditor": {
-    "presentation": {"label": "Представление редактора", "form": "Формы", "json": "JSON", "jsonFragments": "JSON-фрагменты"},
+    "presentation": {"label": "Представление редактора", "form": "Формы", "json": "JSON", "jsonFragments": "Защищённый JSON"},
     "blaze": {
       "assignments": "Назначения",
       "assignmentsHint": "Серверы, использующие сохранённую конфигурацию BlazeCore, и состояние их применения.",
@@ -3046,6 +3046,7 @@
     "presetManualPointer": "Расширенный JSON Pointer",
     "egressAttachPreset": "Подключить пресет",
     "nativeProtectedEditMode": "Редактировать защищённый JSON",
+    "nativeProtectedTargetsHint": "Цели TLS/REALITY показаны пронумерованными объектами (target_index), без раскрытия SNI. Изменяйте допустимые значения внутри fields; не трогайте номера, порядок целей и защищённые маркеры.",
     "nativeProtectedDescription": "Редактируйте существующие нативные поля, не раскрывая сохранённые ключи. Непрозрачные объекты-маркеры $waylane_protected оставляйте без изменений. Поддерживаемый ключ или адрес можно заменить новой строкой. Неизвестные поля сохраняются зашифрованными. Порядок записей, идентификаторы и размеры массивов здесь менять нельзя — используйте формы.",
     "nativeProtectedSave": "Сохранить защищённый JSON",
     "nativeProtectedConfirmTitle": "Сохранить изменения защищённого JSON?",

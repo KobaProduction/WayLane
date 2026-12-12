@@ -2867,7 +2867,7 @@
     "download": "دریافت"
   },
   "coreEditor": {
-    "presentation": {"label": "نمایش ویرایشگر", "form": "فرم‌ها", "json": "JSON", "jsonFragments": "قطعه‌های JSON"},
+    "presentation": {"label": "نمایش ویرایشگر", "form": "فرم‌ها", "json": "JSON", "jsonFragments": "JSON محافظت‌شده"},
     "blaze": {
       "assignments": "اختصاص‌ها",
       "assignmentsHint": "سرورهای استفاده‌کننده از سند ذخیره‌شده BlazeCore و وضعیت اعمال آن.",
@@ -3071,6 +3071,7 @@
     "presetManualPointer": "JSON Pointer پیشرفته",
     "egressAttachPreset": "اتصال پیش‌تنظیم",
     "nativeProtectedEditMode": "ویرایش JSON محافظت‌شده",
+    "nativeProtectedTargetsHint": "اهداف TLS/REALITY به شکل اشیای شماره‌دار (target_index) نمایش داده می‌شوند، بدون افشای نام SNI. فقط مقادیر مجاز داخل fields را تغییر دهید و ترتیب، شناسه‌ها و نشانگرهای محافظت‌شده را حفظ کنید.",
     "nativeProtectedDescription": "فیلدهای موجود را بدون نمایش کلیدهای ذخیره‌شده ویرایش کنید. نشانگرهای $waylane_protected را تغییر ندهید. تنها مقادیر معتبر فیلدهای پشتیبانی‌شده قابل جایگزینی هستند. فیلدهای ناشناخته محفوظ می‌مانند. ترتیب ورودی‌ها و طول آرایه‌ها در این نما تغییر نمی‌کند.",
     "nativeProtectedSave": "ذخیره JSON محافظت‌شده",
     "nativeProtectedConfirmTitle": "تغییرات JSON محافظت‌شده ذخیره شود؟",

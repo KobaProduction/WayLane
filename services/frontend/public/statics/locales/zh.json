@@ -2910,7 +2910,7 @@
     "download": "下载"
   },
   "coreEditor": {
-    "presentation": {"label": "编辑器视图", "form": "表单", "json": "JSON", "jsonFragments": "JSON 片段"},
+    "presentation": {"label": "编辑器视图", "form": "表单", "json": "JSON", "jsonFragments": "受保护的 JSON"},
     "blaze": {
       "assignments": "分配",
       "assignmentsHint": "使用此已保存 BlazeCore 配置的服务器及应用状态。",
@@ -3114,6 +3114,7 @@
     "presetManualPointer": "高级 JSON Pointer",
     "egressAttachPreset": "关联预设",
     "nativeProtectedEditMode": "编辑受保护的 JSON",
+    "nativeProtectedTargetsHint": "TLS/REALITY 目标显示为编号对象（target_index），不会泄露 SNI 主机名。请只修改 fields 内允许的值，不要更改目标顺序、编号或受保护标记。",
     "nativeProtectedDescription": "仅编辑现有原生字段，不向浏览器泄露已保存的密钥。不要修改 $waylane_protected 标记对象。受支持的密钥、地址或凭据可填写新的有效字符串。未知字段保持加密。此处不能更改条目顺序、身份或数组长度；请使用表单。",
     "nativeProtectedSave": "保存受保护的 JSON",
     "nativeProtectedConfirmTitle": "保存受保护 JSON 的更改？",

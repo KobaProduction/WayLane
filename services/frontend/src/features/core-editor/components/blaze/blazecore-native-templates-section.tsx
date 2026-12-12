@@ -297,6 +297,7 @@ export function BlazeCoreNativeTemplatesSection({ configId, revision, canEdit, i
     {mode === 'inspect' && outlineLoading && <p role="status" className="text-sm text-muted-foreground">{tr('nativeInventoryLoading')}</p>}
     {mode === 'inspect' && outlineError && <p role="alert" className="text-sm text-destructive">{tr('nativeInspectError')}</p>}
     {mode === 'inspect' && outline && outline.revision !== revision && <p role="alert" className="text-sm text-destructive">{tr('nativeStale')}</p>}
+    {mode === 'edit' && <p className="text-xs text-muted-foreground">{tr('nativeProtectedTargetsHint')}</p>}
     {mode === 'edit' && protectedLoading && <p role="status" className="text-sm text-muted-foreground">{tr('nativeInventoryLoading')}</p>}
     {mode === 'edit' && protectedError && <p role="alert" className="text-sm text-destructive">{tr('nativeProtectedError')}</p>}
     {mode === 'edit' && protectedSnapshot && protectedSnapshot.revision !== revision &&

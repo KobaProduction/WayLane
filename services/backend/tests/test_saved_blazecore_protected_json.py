@@ -201,3 +201,167 @@ def test_guarded_saved_core_json_revisioned_and_bound_preset_is_not_overwritten(
             await engine.dispose()
 
     asyncio.run(exercise())
+
+
+def reality_listener_multi_target():
+    """The native BlazeCore SNI-keyed shape, not an Xray JSON translation."""
+    from copy import deepcopy
+
+    from app.core_configs_catalog.reality import native_reality_entry
+
+    original = native_reality_entry(
+        name="reality-north", bind_host="127.0.0.1", port=29443,
+        sni="north.example.org", destination="north.example.org:443",
+        private_key=base64.urlsafe_b64encode(bytes([31]) * 32).decode().rstrip("="),
+        short_id="aabbccdd", vless_user_id=str(uuid4()),
+    )
+    second = deepcopy(original["protocol"]["reality_targets"]["north.example.org"])
+    second["private_key"] = base64.urlsafe_b64encode(bytes([32]) * 32).decode().rstrip("=")
+    second["short_ids"] = ["1234", ""]
+    second["dest"] = "south.example.org:443"
+    second["vision"] = True
+    second["extra_future_option"] = {"sensitive_future_field": "opaque-future-reality-value"}
+    original["protocol"]["reality_targets"]["south.example.org"] = second
+    return original
+
+
+def tls_listener_with_named_pem():
+    return {
+        "name": "tls-main", "address": "127.0.0.1:29444", "transport": "tcp",
+        "protocol": {
+            "type": "tls", "tls_targets": {
+                "secure.example.org": {
+                    "cert": "opaque-tls-cert", "key": "opaque-tls-key",
+                    "certificate_source": "private-certificate-provider",
+                    "client_ca_certs": ["private-client-ca"],
+                    "protocol": {"type": "trojan", "password": "synthetic-trojan-secret"},
+                    "unrecognized_tls_extension": {"token": "sensitive-unknown-token"},
+                },
+            },
+        },
+    }
+
+
+def test_guarded_reality_targets_are_indexed_and_dns_keys_not_leaked(monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+    entry = reality_listener_multi_target()
+    document_id = str(uuid4())
+    projected = protected_json_document([entry], document_id, 7)
+    view = projected[0]["protocol"]["reality_targets"]
+    assert [item["target_index"] for item in view] == [0, 1]
+    assert all("private_key" in item["fields"] for item in view)
+    assert all(item["fields"]["private_key"].keys() == {MARKER} for item in view)
+    assert all(item["fields"]["dest"].keys() == {MARKER} for item in view)
+    assert view[1]["fields"]["short_ids"][0].keys() == {MARKER}
+    assert view[1]["fields"]["short_ids"][1].keys() == {MARKER}
+    payload = json.dumps(projected)
+    for private in ("north.example.org", "south.example.org", "aabbccdd", "opaque-future-reality-value"):
+        assert private not in payload
+    assert "extra_future_option" not in payload
+    assert "user_id" in payload
+
+    changed = deepcopy(projected)
+    new_key = base64.urlsafe_b64encode(bytes([14]) * 32).decode().rstrip("=")
+    # The target order is stable and lexicographically sorted, not supplied by the browser.
+    changed[0]["protocol"]["reality_targets"][1]["fields"]["private_key"] = new_key
+    changed[0]["protocol"]["reality_targets"][1]["fields"]["dest"] = "fallback.example.org:8443"
+    changed[0]["protocol"]["reality_targets"][1]["fields"]["short_ids"][0] = "beef"
+    updated = apply_protected_json_document([entry], changed, document_id, 7)[0]
+    target = updated["protocol"]["reality_targets"]["south.example.org"]
+    assert target["private_key"] == new_key
+    assert target["dest"] == "fallback.example.org:8443"
+    assert target["short_ids"] == ["beef", ""]
+    assert target["extra_future_option"] == entry["protocol"]["reality_targets"]["south.example.org"]["extra_future_option"]
+    assert updated["protocol"]["reality_targets"]["north.example.org"] == entry["protocol"]["reality_targets"]["north.example.org"]
+    assert entry["protocol"]["reality_targets"]["south.example.org"]["dest"] == "south.example.org:443"
+
+
+def test_guarded_tls_target_edit_preserves_named_pem_and_unknown_attributes(monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+    original = tls_listener_with_named_pem()
+    document_id = str(uuid4())
+    view = protected_json_document([original], document_id, 3)
+    target = view[0]["protocol"]["tls_targets"][0]["fields"]
+    assert target["cert"].keys() == {MARKER}
+    assert target["key"].keys() == {MARKER}
+    assert target["client_ca_certs"][0].keys() == {MARKER}
+    assert target["certificate_source"].keys() == {MARKER}
+    dumped = json.dumps(view)
+    for private in ("secure.example.org", "opaque-tls-cert", "opaque-tls-key",
+                    "private-certificate-provider", "private-client-ca", "synthetic-trojan-secret",
+                    "sensitive-unknown-token"):
+        assert private not in dumped
+    changed = deepcopy(view)
+    changed[0]["protocol"]["tls_targets"][0]["fields"]["protocol"]["password"] = "synthetic-new-trojan-password"
+    updated = apply_protected_json_document([original], changed, document_id, 3)[0]
+    result = updated["protocol"]["tls_targets"]["secure.example.org"]
+    assert result["protocol"]["password"] == "synthetic-new-trojan-password"
+    assert result["key"] == "opaque-tls-key"
+    assert result["cert"] == "opaque-tls-cert"
+    assert result["certificate_source"] == "private-certificate-provider"
+    assert result["unrecognized_tls_extension"]["token"] == "sensitive-unknown-token"
+
+
+def test_guarded_reality_and_tls_targets_reject_reorder_invalid_keys_and_vision(monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+    entry = reality_listener_multi_target()
+    id = str(uuid4())
+    view = protected_json_document([entry], id, 11)
+    for operation in ("reverse", "index", "truncate", "invalid_private_key", "bad_short_id", "bad_dest", "wrong_type"):
+        changed = deepcopy(view)
+        targets = changed[0]["protocol"]["reality_targets"]
+        fields = targets[1]["fields"]
+        if operation == "reverse":
+            targets.reverse()
+        elif operation == "index":
+            targets[1]["target_index"] = 0
+        elif operation == "truncate":
+            targets.pop()
+        elif operation == "invalid_private_key":
+            fields["private_key"] = wireguard_key(14)
+        elif operation == "bad_short_id":
+            fields["short_ids"][0] = "badodd"
+        elif operation == "bad_dest":
+            fields["dest"] = "https://bad.example.org:443"
+        elif operation == "wrong_type":
+            fields["vision"] = "true"
+        with pytest.raises(NativeJsonEditError):
+            apply_protected_json_document([entry], changed, id, 11)
+    tls = tls_listener_with_named_pem()
+    view = protected_json_document([tls], id, 11)
+    for key, value in (("cert", "new certificate"), ("key", "replace-key"), ("client_ca_certs", ["malicious"]),
+                       ("certificate_source", "some-other-service")):
+        changed = deepcopy(view)
+        changed[0]["protocol"]["tls_targets"][0]["fields"][key] = value
+        with pytest.raises(NativeJsonEditError):
+            apply_protected_json_document([tls], changed, id, 11)
+    # REALITY Vision must not be enabled with a Trojan inner protocol.
+    trojan = reality_listener_multi_target()
+    target = trojan["protocol"]["reality_targets"]["south.example.org"]
+    target["protocol"] = {"type": "trojan", "password": "synthetic-trojan-secret"}
+    target["vision"] = False
+    view = protected_json_document([trojan], id, 11)
+    edited = deepcopy(view)
+    edited[0]["protocol"]["reality_targets"][1]["fields"]["vision"] = True
+    with pytest.raises(NativeJsonEditError, match="requires VLESS"):
+        apply_protected_json_document([trojan], edited, id, 11)
+
+
+def test_guarded_nested_extension_names_cannot_escape_structural_allowlist(monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+    entry = reality_listener_multi_target()
+    entry["protocol"]["name"] = "secret-in-protocol-name"
+    entry["protocol"]["default"] = "secret-in-protocol-default"
+    target = entry["protocol"]["reality_targets"]["south.example.org"]
+    target["name"] = "secret-in-target-name"
+    target["default"] = "secret-in-target-default"
+    target["protocol"]["name"] = "secret-in-inner-name"
+    data = protected_json_document([entry], str(uuid4()), 12)
+    payload = json.dumps(data)
+    assert '"name": "reality-north"' in payload
+    assert '"type": "tls"' in payload
+    for secret in ("secret-in-protocol-name", "secret-in-protocol-default",
+                   "secret-in-target-name", "secret-in-target-default", "secret-in-inner-name"):
+        assert secret not in payload
+    assert "name" not in data[0]["protocol"]
+    assert "name" not in data[0]["protocol"]["reality_targets"][1]["fields"]

@@ -15,7 +15,7 @@ test('Unified editor keeps JSON forms for Xray, WireGuard and BlazeCore without 
   }
   assert.equal(editorEngineContract('wg').nativeConfigFormat, 'wireguard')
   assert.equal(editorEngineContract('blazecore').nativeConfigFormat, 'yaml-compatible-json')
-  assert.equal(editorEngineContract('blazecore').rawEditing, 'protected-fragments')
+  assert.equal(editorEngineContract('blazecore').rawEditing, 'guarded-document-and-fragments')
   assert.deepEqual(editorEngineContract('wg').sections.map(section => section.id), ['inbounds', 'advanced'])
   assert.equal(validationSection('wg', '/privateKey'), 'inbounds')
 })
