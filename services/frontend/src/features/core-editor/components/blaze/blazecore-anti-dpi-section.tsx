@@ -10,6 +10,8 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { $fetch } from '@/service/http'
 import type { NativeInboundRoute } from './routing-links'
+import { buildManualBinding, emptyManualBindingDraft, parseManualBinding, protocolBranches,
+  type BranchChoice, type NativeManualBinding } from '../../kit/native-anti-dpi-binding'
 
 type Transport = 'tcp' | 'udp'
 type Strategy = { id: string; transport: Transport; defaults: Record<string, unknown>; automatic: boolean }
@@ -18,7 +20,7 @@ type Automatic = { inbound: string; transport: 'https' | 'http3'; profiles: stri
 type Overview = {
   revision: number
   profiles: Profile[]
-  manual: Array<{ name: string; profile: string }>
+  manual: Array<{ name: string; profile: string; editable: boolean; binding: NativeManualBinding | null }>
   automatic: Automatic[]
   strategies: Strategy[]
   requires_manual_node_apply: true
@@ -53,15 +55,16 @@ export function BlazeCoreAntiDpiSection({ configId, revision, canEdit, inbounds,
   const [profileOptions, setProfileOptions] = useState(() => JSON.stringify({ record_split_offsets: [4] }, null, 2))
   const [profileTouched, setProfileTouched] = useState(false)
   const [manualName, setManualName] = useState('')
-  const [manualTcpProfile, setManualTcpProfile] = useState('')
-  const [manualUdpProfile, setManualUdpProfile] = useState('')
+  const [manualEditing, setManualEditing] = useState<string | null>(null)
+  const [manualDraft, setManualDraft] = useState(emptyManualBindingDraft)
   const [autoInbound, setAutoInbound] = useState('')
   const [autoTransport, setAutoTransport] = useState<'https' | 'http3'>('https')
   const [autoTarget, setAutoTarget] = useState('')
   const [autoProfiles, setAutoProfiles] = useState<string[]>([])
   const [autoFallback, setAutoFallback] = useState('')
 
-  const dirty = profileTouched || !!manualName || !!manualTcpProfile || !!manualUdpProfile ||
+  const manualBinding = useMemo(() => buildManualBinding(manualDraft), [manualDraft])
+  const dirty = profileTouched || !!manualName || manualEditing !== null || manualBinding !== null ||
     !!autoTarget || autoProfiles.length > 0
   useEffect(() => { onDirtyChange(dirty); return () => onDirtyChange(false) }, [dirty, onDirtyChange])
 
@@ -122,7 +125,7 @@ export function BlazeCoreAntiDpiSection({ configId, revision, canEdit, inbounds,
     setAutoFallback('')
   }
 
-  async function mutate(url: string, method: 'POST' | 'PUT' | 'DELETE', body?: Record<string, unknown>) {
+  async function mutate(url: string, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', body?: Record<string, unknown>) {
     if (!canWrite) return false
     setPending(true)
     try {
@@ -150,16 +153,25 @@ export function BlazeCoreAntiDpiSection({ configId, revision, canEdit, inbounds,
     if (success) resetProfile()
   }
 
+  function resetManual() {
+    setManualName('')
+    setManualEditing(null)
+    setManualDraft(emptyManualBindingDraft())
+  }
+  function selectManual(item: Overview['manual'][number]) {
+    if (!item.editable || !item.binding || !overview) return
+    const parsed = parseManualBinding(item.binding, overview.profiles)
+    if (!parsed) return
+    setManualEditing(item.name)
+    setManualName(item.name)
+    setManualDraft(parsed)
+  }
   async function saveManual() {
-    if (!manualName.trim() || (!manualTcpProfile && !manualUdpProfile)) return
-    if (await mutate(`${endpoint}/direct`, 'POST', { name: manualName.trim(),
-      ...(manualTcpProfile ? { tcp: manualTcpProfile } : {}),
-      ...(manualUdpProfile ? { udp: manualUdpProfile } : {}),
-    })) {
-      setManualName('')
-      setManualTcpProfile('')
-      setManualUdpProfile('')
-    }
+    if (!manualBinding || (!manualEditing && !manualName.trim())) return
+    if (await mutate(manualEditing
+      ? `${endpoint}/direct/${encodeURIComponent(manualEditing)}` : `${endpoint}/direct`,
+      manualEditing ? 'PATCH' : 'POST', manualEditing
+        ? { binding: manualBinding } : { name: manualName.trim(), binding: manualBinding })) resetManual()
   }
 
   async function saveAutomatic() {
@@ -267,36 +279,93 @@ export function BlazeCoreAntiDpiSection({ configId, revision, canEdit, inbounds,
         <summary className="cursor-pointer text-sm font-semibold">{tr('antiDpiManual')}</summary>
         <div className="space-y-3 pt-2">
           <p className="text-xs text-muted-foreground">{tr('antiDpiManualHint')}</p>
-          {overview.manual.map(item => <p key={item.name} className="text-xs text-muted-foreground">
-            {item.name} · {item.profile}
-          </p>)}
-          <div className="grid gap-3 sm:grid-cols-3">
-            <label className="block space-y-1 text-sm"><span>{tr('antiDpiDirectName')}</span>
-              <Input value={manualName} placeholder="direct-tls-split" disabled={!canWrite}
-                onChange={event => setManualName(event.target.value)} /></label>
-            {([['tcp', manualTcpProfile, setManualTcpProfile], ['udp', manualUdpProfile, setManualUdpProfile]] as const).map(
-              ([transport, value, setter]) => <label key={transport} className="block space-y-1 text-sm">
+          {overview.manual.map(item => <div key={item.name}
+            className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm">
+            <div className="min-w-0 space-y-1">
+              <span className="block break-all font-medium">{item.name}</span>
+              <span className="block break-words text-xs text-muted-foreground">{item.profile}</span>
+              {!item.editable && <span className="block text-xs text-muted-foreground">{tr('antiDpiManualReadOnly')}</span>}
+            </div>
+            {item.editable && <Button type="button" size="sm" variant="outline" disabled={!canWrite || dirty}
+              onClick={() => selectManual(item)}>{tr('antiDpiEditDirect')}</Button>}
+          </div>)}
+          <label className="block max-w-lg space-y-1 text-sm"><span>{tr('antiDpiDirectName')}</span>
+            <Input value={manualName} placeholder="direct-tls-split" disabled={!canWrite || !!manualEditing}
+              onChange={event => setManualName(event.target.value)} />
+          </label>
+          <div className="grid min-w-0 gap-3 md:grid-cols-2">
+            {(['tcp', 'udp'] as const).map(transport => <div key={transport} className="min-w-0 space-y-3 rounded-md border p-3">
+              <label className="block space-y-1 text-sm">
                 <span>{tr(transport === 'tcp' ? 'antiDpiTcpProfile' : 'antiDpiUdpProfile')}</span>
-                <Select value={value || '__none'} disabled={!canWrite}
-                  onValueChange={selected => setter(selected === '__none' ? '' : selected)}>
+                <Select value={manualDraft[transport] || '__none'} disabled={!canWrite}
+                  onValueChange={value => setManualDraft(current => ({
+                    ...current, [transport]: value === '__none' ? '' : value,
+                    branches: { ...current.branches,
+                      ...Object.fromEntries(protocolBranches(transport).map(branch => [branch, ''])) },
+                  }))}>
                   <SelectTrigger aria-label={tr(transport === 'tcp' ? 'antiDpiTcpProfile' : 'antiDpiUdpProfile')}>
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent><SelectItem value="__none">{tr('antiDpiNoProfile')}</SelectItem>
+                  <SelectContent>
+                    <SelectItem value="__none">{tr('antiDpiNoProfile')}</SelectItem>
                     {overview.profiles.filter(profile => profile.transport === transport).map(profile =>
                       <SelectItem key={profile.name} value={profile.name}>{profile.name}</SelectItem>)}
                   </SelectContent>
                 </Select>
-              </label>,
-            )}
+              </label>
+              <details className="min-w-0 space-y-2 border-t pt-2">
+                <summary className="cursor-pointer text-xs font-medium">
+                  {tr('antiDpiProtocolRules')} · {transport.toUpperCase()}
+                </summary>
+                <div className="space-y-3 pt-2">
+                  {protocolBranches(transport).map(branch => <label key={branch} className="block space-y-1 text-sm">
+                    <span>{transport.toUpperCase()} / {branch.toUpperCase()}</span>
+                    <Select value={manualDraft.branches[branch] || '__none'} disabled={!canWrite}
+                      onValueChange={value => setManualDraft(current => ({
+                        ...current, [transport]: '',
+                        branches: { ...current.branches,
+                          [branch]: value === '__none' ? '' : value as BranchChoice },
+                      }))}>
+                      <SelectTrigger aria-label={transport.toUpperCase() + ' / ' + branch.toUpperCase()}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__none">{tr('antiDpiNoProfile')}</SelectItem>
+                        <SelectItem value="pass">{tr('antiDpiActionPass')}</SelectItem>
+                        <SelectItem value="reject">{tr('antiDpiActionReject')}</SelectItem>
+                        {overview.profiles.filter(profile => profile.transport === transport).map(profile =>
+                          <SelectItem key={profile.name} value={'profile:' + profile.name}>{profile.name}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </label>)}
+                  <label className="block space-y-1 text-sm">
+                    <span>{tr('antiDpiUnmatched')}</span>
+                    <Select value={manualDraft.unmatched[transport]} disabled={!canWrite ||
+                      !protocolBranches(transport).some(branch => manualDraft.branches[branch])}
+                      onValueChange={value => setManualDraft(current => ({
+                        ...current, unmatched: { ...current.unmatched, [transport]: value as 'pass' | 'reject' },
+                      }))}>
+                      <SelectTrigger aria-label={tr('antiDpiUnmatched') + ' ' + transport.toUpperCase()}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="pass">{tr('antiDpiActionPass')}</SelectItem>
+                        <SelectItem value="reject">{tr('antiDpiActionReject')}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </label>
+                </div>
+              </details>
+            </div>)}
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" size="sm" disabled={!canWrite || !manualName.trim() ||
-              (!manualTcpProfile && !manualUdpProfile)}
-              onClick={() => void saveManual()}>{tr('antiDpiCreateDirect')}</Button>
+            <Button type="button" size="sm" disabled={!canWrite || !manualBinding ||
+              (!manualEditing && !manualName.trim())}
+              onClick={() => void saveManual()}>
+              {tr(manualEditing ? 'antiDpiUpdateDirect' : 'antiDpiCreateDirect')}
+            </Button>
             <Button type="button" size="sm" variant="outline" disabled={pending}
-              onClick={() => { setManualName(''); setManualTcpProfile(''); setManualUdpProfile('') }}>
-              {tr('nativeDiscard')}</Button>
+              onClick={resetManual}>{tr('nativeDiscard')}</Button>
           </div>
         </div>
       </details>

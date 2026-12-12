@@ -267,6 +267,7 @@ async def modify_saved_anti_dpi(db: AsyncSession, config_id: str, revision: int,
         "replace_profile": anti_dpi.upsert_profile,
         "remove_profile": anti_dpi.remove_profile,
         "create_direct": anti_dpi.create_direct_outbound,
+        "update_direct": anti_dpi.update_direct_outbound,
         "set_automatic": anti_dpi.configure_automatic,
     }
     if operation not in edits:

@@ -13,7 +13,12 @@ from app.core_configs_catalog import anti_dpi, application as cores, repository 
 from app.core_configs_catalog.domain import linked_native_route, local_proxy_entry, public_native_routes
 from app.db.base import Base
 from app.node_blazecore_native import decode_native_entries, validate_native_entries
-from app.routers.saved_core_configs import AntiDpiAutomaticInput, AntiDpiManualInput, AntiDpiProfileInput
+from app.routers.saved_core_configs import (
+    AntiDpiAutomaticInput,
+    AntiDpiManualInput,
+    AntiDpiManualRebindInput,
+    AntiDpiProfileInput,
+)
 
 
 def listener(name: str, port: int) -> dict:
@@ -28,7 +33,7 @@ def test_anti_dpi_manual_profile_is_native_global_plus_named_direct_outbound():
         "tls-small": {"strategy": "tls_record_split", "record_split_offsets": [4, 12]},
     }}}
     assert original == [listener("in-a", 32311)]
-    with_manual = anti_dpi.create_direct_outbound(with_profile, name="direct-tls", profile="tls-small")
+    with_manual = anti_dpi.create_direct_outbound(with_profile, name="direct-tls", binding="tls-small")
     assert with_manual[-1] == {"client_group": "direct-tls", "client_chain": "direct", "anti_dpi": "tls-small"}
     assert validate_native_entries(with_manual, {}) == ["in-a"]
     graph = public_native_routes(with_manual)
@@ -45,13 +50,13 @@ def test_anti_dpi_manual_profile_is_native_global_plus_named_direct_outbound():
     assert "synthetic-password" not in json.dumps(anti_dpi.public_overview(with_manual))
     assert "global_settings" not in json.dumps(anti_dpi.public_overview(with_manual))
 
-    tcp_only = anti_dpi.create_direct_outbound(with_profile, name="direct-tcp-only", tcp="tls-small")
+    tcp_only = anti_dpi.create_direct_outbound(with_profile, name="direct-tcp-only", binding="tls-small")
     assert tcp_only[-1]["anti_dpi"] == "tls-small"
     assert validate_native_entries(tcp_only, {}) == ["in-a"]
     assert "tls-small" in anti_dpi.public_overview(tcp_only)["manual"][0]["profile"]
     tcp_udp = anti_dpi.upsert_profile(with_profile, name="quic-repeat", strategy="quic_initial_repeat",
                                       options={})
-    both = anti_dpi.create_direct_outbound(tcp_udp, name="direct-dual", tcp="tls-small", udp="quic-repeat")
+    both = anti_dpi.create_direct_outbound(tcp_udp, name="direct-dual", binding={"tcp": "tls-small", "udp": "quic-repeat"})
     assert both[-1]["anti_dpi"] == {"tcp": "tls-small", "udp": "quic-repeat"}
     assert validate_native_entries(both, {}) == ["in-a"]
     for invalid_binding in ({"tcp": "tls-small"}, {"udp": "quic-repeat"},
@@ -70,6 +75,47 @@ def test_anti_dpi_manual_profile_is_native_global_plus_named_direct_outbound():
     assert public_native_routes(inline)["groups"][0]["strategy"] == "anti-dpi Direct"
     with pytest.raises(anti_dpi.AntiDpiError, match="still used"):
         anti_dpi.remove_profile(imported, "tls-small")
+
+
+def test_anti_dpi_direct_rebinding_supports_protocol_maps_and_preserves_routed_group():
+    original = anti_dpi.upsert_profile([listener("in-a", 32311)], name="tcp-a",
+                                      strategy="tls_record_split", options={})
+    original = anti_dpi.upsert_profile(original, name="tcp-b",
+                                       strategy="tcp_write_split", options={})
+    original = anti_dpi.upsert_profile(original, name="udp-a",
+                                       strategy="quic_initial_repeat", options={})
+    protocol_binding = {"tcp": {"tls": "tcp-a", "http": {"action": "pass"}},
+                        "udp": {"quic": "udp-a", "unmatched": "reject"}}
+    original = anti_dpi.create_direct_outbound(original, name="direct-managed", binding=protocol_binding)
+    assert validate_native_entries(original, {}) == ["in-a"]
+    overview = anti_dpi.public_overview(original)
+    assert overview["manual"][0] == {"name": "direct-managed", "profile": "protocol map",
+                                      "editable": True, "binding": protocol_binding}
+    assigned = linked_native_route(original, "in-a", "group", "direct-managed")
+    switched = anti_dpi.update_direct_outbound(assigned, name="direct-managed",
+                                                binding={"tcp": {"tls": "tcp-b", "http": {"action": "reject"}},
+                                                         "udp": {"quic": "udp-a", "unmatched": "pass"}})
+    assert switched[1] == assigned[1]  # saved inbound and its route must not be rewritten
+    assert switched[-1]["client_group"] == "direct-managed"
+    assert switched[-1]["anti_dpi"]["tcp"]["tls"] == "tcp-b"
+    assert validate_native_entries(switched, {}) == ["in-a"]
+    assert assigned[-1]["anti_dpi"] == protocol_binding
+    assert anti_dpi.update_direct_outbound(switched, name="direct-managed", binding="tcp-b")[-1]["anti_dpi"] == "tcp-b"
+    for invalid in ({"tcp": "tcp-a"}, {"udp": "udp-a"}, {"tcp": {"tls": "udp-a"}},
+                    {"udp": {"quic": "tcp-a"}}, {"tcp": {"http": {"action": "forward"}}},
+                    {"tcp": {"http": "private.example"}}):
+        with pytest.raises(anti_dpi.AntiDpiError):
+            anti_dpi.update_direct_outbound(assigned, name="direct-managed", binding=invalid)
+    imported = deepcopy(assigned)
+    imported[-1]["extra_unrecognized_native"] = "secret.imported.example"
+    public = anti_dpi.public_overview(imported)
+    assert public["manual"][0]["binding"] is None and not public["manual"][0]["editable"]
+    assert "secret.imported.example" not in json.dumps(public)
+    with pytest.raises(anti_dpi.AntiDpiError, match="Custom native"):
+        anti_dpi.update_direct_outbound(imported, name="direct-managed", binding="tcp-a")
+    with pytest.raises(ValidationError):
+        AntiDpiManualRebindInput(expected_revision="4", binding="tcp-b")
+    assert AntiDpiManualRebindInput(expected_revision=4, binding="tcp-b").binding == "tcp-b"
 
 
 def test_anti_dpi_automatic_https_and_http3_are_transport_scoped_and_reversible():
@@ -140,7 +186,7 @@ def test_anti_dpi_rejects_bad_options_automatic_targets_and_unmanaged_routes():
                                      profiles=["tcp-one"], transport="http3")
     with pytest.raises(anti_dpi.AntiDpiError, match="DIRECT fallback"):
         anti_dpi.configure_automatic(linked_native_route(
-            anti_dpi.create_direct_outbound(src, name="manual-direct", profile="tcp-one"),
+            anti_dpi.create_direct_outbound(src, name="manual-direct", binding="tcp-one"),
             "in-a", "group", "manual-direct"),
             inbound="in-a", target="https://owned.example/health", profiles=["tcp-one"])
     for settings in ({"record_version": ["tls12"]}, {"record_version": {"unexpected": "tls12"}}):
@@ -164,7 +210,7 @@ def test_anti_dpi_rejects_bad_options_automatic_targets_and_unmanaged_routes():
     with pytest.raises(ValidationError):
         AntiDpiAutomaticInput(expected_revision=2, target="https://owned.example/", profiles=[])
     with pytest.raises(ValidationError):
-        AntiDpiManualInput(expected_revision=2, name="named", profile="")
+        AntiDpiManualInput(expected_revision=2, name="named")
     malformed = deepcopy(src)
     malformed.insert(1, {"global_settings": {"anti_dpi_profiles": {"another": {"strategy": "tls_record_split"}}}})
     with pytest.raises(ValueError, match="one global"):
@@ -189,7 +235,7 @@ def test_anti_dpi_saved_core_cas_ciphertext_and_node_separation(tmp_path, monkey
                                                            options={"record_split_offsets": [4]})
                 assert added["revision"] == 3
                 manual = await cores.modify_saved_anti_dpi(db, identifier, 3, "create_direct",
-                                                            name="protected-direct", profile="tls-small")
+                                                            name="protected-direct", binding="tls-small")
                 assert manual["revision"] == 4
                 row = await saved_repository.saved_row(db, identifier)
                 assert "tls-small" not in row["encrypted_native_config"]
@@ -214,6 +260,19 @@ def test_anti_dpi_saved_core_cas_ciphertext_and_node_separation(tmp_path, monkey
                                                              inbound="socks-a", target="", profiles=[], clear=True)
                 assert restored["revision"] == 6
                 assert decode_native_entries((await saved_repository.saved_row(db, identifier))["encrypted_native_config"])[1]["rules"] == listener("socks-a", 32311)["rules"]
+                more = await cores.modify_saved_anti_dpi(db, identifier, 6, "create_profile",
+                                                       name="tls-alternate", strategy="tls_record_split",
+                                                       options={"record_split_offsets": [12]})
+                assert more["revision"] == 7
+                rebound = await cores.modify_saved_anti_dpi(db, identifier, 7, "update_direct",
+                                                          name="protected-direct", binding="tls-alternate")
+                assert rebound["revision"] == 8
+                assert (await cores.list_saved_anti_dpi(db, identifier))["manual"][0]["binding"] == "tls-alternate"
+                assert decode_native_entries((await saved_repository.saved_row(db, identifier))["encrypted_native_config"])[-1]["anti_dpi"] == "tls-alternate"
+                with pytest.raises(cores.SavedConfigurationError, match="changed"):
+                    await cores.modify_saved_anti_dpi(db, identifier, 7, "update_direct",
+                                                     name="protected-direct", binding="tls-small")
+                assert not await saved_repository.list_assignments(db, identifier)
         finally:
             await engine.dispose()
 

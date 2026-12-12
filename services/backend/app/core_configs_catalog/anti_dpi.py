@@ -325,28 +325,74 @@ def remove_profile(entries: list[dict], name: str) -> list[dict]:
     return result
 
 
-def create_direct_outbound(entries: list[dict], *, name: str, profile: str | None = None,
-                           tcp: str | None = None, udp: str | None = None) -> list[dict]:
-    name = _checked_name(name)
+# These maps are typed BlazeCore ProfileBinding variants, not arbitrary JSON.
+# A string names an existing profile; an action can only pass/reject traffic.
+_TCP_PROTOCOLS = frozenset({"tls", "http"})
+_UDP_PROTOCOLS = frozenset({"quic", "discord", "stun", "wireguard", "dtls"})
+
+
+def _named_binding(registry: dict[str, dict], name: Any, transport: str | None = None) -> str:
+    if (not isinstance(name, str) or name not in registry or not isinstance(registry[name], dict) or not _NAME.fullmatch(name)
+            or STRATEGIES.get(registry[name].get("strategy"), (None,))[0] not in
+            ({transport} if transport else {"tcp", "udp"})):
+        raise AntiDpiError("Anti-DPI binding must name an existing transport-compatible profile")
+    return name
+
+
+def _protocol_binding(registry: dict[str, dict], value: Any, transport: str) -> dict:
+    branches = _TCP_PROTOCOLS if transport == "tcp" else _UDP_PROTOCOLS
+    if (not isinstance(value, dict) or not set(value) <= branches | {"unmatched"}
+            or not set(value) & branches or value.get("unmatched", "pass") not in {"pass", "reject"}):
+        raise AntiDpiError("Anti-DPI protocol map requires supported branches and pass/reject fallback")
+    result = {}
+    for key, option in value.items():
+        if key == "unmatched":
+            result[key] = option
+        elif isinstance(option, dict) and set(option) == {"action"} and option["action"] in {"pass", "reject"}:
+            result[key] = {"action": option["action"]}
+        else:
+            result[key] = _named_binding(registry, option, transport)
+    return result
+
+
+def validate_manual_binding(registry: dict[str, dict], binding: Any) -> str | dict:
+    """Strictly project an editor-managed native ProfileBinding, never private imports."""
+    if isinstance(binding, str):
+        return _named_binding(registry, binding)
+    if not isinstance(binding, dict) or not binding or set(binding) - {"tcp", "udp"}:
+        raise AntiDpiError("Unsupported native Anti-DPI profile binding")
+    result = {}
+    for transport, value in binding.items():
+        result[transport] = (_protocol_binding(registry, value, transport) if isinstance(value, dict)
+                             else _named_binding(registry, value, transport))
+    if len(result) == 1 and isinstance(next(iter(result.values())), str):
+        raise AntiDpiError("One transport requires a scalar Anti-DPI profile reference")
+    return result
+
+
+def update_direct_outbound(entries: list[dict], *, name: str, binding: str | dict) -> list[dict]:
+    matches = [index for index, entry in enumerate(entries)
+               if isinstance(entry, dict) and entry.get("client_group") == name]
+    if len(matches) != 1:
+        raise AntiDpiError("Named Anti-DPI Direct outbound does not exist")
+    entry = entries[matches[0]]
+    if (set(entry) != {"client_group", "client_chain", "anti_dpi"}
+            or entry.get("client_chain") != "direct"):
+        raise AntiDpiError("Custom native Direct outbound cannot be rewritten in the visual editor")
     registry = _profile_names(entries)
-    if profile:
-        if tcp or udp or profile not in registry:
-            raise AntiDpiError("Invalid scalar Anti-DPI profile")
-        binding: str | dict = profile
-    else:
-        choices = {transport: selected for transport, selected in (("tcp", tcp), ("udp", udp)) if selected}
-        if not choices or any(selected not in registry or
-                              STRATEGIES.get(registry[selected].get("strategy"), (None,))[0] != transport
-                              for transport, selected in choices.items()):
-            raise AntiDpiError("Choose existing transport-compatible TCP/UDP profiles")
-        # BlazeCore's serde ProfileBinding accepts a scalar for one transport,
-        # and a {tcp: name, udp: name} string map only when BOTH are present.
-        # A partial map is not a valid native configuration.
-        binding = next(iter(choices.values())) if len(choices) == 1 else choices
+    validate_manual_binding(registry, entry["anti_dpi"])
+    result = deepcopy(entries)
+    result[matches[0]]["anti_dpi"] = validate_manual_binding(registry, binding)
+    return result
+
+
+def create_direct_outbound(entries: list[dict], *, name: str, binding: str | dict) -> list[dict]:
+    name = _checked_name(name)
+    resolved = validate_manual_binding(_profile_names(entries), binding)
     if any(entry.get("name") == name or entry.get("client_group") == name or entry.get("pem") == name
            for entry in entries):
         raise AntiDpiError("Native entry already owns that name")
-    return deepcopy(entries) + [{"client_group": name, "client_chain": "direct", "anti_dpi": binding}]
+    return deepcopy(entries) + [{"client_group": name, "client_chain": "direct", "anti_dpi": resolved}]
 
 
 def _safe_https_host(value: str) -> str:
@@ -452,11 +498,20 @@ def public_overview(entries: list[dict]) -> dict:
                  and value in profiles and _NAME.fullmatch(value)]
         return ", ".join(named) if named else "protocol map"
 
-    manual = [
-        {"name": entry["client_group"], "profile": manual_label(entry["anti_dpi"])}
-        for entry in entries if isinstance(entry.get("client_group"), str)
-        and isinstance(entry.get("anti_dpi"), (str, dict))
-    ]
+    manual = []
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("client_group"), str) \
+                or not isinstance(entry.get("anti_dpi"), (str, dict)):
+            continue
+        editable = set(entry) == {"client_group", "client_chain", "anti_dpi"} and entry.get("client_chain") == "direct"
+        binding = None
+        if editable:
+            try:
+                binding = validate_manual_binding(profiles, entry["anti_dpi"])
+            except AntiDpiError:
+                editable = False
+        manual.append({"name": entry["client_group"], "profile": manual_label(entry["anti_dpi"]),
+                       "editable": editable, "binding": deepcopy(binding)})
     automatic = [
         {"inbound": entry["name"],
          "transport": rule["anti_dpi_auto"].get("transport", "https"),

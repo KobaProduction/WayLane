@@ -20,8 +20,9 @@ test('Native Anti-DPI editor belongs to Outbounds and uses revisioned protected 
   assert.ok(editor.includes('antiDpiConfiguredAutomatic'))
   assert.ok(editor.includes("setDeleteTarget({ kind: 'automatic', name: item.inbound })"))
   assert.ok(editor.includes('antiDpiManual'))
-  assert.ok(editor.includes('manualTcpProfile'))
-  assert.ok(editor.includes('manualUdpProfile'))
+  assert.ok(editor.includes('buildManualBinding'))
+  assert.ok(editor.includes('parseManualBinding'))
+  assert.ok(editor.includes('/direct/${encodeURIComponent(manualEditing)}'))
   assert.ok(editor.includes('profileOptions'))
   assert.ok(editor.includes('autoProfiles.length >= 4'))
   assert.ok(editor.includes('requires_manual_node_apply'))
@@ -37,7 +38,9 @@ test('Anti-DPI settings and source limits are translated in all supported editor
       'antiDpiTitle', 'antiDpiDescription', 'antiDpiProfiles', 'antiDpiStrategy',
       'antiDpiOptions', 'antiDpiManual', 'antiDpiAutomatic', 'antiDpiProbeTarget',
       'antiDpiAutoCandidates', 'antiDpiFallback', 'antiDpiSaveAutomatic', 'antiDpiApplyWarning',
-      'antiDpiConfiguredAutomatic',
+      'antiDpiConfiguredAutomatic', 'antiDpiEditDirect', 'antiDpiUpdateDirect',
+      'antiDpiProtocolRules', 'antiDpiActionPass', 'antiDpiActionReject',
+      'antiDpiUnmatched', 'antiDpiManualReadOnly',
       'routeAntiDpiAuto', 'routeAntiDpiTitle', 'routeAntiDpiDescription',
       'antiDpiDeleteDescription', 'antiDpiFailed',
     ]) {

@@ -254,9 +254,13 @@ class AntiDpiManualInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(strict=True, ge=1)
     name: str = Field(min_length=1, max_length=63)
-    profile: str | None = Field(default=None, min_length=1, max_length=63)
-    tcp: str | None = Field(default=None, min_length=1, max_length=63)
-    udp: str | None = Field(default=None, min_length=1, max_length=63)
+    binding: str | dict
+
+
+class AntiDpiManualRebindInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(strict=True, ge=1)
+    binding: str | dict
 
 
 class AntiDpiAutomaticInput(BaseModel):
@@ -516,7 +520,24 @@ async def create_saved_anti_dpi_direct(
     try:
         return await application.modify_saved_anti_dpi(
             db, str(config_id), body.expected_revision, "create_direct",
-            name=body.name, profile=body.profile, tcp=body.tcp, udp=body.udp,
+            name=body.name, binding=body.binding,
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.patch("/{config_id}/anti-dpi/direct/{group_name}")
+async def update_saved_anti_dpi_direct(
+    config_id: UUID, group_name: str, body: AntiDpiManualRebindInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.modify_saved_anti_dpi(
+            db, str(config_id), body.expected_revision, "update_direct",
+            name=group_name, binding=body.binding,
         )
     except application.SavedConfigurationError as exc:
         raise HTTPException(409, str(exc)) from exc
