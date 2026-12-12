@@ -2,24 +2,20 @@ import type { Subscription as NativeSubscription } from '@/service/api'
 import { $fetch } from '@/service/http'
 import type { ResponsePolicy } from './response-policy-contract'
 
-export interface DeviceAdmissionSettings {
+export interface DeviceEventSettings {
   webhook_enabled: boolean
   webhook_url: string | null
-  device_check_url: string | null
 }
 
-export type DeliverySettings = NativeSubscription & {
+export type SubscriptionAccessConfig = NativeSubscription & {
   browser_display?: Record<string, boolean>
+  response_policy: ResponsePolicy
+  device_events: DeviceEventSettings
 }
 
 export interface SubscriptionAccessSnapshot {
   etag: string
-  response_revision: number
-  config: {
-    delivery: DeliverySettings
-    responses: ResponsePolicy
-    devices: DeviceAdmissionSettings
-  }
+  config: SubscriptionAccessConfig
 }
 
 export const accessQueryKey = ['/api/subscription-access'] as const
@@ -29,7 +25,7 @@ export function getSubscriptionAccess(): Promise<SubscriptionAccessSnapshot> {
   return $fetch<SubscriptionAccessSnapshot>(endpoint)
 }
 
-/** The server compares all three current owners before committing any change. */
+/** The server compares the one subscription document before committing it. */
 export function saveSubscriptionAccess(body: SubscriptionAccessSnapshot): Promise<SubscriptionAccessSnapshot> {
   return $fetch<SubscriptionAccessSnapshot>(endpoint, { method: 'PUT', body })
 }

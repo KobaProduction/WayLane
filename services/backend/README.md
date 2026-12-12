@@ -470,152 +470,72 @@ production certificate before real client traffic.
 Limits: initial implementation supports Cloudflare DNS-01 only and lego v5,
 not HTTP-01, EAB, DNS providers beyond Cloudflare, or an always-on scheduler.
 
-## Subscription delivery, response policies and device webhooks
+## Subscription Access: one configuration, device admission, response policy
 
-The original standalone Subscription Firewall is now a compatibility adapter
-inside WayLane, not the authority for new subscription-delivery rules. The
-operator workspace is **Subscriptions > Access**, with native client format
-selection, refusal notices, HWID/device checks, event delivery and webhooks.
-There is no reverse proxy, second device database or globally disabled
-response-policy switch. The built-in PasarGuard `SubRule` format order and
-headers remain editable through the same subscription settings.
+The single authoritative configuration is `settings.subscription`. Its
+`rules` select client formats by User-Agent, `response_policy` selects
+denial representation (normal 4xx or explicitly configured inert notice 200),
+`browser_display` controls the subscription HTML and `device_events` controls
+signed outbound device webhooks. No separate subscription Firewall service,
+configuration table, or bot admission receiver is used.
 
-The **unified operator contract** is `GET/PUT /api/subscription-access`:
-`{etag, response_revision, config: {delivery, responses, devices}}`.
-It composes the existing `settings.subscription`, `subscription_response_policy`,
-and device-only fields of `subscription_firewall_config`; it does not create
-another persisted copy or overwrite historical scenario data. A PUT locks the
-settings row and current policy/device records, checks a composite strong
-fingerprint against the submitted snapshot and updates all changed owners in
-one transaction. Concurrent changes through the legacy `/api/settings`,
-`/api/subscription-response-policies` and `/api/subscription-firewall` routes
-invalidate affected snapshots and return HTTP 409 instead of silently losing
-an administrator's edits. GET/PUT require the existing `settings.read/update`
-permissions; webhook URL validation and protected signing-secret requirements
-are unchanged. The main Access, Client responses and Devices forms now save
-through this single contract; the old APIs remain for compatible callers and
-existing event retry actions. The legacy scenario editor is no longer visible.
+The administrative UI is **Subscriptions > Access**. Its delivery, response
+and device-event editors use `GET/PUT /api/subscription-access` and the same
+`settings.read/update` permissions. A single SHA-256 ETag checks the
+current configuration while holding the settings row lock; a stale write
+returns HTTP 409, including two tabs operated by the *same* administrator.
+There is no persisted revision counter or second policy store.
 
-For normal config requests, classification of the User-Agent and `Accept`
-occurs before response rendering, but classification is **not authorization**.
-Token lookup, Core entitlement, expiration/traffic status and client-block
-rules must be satisfied before config delivery; the automatic route then
-selects a native format, and explicit format URLs verify their own manual-format
-allowlist. Both routes run the same deny-only external device check and local
-HWID registration/limit step before returning configs. Device limits remain per
-subscription (plus existing global/role fallback/forced settings). Missing
-`X-HWID` is rejected when effective `forced` policy requires it; a numeric
-limit alone does not force the header. User-Agent is spoofable.
+The generic `PUT /api/settings` cannot modify subscription settings:
+all subscription delivery changes must use `/api/subscription-access`.
+The API also exposes read-only `POST /api/subscription-access/preview`,
+`GET /api/subscription-access/device-events`,
+`GET /api/subscription-access/device-events/summary`,
+`POST /api/subscription-access/device-events/retry`, and
+`POST /api/subscription-access/device-events/{event_id}/requeue`.
+The retired `/api/subscription-firewall` and
+`/api/subscription-response-policies` routes return 404.
 
-The browser `text/html` response has independently editable `browser_display`
-options (UUID, status, traffic limit/use, expiration, profile title,
-announcement, support, application catalog, config links). These are
-presentation settings, not access grants. When config copying is disallowed,
-the page can show only allowed metadata and hides config links **and app
-import URLs**. If an external device receiver is configured, browser config
-links are withheld without an `X-HWID`; link-producing browser/`raw` requests
-run the same external/HWID admission when copying is permitted. Browser HTML
-uses `Cache-Control: no-store`; custom client HTML templates remain a separate
-operator-owned presentation surface.
+### Request and admission sequence
 
-Refusal rules are configured under **Subscriptions > Access > Client responses**.
-They select an action by denial reason and User-Agent, and can format a normal
-HTTP denial (including localized text and safe static headers), or an explicitly
-configured inert Shadowsocks notice via HTTP 200 for compatible text-link
-clients. No rule means the original secure HTTP denial. The 200 response never
-contains usable VPN endpoints; unsupported/unknown formats and Core 503 cannot
-be silently converted to a grant. For `http_error` notices, a browser receives
-an escaped localized HTML error with the **original HTTP status**, not HTTP
-200. Native success responses retain the existing global/per-client header
-placement and output formats. The separate legacy response templates are
-used only as an explicitly enabled fallback if no modern response policy has
-yet been saved; they are not the source of truth.
+1. Inspect User-Agent/Accept to choose the presentation and format; the
+   client identity is untrusted and **never grants commercial access**.
+2. Check signed subscription token, UUID-first Core entitlement, expiration,
+   traffic/usage status and explicit client-block rules before serving config.
+3. For non-browser requests, choose the first matching SubRule or verify the
+   explicit manual format. Unknown/blocked formats return HTTP 406.
+4. Enforce per-subscription, global and role HWID rules. Missing required
+   HWID or exceeding the device limit denies new config; registration and
+   device events share a database commit. Browser config links are withheld
+   unless the manual-copy and effective HWID policy permit them.
+5. Produce the requested format and headers, or the configured response-policy
+   action after a denial. No policy can turn a Core 503 into HTTP 200.
 
-The optional legacy device-check receiver accepts the existing
-(subscription, IP, HWID) request and understands ACCESS_GRANTED,
-ACCESS_DENIED, LIMIT_DEVICES and BOT_ERROR. It can deny but cannot grant Core
-entitlement. On timeout it retains the legacy fail-open behavior for that
-external check; WayLane's own HWID and commercial validation still apply.
+Successful HWID creation/metadata changes generate signed events. A rejected
+new HWID over the limit may emit a bounded `device.limit_reached` event (at
+most one per subscription every five minutes), without leaking the rejected
+HWID in the payload. Records are durable, signed with
+`WAYLANE_DEVICE_WEBHOOK_SECRET`, retried by the scheduler with bounded
+backoff and leased claims, and can be requeued explicitly. The receiving
+service decides whether and how to notify a user; WayLane neither sends
+messages to end-users nor stores their Telegram identity.
 
-The device event outbox records device.added, device.updated, device.removed,
-device.reset and bounded device.limit_reached denials in the same database transaction
-as the relevant device mutation or limit decision, and then attempts
-delivery without blocking subscription requests. Events survive delivery
-failures and can be retried explicitly via the admin API. The receiving VPN Core owns all product notification decisions, user preferences, recipients, Telegram/email templates and message delivery. WayLane only records device state and forwards a signed event with the canonical subscription UUID; it never sends user notifications or grants commercial access. The payload does not carry raw HWIDs.
-Receiver idempotency uses the event ID.
+Refusal messages support English/Russian/Farsi/Chinese and default to English
+when a requested language is unavailable. An optional notice 200 is made only
+of inert Shadowsocks links pointing at TEST-NET-1, for compatible link clients.
+Browser errors preserve the original HTTP status and HTML-escape message
+content. Invalid token errors remain HTTP 404; commercial denials remain
+HTTP 403; unavailable Core auth remains HTTP 503. User-Agent is spoofable and
+does not revoke previously issued VPN credentials on a Node.
 
-To enable outgoing events set WAYLANE_DEVICE_WEBHOOK_SECRET to a protected,
-random secret of at least 32 characters, then configure a HTTPS URL in the
-designer. HTTP/local targets are only permitted during isolated local tests
-with WAYLANE_WEBHOOK_ALLOW_LOCAL_TEST=1. For a legacy internal-only
-service, operators may explicitly allowlist its exact host through
-WAYLANE_WEBHOOK_ALLOWED_INTERNAL_HOSTS (comma separated), for example a
-private bridge address. This is an explicit trust boundary, not a public
-webhook default. Events are recorded only while webhook delivery is enabled.
-The receiver verifies
-X-WayLane-Signature (HMAC-SHA256 over the UTF-8 bytes of
-X-WayLane-Timestamp + "." + request body); reject old timestamps and
-deduplicate X-WayLane-Event-ID. No redirects are followed.
+### Schema replacement (development stage)
 
-A repeatable integration test `tests/test_device_webhook_receiver_integration.py`
-starts an isolated real Python HTTP server implemented in
-`tests/support/device_webhook_receiver.py`, binds only to localhost and
-generates an ephemeral signing secret. It verifies the real add/update/remove/
-reset HWID path, HMAC-SHA256 signatures, 5-minute timestamp freshness, invalid
-and tampered requests (401/400), explicit HTTP 503 recovery and idempotent
-duplicate event IDs. The test server keeps deduplication IDs **only in memory**:
-production webhook receivers must persist them across restarts. This is a test
-receiver, never a production bot implementation. Its listener is shut down at
-the end of the test; it does not keep running or perform background monitoring.
-
-The forward-only Alembic revision is b9af0263d1e8, continuing the restored
-PasarGuard history. Do not remove the separate legacy firewall or redirect
-production subscribers until the actual receiver and external clients have
-been validated in an authorized staging cutover.
-
-### Automatic retry and visibility for device event webhooks
-
-Device events are persisted in subscription_device_events before delivery.
-The initial HTTP delivery is best-effort after the HWID transaction commits.
-WayLane's existing scheduler-role APScheduler job (retry_device_webhooks)
-runs every 30 seconds and processes at most 25 due events per pass,
-with up to four concurrent HTTP requests.
-API workers do not need another monitor or separate firewall service.
-
-Failed deliveries retain status=failed, exact attempt count, sanitized
-last_error and next_attempt_at with exponential backoff: 30, 60, 120,
-240 seconds and so on, capped at one hour. When the recipient recovers,
-the next due scheduler pass resends the original event ID. Receivers must
-durably deduplicate IDs, since an HTTP acknowledgment can be lost.
-
-A sending event carries an attempt-specific lease expiring in 15 seconds.
-After a process crash, another scheduler pass can reclaim that lease.
-Atomic DB fencing prevents the stale worker from overwriting the new
-result. Delivery is at-least-once, not exactly-once.
-
-After 10 attempts, an event receives status=exhausted and is not silently
-discarded. Admins can inspect event status, sanitized failure and next
-retry time under Subscriptions > Access > Devices and events, or
-GET /api/subscription-firewall/device-events.
-GET /api/subscription-firewall/device-events/summary provides counts.
-POST /api/subscription-firewall/retry-device-events is the manual
-one-shot replay for pending/failed events, bypassing the delay but never
-the 10-attempt limit. Only an explicit admin action
-POST /api/subscription-firewall/device-events/{event_id}/requeue
-can reset an exhausted event after investigating the recipient.
-Do not put webhook credentials or raw device payloads in logs.
-
-Automated retry is inactive when webhook_enabled is false. Previously
-queued events remain durable until delivery is enabled again.
-Events that were never recorded because the panel itself was offline
-cannot be recovered from the outbox; that requires device-state
-reconciliation with the authoritative database/source.
-
-The forward Alembic migration c7e90b84a126 adds next_attempt_at and
-the due-events index without rewriting the PasarGuard migration chain.
-Legacy failed rows with NULL timestamps become immediately due;
-previously exhausted 10-attempt failures remain available for manual
-requeue.
+The forward-only `f8de4560c712` schema change drops
+`subscription_response_policy` and `subscription_firewall_config` without
+copying their contents. The existing `subscription_device_events` history
+and UUID references remain. This is an intentional configuration reset; back
+up any installation's policy settings before applying to persistent data.
+Historical Alembic files remain immutable for revision lineage.
 
 ## Reusable Xray core presets: REALITY, VLESS Encryption and routing
 

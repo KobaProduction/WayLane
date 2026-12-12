@@ -17,14 +17,18 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 import httpx
-from fastapi import HTTPException
 from sqlalchemy import and_, insert, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import GetDB
 from app.db.models import Subscription
-from app.db.subscription_firewall import subscription_device_events
-from app.subscription.firewall import load_config
+from app.db.subscription_events import subscription_device_events
+from app.settings import subscription_settings
+
+
+async def load_device_settings() -> dict:
+    return (await subscription_settings()).device_events.model_dump()
+
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +102,7 @@ async def enqueue_device_event(
 ) -> str | None:
     # Do not permanently accumulate HWID data or webhooks while the feature is
     # disabled. When enabled, delivery failures remain durably retriable.
-    if not (await load_config(db))["webhook_enabled"]:
+    if not (await load_device_settings())["webhook_enabled"]:
         return None
     # Only the canonical UUID crosses the provider boundary. Numeric database
     # keys, legacy usernames, and raw HWIDs never leave WayLane.
@@ -135,7 +139,7 @@ async def deliver_device_event(event_id: str, *, force: bool = False) -> bool:
     """
     secret = os.getenv("WAYLANE_DEVICE_WEBHOOK_SECRET", "")
     async with GetDB() as db:
-        settings = await load_config(db)
+        settings = await load_device_settings()
         if not settings["webhook_enabled"] or not settings["webhook_url"] or len(secret) < 32:
             return False
 
@@ -290,7 +294,7 @@ async def retry_due_device_events(limit: int = RETRY_BATCH_LIMIT) -> dict:
         if finished.rowcount:
             await db.commit()
             logger.error("Device webhooks exhausted after recovery: count=%s", finished.rowcount)
-        settings = await load_config(db)
+        settings = await load_device_settings()
         if not settings["webhook_enabled"] or not settings["webhook_url"]:
             return {"selected": 0, "delivered": 0, "failed": 0}
         events = (
@@ -380,61 +384,3 @@ async def retry_pending_events(limit: int = 50) -> dict:
     for event_id in events:
         delivered += bool(await deliver_device_event(event_id, force=True))
     return {"selected": len(events), "delivered": delivered, "failed": len(events) - delivered}
-
-
-async def check_legacy_device_access(
-    db: AsyncSession,
-    *,
-    token: str,
-    ip: str,
-    hwid: str | None,
-    user_agent: str,
-    device_os: str | None,
-    os_version: str | None,
-    device_model: str | None,
-) -> None:
-    """Honor the old bot /webhook/check_device decision protocol when configured.
-
-    BOT_ERROR/unreachable remains fail-open as in the legacy firewall; WayLane's
-    own device count/HWID limits continue to apply regardless of this decision.
-    """
-    if not hwid:
-        return
-    config = await load_config(db)
-    url = config.get("device_check_url")
-    if not url:
-        return
-    validate_webhook_url(url)
-    payload = {
-        "subscription": token,
-        "ip": ip,
-        "hwid": {
-            "user_agent": user_agent,
-            "hwid": hwid,
-            "os": device_os or "",
-            "os_version": os_version or "",
-            "device_locale": "",
-            "app_version": "",
-        },
-    }
-    try:
-        async with httpx.AsyncClient(timeout=2, trust_env=False, follow_redirects=False) as client:
-            response = await client.post(url, json=payload)
-        if response.status_code != 200:
-            return
-        status = response.json().get("status", "BOT_ERROR")
-    except httpx.HTTPError, ValueError:
-        return
-    if status in ("LIMIT_DEVICES", "ACCESS_DENIED"):
-        if status == "LIMIT_DEVICES":
-            raise HTTPException(403, "External Device limit reached")
-        raise HTTPException(403, "External Access denied by device-check webhook")
-
-    # Optional explicit external codes. Unknown/error responses are not made
-    # into commercial authorization; existing legacy behavior remains intact.
-    from app.subscription.response_policy import EXTERNAL_CODE, load_response_policy
-
-    if isinstance(status, str) and EXTERNAL_CODE.fullmatch(status):
-        policy, _ = await load_response_policy(db)
-        if policy.external_denial_codes_active and status in policy.external_denial_codes:
-            raise HTTPException(403, f"External device code: {status}")

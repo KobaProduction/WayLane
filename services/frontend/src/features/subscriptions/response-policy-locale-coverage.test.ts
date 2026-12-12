@@ -19,7 +19,7 @@ function get(root: Record<string, unknown>, key: string): unknown {
 
 test('Subscription Response Policy has matching non-empty labels and validation in four languages', () => {
   const expected = paths(copy('ru')).sort()
-  assert(expected.length >= 120, `Incomplete policy labels: ${expected.length}`)
+  assert(expected.length >= 100, `Incomplete active policy labels: ${expected.length}`)
   for (const locale of locales) {
     const translations = copy(locale)
     assert.deepEqual(paths(translations).sort(), expected, `Keys missing or misplaced: ${locale}`)

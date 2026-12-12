@@ -7,7 +7,7 @@ from app.models.stats import SubscriptionUsageStatsList
 from app.models.subscription_models import SubscriptionAccessResponse
 from app.operation import OperatorType
 from app.operation.subscription import SubscriptionOperation
-from app.subscription.firewall import response_for_failure
+from app.subscription.access_response import response_for_failure
 from config import subscription_env_settings
 
 from .dependencies import get_subscription_headers, get_subscription_usage_query
@@ -46,8 +46,8 @@ async def user_subscription(
         config = await subscription_settings()
         matching = subscription_operator.detect_client_rule(user_agent, config.rules)
         fallback = await response_for_failure(
-            db, exc, client_accept=request.headers.get('Accept', ''),
-            hwid=headers.x_hwid, user_agent=user_agent,
+            exc, client_accept=request.headers.get('Accept', ''),
+            user_agent=user_agent,
             accept_language=accept_language,
             client_format=matching.target.value if matching else None,
         )
@@ -143,8 +143,8 @@ async def user_subscription_with_client_type(
         )
     except HTTPException as exc:
         fallback = await response_for_failure(
-            db, exc, client_accept=request.headers.get('Accept', ''),
-            hwid=headers.x_hwid, user_agent=user_agent,
+            exc, client_accept=request.headers.get('Accept', ''),
+            user_agent=user_agent,
             accept_language=accept_language, client_format=client_type.value,
         )
         if fallback is not None:

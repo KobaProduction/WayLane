@@ -11,10 +11,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db import Base
 from app.db.models import Subscription
-from app.db.subscription_firewall import subscription_device_events, subscription_firewall_config
-from app.routers.subscription_firewall import get_device_event_summary
+from app.db.subscription_events import subscription_device_events
+from app.routers.subscription_access import get_device_event_summary
 from app.subscription import device_webhook
-from app.subscription.firewall import SCENARIOS
 
 
 @pytest.mark.parametrize(
@@ -40,6 +39,11 @@ async def test_due_worker_backoff_exhaustion_and_expired_leases(tmp_path, monkey
     monkeypatch.setenv("WAYLANE_WEBHOOK_ALLOW_LOCAL_TEST", "1")
     # A closed local endpoint deterministically refuses TCP connections.
     webhook_url = "http://127.0.0.1:1/device-event"
+
+    async def device_settings():
+        return {"webhook_enabled": True, "webhook_url": webhook_url}
+
+    monkeypatch.setattr(device_webhook, "load_device_settings", device_settings)
     now = datetime.now(UTC)
     old_lease_id = str(uuid4())
     exhausted_id = str(uuid4())
@@ -49,15 +53,6 @@ async def test_due_worker_backoff_exhaustion_and_expired_leases(tmp_path, monkey
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         async with sessions() as db:
-            await db.execute(
-                insert(subscription_firewall_config).values(
-                    id=1,
-                    enabled=False,
-                    scenarios=SCENARIOS,
-                    webhook_enabled=True,
-                    webhook_url=webhook_url,
-                )
-            )
             subscription_uuid = uuid4()
             db.add(Subscription(uuid=subscription_uuid))
             await db.flush()

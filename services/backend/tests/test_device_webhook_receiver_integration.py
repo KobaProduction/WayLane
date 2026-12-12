@@ -27,9 +27,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.db import Base
 from app.db.crud.hwid import delete_subscription_hwid, register_subscription_hwid, reset_subscription_hwids
 from app.db.models import Subscription
-from app.db.subscription_firewall import subscription_device_events, subscription_firewall_config
+from app.db.subscription_events import subscription_device_events
 from app.subscription import device_webhook
-from app.subscription.firewall import SCENARIOS
 
 
 def sign(body: bytes, secret: str, timestamp: str, event_id: str, event_type: str) -> dict:
@@ -136,15 +135,9 @@ async def test_real_receiver_validates_signed_device_lifecycle_and_retries(tmp_p
             async with engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
             async with sessions() as db:
-                await db.execute(
-                    insert(subscription_firewall_config).values(
-                        id=1,
-                        enabled=False,
-                        scenarios=SCENARIOS,
-                        webhook_enabled=True,
-                        webhook_url=base_url + "/webhook/devices",
-                    )
-                )
+                async def device_settings():
+                    return {"webhook_enabled": True, "webhook_url": base_url + "/webhook/devices"}
+                monkeypatch.setattr(device_webhook, "load_device_settings", device_settings)
                 subscription_uuid = uuid4()
                 db.add(Subscription(uuid=subscription_uuid))
                 await db.commit()

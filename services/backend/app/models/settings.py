@@ -5,6 +5,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.proxy import ShadowsocksMethods
+from app.models.subscription_response_policy import ResponsePolicy
 
 from .notification_enable import NotificationEnable
 from .validators import ProxyValidator
@@ -194,6 +195,12 @@ class BrowserDisplay(BaseModel):
     support_link: bool = False
 
 
+class DeviceEventSettings(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    webhook_enabled: bool = False
+    webhook_url: str | None = Field(default=None, max_length=2048)
+
+
 class Subscription(BaseModel):
     url_prefix: str = Field(default="")
     update_interval: int = Field(default=12)
@@ -210,6 +217,8 @@ class Subscription(BaseModel):
     applications: list[Application] = Field(default_factory=list)
     allow_browser_config: bool = Field(default=True)
     browser_display: BrowserDisplay = Field(default_factory=BrowserDisplay)
+    response_policy: ResponsePolicy = Field(default_factory=ResponsePolicy)
+    device_events: DeviceEventSettings = Field(default_factory=DeviceEventSettings)
     disable_sub_template: bool = Field(default=False)
     randomize_order: bool = Field(default=False)
     custom_variables: list[CustomVariable] = Field(default_factory=list)

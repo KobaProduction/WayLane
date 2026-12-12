@@ -11,17 +11,17 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
 import { $fetch } from '@/service/http'
-import { deviceEventLabel, statusLabel } from '../firewall-workspace-contract'
-import type { DeviceEvent, DeviceEventSummary } from '../firewall-workspace-contract'
+import { deviceEventLabel, statusLabel } from '../subscription-device-contract'
+import type { DeviceEvent, DeviceEventSummary } from '../subscription-device-contract'
 
-const base = '/api/subscription-firewall'
+const base = '/api/subscription-access'
 const statuses = ['pending', 'sending', 'failed', 'delivered', 'exhausted'] as const
 const labels = { pending: 'В очереди', sending: 'В обработке', failed: 'Ошибки / повторы', delivered: 'Подтверждены', exhausted: 'Исчерпаны' }
 
 type Props = { webhookEnabled: boolean; canUpdate: boolean }
 
 /** One-shot operator reads. Summary spans all events; list contains at most the 100 latest records. */
-export function SubscriptionFirewallEvents({ webhookEnabled, canUpdate }: Props) {
+export function SubscriptionDeviceEvents({ webhookEnabled, canUpdate }: Props) {
   const { t, i18n } = useTranslation()
   const formatDate = (value: Date | string) => new Date(value).toLocaleString(i18n.resolvedLanguage ?? i18n.language)
   const [events, setEvents] = useState<DeviceEvent[] | null>(null)
@@ -66,13 +66,13 @@ export function SubscriptionFirewallEvents({ webhookEnabled, canUpdate }: Props)
     if (acting || !canUpdate) return
     setActing(true)
     try {
-      const outcome = await $fetch<{ selected: number; delivered: number; failed?: number }>(base + '/retry-device-events', { method: 'POST' })
-      const detail = `${t('subscriptionFirewall.ui.resultChecked')}: ${outcome.selected}. ${t('subscriptionFirewall.ui.resultDelivered')}: ${outcome.delivered}. ${t('subscriptionFirewall.ui.resultFailed')}: ${outcome.failed ?? outcome.selected - outcome.delivered}.`
+      const outcome = await $fetch<{ selected: number; delivered: number; failed?: number }>(base + '/device-events/retry', { method: 'POST' })
+      const detail = `${t('subscriptionDeviceEvents.ui.resultChecked')}: ${outcome.selected}. ${t('subscriptionDeviceEvents.ui.resultDelivered')}: ${outcome.delivered}. ${t('subscriptionDeviceEvents.ui.resultFailed')}: ${outcome.failed ?? outcome.selected - outcome.delivered}.`
       setResult(detail)
-      toast.success(t('subscriptionFirewall.ui.retrySuccess'))
+      toast.success(t('subscriptionDeviceEvents.ui.retrySuccess'))
       await refresh()
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t('subscriptionFirewall.ui.retryFailed'))
+      toast.error(error instanceof Error ? error.message : t('subscriptionDeviceEvents.ui.retryFailed'))
     } finally { setActing(false) }
   }
 
@@ -81,10 +81,10 @@ export function SubscriptionFirewallEvents({ webhookEnabled, canUpdate }: Props)
     setActing(true)
     try {
       await $fetch(base + '/device-events/' + encodeURIComponent(event.id) + '/requeue', { method: 'POST' })
-      toast.success(t('subscriptionFirewall.ui.requeueSuccess'))
+      toast.success(t('subscriptionDeviceEvents.ui.requeueSuccess'))
       await refresh()
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t('subscriptionFirewall.ui.requeueFailed'))
+      toast.error(error instanceof Error ? error.message : t('subscriptionDeviceEvents.ui.requeueFailed'))
     } finally { setActing(false) }
   }
 
@@ -93,96 +93,96 @@ export function SubscriptionFirewallEvents({ webhookEnabled, canUpdate }: Props)
   return <div className="space-y-4" data-testid="firewall-events-workspace">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="space-y-1">
-        <h3 className="text-base font-semibold">{t('subscriptionFirewall.ui.eventsTitle')}</h3>
-        <p className="text-sm text-muted-foreground">{t('subscriptionFirewall.ui.eventsDescription')}</p>
+        <h3 className="text-base font-semibold">{t('subscriptionDeviceEvents.ui.eventsTitle')}</h3>
+        <p className="text-sm text-muted-foreground">{t('subscriptionDeviceEvents.ui.eventsDescription')}</p>
       </div>
       <Button type="button" size="sm" variant="outline" disabled={loading || acting} onClick={() => void refresh()}>
-        {loading ? t('subscriptionFirewall.ui.refreshing') : t('subscriptionFirewall.ui.refresh')}
+        {loading ? t('subscriptionDeviceEvents.ui.refreshing') : t('subscriptionDeviceEvents.ui.refresh')}
       </Button>
     </div>
     {errors.length > 0 && <div role="alert" className="space-y-1 rounded-md border border-destructive/40 p-3 text-sm text-destructive">
-      {errors.map(error => <p key={error}>{t(`subscriptionFirewall.ui.${error}`)}</p>)}
-      <p>{t('subscriptionFirewall.ui.staleData')}</p>
+      {errors.map(error => <p key={error}>{t(`subscriptionDeviceEvents.ui.${error}`)}</p>)}
+      <p>{t('subscriptionDeviceEvents.ui.staleData')}</p>
     </div>}
-    {loading && events === null && <p role="status" className="text-sm text-muted-foreground">{t('subscriptionFirewall.ui.loadingEvents')}</p>}
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5" aria-label={t('subscriptionFirewall.ui.countsLabel')}>
+    {loading && events === null && <p role="status" className="text-sm text-muted-foreground">{t('subscriptionDeviceEvents.ui.loadingEvents')}</p>}
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5" aria-label={t('subscriptionDeviceEvents.ui.countsLabel')}>
       {statuses.map(status => <Card key={status} className="min-w-0 px-3 py-3 shadow-none">
         <CardContent className="space-y-1 p-0">
           <p className="text-xl font-semibold tabular-nums">{summary === null ? '—' : summary[status] ?? 0}</p>
-          <p className="text-xs text-muted-foreground">{t(`subscriptionFirewall.ui.delivery.${status}`, { defaultValue: labels[status] })}</p>
+          <p className="text-xs text-muted-foreground">{t(`subscriptionDeviceEvents.ui.delivery.${status}`, { defaultValue: labels[status] })}</p>
         </CardContent>
       </Card>)}
     </div>
     <p className="text-xs text-muted-foreground">
-      {t('subscriptionFirewall.ui.summaryTimestamp')}: {summaryReadAt ? formatDate(summaryReadAt) : t('subscriptionFirewall.ui.noData')} · {t('subscriptionFirewall.ui.eventsTimestamp')}: {eventsReadAt ? formatDate(eventsReadAt) : t('subscriptionFirewall.ui.noData')}
+      {t('subscriptionDeviceEvents.ui.summaryTimestamp')}: {summaryReadAt ? formatDate(summaryReadAt) : t('subscriptionDeviceEvents.ui.noData')} · {t('subscriptionDeviceEvents.ui.eventsTimestamp')}: {eventsReadAt ? formatDate(eventsReadAt) : t('subscriptionDeviceEvents.ui.noData')}
     </p>
     <div className="flex flex-wrap items-center gap-3 rounded-lg border p-3">
       <div className="min-w-0 flex-1 space-y-1">
-        <p className="text-sm font-medium">{t('subscriptionFirewall.ui.retryTitle')}</p>
-        <p className="text-xs text-muted-foreground">{t('subscriptionFirewall.ui.retryDescription')}</p>
+        <p className="text-sm font-medium">{t('subscriptionDeviceEvents.ui.retryTitle')}</p>
+        <p className="text-xs text-muted-foreground">{t('subscriptionDeviceEvents.ui.retryDescription')}</p>
       </div>
       <AlertDialog>
         <AlertDialogTrigger asChild>
           <Button size="sm" variant="outline" disabled={!canUpdate || acting || loading || !webhookEnabled || summary === null || eligible === 0}>
-            {t('subscriptionFirewall.ui.retry')}
+            {t('subscriptionDeviceEvents.ui.retry')}
           </Button>
         </AlertDialogTrigger>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{t('subscriptionFirewall.ui.retryDialogTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>{t('subscriptionFirewall.ui.retryDialogBefore')}: {eligible}. {t('subscriptionFirewall.ui.retryDialogAfter')}</AlertDialogDescription>
+            <AlertDialogTitle>{t('subscriptionDeviceEvents.ui.retryDialogTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('subscriptionDeviceEvents.ui.retryDialogBefore')}: {eligible}. {t('subscriptionDeviceEvents.ui.retryDialogAfter')}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>{t('subscriptionFirewall.ui.cancel')}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void retryPending()}>{t('subscriptionFirewall.ui.startRetry')}</AlertDialogAction>
+            <AlertDialogCancel>{t('subscriptionDeviceEvents.ui.cancel')}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void retryPending()}>{t('subscriptionDeviceEvents.ui.startRetry')}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
     </div>
-    {!webhookEnabled && <p className="text-xs text-muted-foreground">{t('subscriptionFirewall.ui.webhookDisabled')}</p>}
+    {!webhookEnabled && <p className="text-xs text-muted-foreground">{t('subscriptionDeviceEvents.ui.webhookDisabled')}</p>}
     {result && <p role="status" className="rounded-md border p-3 text-sm">{result}</p>}
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h4 className="text-sm font-semibold">{t('subscriptionFirewall.ui.latestEvents')} <span className="font-normal text-muted-foreground">{t('subscriptionFirewall.ui.upToHundred')}</span></h4>
+      <h4 className="text-sm font-semibold">{t('subscriptionDeviceEvents.ui.latestEvents')} <span className="font-normal text-muted-foreground">{t('subscriptionDeviceEvents.ui.upToHundred')}</span></h4>
       <Select value={filter} onValueChange={setFilter}>
-        <SelectTrigger aria-label={t('subscriptionFirewall.ui.filterLabel')} className="w-full sm:w-52"><SelectValue /></SelectTrigger>
+        <SelectTrigger aria-label={t('subscriptionDeviceEvents.ui.filterLabel')} className="w-full sm:w-52"><SelectValue /></SelectTrigger>
         <SelectContent>
-          <SelectItem value="all">{t('subscriptionFirewall.ui.allShown')}</SelectItem>
-          {statuses.map(status => <SelectItem key={status} value={status}>{t(`subscriptionFirewall.ui.delivery.${status}`, { defaultValue: labels[status] })}</SelectItem>)}
+          <SelectItem value="all">{t('subscriptionDeviceEvents.ui.allShown')}</SelectItem>
+          {statuses.map(status => <SelectItem key={status} value={status}>{t(`subscriptionDeviceEvents.ui.delivery.${status}`, { defaultValue: labels[status] })}</SelectItem>)}
         </SelectContent>
       </Select>
     </div>
     {events && shown.length === 0 && <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground" role="status">
-      {filter === 'all' ? t('subscriptionFirewall.ui.noneEvents') : t('subscriptionFirewall.ui.noneFiltered')}
+      {filter === 'all' ? t('subscriptionDeviceEvents.ui.noneEvents') : t('subscriptionDeviceEvents.ui.noneFiltered')}
     </p>}
-    <div className="max-h-[min(65vh,40rem)] space-y-2 overflow-y-auto pr-1" role="list" aria-label={t('subscriptionFirewall.ui.listLabel')}>
+    <div className="max-h-[min(65vh,40rem)] space-y-2 overflow-y-auto pr-1" role="list" aria-label={t('subscriptionDeviceEvents.ui.listLabel')}>
       {shown.map(event => <div key={event.id} role="listitem" className="min-w-0 space-y-2 rounded-lg border p-3 text-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <strong className="break-all font-medium">{t(`subscriptionFirewall.ui.eventKind.${event.event_type}`, { defaultValue: deviceEventLabel(event.event_type) })}</strong>
-            <Badge variant={event.status === 'exhausted' ? 'red' : event.status === 'delivered' ? 'outline' : 'secondary'}>{t(`subscriptionFirewall.ui.eventState.${event.status}`, { defaultValue: statusLabel(event.status) })}</Badge>
+            <strong className="break-all font-medium">{t(`subscriptionDeviceEvents.ui.eventKind.${event.event_type}`, { defaultValue: deviceEventLabel(event.event_type) })}</strong>
+            <Badge variant={event.status === 'exhausted' ? 'red' : event.status === 'delivered' ? 'outline' : 'secondary'}>{t(`subscriptionDeviceEvents.ui.eventState.${event.status}`, { defaultValue: statusLabel(event.status) })}</Badge>
           </div>
-          <span className="shrink-0 text-xs text-muted-foreground">{t('subscriptionFirewall.ui.attempts')}: {event.attempts}/10</span>
+          <span className="shrink-0 text-xs text-muted-foreground">{t('subscriptionDeviceEvents.ui.attempts')}: {event.attempts}/10</span>
         </div>
-        <p className="text-xs text-muted-foreground">{t('subscriptionFirewall.ui.created')}: {formatDate(event.created_at)}</p>
-        {event.delivered_at && <p className="text-xs text-muted-foreground">{t('subscriptionFirewall.ui.deliveredAt')}: {formatDate(event.delivered_at)}</p>}
-        {event.next_attempt_at && <p className="text-xs text-muted-foreground">{t('subscriptionFirewall.ui.nextAttempt')}: {formatDate(event.next_attempt_at)}</p>}
-        {event.status === 'exhausted' && <p className="text-xs text-destructive">{t('subscriptionFirewall.ui.autoStopped')}</p>}
+        <p className="text-xs text-muted-foreground">{t('subscriptionDeviceEvents.ui.created')}: {formatDate(event.created_at)}</p>
+        {event.delivered_at && <p className="text-xs text-muted-foreground">{t('subscriptionDeviceEvents.ui.deliveredAt')}: {formatDate(event.delivered_at)}</p>}
+        {event.next_attempt_at && <p className="text-xs text-muted-foreground">{t('subscriptionDeviceEvents.ui.nextAttempt')}: {formatDate(event.next_attempt_at)}</p>}
+        {event.status === 'exhausted' && <p className="text-xs text-destructive">{t('subscriptionDeviceEvents.ui.autoStopped')}</p>}
         {event.last_error && <details className="min-w-0 text-xs text-muted-foreground">
-          <summary className="cursor-pointer">{t('subscriptionFirewall.ui.lastError')}</summary>
+          <summary className="cursor-pointer">{t('subscriptionDeviceEvents.ui.lastError')}</summary>
           <p className="mt-2 break-all">{event.last_error}</p>
         </details>}
         {canUpdate && event.status === 'exhausted' && <AlertDialog>
           <AlertDialogTrigger asChild>
-            <Button type="button" size="sm" variant="outline" disabled={acting}>{t('subscriptionFirewall.ui.returnQueue')}</Button>
+            <Button type="button" size="sm" variant="outline" disabled={acting}>{t('subscriptionDeviceEvents.ui.returnQueue')}</Button>
           </AlertDialogTrigger>
           <AlertDialogContent>
             <AlertDialogHeader>
-              <AlertDialogTitle>{t('subscriptionFirewall.ui.returnDialogTitle')}</AlertDialogTitle>
-              <AlertDialogDescription>{t('subscriptionFirewall.ui.returnDialogDesc')}</AlertDialogDescription>
+              <AlertDialogTitle>{t('subscriptionDeviceEvents.ui.returnDialogTitle')}</AlertDialogTitle>
+              <AlertDialogDescription>{t('subscriptionDeviceEvents.ui.returnDialogDesc')}</AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <AlertDialogCancel>{t('subscriptionFirewall.ui.cancel')}</AlertDialogCancel>
-              <AlertDialogAction onClick={() => void requeueExhausted(event)}>{t('subscriptionFirewall.ui.returnEvent')}</AlertDialogAction>
+              <AlertDialogCancel>{t('subscriptionDeviceEvents.ui.cancel')}</AlertDialogCancel>
+              <AlertDialogAction onClick={() => void requeueExhausted(event)}>{t('subscriptionDeviceEvents.ui.returnEvent')}</AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>}

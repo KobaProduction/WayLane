@@ -72,9 +72,6 @@ export const canAccessRoute = (admin: AdminDetails | null | undefined, pathname:
   if (!admin) return false
   if (pathname === '/') return hasPermission(admin, 'system', 'read')
   if (pathname.startsWith('/theme') || pathname.startsWith('/settings/theme')) return true
-  if (pathname === '/subscriptions/response-policies' || pathname === '/subscriptions/devices' || pathname === '/subscription-firewall') {
-    return hasPermission(admin, 'settings', 'read')
-  }
   if (pathname === '/subscriptions/access/hwid' || pathname === '/subscriptions/access/notifications') {
     return hasPermission(admin, 'settings', 'read') && hasPermission(admin, 'settings', 'update')
   }
@@ -83,8 +80,6 @@ export const canAccessRoute = (admin: AdminDetails | null | undefined, pathname:
   if (pathname === '/subscriptions/groups') return canReadResourcePage(admin, 'groups')
   if (pathname.startsWith('/subscriptions')) return hasPermission(admin, 'subscriptions', 'read')
   if (pathname.startsWith('/statistics')) return hasPermission(admin, 'nodes', 'stats')
-  if (pathname.startsWith('/hosts')) return canReadResourcePage(admin, 'hosts')
-  if (pathname.startsWith('/groups')) return canReadResourcePage(admin, 'groups')
   if (pathname === '/templates') return canReadResourcePage(admin, 'templates') || canReadResourcePage(admin, 'client_templates')
   if (pathname.startsWith('/templates/client')) return canReadResourcePage(admin, 'client_templates')
   if (pathname.startsWith('/templates/subscriptions')) return canReadResourcePage(admin, 'templates')

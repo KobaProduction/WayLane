@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.schema import Table
 
 from app.db.models import Subscription, SubscriptionHWID
-from app.db.subscription_firewall import subscription_device_events
+from app.db.subscription_events import subscription_device_events
 
 
 async def get_subscription_hwids(db: AsyncSession, subscription_uuid: UUID) -> list[SubscriptionHWID]:

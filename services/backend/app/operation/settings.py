@@ -1,3 +1,4 @@
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.crud.settings import get_settings, get_settings_for_update, modify_settings
@@ -15,12 +16,11 @@ class SettingsOperation(BaseOperation):
         return await get_settings(db)
 
     async def modify_settings(self, db: AsyncSession, modify: SettingsSchema) -> SettingsSchema:
+        # Subscription access has one authoritative write endpoint; the generic
+        # settings route must not bypass its optimistic locking.
+        if modify.subscription is not None or (modify.general and modify.general.custom_variables is not None):
+            raise HTTPException(410, "Use PUT /api/subscription-access for subscription configuration")
         db_settings = await get_settings_for_update(db)
-
-        if modify.general and modify.general.custom_variables is not None:
-            subscription = modify.subscription or Subscription.model_validate(db_settings.subscription)
-            modify.subscription = subscription.model_copy(update={"custom_variables": modify.general.custom_variables})
-            modify.general = modify.general.model_copy(update={"custom_variables": None})
 
         db_settings = await modify_settings(db, db_settings, modify)
         new_settings = SettingsSchema.model_validate(db_settings)

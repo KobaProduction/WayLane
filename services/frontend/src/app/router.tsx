@@ -2,7 +2,7 @@ import { Suspense } from 'react'
 import { useAdmin } from '@/hooks/use-admin'
 import { getCurrentAdmin } from '@/service/api'
 import { hasPermission } from '@/utils/rbac'
-import { createHashRouter, Navigate, RouteObject, useLocation } from 'react-router'
+import { createHashRouter, Navigate, RouteObject } from 'react-router'
 import { LoadingSpinner } from '@/components/common/loading-spinner'
 import { RouteErrorPage } from '@/components/layout/error-page'
 import { TabbedRouteSuspenseFallback } from '@/components/layout/tabbed-route-suspense-fallback'
@@ -36,7 +36,7 @@ const TrafficAccounting = lazyWithChunkRecovery(() => import('../pages/_dashboar
 const HwidSettings = lazyWithChunkRecovery(() => import('../pages/_dashboard.settings.hwid'))
 const SubscriptionSettings = lazyWithChunkRecovery(() => import('../pages/_dashboard.settings.subscriptions'))
 const SubscriptionAccess = lazyWithChunkRecovery(() => import('../pages/_dashboard.subscriptions.access'))
-const SubscriptionFirewallPage = lazyWithChunkRecovery(() => import('../pages/_dashboard.subscription-firewall'))
+const SubscriptionFirewallPage = lazyWithChunkRecovery(() => import('../pages/_dashboard.subscription-devices'))
 const SubscriptionResponsePolicies = lazyWithChunkRecovery(() => import('../pages/_dashboard.subscription-response-policies'))
 const WebhookSettings = lazyWithChunkRecovery(() => import('../pages/_dashboard.settings.webhook'))
 const Statistics = lazyWithChunkRecovery(() => import('../pages/_dashboard.statistics'))
@@ -74,12 +74,6 @@ const fetchAdminLoader = async (): Promise<any> => {
 
     throw error
   }
-}
-
-function LegacySubscriptionRedirect({ to }: { to: string }) {
-  const location = useLocation()
-  // Preserve filters and selected tabs for existing bookmarks.
-  return <Navigate to={{ pathname: to, search: location.search }} replace />
 }
 
 // Wrap all route elements in <Suspense fallback={<LoadingSpinner />}>
@@ -126,9 +120,6 @@ export const router = createHashRouter([
           { path: 'notifications', element: <Suspense fallback={<LoadingSpinner />}><WebhookSettings /></Suspense> },
         ],
       },
-      { path: '/subscriptions/response-policies', element: <LegacySubscriptionRedirect to="/subscriptions/access/response-policies" /> },
-      { path: '/subscriptions/devices', element: <LegacySubscriptionRedirect to="/subscriptions/access/devices" /> },
-      { path: '/subscription-firewall', element: <LegacySubscriptionRedirect to="/subscriptions/access/devices" /> },
       {
         path: '/statistics',
         element: (
@@ -137,7 +128,6 @@ export const router = createHashRouter([
           </Suspense>
         ),
       },
-      { path: '/hosts', element: <LegacySubscriptionRedirect to="/subscriptions/hosts" /> },
       {
         path: '/subscriptions/hosts',
         element: <Suspense fallback={<LoadingSpinner />}><Hosts /></Suspense>,
@@ -234,7 +224,6 @@ export const router = createHashRouter([
           },
         ],
       },
-      { path: '/groups', element: <LegacySubscriptionRedirect to="/subscriptions/groups" /> },
       {
         path: '/subscriptions/groups',
         element: <Suspense fallback={<LoadingSpinner />}><Groups /></Suspense>,
@@ -329,18 +318,6 @@ export const router = createHashRouter([
                 <TrafficAccounting />
               </Suspense>
             ),
-          },
-          {
-            path: '/settings/subscriptions',
-            element: <LegacySubscriptionRedirect to="/subscriptions/access" />,
-          },
-          {
-            path: '/settings/hwid',
-            element: <LegacySubscriptionRedirect to="/subscriptions/access/hwid" />,
-          },
-          {
-            path: '/settings/webhook',
-            element: <LegacySubscriptionRedirect to="/subscriptions/access/notifications" />,
           },
           {
             path: '/settings/cleanup',

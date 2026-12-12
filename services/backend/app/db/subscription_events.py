@@ -1,19 +1,8 @@
-"""Persistent client subscription notices and durable device webhook events."""
+"""Durable subscription-device event outbox, independent of delivery settings."""
 
 import sqlalchemy as sa
 
 from app.db.base import Base
-
-subscription_firewall_config = sa.Table(
-    "subscription_firewall_config",
-    Base.metadata,
-    sa.Column("id", sa.Integer, primary_key=True),
-    sa.Column("enabled", sa.Boolean, nullable=False, server_default=sa.false()),
-    sa.Column("scenarios", sa.JSON, nullable=False),
-    sa.Column("webhook_url", sa.String(2048), nullable=True),
-    sa.Column("webhook_enabled", sa.Boolean, nullable=False, server_default=sa.false()),
-    sa.Column("device_check_url", sa.String(2048), nullable=True),
-)
 
 subscription_device_events = sa.Table(
     "subscription_device_events",

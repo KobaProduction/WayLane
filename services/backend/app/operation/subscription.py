@@ -25,8 +25,7 @@ from app.models.subscription import SubscriptionUsageQuery
 from app.models.subscription_models import SubscriptionAccessResponse, SubscriptionWithInbounds
 from app.settings import hwid_settings, subscription_settings
 from app.subscription import sub_update_buffer as _sub_update_buffer  # noqa: F401  # registers per-worker flush loop
-from app.subscription.device_webhook import check_legacy_device_access
-from app.subscription.response_policy import load_response_policy, matches_success_denial
+from app.subscription.response_policy import matches_success_denial
 from app.subscription.share import (
     apply_custom_format_variables,
     encode_title,
@@ -116,7 +115,7 @@ class SubscriptionOperation(BaseOperation):
         User-Agent is spoofable, so this is a delivery policy, not a durable
         revocation of previously issued VPN access on the Node.
         """
-        policy, _ = await load_response_policy(db)
+        policy = (await subscription_settings()).response_policy
         if matches_success_denial(policy, user_agent):
             await self.raise_error(message="Client blocked by delivery policy", code=403)
 
@@ -497,15 +496,10 @@ class SubscriptionOperation(BaseOperation):
         *,
         manual: bool = False,
     ) -> None:
-        """One external + local HWID admission pipeline for every config route.
+        """Enforce the per-subscription HWID policy before serving configuration.
 
         Commercial authorization is performed by get_validated_sub beforehand.
-        The external legacy receiver is a deny-only check, never an access grant.
         """
-        await check_legacy_device_access(
-            db, token=token, ip=ip, hwid=x_hwid, user_agent=user_agent,
-            device_os=x_device_os, os_version=x_ver_os, device_model=x_device_model,
-        )
         await self.validate_and_register_hwid(
             db, db_user.uuid, db_user.hwid_limit,
             db_user.admin.role.hwid if db_user.admin and db_user.admin.role else None,
@@ -528,11 +522,7 @@ class SubscriptionOperation(BaseOperation):
         global_hwid_conf: HWIDSettings = await hwid_settings()
         if not (sub_settings.allow_browser_config and sub_settings.browser_display.config_links):
             return False
-        if is_hwid_enabled and global_hwid_conf.require_hwid_for_manual_sub:
-            return False
-        from app.subscription.firewall import load_config
-
-        return bool(hwid or not (await load_config(db)).get('device_check_url'))
+        return not (is_hwid_enabled and global_hwid_conf.require_hwid_for_manual_sub)
 
     async def user_subscription(
         self,

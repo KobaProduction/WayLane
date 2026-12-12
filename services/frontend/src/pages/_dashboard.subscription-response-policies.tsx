@@ -28,9 +28,9 @@ import type {
   ResponseRule, ResponsePreview,
 } from '@/features/subscriptions/response-policy-contract'
 
-const endpoint = '/api/subscription-response-policies'
-const TABS = ['rules', 'messages', 'external', 'preview'] as const
-const EMPTY: ResponsePolicy = { rules: [], notices: {}, external_denial_codes: [], external_denial_codes_active: true }
+const endpoint = '/api/subscription-access'
+const TABS = ['rules', 'messages', 'preview'] as const
+const EMPTY: ResponsePolicy = { rules: [], notices: {} }
 type Tab = typeof TABS[number]
 const formats = ['auto', 'links_base64', 'links', 'clash', 'clash_meta', 'xray', 'wireguard', 'sing_box', 'outline'] as const
 
@@ -46,14 +46,12 @@ export default function SubscriptionResponsePoliciesPage() {
   const queryClient = useQueryClient()
   const { t, i18n } = useTranslation()
   const tc = (key: string) => t(`subscriptionResponsePolicy.ui.${key}`)
-  const describeReason = (value: string) => value.startsWith('external:')
-    ? `${tc('reason.externalCode')}: ${value.slice('external:'.length)}`
-    : tc(`reason.${value}`)
+  const describeReason = (value: string) => tc(`reason.${value}`)
   const canRead = hasPermission(admin, 'settings', 'read')
   const canUpdate = hasPermission(admin, 'settings', 'update')
   const [params, setParams] = useSearchParams()
   const tab = TABS.includes(params.get('tab') as Tab) ? params.get('tab') as Tab : 'rules'
-  const urlLanguage = POLICY_LANGUAGES.includes(params.get('lang') as PolicyLanguage) ? params.get('lang') as PolicyLanguage : 'ru'
+  const urlLanguage = POLICY_LANGUAGES.includes(params.get('lang') as PolicyLanguage) ? params.get('lang') as PolicyLanguage : 'en'
   const [language, setLanguage] = useState<PolicyLanguage>(urlLanguage)
   const editingLanguageRef = useRef<PolicyLanguage>(urlLanguage)
   useEffect(() => {
@@ -71,7 +69,6 @@ export default function SubscriptionResponsePoliciesPage() {
   const [conflict, setConflict] = useState(false)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [editedReason, setEditedReason] = useState<PolicyReason>('device_limit')
-  const [newExternalCode, setNewExternalCode] = useState('')
   const [previewReason, setPreviewReason] = useState<PolicyReason>('device_limit')
   const [previewAgent, setPreviewAgent] = useState('Happ/2.0')
   const [previewAccept, setPreviewAccept] = useState('*/*')
@@ -93,10 +90,7 @@ export default function SubscriptionResponsePoliciesPage() {
   const validation = useMemo(() => responsePolicyErrors(draft, (key, fallback) => t(
     `subscriptionResponsePolicy.ui.validation.${key}`, { defaultValue: fallback },
   )), [draft, t])
-  const reasons = useMemo(() => [
-    ...POLICY_REASONS,
-    ...draft.external_denial_codes.map(code => `external:${code}` as const),
-  ], [draft.external_denial_codes])
+  const reasons = POLICY_REASONS
   const selectedNotice = getNotice(draft, editedReason, language)
   const previewSignature = JSON.stringify({ draft, previewAgent, previewAccept, previewFormat, previewReason, language })
 
@@ -106,8 +100,8 @@ export default function SubscriptionResponsePoliciesPage() {
     try {
       const response = await getSubscriptionAccess()
       setAccessSaved(response)
-      setDraft(response.config.responses)
-      setSaved({ revision: response.response_revision, config: response.config.responses })
+      setDraft(response.config.response_policy)
+      setSaved({ config: response.config.response_policy })
       setConflict(false)
       setError('')
       setPreview(null)
@@ -122,7 +116,7 @@ export default function SubscriptionResponsePoliciesPage() {
     const query = new URLSearchParams(params)
     if (nextTab === 'rules') query.delete('tab')
     else query.set('tab', nextTab)
-    if (nextLanguage === 'ru') query.delete('lang')
+    if (nextLanguage === 'en') query.delete('lang')
     else query.set('lang', nextLanguage)
     setParams(query)
   }
@@ -138,16 +132,6 @@ export default function SubscriptionResponsePoliciesPage() {
       ua_value: '', reason: 'device_limit', mode: 'http_error', active: true,
     }] }))
     setPreview(null)
-  }
-
-  function addExternalCode() {
-    const code = newExternalCode.trim().toUpperCase()
-    if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(code) || ['ALLOW','OK','BOT_ERROR','ACCESS_GRANTED'].includes(code)) {
-      toast.error(tc('invalidCode'))
-      return
-    }
-    setDraft(current => ({ ...current, external_denial_codes: [...new Set([...current.external_denial_codes, code])] }))
-    setNewExternalCode('')
   }
 
   function changeNotice(field: 'title' | 'lines', value: string) {
@@ -166,11 +150,11 @@ export default function SubscriptionResponsePoliciesPage() {
     try {
       const result = await saveSubscriptionAccess({
         ...accessSaved,
-        config: { ...accessSaved.config, responses: draft },
+        config: { ...accessSaved.config, response_policy: draft },
       })
       // A delayed save must not erase edits made after the request was sent.
-      setDraft(current => reconcileSavedResponsePolicyDraft(current, draft, result.config.responses))
-      setSaved({ revision: result.response_revision, config: result.config.responses })
+      setDraft(current => reconcileSavedResponsePolicyDraft(current, draft, result.config.response_policy))
+      setSaved({ config: result.config.response_policy })
       setAccessSaved(result)
       queryClient.setQueryData(accessQueryKey, result)
       setError('')
@@ -207,7 +191,7 @@ export default function SubscriptionResponsePoliciesPage() {
         <div className="space-y-1">
           <p className="font-semibold">{tc('behaviorTitle')}</p>
           <p className="max-w-2xl text-sm text-muted-foreground">{tc('behaviorDesc')}</p>
-          <p className="text-xs text-muted-foreground" role="status">{loading && !saved ? tc('loading') : dirty ? tc('unsaved') : tc('saved')} · {tc('revision')} {saved?.revision ?? '—'}</p>
+          <p className="text-xs text-muted-foreground" role="status">{loading && !saved ? tc('loading') : dirty ? tc('unsaved') : tc('saved')}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" size="sm" variant="outline" disabled={loading || saving} onClick={() => dirty ? setConfirmDiscard(true) : void fetchCurrent()}>{conflict ? tc('loadServer') : tc('refresh')}</Button>
@@ -222,10 +206,8 @@ export default function SubscriptionResponsePoliciesPage() {
           <p className="text-xs text-muted-foreground">{tc('policyDesc')}</p>
         </section>
         <Tabs value={tab} onValueChange={value => navigate(value as Tab)} className="space-y-4">
-          <TabsList className="h-auto w-full flex-wrap justify-start gap-1" aria-label={tc('tabsLabel')}>
-            <TabsTrigger value="rules">{tc('rulesTab')}</TabsTrigger>
+          <TabsList className="h-auto w-full flex-wrap justify-start gap-1" aria-label={tc('tabsLabel')}><TabsTrigger value="rules">{tc('rulesTab')}</TabsTrigger>
             <TabsTrigger value="messages">{tc('messagesTab')}</TabsTrigger>
-            <TabsTrigger value="external">{tc('externalTab')}</TabsTrigger>
             <TabsTrigger value="preview">{tc('previewTab')}</TabsTrigger>
           </TabsList>
           <TabsContent value="rules" className="space-y-3">
@@ -263,10 +245,6 @@ export default function SubscriptionResponsePoliciesPage() {
               <p className="text-xs text-muted-foreground">{tc('noticeSecurity')}</p>
               {canUpdate && <div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant="outline" disabled={!canEdit} onClick={()=>setDraft(v=>withNotice(v,editedReason,language,{title:describeReason(editedReason),lines:[i18n.getFixedT(language)('subscriptionResponsePolicy.ui.defaultNotice')]}))}>{tc('safeFill')}</Button>{draft.notices[editedReason]?.[language] && <Button type="button" size="sm" variant="ghost" disabled={!canEdit} onClick={()=>setDraft(v=>{const notices={...v.notices};const translations={...(notices[editedReason]??{})};delete translations[language];if(Object.keys(translations).length)notices[editedReason]=translations;else delete notices[editedReason];return {...v,notices}})}>{tc('deleteTranslation')}</Button>}</div>}
             </section>
-          </TabsContent>
-          <TabsContent value="external" className="space-y-4">
-            <label className="flex items-center gap-3 text-sm"><Switch aria-label={tc('externalActive')} checked={draft.external_denial_codes_active ?? true} disabled={!canEdit} onCheckedChange={active => setDraft(current => ({ ...current, external_denial_codes_active: active }))} />{tc('externalActive')}</label>
-            <section className="space-y-3 rounded-lg border p-4"><h3 className="font-semibold">{tc('externalTitle')}</h3><p className="text-sm text-muted-foreground">{tc('externalDesc')}</p><div className="flex flex-wrap gap-2">{draft.external_denial_codes.map(code=><div key={code} className="flex items-center gap-2 rounded-md border px-3 py-2"><code className="break-all text-xs">{code}</code>{canUpdate && <Button variant="ghost" size="sm" disabled={!canEdit} onClick={()=>{if(draft.rules.some(rule=>rule.reason===`external:${code}`)){toast.error(tc('codeInUse'));return}setDraft(v=>({...v,external_denial_codes:v.external_denial_codes.filter(item=>item!==code)}))}}>{tc('remove')}</Button>}</div>)}</div>{canUpdate && <div className="flex flex-wrap gap-2"><Input className="min-w-0 flex-1" disabled={!canEdit} aria-label={tc('codeLabel')} placeholder="PAYMENT_REQUIRED" value={newExternalCode} maxLength={64} onChange={e=>setNewExternalCode(e.target.value)} /><Button type="button" variant="outline" disabled={!canEdit} onClick={addExternalCode}>{tc('addCode')}</Button></div>}<p className="text-xs text-muted-foreground">{tc('externalWarning')}</p></section>
           </TabsContent>
           <TabsContent value="preview" className="space-y-4">
             <section className="space-y-3 rounded-lg border p-4"><h3 className="font-semibold">{tc('previewTitle')}</h3><p className="text-sm text-muted-foreground">{tc('previewDesc')}</p>

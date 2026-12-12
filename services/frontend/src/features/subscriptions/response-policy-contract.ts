@@ -2,12 +2,11 @@ export const POLICY_REASONS = [
   'client_blocked', 'commercial_denied', 'device_limit',
   'hwid_required', 'unsupported_client', 'invalid_link',
   'payment_required', 'subscription_expired', 'traffic_limit',
-  'rate_limited', 'access_denied', 'external_device_limit',
-  'external_access_denied', 'bot_unavailable',
+  'rate_limited', 'access_denied',
 ] as const
 export const POLICY_LANGUAGES = ['ru', 'en', 'fa', 'zh'] as const
 export type PolicyLanguage = typeof POLICY_LANGUAGES[number]
-export type PolicyReason = typeof POLICY_REASONS[number] | `external:${string}`
+export type PolicyReason = typeof POLICY_REASONS[number]
 export type PolicyMode = 'http_error' | 'notice_200'
 export type PolicyMatch = 'contains' | 'prefix' | 'exact'
 export type ResponseRule = {
@@ -16,14 +15,10 @@ export type ResponseRule = {
 }
 export type ResponseNotice = { title: string; lines: string[] }
 export type ResponsePolicy = {
-  /** Legacy input-only compatibility; current API never emits a global switch. */
-  enabled?: boolean
   rules: ResponseRule[]
   notices: Record<string, Partial<Record<PolicyLanguage, ResponseNotice>>>
-  external_denial_codes: string[]
-  external_denial_codes_active?: boolean
 }
-export type ResponsePolicySnapshot = { revision: number; config: ResponsePolicy }
+export type ResponsePolicySnapshot = { config: ResponsePolicy }
 export type ResponsePreview = {
   decision: 'normal_subscription' | 'http_error' | 'notice_200'
   status: number; matched_rule_id: string | null; language: PolicyLanguage
@@ -44,14 +39,9 @@ export const REASON_LABELS: Record<string, string> = {
   invalid_link: 'Ссылка не найдена или отозвана',
   rate_limited: 'Превышена частота обновления',
   access_denied: 'Другой технический запрет',
-  external_device_limit: 'Внешний сервис: лимит устройств',
-  external_access_denied: 'Внешний сервис: доступ запрещён',
-  bot_unavailable: 'Внешняя проверка недоступна (только будущий контракт)',
 }
 export function reasonLabel(reason: string): string {
-  return reason.startsWith('external:')
-    ? `Внешний код: ${reason.slice('external:'.length)}`
-    : REASON_LABELS[reason] ?? reason
+  return REASON_LABELS[reason] ?? reason
 }
 export const LANGUAGE_LABELS: Record<PolicyLanguage, string> = {
   ru: 'Русский', en: 'English', fa: 'فارسی', zh: '中文',
@@ -96,7 +86,7 @@ export function responsePolicyErrors(
     const headers = rule.response_headers ?? {}
     if (Object.keys(headers).length > 16 || Object.entries(headers).some(([name, value]) =>
       !/^[A-Za-z][A-Za-z0-9-]{0,63}$/.test(name) ||
-      /^(announce|subscription-userinfo|cache-control|content-type|content-length|content-encoding|content-disposition|connection|transfer-encoding|authorization|proxy-authorization|cookie|set-cookie|www-authenticate|location|host|server|date|x-content-type-options)$/i.test(name) ||
+      /^(announce|subscription-userinfo|cache-control|content-type|content-length|content-encoding|content-disposition|connection|transfer-encoding|authorization|proxy-authorization|cookie|set-cookie|www-authenticate|location|host|server|date|x-content-type-options|content-security-policy)$/i.test(name) ||
       /^(proxy-|x-forwarded-|x-accel-|access-control-)/i.test(name) ||
       !value.trim() || value.length > 256 || /[^\x20-\x7E]|[{}]/.test(value),
     ) || new Set(Object.keys(headers).map(name => name.toLowerCase())).size !== Object.keys(headers).length) {
@@ -120,7 +110,5 @@ export function responsePolicyErrors(
       }
     }
   }
-  if (policy.external_denial_codes.some(code => !/^[A-Z][A-Z0-9_]{0,63}$/.test(code))) errors.push(translate('invalidCode', 'Некорректный внешний код'))
-  if (policy.external_denial_codes.some(code => ['ALLOW', 'OK', 'BOT_ERROR', 'ACCESS_GRANTED'].includes(code))) errors.push(translate('unsafeCode', 'Коды успешного допуска/сбоя не могут означать отказ'))
   return errors
 }

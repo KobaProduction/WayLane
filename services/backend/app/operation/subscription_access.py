@@ -29,11 +29,10 @@ async def update_subscription_access(
     db: AsyncSession, body: SubscriptionAccessSnapshot,
 ) -> SubscriptionAccessSnapshot:
     """Validate device endpoints and publish only after an atomic commit."""
-    devices = body.config.devices
+    devices = body.config.device_events
     try:
-        for url in (devices.webhook_url, devices.device_check_url):
-            if url:
-                validate_webhook_url(url)
+        if devices.webhook_url:
+            validate_webhook_url(devices.webhook_url)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
     if devices.webhook_enabled and not devices.webhook_url:

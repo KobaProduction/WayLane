@@ -75,7 +75,7 @@ export function SettingsProvider({ activeTab, children }: { activeTab: string; c
   })
   const settings = useMemo(
     () => activeTab === 'subscriptions'
-      ? accessSnapshot ? { subscription: accessSnapshot.config.delivery } : undefined
+      ? accessSnapshot ? { subscription: accessSnapshot.config } : undefined
       : nativeSettings,
     [activeTab, accessSnapshot, nativeSettings],
   )
@@ -159,7 +159,11 @@ export function SettingsProvider({ activeTab, children }: { activeTab: string; c
         try {
           const saved = await saveSubscriptionAccess({
             ...accessSnapshot,
-            config: { ...accessSnapshot.config, delivery: subscription },
+            config: {
+              ...accessSnapshot.config, ...subscription,
+              response_policy: accessSnapshot.config.response_policy,
+              device_events: accessSnapshot.config.device_events,
+            },
           })
           queryClient.setQueryData(accessQueryKey, saved)
           queryClient.invalidateQueries({ queryKey: getGetSettingsQueryKey() })
