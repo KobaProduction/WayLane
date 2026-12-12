@@ -17,6 +17,8 @@ test('native route preview distinguishes unknown/unassigned from deliberate DIRE
   assert.equal(nativeRoutingChoice(inbound), '')
   assert.equal(nativeRoutingDestination({ ...inbound, mode: 'direct' }, groups), 'DIRECT')
   assert.equal(nativeRoutingDestination({ ...inbound, mode: 'custom', editable: false }, groups), 'Сложное правило')
+  assert.equal(nativeRoutingDestination({ ...inbound, mode: 'anti-dpi-auto', editable: false }, groups), 'AUTO Anti-DPI · DIRECT')
+  assert.equal(nativeRoutingChoice({ ...inbound, mode: 'anti-dpi-auto', editable: false }), '')
   assert.equal(nativeRoutingChoice({ ...inbound, mode: 'custom' }), '')
 })
 

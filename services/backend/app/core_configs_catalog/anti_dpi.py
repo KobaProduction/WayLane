@@ -365,7 +365,7 @@ def _safe_https_host(value: str) -> str:
     return hostname.lower()
 
 
-def _is_managed_auto(rule: dict) -> bool:
+def is_managed_automatic_rule(rule: dict) -> bool:
     if (not isinstance(rule, dict) or set(rule) != {"conditions", "action", "client_chain", "anti_dpi_auto"}
             or rule.get("action") != "allow" or rule.get("client_chain") != "direct"):
         return False
@@ -401,7 +401,7 @@ def configure_automatic(entries: list[dict], *, inbound: str, target: str,
     rules = listener.get("rules")
     if not isinstance(rules, list):
         raise AntiDpiError("Automatic Anti-DPI requires native rules")
-    managed = [i for i, rule in enumerate(rules) if _is_managed_auto(rule)]
+    managed = [i for i, rule in enumerate(rules) if is_managed_automatic_rule(rule)]
     if len(managed) > 1 or (managed and managed[0] != 0):
         raise AntiDpiError("Advanced native Anti-DPI rules require native editor")
     if managed:
@@ -462,7 +462,7 @@ def public_overview(entries: list[dict]) -> dict:
          "transport": rule["anti_dpi_auto"].get("transport", "https"),
          "profiles": list(rule["anti_dpi_auto"].get("profiles", []))}
         for entry in entries if isinstance(entry.get("name"), str)
-        for rule in entry.get("rules", []) if _is_managed_auto(rule)
+        for rule in entry.get("rules", []) if is_managed_automatic_rule(rule)
     ]
     return {"profiles": [{"name": name, "strategy": p.get("strategy", "unknown"),
                           "transport": STRATEGIES.get(p.get("strategy"), ("unknown",))[0],

@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from ipaddress import IPv4Address, ip_address, ip_network
 from typing import Any
 
+from app.core_configs_catalog.anti_dpi import is_managed_automatic_rule
+
 
 @dataclass(frozen=True)
 class SavedConfigSummary:
@@ -223,6 +225,17 @@ def _native_public_group_paths(entry: dict) -> list[dict]:
     return result
 
 
+def _native_managed_auto_route(entry: dict) -> bool:
+    """Recognize an editor-managed Auto Anti-DPI route without exposing rules."""
+    rules = entry.get("rules")
+    if not isinstance(rules, list) or len(rules) != 2 or not is_managed_automatic_rule(rules[0]):
+        return False
+    fallback = rules[1]
+    if not isinstance(fallback, dict) or _native_route_rule({"rules": [fallback]}) is None:
+        return False
+    return fallback.get("client_chain") in ({"protocol": {"type": "direct"}}, "direct")
+
+
 def public_native_routes(entries: list[dict]) -> dict:
     """Build a credential-free routing topology for the PasarGuard editor."""
     groups = [{
@@ -247,7 +260,8 @@ def public_native_routes(entries: list[dict]) -> dict:
         chain = rule.get("client_chain") if rule is not None else None
         mode = ("group" if isinstance(chain, str) else
                 "unassigned" if rule is not None and chain is None else
-                "direct" if rule is not None else "custom")
+                "direct" if rule is not None else
+                "anti-dpi-auto" if _native_managed_auto_route(entry) else "custom")
         inbounds.append({
             "name": entry["name"],
             "protocol": protocol.get("type", "unknown") if isinstance(protocol, dict) else "unknown",

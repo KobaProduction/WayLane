@@ -93,6 +93,10 @@ def test_anti_dpi_automatic_https_and_http3_are_transport_scoped_and_reversible(
     }
     assert rules[1] == original[1]["rules"][0]
     assert validate_native_entries(next_, {}) == ["tcp-socks", "udp-socks"]
+    auto_route = next(item for item in public_native_routes(next_)["inbounds"]
+                      if item["name"] == "tcp-socks")
+    assert auto_route["mode"] == "anti-dpi-auto" and not auto_route["editable"]
+    assert auto_route["group_name"] is None
     overview = anti_dpi.public_overview(next_)
     assert overview["automatic"] == [{"inbound": "tcp-socks", "transport": "https",
                                       "profiles": ["tls-small", "tls-large"]}]
@@ -285,6 +289,8 @@ def test_anti_dpi_nested_reference_maps_and_custom_automatic_rules_do_not_get_ov
     }, imported[1]["rules"][0]]
     projection = anti_dpi.public_overview(imported)
     assert projection["automatic"] == []
+    assert next(item for item in public_native_routes(imported)["inbounds"]
+                if item["name"] == "in-a")["mode"] == "custom"
     assert "external-ca-reference" not in json.dumps(projection)
     with pytest.raises(anti_dpi.AntiDpiError, match="DIRECT fallback"):
         anti_dpi.configure_automatic(imported, inbound="in-a", target="https://owned.example/health",

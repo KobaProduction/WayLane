@@ -34,6 +34,7 @@ export function BlazeCoreRoutingTopology({ graph }: { graph: NativeRoutingGraph 
         const hasTarget = item.mode === 'group' && !!group
         const label = hasTarget ? group.name : item.mode === 'direct' ? 'DIRECT'
           : item.mode === 'unassigned' ? tr('topologyUnassigned') : item.mode === 'custom' ? tr('topologyComplex')
+          : item.mode === 'anti-dpi-auto' ? tr('routeAntiDpiAuto')
           : tr('topologyMissingGroup')
         return <div key={item.name} role="listitem" className="min-w-0 rounded-md border p-3">
           <div className="flex min-w-0 items-center gap-2 text-sm">
@@ -68,6 +69,10 @@ export function BlazeCoreRoutingTopology({ graph }: { graph: NativeRoutingGraph 
           {(item.missing_group || item.mode === 'unassigned') && <p role="status" className="mt-2 flex items-center gap-2 border-t pt-2 text-xs text-destructive">
             <ShieldAlert className="size-3.5 shrink-0" aria-hidden />
             {item.missing_group ? tr('topologyDangling', { name: item.group_name ?? '' }) : tr('topologyNoRoute')}
+          </p>}
+          {item.mode === 'anti-dpi-auto' && <p className="mt-2 flex gap-2 border-t pt-2 text-xs text-muted-foreground">
+            <Network className="size-3.5 shrink-0" aria-hidden />
+            {tr('routeAntiDpiDescription')}
           </p>}
           {item.mode === 'custom' && <p className="mt-2 flex gap-2 border-t pt-2 text-xs text-muted-foreground">
             <Network className="size-3.5 shrink-0" aria-hidden />

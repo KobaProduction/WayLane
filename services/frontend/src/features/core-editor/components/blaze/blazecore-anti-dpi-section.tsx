@@ -94,7 +94,6 @@ export function BlazeCoreAntiDpiSection({ configId, revision, canEdit, inbounds,
   }) ?? []
   const visibleInbounds = inbounds.filter(item => item.mode === 'direct' ||
     overview?.automatic.some(entry => entry.inbound === item.name))
-  const configured = overview?.automatic.find(item => item.inbound === autoInbound)
 
   function resetProfile() {
     setEditProfile(null)
@@ -199,6 +198,22 @@ export function BlazeCoreAntiDpiSection({ configId, revision, canEdit, inbounds,
     {error && <p role="alert" className="text-sm text-destructive">{tr('antiDpiLoadError')}</p>}
     {overview?.revision !== revision && overview && <p role="alert" className="text-xs text-destructive">{tr('outboundStale')}</p>}
     {overview && !loading && !error && <>
+      {overview.automatic.length > 0 && <div className="min-w-0 space-y-2 rounded-md border p-3">
+        <h4 className="text-sm font-semibold">{tr('antiDpiConfiguredAutomatic')}</h4>
+        {overview.automatic.map(item => <div key={item.inbound}
+          className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm">
+          <div className="min-w-0 space-y-1">
+            <span className="block break-all font-medium">{item.inbound} · {item.transport.toUpperCase()}</span>
+            <span className="block break-words text-xs text-muted-foreground">
+              {tr('antiDpiConfigured', { profiles: item.profiles.join(', ') })}
+            </span>
+          </div>
+          <Button type="button" size="sm" variant="outline" disabled={!canWrite || dirty}
+            onClick={() => setDeleteTarget({ kind: 'automatic', name: item.inbound })}>
+            {tr('antiDpiDisable')}
+          </Button>
+        </div>)}
+      </div>}
       <details className="min-w-0 space-y-3 rounded-md border p-3" open>
         <summary className="cursor-pointer text-sm font-semibold">{tr('antiDpiProfiles')}</summary>
         <div className="space-y-2 pt-2">
@@ -310,12 +325,6 @@ export function BlazeCoreAntiDpiSection({ configId, revision, canEdit, inbounds,
               <Input dir="ltr" placeholder="https://owned.example/health" value={autoTarget}
                 disabled={!canWrite} onChange={event => setAutoTarget(event.target.value)} /></label>
           </div>
-          {configured && <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-xs">
-            <span>{tr('antiDpiConfigured', { profiles: configured.profiles.join(', ') })} · {configured.transport}</span>
-            <Button type="button" size="sm" variant="outline" disabled={!canWrite || dirty}
-              onClick={() => setDeleteTarget({ kind: 'automatic', name: configured.inbound })}>
-              {tr('antiDpiDisable')}</Button>
-          </div>}
           <div className="space-y-2">
             <p className="text-sm font-medium">{tr('antiDpiAutoCandidates')}</p>
             {autoCandidates.length === 0 && <p className="text-xs text-muted-foreground">{tr('antiDpiNoAutoCandidates')}</p>}

@@ -12,16 +12,18 @@ export type NativeInboundRoute = {
   name: string
   protocol: string
   editable: boolean
-  mode: 'direct' | 'group' | 'unassigned' | 'custom'
+  mode: 'direct' | 'group' | 'unassigned' | 'custom' | 'anti-dpi-auto'
   group_name: string | null
   missing_group: boolean
 }
 export type NativeRoutingGraph = { id: string; revision: number; inbounds: NativeInboundRoute[]; groups: NativeGroup[] }
 
-export function nativeRoutingDestination(item: NativeInboundRoute, groups: readonly NativeGroup[]): string {
+export function nativeRoutingDestination(item: NativeInboundRoute, groups: readonly NativeGroup[],
+                                         automaticLabel = 'AUTO Anti-DPI · DIRECT'): string {
   if (item.mode === 'direct') return 'DIRECT'
   if (item.mode === 'unassigned') return 'Маршрут не указан'
   if (item.mode === 'custom') return 'Сложное правило'
+  if (item.mode === 'anti-dpi-auto') return automaticLabel
   const target = groups.find(group => group.name === item.group_name)
   return target ? `${target.name} · ${target.protocols.join(' / ') || target.strategy}` : `Нет группы: ${item.group_name ?? '—'}`
 }
@@ -29,7 +31,7 @@ export function nativeRoutingDestination(item: NativeInboundRoute, groups: reado
 export function nativeRoutingChoice(item: NativeInboundRoute): string {
   if (item.mode === 'group') return `group:${item.group_name ?? ''}`
   if (item.mode === 'direct') return 'direct'
-  return '' // Unassigned is not equivalent to DIRECT. Custom rules cannot be edited.
+  return '' // Unassigned and managed automatic routes must never be treated as editable DIRECT.
 }
 
 export function nativeRoutingUpdate(revision: number, choice: string, groups: readonly NativeGroup[]): {

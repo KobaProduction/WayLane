@@ -61,7 +61,7 @@ export function BlazeCoreRoutingSection({ configId, revision, canEdit, onSaved, 
     { accessorKey: 'name', header: tr('routeInbound'), cell: ({ row }) => <span className="break-all font-medium">{row.original.name}</span> },
     { accessorKey: 'protocol', header: tr('routeProtocol'), cell: ({ row }) => <Badge variant="outline">{row.original.protocol.toUpperCase()}</Badge> },
     { id: 'arrow', header: tr('routePath'), cell: () => <ArrowRight className="size-4 text-muted-foreground" aria-label={tr('topologyTo')} /> },
-    { id: 'destination', header: tr('routeEgress'), cell: ({ row }) => <span className="break-words text-sm">{nativeRoutingDestination(row.original, graph?.groups ?? [])}</span> },
+    { id: 'destination', header: tr('routeEgress'), cell: ({ row }) => <span className="break-words text-sm">{nativeRoutingDestination(row.original, graph?.groups ?? [], tr('routeAntiDpiAuto'))}</span> },
   ], [graph?.groups, t])
 
   function openRow(item: NativeInboundRoute) {
@@ -175,12 +175,18 @@ export function BlazeCoreRoutingSection({ configId, revision, canEdit, onSaved, 
     <AlertDialog open={inspection !== null} onOpenChange={open => { if (!open) setInspection(null) }}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>{tr('routeComplexTitle', { name: inspection?.name ?? '' })}</AlertDialogTitle>
+          <AlertDialogTitle>{inspection?.mode === 'anti-dpi-auto'
+            ? tr('routeAntiDpiTitle', { name: inspection.name })
+            : tr('routeComplexTitle', { name: inspection?.name ?? '' })}</AlertDialogTitle>
           <AlertDialogDescription>
-            {tr('routeComplexDescription')}
+            {tr(inspection?.mode === 'anti-dpi-auto' ? 'routeAntiDpiDescription' : 'routeComplexDescription')}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <AlertDialogFooter><AlertDialogCancel>{tr('routeClose')}</AlertDialogCancel></AlertDialogFooter>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{tr('routeClose')}</AlertDialogCancel>
+          {inspection?.mode === 'anti-dpi-auto' && <Button type="button" size="sm"
+            onClick={() => { setInspection(null); onNavigateOutbounds() }}>{tr('routeManageOutbounds')}</Button>}
+        </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
   </section>

@@ -13,6 +13,12 @@ test('Native Anti-DPI editor belongs to Outbounds and uses revisioned protected 
   assert.ok(editor.includes('/anti-dpi'))
   assert.ok(editor.includes('expected_revision: revision'))
   assert.ok(editor.includes('antiDpiAutomatic'))
+  assert.ok(editor.includes('overview.automatic.map(item =>'))
+  const routing = readBlaze('blazecore-routing-section.tsx')
+  assert.ok(routing.includes('routeAntiDpiDescription'))
+  assert.ok(routing.includes('routeAntiDpiAuto'))
+  assert.ok(editor.includes('antiDpiConfiguredAutomatic'))
+  assert.ok(editor.includes("setDeleteTarget({ kind: 'automatic', name: item.inbound })"))
   assert.ok(editor.includes('antiDpiManual'))
   assert.ok(editor.includes('manualTcpProfile'))
   assert.ok(editor.includes('manualUdpProfile'))
@@ -31,6 +37,8 @@ test('Anti-DPI settings and source limits are translated in all supported editor
       'antiDpiTitle', 'antiDpiDescription', 'antiDpiProfiles', 'antiDpiStrategy',
       'antiDpiOptions', 'antiDpiManual', 'antiDpiAutomatic', 'antiDpiProbeTarget',
       'antiDpiAutoCandidates', 'antiDpiFallback', 'antiDpiSaveAutomatic', 'antiDpiApplyWarning',
+      'antiDpiConfiguredAutomatic',
+      'routeAntiDpiAuto', 'routeAntiDpiTitle', 'routeAntiDpiDescription',
       'antiDpiDeleteDescription', 'antiDpiFailed',
     ]) {
       assert.ok(blaze[key], `${language}: ${key}`)
