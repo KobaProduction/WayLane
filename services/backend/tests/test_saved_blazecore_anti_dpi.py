@@ -279,6 +279,56 @@ def test_anti_dpi_saved_core_cas_ciphertext_and_node_separation(tmp_path, monkey
     asyncio.run(exercise())
 
 
+def test_anti_dpi_strategy_parameters_match_native_schema_limits_and_conflicts():
+    invalid = (
+        ("quic_initial_repeat", {"repeat_window_ms": 301}),
+        ("quic_initial_repeat", {"max_repeat_payload_bytes": 32769}),
+        ("quic_initial_repeat", {"repeat_delay_ms": 101}),
+        ("quic_initial_repeat", {"repeat_hop_limit": 256}),
+        ("quic_initial_reorder", {"hold_ms": 101}),
+        ("quic_initial_reorder", {"max_initial_datagrams": 5}),
+        ("quic_initial_reorder", {"initial_order": [1]}),
+        ("quic_initial_reorder", {"inter_send_delay_ms": 51}),
+        ("http_host_case", {"host_padding_bytes": 2049}),
+        ("http_host_case", {"trim_host_ows": True, "move_host_space_to_user_agent": True}),
+        ("http_host_case", {}),
+        ("tcp_write_split", {"first_write_bytes": 32, "additional_write_boundaries": [16]}),
+        ("tcp_hostname_split", {"points": ["start", "middle", "end"],
+                                 "write_offsets": [10, 20, 30, 40, 50, 60]}),
+        ("tls_record_split", {"record_split_offsets": [1, 2, 3, 4, 5, 6, 7, 8],
+                               "sni_split": ["start"]}),
+        ("tls_record_split", {"sni_split": ["http_method_end"]}),
+        ("tls_record_split", {"sni_split": ["middle", "middle"]}),
+        ("tcp_hostname_split", {"points": ["unknown_marker"]}),
+        ("tcp_hostname_split", {"points": ["dns_label_start:128"]}),
+        ("tcp_hostname_split", {"points": ["tls_extension_start:65536"]}),
+        ("tcp_hostname_split", {"points": ["middle", "middle"]}),
+        ("tcp_hostname_split", {"points": ["dns_label_start:01", "dns_label_start:1"]}),
+        ("tcp_hostname_split", {"points": ["start+01", "start+1"]}),
+        ("tcp_hostname_split", {"points": "middle"}),
+        ("quic_initial_reorder", {"inter_send_delay_ms": 0}),
+    )
+    for strategy, options in invalid:
+        with pytest.raises(anti_dpi.AntiDpiError):
+            anti_dpi.profile_definition(strategy, options)
+
+    valid_reorder = anti_dpi.profile_definition("quic_initial_reorder", {
+        "max_initial_datagrams": 3, "initial_order": [3, 1, 2], "hold_ms": 100,
+        "inter_send_delay_ms": 50,
+    })
+    assert valid_reorder["initial_order"] == [3, 1, 2]
+    valid_markers = anti_dpi.profile_definition("tcp_hostname_split", {
+        "points": ["tls_extension_start:43+1", "dns_label_middle:2-1"],
+    })
+    assert valid_markers["points"] == ["tls_extension_start:43+1", "dns_label_middle:2-1"]
+    valid_pipeline = anti_dpi.profile_definition("tcp_pipeline", {
+        "prepare": {"strategy": "http_host_case", "host_spelling": "hOsT"},
+        "tcp_hostname_split": {"points": ["middle"], "write_offsets": [12, 24]},
+    })
+    assert valid_pipeline["prepare"]["host_spelling"] == "hOsT"
+    assert valid_pipeline["tcp_hostname_split"]["write_offsets"] == [12, 24]
+
+
 def test_anti_dpi_pipeline_overrides_defaults_without_two_write_steps():
     selected = anti_dpi.profile_definition("tcp_pipeline", {
         "prepare": {"strategy": "tls_client_hello_coalesce"},

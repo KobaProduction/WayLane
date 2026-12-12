@@ -5,7 +5,8 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Textarea } from '@/components/ui/textarea'
+import { BlazeCoreAntiDpiProfileOptions } from './anti-dpi-profile-options'
+import { validateAntiDpiStrategyOptions } from '../../kit/blaze-anti-dpi-validation'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { $fetch } from '@/service/http'
@@ -54,6 +55,13 @@ export function BlazeCoreAntiDpiSection({ configId, revision, canEdit, inbounds,
   const [profileStrategy, setProfileStrategy] = useState('tls_record_split')
   const [profileOptions, setProfileOptions] = useState(() => JSON.stringify({ record_split_offsets: [4] }, null, 2))
   const [profileTouched, setProfileTouched] = useState(false)
+  const [profileFieldErrors, setProfileFieldErrors] = useState<Record<string, boolean>>({})
+  const [profileEditorGeneration, setProfileEditorGeneration] = useState(0)
+  const handleProfileFieldValidity = useCallback((field: string, valid: boolean) => {
+    setProfileFieldErrors(current => current[field] === valid
+      ? current : { ...current, [field]: valid })
+  }, [])
+  const handleProfileDraftChange = useCallback(() => setProfileTouched(true), [])
   const [manualName, setManualName] = useState('')
   const [manualEditing, setManualEditing] = useState<string | null>(null)
   const [manualDraft, setManualDraft] = useState(emptyManualBindingDraft)
@@ -91,6 +99,8 @@ export function BlazeCoreAntiDpiSection({ configId, revision, canEdit, inbounds,
         ? value as Record<string, unknown> : null
     } catch { return null }
   }, [profileOptions])
+  const profileOptionsValid = !!parsedOptions && Object.values(profileFieldErrors).every(Boolean) &&
+    validateAntiDpiStrategyOptions(profileStrategy, parsedOptions)
   const autoCandidates = overview?.profiles.filter(profile => {
     const kind = overview.strategies.find(item => item.id === profile.strategy)
     return !!kind?.automatic && kind.transport === (autoTransport === 'https' ? 'tcp' : 'udp')
@@ -99,11 +109,13 @@ export function BlazeCoreAntiDpiSection({ configId, revision, canEdit, inbounds,
     overview?.automatic.some(entry => entry.inbound === item.name))
 
   function resetProfile() {
+    setProfileEditorGeneration(current => current + 1)
     setEditProfile(null)
     setProfileName('')
     setProfileStrategy('tls_record_split')
     setProfileOptions(JSON.stringify({ record_split_offsets: [4] }, null, 2))
     setProfileTouched(false)
+    setProfileFieldErrors({})
   }
   function selectProfile(profile: Profile) {
     setEditProfile(profile.name)
@@ -111,12 +123,14 @@ export function BlazeCoreAntiDpiSection({ configId, revision, canEdit, inbounds,
     setProfileStrategy(profile.strategy)
     setProfileOptions(JSON.stringify(profile.options, null, 2))
     setProfileTouched(false)
+    setProfileFieldErrors({})
   }
   function chooseStrategy(value: string) {
     const definition = overview?.strategies.find(item => item.id === value)
     if (!definition) return
     setProfileStrategy(value)
     setProfileOptions(JSON.stringify(definition.defaults, null, 2))
+    setProfileFieldErrors({})
     setProfileTouched(true)
   }
   function resetAuto() {
@@ -141,7 +155,7 @@ export function BlazeCoreAntiDpiSection({ configId, revision, canEdit, inbounds,
   }
 
   async function saveProfile() {
-    if (!canWrite || !parsedOptions || !selectedKind || !profileName.trim() ||
+    if (!canWrite || !parsedOptions || !profileOptionsValid || !selectedKind || !profileName.trim() ||
         (editProfile && !profileTouched)) return
     const success = await mutate(
       editProfile ? `${endpoint}/profiles/${encodeURIComponent(editProfile)}` : `${endpoint}/profiles`,
@@ -232,7 +246,8 @@ export function BlazeCoreAntiDpiSection({ configId, revision, canEdit, inbounds,
           {overview.profiles.length === 0 && <p className="text-xs text-muted-foreground">{tr('antiDpiNoProfiles')}</p>}
           {overview.profiles.map(profile => <div key={profile.name}
             className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm">
-            <div className="min-w-0 break-all">{profile.name} · {profile.strategy} · {profile.transport.toUpperCase()}</div>
+            <div className="min-w-0 break-words">{profile.name} · {overview.strategies.some(item => item.id === profile.strategy)
+              ? tr(`antiDpiStrategy_${profile.strategy}`) : profile.strategy} · {profile.transport.toUpperCase()}</div>
             <div className="flex gap-2">
               <Button type="button" size="sm" variant="outline" disabled={!canWrite || dirty}
                 onClick={() => selectProfile(profile)}>{tr('antiDpiEdit')}</Button>
@@ -251,22 +266,25 @@ export function BlazeCoreAntiDpiSection({ configId, revision, canEdit, inbounds,
               <Select value={profileStrategy} disabled={!canWrite} onValueChange={chooseStrategy}>
                 <SelectTrigger aria-label={tr('antiDpiStrategy')}><SelectValue /></SelectTrigger>
                 <SelectContent>{overview.strategies.map(item => <SelectItem key={item.id} value={item.id}>
-                  {item.id} · {item.transport.toUpperCase()}
+                  {tr(`antiDpiStrategy_${item.id}`)} · {item.transport.toUpperCase()}
                 </SelectItem>)}</SelectContent>
               </Select>
             </label>
-            <label className="block min-w-0 space-y-1 text-sm sm:col-span-2"><span>{tr('antiDpiOptions')}</span>
-              <Textarea rows={5} dir="ltr" className="font-mono text-xs" value={profileOptions}
-                disabled={!canWrite} onChange={event => {
-                  setProfileOptions(event.target.value)
-                  setProfileTouched(true)
-                }} />
-            </label>
+            <div className="min-w-0 space-y-2 sm:col-span-2">
+              <h4 className="text-sm font-medium">{tr('antiDpiOptions')}</h4>
+              {parsedOptions && <BlazeCoreAntiDpiProfileOptions key={`${profileEditorGeneration}:${editProfile ?? 'new'}:${profileStrategy}`}
+                strategy={profileStrategy} options={parsedOptions} strategies={overview.strategies}
+                disabled={!canWrite} tr={tr}
+                onChange={value => { setProfileOptions(JSON.stringify(value, null, 2)); setProfileTouched(true) }}
+                onValidityChange={handleProfileFieldValidity} onDraftChange={handleProfileDraftChange} />}
+            </div>
           </div>
+          {parsedOptions && !profileOptionsValid && Object.values(profileFieldErrors).every(Boolean) &&
+            <p role="alert" className="text-xs text-destructive">{tr('antiDpiFieldInvalid')}</p>}
           {parsedOptions === null && <p role="alert" className="text-xs text-destructive">{tr('nativeInvalidJson')}</p>}
           <p className="text-xs text-muted-foreground">{tr('antiDpiOptionsHint')}</p>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" size="sm" disabled={!canWrite || !parsedOptions || !profileName.trim() ||
+            <Button type="button" size="sm" disabled={!canWrite || !selectedKind || !parsedOptions || !profileOptionsValid || !profileName.trim() ||
               (!!editProfile && !profileTouched)} onClick={() => void saveProfile()}>
               {tr(editProfile ? 'antiDpiUpdateProfile' : 'antiDpiAddProfile')}
             </Button>
@@ -402,7 +420,7 @@ export function BlazeCoreAntiDpiSection({ configId, revision, canEdit, inbounds,
                 !autoProfiles.includes(profile.name) && autoProfiles.length >= 4}
                 onCheckedChange={checked => setAutoProfiles(current => checked
                   ? [...current, profile.name] : current.filter(item => item !== profile.name))} />
-              <span className="break-all">{profile.name} · {profile.strategy}</span>
+              <span className="break-all">{profile.name} · {tr(`antiDpiStrategy_${profile.strategy}`)}</span>
             </label>)}
           </div>
           <label className="block max-w-lg space-y-1 text-sm"><span>{tr('antiDpiFallback')}</span>

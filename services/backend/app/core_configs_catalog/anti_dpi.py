@@ -84,6 +84,44 @@ def _checked_name(name: str) -> str:
     return name
 
 
+_NAMED_SPLIT_MARKERS = frozenset({
+    "start", "middle", "end", "sni_extension_data_start",
+    "tls_client_hello_start", "tls_client_hello_end", "tls_cipher_suites_start",
+    "tls_extensions_start", "http_method_end", "http_request_target_start",
+    "http_request_target_end", "http_host_header_start",
+})
+
+
+def _split_marker_identity(value: str) -> tuple[str, str, int] | None:
+    suffix = re.search(r"([+-])([0-9]+)\Z", value)
+    base = value
+    sign = ""
+    displacement = 0
+    if suffix:
+        sign = suffix.group(1)
+        displacement = int(suffix.group(2))
+        if not 1 <= displacement <= 65535:
+            return None
+        base = value[:suffix.start()]
+    if base in _NAMED_SPLIT_MARKERS:
+        canonical = base
+    else:
+        extension = re.fullmatch(r"tls_extension_start:([0-9]+)", base)
+        if extension and int(extension.group(1)) <= 65535:
+            canonical = f"tls_extension_start:{int(extension.group(1))}"
+        else:
+            label = re.fullmatch(r"dns_label_(start|middle|end):([0-9]+)", base)
+            if not label or not 1 <= int(label.group(2)) <= 127:
+                return None
+            canonical = f"dns_label_{label.group(1)}:{int(label.group(2))}"
+    return canonical, sign, displacement
+
+
+def _valid_split_marker(value: str, *, allow_http: bool) -> bool:
+    identity = _split_marker_identity(value)
+    return identity is not None and (allow_http or not identity[0].startswith("http_"))
+
+
 def profile_definition(strategy: str, options: dict) -> dict:
     if strategy not in STRATEGIES:
         raise AntiDpiError("Anti-DPI strategy is not supported by this visual editor")
@@ -152,13 +190,14 @@ def profile_definition(strategy: str, options: dict) -> dict:
     for key in ("points", "sni_split"):
         if key not in result:
             continue
+        if key == "points" and not isinstance(result[key], list):
+            raise AntiDpiError("TCP hostname split points must be a list")
         values = result[key] if isinstance(result[key], list) else [result[key]]
-        if (not 1 <= len(values) <= 8 or any(
-            not isinstance(value, str) or not 1 <= len(value) <= 63
-            or not re.fullmatch(r"[a-z][a-z0-9_:+-]*", value, flags=re.ASCII)
-            for value in values
-        )):
-            raise AntiDpiError("Anti-DPI split markers require 1–8 supported marker names")
+        if (not 1 <= len(values) <= 8
+                or any(not isinstance(value, str) or not 1 <= len(value) <= 63 for value in values)
+                or any(not _valid_split_marker(value, allow_http=key == "points") for value in values)
+                or len({_split_marker_identity(value) for value in values}) != len(values)):
+            raise AntiDpiError("Anti-DPI split markers require 1–8 unique native marker names")
     if result["strategy"] == "tls_record_split" and "client_hello_chunk_bytes" in result:
         if ("record_split_offsets" in options or "sni_split" in options
                 or not isinstance(result["client_hello_chunk_bytes"], int)
@@ -185,8 +224,54 @@ def profile_definition(strategy: str, options: dict) -> dict:
         raise AntiDpiError("QUIC Initial order must be a bounded permutation")
     if "repeat_copies" in result and (type(result["repeat_copies"]) is not int or result["repeat_copies"] not in {1, 2}):
         raise AntiDpiError("Anti-DPI repeat copies must be 1 or 2")
-    if "repeat_delay_ms" in result and (type(result["repeat_delay_ms"]) is not int or not 1 <= result["repeat_delay_ms"] <= 255):
-        raise AntiDpiError("Anti-DPI repeat delay must be 1–255 ms")
+    if "repeat_delay_ms" in result and (type(result["repeat_delay_ms"]) is not int or not 1 <= result["repeat_delay_ms"] <= 100):
+        raise AntiDpiError("Anti-DPI repeat delay must be 1–100 ms")
+    if "repeat_window_ms" in result and result["repeat_window_ms"] > 300:
+        raise AntiDpiError("Anti-DPI repeat window must be 1–300 ms")
+    if "max_repeat_payload_bytes" in result and result["max_repeat_payload_bytes"] > 32768:
+        raise AntiDpiError("Anti-DPI repeat payload limit must be 1–32768 bytes")
+    if "repeat_hop_limit" in result and result["repeat_hop_limit"] > 255:
+        raise AntiDpiError("Anti-DPI repeat hop limit must be 1–255")
+    if "max_initial_datagrams" in result:
+        minimum = 2 if strategy == "quic_initial_reorder" else 1
+        if not minimum <= result["max_initial_datagrams"] <= 4:
+            raise AntiDpiError("Anti-DPI initial datagram count is outside the strategy limit")
+    if "hold_ms" in result and result["hold_ms"] > 100:
+        raise AntiDpiError("QUIC reorder hold must be 1–100 ms")
+    if "inter_send_delay_ms" in result and not 1 <= result["inter_send_delay_ms"] <= 50:
+        raise AntiDpiError("QUIC inter-send delay must be 1–50 ms")
+    if "host_padding_bytes" in result and result["host_padding_bytes"] > 2048:
+        raise AntiDpiError("HTTP Host padding must be 1–2048 bytes")
+    if "initial_order" in result:
+        count = result.get("max_initial_datagrams", 2)
+        if (len(result["initial_order"]) != count
+                or set(result["initial_order"]) != set(range(1, count + 1))):
+            raise AntiDpiError("QUIC Initial order must match max_initial_datagrams exactly")
+    if strategy == "tcp_write_split" and "additional_write_boundaries" in result:
+        first = result.get("first_write_bytes")
+        values = result["additional_write_boundaries"]
+        if first is None or len(values) > 7 or any(value <= first for value in values):
+            raise AntiDpiError("Additional TCP write boundaries must follow the first boundary (up to 8 total)")
+    if strategy == "tcp_hostname_split":
+        points = result.get("points", [])
+        points = points if isinstance(points, list) else [points]
+        if len(points) + len(result.get("write_offsets", [])) > 8:
+            raise AntiDpiError("TCP hostname split supports at most 8 combined boundaries")
+    if strategy == "tls_record_split":
+        markers = result.get("sni_split", [])
+        markers = markers if isinstance(markers, list) else [markers]
+        if len(markers) + len(result.get("record_split_offsets", [])) > 8:
+            raise AntiDpiError("TLS record split supports at most 8 combined boundaries")
+        if any(isinstance(marker, str) and marker.startswith("http_") for marker in markers):
+            raise AntiDpiError("TLS record split does not accept HTTP split markers")
+    if strategy == "http_host_case":
+        if result.get("trim_host_ows") and result.get("move_host_space_to_user_agent"):
+            raise AntiDpiError("trim_host_ows conflicts with move_host_space_to_user_agent")
+        if not any(result.get(key) for key in (
+            "host_spelling", "mix_domain_case", "trim_host_ows", "move_host_space_to_user_agent",
+            "host_trailing_dot", "host_trailing_tab", "host_padding_bytes",
+        )):
+            raise AntiDpiError("HTTP Host strategy requires at least one explicit setting")
     return result
 
 
