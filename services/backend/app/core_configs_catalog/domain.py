@@ -227,9 +227,9 @@ def public_native_routes(entries: list[dict]) -> dict:
     """Build a credential-free routing topology for the PasarGuard editor."""
     groups = [{
         "name": entry["client_group"],
-        "strategy": "anti-dpi Direct" if entry.get("client_chain") == "direct" and "anti_dpi" in entry
+        "strategy": "anti-dpi Direct" if "anti_dpi" in entry
                     else entry.get("type", "round-robin"),
-        "protocols": ["direct"] if entry.get("client_chain") == "direct"
+        "protocols": ["direct"] if "anti_dpi" in entry
                      else sorted(_native_egress_protocols(entry.get("client_chains", entry.get("client_chain")))),
         "default": entry.get("default") if isinstance(entry.get("default"), str) else None,
         "members": _native_named_members(entry),

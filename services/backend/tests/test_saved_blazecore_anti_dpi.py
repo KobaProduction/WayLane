@@ -45,10 +45,31 @@ def test_anti_dpi_manual_profile_is_native_global_plus_named_direct_outbound():
     assert "synthetic-password" not in json.dumps(anti_dpi.public_overview(with_manual))
     assert "global_settings" not in json.dumps(anti_dpi.public_overview(with_manual))
 
-    with_map = anti_dpi.create_direct_outbound(with_profile, name="direct-tcp-only", tcp="tls-small")
-    assert with_map[-1]["anti_dpi"] == {"tcp": "tls-small"}
-    assert validate_native_entries(with_map, {}) == ["in-a"]
-    assert "tls-small" in anti_dpi.public_overview(with_map)["manual"][0]["profile"]
+    tcp_only = anti_dpi.create_direct_outbound(with_profile, name="direct-tcp-only", tcp="tls-small")
+    assert tcp_only[-1]["anti_dpi"] == "tls-small"
+    assert validate_native_entries(tcp_only, {}) == ["in-a"]
+    assert "tls-small" in anti_dpi.public_overview(tcp_only)["manual"][0]["profile"]
+    tcp_udp = anti_dpi.upsert_profile(with_profile, name="quic-repeat", strategy="quic_initial_repeat",
+                                      options={})
+    both = anti_dpi.create_direct_outbound(tcp_udp, name="direct-dual", tcp="tls-small", udp="quic-repeat")
+    assert both[-1]["anti_dpi"] == {"tcp": "tls-small", "udp": "quic-repeat"}
+    assert validate_native_entries(both, {}) == ["in-a"]
+    for invalid_binding in ({"tcp": "tls-small"}, {"udp": "quic-repeat"},
+                            {"tcp": {"tls": {"action": "pass"}}}):
+        with pytest.raises(ValueError, match="requires a valid profile binding"):
+            validate_native_entries([*tcp_udp, {"client_group": "invalid", "client_chain": "direct",
+                                                "anti_dpi": invalid_binding}], {})
+    imported = [*tcp_udp, {"client_group": "nested-native", "client_chain": "direct",
+                           "anti_dpi": {"tcp": {"tls": "tls-small", "http": {"action": "pass"}},
+                                         "udp": {"quic": "quic-repeat", "unmatched": "reject"}}}]
+    assert validate_native_entries(imported, {}) == ["in-a"]
+    inline = deepcopy(imported)
+    inline[-1]["client_chain"] = {"protocol": {"type": "direct"},
+                                  "tcp_settings": {"no_delay": True}}
+    assert validate_native_entries(inline, {}) == ["in-a"]
+    assert public_native_routes(inline)["groups"][0]["strategy"] == "anti-dpi Direct"
+    with pytest.raises(anti_dpi.AntiDpiError, match="still used"):
+        anti_dpi.remove_profile(imported, "tls-small")
 
 
 def test_anti_dpi_automatic_https_and_http3_are_transport_scoped_and_reversible():
@@ -193,3 +214,79 @@ def test_anti_dpi_saved_core_cas_ciphertext_and_node_separation(tmp_path, monkey
             await engine.dispose()
 
     asyncio.run(exercise())
+
+
+def test_anti_dpi_pipeline_overrides_defaults_without_two_write_steps():
+    selected = anti_dpi.profile_definition("tcp_pipeline", {
+        "prepare": {"strategy": "tls_client_hello_coalesce"},
+        "tcp_hostname_split": {"points": ["sni_extension_data_start+1"]},
+    })
+    assert selected == {"strategy": "tcp_pipeline",
+                        "prepare": {"strategy": "tls_client_hello_coalesce"},
+                        "tcp_hostname_split": {"points": ["sni_extension_data_start+1"]}}
+    sni_only = anti_dpi.profile_definition("tls_record_split", {"sni_split": ["middle", "end-1"]})
+    assert "record_split_offsets" not in sni_only
+    assert sni_only["sni_split"] == ["middle", "end-1"]
+    with pytest.raises(anti_dpi.AntiDpiError):
+        anti_dpi.profile_definition("tcp_pipeline", {
+            "prepare": {"strategy": "tls_record_split", "private_key": "untrusted-hidden-key"},
+        })
+
+
+def test_anti_dpi_imported_nested_options_stay_private_and_updates_fail_closed():
+    source = [{"global_settings": {"anti_dpi_profiles": {
+        "imported": {"strategy": "tcp_pipeline",
+                     "prepare": {"strategy": "tls_record_split", "record_split_offsets": [4],
+                                 "private_key": "hidden-native-key"},
+                     "tcp_write_split": {"first_write_bytes": 32, "password": "hidden-native-password"}},
+        "invalid": {"strategy": "tcp_hostname_split", "points": ["secret.private.example"]},
+    }}}, listener("native-imported", 32311)]
+    summary = anti_dpi.public_overview(source)
+    payload = json.dumps(summary)
+    for private in ("hidden-native-key", "hidden-native-password", "secret.private.example"):
+        assert private not in payload
+    pipeline = next(p for p in summary["profiles"] if p["name"] == "imported")
+    assert pipeline["options"]["prepare"]["record_split_offsets"] == [4]
+    assert pipeline["options"]["tcp_write_split"] == {"first_write_bytes": 32}
+    invalid = next(p for p in summary["profiles"] if p["name"] == "invalid")
+    assert "points" not in invalid["options"]
+    with pytest.raises(anti_dpi.AntiDpiError, match="Unsupported existing native option"):
+        anti_dpi.upsert_profile(source, name="imported", strategy="tcp_pipeline",
+                                options=pipeline["options"], replace=True)
+    assert source[0]["global_settings"]["anti_dpi_profiles"]["imported"]["prepare"]["private_key"] == "hidden-native-key"
+
+
+def test_anti_dpi_nested_reference_maps_and_custom_automatic_rules_do_not_get_overwritten():
+    profile = anti_dpi.upsert_profile([listener("in-a", 32311)], name="tcp-safe",
+                                      strategy="tls_record_split", options={})
+    imported = deepcopy(profile)
+    imported.append({"client_group": "custom-direct", "client_chain": "direct",
+                     "anti_dpi": {"tcp": {"tls": "tcp-safe", "unmatched": "pass"}}})
+    assert validate_native_entries(imported, {}) == ["in-a"]
+    assert anti_dpi.public_overview(imported)["manual"][0]["profile"] == "protocol map"
+    malformed = deepcopy(imported)
+    malformed[-1]["anti_dpi"]["tcp"]["unmatched"] = ["secret-in-malformed-map"]
+    with pytest.raises(ValueError, match="profile binding"):
+        validate_native_entries(malformed, {})
+    with pytest.raises(anti_dpi.AntiDpiError, match="still used"):
+        anti_dpi.remove_profile(imported, "tcp-safe")
+    only_policy = deepcopy(profile)
+    only_policy[0]["global_settings"]["anti_dpi_profiles"]["pass"] = {"strategy": "tls_client_hello_coalesce"}
+    only_policy.append({"client_group": "tcp-unmatched", "client_chain": "direct",
+                        "anti_dpi": {"tcp": {"tls": "tcp-safe", "unmatched": "pass"}}})
+    # The policy action `pass` is not a reference to a profile named `pass`.
+    detached = anti_dpi.remove_profile(only_policy, "pass")
+    assert "pass" not in detached[0]["global_settings"]["anti_dpi_profiles"]
+    imported[1]["rules"] = [{
+        "conditions": {"all": [{"network": "tcp"}, {"domain": ["owned.example"]}]},
+        "action": "allow", "client_chain": "direct",
+        "anti_dpi_auto": {"target": "https://owned.example/health", "profiles": ["tcp-safe"],
+                          "ca_pem": "external-ca-reference"},
+    }, imported[1]["rules"][0]]
+    projection = anti_dpi.public_overview(imported)
+    assert projection["automatic"] == []
+    assert "external-ca-reference" not in json.dumps(projection)
+    with pytest.raises(anti_dpi.AntiDpiError, match="DIRECT fallback"):
+        anti_dpi.configure_automatic(imported, inbound="in-a", target="https://owned.example/health",
+                                     profiles=["tcp-safe"])
+    assert imported[1]["rules"][0]["anti_dpi_auto"]["ca_pem"] == "external-ca-reference"

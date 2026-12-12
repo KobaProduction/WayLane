@@ -56,15 +56,45 @@ def _native_name(value: Any, seen: set[str]) -> str:
     return value
 
 
+def _native_protocol_map(value: Any, lanes: set[str]) -> bool:
+    if not isinstance(value, dict) or set(value) - (lanes | {"unmatched"}):
+        return False
+    unmatched = value.get("unmatched", "pass")
+    if not isinstance(unmatched, str) or unmatched not in {"pass", "reject"}:
+        return False
+    choices = [value[key] for key in lanes if key in value]
+    return (any(isinstance(choice, str) for choice in choices)
+            and all(isinstance(choice, str) or isinstance(choice, dict)
+                    and set(choice) == {"action"} and choice["action"] in {"pass", "reject"}
+                    for choice in choices))
+
+
+def _native_anti_dpi_binding(value: Any) -> bool:
+    """Structural mirror of BlazeCore's string / TCP-map / UDP-map serde union."""
+    if isinstance(value, str):
+        return bool(value)
+    if not isinstance(value, dict) or not set(value) <= {"tcp", "udp"}:
+        return False
+    tcp, udp = value.get("tcp"), value.get("udp")
+    if isinstance(tcp, str) and isinstance(udp, str):
+        return bool(tcp and udp)
+    if isinstance(tcp, dict) and (udp is None or isinstance(udp, str)):
+        return _native_protocol_map(tcp, {"tls", "http"})
+    if isinstance(udp, dict) and (tcp is None or isinstance(tcp, str) or
+                                  _native_protocol_map(tcp, {"tls", "http"})):
+        return _native_protocol_map(udp, {"quic", "discord", "stun", "wireguard", "dtls"})
+    return False
+
+
 def _native_group(entry: NativeEntry) -> None:
     if "anti_dpi" in entry:
-        binding = entry["anti_dpi"]
-        valid_binding = (isinstance(binding, str) or isinstance(binding, dict)
-                         and bool(binding) and set(binding) <= {"tcp", "udp"}
-                         and all(isinstance(value, str) for value in binding.values()))
+        direct = entry.get("client_chain")
+        direct_only = direct == "direct" or (isinstance(direct, dict)
+                                              and isinstance(direct.get("protocol"), dict)
+                                              and direct["protocol"].get("type") == "direct")
         if (set(entry) != {"client_group", "client_chain", "anti_dpi"}
-                or entry.get("client_chain") != "direct" or not valid_binding):
-            raise ValueError("Anti-DPI named Direct outbound requires a scalar profile and one Direct hop")
+                or not direct_only or not _native_anti_dpi_binding(entry["anti_dpi"])):
+            raise ValueError("Anti-DPI named Direct outbound requires a valid profile binding and one Direct hop")
         return
     if set(entry) - NATIVE_GROUP_FIELDS:
         raise ValueError("Unsupported native client group fields")
@@ -176,24 +206,14 @@ def validate_native_entries(entries: list[NativeEntry], ports: dict[str, int]) -
             name = _native_name(entry.get("name"), seen_names)
             _native_listener(entry, sockets)
             listeners.append(name)
-    # Resolve scalar manual bindings against the same global profile registry.
-    from app.core_configs_catalog.anti_dpi import _profile_names
+    # A binding may be scalar, a two-transport map, or nested TCP/UDP
+    # protocol maps. Resolve only actual named profile references, never
+    # protocol-map actions like pass/reject, through one domain-owned parser.
+    from app.core_configs_catalog.anti_dpi import _profile_names, _referenced_names
 
     registry = _profile_names(entries)
-    for entry in entries:
-        binding = entry.get("anti_dpi")
-        referenced = [binding] if isinstance(binding, str) else (
-            list(binding.values()) if isinstance(binding, dict) else [])
-        if any(name not in registry for name in referenced):
-            raise ValueError("Native Anti-DPI Direct group references an unknown profile")
-        for rule in entry.get("rules", []) if isinstance(entry.get("rules"), list) else []:
-            if not isinstance(rule, dict):
-                continue
-            if isinstance(rule.get("anti_dpi"), str) and rule["anti_dpi"] not in registry:
-                raise ValueError("Native Anti-DPI rule references an unknown profile")
-            auto = rule.get("anti_dpi_auto")
-            if isinstance(auto, dict) and any(name not in registry for name in auto.get("profiles", [])):
-                raise ValueError("Native automatic Anti-DPI references an unknown profile")
+    if _referenced_names(entries) - registry.keys():
+        raise ValueError("Native Anti-DPI references an unknown profile")
     return sorted(listeners)
 
 

@@ -2,8 +2,8 @@
 
 Profiles are defined under a native global_settings entry. Manual selection
 uses a named Direct outbound; bounded automatic selection uses a dedicated
-Direct rule. The editor never reads existing profile parameters, probe URLs,
-or raw native rule data back through HTTP.
+Direct rule. The editor projects only recognized, typed profile parameters;
+private probe URLs and unknown native rule data never return through HTTP.
 
 The full BlazeCore CLI preflight still belongs to Node at explicit apply.
 """
@@ -97,6 +97,16 @@ def profile_definition(strategy: str, options: dict) -> dict:
     if size > 4096:
         raise AntiDpiError("Anti-DPI profile options exceed 4096 bytes")
     result = {"strategy": strategy, **deepcopy(defaults), **deepcopy(options)}
+    # Defaults are examples, not implicit extra stages. An explicit pipeline
+    # write step replaces the sample write step rather than combining both.
+    if (strategy == "tcp_pipeline" and
+            ("tcp_hostname_split" in options or "tcp_client_hello_chunk" in options) and
+            "tcp_write_split" not in options):
+        result.pop("tcp_write_split", None)
+    if (strategy == "tls_record_split" and
+            ("sni_split" in options or "client_hello_chunk_bytes" in options) and
+            "record_split_offsets" not in options):
+        result.pop("record_split_offsets", None)
     if strategy == "tcp_pipeline":
         stages = {"tcp_write_split", "tcp_hostname_split", "tcp_client_hello_chunk"}
         active = [key for key in stages if key in result]
@@ -143,18 +153,93 @@ def profile_definition(strategy: str, options: dict) -> dict:
         if key not in result:
             continue
         values = result[key] if isinstance(result[key], list) else [result[key]]
-        if not 1 <= len(values) <= 8 or any(not isinstance(value, str) or not 1 <= len(value) <= 63 for value in values):
-            raise AntiDpiError("Anti-DPI split markers require 1–8 bounded names")
+        if (not 1 <= len(values) <= 8 or any(
+            not isinstance(value, str) or not 1 <= len(value) <= 63
+            or not re.fullmatch(r"[a-z][a-z0-9_:+-]*", value, flags=re.ASCII)
+            for value in values
+        )):
+            raise AntiDpiError("Anti-DPI split markers require 1–8 supported marker names")
     if result["strategy"] == "tls_record_split" and "client_hello_chunk_bytes" in result:
         if ("record_split_offsets" in options or "sni_split" in options
                 or not isinstance(result["client_hello_chunk_bytes"], int)
                 or not 1 <= result["client_hello_chunk_bytes"] <= 16383):
             raise AntiDpiError("TLS ClientHello chunking cannot be mixed with other split positions")
         result.pop("record_split_offsets", None)
+    for key in ("mix_domain_case", "trim_host_ows", "host_trailing_dot", "host_trailing_tab",
+                "move_host_space_to_user_agent", "repeat_after_cookie"):
+        if key in result and type(result[key]) is not bool:
+            raise AntiDpiError("Anti-DPI toggle settings must be booleans")
+    if "host_spelling" in result and (
+            not isinstance(result["host_spelling"], str)
+            or result["host_spelling"].lower() != "host"):
+        raise AntiDpiError("HTTP Host spelling must preserve the Host header name")
+    for key in ("max_initial_datagrams", "max_repeat_payload_bytes", "repeat_window_ms",
+                "repeat_hop_limit", "hold_ms", "inter_send_delay_ms", "host_padding_bytes"):
+        if key in result and (type(result[key]) is not int or not 1 <= result[key] <= 65535):
+            raise AntiDpiError("Anti-DPI numeric option must be a positive bounded integer")
+    if "initial_order" in result and (
+            not isinstance(result["initial_order"], list)
+            or not 1 <= len(result["initial_order"]) <= 8
+            or any(type(value) is not int or not 1 <= value <= 8 for value in result["initial_order"])
+            or set(result["initial_order"]) != set(range(1, len(result["initial_order"]) + 1))):
+        raise AntiDpiError("QUIC Initial order must be a bounded permutation")
     if "repeat_copies" in result and (type(result["repeat_copies"]) is not int or result["repeat_copies"] not in {1, 2}):
         raise AntiDpiError("Anti-DPI repeat copies must be 1 or 2")
     if "repeat_delay_ms" in result and (type(result["repeat_delay_ms"]) is not int or not 1 <= result["repeat_delay_ms"] <= 255):
         raise AntiDpiError("Anti-DPI repeat delay must be 1–255 ms")
+    return result
+
+
+_BOOL_OPTIONS = frozenset({"mix_domain_case", "trim_host_ows", "host_trailing_dot", "host_trailing_tab",
+                           "move_host_space_to_user_agent", "repeat_after_cookie"})
+_INT_OPTIONS = frozenset({"first_write_bytes", "chunk_bytes", "client_hello_chunk_bytes",
+                          "inter_write_delay_ms", "inter_send_delay_ms", "repeat_copies", "repeat_delay_ms",
+                          "host_padding_bytes", "max_initial_datagrams", "max_repeat_payload_bytes",
+                          "repeat_window_ms", "repeat_hop_limit", "hold_ms"})
+_INT_ARRAY_OPTIONS = frozenset({"record_split_offsets", "additional_write_boundaries", "write_offsets",
+                                "inter_write_delays_ms", "initial_order"})
+_MARKER_OPTIONS = frozenset({"sni_split", "points"})
+_PIPELINE_NESTED = frozenset({"tcp_write_split", "tcp_hostname_split", "tcp_client_hello_chunk"})
+
+
+def _public_profile_options(strategy: str, definition: dict) -> dict:
+    """Project only typed noncredential values, including inside pipeline stages.
+
+    This is essential for imported native configs: having a recognized key
+    does not make an arbitrary nested string/object safe to return to HTTP.
+    """
+    if strategy not in STRATEGIES:
+        return {}
+    result: dict[str, Any] = {}
+    allowed = STRATEGIES[strategy][1]
+    for name in allowed:
+        if name not in definition:
+            continue
+        value = definition[name]
+        if ((name in _BOOL_OPTIONS and type(value) is bool) or
+                (name in _INT_OPTIONS and type(value) is int and 0 <= value <= 65535)):
+            result[name] = value
+        elif name in _INT_ARRAY_OPTIONS and isinstance(value, list) and 1 <= len(value) <= 8 \
+                and all(type(item) is int and 0 <= item <= 65535 for item in value):
+            result[name] = list(value)
+        elif name in _MARKER_OPTIONS:
+            markers = value if isinstance(value, list) else [value]
+            if 1 <= len(markers) <= 8 and all(
+                isinstance(item, str) and 1 <= len(item) <= 63
+                and re.fullmatch(r"[a-z][a-z0-9_:+-]*", item, flags=re.ASCII)
+                for item in markers
+            ):
+                result[name] = deepcopy(value)
+        elif ((name == "record_version" and isinstance(value, str) and value in {"tls10", "tls12"}) or
+              (name == "host_spelling" and isinstance(value, str) and value.lower() == "host")):
+            result[name] = value
+        elif name == "prepare" and isinstance(value, dict):
+            kind = value.get("strategy")
+            if isinstance(kind, str) and kind in {"tls_record_split", "tls_client_hello_coalesce",
+                                                      "tls_client_hello_record_version", "http_host_case"}:
+                result[name] = {"strategy": kind, **_public_profile_options(kind, value)}
+        elif name in _PIPELINE_NESTED and isinstance(value, dict):
+            result[name] = _public_profile_options(name, value)
     return result
 
 
@@ -177,6 +262,13 @@ def upsert_profile(entries: list[dict], *, name: str, strategy: str, options: di
         previous = settings.setdefault("anti_dpi_profiles", {}).get(name, {})
         if replace and isinstance(previous, dict):
             previous_strategy = previous.get("strategy")
+            # Never erase a hidden malformed/unknown nested value while the
+            # operator edits the safe, redacted projection.
+            if _public_profile_options(previous_strategy, previous) != {
+                key: value for key, value in previous.items()
+                if key in STRATEGIES.get(previous_strategy, ("", set(), {}))[1]
+            }:
+                raise AntiDpiError("Unsupported existing native option cannot be changed in the visual editor")
             _, previous_allowed, _ = STRATEGIES.get(previous_strategy, ("unknown", set(), {}))
             unknown = {key: value for key, value in previous.items()
                        if key != "strategy" and key not in previous_allowed}
@@ -188,22 +280,31 @@ def upsert_profile(entries: list[dict], *, name: str, strategy: str, options: di
 
 
 def _referenced_names(entries: list[dict]) -> set[str]:
+    """Conservatively preserve references even in imported nested TCP/UDP maps."""
+    def names(value: Any) -> set[str]:
+        if isinstance(value, str):
+            return {value}
+        if isinstance(value, dict):
+            # Protocol maps may contain pass/reject decisions. Those are not
+            # references, and a real profile named `pass` must remain deletable
+            # when no named lane actually uses it.
+            return set().union(*(names(item) for key, item in value.items()
+                                 if key not in {"unmatched", "action"})) if value else set()
+        if isinstance(value, list):
+            return set().union(*(names(item) for item in value)) if value else set()
+        return set()
+
     referenced: set[str] = set()
     for entry in entries:
-        if isinstance(entry.get("anti_dpi"), str):
-            referenced.add(entry["anti_dpi"])
-        elif isinstance(entry.get("anti_dpi"), dict):
-            referenced.update(name for name in entry["anti_dpi"].values() if isinstance(name, str))
+        referenced.update(names(entry.get("anti_dpi")))
         for rule in entry.get("rules", []) if isinstance(entry.get("rules"), list) else []:
             if not isinstance(rule, dict):
                 continue
-            if isinstance(rule.get("anti_dpi"), str):
-                referenced.add(rule["anti_dpi"])
+            referenced.update(names(rule.get("anti_dpi")))
             auto = rule.get("anti_dpi_auto")
             if isinstance(auto, dict):
-                referenced.update(p for p in auto.get("profiles", []) if isinstance(p, str))
-                if isinstance(auto.get("fallback_profile"), str):
-                    referenced.add(auto["fallback_profile"])
+                referenced.update(names(auto.get("profiles", [])))
+                referenced.update(names(auto.get("fallback_profile")))
     return referenced
 
 
@@ -234,10 +335,14 @@ def create_direct_outbound(entries: list[dict], *, name: str, profile: str | Non
         binding: str | dict = profile
     else:
         choices = {transport: selected for transport, selected in (("tcp", tcp), ("udp", udp)) if selected}
-        if not choices or any(name not in registry or STRATEGIES.get(registry[name].get("strategy"), (None,))[0] != transport
-                              for transport, name in choices.items()):
+        if not choices or any(selected not in registry or
+                              STRATEGIES.get(registry[selected].get("strategy"), (None,))[0] != transport
+                              for transport, selected in choices.items()):
             raise AntiDpiError("Choose existing transport-compatible TCP/UDP profiles")
-        binding = choices
+        # BlazeCore's serde ProfileBinding accepts a scalar for one transport,
+        # and a {tcp: name, udp: name} string map only when BOTH are present.
+        # A partial map is not a valid native configuration.
+        binding = next(iter(choices.values())) if len(choices) == 1 else choices
     if any(entry.get("name") == name or entry.get("client_group") == name or entry.get("pem") == name
            for entry in entries):
         raise AntiDpiError("Native entry already owns that name")
@@ -272,7 +377,13 @@ def _is_managed_auto(rule: dict) -> bool:
     except AntiDpiError:
         return False
     transport = auto.get("transport", "https")
-    if transport not in {"https", "http3"}:
+    candidates = auto.get("profiles")
+    fallback = auto.get("fallback_profile")
+    if (transport not in {"https", "http3"}
+            or set(auto) - {"target", "profiles", "transport", "fallback_profile"}
+            or not isinstance(candidates, list) or not 1 <= len(candidates) <= 4
+            or any(not isinstance(value, str) or not _NAME.fullmatch(value) for value in candidates)
+            or fallback is not None and (not isinstance(fallback, str) or not _NAME.fullmatch(fallback))):
         return False
     return rule.get("conditions") == {"all": [
         {"network": "tcp" if transport == "https" else "udp"}, {"domain": [host]},
@@ -333,12 +444,18 @@ def configure_automatic(entries: list[dict], *, inbound: str, target: str,
 
 def public_overview(entries: list[dict]) -> dict:
     profiles = _profile_names(entries)
+    def manual_label(binding: str | dict) -> str:
+        if isinstance(binding, str):
+            return binding if binding in profiles and _NAME.fullmatch(binding) else "custom"
+        named = [f"{network}: {value}" for network, value in binding.items()
+                 if network in {"tcp", "udp"} and isinstance(value, str)
+                 and value in profiles and _NAME.fullmatch(value)]
+        return ", ".join(named) if named else "protocol map"
+
     manual = [
-        {"name": entry["client_group"],
-         "profile": entry["anti_dpi"] if isinstance(entry["anti_dpi"], str)
-                    else ", ".join(f"{network}: {value}" for network, value in entry["anti_dpi"].items())}
+        {"name": entry["client_group"], "profile": manual_label(entry["anti_dpi"])}
         for entry in entries if isinstance(entry.get("client_group"), str)
-        and entry.get("client_chain") == "direct" and isinstance(entry.get("anti_dpi"), (str, dict))
+        and isinstance(entry.get("anti_dpi"), (str, dict))
     ]
     automatic = [
         {"inbound": entry["name"],
@@ -349,8 +466,7 @@ def public_overview(entries: list[dict]) -> dict:
     ]
     return {"profiles": [{"name": name, "strategy": p.get("strategy", "unknown"),
                           "transport": STRATEGIES.get(p.get("strategy"), ("unknown",))[0],
-                          "options": {key: deepcopy(value) for key, value in p.items()
-                                      if key in STRATEGIES.get(p.get("strategy"), ("", set(), {}))[1]}}
+                          "options": _public_profile_options(p.get("strategy", ""), p)}
                          for name, p in sorted(profiles.items()) if isinstance(p, dict)],
             "manual": manual, "automatic": automatic,
             "strategies": [{"id": name, "transport": transport, "defaults": defaults,
