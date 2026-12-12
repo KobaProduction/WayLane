@@ -29,7 +29,7 @@ const endpoint = '/api/subscription-response-policies'
 const TABS = ['rules', 'messages', 'external', 'preview'] as const
 const EMPTY: ResponsePolicy = { rules: [], notices: {}, external_denial_codes: [], external_denial_codes_active: true }
 type Tab = typeof TABS[number]
-const formats = ['links_base64', 'links', 'clash', 'xray', 'sing_box'] as const
+const formats = ['auto', 'links_base64', 'links', 'clash', 'clash_meta', 'xray', 'wireguard', 'sing_box', 'outline'] as const
 
 function failureKey(error: unknown): string {
   const e = error as { status?: number }
@@ -70,7 +70,7 @@ export default function SubscriptionResponsePoliciesPage() {
   const [previewReason, setPreviewReason] = useState<PolicyReason>('device_limit')
   const [previewAgent, setPreviewAgent] = useState('Happ/2.0')
   const [previewAccept, setPreviewAccept] = useState('*/*')
-  const [previewFormat, setPreviewFormat] = useState<(typeof formats)[number]>('links_base64')
+  const [previewFormat, setPreviewFormat] = useState<(typeof formats)[number]>('auto')
   const [preview, setPreview] = useState<{ data: ResponsePreview; signature: string } | null>(null)
   const [previewPending, setPreviewPending] = useState(false)
 
@@ -261,7 +261,7 @@ export default function SubscriptionResponsePoliciesPage() {
           </TabsContent>
           <TabsContent value="preview" className="space-y-4">
             <section className="space-y-3 rounded-lg border p-4"><h3 className="font-semibold">{tc('previewTitle')}</h3><p className="text-sm text-muted-foreground">{tc('previewDesc')}</p>
-              <div className="grid gap-3 sm:grid-cols-2"><label className="block space-y-1 text-sm"><span>User-Agent</span><Input aria-label={tc('previewUserAgent')} value={previewAgent} maxLength={512} onChange={e=>setPreviewAgent(e.target.value)} /></label><label className="block space-y-1 text-sm"><span>{tc('previewReason')}</span><select aria-label={tc('previewReason')} value={reasons.includes(previewReason)?previewReason:'device_limit'} className="bg-background h-10 w-full rounded-md border px-3" onChange={e=>setPreviewReason(e.target.value as PolicyReason)}>{reasons.map(reason=><option key={reason} value={reason}>{describeReason(reason)}</option>)}</select></label><label className="block space-y-1 text-sm"><span>{tc('previewFormat')}</span><select aria-label={tc('previewFormat')} className="bg-background h-10 w-full rounded-md border px-3" value={previewFormat} onChange={e=>setPreviewFormat(e.target.value as typeof previewFormat)}>{formats.map(value=><option key={value} value={value}>{tc(`format.${value}`)}</option>)}</select></label><label className="block space-y-1 text-sm"><span>HTTP Accept</span><Input aria-label={tc('previewAccept')} value={previewAccept} maxLength={512} onChange={e=>setPreviewAccept(e.target.value)} /></label></div>
+              <div className="grid gap-3 sm:grid-cols-2"><label className="block space-y-1 text-sm"><span>User-Agent</span><Input aria-label={tc('previewUserAgent')} value={previewAgent} maxLength={512} onChange={e=>setPreviewAgent(e.target.value)} /></label><label className="block space-y-1 text-sm"><span>{tc('previewReason')}</span><select aria-label={tc('previewReason')} value={reasons.includes(previewReason)?previewReason:'device_limit'} className="bg-background h-10 w-full rounded-md border px-3" onChange={e=>setPreviewReason(e.target.value as PolicyReason)}>{reasons.map(reason=><option key={reason} value={reason}>{describeReason(reason)}</option>)}</select></label><label className="block space-y-1 text-sm"><span>{tc('previewFormat')}</span><select aria-label={tc('previewFormat')} className="bg-background h-10 w-full rounded-md border px-3" value={previewFormat} onChange={e=>setPreviewFormat(e.target.value as typeof previewFormat)}>{formats.map(value=><option key={value} value={value}>{tc(`format.${value}`)}</option>)}</select>{previewFormat === 'auto' && <p className="text-xs text-muted-foreground">{tc('autoFormatHint')}</p>}</label><label className="block space-y-1 text-sm"><span>HTTP Accept</span><Input aria-label={tc('previewAccept')} value={previewAccept} maxLength={512} onChange={e=>setPreviewAccept(e.target.value)} /></label></div>
               <Button disabled={previewPending || validation.length>0} onClick={()=>void runPreview()}>{previewPending ? tc('previewRunning') : tc('previewRun')}</Button>
               {preview && preview.signature !== previewSignature && <p role="status" className="text-sm text-muted-foreground">{tc('previewStale')}</p>}
               {preview && preview.signature === previewSignature && (
@@ -277,6 +277,21 @@ export default function SubscriptionResponsePoliciesPage() {
                     {tc('matchedRule')}: {draft.rules.find(rule => rule.id === preview.data.matched_rule_id)?.name ?? tc('noMatch')}
                     {' · '}{tc('previewLanguage')}: {LANGUAGE_LABELS[preview.data.language]}
                   </p>
+                  {preview.data.format_source && (
+                    <div className="space-y-1 text-sm text-muted-foreground">
+                      <p>
+                        {tc('effectiveFormat')}: {preview.data.effective_client_format
+                          ? t(`subscriptionResponsePolicy.ui.format.${preview.data.effective_client_format}`, { defaultValue: preview.data.effective_client_format })
+                          : tc('unmatchedFormat')}
+                        {' · '}{tc(`formatSource.${preview.data.format_source}`)}
+                      </p>
+                      {preview.data.delivery_rule_pattern && (
+                        <p className="break-all font-mono text-xs" dir="ltr">
+                          {tc('deliveryRule')}: {preview.data.delivery_rule_pattern}
+                        </p>
+                      )}
+                    </div>
+                  )}
                   {previewIsExplicitlyInert(preview.data) && (
                     <div className="space-y-2">
                       <p className="font-medium">{preview.data.preview_title}</p>

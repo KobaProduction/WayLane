@@ -28,6 +28,9 @@ export type ResponsePreview = {
   decision: 'normal_subscription' | 'http_error' | 'notice_200'
   status: number; matched_rule_id: string | null; language: PolicyLanguage
   preview_title: string | null; preview_lines: string[]; wire_format: string | null; response_headers?: Record<string, string>; note: string
+  effective_client_format?: string | null
+  format_source?: 'native_rule' | 'unmatched' | 'explicit'
+  delivery_rule_pattern?: string | null
 }
 export const REASON_LABELS: Record<string, string> = {
   client_blocked: 'Заблокировано по приложению',
