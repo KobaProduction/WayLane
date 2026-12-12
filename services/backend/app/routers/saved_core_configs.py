@@ -191,6 +191,12 @@ class NativeHopOrderInput(BaseModel):
     to_index: int = Field(strict=True, ge=0, le=2)
 
 
+class ProtectedNativeJsonInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(strict=True, ge=1)
+    entries: list[dict] = Field(max_length=32)
+
+
 class NativeEgressEndpointInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(strict=True, ge=1)
@@ -763,6 +769,37 @@ async def patch_saved_managed_xhttp(
     except application.SavedConfigurationError as exc:
         raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/{config_id}/protected-json")
+async def get_saved_protected_native_json(
+    config_id: UUID, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.list_saved_protected_json(db, str(config_id))
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, "Protected native JSON is unavailable") from exc
+
+
+@router.put("/{config_id}/protected-json")
+async def save_protected_native_json(
+    config_id: UUID, body: ProtectedNativeJsonInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    from app.core_configs_catalog.native_json_view import NativeJsonEditError
+
+    try:
+        return await application.update_saved_protected_json(
+            db, str(config_id), body.expected_revision, body.entries,
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (NativeJsonEditError, ValueError, TypeError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
 

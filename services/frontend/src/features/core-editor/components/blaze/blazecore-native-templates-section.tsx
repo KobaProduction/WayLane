@@ -40,7 +40,7 @@ export function BlazeCoreNativeTemplatesSection({ configId, revision, canEdit, i
   const { t } = useTranslation()
   const tr = useCallback((key: string, values?: Record<string, string | number>) =>
     t(`coreEditor.blaze.${key}`, values), [t])
-  const [mode, setMode] = useState<'append' | 'replace' | 'inspect'>('append')
+  const [mode, setMode] = useState<'append' | 'replace' | 'inspect' | 'edit'>('append')
   const [targetKind, setTargetKind] = useState<'listener' | 'group'>('listener')
   const [targetName, setTargetName] = useState('')
   const [inventory, setInventory] = useState<NativeRoutingGraph | null>(null)
@@ -51,6 +51,10 @@ export function BlazeCoreNativeTemplatesSection({ configId, revision, canEdit, i
   } | null>(null)
   const [outlineLoading, setOutlineLoading] = useState(false)
   const [outlineError, setOutlineError] = useState(false)
+  const [protectedSnapshot, setProtectedSnapshot] = useState<{ revision: number; text: string } | null>(null)
+  const [protectedDraft, setProtectedDraft] = useState('[]')
+  const [protectedLoading, setProtectedLoading] = useState(false)
+  const [protectedError, setProtectedError] = useState(false)
   const [inventoryError, setInventoryError] = useState(false)
   const [inventoryLoading, setInventoryLoading] = useState(false)
   const [template, setTemplate] = useState<NativeTemplateType>(initialTemplate ?? 'wireguard-server')
@@ -59,13 +63,23 @@ export function BlazeCoreNativeTemplatesSection({ configId, revision, canEdit, i
   const [confirm, setConfirm] = useState(false)
   const currentRevision = useRef(revision)
   const submitted = useRef(false)
-  const dirty = mode !== 'inspect' && draft.trim() !== (mode === 'append' ? '[]' : '{}')
+  const protectedDirty = mode === 'edit' && protectedSnapshot !== null && protectedDraft !== protectedSnapshot.text
+  const dirty = mode === 'edit' ? protectedDirty : mode !== 'inspect' && draft.trim() !== (mode === 'append' ? '[]' : '{}')
   const parsed = useMemo(() => mode === 'inspect' ? null : mode === 'append' ? parsedNativeAdditions(draft) : parsedNativeReplacement(draft), [draft, mode])
   const placeholders = parsed !== null && containsUnresolvedTemplate(parsed)
   const replacementTemplate = NATIVE_REPLACEMENT_TEMPLATES[targetKind].includes(template)
     ? template : NATIVE_REPLACEMENT_TEMPLATES[targetKind][0]
   const validReplacement = mode !== 'replace' || (!Array.isArray(parsed) && nativeReplacementIdentityMatches(parsed, targetKind, targetName))
-  const canSave = mode !== 'inspect' && canEdit && !pending && !!parsed && !placeholders && validReplacement && revision === currentRevision.current &&
+  const protectedEntries = useMemo(() => {
+    try {
+      const entries: unknown = JSON.parse(protectedDraft)
+      return Array.isArray(entries) && entries.every(item => item !== null && typeof item === 'object' && !Array.isArray(item))
+        ? entries : null
+    } catch { return null }
+  }, [protectedDraft])
+  const protectedCanSave = canEdit && !pending && protectedDirty && !!protectedEntries &&
+    protectedSnapshot?.revision === revision
+  const canSave = mode !== 'inspect' && mode !== 'edit' && canEdit && !pending && !!parsed && !placeholders && validReplacement && revision === currentRevision.current &&
     (mode === 'append' || !!targetName && inventory?.revision === revision)
 
   useEffect(() => {
@@ -104,6 +118,24 @@ export function BlazeCoreNativeTemplatesSection({ configId, revision, canEdit, i
     : '{}', [outline, revision])
 
   useEffect(() => {
+    if (mode !== 'edit' || protectedDirty) return
+    let cancelled = false
+    setProtectedLoading(true)
+    setProtectedError(false)
+    void $fetch<{ revision: number; entries: Record<string, unknown>[] }>(
+      `/api/core-configurations/blazecore/${configId}/protected-json`, { retry: 0 },
+    ).then(result => {
+      if (cancelled) return
+      const text = JSON.stringify(result.entries, null, 2)
+      setProtectedSnapshot({ revision: result.revision, text })
+      setProtectedDraft(text)
+    }).catch(() => {
+      if (!cancelled) { setProtectedError(true); setProtectedSnapshot(null) }
+    }).finally(() => { if (!cancelled) setProtectedLoading(false) })
+    return () => { cancelled = true }
+  }, [configId, mode, revision, protectedDirty])
+
+  useEffect(() => {
     if (!initialTemplate || submitted.current) return
     submitted.current = true
     setTemplate(initialTemplate)
@@ -128,11 +160,17 @@ export function BlazeCoreNativeTemplatesSection({ configId, revision, canEdit, i
     setDraft(JSON.stringify(example, null, 2))
   }
 
-  function discard() { if (pending) return; setDraft(mode === 'append' ? '[]' : '{}'); currentRevision.current = revision }
+  function discard() {
+    if (pending) return
+    if (mode === 'edit') setProtectedDraft(protectedSnapshot?.text ?? '[]')
+    else setDraft(mode === 'append' ? '[]' : '{}')
+    currentRevision.current = revision
+  }
 
-  function switchMode(next: 'append' | 'replace' | 'inspect') {
+  function switchMode(next: 'append' | 'replace' | 'inspect' | 'edit') {
     if (pending || dirty || mode === next) return
     setMode(next)
+    if (next === 'edit') setProtectedSnapshot(null)
     setTargetName('')
     setTemplate('wireguard-server')
     setDraft(next === 'append' ? '[]' : '{}')
@@ -164,6 +202,25 @@ export function BlazeCoreNativeTemplatesSection({ configId, revision, canEdit, i
     } finally { setPending(false) }
   }, [canSave, parsed, configId, revision, onSaved, tr, mode, targetKind, targetName])
 
+  const saveProtected = useCallback(async () => {
+    if (!protectedCanSave || !protectedEntries || !protectedSnapshot) return
+    setConfirm(false)
+    setPending(true)
+    try {
+      await $fetch(`/api/core-configurations/blazecore/${configId}/protected-json`, {
+        method: 'PUT', body: { expected_revision: protectedSnapshot.revision, entries: protectedEntries },
+      })
+      setProtectedSnapshot({ revision: protectedSnapshot.revision, text: protectedDraft })
+      toast.success(tr('nativeProtectedSaved'))
+      onSaved()
+    } catch (reason) {
+      const status = (reason as { status?: number }).status
+      toast.error(status === 409 ? tr('nativeConflict') : tr('nativeProtectedRejected'))
+    } finally { setPending(false) }
+  }, [configId, protectedCanSave, protectedDraft, protectedEntries, protectedSnapshot, onSaved, tr])
+
+  const actionEnabled = mode === 'edit' ? protectedCanSave : canSave
+
   return <section className="space-y-4" aria-label="Расширенный нативный редактор BlazeCore">
     <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
       <div className="space-y-1">
@@ -181,6 +238,8 @@ export function BlazeCoreNativeTemplatesSection({ configId, revision, canEdit, i
         variant={mode === 'replace' ? 'default' : 'outline'} onClick={() => switchMode('replace')}>{tr('nativeReplaceMode')}</Button>
       <Button type="button" size="sm" disabled={pending || dirty} aria-pressed={mode === 'inspect'}
         variant={mode === 'inspect' ? 'default' : 'outline'} onClick={() => switchMode('inspect')}>{tr('nativeInspectMode')}</Button>
+      <Button type="button" size="sm" disabled={pending || dirty} aria-pressed={mode === 'edit'}
+        variant={mode === 'edit' ? 'default' : 'outline'} onClick={() => switchMode('edit')}>{tr('nativeProtectedEditMode')}</Button>
     </div>
     {mode === 'append' ? <div className="flex min-w-0 flex-wrap items-center gap-2">
       <Select value={template} onValueChange={value => setTemplate(value as NativeTemplateType)} disabled={pending || !canEdit}>
@@ -232,17 +291,25 @@ export function BlazeCoreNativeTemplatesSection({ configId, revision, canEdit, i
     </div>}
     <p className="text-xs text-muted-foreground">
       {mode === 'inspect' ? tr('nativeInspectDescription') :
-        mode === 'append' ? tr('nativeHint') : tr('nativeReplaceDescription')}
+        mode === 'edit' ? tr('nativeProtectedDescription') :
+          mode === 'append' ? tr('nativeHint') : tr('nativeReplaceDescription')}
     </p>
     {mode === 'inspect' && outlineLoading && <p role="status" className="text-sm text-muted-foreground">{tr('nativeInventoryLoading')}</p>}
     {mode === 'inspect' && outlineError && <p role="alert" className="text-sm text-destructive">{tr('nativeInspectError')}</p>}
     {mode === 'inspect' && outline && outline.revision !== revision && <p role="alert" className="text-sm text-destructive">{tr('nativeStale')}</p>}
+    {mode === 'edit' && protectedLoading && <p role="status" className="text-sm text-muted-foreground">{tr('nativeInventoryLoading')}</p>}
+    {mode === 'edit' && protectedError && <p role="alert" className="text-sm text-destructive">{tr('nativeProtectedError')}</p>}
+    {mode === 'edit' && protectedSnapshot && protectedSnapshot.revision !== revision &&
+      <p role="alert" className="text-sm text-destructive">{tr('nativeStale')}</p>}
     <div className="min-w-0 overflow-hidden rounded-md border">
-      <JsonCodeEditorPanel value={mode === 'inspect' ? redactedJson : draft}
-        onChange={value => { if (mode !== 'inspect') setDraft(value) }}
-        readOnly={mode === 'inspect' || pending || !canEdit} className="min-h-72" />
+      <JsonCodeEditorPanel value={mode === 'inspect' ? redactedJson : mode === 'edit' ? protectedDraft : draft}
+        onChange={value => { if (mode === 'edit') setProtectedDraft(value)
+          else if (mode !== 'inspect') setDraft(value) }}
+        readOnly={mode === 'inspect' || pending || !canEdit || (mode === 'edit' && !protectedSnapshot)}
+        className="min-h-72" />
     </div>
-    {parsed === null && dirty && <p role="alert" className="text-xs text-destructive">{mode === 'append' ? tr('nativeInvalidJson') : tr('nativeInvalidReplacement')}</p>}
+    {mode === 'edit' && protectedDirty && !protectedEntries && <p role="alert" className="text-xs text-destructive">{tr('nativeInvalidJson')}</p>}
+    {mode !== 'edit' && parsed === null && dirty && <p role="alert" className="text-xs text-destructive">{mode === 'append' ? tr('nativeInvalidJson') : tr('nativeInvalidReplacement')}</p>}
     {placeholders && <p role="alert" className="text-xs text-destructive">{tr('nativePlaceholder')}</p>}
     {!canEdit && <p className="text-xs text-muted-foreground">{tr('nativeNoAccess')}</p>}
     {currentRevision.current !== revision && dirty && <p role="alert" className="text-xs text-destructive">{tr('nativeStale')}</p>}
@@ -255,19 +322,28 @@ export function BlazeCoreNativeTemplatesSection({ configId, revision, canEdit, i
         <Button type="button" size="sm" variant="outline" disabled={pending || !dirty} onClick={discard}>
           <RotateCcw className="me-2 size-4" aria-hidden />{tr('nativeDiscard')}
         </Button>
-        <Button type="button" size="sm" disabled={!canSave} onClick={() => setConfirm(true)}>{tr('nativeSave')}</Button>
+        <Button type="button" size="sm" disabled={!actionEnabled} onClick={() => setConfirm(true)}>
+          {tr(mode === 'edit' ? 'nativeProtectedSave' : 'nativeSave')}
+        </Button>
       </div>}
     </div>
     <AlertDialog open={confirm} onOpenChange={setConfirm}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>{mode === 'append' ? tr('nativeConfirmTitle') : tr('nativeReplaceConfirmTitle')}</AlertDialogTitle>
+          <AlertDialogTitle>{mode === 'edit' ? tr('nativeProtectedConfirmTitle') :
+            mode === 'append' ? tr('nativeConfirmTitle') : tr('nativeReplaceConfirmTitle')}</AlertDialogTitle>
           <AlertDialogDescription>
-            {mode === 'append' ? tr('nativeConfirmDescription', { count: Array.isArray(parsed) ? parsed.length : 0 }) : tr('nativeReplaceConfirmDescription', { name: targetName })}
+            {mode === 'edit' ? tr('nativeProtectedConfirmDescription') :
+              mode === 'append' ? tr('nativeConfirmDescription', { count: Array.isArray(parsed) ? parsed.length : 0 }) :
+                tr('nativeReplaceConfirmDescription', { name: targetName })}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter><AlertDialogCancel disabled={pending}>{t('nodes.presets.blocks.cancel')}</AlertDialogCancel>
-          <AlertDialogAction disabled={!canSave} onClick={event => { event.preventDefault(); void save() }}>{tr('nativeSave')}</AlertDialogAction>
+          <AlertDialogAction disabled={!actionEnabled} onClick={event => {
+            event.preventDefault()
+            if (mode === 'edit') void saveProtected()
+            else void save()
+          }}>{tr(mode === 'edit' ? 'nativeProtectedSave' : 'nativeSave')}</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

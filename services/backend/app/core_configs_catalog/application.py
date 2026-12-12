@@ -30,6 +30,10 @@ from app.core_configs_catalog.egress import (
     remove_native_egress_path,
     reorder_native_egress_hop,
 )
+from app.core_configs_catalog.native_json_view import (
+    apply_protected_json_document,
+    protected_json_document,
+)
 from app.core_configs_catalog.preset_overlays import assert_preserved_binding_targets
 from app.core_configs_catalog.reality import (
     change_reality_listener,
@@ -131,6 +135,27 @@ async def _write_native_document(db: AsyncSession, row: dict, entries: list[dict
     if not await repository.replace_saved_entries(db, row["id"], row["revision"], blob, summary):
         raise SavedConfigurationError("Configuration changed; reload editor before saving")
     return {"id": row["id"], "revision": row["revision"] + 1, "native_summary": summary}
+
+
+async def list_saved_protected_json(db: AsyncSession, config_id: str) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None:
+        raise SavedConfigurationError("Saved BlazeCore configuration does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    return {"id": row["id"], "revision": row["revision"], "mode": "protected-json",
+            "entries": protected_json_document(entries, config_id, row["revision"])}
+
+
+async def update_saved_protected_json(db: AsyncSession, config_id: str, revision: int,
+                                      edited: list[dict]) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Saved BlazeCore configuration changed or does not exist")
+    original = decode_native_entries(row["encrypted_native_config"])
+    next_entries = apply_protected_json_document(original, edited, config_id, revision)
+    if next_entries == original:
+        return {"id": row["id"], "revision": revision, "unchanged": True}
+    return await _write_native_document(db, row, next_entries)
 
 
 async def add_local_proxy(db: AsyncSession, config_id: str, revision: int,

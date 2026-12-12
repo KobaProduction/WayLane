@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import {
   matchNativePresetTarget, matchNativePresetSlot, slotSupportsPlacement,
   protectedNativeJsonOutline, type NativePresetTarget,
@@ -49,4 +50,15 @@ test('Redacted JSON structure never includes native endpoints, PSKs or secret-be
   assert.equal(outline.entries[1].protected_fields[0].preset, 'Shared tunnel key')
   assert.equal(outline.entries[0].protected_fields[0].preset, null)
   assert.deepEqual(protectedNativeJsonOutline([{ index: 3, name: 'plain', kind: 'pem' }], 1, []).entries[0].protected_fields, [])
+})
+
+test('Native advanced editor uses a separately guarded, write-only JSON endpoint', () => {
+  const source = readFileSync(
+    'src/features/core-editor/components/blaze/blazecore-native-templates-section.tsx', 'utf8') as string
+  assert.ok(source.includes("mode === 'edit'"))
+  assert.ok(source.includes('/protected-json'))
+  assert.ok(source.includes('expected_revision: protectedSnapshot.revision'))
+  assert.ok(source.includes('mode === \'edit\' ? protectedDraft'))
+  assert.ok(source.includes('nativeProtectedConfirmTitle'))
+  assert.ok(!source.includes('encrypted_native_config'))
 })
