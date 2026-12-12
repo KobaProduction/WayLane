@@ -14,10 +14,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.subscription_firewall import subscription_firewall_config
 from app.subscription.response_policy import (
+    client_language,
     evaluate_response,
     failure_reason,
     load_response_policy,
     matching_rule,
+    notice_for_reason,
+    render_browser_refusal,
 )
 
 MESSAGE_LINK_PREFIX = (
@@ -94,8 +97,19 @@ async def response_for_failure(
     # deliberately chooses ordinary HTTP errors. Inert notice responses are
     # returned above; no rule can grant access.
     rule = matching_rule(policy, user_agent, reason)
-    if rule is not None and rule.mode == 'http_error' and rule.response_headers:
-        exc.headers = {**(exc.headers or {}), **rule.response_headers, 'Cache-Control': 'no-store'}
+    if rule is not None:
+        notice = notice_for_reason(policy, reason, client_language(accept_language))
+        if rule.mode == 'http_error' and notice is not None and 'text/html' in client_accept.lower():
+            return render_browser_refusal(
+                notice, status=exc.status_code, language=client_language(accept_language),
+                response_headers=rule.response_headers,
+            )
+        if rule.mode == 'http_error' and notice is not None:
+            # Keep the actual HTTP status while making refusal text readable
+            # to clients that surface the error body instead of a notice 200.
+            exc.detail = '\n'.join((notice.title, *notice.lines))
+        if rule.mode == 'http_error' and rule.response_headers:
+            exc.headers = {**(exc.headers or {}), **rule.response_headers, 'Cache-Control': 'no-store'}
     if revision > 0:
         return None
 

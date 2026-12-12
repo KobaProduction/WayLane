@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import base64
 import re
+from html import escape
 from typing import Literal
 from urllib.parse import quote
 
 from fastapi import HTTPException
-from fastapi.responses import Response
+from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -255,6 +256,35 @@ def render_inert_notice(notice: Notice, *, as_base64: bool, response_headers: di
         content=body, status_code=200, media_type='text/plain; charset=utf-8',
         headers={**(response_headers or {}), 'announce': f'base64:{title}',
                  'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'},
+    )
+
+
+def render_browser_refusal(
+    notice: Notice, *, status: int, language: Locale,
+    response_headers: dict[str, str] | None = None,
+) -> HTMLResponse:
+    """Present a configured denial to a browser without disclosing any VPN data.
+
+    This is always the original failure HTTP status, never a successful
+    subscription or an HTTP 200 masquerading as authorization.
+    """
+    title = escape(notice.title)
+    lines = ''.join(f'<li>{escape(line)}</li>' for line in notice.lines)
+    direction = 'rtl' if language == 'fa' else 'ltr'
+    markup = (
+        '<!doctype html><html lang="' + language + '" dir="' + direction + '">'
+        '<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<title>' + title + '</title><style>'
+        'body{font:1rem/1.6 system-ui,sans-serif;max-width:42rem;margin:10vh auto;padding:1.5rem;}'
+        'main{border:1px solid #9997;border-radius:.8rem;padding:1.5rem;}'
+        'h1{font-size:1.4rem;}li{margin:.5rem 0;}'
+        '</style></head><body><main><h1>' + title + '</h1><ul>' + lines + '</ul></main></body></html>'
+    )
+    return HTMLResponse(
+        content=markup, status_code=status,
+        headers={**(response_headers or {}), 'Cache-Control': 'no-store',
+                 'X-Content-Type-Options': 'nosniff',
+                 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'"},
     )
 
 

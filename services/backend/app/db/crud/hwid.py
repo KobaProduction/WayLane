@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import cast
 from uuid import UUID
 
@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.schema import Table
 
 from app.db.models import Subscription, SubscriptionHWID
+from app.db.subscription_firewall import subscription_device_events
 
 
 async def get_subscription_hwids(db: AsyncSession, subscription_uuid: UUID) -> list[SubscriptionHWID]:
@@ -69,7 +70,26 @@ async def register_subscription_hwid(
         )
         existing_id = (await db.execute(existing_stmt)).scalar_one_or_none()
         if existing_id is None and await get_subscription_hwid_count(db, subscription_uuid) >= limit:
-            await db.commit()  # Release the lock on rejected registrations too.
+            # Emit at most one privacy-safe limit event per subscription over
+            # five minutes. The parent lock prevents concurrent retry storms.
+            from app.subscription.device_webhook import dispatch_after_commit, enqueue_device_event
+
+            recent = await db.scalar(
+                select(subscription_device_events.c.id).where(
+                    subscription_device_events.c.subscription_uuid == subscription_uuid,
+                    subscription_device_events.c.event_type == 'device.limit_reached',
+                    subscription_device_events.c.created_at >= datetime.now(UTC) - timedelta(minutes=5),
+                ).limit(1)
+            )
+            event_id = None
+            if recent is None:
+                event_id = await enqueue_device_event(
+                    db, 'device.limit_reached', subscription_uuid, None,
+                    {'limit': limit},
+                )
+            await db.commit()  # Release lock and persist any durable outbox event.
+            if event_id:
+                dispatch_after_commit(event_id)
             return False
 
     # For unlimited-device accounts the registration path still needs to

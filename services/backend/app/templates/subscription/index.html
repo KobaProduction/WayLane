@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html>
     <head>
-        <title>{{ user.uuid }} - Subscription Information</title>
+        <title>{% if browser_display.subscription_id %}{{ user.uuid }} - {% endif %}{% if browser_display.profile_title %}{{ browser_title }}{% else %}Subscription Information{% endif %}</title>
         <style>
             * {
                 margin: 0;
@@ -546,22 +546,26 @@
         </button>
 
         <div class="container">
-            <h1>Subscription Information</h1>
+            <h1>{% if browser_display.profile_title %}{{ browser_title }}{% else %}Subscription Information{% endif %}</h1>
 
             {% if announce %}
             <div class="announcement">
                 <span>{{ announce | replace('\n', '<br>' | safe) }}</span>
                 {% if announce_url %}
-                <a href="{{ announce_url }}" target="_blank">More info</a>
+                <a href="{{ announce_url }}" target="_blank" rel="noopener noreferrer">More info</a>
                 {% endif %}
             </div>
             {% endif %}
 
+            {% if browser_display.subscription_id or browser_display.status or browser_display.traffic_limit or browser_display.traffic_used or browser_display.expiry %}
             <div class="user-info">
+                {% if browser_display.subscription_id %}
                 <div class="info-item">
                     <span class="info-label">Subscription UUID:</span>
                     <span>{{ user.uuid }}</span>
                 </div>
+                {% endif %}
+                {% if browser_display.status %}
                 <div class="info-item">
                     <span class="info-label">Status:</span>
                     <span
@@ -569,14 +573,20 @@
                         >{{ user.status.value }}</span
                     >
                 </div>
+                {% endif %}
+                {% if browser_display.traffic_limit %}
                 <div class="info-item">
                     <span class="info-label">Data Limit:</span>
                     <span>{% if not user.data_limit %}∞{% else %}{{ user.data_limit | bytesformat }}{% endif %}</span>
                 </div>
+                {% endif %}
+                {% if browser_display.traffic_used %}
                 <div class="info-item">
                     <span class="info-label">Data Used:</span>
                     <span>{{ user.used_traffic | bytesformat }}{% if user.data_limit_reset_strategy != 'no_reset' %} (resets every {{ user.data_limit_reset_strategy.value }}){% endif %}</span>
                 </div>
+                {% endif %}
+                {% if browser_display.expiry %}
                 <div class="info-item">
                     {% if user.status.value == 'on_hold' %}
                         <span class="info-label">On Hold For:</span>
@@ -592,9 +602,18 @@
                     <span>{% if user.on_hold_timeout %}{{ user.on_hold_timeout | datetime }}{% else %}∞{% endif %}</span>
                 </div>
                 {% endif %}
+                {% endif %}
             </div>
+            {% endif %}
 
-            {% if user.status in ('active','on_hold') %}
+            {% if browser_support_url %}
+            <div class="announcement">
+                <span>Support</span>
+                <a href="{{ browser_support_url }}" target="_blank" rel="noopener noreferrer">Contact support</a>
+            </div>
+            {% endif %}
+
+            {% if links and user.status in ('active','on_hold') %}
             <div class="links-section">
                 <h2>Subscription Links</h2>
                 {% for link in links %}
@@ -645,7 +664,7 @@
                     <ul>
                         {% for link in app.download_links %}
                         {% if link.language.value == 'en' %}
-                        <li><a href="{{ link.url }}" target="_blank">{{ link.name }}</a></li>
+                        <li><a href="{{ link.url }}" target="_blank" rel="noopener noreferrer">{{ link.name }}</a></li>
                         {% endif %}
                         {% endfor %}
                     </ul>

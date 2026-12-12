@@ -107,6 +107,7 @@ export function deviceEventLabel(kind: string): string {
   return ({
     'device.added': 'Устройство добавлено',
     'device.updated': 'Устройство обновлено',
+    'device.limit_reached': 'Превышен лимит устройств',
     'device.removed': 'Устройство удалено',
     'device.reset': 'Список устройств сброшен',
   } as Record<string, string>)[kind] ?? kind

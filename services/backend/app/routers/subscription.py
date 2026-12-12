@@ -92,9 +92,11 @@ async def get_subscription_info(
 async def user_subscription_raw(
     request: Request, token: str, db: AsyncSession = Depends(get_db),
     user_agent: str = Header(default=""),
+    headers=Depends(get_subscription_headers),
 ):
     return await subscription_operator.user_subscription_raw(
         db, token=token, request_url=str(request.url), user_agent=user_agent,
+        ip=request.client.host if request.client else '', **headers.model_dump(),
     )
 
 
@@ -136,7 +138,8 @@ async def user_subscription_with_client_type(
     try:
         return await subscription_operator.user_subscription_with_client_type(
             db, token=token, client_type=client_type, user_agent=user_agent,
-            request_url=str(request.url), **headers.model_dump(),
+            request_url=str(request.url), ip=request.client.host if request.client else '',
+            **headers.model_dump(),
         )
     except HTTPException as exc:
         fallback = await response_for_failure(

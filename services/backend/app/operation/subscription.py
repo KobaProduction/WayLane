@@ -2,6 +2,7 @@ import re
 from datetime import UTC, datetime as dt
 from json import dumps as json_dumps
 from typing import Any, ClassVar
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import Response
@@ -41,6 +42,20 @@ from config import template_settings
 
 from . import BaseOperation
 from .subscription_management import SubscriptionManagementOperation
+
+
+def _safe_browser_link(value: str) -> str:
+    """Only expose operator-provided HTTP links to browser visitors."""
+    if not value or '\\' in value or any(char.isspace() or ord(char) < 32 for char in value):
+        return ''
+    try:
+        parsed = urlsplit(value)
+        if parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password:
+            return ''
+    except ValueError:
+        return ''
+    return value
+
 
 client_config = {
     ConfigFormat.clash_meta: {
@@ -468,6 +483,57 @@ class SubscriptionOperation(BaseOperation):
         if not await register_subscription_hwid(db, subscription_uuid, x_hwid, x_device_os, x_ver_os, x_device_model, limit=limit):
             await self.raise_error(message="Device limit reached", code=403)
 
+    async def admit_subscription_device(
+        self,
+        db: AsyncSession,
+        db_user: Subscription,
+        token: str,
+        user_agent: str,
+        ip: str,
+        x_hwid: str | None,
+        x_device_os: str | None,
+        x_ver_os: str | None,
+        x_device_model: str | None,
+        *,
+        manual: bool = False,
+    ) -> None:
+        """One external + local HWID admission pipeline for every config route.
+
+        Commercial authorization is performed by get_validated_sub beforehand.
+        The external legacy receiver is a deny-only check, never an access grant.
+        """
+        await check_legacy_device_access(
+            db, token=token, ip=ip, hwid=x_hwid, user_agent=user_agent,
+            device_os=x_device_os, os_version=x_ver_os, device_model=x_device_model,
+        )
+        await self.validate_and_register_hwid(
+            db, db_user.uuid, db_user.hwid_limit,
+            db_user.admin.role.hwid if db_user.admin and db_user.admin.role else None,
+            x_hwid, x_device_os, x_ver_os, x_device_model,
+            is_manual_sub=manual,
+        )
+
+    async def allow_browser_links(
+        self,
+        db: AsyncSession,
+        sub_settings: SubSettings,
+        is_hwid_enabled: bool,
+        hwid: str | None,
+    ) -> bool:
+        """Browser may show metadata while withholding unadmitted config links.
+
+        An external device receiver cannot approve a browser copy without the
+        HWID it checks. Manual-copy policy remains an explicit operator choice.
+        """
+        global_hwid_conf: HWIDSettings = await hwid_settings()
+        if not (sub_settings.allow_browser_config and sub_settings.browser_display.config_links):
+            return False
+        if is_hwid_enabled and global_hwid_conf.require_hwid_for_manual_sub:
+            return False
+        from app.subscription.firewall import load_config
+
+        return bool(hwid or not (await load_config(db)).get('device_check_url'))
+
     async def user_subscription(
         self,
         db: AsyncSession,
@@ -495,7 +561,6 @@ class SubscriptionOperation(BaseOperation):
             db_user = await self.get_validated_sub(
                 db, token, load_admin_role=True, wireguard_fast=wireguard_fast, **self._SUB_CONFIG_LOAD
             )
-        role_hwid_settings = db_user.admin.role.hwid if db_user.admin and db_user.admin.role else None
         user = await self.validated_subscription(db_user)
         await self.reject_blocked_client(db, user_agent)
         is_browser_request = "text/html" in accept_header
@@ -507,12 +572,16 @@ class SubscriptionOperation(BaseOperation):
                 if db_user.admin and db_user.admin.sub_template
                 else template_settings.subscription_page_template
             )
-            global_hwid_conf: HWIDSettings = await hwid_settings()
-            is_allow_browser_config = sub_settings.allow_browser_config and (
-                not is_hwid_enabled or not global_hwid_conf.require_hwid_for_manual_sub
+            is_allow_browser_config = await self.allow_browser_links(
+                db, sub_settings, is_hwid_enabled, x_hwid,
             )
             links = []
             if is_allow_browser_config:
+                await self.admit_subscription_device(
+                    db, db_user, token, user_agent, ip or '',
+                    x_hwid, x_device_os, x_ver_os, x_device_model,
+                    manual=True,
+                )
                 conf, media_type = await self.fetch_config(
                     user,
                     ConfigFormat.links,
@@ -528,32 +597,17 @@ class SubscriptionOperation(BaseOperation):
                     self._build_subscription_body_payload(
                         user, links, formatted_announce, sub_settings, format_variables, is_hwid_enabled
                     ),
-                )
+                ),
+                headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'},
             )
         else:
             # Reject unsupported clients before registering the HWID, so they never use up a device slot
             client_type = matched_rule.target if matched_rule else None
             if client_type == ConfigFormat.block or not client_type:
                 await self.raise_error(message="Client not supported", code=406)
-            await check_legacy_device_access(
-                db,
-                token=token,
-                ip=ip or "",
-                hwid=x_hwid,
-                user_agent=user_agent,
-                device_os=x_device_os,
-                os_version=x_ver_os,
-                device_model=x_device_model,
-            )
-            await self.validate_and_register_hwid(
-                db,
-                db_user.uuid,
-                db_user.hwid_limit,
-                role_hwid_settings,
-                x_hwid,
-                x_device_os,
-                x_ver_os,
-                x_device_model,
+            await self.admit_subscription_device(
+                db, db_user, token, user_agent, ip or '',
+                x_hwid, x_device_os, x_ver_os, x_device_model,
             )
 
             # Update user subscription info
@@ -634,12 +688,10 @@ class SubscriptionOperation(BaseOperation):
         x_device_os: str | None = None,
         x_ver_os: str | None = None,
         x_device_model: str | None = None,
+        ip: str = '',
     ):
         """Provides a subscription link based on the specified client type (e.g., Clash, V2Ray)."""
         sub_settings: SubSettings = await subscription_settings()
-
-        if client_type == ConfigFormat.block or not getattr(sub_settings.manual_sub_request, client_type):
-            await self.raise_error(message="Client not supported", code=406)
         with phase("subscription.user_lookup"):
             db_user = await self.get_validated_sub(
                 db,
@@ -650,17 +702,12 @@ class SubscriptionOperation(BaseOperation):
             )
         user = await self.validated_subscription(db_user)
         await self.reject_blocked_client(db, user_agent)
+        if client_type == ConfigFormat.block or not getattr(sub_settings.manual_sub_request, client_type.value, False):
+            await self.raise_error(message="Client not supported", code=406)
 
-        await self.validate_and_register_hwid(
-            db,
-            db_user.uuid,
-            db_user.hwid_limit,
-            db_user.admin.role.hwid if db_user.admin and db_user.admin.role else None,
-            x_hwid,
-            x_device_os,
-            x_ver_os,
-            x_device_model,
-            is_manual_sub=True,
+        await self.admit_subscription_device(
+            db, db_user, token, user_agent, ip,
+            x_hwid, x_device_os, x_ver_os, x_device_model, manual=True,
         )
 
         response_headers = self.create_response_headers(
@@ -701,16 +748,25 @@ class SubscriptionOperation(BaseOperation):
         format_variables: dict,
         is_hwid_enabled: bool,
     ) -> dict[str, Any]:
+        display = sub_settings.browser_display
+        apps = self._make_apps_import_urls(
+            sub_settings.applications, format_variables,
+            is_hwid_enabled=is_hwid_enabled,
+        ) if display.applications else []
+        if not display.config_links or not links:
+            # App import buttons contain the subscription URL; hiding links or
+            # withholding admission must hide these alternative import paths.
+            for app in apps:
+                app.import_url = ''
         return {
             "user": SubscriptionAccessResponse.model_validate(user),
-            "links": links,
-            "announce": formatted_announce,
-            "announce_url": self._format_announce_url(sub_settings, format_variables),
-            "apps": self._make_apps_import_urls(
-                sub_settings.applications,
-                format_variables,
-                is_hwid_enabled=is_hwid_enabled,
-            ),
+            "browser_display": display,
+            "browser_title": format_variables.get("PROFILE_TITLE", "Subscription"),
+            "browser_support_url": _safe_browser_link(sub_settings.support_url) if display.support_link else None,
+            "links": links if display.config_links else [],
+            "announce": formatted_announce if display.announcement else "",
+            "announce_url": _safe_browser_link(self._format_announce_url(sub_settings, format_variables)) if display.announcement else "",
+            "apps": apps,
         }
 
     def _build_raw_subscription_payload(
@@ -731,7 +787,16 @@ class SubscriptionOperation(BaseOperation):
         }
 
     async def user_subscription_raw(
-        self, db: AsyncSession, token: str, request_url: str = "", user_agent: str = ""
+        self,
+        db: AsyncSession,
+        token: str,
+        request_url: str = '',
+        user_agent: str = '',
+        x_hwid: str | None = None,
+        x_device_os: str | None = None,
+        x_ver_os: str | None = None,
+        x_device_model: str | None = None,
+        ip: str = '',
     ):
         sub_settings: SubSettings = await subscription_settings()
         db_user = await self.get_validated_sub(db, token, load_admin_role=True, **self._SUB_CONFIG_LOAD)
@@ -740,10 +805,11 @@ class SubscriptionOperation(BaseOperation):
         is_hwid_enabled = await self.is_user_hwid_enabled(db_user)
 
         links = []
-        global_hwid_conf: HWIDSettings = await hwid_settings()
-        if sub_settings.allow_browser_config and (
-            not is_hwid_enabled or not global_hwid_conf.require_hwid_for_manual_sub
-        ):
+        if await self.allow_browser_links(db, sub_settings, is_hwid_enabled, x_hwid):
+            await self.admit_subscription_device(
+                db, db_user, token, user_agent, ip,
+                x_hwid, x_device_os, x_ver_os, x_device_model, manual=True,
+            )
             conf, _ = await self.fetch_config(user, ConfigFormat.links)
             links = conf.splitlines()
         format_variables = await self.get_format_variables(user)

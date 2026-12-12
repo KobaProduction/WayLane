@@ -179,6 +179,21 @@ def validate_custom_variables(value: list[CustomVariable]) -> list[CustomVariabl
     return value
 
 
+class BrowserDisplay(BaseModel):
+    """Optional public browser-page presentation; never grants access."""
+
+    subscription_id: bool = True
+    status: bool = True
+    traffic_limit: bool = True
+    traffic_used: bool = True
+    expiry: bool = True
+    announcement: bool = True
+    applications: bool = True
+    config_links: bool = True
+    profile_title: bool = False
+    support_link: bool = False
+
+
 class Subscription(BaseModel):
     url_prefix: str = Field(default="")
     update_interval: int = Field(default=12)
@@ -194,6 +209,7 @@ class Subscription(BaseModel):
     manual_sub_request: SubFormatEnable = Field(default_factory=SubFormatEnable)
     applications: list[Application] = Field(default_factory=list)
     allow_browser_config: bool = Field(default=True)
+    browser_display: BrowserDisplay = Field(default_factory=BrowserDisplay)
     disable_sub_template: bool = Field(default=False)
     randomize_order: bool = Field(default=False)
     custom_variables: list[CustomVariable] = Field(default_factory=list)

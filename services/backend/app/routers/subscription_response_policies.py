@@ -171,8 +171,8 @@ async def preview_response_policy(
         'delivery_rule_pattern': delivery_rule_pattern,
         'matched_rule_id': rule.id if rule else None,
         'language': client_language(body.accept_language),
-        'preview_title': notice.title if response is not None and notice else None,
-        'preview_lines': notice.lines if response is not None and notice else [],
+        'preview_title': notice.title if rule is not None and notice is not None else None,
+        'preview_lines': notice.lines if rule is not None and notice is not None else [],
         'response_headers': dict(response.headers) if response is not None else (
             {**rule.response_headers, 'Cache-Control': 'no-store'}
             if rule is not None and rule.mode == 'http_error' and rule.response_headers else {}

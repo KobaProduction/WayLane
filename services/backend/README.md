@@ -470,28 +470,62 @@ production certificate before real client traffic.
 Limits: initial implementation supports Cloudflare DNS-01 only and lego v5,
 not HTTP-01, EAB, DNS providers beyond Cloudflare, or an always-on scheduler.
 
-## Embedded Subscription Firewall and device webhooks
+## Subscription delivery, response policies and device webhooks
 
-The predecessor standalone Subscription Firewall proxied PasarGuard subscription responses,
-converted certain errors to Base64-encoded informational Shadowsocks links and
-verified client device access via a Telegram-bot check endpoint. WayLane embeds
-this behavior in the panel without a reverse proxy or second device database.
+The original standalone Subscription Firewall is now a compatibility adapter
+inside WayLane, not the authority for new subscription-delivery rules. The
+operator workspace is **Subscriptions > Access**, with native client format
+selection, refusal notices, HWID/device checks, event delivery and webhooks.
+There is no reverse proxy, second device database or globally disabled
+response-policy switch. The built-in PasarGuard `SubRule` format order and
+headers remain editable through the same subscription settings.
 
-The message designer lives under Settings > Subscriptions > Subscription
-Firewall. Admins can edit the headings and text lines of seven failure
-scenarios and preview both the encoded Base64 body and announce header.
-Conversion is disabled by default; when enabled it is restricted to
-Happ/v2RayTun/ClientHub link clients with X-HWID. HTML and other client
-formats keep their original HTTP status codes. HWID count limits are
-never bypassed. The optional legacy device-check URL receives
-(subscription, ip, hwid) JSON and understands ACCESS_GRANTED, ACCESS_DENIED,
-LIMIT_DEVICES and BOT_ERROR. On timeout, WayLane falls back to its
-existing local HWID policy; explicit deny/limit decisions block access.
+For normal config requests, classification of the User-Agent and `Accept`
+occurs before response rendering, but classification is **not authorization**.
+Token lookup, Core entitlement, expiration/traffic status and client-block
+rules must be satisfied before config delivery; the automatic route then
+selects a native format, and explicit format URLs verify their own manual-format
+allowlist. Both routes run the same deny-only external device check and local
+HWID registration/limit step before returning configs. Device limits remain per
+subscription (plus existing global/role fallback/forced settings). Missing
+`X-HWID` is rejected when effective `forced` policy requires it; a numeric
+limit alone does not force the header. User-Agent is spoofable.
 
-The device event outbox records device.added, device.updated, device.removed and device.reset
-in the same database transaction as the HWID change, and then attempts
+The browser `text/html` response has independently editable `browser_display`
+options (UUID, status, traffic limit/use, expiration, profile title,
+announcement, support, application catalog, config links). These are
+presentation settings, not access grants. When config copying is disallowed,
+the page can show only allowed metadata and hides config links **and app
+import URLs**. If an external device receiver is configured, browser config
+links are withheld without an `X-HWID`; link-producing browser/`raw` requests
+run the same external/HWID admission when copying is permitted. Browser HTML
+uses `Cache-Control: no-store`; custom client HTML templates remain a separate
+operator-owned presentation surface.
+
+Refusal rules are configured under **Subscriptions > Access > Client responses**.
+They select an action by denial reason and User-Agent, and can format a normal
+HTTP denial (including localized text and safe static headers), or an explicitly
+configured inert Shadowsocks notice via HTTP 200 for compatible text-link
+clients. No rule means the original secure HTTP denial. The 200 response never
+contains usable VPN endpoints; unsupported/unknown formats and Core 503 cannot
+be silently converted to a grant. For `http_error` notices, a browser receives
+an escaped localized HTML error with the **original HTTP status**, not HTTP
+200. Native success responses retain the existing global/per-client header
+placement and output formats. The separate legacy response templates are
+used only as an explicitly enabled fallback if no modern response policy has
+yet been saved; they are not the source of truth.
+
+The optional legacy device-check receiver accepts the existing
+(subscription, IP, HWID) request and understands ACCESS_GRANTED,
+ACCESS_DENIED, LIMIT_DEVICES and BOT_ERROR. It can deny but cannot grant Core
+entitlement. On timeout it retains the legacy fail-open behavior for that
+external check; WayLane's own HWID and commercial validation still apply.
+
+The device event outbox records device.added, device.updated, device.removed,
+device.reset and bounded device.limit_reached denials in the same database transaction
+as the relevant device mutation or limit decision, and then attempts
 delivery without blocking subscription requests. Events survive delivery
-failures and can be retried explicitly via the admin API. The receiving VPN Core owns all product notification decisions, user preferences, recipients, Telegram/email templates and message delivery. WayLane only records device state and forwards a signed event with the canonical provider username; it never sends user notifications or grants commercial access. The payload does not carry raw HWIDs.
+failures and can be retried explicitly via the admin API. The receiving VPN Core owns all product notification decisions, user preferences, recipients, Telegram/email templates and message delivery. WayLane only records device state and forwards a signed event with the canonical subscription UUID; it never sends user notifications or grants commercial access. The payload does not carry raw HWIDs.
 Receiver idempotency uses the event ID.
 
 To enable outgoing events set WAYLANE_DEVICE_WEBHOOK_SECRET to a protected,
@@ -545,7 +579,7 @@ result. Delivery is at-least-once, not exactly-once.
 
 After 10 attempts, an event receives status=exhausted and is not silently
 discarded. Admins can inspect event status, sanitized failure and next
-retry time under Settings > Subscriptions > Subscription Firewall, or
+retry time under Subscriptions > Access > Devices and events, or
 GET /api/subscription-firewall/device-events.
 GET /api/subscription-firewall/device-events/summary provides counts.
 POST /api/subscription-firewall/retry-device-events is the manual

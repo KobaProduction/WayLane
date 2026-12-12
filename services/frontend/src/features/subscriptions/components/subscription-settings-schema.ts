@@ -97,6 +97,32 @@ export const subscriptionApplicationSchema = z.object({
 
 export type SubscriptionApplicationFormData = z.infer<typeof subscriptionApplicationSchema>
 
+export const browserDisplayDefaults = {
+  subscription_id: true,
+  status: true,
+  traffic_limit: true,
+  traffic_used: true,
+  expiry: true,
+  announcement: true,
+  applications: true,
+  config_links: true,
+  profile_title: false,
+  support_link: false,
+}
+
+export const browserDisplaySchema = z.object({
+  subscription_id: z.boolean(),
+  status: z.boolean(),
+  traffic_limit: z.boolean(),
+  traffic_used: z.boolean(),
+  expiry: z.boolean(),
+  announcement: z.boolean(),
+  applications: z.boolean(),
+  config_links: z.boolean(),
+  profile_title: z.boolean(),
+  support_link: z.boolean(),
+}).default(browserDisplayDefaults)
+
 export const subscriptionSchema = z.object({
   url_prefix: z.string().optional(),
   update_interval: z.number().min(1, 'Update interval must be at least 1 hour').max(168, 'Update interval cannot exceed 168 hours (1 week)').optional(),
@@ -105,6 +131,7 @@ export const subscriptionSchema = z.object({
   announce: z.string().max(128, 'Announcement must be 128 characters or less').optional(),
   announce_url: z.string().optional().or(z.literal('')),
   allow_browser_config: z.boolean().optional(),
+  browser_display: browserDisplaySchema,
   disable_sub_template: z.boolean().optional(),
   randomize_order: z.boolean().optional(),
   custom_variables: customVariablesSchema,

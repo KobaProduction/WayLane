@@ -299,6 +299,12 @@ export default function SubscriptionResponsePoliciesPage() {
                       <p className="text-xs text-muted-foreground">{tc('previewInert')}</p>
                     </div>
                   )}
+                  {preview.data.decision === 'http_error' && preview.data.preview_title && (
+                    <div className="space-y-2">
+                      <p className="font-medium">{preview.data.preview_title}</p>
+                      {preview.data.preview_lines.map((line, index) => <p key={index} className="break-words text-sm">{line}</p>)}
+                    </div>
+                  )}
                   {Object.keys(preview.data.response_headers ?? {}).length > 0 && (
                     <div className="space-y-1">
                       <p className="text-xs font-medium">{tc('previewHeaders')}</p>

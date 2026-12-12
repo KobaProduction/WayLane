@@ -1,6 +1,7 @@
 import { buildDefaultApplications } from '@/features/subscriptions/components/default-applications-catalog'
 import { SubscriptionApplicationSheet } from '@/features/subscriptions/components/subscription-application-sheet'
 import { SubscriptionApplicationsSection } from '@/features/subscriptions/components/subscription-applications-section'
+import { SubscriptionBrowserDisplaySection } from '@/features/subscriptions/components/subscription-browser-display-section'
 import { SubscriptionCustomVariablesSection } from '@/features/subscriptions/components/subscription-custom-variables-section'
 import { SubscriptionFormActions } from '@/features/subscriptions/components/subscription-form-actions'
 import { SubscriptionGeneralSettingsSection } from '@/features/subscriptions/components/subscription-general-settings-section'
@@ -14,6 +15,7 @@ import {
   type SubscriptionFormData,
   type SubscriptionFormInput,
   defaultSubscriptionRules,
+  browserDisplayDefaults,
   normalizeCustomVariablesForPayload,
 } from '@/features/subscriptions/components/subscription-settings-schema'
 import { Form } from '@/components/ui/form'
@@ -43,6 +45,7 @@ export default function SubscriptionSettings() {
       announce: '',
       announce_url: '',
       allow_browser_config: true,
+      browser_display: { ...browserDisplayDefaults },
       disable_sub_template: false,
       randomize_order: false,
       custom_variables: [],
@@ -128,6 +131,7 @@ export default function SubscriptionSettings() {
         announce: subscriptionData.announce || '',
         announce_url: subscriptionData.announce_url || '',
         allow_browser_config: subscriptionData.allow_browser_config ?? true,
+        browser_display: { ...browserDisplayDefaults, ...(subscriptionData.browser_display || {}) },
         disable_sub_template: subscriptionData.disable_sub_template ?? false,
         randomize_order: subscriptionData.randomize_order ?? false,
         custom_variables: subscriptionData.custom_variables || [],
@@ -288,6 +292,7 @@ export default function SubscriptionSettings() {
         announce: subscriptionData.announce || '',
         announce_url: subscriptionData.announce_url || '',
         allow_browser_config: subscriptionData.allow_browser_config ?? true,
+        browser_display: { ...browserDisplayDefaults, ...(subscriptionData.browser_display || {}) },
         disable_sub_template: subscriptionData.disable_sub_template ?? false,
         randomize_order: subscriptionData.randomize_order ?? false,
         custom_variables: subscriptionData.custom_variables || [],
@@ -368,6 +373,10 @@ export default function SubscriptionSettings() {
       <Form {...form}>
         <form onSubmit={form.handleSubmit(onSubmit, onInvalid)} className="space-y-6 p-4 sm:space-y-8 sm:py-6 lg:space-y-10 lg:py-8">
           <SubscriptionGeneralSettingsSection form={form} />
+
+          <Separator className="my-3" />
+
+          <SubscriptionBrowserDisplaySection form={form} />
 
           <Separator className="my-3" />
 
