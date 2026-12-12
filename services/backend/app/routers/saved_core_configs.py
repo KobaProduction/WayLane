@@ -829,6 +829,24 @@ async def save_protected_native_json(
         raise HTTPException(422, str(exc)) from exc
 
 
+@router.delete("/{config_id}/native-entries/{kind}/{entry_name}")
+async def remove_blazecore_native_entry(
+    config_id: UUID, kind: Literal["listener", "group"], entry_name: str,
+    expected_revision: int,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    """Delete one sealed named entry; unresolved dependencies fail closed."""
+    try:
+        return await application.remove_saved_native_entry(
+            db, str(config_id), expected_revision, kind, entry_name,
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @router.put("/{config_id}/native-entries/{kind}/{entry_name}")
 async def replace_blazecore_native_entry(
     config_id: UUID, kind: Literal["listener", "group"], entry_name: str,

@@ -18,6 +18,7 @@ from app.core_configs_catalog.domain import (
     public_local_proxies,
     public_managed_xhttp,
     public_native_routes,
+    remove_native_operator_entry,
     replace_native_operator_entry,
 )
 from app.core_configs_catalog.egress import (
@@ -285,6 +286,16 @@ async def update_saved_native_group_policy(db: AsyncSession, config_id: str,
     entries = decode_native_entries(row["encrypted_native_config"])
     changed = change_native_group_policy(entries, name, strategy, default)
     return await _write_native_document(db, row, changed)
+
+
+async def remove_saved_native_entry(db: AsyncSession, config_id: str,
+                                    revision: int, kind: str, name: str) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Saved BlazeCore configuration changed or does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    updated = remove_native_operator_entry(entries, kind=kind, name=name)
+    return await _write_native_document(db, row, updated)
 
 
 async def replace_saved_native_entry(db: AsyncSession, config_id: str,

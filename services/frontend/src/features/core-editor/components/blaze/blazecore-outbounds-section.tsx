@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
-import { Eye, Plus, RefreshCw } from 'lucide-react'
+import { Eye, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -12,6 +12,7 @@ import { Badge } from '@/components/ui/badge'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { CoreEditorDataTable } from '@/features/core-editor/components/shared/core-editor-data-table'
 import { BlazeCoreEgressPaths } from './blazecore-egress-paths'
+import { NativeEntryRemoveDialog } from './native-entry-remove-dialog'
 import { BlazeCoreEgressEditor } from './blazecore-egress-editor'
 import type { NativeEgressProtocol } from './native-egress-fields'
 import { BlazeCoreEgressHopDialog, type NativeHopSelection } from './blazecore-egress-hop-dialog'
@@ -55,6 +56,7 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
   const [creating, setCreating] = useState<CreateState | null>(null)
   const [formDirty, setFormDirty] = useState(false)
   const [removePath, setRemovePath] = useState<PathToRemove | null>(null)
+  const [removeGroup, setRemoveGroup] = useState<string | null>(null)
   const [hopAction, setHopAction] = useState<HopTopologyAction | null>(null)
   const [hopEdit, setHopEdit] = useState<NativeHopSelection | null>(null)
   const [hopDirty, setHopDirty] = useState(false)
@@ -215,11 +217,16 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
       <CoreEditorDataTable columns={columns} data={graph.groups} enableSelection={false}
         getRowId={group => group.name} getSearchableText={group => `${group.name} ${group.strategy} ${group.protocols.join(' ')}`}
         onRowClick={openGroup} canEditRow={() => false}
-        getRowActions={group => [{
-          key: 'details', label: tr('outboundDetailsTitle'),
-          icon: <Eye className="size-4 shrink-0" aria-hidden />,
-          onSelect: () => openGroup(group),
-        }]}
+        getRowActions={group => [
+          { key: 'details', label: tr('outboundDetailsTitle'),
+            icon: <Eye className="size-4 shrink-0" aria-hidden />,
+            onSelect: () => openGroup(group) },
+          ...(canEdit && !pending && graph?.revision === sourceRevision && (usage.get(group.name) ?? 0) === 0
+            ? [{ key: 'remove-group', label: tr('nativeEntryRemove'),
+                icon: <Trash2 className="size-4 shrink-0" aria-hidden />,
+                onSelect: () => { setSelected(null); setRemoveGroup(group.name) } }]
+            : []),
+        ]}
         emptyLabel={tr('outboundEmpty')}
         searchPlaceholder={tr('outboundSearch')}
         toolbarActions={canEdit ? <DropdownMenu>
@@ -239,7 +246,7 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
       {!capabilities && canEdit && <p role="status" className="text-xs text-muted-foreground">{tr('egressCapabilitiesUnavailable')}</p>}
       {graph.revision !== sourceRevision && <p role="status" className="text-xs text-muted-foreground">{tr('outboundStale')}</p>}
     </>}
-    <Dialog open={!!selectedGroup && !editing && !creating && !hopEdit && !hopAction && !removePath}
+    <Dialog open={!!selectedGroup && !editing && !creating && !hopEdit && !hopAction && !removePath && !removeGroup}
       onOpenChange={open => { if (!open && !editing && !creating && !hopEdit && !hopAction && !removePath) setSelected(null) }}>
       <DialogContent className="flex max-h-[90dvh] w-[calc(100vw-2rem)] max-w-4xl flex-col gap-4 overflow-y-auto">
         <DialogHeader>
@@ -257,6 +264,11 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
             {canEdit && selectedGroup.editable_policy && <Button variant="outline" size="sm" type="button"
               disabled={pending || graph?.revision !== sourceRevision}
               onClick={() => editGroupPolicy(selectedGroup)}>{tr('egressEditPolicy')}</Button>}
+            {canEdit && <Button type="button" size="sm" variant="outline"
+              disabled={pending || graph?.revision !== sourceRevision || (usage.get(selectedGroup.name) ?? 0) > 0}
+              onClick={() => { setSelected(null); setRemoveGroup(selectedGroup.name) }}>
+              <Trash2 className="me-1.5 size-4" aria-hidden />{tr('nativeEntryRemove')}
+            </Button>}
             {canEdit && selectedGroup.editable_policy && !!capabilities?.protocols.length && <Button
               type="button" size="sm" variant="outline"
               disabled={pending || graph?.revision !== sourceRevision || selectedGroup.paths.length >= capabilities.max_group_paths}
@@ -264,6 +276,9 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
               <Plus className="me-2 size-4" aria-hidden />{tr('egressAddPath')}
             </Button>}
           </div>
+          {(usage.get(selectedGroup.name) ?? 0) > 0 && <p className="text-xs text-muted-foreground">
+            {tr('nativeGroupRemoveLinked')}
+          </p>}
           <BlazeCoreEgressPaths group={selectedGroup}
             supportedProtocols={capabilities?.protocols} maxHops={capabilities?.max_hops ?? 3}
             onInsertHop={canEdit && !pending && !!capabilities && selectedGroup.editable_policy &&
@@ -330,6 +345,14 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
         <p className="text-xs text-muted-foreground">{tr('groupCredentialsProtected')}</p>
       </div>
     </CoreEditorFormDialog>}
+    <NativeEntryRemoveDialog configId={configId} revision={sourceRevision}
+      target={removeGroup ? { kind: 'group', name: removeGroup } : null}
+      onClose={() => setRemoveGroup(null)} onDeleted={() => {
+        setRemoveGroup(null)
+        setSelected(null)
+        void refresh()
+        onSaved()
+      }} />
     <AlertDialog open={hopAction !== null} onOpenChange={open => { if (!open && !pending) setHopAction(null) }}>
       <AlertDialogContent><AlertDialogHeader>
         <AlertDialogTitle>{tr('egressHopConfirm')}</AlertDialogTitle>

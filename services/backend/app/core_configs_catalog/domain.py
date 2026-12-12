@@ -321,6 +321,51 @@ def append_native_operator_entries(entries: list[dict], additions: list[dict]) -
     return deepcopy(entries) + deepcopy(additions)
 
 
+def _native_chain_references(value: Any, identity: str) -> bool:
+    """Detect named native routing references before removing their owner.
+
+    This is deliberately conservative for nested custom rules, and does not
+    assume a simple `allow` condition or expose custom rule contents to UI.
+    """
+    if isinstance(value, list):
+        return any(_native_chain_references(child, identity) for child in value)
+    if not isinstance(value, dict):
+        return False
+    for key, child in value.items():
+        if key in {"client_chain", "client_chains"} and (
+            child == identity or isinstance(child, list) and identity in child
+        ):
+            return True
+        if isinstance(child, (dict, list)) and _native_chain_references(child, identity):
+            return True
+    return False
+
+
+def remove_native_operator_entry(entries: list[dict], *, kind: str, name: str) -> list[dict]:
+    """Remove one named listener/group without changing adjacent sealed entries.
+
+    This is an explicit document edit, not a Node action. A group that is
+    referenced from any listener or other native entry must be unlinked first.
+    Preexisting protected overlays/publications are checked by the writer.
+    """
+    if kind not in {"listener", "group"} or not isinstance(name, str) or not name:
+        raise ValueError("Select a named native listener or egress group")
+    key = "name" if kind == "listener" else "client_group"
+    matches = [index for index, entry in enumerate(entries)
+               if isinstance(entry, dict) and entry.get(key) == name and
+               ("client_group" not in entry if kind == "listener" else "name" not in entry)]
+    if len(matches) != 1:
+        raise ValueError("Selected native entry does not exist or is ambiguous")
+    if kind == "group" and any(
+        _native_chain_references(entry, name)
+        for index, entry in enumerate(entries) if index != matches[0]
+    ):
+        raise ValueError("Reassign inbound routing references before removing this group")
+    changed = deepcopy(entries)
+    changed.pop(matches[0])
+    return changed
+
+
 def replace_native_operator_entry(entries: list[dict], *, kind: str,
                                   name: str, replacement: dict) -> list[dict]:
     """Explicit full replacement, never patching private keys from a redacted draft.

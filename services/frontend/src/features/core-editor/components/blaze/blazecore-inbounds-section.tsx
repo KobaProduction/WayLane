@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
-import { Plus, RefreshCw } from 'lucide-react'
+import { Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -13,6 +13,7 @@ import type { NativeTemplateType } from '@/features/nodes/components/native-edit
 import { BlazeCoreRealityDialog, type RealityListener } from './reality-editor'
 import { BlazeCoreWireGuardDialog, type WireGuardListener } from './wireguard-editor'
 import { BlazeCoreXhttpDialog, type XhttpListener } from './xhttp-editor'
+import { NativeEntryRemoveDialog, type NativeEntryToRemove } from './native-entry-remove-dialog'
 
 type Snapshot = { revision: number; proxies: ProxyEntry[]; xhttp: XhttpListener[]; wireguard: WireGuardListener[];
   reality: RealityListener[]; tls: NativeTlsListener[] }
@@ -49,6 +50,7 @@ const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
   const [error, setError] = useState(false)
   const [editing, setEditing] = useState<ActiveDialog | null>(null)
   const [inspect, setInspect] = useState<NativeInboundRow | null>(null)
+  const [removeEntry, setRemoveEntry] = useState<NativeEntryToRemove | null>(null)
   const readSequence = useRef(0)
   const url = `/api/core-configurations/blazecore/${configId}`
 
@@ -122,16 +124,21 @@ const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
         getRowId={entry => entry.name} getSearchableText={entry => `${entry.name} ${entry.protocol} ${entry.address} ${entry.detail}`}
         onRowClick={openRow} canEditRow={row => canEdit && row.editable} enableSelection={false}
         getRowActions={row => {
+          const remove = canEdit && snapshot.revision === sourceRevision && !editing
+            ? [{ key: 'remove-entry', label: tr('nativeEntryRemove'),
+                icon: <Trash2 className="size-4 shrink-0" aria-hidden />,
+                onSelect: () => setRemoveEntry({ kind: 'listener' as const, name: row.name }) }]
+            : []
           if (canEdit && row.kind === 'tls' && snapshot.revision === sourceRevision &&
               (snapshot.tls.find(item => item.name === row.name)?.bindable_count ?? 0) > 0) {
             return [{ key: 'bind-tls', label: tr('inboundTlsBind'),
-              onSelect: () => onBindTlsPreset(row.name) }]
+              onSelect: () => onBindTlsPreset(row.name) }, ...remove]
           }
           if (canEdit && row.editable && (row.kind === 'local' || row.kind === 'wg')) {
             return [{ key: 'bind-preset', label: tr('presetLinkToField'),
-              onSelect: () => onBindPreset(row.name, row.kind === 'wg' ? '/protocol/private_key' : '/protocol/password') }]
+              onSelect: () => onBindPreset(row.name, row.kind === 'wg' ? '/protocol/private_key' : '/protocol/password') }, ...remove]
           }
-          return !row.editable ? [{ key: 'info', label: tr('routeWhyDisabled'), onSelect: () => setInspect(row) }] : []
+          return [...(!row.editable ? [{ key: 'info', label: tr('routeWhyDisabled'), onSelect: () => setInspect(row) }] : []), ...remove]
         }}
         emptyLabel={tr('inboundEmpty')} searchPlaceholder={tr('inboundSearch')}
         toolbarActions={canEdit ? <DropdownMenu>
@@ -172,6 +179,12 @@ const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
       key={`reality:${editing.item === 'new' ? 'new' : editing.item.name}`}
       configId={configId} revision={snapshot.revision} item={editing.item}
       onClose={() => setEditing(null)} onSaved={saved} onDirtyChange={onDirtyChange} />}
+    <NativeEntryRemoveDialog configId={configId} revision={sourceRevision} target={removeEntry}
+      onClose={() => setRemoveEntry(null)} onDeleted={() => {
+        setRemoveEntry(null)
+        void load()
+        onSaved()
+      }} />
     <Dialog open={inspect !== null} onOpenChange={open => { if (!open) setInspect(null) }}>
       <DialogContent className="max-w-md">
         <DialogHeader>

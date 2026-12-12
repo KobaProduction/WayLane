@@ -89,3 +89,17 @@ test('New group and preset actions are translated in all supported locales', () 
     for (const key of required) assert.ok(translations[key]?.trim(), `${language}: ${key}`)
   }
 })
+
+test('Native Inbounds and Outbounds share revision-safe entry deletion, without altering Node', () => {
+  const inbounds = readBlaze('blazecore-inbounds-section.tsx')
+  const outbounds = readBlaze('blazecore-outbounds-section.tsx')
+  const remove = readBlaze('native-entry-remove-dialog.tsx')
+  assert.ok(inbounds.includes('<NativeEntryRemoveDialog'))
+  assert.ok(outbounds.includes('<NativeEntryRemoveDialog'))
+  assert.ok(inbounds.includes("kind: 'listener' as const"))
+  assert.ok(outbounds.includes("kind: 'group', name: removeGroup"))
+  assert.ok(outbounds.includes('usage.get(group.name)'))
+  assert.ok(remove.includes('/native-entries/${target.kind}/${encodeURIComponent(target.name)}'))
+  assert.ok(remove.includes('expected_revision=${revision}'))
+  assert.ok(!remove.includes('encrypted_native_config'))
+})
