@@ -3,13 +3,13 @@
 import asyncio
 import base64
 import json
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
 import yaml
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from app.db.models import Subscription
+from app.db.models import Subscription, SubscriptionHWID
 from app.settings import refresh_caches
 from app.subscription.identity import subscription_token
 from config import subscription_env_settings
@@ -34,6 +34,7 @@ def test_dev_standalone_valid_link_renders_native_formats_and_checks_hwid(monkey
     original_prefix = mock_settings["subscription"]["url_prefix"]
     original_forced = mock_settings["hwid"]["forced"]
     original_policy = mock_settings["subscription"].get("response_policy")
+    original_display = mock_settings["subscription"].get("browser_display")
     monkeypatch.setattr(subscription_env_settings, "dev_allow_unpaid", True)
     monkeypatch.setenv("DEPLOYMENT_ENVIRONMENT", "development")
     monkeypatch.setitem(mock_settings["subscription"], "url_prefix", "http://localhost")
@@ -159,6 +160,39 @@ def test_dev_standalone_valid_link_renders_native_formats_and_checks_hwid(monkey
         assert browser.status_code == 200 and "text/html" in browser.headers["content-type"]
         assert browser.headers.get("cache-control") == "no-store"
 
+        # Browser presentation controls must actually affect public HTML,
+        # independently of the client's ability to download native formats.
+        monkeypatch.setitem(
+            mock_settings["subscription"],
+            "browser_display",
+            {
+                "subscription_id": False,
+                "status": False,
+                "traffic_limit": False,
+                "traffic_used": False,
+                "expiry": False,
+                "announcement": False,
+                "applications": False,
+                "config_links": False,
+                "profile_title": False,
+                "support_link": False,
+            },
+        )
+        asyncio.run(refresh_caches())
+        minimal_browser = client.get(
+            path,
+            headers={"User-Agent": "Mozilla/5.0", "Accept": "text/html"},
+        )
+        assert minimal_browser.status_code == 200
+        assert str(created_sub) not in minimal_browser.text
+        assert "Subscription Links" not in minimal_browser.text
+        assert "Data Limit:" not in minimal_browser.text
+        assert "Data Used:" not in minimal_browser.text
+        assert "Recommended Applications" not in minimal_browser.text
+        assert "ss://" not in minimal_browser.text
+        mock_settings["subscription"].pop("browser_display", None)
+        asyncio.run(refresh_caches())
+
         full = client.get(path + "/links_base64", headers=first_headers)
         assert full.status_code == 200
         assert "ss://" in base64.b64decode(full.content, validate=True).decode()
@@ -244,6 +278,92 @@ def test_dev_standalone_valid_link_renders_native_formats_and_checks_hwid(monkey
         commercial_denial = client.get(path, headers=first_headers)
         assert commercial_denial.status_code == 403
         assert "payment" in commercial_denial.text.lower()
+
+        # Commercial admission remains denied. Presentation can independently
+        # replace that denial with an inert 200 for a compatible client,
+        # allowing its subscription to refresh without issuing usable nodes.
+        monkeypatch.setitem(
+            mock_settings["subscription"],
+            "response_policy",
+            {
+                "rules": [
+                    {
+                        "id": "happ-payment",
+                        "name": "Payment notice",
+                        "ua_match": "contains",
+                        "ua_value": "Happ",
+                        "reason": "payment_required",
+                        "mode": "notice_200",
+                    }
+                ],
+                "notices": {
+                    "payment_required": {
+                        "ru": {
+                            "title": "Подписка требует продления",
+                            "lines": ["Продлите подписку"],
+                        },
+                        "en": {
+                            "title": "Subscription renewal required",
+                            "lines": ["Renew your subscription"],
+                        },
+                    },
+                },
+            },
+        )
+        asyncio.run(refresh_caches())
+
+        payment_notice = client.get(
+            path,
+            headers={
+                **first_headers,
+                "Accept": "*/*",
+                "Accept-Language": "ru-RU, en;q=0.8",
+            },
+        )
+        assert payment_notice.status_code == 200
+        assert payment_notice.headers["cache-control"] == "no-store"
+        assert payment_notice.headers["announce"].startswith("base64:")
+        fake_nodes = base64.b64decode(payment_notice.content, validate=True).decode("utf-8")
+        assert "@192.0.2.1:1#" in fake_nodes
+        assert "Продлите подписку" in unquote(fake_nodes)
+        assert "@127.0.0.1:" not in fake_nodes
+        assert "vless://" not in fake_nodes
+
+        explicit_payment = client.get(
+            path + "/links_base64",
+            headers={
+                **first_headers,
+                "Accept": "*/*",
+                "Accept-Language": "en",
+            },
+        )
+        assert explicit_payment.status_code == 200
+        assert "@192.0.2.1:1#" in base64.b64decode(explicit_payment.content, validate=True).decode()
+
+        async def admitted_hwid_count():
+            async with TestSession() as session:
+                return await session.scalar(
+                    select(func.count())
+                    .select_from(SubscriptionHWID)
+                    .where(SubscriptionHWID.subscription_uuid == created_sub)
+                )
+
+        # Presentation 200 is not registration: the rejected device is
+        # never added, and commercial admission is still denied.
+        assert asyncio.run(admitted_hwid_count()) == 1
+
+        # No global 200 override: a different client retains its real denial,
+        # and a browser receives the original commercial HTTP status.
+        unsupported_notice = client.get(
+            path,
+            headers={"User-Agent": "Clash/2.0", "X-HWID": "qa-device-A"},
+        )
+        assert unsupported_notice.status_code == 403
+        browser_denial = client.get(
+            path,
+            headers={"User-Agent": "Mozilla/5.0", "Accept": "text/html"},
+        )
+        assert browser_denial.status_code == 403
     finally:
         try:
             if created_sub is not None:
@@ -264,6 +384,10 @@ def test_dev_standalone_valid_link_renders_native_formats_and_checks_hwid(monkey
                 mock_settings["subscription"].pop("response_policy", None)
             else:
                 monkeypatch.setitem(mock_settings["subscription"], "response_policy", original_policy)
+            if original_display is None:
+                mock_settings["subscription"].pop("browser_display", None)
+            else:
+                monkeypatch.setitem(mock_settings["subscription"], "browser_display", original_display)
             asyncio.run(refresh_caches())
 
 
