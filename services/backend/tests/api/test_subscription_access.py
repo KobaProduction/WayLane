@@ -1,9 +1,217 @@
 """HTTP contract checks: one authoritative config endpoint, no old routes."""
 
-from tests.api import client
-from tests.api.helpers import auth_headers
+import asyncio
+import base64
+import json
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+import yaml
+from sqlalchemy import select
+
+from app.db.models import Subscription
+from app.settings import refresh_caches
+from app.subscription.identity import subscription_token
+from config import subscription_env_settings
+from tests.api import TestSession, client
+from tests.api.helpers import (
+    auth_headers,
+    create_core,
+    create_group,
+    delete_group,
+    get_inbounds,
+)
 
 ACCESS = "/api/subscription-access"
+
+
+def test_dev_standalone_valid_link_renders_native_formats_and_checks_hwid(monkeypatch, access_token, mock_settings):
+    """Real public handlers and format renderers, without forging Core entitlement.
+
+    This exercises the built-in development-only unpaid gate with synthetic
+    Core, host, group and UUID. No billing state is modified.
+    """
+    original_prefix = mock_settings["subscription"]["url_prefix"]
+    original_forced = mock_settings["hwid"]["forced"]
+    monkeypatch.setattr(subscription_env_settings, "dev_allow_unpaid", True)
+    monkeypatch.setenv("DEPLOYMENT_ENVIRONMENT", "development")
+    monkeypatch.setitem(mock_settings["subscription"], "url_prefix", "http://localhost")
+    asyncio.run(refresh_caches())
+    headers = auth_headers(access_token)
+    created_core = None
+    created_group = None
+    created_host = None
+    created_sub = None
+
+    try:
+        created_core = create_core(access_token)
+        tags = get_inbounds(access_token)
+        # XHTTP is valid for link clients, but classic Clash intentionally
+        # excludes it. Select a transport supported by all tested formats.
+        assert "Shadowsocks TCP" in tags, "Synthetic Core must provide a shared Shadowsocks inbound"
+        tag = "Shadowsocks TCP"
+        created_group = create_group(access_token, inbound_tags=[tag])
+        host = client.post(
+            "/api/host/",
+            headers=headers,
+            json={
+                "remark": f"qa_{uuid4().hex[:8]}",
+                "address": ["127.0.0.1"],
+                "port": 443,
+                "inbound_tag": tag,
+                "priority": 1,
+                "sni": ["example.invalid"],
+            },
+        )
+        assert host.status_code == 201, host.text[:250]
+        created_host = host.json()["id"]
+
+        created_sub = uuid4()
+        created = client.post(
+            "/api/subscriptions",
+            headers=headers,
+            json={
+                "uuid": str(created_sub),
+                "group_ids": [created_group["id"]],
+                "device_limit": 1,
+            },
+        )
+        assert created.status_code == 201, created.text[:250]
+
+        async def token_for_test_uuid():
+            async with TestSession() as session:
+                obj = (await session.execute(select(Subscription).where(Subscription.uuid == created_sub))).scalar_one()
+                assert obj.entitlement == "payment_required"
+                assert obj.entitlement_revision == 0 and obj.policy_revision == 0
+                return await subscription_token(obj)
+
+        token = asyncio.run(token_for_test_uuid())
+        issued = client.get(f"/api/subscriptions/{created_sub}/link", headers=headers)
+        assert issued.status_code == 200
+        address = urlsplit(issued.json()["url"])
+        assert address.scheme == "http" and address.hostname == "localhost"
+        path = f"/{subscription_env_settings.path}/{token}"
+        assert address.path == path
+        first_headers = {"User-Agent": "Happ/2.0", "X-HWID": "qa-device-A"}
+
+        base64_response = client.get(path, headers=first_headers)
+        assert base64_response.status_code == 200, base64_response.text[:180]
+        decoded = base64.b64decode(base64_response.content, validate=True).decode()
+        assert "ss://" in decoded and "@127.0.0.1:" in decoded
+        assert "192.0.2.1:1#" not in decoded
+
+        plain = client.get(path + "/links", headers=first_headers)
+        assert plain.status_code == 200 and "ss://" in plain.text
+
+        clash = client.get(
+            path,
+            headers={
+                "User-Agent": "Clash/2.0",
+                "X-HWID": "qa-device-A",
+            },
+        )
+        assert clash.status_code == 200 and "proxies" in clash.text
+        parsed_clash = yaml.safe_load(clash.text)
+        assert parsed_clash["proxies"] and parsed_clash["proxies"][0]["server"] == "127.0.0.1"
+
+        singbox = client.get(
+            path,
+            headers={
+                "User-Agent": "SFA/1.0",
+                "X-HWID": "qa-device-A",
+            },
+        )
+        assert singbox.status_code == 200
+        singbox_config = json.loads(singbox.text)
+        assert any(out.get("server") == "127.0.0.1" for out in singbox_config.get("outbounds", []))
+
+        for client_agent in ("v2rayTun/1.0", "ClientHub/1.0"):
+            link_response = client.get(
+                path,
+                headers={
+                    "User-Agent": client_agent,
+                    "X-HWID": "qa-device-A",
+                },
+            )
+            assert link_response.status_code == 200
+            body = base64.b64decode(link_response.content, validate=True).decode()
+            assert "ss://" in body and "@127.0.0.1:" in body
+
+        mihomo = client.get(
+            path,
+            headers={
+                "User-Agent": "FlClashX/2.0",
+                "X-HWID": "qa-device-A",
+            },
+        )
+        assert mihomo.status_code == 200
+        mihomo_config = yaml.safe_load(mihomo.text)
+        assert any(proxy.get("server") == "127.0.0.1" for proxy in mihomo_config.get("proxies", []))
+
+        browser = client.get(
+            path,
+            headers={
+                "User-Agent": "Mozilla/5.0",
+                "Accept": "text/html",
+            },
+        )
+        assert browser.status_code == 200 and "text/html" in browser.headers["content-type"]
+        assert browser.headers.get("cache-control") == "no-store"
+
+        full = client.get(path + "/links_base64", headers=first_headers)
+        assert full.status_code == 200
+        assert "ss://" in base64.b64decode(full.content, validate=True).decode()
+
+        for suffix in ("clash", "sing_box", "xray"):
+            explicit = client.get(path + "/" + suffix, headers=first_headers)
+            assert explicit.status_code == 200
+            body = yaml.safe_load(explicit.text) if suffix == "clash" else json.loads(explicit.text)
+            if suffix == "clash":
+                assert isinstance(body, dict) and body.get("proxies")
+            elif suffix == "sing_box":
+                assert isinstance(body, dict) and body.get("outbounds")
+            else:
+                # Xray's native multi-outbound JSON is an array, unlike
+                # sing-box's document with an `outbounds` property.
+                assert isinstance(body, list) and body and isinstance(body[0], dict)
+
+        denied = client.get(
+            path,
+            headers={
+                "User-Agent": "Happ/2.0",
+                "X-HWID": "qa-device-B",
+            },
+        )
+        assert denied.status_code == 403
+        assert "device limit" in denied.text.lower()
+
+        monkeypatch.setitem(mock_settings["hwid"], "forced", True)
+        asyncio.run(refresh_caches())
+        missing_hwid = client.get(path, headers={"User-Agent": "Happ/2.0"})
+        assert missing_hwid.status_code == 403
+        assert "hwid" in missing_hwid.text.lower()
+
+        monkeypatch.setattr(subscription_env_settings, "dev_allow_unpaid", False)
+        commercial_denial = client.get(path, headers=first_headers)
+        assert commercial_denial.status_code == 403
+        assert "payment" in commercial_denial.text.lower()
+    finally:
+        try:
+            if created_sub is not None:
+                response = client.delete(f"/api/subscriptions/{created_sub}", headers=headers)
+                assert response.status_code in (204, 404), response.text
+            if created_host is not None:
+                response = client.delete(f"/api/host/{created_host}", headers=headers)
+                assert response.status_code in (204, 404), response.text
+            if created_group is not None:
+                delete_group(access_token, created_group["id"])
+            if created_core is not None:
+                removed_core = client.delete(f"/api/core/{created_core['id']}", headers=headers)
+                assert removed_core.status_code == 204, removed_core.text
+        finally:
+            monkeypatch.setitem(mock_settings["subscription"], "url_prefix", original_prefix)
+            monkeypatch.setitem(mock_settings["hwid"], "forced", original_forced)
+            asyncio.run(refresh_caches())
 
 
 def test_access_requires_auth_and_retires_old_editor_paths(access_token):
@@ -35,9 +243,13 @@ def test_one_document_noop_and_stale_etag_are_explicit(access_token):
     assert conflict.status_code == 409, conflict.text
     assert client.get(ACCESS, headers=headers).json()["etag"] == original["etag"]
 
-    old_write = client.put("/api/settings", headers=headers, json={
-        "subscription": original["config"],
-    })
+    old_write = client.put(
+        "/api/settings",
+        headers=headers,
+        json={
+            "subscription": original["config"],
+        },
+    )
     assert old_write.status_code == 410, old_write.text
     assert client.get(ACCESS, headers=headers).json()["etag"] == original["etag"]
 
@@ -45,35 +257,72 @@ def test_one_document_noop_and_stale_etag_are_explicit(access_token):
 def test_preview_is_not_a_commercial_grant(access_token):
     headers = auth_headers(access_token)
     policy = {
-        "rules": [{
-            "id": "test-notice", "name": "Inert notice", "ua_match": "contains",
-            "ua_value": "Happ", "reason": "device_limit", "mode": "notice_200",
-        }],
+        "rules": [
+            {
+                "id": "test-notice",
+                "name": "Inert notice",
+                "ua_match": "contains",
+                "ua_value": "Happ",
+                "reason": "device_limit",
+                "mode": "notice_200",
+            }
+        ],
         "notices": {
-            "device_limit": {"en": {
-                "title": "Device limit", "lines": ["Remove an old device"],
-            }},
+            "device_limit": {
+                "en": {
+                    "title": "Device limit",
+                    "lines": ["Remove an old device"],
+                }
+            },
         },
     }
-    preview = client.post(ACCESS + "/preview", headers=headers, json={
-        "config": policy, "user_agent": "Happ/2.0", "client_format": "links_base64",
-        "accept_language": "en", "reason": "device_limit",
-    })
+    preview = client.post(
+        ACCESS + "/preview",
+        headers=headers,
+        json={
+            "config": policy,
+            "user_agent": "Happ/2.0",
+            "client_format": "links_base64",
+            "accept_language": "en",
+            "reason": "device_limit",
+        },
+    )
     assert preview.status_code == 200, preview.text
     result = preview.json()
     assert result["decision"] == "notice_200" and result["status"] == 200
     assert result["wire_format"] == "links_base64"
 
-    incompatible = client.post(ACCESS + "/preview", headers=headers, json={
-        "config": policy, "user_agent": "Happ/2.0", "client_format": "clash",
-        "accept_language": "en", "reason": "device_limit",
-    })
+    incompatible = client.post(
+        ACCESS + "/preview",
+        headers=headers,
+        json={
+            "config": policy,
+            "user_agent": "Happ/2.0",
+            "client_format": "clash",
+            "accept_language": "en",
+            "reason": "device_limit",
+        },
+    )
     assert incompatible.status_code == 200
     assert incompatible.json()["decision"] == "http_error"
 
-    assert client.get("/sub/not-a-valid-token", headers={
-        "User-Agent": "Happ/2.0", "Accept": "*/*",
-    }).status_code == 404
-    assert client.get("/sub/not-a-valid-token", headers={
-        "User-Agent": "Mozilla/5.0", "Accept": "text/html",
-    }).status_code == 404
+    assert (
+        client.get(
+            "/sub/not-a-valid-token",
+            headers={
+                "User-Agent": "Happ/2.0",
+                "Accept": "*/*",
+            },
+        ).status_code
+        == 404
+    )
+    assert (
+        client.get(
+            "/sub/not-a-valid-token",
+            headers={
+                "User-Agent": "Mozilla/5.0",
+                "Accept": "text/html",
+            },
+        ).status_code
+        == 404
+    )
