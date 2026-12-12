@@ -33,6 +33,7 @@ def test_dev_standalone_valid_link_renders_native_formats_and_checks_hwid(monkey
     """
     original_prefix = mock_settings["subscription"]["url_prefix"]
     original_forced = mock_settings["hwid"]["forced"]
+    original_policy = mock_settings["subscription"].get("response_policy")
     monkeypatch.setattr(subscription_env_settings, "dev_allow_unpaid", True)
     monkeypatch.setenv("DEPLOYMENT_ENVIRONMENT", "development")
     monkeypatch.setitem(mock_settings["subscription"], "url_prefix", "http://localhost")
@@ -185,6 +186,54 @@ def test_dev_standalone_valid_link_renders_native_formats_and_checks_hwid(monkey
         assert denied.status_code == 403
         assert "device limit" in denied.text.lower()
 
+        monkeypatch.setitem(
+            mock_settings["subscription"],
+            "response_policy",
+            {
+                "rules": [
+                    {
+                        "id": "happ-limit",
+                        "name": "Inform Happ on limit",
+                        "ua_match": "contains",
+                        "ua_value": "Happ",
+                        "reason": "device_limit",
+                        "mode": "notice_200",
+                    }
+                ],
+                "notices": {
+                    "device_limit": {
+                        "en": {
+                            "title": "Device limit",
+                            "lines": ["Remove an old device"],
+                        }
+                    }
+                },
+            },
+        )
+        asyncio.run(refresh_caches())
+        notice = client.get(
+            path,
+            headers={
+                "User-Agent": "Happ/2.0",
+                "X-HWID": "qa-device-B",
+                "Accept-Language": "en-US,en;q=0.8",
+            },
+        )
+        assert notice.status_code == 200
+        assert notice.headers["cache-control"] == "no-store"
+        assert notice.headers["announce"].startswith("base64:")
+        inert = base64.b64decode(notice.content, validate=True).decode()
+        assert "@192.0.2.1:1#" in inert and "Remove%20an%20old%20device" in inert
+        assert "127.0.0.1" not in inert
+        clash_denied = client.get(
+            path,
+            headers={
+                "User-Agent": "Clash/2.0",
+                "X-HWID": "qa-device-B",
+            },
+        )
+        assert clash_denied.status_code == 403
+
         monkeypatch.setitem(mock_settings["hwid"], "forced", True)
         asyncio.run(refresh_caches())
         missing_hwid = client.get(path, headers={"User-Agent": "Happ/2.0"})
@@ -211,6 +260,10 @@ def test_dev_standalone_valid_link_renders_native_formats_and_checks_hwid(monkey
         finally:
             monkeypatch.setitem(mock_settings["subscription"], "url_prefix", original_prefix)
             monkeypatch.setitem(mock_settings["hwid"], "forced", original_forced)
+            if original_policy is None:
+                mock_settings["subscription"].pop("response_policy", None)
+            else:
+                monkeypatch.setitem(mock_settings["subscription"], "response_policy", original_policy)
             asyncio.run(refresh_caches())
 
 
