@@ -480,6 +480,22 @@ There is no reverse proxy, second device database or globally disabled
 response-policy switch. The built-in PasarGuard `SubRule` format order and
 headers remain editable through the same subscription settings.
 
+The **unified operator contract** is `GET/PUT /api/subscription-access`:
+`{etag, response_revision, config: {delivery, responses, devices}}`.
+It composes the existing `settings.subscription`, `subscription_response_policy`,
+and device-only fields of `subscription_firewall_config`; it does not create
+another persisted copy or overwrite historical scenario data. A PUT locks the
+settings row and current policy/device records, checks a composite strong
+fingerprint against the submitted snapshot and updates all changed owners in
+one transaction. Concurrent changes through the legacy `/api/settings`,
+`/api/subscription-response-policies` and `/api/subscription-firewall` routes
+invalidate affected snapshots and return HTTP 409 instead of silently losing
+an administrator's edits. GET/PUT require the existing `settings.read/update`
+permissions; webhook URL validation and protected signing-secret requirements
+are unchanged. The main Access, Client responses and Devices forms now save
+through this single contract; the old APIs remain for compatible callers and
+existing event retry actions. The legacy scenario editor is no longer visible.
+
 For normal config requests, classification of the User-Agent and `Accept`
 occurs before response rendering, but classification is **not authorization**.
 Token lookup, Core entitlement, expiration/traffic status and client-block

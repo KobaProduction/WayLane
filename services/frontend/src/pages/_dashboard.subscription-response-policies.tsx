@@ -5,6 +5,9 @@ import { useTranslation } from 'react-i18next'
 import { useAdmin } from '@/hooks/use-admin'
 import { hasPermission } from '@/utils/rbac'
 import { $fetch } from '@/service/http'
+import { useQueryClient } from '@tanstack/react-query'
+import { accessQueryKey, getSubscriptionAccess, saveSubscriptionAccess } from '@/features/subscriptions/subscription-access-contract'
+import type { SubscriptionAccessSnapshot } from '@/features/subscriptions/subscription-access-contract'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -40,6 +43,7 @@ function failureKey(error: unknown): string {
 
 export default function SubscriptionResponsePoliciesPage() {
   const { admin } = useAdmin()
+  const queryClient = useQueryClient()
   const { t, i18n } = useTranslation()
   const tc = (key: string) => t(`subscriptionResponsePolicy.ui.${key}`)
   const describeReason = (value: string) => value.startsWith('external:')
@@ -59,6 +63,7 @@ export default function SubscriptionResponsePoliciesPage() {
     }
   }, [urlLanguage])
   const [saved, setSaved] = useState<ResponsePolicySnapshot | null>(null)
+  const [accessSaved, setAccessSaved] = useState<SubscriptionAccessSnapshot | null>(null)
   const [draft, setDraft] = useState<ResponsePolicy>(EMPTY)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -99,9 +104,10 @@ export default function SubscriptionResponsePoliciesPage() {
     if (!canRead) return
     setLoading(true)
     try {
-      const response = await $fetch<ResponsePolicySnapshot>(endpoint)
-      setDraft(response.config)
-      setSaved(response)
+      const response = await getSubscriptionAccess()
+      setAccessSaved(response)
+      setDraft(response.config.responses)
+      setSaved({ revision: response.response_revision, config: response.config.responses })
       setConflict(false)
       setError('')
       setPreview(null)
@@ -155,15 +161,18 @@ export default function SubscriptionResponsePoliciesPage() {
   }
 
   async function save() {
-    if (!canUpdate || !saved || !dirty || saving || conflict || validation.length) return
+    if (!canUpdate || !saved || !accessSaved || !dirty || saving || conflict || validation.length) return
     setSaving(true)
     try {
-      const result = await $fetch<ResponsePolicySnapshot>(endpoint, {
-        method: 'PUT', body: { revision: saved.revision, config: draft },
+      const result = await saveSubscriptionAccess({
+        ...accessSaved,
+        config: { ...accessSaved.config, responses: draft },
       })
       // A delayed save must not erase edits made after the request was sent.
-      setDraft(current => reconcileSavedResponsePolicyDraft(current, draft, result.config))
-      setSaved(result)
+      setDraft(current => reconcileSavedResponsePolicyDraft(current, draft, result.config.responses))
+      setSaved({ revision: result.response_revision, config: result.config.responses })
+      setAccessSaved(result)
+      queryClient.setQueryData(accessQueryKey, result)
       setError('')
       setConflict(false)
       toast.success(tc('toastSaved'))

@@ -2,9 +2,10 @@ import PageHeader from '@/components/layout/page-header'
 import { useAdmin } from '@/hooks/use-admin'
 import { cn } from '@/lib/utils'
 import { getGetGeneralSettingsQueryKey, getGetSettingsQueryKey, useGetSettings, useModifySettings } from '@/service/api'
-import { useQueryClient } from '@tanstack/react-query'
+import { accessQueryKey, getSubscriptionAccess, saveSubscriptionAccess } from '@/features/subscriptions/subscription-access-contract'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Activity, Database, LucideIcon, Palette, Settings as SettingsIcon } from 'lucide-react'
-import { createContext, useCallback, useContext, useMemo, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Outlet, useLocation, useNavigate } from 'react-router'
 import { toast } from 'sonner'
@@ -51,18 +52,38 @@ export function SettingsProvider({ activeTab, children }: { activeTab: string; c
   const canReadGeneral = hasPermission(admin, 'settings', 'read_general') && canUpdateSettings
 
   const queryClient = useQueryClient()
+  const [savingAccess, setSavingAccess] = useState(false)
+  const {
+    data: accessSnapshot,
+    isLoading: loadingAccess,
+    error: accessError,
+  } = useQuery({
+    queryKey: accessQueryKey,
+    queryFn: getSubscriptionAccess,
+    enabled: canReadSettings && activeTab === 'subscriptions',
+  })
 
   // Only fetch settings for sudo admins (non-sudo admins only need theme settings which are client-side)
   const {
-    data: settings,
-    isLoading,
-    error,
+    data: nativeSettings,
+    isLoading: loadingNative,
+    error: nativeError,
   } = useGetSettings({
     query: {
-      enabled: canReadSettings,
+      enabled: canReadSettings && activeTab !== 'subscriptions',
     },
   })
-  const { mutateAsync: modifySettingsAsync, isPending: isSaving } = useModifySettings({
+  const settings = useMemo(
+    () => activeTab === 'subscriptions'
+      ? accessSnapshot ? { subscription: accessSnapshot.config.delivery } : undefined
+      : nativeSettings,
+    [activeTab, accessSnapshot, nativeSettings],
+  )
+  const isLoading = activeTab === 'subscriptions' ? loadingAccess : loadingNative
+  const error = activeTab === 'subscriptions' ? accessError : nativeError
+  const isSaving = activeTab === 'subscriptions' ? savingAccess : false
+
+  const { mutateAsync: modifySettingsAsync, isPending: savingNative } = useModifySettings({
     mutation: {
       onSuccess: updatedSettings => {
         toast.success(t(`settings.${activeTab}.saveSuccess`))
@@ -131,23 +152,34 @@ export function SettingsProvider({ activeTab, children }: { activeTab: string; c
     async (data: any) => {
       if (!canReadSettings && !canReadGeneral) return
 
+      if (activeTab === 'subscriptions') {
+        const subscription = data.subscription ?? data.data?.subscription
+        if (!accessSnapshot || !subscription) return
+        setSavingAccess(true)
+        try {
+          const saved = await saveSubscriptionAccess({
+            ...accessSnapshot,
+            config: { ...accessSnapshot.config, delivery: subscription },
+          })
+          queryClient.setQueryData(accessQueryKey, saved)
+          queryClient.invalidateQueries({ queryKey: getGetSettingsQueryKey() })
+          toast.success(t('settings.subscriptions.saveSuccess'))
+        } catch (reason) {
+          const error = reason as { status?: number; data?: { detail?: string } }
+          toast.error(error.status === 409
+            ? t('subscriptionResponsePolicy.ui.errorConflict')
+            : error.data?.detail ?? t('settings.subscriptions.saveFailed'))
+          throw reason
+        } finally {
+          setSavingAccess(false)
+        }
+        return
+      }
+
       let filteredData: any = {}
 
       // Only include data relevant to the active tab
       switch (activeTab) {
-        case 'subscriptions':
-          if (data.subscription) {
-            // Wrap subscription data in the expected format
-            filteredData = {
-              data: {
-                subscription: data.subscription,
-              },
-            }
-          } else {
-            // If data is already wrapped, use it as is
-            filteredData = data
-          }
-          break
         case 'hwid':
           filteredData = data.hwid ? { data: { hwid: data.hwid } } : data
           break
@@ -168,7 +200,7 @@ export function SettingsProvider({ activeTab, children }: { activeTab: string; c
 
       await modifySettingsAsync(filteredData)
     },
-    [canReadSettings, canReadGeneral, activeTab, modifySettingsAsync],
+    [canReadSettings, canReadGeneral, activeTab, accessSnapshot, queryClient, t, modifySettingsAsync],
   )
 
   // Memoize context value to ensure stability during HMR
@@ -178,9 +210,9 @@ export function SettingsProvider({ activeTab, children }: { activeTab: string; c
       isLoading: canReadSettings ? isLoading : false,
       error: canReadSettings ? error : null,
       updateSettings: canReadSettings || canReadGeneral ? handleUpdateSettings : async () => {},
-      isSaving: canReadSettings || canReadGeneral ? isSaving : false,
+      isSaving: canReadSettings || canReadGeneral ? isSaving || savingNative : false,
     }),
-    [canReadSettings, canReadGeneral, settings, isLoading, error, isSaving, handleUpdateSettings],
+    [canReadSettings, canReadGeneral, settings, isLoading, error, isSaving, savingNative, handleUpdateSettings],
   )
 
   return <SettingsContext.Provider value={settingsContextValue}>{children}</SettingsContext.Provider>

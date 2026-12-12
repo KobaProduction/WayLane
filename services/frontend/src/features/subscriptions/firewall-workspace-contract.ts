@@ -57,7 +57,7 @@ export function validateMessageTemplate(template: MessageTemplate, translate: Fi
 }
 
 /** Backend decides allowlisted internal hosts; UI only catches obvious format errors. */
-export function validateWebhookFields(editor: FirewallEditor, translate: FirewallTranslate = defaultTranslation): string[] {
+export function validateWebhookFields(editor: Pick<FirewallEditor, 'webhook_enabled' | 'webhook_url' | 'device_check_url'>, translate: FirewallTranslate = defaultTranslation): string[] {
   const problems: string[] = []
   for (const [label, input] of [
     [translate('validation.webhookLabel', 'Webhook URL'), editor.webhook_url],

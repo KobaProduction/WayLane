@@ -121,7 +121,9 @@ export default function SubscriptionSettings() {
   }
 
   useEffect(() => {
-    if (settings?.subscription) {
+    // A background refresh must not overwrite edits made while a save or
+    // another administrator's update is in flight.
+    if (settings?.subscription && !form.formState.isDirty) {
       const subscriptionData = settings.subscription
       form.reset({
         url_prefix: subscriptionData.url_prefix || '',
@@ -156,7 +158,7 @@ export default function SubscriptionSettings() {
         },
       })
     }
-  }, [settings, form])
+  }, [settings, form, form.formState.isDirty])
 
   const onSubmit = async (data: SubscriptionFormData) => {
     try {
@@ -224,7 +226,13 @@ export default function SubscriptionSettings() {
         },
       }
 
+      const submitted = form.getValues()
       await updateSettings(filteredData)
+      // Clear dirty state only if the operator did not make newer changes
+      // while the request was in flight. Otherwise keep the unsaved draft.
+      if (JSON.stringify(form.getValues()) === JSON.stringify(submitted)) {
+        form.reset(submitted)
+      }
     } catch {
       // Error handling is done in the parent context
     }
