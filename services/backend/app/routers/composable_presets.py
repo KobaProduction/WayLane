@@ -76,6 +76,21 @@ async def create_reusable_block(
         raise HTTPException(409, "Block name already exists for this engine") from None
 
 
+@router.post("/tls/{preset_id}/blazecore-pair")
+async def prepare_blazecore_tls_pair(
+    preset_id: UUID, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "create")),
+):
+    """Reusable TLS-to-native adapter with no certificate/private-key readback."""
+    try:
+        return await application.ensure_tls_pair_block(db, str(preset_id))
+    except application.PresetConflict as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(409, "TLS pair block identity is already owned") from None
+
+
 @router.get("/tls/{preset_id}/impact")
 async def tls_block_impact(
     preset_id: UUID, db: AsyncSession = Depends(get_db),

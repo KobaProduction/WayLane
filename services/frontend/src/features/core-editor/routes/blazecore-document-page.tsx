@@ -52,6 +52,7 @@ export default function BlazeCoreDocumentPage() {
   const { t } = useTranslation()
   const tr = (key: string, values?: Record<string, number | string>) => t(`coreEditor.blaze.${key}`, values)
   const canEdit = hasPermission(admin, 'cores', 'update')
+  const canCreateBlock = hasPermission(admin, 'cores', 'create')
   const canReadNodes = hasPermission(admin, 'nodes', 'read')
   const [params, setParams] = useSearchParams()
   const tab = BLAZE_CORE_SECTION_NAV.some(item => item.id === params.get('tab') && (item.id !== 'assignments' || canReadNodes))
@@ -229,7 +230,7 @@ export default function BlazeCoreDocumentPage() {
       onNavigateOutbounds={() => selectTab('outbounds')}
       onDirtyChange={setEditorDirty} onSaved={() => void load()} />}
     {saved && !loadError && tab === 'presets' && <BlazeCorePresetsSection
-      configId={saved.id} revision={saved.revision} canEdit={canEdit}
+      configId={saved.id} revision={saved.revision} canEdit={canEdit} canCreateBlock={canCreateBlock}
       initialTargetName={params.get('presetTarget')}
       initialIntent={params.get('presetTarget') && params.get('presetKind') === 'egress' &&
         params.get('presetPath') && params.get('presetSlot') &&

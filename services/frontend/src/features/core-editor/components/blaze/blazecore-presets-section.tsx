@@ -55,15 +55,16 @@ type Preview = {
   runtime_state: 'not_queued'
   requires_manual_node_apply: true
 }
-type TLSResource = { id: string; name: string; revision: number }
+type TLSResource = { id: string; name: string; revision: number; subject?: string; not_after?: string }
 
 /** A binding selector inside the original PasarGuard editor, not another catalog.
  * Secret-bearing block bodies remain encrypted and never enter browser state. */
 export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, onPendingChange,
-  initialTargetName, initialFieldPath, initialIntent }: {
+  initialTargetName, initialFieldPath, initialIntent, canCreateBlock }: {
   configId: string
   revision: number
   canEdit: boolean
+  canCreateBlock: boolean
   onSaved: () => void
   onPendingChange?: (pending: boolean) => void
   initialTargetName?: string | null
@@ -78,6 +79,8 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
   const [selectedId, setSelectedId] = useState('')
+  const [tlsTargetPointer, setTlsTargetPointer] = useState('')
+  const [tlsPreparing, setTlsPreparing] = useState(false)
   const [pin, setPin] = useState(true)
   const [placement, setPlacement] = useState<NativePresetPlacement>('append')
   const [targetPointer, setTargetPointer] = useState('')
@@ -93,7 +96,7 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
   const isOverlay = placement !== 'append'
   const pointerReady = !isOverlay || validNativePresetPointer(targetPointer.trim())
   const serverStale = !workspace || workspace.revision !== revision
-  const canMutate = canEdit && !serverStale && !loading && !pending && !previewLoading
+  const canMutate = canEdit && !serverStale && !loading && !pending && !previewLoading && !tlsPreparing
 
   const refresh = useCallback(async () => {
     const current = ++request.current
@@ -102,7 +105,7 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
     setPreview(null)
     try {
       const bindings = await $fetch<Workspace>(endpoint, { retry: 0 })
-      const tls = await $fetch<TLSResource[]>('/api/tls-presets', { retry: 0 }).catch(() => [])
+      const tls = await $fetch<TLSResource[]>('/api/tls-presets/metadata', { retry: 0 }).catch(() => [])
       if (current !== request.current) return
       setWorkspace(bindings)
       setCertificates(tls)
@@ -128,10 +131,19 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
     setManualPointer(false)
     setSelectedId('')
   }, [workspace, initialIntent, initialTargetName, initialFieldPath])
-  useEffect(() => { onPendingChange?.(pending); return () => { onPendingChange?.(false) } }, [pending, onPendingChange])
+  useEffect(() => { onPendingChange?.(pending || tlsPreparing)
+    return () => { onPendingChange?.(false) }
+  }, [pending, tlsPreparing, onPendingChange])
 
   const selectedEntryIndex = /^\/(0|[1-9]\d*)(?:\/|$)/.exec(targetPointer)?.[1] ?? ''
   const selectedTarget = workspace?.targets.find(entry => String(entry.index) === selectedEntryIndex)
+  const tlsSlots = (workspace?.targets ?? []).flatMap(target => (target.slots ?? [])
+    .filter(slot => slot.field === 'tls.certificate_pair' && slot.target_kind === 'tls')
+    .map(slot => ({ pointer: slot.pointer, label: `${target.name} · TLS #${(slot.target_index ?? 0) + 1}` })))
+  const tlsTargetSlot = tlsSlots.find(slot => slot.pointer === tlsTargetPointer) ??
+    (tlsSlots.length === 1 ? tlsSlots[0] : null)
+  const tlsAlreadyBound = !!tlsTargetSlot && !!workspace?.bindings.find(binding =>
+    binding.target_pointer === tlsTargetSlot.pointer)
   const availableSlots = (selectedTarget?.slots ?? []).filter(slot =>
     slotSupportsPlacement(slot, placement === 'append' ? 'replace' : placement))
   const matchedSlot = availableSlots.find(slot => slot.pointer === targetPointer.trim())
@@ -139,7 +151,9 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
   const expectedShape = matchedSlot?.shape ?? nativePresetExpectedShape(placement, targetPointer.trim(), shortcuts)
   const compatibleCandidates = (workspace?.candidates ?? []).filter(candidate =>
     (isOverlay ? candidate.overlay_compatible : candidate.compatible) &&
-    nativePresetShapeCompatible(candidate.value_shape, expectedShape))
+    nativePresetShapeCompatible(candidate.value_shape, expectedShape) &&
+    (candidate.kind !== 'tls-pair' || (placement === 'merge' && matchedSlot?.field === 'tls.certificate_pair')) &&
+    (matchedSlot?.field !== 'tls.certificate_pair' || candidate.kind === 'tls-pair'))
   const boundPointer = workspace?.bindings.find(binding =>
     isOverlay && binding.target_pointer === targetPointer.trim())
   const selected = workspace?.candidates.find(candidate => candidate.id === selectedId)
@@ -150,6 +164,30 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
     expected_revision: revision, block_id: block.id, expected_block_revision: block.revision, pin,
     insertion_mode: placement, ...(isOverlay ? { target_pointer: targetPointer.trim() } : {}),
   })
+
+  async function prepareTlsPair(resource: TLSResource) {
+    if (!canMutate || !canCreateBlock || !tlsTargetSlot || tlsAlreadyBound) return
+    setTlsPreparing(true)
+    setPreview(null)
+    try {
+      const block = await $fetch<{ id: string; revision: number }>(
+        `/api/composable-presets/tls/${encodeURIComponent(resource.id)}/blazecore-pair`,
+        { method: 'POST' },
+      )
+      await refresh()
+      setPlacement('merge')
+      setTargetPointer(tlsTargetSlot.pointer)
+      setTlsTargetPointer(tlsTargetSlot.pointer)
+      setSelectedId(block.id)
+      setManualPointer(false)
+      setUnavailableField(false)
+      setPin(true)
+      toast.success(tr('tlsPairReady'))
+    } catch (reason) {
+      toast.error((reason as { status?: number }).status === 409
+        ? tr('presetConflict') : tr('tlsPairFailed'))
+    } finally { setTlsPreparing(false) }
+  }
 
   async function prepare() {
     if (!selected || !selectedCompatible || !canMutate || !pointerReady || (isOverlay && !manualPointer && !matchedSlot)) return
@@ -286,6 +324,7 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
               <SelectContent>{availableSlots.map(slot => <SelectItem key={slot.pointer} value={slot.pointer}>
                 {tr(`presetField_${slot.field.replace(/\./g, '_')}`)}
                 {slot.path_name !== null ? ` · ${slot.path_name} · ${tr('egressHop', { number: (slot.hop_index ?? 0) + 1 })}` : ''}
+                {slot.target_kind !== undefined ? ` · ${slot.target_kind.toUpperCase()} #${(slot.target_index ?? 0) + 1}` : ''}
                 {' · '}{tr(`presetValueShape_${slot.shape}`)}
               </SelectItem>)}</SelectContent>
             </Select>
@@ -335,14 +374,44 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
       {serverStale && <p role="alert" className="rounded-md border border-destructive/40 p-3 text-xs text-destructive">
         {tr('presetConflict')}
       </p>}
-      {certificates.length > 0 && <div className="space-y-2 border-t pt-4">
-        <h3 className="text-sm font-semibold">{tx('tlsHeading')}</h3>
-        <p className="text-xs text-muted-foreground">{tr('presetTlsHint')}</p>
+      {certificates.length > 0 && <div className="space-y-3 border-t pt-4">
+        <h3 className="text-sm font-semibold">{tr('tlsPairHeading')}</h3>
+        <p className="text-xs text-muted-foreground">{tr('tlsPairDescription')}</p>
+        {tlsAlreadyBound && <p role="status" className="text-xs text-muted-foreground">
+          {tr('tlsPairAlreadyBound')}
+        </p>}
+        {!canCreateBlock && canEdit && <p className="text-xs text-muted-foreground">
+          {tr('tlsPairCreatePermission')}
+        </p>}
+        {tlsSlots.length > 0 ? <label className="block max-w-xl space-y-2 text-sm">
+          <span>{tr('tlsPairChooseTarget')}</span>
+          <Select value={tlsTargetSlot?.pointer ?? ''} disabled={!canMutate}
+            onValueChange={setTlsTargetPointer}>
+            <SelectTrigger aria-label={tr('tlsPairChooseTarget')}>
+              <SelectValue placeholder={tr('tlsPairChooseTarget')} />
+            </SelectTrigger>
+            <SelectContent>{tlsSlots.map(slot => <SelectItem key={slot.pointer} value={slot.pointer}>
+              {slot.label}
+            </SelectItem>)}</SelectContent>
+          </Select>
+        </label> : <p className="text-xs text-muted-foreground">{tr('tlsPairNoTarget')}</p>}
         <div className="grid gap-2 sm:grid-cols-2">
-          {certificates.map(cert => <div key={cert.id} className="min-w-0 rounded-md border p-3 text-sm">
-            <span className="break-words font-medium">{cert.name} · v{cert.revision}</span>
+          {certificates.map(cert => <div key={cert.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-md border p-3 text-sm">
+            <div className="min-w-0 space-y-1">
+              <span className="block break-words font-medium">{cert.name} · v{cert.revision}</span>
+              {cert.not_after && <span className="block text-xs text-muted-foreground">
+                {tr('tlsPairExpires')}: {new Date(cert.not_after).toLocaleDateString()}
+              </span>}
+            </div>
+            {canEdit && <Button type="button" size="sm" variant="outline"
+              disabled={!canMutate || !canCreateBlock || !tlsTargetSlot || tlsAlreadyBound}
+              onClick={() => void prepareTlsPair(cert)}>
+              {tlsPreparing ? tr('tlsPairPreparing') : tr('tlsPairPrepare')}
+            </Button>}
           </div>)}
         </div>
+        <p className="text-xs text-muted-foreground">{tr('tlsPairImpactHint')}</p>
+        <Link to="/tls-presets" className="text-sm text-primary hover:underline">{tx('tlsHeading')}</Link>
       </div>}
     </>}
     <Link to="/nodes/presets?section=blocks" className="inline-block text-sm text-primary hover:underline">{tr('presetCatalog')}</Link>

@@ -62,3 +62,31 @@ test('Native advanced editor uses a separately guarded, write-only JSON endpoint
   assert.ok(source.includes('nativeProtectedConfirmTitle'))
   assert.ok(!source.includes('encrypted_native_config'))
 })
+
+
+test('Native TLS target locations are safe indexed slots suitable for a guarded object merge', () => {
+  const listener: NativePresetTarget = { index: 3, name: 'tls-inbound', kind: 'listener', slots: [
+    { pointer: '/3/protocol/tls_targets/0', field: 'tls.certificate_pair', shape: 'object',
+      path_name: null, hop_index: null, target_index: 0, target_kind: 'tls' },
+    { pointer: '/3/protocol/tls_targets/1', field: 'tls.certificate_pair', shape: 'object',
+      path_name: null, hop_index: null, target_index: 1, target_kind: 'tls' },
+  ] }
+  assert.ok(slotSupportsPlacement(listener.slots![0], 'merge'))
+  assert.equal(slotSupportsPlacement(listener.slots![0], 'replace'), true)
+  assert.equal(slotSupportsPlacement(listener.slots![0], 'concat'), false)
+  const body = JSON.stringify(protectedNativeJsonOutline([listener], 12, []))
+  assert.ok(body.includes('/3/protocol/tls_targets/0'))
+  assert.ok(!body.includes('secret-sni.example.org'))
+  assert.ok(!body.includes('secret-certificate'))
+  const ui = readFileSync('src/features/core-editor/components/blaze/blazecore-presets-section.tsx', 'utf8')
+  assert.ok(ui.includes('tls.certificate_pair'))
+  assert.ok(ui.includes('tlsTargetSlot.pointer'))
+  assert.ok(ui.includes('/blazecore-pair'))
+  assert.ok(ui.includes('/api/tls-presets/metadata'))
+  assert.ok(ui.includes("setPlacement('merge')"))
+  assert.ok(ui.includes('canCreateBlock'))
+  assert.ok(ui.includes('tlsAlreadyBound'))
+  assert.ok(ui.includes('tlsPairCreatePermission'))
+  const route = readFileSync('src/features/core-editor/routes/blazecore-document-page.tsx', 'utf8')
+  assert.ok(route.includes('canCreateBlock={canCreateBlock}'))
+})

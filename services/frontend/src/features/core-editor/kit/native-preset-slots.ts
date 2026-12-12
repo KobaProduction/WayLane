@@ -8,6 +8,8 @@ export type NativePresetSlot = {
   shape: Exclude<NativePresetValueShape, 'unknown'>
   path_name: string | null
   hop_index: number | null
+  target_index?: number
+  target_kind?: 'tls' | 'reality'
 }
 export type NativePresetTarget = {
   index: number

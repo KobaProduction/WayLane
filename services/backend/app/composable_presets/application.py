@@ -93,6 +93,57 @@ async def create_block(db: AsyncSession, *, name: str, kind: str, engine: str,
     return repository.public_block(row)
 
 
+def tls_pair_document(preset_id: str) -> dict[str, str]:
+    """Use the existing typed TLS dependency resolver, not copied secrets."""
+    return {
+        "cert": f"%preset:tls:{preset_id}:certificate%",
+        "key": f"%preset:tls:{preset_id}:private_key%",
+    }
+
+
+async def ensure_tls_pair_block(db: AsyncSession, preset_id: str) -> dict:
+    """Create or reuse one protected BlazeCore TLS pair block per resource.
+
+    This is an explicit catalog action. It never binds or applies a Node, and
+    the request/response transport only TLS identity and block metadata.
+    """
+    from uuid import UUID
+
+    try:
+        parsed = UUID(preset_id)
+        if parsed.version != 4 or str(parsed) != preset_id:
+            raise ValueError
+    except (ValueError, AttributeError):
+        raise PresetConflict("TLS resource must have a canonical UUIDv4") from None
+    await begin_immediate_if_sqlite(db)
+    resource = await repository.read_tls(db, preset_id, lock=True)
+    if resource is None:
+        raise PresetConflict("Referenced TLS certificate does not exist")
+    document = tls_pair_document(preset_id)
+    for row in await repository.list_blocks(db):
+        if row["engine"] != "blazecore" or row["kind"] != "tls-pair":
+            continue
+        # A name collision is not proof of identity. Verify the encrypted
+        # composition AST exactly before treating a block as reusable.
+        if row["dependencies"] != [{"kind": "tls", "id": preset_id}]:
+            continue
+        try:
+            existing = json.loads(decrypt_private_key(row["encrypted_document"]))
+        except (ValueError, TypeError):
+            continue
+        if existing == document:
+            return repository.public_block(row)
+    display_name = " ".join(str(resource["name"]).split())[:65]
+    name = f"TLS · {display_name} · {preset_id[:8]}"
+    try:
+        return await create_block(db, name=name, kind="tls-pair", engine="blazecore", document=document)
+    except Exception:
+        # Unique-name collision, including another kind, must never silently
+        # select the wrong reusable block. The ordinary API reports it.
+        await db.rollback()
+        raise
+
+
 async def replace_block(db: AsyncSession, block_id: str, revision: int, *,
                         name: str, kind: str, engine: str, document: object) -> dict:
     await begin_immediate_if_sqlite(db)

@@ -7,6 +7,7 @@ native object key. Only existing typed field positions are exposed to the UI.
 from typing import Any
 
 from app.core_configs_catalog.domain import _native_named_members
+from app.core_configs_catalog.preset_overlays import compatible_tls_pair_target
 
 
 def _shape(value: Any) -> str:
@@ -73,6 +74,37 @@ def public_native_preset_targets(entries: list[dict]) -> list[dict]:
                 if protocol_name in {"mixed", "socks"}:
                     _add(slots, protocol, base=base, field="proxy.password", key="password")
                     _add(slots, protocol, base=base, field="proxy.username", key="username")
+                elif protocol_name == "tls":
+                    for target_kind in ("tls_targets", "sni_targets"):
+                        target_map = protocol.get(target_kind)
+                        if not isinstance(target_map, dict) or len(target_map) > 16:
+                            continue
+                        for target_index, (hostname, target) in enumerate(sorted(target_map.items())):
+                            # Only the numeric position, never the dynamic SNI key,
+                            # is serialized in the HTTP response.
+                            pointer = f"{base}/{target_kind}/{target_index}"
+                            if not isinstance(hostname, str) or not isinstance(target, dict):
+                                continue
+                            if not compatible_tls_pair_target(entries, pointer):
+                                continue
+                            slots.append({
+                                "pointer": pointer, "field": "tls.certificate_pair", "shape": "object",
+                                "path_name": None, "hop_index": None,
+                                "target_index": target_index, "target_kind": "tls",
+                            })
+                    reality_map = protocol.get("reality_targets")
+                    if isinstance(reality_map, dict) and len(reality_map) <= 16:
+                        for target_index, (hostname, target) in enumerate(sorted(reality_map.items())):
+                            if not isinstance(hostname, str) or not isinstance(target, dict):
+                                continue
+                            base_target = f"{base}/reality_targets/{target_index}"
+                            for key, field in (("private_key", "reality.private_key"),
+                                               ("dest", "reality.dest"),
+                                               ("short_ids", "reality.short_ids")):
+                                _add(slots, target, base=base_target, field=field, key=key)
+                                if slots and slots[-1]["pointer"] == f"{base_target}/{key}":
+                                    slots[-1]["target_kind"] = "reality"
+                                    slots[-1]["target_index"] = target_index
                 elif protocol_name == "wireguard":
                     _add(slots, protocol, base=base, field="wg.private_key", key="private_key")
                     _add_array_first(slots, protocol, base=base, field="wg.address", key="addresses")

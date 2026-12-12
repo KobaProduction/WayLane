@@ -17,12 +17,17 @@ from app.core_configs_catalog.preset_composition import (
     merge_native_blocks,
     public_native_block_names,
 )
-from app.core_configs_catalog.preset_overlays import apply_overlay, check_overlay, target_identity
+from app.core_configs_catalog.preset_overlays import (
+    apply_overlay,
+    check_overlay,
+    compatible_tls_pair_target,
+    target_identity,
+)
 from app.core_configs_catalog.preset_targets import public_native_preset_targets
 from app.db.base import begin_immediate_if_sqlite
 from app.node_blazecore_native import decode_native_entries
 from app.node_blazecore_xhttp_publication import decode_xhttp_publications, validate_xhttp_publications
-from app.operation.tls_presets import decrypt_private_key
+from app.operation.tls_presets import TlsPresetError, decrypt_private_key, validate_certificate_pair
 
 
 class BindingConflict(ValueError):
@@ -108,12 +113,30 @@ async def _expand(db: AsyncSession, block_id: str, expected_block_revision: int 
     # inside the trusted Backend. Its private resolved content never goes to UI.
     ref = f"%preset:block:{block_id}@{block['revision']}%"
     material = await presets.resolve_for_node(db, ref, "blazecore")
+    if block["kind"] == "tls-pair":
+        if (not isinstance(material, dict) or set(material) != {"cert", "key"}
+                or not isinstance(material["cert"], str)
+                or not isinstance(material["key"], str)):
+            raise ValueError("Protected TLS pair must contain certificate and private key")
+        try:
+            validate_certificate_pair(material["cert"], material["key"])
+        except TlsPresetError as exc:
+            raise ValueError("Protected TLS pair is invalid") from exc
     return block["kind"], material, block
 
 
 async def _compose(db: AsyncSession, saved: dict, bindings: list[dict], *,
                    extra: tuple[str, object, str, str | None, str | None] | None = None) -> list[dict]:
     original = decode_native_entries(saved["encrypted_native_config"])
+
+    def admit_overlay(kind: str, mode: str, pointer: str) -> None:
+        tls_pointer = any(f"/{target}/" in pointer for target in ("tls_targets", "sni_targets"))
+        if kind == "tls-pair":
+            if mode != "merge" or not compatible_tls_pair_target(original, pointer):
+                raise BindingConflict("TLS pair must merge into a supported existing native TLS target")
+        elif tls_pointer:
+            raise BindingConflict("Use a protected TLS pair block for native certificate targets")
+
     parts: list[tuple[str, object]] = []
     overlays: list[tuple[str, str, object]] = []
     for binding in bindings:
@@ -130,6 +153,7 @@ async def _compose(db: AsyncSession, saved: dict, bindings: list[dict], *,
         else:
             if pointer is None:
                 raise BindingConflict("Protected native preset target is missing")
+            admit_overlay(kind, mode, pointer)
             overlays.append((pointer, mode, material))
     if extra is not None:
         kind, material, mode, pointer, identity = extra
@@ -141,6 +165,7 @@ async def _compose(db: AsyncSession, saved: dict, bindings: list[dict], *,
         else:
             if pointer is None:
                 raise BindingConflict("Protected native preset target is missing")
+            admit_overlay(kind, mode, pointer)
             overlays.append((pointer, mode, material))
     merged = merge_native_blocks(original, parts)
     for pointer, mode, material in overlays:

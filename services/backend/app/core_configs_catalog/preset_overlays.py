@@ -4,6 +4,7 @@ Only trusted Backend compilation calls these helpers. Native saved source remain
 valid and encrypted independently from a reference's resolved secret material.
 """
 
+import hashlib
 from copy import deepcopy
 from typing import Any
 
@@ -31,12 +32,102 @@ def pointer_tokens(pointer: str) -> list[str]:
     return tokens
 
 
+_TARGET_MAPS = frozenset({"tls_targets", "sni_targets", "reality_targets"})
+
+
+def _indexed_target_key(container: dict, token: str, *, parent_key: str | None) -> str:
+    """Resolve SNI-keyed maps by deterministic index without exposing hostnames.
+
+    Other dictionary keys retain standard JSON Pointer semantics. This is
+    Backend-only; public TLS binding pointers contain no secret SNI names.
+    """
+    if parent_key not in _TARGET_MAPS:
+        return token
+    if not token.isascii() or not token.isdecimal() or str(int(token)) != token:
+        raise CompositionError("Native TLS target requires its safe numeric index")
+    ordered = sorted(container)
+    index = int(token)
+    if index >= len(ordered):
+        raise CompositionError("Protected TLS target index is unavailable")
+    return ordered[index]
+
+
+def _native_pointer_node(source: list[dict], pointer: str) -> Any:
+    value: Any = source
+    previous: str | None = None
+    for token in pointer_tokens(pointer):
+        if isinstance(value, list):
+            if not token.isascii() or not token.isdecimal() or str(int(token)) != token:
+                raise CompositionError("Native preset array index is invalid")
+            index = int(token)
+            if index >= len(value):
+                raise CompositionError("Native preset array index is unavailable")
+            value = value[index]
+        elif isinstance(value, dict):
+            key = _indexed_target_key(value, token, parent_key=previous)
+            if key not in value:
+                raise CompositionError("Protected native field is unavailable")
+            value = value[key]
+        else:
+            raise CompositionError("Protected native pointer crosses a scalar")
+        previous = token
+    return value
+
+
+def compatible_tls_pair_target(source: list[dict], pointer: str) -> bool:
+    """Only a real certificate-bearing TLS target with no external source.
+
+    This is separate from index resolution: a REALITY target must never be
+    treated as a certificate target just because both live in a TLS listener.
+    """
+    try:
+        tokens = pointer_tokens(pointer)
+        if (len(tokens) != 4 or tokens[1] != "protocol"
+                or tokens[2] not in {"tls_targets", "sni_targets"}):
+            return False
+        entry = source[int(tokens[0])]
+        protocol = entry.get("protocol")
+        if not isinstance(protocol, dict) or protocol.get("type") != "tls":
+            return False
+        target = _native_pointer_node(source, pointer)
+        return (isinstance(target, dict) and isinstance(target.get("protocol"), dict)
+                and not target.get("certificate_source")
+                and target.get("certificate_binding") is None)
+    except (CompositionError, IndexError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def _tls_target_owner(source: list[dict], tokens: list[str]) -> tuple[str, str, int] | None:
+    if len(tokens) < 4 or tokens[1] != "protocol" or tokens[2] not in _TARGET_MAPS:
+        return None
+    entry_index = int(tokens[0])
+    entry = source[entry_index]
+    protocol = entry.get("protocol")
+    if not isinstance(protocol, dict) or protocol.get("type") != "tls":
+        raise CompositionError("Protected TLS owner protocol changed")
+    targets = protocol.get(tokens[2])
+    if not isinstance(targets, dict):
+        raise CompositionError("Protected TLS target map is unavailable")
+    name = _indexed_target_key(targets, tokens[3], parent_key=tokens[2])
+    value = targets[name]
+    if not isinstance(value, dict) or not isinstance(value.get("protocol"), dict):
+        raise CompositionError("Protected TLS target requires a native protocol")
+    return (entry.get("name", ""), name, int(tokens[3]))
+
+
 def target_identity(source: list[dict], pointer: str) -> str:
     """Freeze the original entry identity so index reordering fails closed."""
-    index = int(pointer_tokens(pointer)[0])
+    tokens = pointer_tokens(pointer)
+    index = int(tokens[0])
     if index >= len(source):
         raise CompositionError("Native preset target index is outside saved native entries")
     entry = source[index]
+    owner = _tls_target_owner(source, tokens)
+    if owner is not None:
+        # Include the target key and positional index without storing it in
+        # plaintext binding metadata or returning it in the API.
+        digest = hashlib.sha256(repr(owner).encode()).hexdigest()[:32]
+        return f"tls-target:{digest}"
     for key, kind in (("name", "listener"), ("client_group", "egress"), ("pem", "pem")):
         value = entry.get(key)
         if isinstance(value, str) and value:
@@ -60,17 +151,20 @@ def apply_overlay(source: list[dict], *, pointer: str, mode: str, material: Any)
     tokens = pointer_tokens(pointer)
     result = deepcopy(source)
     parent: Any = result
+    previous: str | None = None
     for token in tokens[:-1]:
         if isinstance(parent, list):
             if not token.isascii() or not token.isdecimal() or str(int(token)) != token or int(token) >= len(parent):
                 raise CompositionError("Native preset JSON Pointer array index is out of range")
             parent = parent[int(token)]
         elif isinstance(parent, dict):
-            if token not in parent:
+            key = _indexed_target_key(parent, token, parent_key=previous)
+            if key not in parent:
                 raise CompositionError("Native preset JSON Pointer parent is unavailable")
-            parent = parent[token]
+            parent = parent[key]
         else:
             raise CompositionError("Native preset JSON Pointer crosses a scalar")
+        previous = token
 
     def merge(current: Any) -> Any:
         if mode == "replace":
@@ -92,32 +186,17 @@ def apply_overlay(source: list[dict], *, pointer: str, mode: str, material: Any)
         parent[int(last)] = merge(parent[int(last)])
     elif isinstance(parent, dict):
         # Never silently invent a field after a saved document changed.
-        if last not in parent:
+        key = _indexed_target_key(parent, last, parent_key=previous)
+        if key not in parent:
             raise CompositionError("Native preset overlay target is unavailable")
-        parent[last] = merge(parent[last])
+        parent[key] = merge(parent[key])
     else:
         raise CompositionError("Native preset JSON Pointer parent is not a container")
     return result
 
 
 def _get_pointer_value(source: list[dict], pointer: str) -> Any:
-    tokens = pointer_tokens(pointer)
-    current: Any = source
-    for token in tokens:
-        if isinstance(current, list):
-            if not token.isascii() or not token.isdecimal() or str(int(token)) != token:
-                raise CompositionError("Protected target array index is invalid")
-            index = int(token)
-            if index >= len(current):
-                raise CompositionError("Protected target array index is unavailable")
-            current = current[index]
-        elif isinstance(current, dict):
-            if token not in current:
-                raise CompositionError("Protected target field is unavailable")
-            current = current[token]
-        else:
-            raise CompositionError("Protected target is no longer a container")
-    return current
+    return _native_pointer_node(source, pointer)
 
 
 def _owned_collection_identity(source: list[dict], pointer: str) -> tuple | None:
@@ -130,6 +209,9 @@ def _owned_collection_identity(source: list[dict], pointer: str) -> tuple | None
     parts = pointer_tokens(pointer)
     if len(parts) < 4:
         return None
+    owner = _tls_target_owner(source, parts)
+    if owner is not None:
+        return ("tls-target", owner)
     if parts[1] == "client_chains" and len(parts) >= 6 and parts[3] == "chain":
         if not (parts[2].isdecimal() and parts[4].isdecimal()):
             raise CompositionError("Protected outgoing path indices are malformed")
@@ -182,7 +264,20 @@ def assert_preserved_binding_targets(
                 raise CompositionError("Protected preset entry moved or changed")
             old = _get_pointer_value(original, pointer)
             new = _get_pointer_value(updated, pointer)
-            if old != new or type(old) is not type(new):
+            is_tls_pair = (binding.get("block_kind") == "tls-pair" and
+                           binding["insertion_mode"] == "merge" and
+                           compatible_tls_pair_target(original, pointer) and
+                           compatible_tls_pair_target(updated, pointer))
+            if is_tls_pair and isinstance(old, dict) and isinstance(new, dict):
+                # TLS overlays replace only cert/key at private composition.
+                # A password or UUID change inside the target's underlying
+                # protocol must not force detaching the certificate.
+                source_old = {key: value for key, value in old.items() if key != "protocol"}
+                source_new = {key: value for key, value in new.items() if key != "protocol"}
+                if (source_old != source_new or
+                        old["protocol"].get("type") != new["protocol"].get("type")):
+                    raise CompositionError("Protected TLS certificate target was modified")
+            elif old != new or type(old) is not type(new):
                 raise CompositionError("Protected preset field was modified")
             if _owned_collection_identity(original, pointer) != _owned_collection_identity(updated, pointer):
                 raise CompositionError("Protected preset hop or peer moved")
