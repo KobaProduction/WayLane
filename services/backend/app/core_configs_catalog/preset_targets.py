@@ -158,3 +158,24 @@ def public_native_preset_targets(entries: list[dict]) -> list[dict]:
                                      path_name=path_name, hop_index=hop_index)
         targets.append({"index": index, "name": label, "kind": kind, "slots": slots})
     return targets
+
+
+def public_native_tls_listener_targets(entries: list[dict]) -> list[dict]:
+    """Only TLS listener identities and bindable target counts, never SNI or PEM."""
+    targets = {entry["index"]: entry for entry in public_native_preset_targets(entries)}
+    result = []
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+            continue
+        protocol = entry.get("protocol")
+        if not isinstance(protocol, dict) or protocol.get("type") != "tls":
+            continue
+        count = sum(len(protocol.get(field)) for field in ("tls_targets", "sni_targets")
+                    if isinstance(protocol.get(field), dict))
+        if count == 0:
+            continue
+        slots = targets.get(index, {}).get("slots", [])
+        bindable = sum(slot.get("field") == "tls.certificate_pair" for slot in slots)
+        result.append({"name": entry["name"], "target_count": count,
+                       "bindable_count": bindable})
+    return result

@@ -7,14 +7,15 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { CoreEditorDataTable } from '@/features/core-editor/components/shared/core-editor-data-table'
 import { $fetch } from '@/service/http'
-import { nativeInboundRows, type NativeInboundRow } from './inbound-list'
+import { nativeInboundRows, type NativeInboundRow, type NativeTlsListener } from './inbound-list'
 import { BlazeCoreLocalProxyDialog, type ProxyEntry } from './local-proxy-editor'
 import type { NativeTemplateType } from '@/features/nodes/components/native-editor-templates'
 import { BlazeCoreRealityDialog, type RealityListener } from './reality-editor'
 import { BlazeCoreWireGuardDialog, type WireGuardListener } from './wireguard-editor'
 import { BlazeCoreXhttpDialog, type XhttpListener } from './xhttp-editor'
 
-type Snapshot = { revision: number; proxies: ProxyEntry[]; xhttp: XhttpListener[]; wireguard: WireGuardListener[]; reality: RealityListener[] }
+type Snapshot = { revision: number; proxies: ProxyEntry[]; xhttp: XhttpListener[]; wireguard: WireGuardListener[];
+  reality: RealityListener[]; tls: NativeTlsListener[] }
 type ActiveDialog =
   | { kind: 'local'; item: ProxyEntry | 'new'; newKind?: ProxyEntry['kind'] }
   | { kind: 'xhttp'; item: XhttpListener | 'new' }
@@ -23,7 +24,7 @@ type ActiveDialog =
 
 
 /** Single PasarGuard inbound list with protected native protocol adapters. */
-export function BlazeCoreInboundsSection({ configId, sourceRevision, nativeSummary, canEdit, onSaved, onDirtyChange, onCreateTemplate, onBindPreset }: {
+export function BlazeCoreInboundsSection({ configId, sourceRevision, nativeSummary, canEdit, onSaved, onDirtyChange, onCreateTemplate, onBindPreset, onBindTlsPreset }: {
   configId: string
   sourceRevision: number
   nativeSummary: { listener_count?: number; names?: string[] } | null
@@ -32,6 +33,7 @@ export function BlazeCoreInboundsSection({ configId, sourceRevision, nativeSumma
   onDirtyChange: (dirty: boolean) => void
   onCreateTemplate: (template: NativeTemplateType) => void
   onBindPreset: (entryName: string, fieldPath: '/protocol/password' | '/protocol/private_key') => void
+  onBindTlsPreset: (entryName: string) => void
 }) {
   const { t } = useTranslation()
   const tr = (key: string, values?: Record<string, number | string>) => t(`coreEditor.blaze.${key}`, values)
@@ -57,20 +59,13 @@ const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
     if (!canEdit) {
       // cores.read may see safe summary names, but typed editor projections require
       // cores.update. Never issue privileged private metadata queries for read-only roles.
-      setSnapshot({ revision: sourceRevision, proxies: [], xhttp: [], wireguard: [], reality: [] })
+      setSnapshot({ revision: sourceRevision, proxies: [], xhttp: [], wireguard: [], reality: [], tls: [] })
       setLoading(false)
       return
     }
     try {
-      const [proxies, xhttp, wireguard, reality] = await Promise.all([
-        $fetch<{ revision: number; items: ProxyEntry[] }>(`${url}/local-proxies`),
-        $fetch<{ revision: number; items: XhttpListener[] }>(`${url}/xhttp-listeners`),
-        $fetch<{ revision: number; items: WireGuardListener[] }>(`${url}/wireguard-listeners`),
-        $fetch<{ revision: number; items: RealityListener[] }>(`${url}/reality-listeners`),
-      ])
-      // Independent concurrent reads must refer to the same protected document revision.
-      if (proxies.revision !== xhttp.revision || proxies.revision !== wireguard.revision || proxies.revision !== reality.revision) throw new Error('Native document changed during read')
-      if (request === readSequence.current) setSnapshot({ revision: proxies.revision, proxies: proxies.items, xhttp: xhttp.items, wireguard: wireguard.items, reality: reality.items })
+      const next = await $fetch<Snapshot>(`${url}/inbounds`, { retry: 0 })
+      if (request === readSequence.current) setSnapshot(next)
     } catch {
       if (request === readSequence.current) { setError(true); setSnapshot(null) }
     } finally { if (request === readSequence.current) setLoading(false) }
@@ -81,13 +76,13 @@ const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
   }, [load, sourceRevision])
 
   const rows = useMemo(() => snapshot
-    ? nativeInboundRows(snapshot.proxies, snapshot.xhttp, nativeSummary?.names ?? [], snapshot.wireguard, snapshot.reality, tr) : [],
+    ? nativeInboundRows(snapshot.proxies, snapshot.xhttp, nativeSummary?.names ?? [], snapshot.wireguard, snapshot.reality, tr, snapshot.tls) : [],
     [snapshot, nativeSummary, t])
 
   function openRow(row: NativeInboundRow) {
     if (!snapshot) return
     if (!canEdit) { setInspect(row); return }
-    if (row.kind === 'other') { setInspect(row); return }
+    if (row.kind === 'other' || row.kind === 'tls') { setInspect(row); return }
     if (row.kind === 'local') {
       const item = snapshot.proxies.find(entry => entry.name === row.name)
       if (item) setEditing({ kind: 'local', item })
@@ -127,6 +122,11 @@ const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
         getRowId={entry => entry.name} getSearchableText={entry => `${entry.name} ${entry.protocol} ${entry.address} ${entry.detail}`}
         onRowClick={openRow} canEditRow={row => canEdit && row.editable} enableSelection={false}
         getRowActions={row => {
+          if (canEdit && row.kind === 'tls' && snapshot.revision === sourceRevision &&
+              (snapshot.tls.find(item => item.name === row.name)?.bindable_count ?? 0) > 0) {
+            return [{ key: 'bind-tls', label: tr('inboundTlsBind'),
+              onSelect: () => onBindTlsPreset(row.name) }]
+          }
           if (canEdit && row.editable && (row.kind === 'local' || row.kind === 'wg')) {
             return [{ key: 'bind-preset', label: tr('presetLinkToField'),
               onSelect: () => onBindPreset(row.name, row.kind === 'wg' ? '/protocol/private_key' : '/protocol/password') }]

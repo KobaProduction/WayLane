@@ -14,6 +14,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { CoreEditorDataTable } from '@/features/core-editor/components/shared/core-editor-data-table'
 import { CoreEditorFormDialog } from '@/features/core-editor/components/shared/core-editor-form-dialog'
+import { CoreTlsResourceList, useCoreTlsResourceCatalog } from '@/features/core-editor/components/shared/core-tls-resource-catalog'
 import { TcpHeaderObfuscationForm } from '@/features/core-editor/components/shared/tcp-header-obfuscation-form'
 import { VlessAdvancedGenerationModal } from '@/features/core-editor/components/shared/vless-advanced-generation-modal'
 import { isBooleanParityField, isJsonRawMessageField, transportParityFieldLabel, XrayParityFormControl } from '@/features/core-editor/components/shared/xray-parity-form-control'
@@ -88,6 +89,7 @@ import type { ColumnDef } from '@tanstack/react-table'
 import type { TFunction } from 'i18next'
 import { Cable, Copy, Dices, KeyRound, Pencil, Plus, Shield, Trash2 } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router'
 import { useForm, type Resolver } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -1407,6 +1409,9 @@ export function XrayInboundsSection({ headerAddPulse, headerAddEpoch }: XrayInbo
     () => (inboundSecurityType === 'tls' ? tlsCertificatesForUi((inboundSecurity as Record<string, unknown> | null)?.certificates) : []),
     [inboundSecurityType, inboundSecurity],
   )
+  // Read only catalog metadata here. Xray TLS catalog bindings belong to an assigned Node,
+  // not to a saved Xray Core; do not turn a selected resource into inline PEM JSON.
+  const tlsCatalog = useCoreTlsResourceCatalog(detailOpen && inboundSecurityType === 'tls')
   const securityFieldOrder = useMemo(() => {
     if (!inboundSecurityType) return []
     const order = getInboundSecurityFieldOrder(caps, inboundSecurityType)
@@ -4126,6 +4131,18 @@ export function XrayInboundsSection({ headerAddPulse, headerAddEpoch }: XrayInbo
                       <div className="grid gap-3 sm:grid-cols-2">
                         {inboundSecurityType === 'tls' && (
                           <div className="space-y-2 sm:col-span-2">
+                            <div className="space-y-2 rounded-md border p-3">
+                              <h5 className="text-sm font-medium">{t('coreEditor.tlsResources.title')}</h5>
+                              <p className="text-xs text-muted-foreground">{t('coreEditor.tlsResources.xrayHint')}</p>
+                              {tlsCatalog.loading && <p role="status" className="text-xs text-muted-foreground">{t('coreEditor.tlsResources.loading')}</p>}
+                              {tlsCatalog.error && <p role="alert" className="text-xs text-destructive">{t('coreEditor.tlsResources.failed')}</p>}
+                              {!tlsCatalog.loading && !tlsCatalog.error && tlsCatalog.resources.length === 0 &&
+                                <p role="status" className="text-xs text-muted-foreground">{t('coreEditor.tlsResources.empty')}</p>}
+                              {tlsCatalog.resources.length > 0 && <CoreTlsResourceList resources={tlsCatalog.resources} />}
+                              <Link to="/tls-presets?tab=bindings" className="text-xs text-primary hover:underline">
+                                {t('coreEditor.tlsResources.manageXray')}
+                              </Link>
+                            </div>
                             <div className="flex items-center justify-between">
                               <FormLabel className="text-xs font-medium">{t('coreEditor.inbound.tlsCertificates.sectionLabel', { defaultValue: 'Certificates' })}</FormLabel>
                               <Button

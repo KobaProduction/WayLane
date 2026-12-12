@@ -135,6 +135,22 @@ export default function BlazeCoreDocumentPage() {
     })
   }
 
+  function openPresetForInboundTls(entryName: string) {
+    if (dirty || !canEdit) return
+    setParams(previous => {
+      const query = new URLSearchParams(previous)
+      query.set('tab', 'presets')
+      query.set('presetTarget', entryName)
+      query.set('presetKind', 'listener')
+      query.set('presetSlot', 'tls.certificate_pair')
+      query.delete('presetField')
+      query.delete('presetPath')
+      query.delete('presetHop')
+      query.delete('template')
+      return query
+    })
+  }
+
   function openPresetForOutbound(
     groupName: string, pathName: string, hopIndex: number,
     field: 'wg.private_key' | 'reality.public_key',
@@ -219,7 +235,7 @@ export default function BlazeCoreDocumentPage() {
     {saved && !loadError && tab === 'inbounds' && <BlazeCoreInboundsSection key={saved.id} configId={saved.id}
       sourceRevision={saved.revision} nativeSummary={saved.native_summary} canEdit={canEdit}
       onDirtyChange={setEditorDirty} onSaved={() => void load()} onCreateTemplate={startNativeTemplate}
-      onBindPreset={openPresetForInbound} />}
+      onBindPreset={openPresetForInbound} onBindTlsPreset={openPresetForInboundTls} />}
     {saved && !loadError && tab === 'outbounds' && <BlazeCoreOutboundsSection
       configId={saved.id} sourceRevision={saved.revision} canEdit={canEdit}
       onCreateTemplate={startNativeTemplate} onNavigateRouting={() => selectTab('routing')}
@@ -232,7 +248,10 @@ export default function BlazeCoreDocumentPage() {
     {saved && !loadError && tab === 'presets' && <BlazeCorePresetsSection
       configId={saved.id} revision={saved.revision} canEdit={canEdit} canCreateBlock={canCreateBlock}
       initialTargetName={params.get('presetTarget')}
-      initialIntent={params.get('presetTarget') && params.get('presetKind') === 'egress' &&
+      initialIntent={params.get('presetTarget') && params.get('presetKind') === 'listener' &&
+        params.get('presetSlot') === 'tls.certificate_pair'
+        ? { name: params.get('presetTarget')!, kind: 'listener', field: 'tls.certificate_pair' }
+        : params.get('presetTarget') && params.get('presetKind') === 'egress' &&
         params.get('presetPath') && params.get('presetSlot') &&
         /^(0|[1-9]\d*)$/.test(params.get('presetHop') ?? '') && Number(params.get('presetHop')) < 3
         ? { name: params.get('presetTarget')!, kind: 'egress',

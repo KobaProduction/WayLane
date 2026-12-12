@@ -679,6 +679,32 @@ async def remove_blazecore_wireguard_peer(
         raise HTTPException(422, str(exc)) from exc
 
 
+@router.get("/{config_id}/inbounds")
+async def list_blazecore_native_inbounds(
+    config_id: UUID, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.list_saved_native_inbound_editor(db, str(config_id))
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, "Protected native inbound document is unavailable") from exc
+
+
+@router.get("/{config_id}/tls-targets")
+async def list_blazecore_tls_listener_targets(
+    config_id: UUID, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.list_saved_tls_listener_targets(db, str(config_id))
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, "Protected native TLS configuration is unavailable") from exc
+
+
 @router.get("/{config_id}/wireguard-listeners")
 async def list_saved_wireguard_listeners(
     config_id: UUID, db: AsyncSession = Depends(get_db),

@@ -2910,6 +2910,7 @@
     "download": "下载"
   },
   "coreEditor": {
+    "tlsResources": {"title": "共享 TLS 证书", "xrayHint": "下方的证书文件路径和内嵌 PEM 属于 Xray 文档。证书目录中的资源绑定到已分配的 Node，不会直接插入保存的 Core。请在 Node TLS 绑定中选择，私钥不会复制到此处。", "loading": "正在加载 TLS 资源…", "failed": "无法获取 TLS 资源。原有证书字段未改变。", "empty": "共享目录中尚无 TLS 证书。", "expires": "到期日", "manageXray": "管理 TLS 证书与 Node 绑定"},
     "presentation": {"label": "编辑器视图", "form": "表单", "json": "JSON", "jsonFragments": "受保护的 JSON"},
     "blaze": {
       "assignments": "分配",
@@ -3234,6 +3235,8 @@
     "inboundNoAuth": "无身份验证",
     "inboundEncrypted": "受保护的加密",
     "inboundNoDecryption": "无单独解密",
+    "inboundTlsBindable": "可绑定的 TLS 目标：{{count}}",
+    "inboundTlsBind": "绑定 TLS 证书",
     "inboundTargetCount": "目标数：{{count}}",
     "inboundProtectedKey": "密钥受保护",
     "inboundNoKey": "未配置密钥",

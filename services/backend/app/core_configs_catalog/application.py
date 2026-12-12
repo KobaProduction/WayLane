@@ -35,6 +35,7 @@ from app.core_configs_catalog.native_json_view import (
     protected_json_document,
 )
 from app.core_configs_catalog.preset_overlays import assert_preserved_binding_targets
+from app.core_configs_catalog.preset_targets import public_native_tls_listener_targets
 from app.core_configs_catalog.reality import (
     change_reality_listener,
     native_reality_entry,
@@ -297,6 +298,35 @@ async def replace_saved_native_entry(db: AsyncSession, config_id: str,
         entries, kind=kind, name=name, replacement=replacement,
     )
     return await _write_native_document(db, row, changed)
+
+
+async def list_saved_native_inbound_editor(db: AsyncSession, config_id: str) -> dict:
+    """One revision-coherent, secret-free snapshot for the PasarGuard inbound list.
+
+    All typed adapters run over one encrypted source read. Existing per-kind
+    mutation APIs remain separate and retain their individual access policy.
+    """
+    row = await repository.saved_row(db, config_id)
+    if row is None:
+        raise SavedConfigurationError("Saved BlazeCore configuration does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    return {
+        "revision": row["revision"],
+        "proxies": public_local_proxies(entries),
+        "xhttp": public_managed_xhttp(entries),
+        "wireguard": public_wg_listeners(entries),
+        "reality": public_reality_listeners(entries),
+        "tls": public_native_tls_listener_targets(entries),
+    }
+
+
+async def list_saved_tls_listener_targets(db: AsyncSession, config_id: str) -> dict:
+    """Legacy typed TLS query remains available to other authorized consumers."""
+    row = await repository.saved_row(db, config_id)
+    if row is None:
+        raise SavedConfigurationError("Saved BlazeCore configuration does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    return {"revision": row["revision"], "items": public_native_tls_listener_targets(entries)}
 
 
 async def list_saved_wireguard_editor(db: AsyncSession, config_id: str) -> dict:

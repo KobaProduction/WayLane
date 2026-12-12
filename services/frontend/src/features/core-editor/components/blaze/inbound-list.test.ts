@@ -65,3 +65,16 @@ test('Native inbound formatting adapts detail strings without changing protected
   assert.ok(rows.find(item => item.name === 'legacy-native')?.protocol.includes('inboundOtherProtocol'))
   assert.equal(JSON.stringify(rows).includes('private_key'), false)
 })
+
+test('Native TLS listener rows show only counts and offer separate preset binding, not certificate material', () => {
+  const rows = nativeInboundRows([], [], ['tls-visual', 'other'], [], [], undefined,
+    [{ name: 'tls-visual', target_count: 2, bindable_count: 1 }])
+  assert.deepEqual(rows.map(row => row.kind), ['other', 'tls'])
+  assert.equal(rows[1].protocol, 'TLS')
+  assert.equal(rows[1].editable, false)
+  assert.equal(rows[1].address, '—')
+  assert.ok(rows[1].detail.includes('2'))
+  assert.ok(rows[1].detail.includes('1'))
+  assert.equal(JSON.stringify(rows).includes('secret-sni.example.org'), false)
+  assert.equal(JSON.stringify(rows).includes('secret-private-key'), false)
+})

@@ -2957,6 +2957,7 @@
     "download": "Download"
   },
   "coreEditor": {
+    "tlsResources": {"title": "Shared TLS certificates", "xrayHint": "Xray certificate paths and inline PEM below belong to the Xray document. Registry TLS certificates are associated with an assigned Node, not inserted into this saved Core. Use Node TLS bindings to select one; no private key is copied here.", "loading": "Loading TLS resources…", "failed": "TLS resources are unavailable. Existing certificate fields are unchanged.", "empty": "No TLS resources exist in the shared catalog.", "expires": "Expires", "manageXray": "Manage TLS certificates and Node bindings"},
     "presentation": {"label": "Editor view", "form": "Forms", "json": "JSON", "jsonFragments": "Protected JSON"},
     "blaze": {
       "assignments": "Assignments",
@@ -3281,6 +3282,8 @@
     "inboundNoAuth": "No authentication",
     "inboundEncrypted": "Protected encryption",
     "inboundNoDecryption": "No separate decryption",
+    "inboundTlsBindable": "TLS-compatible targets: {{count}}",
+    "inboundTlsBind": "Link TLS certificate",
     "inboundTargetCount": "Targets: {{count}}",
     "inboundProtectedKey": "Protected key",
     "inboundNoKey": "Key not configured",

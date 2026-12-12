@@ -2867,6 +2867,7 @@
     "download": "دریافت"
   },
   "coreEditor": {
+    "tlsResources": {"title": "گواهی‌های TLS مشترک", "xrayHint": "مسیرهای گواهی و محتوای PEM داخلی زیر متعلق به سند Xray هستند. گواهی‌های فهرست به Node اختصاص‌یافته متصل می‌شوند، نه به این Core ذخیره‌شده. از بخش اتصال TLS به Node استفاده کنید؛ کلید خصوصی اینجا کپی نمی‌شود.", "loading": "بارگیری منابع TLS…", "failed": "منابع TLS در دسترس نیستند. فیلدهای گواهی تغییر نکرده‌اند.", "empty": "هنوز گواهی TLS در فهرست مشترک وجود ندارد.", "expires": "تاریخ انقضا", "manageXray": "مدیریت گواهی‌های TLS و اتصال به Node"},
     "presentation": {"label": "نمایش ویرایشگر", "form": "فرم‌ها", "json": "JSON", "jsonFragments": "JSON محافظت‌شده"},
     "blaze": {
       "assignments": "اختصاص‌ها",
@@ -3191,6 +3192,8 @@
     "inboundNoAuth": "بدون احراز هویت",
     "inboundEncrypted": "رمزگذاری محافظت‌شده",
     "inboundNoDecryption": "بدون رمزگشایی مستقل",
+    "inboundTlsBindable": "اهداف TLS سازگار: {{count}}",
+    "inboundTlsBind": "اتصال گواهی TLS",
     "inboundTargetCount": "اهداف: {{count}}",
     "inboundProtectedKey": "کلید محافظت شده",
     "inboundNoKey": "کلید تنظیم نشده",

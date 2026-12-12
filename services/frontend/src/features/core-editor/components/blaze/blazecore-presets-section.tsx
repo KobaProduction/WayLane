@@ -13,6 +13,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { $fetch } from '@/service/http'
+import { CoreTlsResourceList, useCoreTlsResourceCatalog, type CoreTlsResource } from '@/features/core-editor/components/shared/core-tls-resource-catalog'
 import { nativePresetTargetShortcuts, nativePresetExpectedShape, nativePresetShapeCompatible, type NativePresetPlacement } from '@/features/core-editor/kit/blaze-native-preset-targets'
 import { matchNativePresetSlot, matchNativePresetTarget, slotSupportsPlacement, type NativePresetIntent, type NativePresetTarget, type NativePresetValueShape } from '@/features/core-editor/kit/native-preset-slots'
 import { validNativePresetPointer } from '@/features/nodes/components/composable-preset-insertion'
@@ -55,7 +56,6 @@ type Preview = {
   runtime_state: 'not_queued'
   requires_manual_node_apply: true
 }
-type TLSResource = { id: string; name: string; revision: number; subject?: string; not_after?: string }
 
 /** A binding selector inside the original PasarGuard editor, not another catalog.
  * Secret-bearing block bodies remain encrypted and never enter browser state. */
@@ -75,7 +75,8 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
   const tx = (key: string) => t(`nodes.presets.blocks.${key}`)
   const tr = (key: string, values?: Record<string, string | number>) => t(`coreEditor.blaze.${key}`, values)
   const [workspace, setWorkspace] = useState<Workspace | null>(null)
-  const [certificates, setCertificates] = useState<TLSResource[]>([])
+  const { resources: certificates, loading: tlsLoading, error: tlsError,
+    refresh: refreshTls } = useCoreTlsResourceCatalog()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
   const [selectedId, setSelectedId] = useState('')
@@ -105,11 +106,9 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
     setPreview(null)
     try {
       const bindings = await $fetch<Workspace>(endpoint, { retry: 0 })
-      const tls = await $fetch<TLSResource[]>('/api/tls-presets/metadata', { retry: 0 }).catch(() => [])
       if (current !== request.current) return
       setWorkspace(bindings)
-      setCertificates(tls)
-    } catch { if (current === request.current) { setError(true); setWorkspace(null); setCertificates([]) } }
+    } catch { if (current === request.current) { setError(true); setWorkspace(null) } }
     finally { if (current === request.current) setLoading(false) }
   }, [endpoint])
 
@@ -125,7 +124,8 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
     appliedInitialTarget.current = fingerprint
     const target = matchNativePresetTarget(workspace.targets, intent)
     const slot = target ? matchNativePresetSlot(target, intent) : undefined
-    setPlacement('replace')
+    setPlacement(slot?.field === 'tls.certificate_pair' ? 'merge' : 'replace')
+    if (slot?.field === 'tls.certificate_pair') setTlsTargetPointer(slot.pointer)
     setTargetPointer(slot?.pointer ?? (target ? `/${target.index}` : ''))
     setUnavailableField(!slot)
     setManualPointer(false)
@@ -165,7 +165,7 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
     insertion_mode: placement, ...(isOverlay ? { target_pointer: targetPointer.trim() } : {}),
   })
 
-  async function prepareTlsPair(resource: TLSResource) {
+  async function prepareTlsPair(resource: CoreTlsResource) {
     if (!canMutate || !canCreateBlock || !tlsTargetSlot || tlsAlreadyBound) return
     setTlsPreparing(true)
     setPreview(null)
@@ -241,7 +241,10 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
         <h2 className="text-base font-semibold">{tr('presetPickerTitle')}</h2>
         <p className="max-w-3xl text-sm text-muted-foreground">{tr('presetPickerDescription')}</p>
       </div>
-      <Button type="button" size="sm" variant="outline" disabled={loading || pending} onClick={() => void refresh()}>
+      <Button type="button" size="sm" variant="outline" disabled={loading || pending} onClick={() => {
+        void refresh()
+        void refreshTls()
+      }}>
         <RefreshCw className="me-2 size-4" aria-hidden />{tx('reload')}
       </Button>
     </div>
@@ -374,7 +377,7 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
       {serverStale && <p role="alert" className="rounded-md border border-destructive/40 p-3 text-xs text-destructive">
         {tr('presetConflict')}
       </p>}
-      {certificates.length > 0 && <div className="space-y-3 border-t pt-4">
+      <div className="space-y-3 border-t pt-4">
         <h3 className="text-sm font-semibold">{tr('tlsPairHeading')}</h3>
         <p className="text-xs text-muted-foreground">{tr('tlsPairDescription')}</p>
         {tlsAlreadyBound && <p role="status" className="text-xs text-muted-foreground">
@@ -383,6 +386,10 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
         {!canCreateBlock && canEdit && <p className="text-xs text-muted-foreground">
           {tr('tlsPairCreatePermission')}
         </p>}
+        {tlsLoading && <p role="status" className="text-xs text-muted-foreground">{t('coreEditor.tlsResources.loading')}</p>}
+        {tlsError && <p role="alert" className="text-xs text-destructive">{t('coreEditor.tlsResources.failed')}</p>}
+        {!tlsLoading && !tlsError && certificates.length === 0 &&
+          <p role="status" className="text-xs text-muted-foreground">{t('coreEditor.tlsResources.empty')}</p>}
         {tlsSlots.length > 0 ? <label className="block max-w-xl space-y-2 text-sm">
           <span>{tr('tlsPairChooseTarget')}</span>
           <Select value={tlsTargetSlot?.pointer ?? ''} disabled={!canMutate}
@@ -395,24 +402,13 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
             </SelectItem>)}</SelectContent>
           </Select>
         </label> : <p className="text-xs text-muted-foreground">{tr('tlsPairNoTarget')}</p>}
-        <div className="grid gap-2 sm:grid-cols-2">
-          {certificates.map(cert => <div key={cert.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-md border p-3 text-sm">
-            <div className="min-w-0 space-y-1">
-              <span className="block break-words font-medium">{cert.name} · v{cert.revision}</span>
-              {cert.not_after && <span className="block text-xs text-muted-foreground">
-                {tr('tlsPairExpires')}: {new Date(cert.not_after).toLocaleDateString()}
-              </span>}
-            </div>
-            {canEdit && <Button type="button" size="sm" variant="outline"
-              disabled={!canMutate || !canCreateBlock || !tlsTargetSlot || tlsAlreadyBound}
-              onClick={() => void prepareTlsPair(cert)}>
-              {tlsPreparing ? tr('tlsPairPreparing') : tr('tlsPairPrepare')}
-            </Button>}
-          </div>)}
-        </div>
+        <CoreTlsResourceList resources={certificates} busy={tlsPreparing} disabled={!canMutate || !canCreateBlock ||
+          !tlsTargetSlot || tlsAlreadyBound || tlsLoading || tlsError}
+          actionLabel={tr('tlsPairPrepare')} actionPendingLabel={tr('tlsPairPreparing')}
+          expiresLabel={tr('tlsPairExpires')} onAction={cert => { void prepareTlsPair(cert) }} />
         <p className="text-xs text-muted-foreground">{tr('tlsPairImpactHint')}</p>
         <Link to="/tls-presets" className="text-sm text-primary hover:underline">{tx('tlsHeading')}</Link>
-      </div>}
+      </div>
     </>}
     <Link to="/nodes/presets?section=blocks" className="inline-block text-sm text-primary hover:underline">{tr('presetCatalog')}</Link>
     <AlertDialog open={preview !== null} onOpenChange={open => { if (!open && !pending) setPreview(null) }}>

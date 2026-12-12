@@ -3,12 +3,14 @@ import type { ProxyEntry } from './local-proxy-editor'
 import type { WireGuardListener } from './native-wireguard-fields'
 import type { XhttpListener } from './xhttp-editor'
 
+export type NativeTlsListener = { name: string; target_count: number; bindable_count: number }
+
 export type NativeInboundRow = {
   name: string
   protocol: string
   address: string
   detail: string
-  kind: 'local' | 'xhttp' | 'wg' | 'reality' | 'other'
+  kind: 'local' | 'xhttp' | 'wg' | 'reality' | 'tls' | 'other'
   editable: boolean
 }
 
@@ -18,6 +20,7 @@ export function nativeInboundRows(
   proxies: readonly ProxyEntry[], xhttp: readonly XhttpListener[], knownNames: readonly string[],
   wireguard: readonly WireGuardListener[] = [], reality: readonly RealityListener[] = [],
   format?: (key: string, values?: Record<string, number>) => string,
+  tls: readonly NativeTlsListener[] = [],
 ): NativeInboundRow[] {
   const text = (key: string, fallback: string, values?: Record<string, number>) => format ? format(key, values) : fallback
   const rows: NativeInboundRow[] = [
@@ -41,6 +44,11 @@ export function nativeInboundRows(
       address: `${entry.bind_host}:${entry.port}`,
       detail: `MTU ${entry.mtu} · ${text('inboundPeerCount', `${entry.peer_count} peers`, { count: entry.peer_count })} · ${entry.has_private_key ? text('inboundProtectedKey', 'Protected key') : text('inboundNoKey', 'No key')}`,
       kind: 'wg' as const, editable: true,
+    })),
+    ...tls.map(entry => ({
+      name: entry.name, protocol: 'TLS', address: '—',
+      detail: `${text('inboundTargetCount', `Targets: ${entry.target_count}`, { count: entry.target_count })} · ${text('inboundTlsBindable', `Bind-compatible: ${entry.bindable_count}`, { count: entry.bindable_count })}`,
+      kind: 'tls' as const, editable: false,
     })),
   ]
   const mapped = new Set(rows.map(entry => entry.name))

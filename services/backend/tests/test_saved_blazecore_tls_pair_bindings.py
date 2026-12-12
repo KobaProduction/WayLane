@@ -161,6 +161,18 @@ def test_tls_pair_block_reuse_compiles_live_resource_after_explicit_saved_core_a
                 created = await cores.create_saved_configuration(db, "TLS node Core")
                 core_id = created["id"]
                 await cores.append_saved_native_entries(db, core_id, 1, [tls_listener()])
+                inbounds = await cores.list_saved_tls_listener_targets(db, core_id)
+                assert inbounds == {"revision": 2, "items": [{
+                    "name": "private-tls-listener", "target_count": 2, "bindable_count": 2,
+                }]}
+                unified = await cores.list_saved_native_inbound_editor(db, core_id)
+                assert unified["revision"] == 2
+                assert unified["tls"] == inbounds["items"]
+                assert unified["proxies"] == unified["wireguard"] == unified["reality"] == unified["xhttp"] == []
+                for secret in ("alpha.private.example", "zeta.private.example", "old-secret-key", "synthetic-password"):
+                    assert secret not in json.dumps(unified)
+                assert "alpha.private.example" not in json.dumps(inbounds)
+                assert "zeta.private.example" not in json.dumps(inbounds)
                 listing = await list_saved_bindings(db, core_id)
                 pointer = next(slot["pointer"] for slot in listing["targets"][0]["slots"]
                                if slot["field"] == "tls.certificate_pair" and slot["target_index"] == 1)
@@ -204,3 +216,13 @@ def test_tls_pair_block_reuse_compiles_live_resource_after_explicit_saved_core_a
             await engine.dispose()
 
     asyncio.run(exercise())
+
+
+def test_tls_listener_summary_reports_safe_bindable_count_for_provider_backed_targets():
+    from app.core_configs_catalog.preset_targets import public_native_preset_targets
+
+    source = tls_listener()
+    source["protocol"]["tls_targets"]["zeta.private.example"]["certificate_source"] = "external-provider"
+    summary = public_native_preset_targets([source])
+    assert sum(slot["field"] == "tls.certificate_pair" for slot in summary[0]["slots"]) == 1
+    assert "zeta.private.example" not in json.dumps(summary)

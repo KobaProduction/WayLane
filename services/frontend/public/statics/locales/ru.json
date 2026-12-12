@@ -2842,6 +2842,7 @@
     "download": "Получено"
   },
   "coreEditor": {
+    "tlsResources": {"title": "Общие TLS-сертификаты", "xrayHint": "Пути к сертификатам и встроенные PEM ниже принадлежат документу Xray. Сертификаты реестра привязываются к назначенному Node, а не вставляются в этот Core. Выберите их в TLS-привязках Node; приватный ключ сюда не копируется.", "loading": "Загрузка TLS-ресурсов…", "failed": "Не удалось загрузить TLS-ресурсы. Поля сертификатов остались без изменений.", "empty": "В общем реестре ещё нет TLS-сертификатов.", "expires": "Действителен до", "manageXray": "Управление TLS-сертификатами и привязками Node"},
     "presentation": {"label": "Представление редактора", "form": "Формы", "json": "JSON", "jsonFragments": "Защищённый JSON"},
     "blaze": {
       "assignments": "Назначения",
@@ -3166,6 +3167,8 @@
     "inboundNoAuth": "Без авторизации",
     "inboundEncrypted": "Защищённое шифрование",
     "inboundNoDecryption": "Без отдельного шифрования",
+    "inboundTlsBindable": "TLS-целей для привязки: {{count}}",
+    "inboundTlsBind": "Подключить TLS-сертификат",
     "inboundTargetCount": "Целей: {{count}}",
     "inboundProtectedKey": "Ключ защищён",
     "inboundNoKey": "Ключ не настроен",
