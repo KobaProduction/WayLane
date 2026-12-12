@@ -1,0 +1,195 @@
+"""Manual and automatic Anti-DPI live in the encrypted native Core, never in the browser."""
+
+import asyncio
+import json
+from copy import deepcopy
+
+import pytest
+from cryptography.fernet import Fernet
+from pydantic import ValidationError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.core_configs_catalog import anti_dpi, application as cores, repository as saved_repository
+from app.core_configs_catalog.domain import linked_native_route, local_proxy_entry, public_native_routes
+from app.db.base import Base
+from app.node_blazecore_native import decode_native_entries, validate_native_entries
+from app.routers.saved_core_configs import AntiDpiAutomaticInput, AntiDpiManualInput, AntiDpiProfileInput
+
+
+def listener(name: str, port: int) -> dict:
+    return local_proxy_entry(name, "socks", port, "test-user", "synthetic-password")
+
+
+def test_anti_dpi_manual_profile_is_native_global_plus_named_direct_outbound():
+    original = [listener("in-a", 32311)]
+    with_profile = anti_dpi.upsert_profile(original, name="tls-small", strategy="tls_record_split",
+                                           options={"record_split_offsets": [4, 12]})
+    assert with_profile[0] == {"global_settings": {"anti_dpi_profiles": {
+        "tls-small": {"strategy": "tls_record_split", "record_split_offsets": [4, 12]},
+    }}}
+    assert original == [listener("in-a", 32311)]
+    with_manual = anti_dpi.create_direct_outbound(with_profile, name="direct-tls", profile="tls-small")
+    assert with_manual[-1] == {"client_group": "direct-tls", "client_chain": "direct", "anti_dpi": "tls-small"}
+    assert validate_native_entries(with_manual, {}) == ["in-a"]
+    graph = public_native_routes(with_manual)
+    assert graph["groups"][0]["strategy"] == "anti-dpi Direct"
+    assert not graph["groups"][0]["editable_policy"]
+    assert graph["groups"][0]["protocols"] == ["direct"]
+    linked = linked_native_route(with_manual, "in-a", "group", "direct-tls")
+    assert linked[-1] == with_manual[-1]
+    assert linked[1]["rules"][0]["client_chain"] == "direct-tls"
+    with pytest.raises(anti_dpi.AntiDpiError, match="still used"):
+        anti_dpi.remove_profile(linked, "tls-small")
+    with pytest.raises(ValueError, match="unknown profile"):
+        validate_native_entries([with_manual[-1], original[0]], {})
+    assert "synthetic-password" not in json.dumps(anti_dpi.public_overview(with_manual))
+    assert "global_settings" not in json.dumps(anti_dpi.public_overview(with_manual))
+
+    with_map = anti_dpi.create_direct_outbound(with_profile, name="direct-tcp-only", tcp="tls-small")
+    assert with_map[-1]["anti_dpi"] == {"tcp": "tls-small"}
+    assert validate_native_entries(with_map, {}) == ["in-a"]
+    assert "tls-small" in anti_dpi.public_overview(with_map)["manual"][0]["profile"]
+
+
+def test_anti_dpi_automatic_https_and_http3_are_transport_scoped_and_reversible():
+    source = [listener("tcp-socks", 32311), listener("udp-socks", 32312)]
+    source = anti_dpi.upsert_profile(source, name="tls-small", strategy="tls_record_split",
+                                     options={"record_split_offsets": [4]})
+    source = anti_dpi.upsert_profile(source, name="tls-large", strategy="tls_record_split",
+                                     options={"record_split_offsets": [12]})
+    source = anti_dpi.upsert_profile(source, name="quic-repeat", strategy="quic_initial_repeat",
+                                     options={"repeat_copies": 2})
+    original = deepcopy(source)
+    next_ = anti_dpi.configure_automatic(source, inbound="tcp-socks", target="https://owned.example/health?nonce=abc",
+                                        profiles=["tls-small", "tls-large"], fallback="tls-small")
+    rules = next_[1]["rules"]
+    assert len(rules) == 2
+    assert rules[0] == {
+        "conditions": {"all": [{"network": "tcp"}, {"domain": ["owned.example"]}]},
+        "action": "allow", "client_chain": "direct",
+        "anti_dpi_auto": {"target": "https://owned.example/health?nonce=abc",
+                          "profiles": ["tls-small", "tls-large"], "fallback_profile": "tls-small"},
+    }
+    assert rules[1] == original[1]["rules"][0]
+    assert validate_native_entries(next_, {}) == ["tcp-socks", "udp-socks"]
+    overview = anti_dpi.public_overview(next_)
+    assert overview["automatic"] == [{"inbound": "tcp-socks", "transport": "https",
+                                      "profiles": ["tls-small", "tls-large"]}]
+    assert "owned.example" not in json.dumps(overview)
+    assert "abc" not in json.dumps(overview)
+    with pytest.raises(anti_dpi.AntiDpiError, match="still used"):
+        anti_dpi.remove_profile(next_, "tls-small")
+    udp = anti_dpi.configure_automatic(next_, inbound="udp-socks", target="https://quic.owned.example/health",
+                                       transport="http3", profiles=["quic-repeat"])
+    assert udp[2]["rules"][0]["conditions"]["all"][0] == {"network": "udp"}
+    assert udp[2]["rules"][0]["anti_dpi_auto"]["transport"] == "http3"
+    assert validate_native_entries(udp, {}) == ["tcp-socks", "udp-socks"]
+    removed = anti_dpi.configure_automatic(udp, inbound="tcp-socks", target="", profiles=[], clear=True)
+    assert removed[1]["rules"] == original[1]["rules"]
+    assert removed[2] == udp[2]
+    assert original[1]["rules"] == [listener("tcp-socks", 32311)["rules"][0]]
+
+
+def test_anti_dpi_rejects_bad_options_automatic_targets_and_unmanaged_routes():
+    for _key, definition in (
+        ("offsets", {"strategy": "tls_record_split", "record_split_offsets": [4, 4]}),
+        ("length", {"strategy": "tcp_write_split", "first_write_bytes": 0}),
+        ("insecure", {"strategy": "tls_record_split", "secret_url": "https://private.example"}),
+        ("delay", {"strategy": "tcp_write_split", "first_write_bytes": 8, "inter_write_delay_ms": 101}),
+        ("copies", {"strategy": "quic_initial_repeat", "repeat_copies": 3}),
+    ):
+        with pytest.raises(anti_dpi.AntiDpiError):
+            anti_dpi.profile_definition(definition.pop("strategy"), definition)
+    src = anti_dpi.upsert_profile([listener("in-a", 32311)], name="tcp-one",
+                                  strategy="tls_record_split", options={})
+    src = anti_dpi.upsert_profile(src, name="udp-one", strategy="quic_initial_repeat", options={})
+    for url in ("http://owned.example/health", "https://user:pass@owned.example/health",
+                "https://owned.example/health#secret", "https://bad..example/health"):
+        with pytest.raises(anti_dpi.AntiDpiError):
+            anti_dpi.configure_automatic(src, inbound="in-a", target=url, profiles=["tcp-one"])
+    with pytest.raises(anti_dpi.AntiDpiError, match="incompatible"):
+        anti_dpi.configure_automatic(src, inbound="in-a", target="https://owned.example/health",
+                                     profiles=["udp-one"])
+    with pytest.raises(anti_dpi.AntiDpiError, match="incompatible"):
+        anti_dpi.configure_automatic(src, inbound="in-a", target="https://owned.example/health",
+                                     profiles=["tcp-one"], transport="http3")
+    with pytest.raises(anti_dpi.AntiDpiError, match="DIRECT fallback"):
+        anti_dpi.configure_automatic(linked_native_route(
+            anti_dpi.create_direct_outbound(src, name="manual-direct", profile="tcp-one"),
+            "in-a", "group", "manual-direct"),
+            inbound="in-a", target="https://owned.example/health", profiles=["tcp-one"])
+    for settings in ({"record_version": ["tls12"]}, {"record_version": {"unexpected": "tls12"}}):
+        with pytest.raises(anti_dpi.AntiDpiError):
+            anti_dpi.profile_definition("tls_client_hello_record_version", settings)
+    with pytest.raises(anti_dpi.AntiDpiError):
+        anti_dpi.profile_definition("tcp_pipeline", {"prepare": {"strategy": ["tls_record_split"]}})
+    pipeline = anti_dpi.profile_definition("tcp_pipeline", {})
+    assert pipeline["prepare"]["strategy"] == "tls_record_split"
+    assert pipeline["tcp_write_split"]["first_write_bytes"] == 32
+    with pytest.raises(anti_dpi.AntiDpiError, match="one prepare"):
+        anti_dpi.profile_definition("tcp_pipeline", {"prepare": {"strategy": "tls_record_split"},
+                                                   "tcp_write_split": {"first_write_bytes": 32},
+                                                   "tcp_hostname_split": {"points": ["middle"]}})
+    with pytest.raises(anti_dpi.AntiDpiError, match="already present"):
+        anti_dpi.upsert_profile(src, name="tcp-one", strategy="tls_record_split", options={})
+    with pytest.raises(anti_dpi.AntiDpiError, match="does not exist"):
+        anti_dpi.remove_profile(src, "missing")
+    with pytest.raises(ValidationError):
+        AntiDpiProfileInput(expected_revision="2", name="bad", strategy="tls_record_split")
+    with pytest.raises(ValidationError):
+        AntiDpiAutomaticInput(expected_revision=2, target="https://owned.example/", profiles=[])
+    with pytest.raises(ValidationError):
+        AntiDpiManualInput(expected_revision=2, name="named", profile="")
+    malformed = deepcopy(src)
+    malformed.insert(1, {"global_settings": {"anti_dpi_profiles": {"another": {"strategy": "tls_record_split"}}}})
+    with pytest.raises(ValueError, match="one global"):
+        validate_native_entries(malformed, {})
+
+
+def test_anti_dpi_saved_core_cas_ciphertext_and_node_separation(tmp_path, monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+
+    async def exercise():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'anti-dpi.db'}")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with sessions() as db:
+                saved = await cores.create_saved_configuration(db, "Anti-DPI profile Core")
+                identifier = saved["id"]
+                await cores.append_saved_native_entries(db, identifier, 1, [listener("socks-a", 32311)])
+                added = await cores.modify_saved_anti_dpi(db, identifier, 2, "create_profile",
+                                                           name="tls-small", strategy="tls_record_split",
+                                                           options={"record_split_offsets": [4]})
+                assert added["revision"] == 3
+                manual = await cores.modify_saved_anti_dpi(db, identifier, 3, "create_direct",
+                                                            name="protected-direct", profile="tls-small")
+                assert manual["revision"] == 4
+                row = await saved_repository.saved_row(db, identifier)
+                assert "tls-small" not in row["encrypted_native_config"]
+                assert "anti_dpi" not in row["encrypted_native_config"]
+                assert len(decode_native_entries(row["encrypted_native_config"])) == 3
+                listing = await cores.list_saved_anti_dpi(db, identifier)
+                assert listing["revision"] == 4
+                assert listing["profiles"][0]["options"] == {"record_split_offsets": [4]}
+                with pytest.raises(cores.SavedConfigurationError, match="changed"):
+                    await cores.modify_saved_anti_dpi(db, identifier, 3, "remove_profile", name="tls-small")
+                with pytest.raises(anti_dpi.AntiDpiError, match="still used"):
+                    await cores.modify_saved_anti_dpi(db, identifier, 4, "remove_profile", name="tls-small")
+                await db.rollback()
+                assigned = await cores.modify_saved_anti_dpi(db, identifier, 4, "set_automatic",
+                                                             inbound="socks-a", target="https://owned.example/health",
+                                                             profiles=["tls-small"])
+                assert assigned["revision"] == 5
+                assert "owned.example" not in json.dumps(await cores.list_saved_anti_dpi(db, identifier))
+                assert not await saved_repository.list_assignments(db, identifier)
+                await db.rollback()
+                restored = await cores.modify_saved_anti_dpi(db, identifier, 5, "set_automatic",
+                                                             inbound="socks-a", target="", profiles=[], clear=True)
+                assert restored["revision"] == 6
+                assert decode_native_entries((await saved_repository.saved_row(db, identifier))["encrypted_native_config"])[1]["rules"] == listener("socks-a", 32311)["rules"]
+        finally:
+            await engine.dispose()
+
+    asyncio.run(exercise())

@@ -235,6 +235,39 @@ class NativeEntriesAppendInput(BaseModel):
     entries: list[dict] = Field(min_length=1, max_length=3)
 
 
+class AntiDpiProfileInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(strict=True, ge=1)
+    name: str = Field(min_length=1, max_length=63)
+    strategy: str = Field(min_length=3, max_length=70)
+    options: dict = Field(default_factory=dict)
+
+
+class AntiDpiProfileReplaceInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(strict=True, ge=1)
+    strategy: str = Field(min_length=3, max_length=70)
+    options: dict = Field(default_factory=dict)
+
+
+class AntiDpiManualInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(strict=True, ge=1)
+    name: str = Field(min_length=1, max_length=63)
+    profile: str | None = Field(default=None, min_length=1, max_length=63)
+    tcp: str | None = Field(default=None, min_length=1, max_length=63)
+    udp: str | None = Field(default=None, min_length=1, max_length=63)
+
+
+class AntiDpiAutomaticInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(strict=True, ge=1)
+    target: str = Field(min_length=9, max_length=2048)
+    profiles: list[str] = Field(min_length=1, max_length=4)
+    transport: Literal["https", "http3"] = "https"
+    fallback: str | None = Field(default=None, max_length=63)
+
+
 class NativeGroupPolicyInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(strict=True, ge=1)
@@ -409,6 +442,121 @@ async def detach_blazecore_preset_binding(
         return await detach(db, str(config_id), expected_revision, str(block_id))
     except BindingConflict as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+@router.get("/{config_id}/anti-dpi")
+async def get_saved_anti_dpi(
+    config_id: UUID, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.list_saved_anti_dpi(db, str(config_id))
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, "Protected Anti-DPI configuration unavailable") from exc
+
+
+@router.post("/{config_id}/anti-dpi/profiles", status_code=201)
+async def create_saved_anti_dpi_profile(
+    config_id: UUID, body: AntiDpiProfileInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.modify_saved_anti_dpi(
+            db, str(config_id), body.expected_revision, "create_profile",
+            name=body.name, strategy=body.strategy, options=body.options,
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.put("/{config_id}/anti-dpi/profiles/{profile_name}")
+async def replace_saved_anti_dpi_profile(
+    config_id: UUID, profile_name: str, body: AntiDpiProfileReplaceInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.modify_saved_anti_dpi(
+            db, str(config_id), body.expected_revision, "replace_profile",
+            name=profile_name, strategy=body.strategy, options=body.options,
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.delete("/{config_id}/anti-dpi/profiles/{profile_name}")
+async def delete_saved_anti_dpi_profile(
+    config_id: UUID, profile_name: str, expected_revision: int,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.modify_saved_anti_dpi(
+            db, str(config_id), expected_revision, "remove_profile", name=profile_name,
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/{config_id}/anti-dpi/direct", status_code=201)
+async def create_saved_anti_dpi_direct(
+    config_id: UUID, body: AntiDpiManualInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.modify_saved_anti_dpi(
+            db, str(config_id), body.expected_revision, "create_direct",
+            name=body.name, profile=body.profile, tcp=body.tcp, udp=body.udp,
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.put("/{config_id}/anti-dpi/automatic/{inbound_name}")
+async def set_saved_anti_dpi_automatic(
+    config_id: UUID, inbound_name: str, body: AntiDpiAutomaticInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.modify_saved_anti_dpi(
+            db, str(config_id), body.expected_revision, "set_automatic",
+            inbound=inbound_name, target=body.target, profiles=body.profiles,
+            transport=body.transport, fallback=body.fallback,
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.delete("/{config_id}/anti-dpi/automatic/{inbound_name}")
+async def remove_saved_anti_dpi_automatic(
+    config_id: UUID, inbound_name: str, expected_revision: int,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.modify_saved_anti_dpi(
+            db, str(config_id), expected_revision, "set_automatic",
+            inbound=inbound_name, target="", profiles=[], clear=True,
+        )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @router.get("/{config_id}/egress-capabilities")

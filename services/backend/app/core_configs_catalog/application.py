@@ -5,7 +5,7 @@ import json
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.composable_presets.domain import CompositionError
-from app.core_configs_catalog import repository
+from app.core_configs_catalog import anti_dpi, repository
 from app.core_configs_catalog.domain import (
     append_native_operator_entries,
     change_native_group_policy,
@@ -246,6 +246,37 @@ async def remove_saved_configuration(db: AsyncSession, config_id: str,
         raise SavedConfigurationError("Saved configuration changed or was removed")
     if result == "assigned":
         raise SavedConfigurationError("Configuration is assigned to a Node; unassign it before deleting")
+
+
+async def list_saved_anti_dpi(db: AsyncSession, config_id: str) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None:
+        raise SavedConfigurationError("Saved BlazeCore configuration does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    return {"revision": row["revision"], **anti_dpi.public_overview(entries)}
+
+
+async def modify_saved_anti_dpi(db: AsyncSession, config_id: str, revision: int,
+                                operation: str, **fields) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Saved BlazeCore configuration changed or does not exist")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    edits = {
+        "create_profile": anti_dpi.upsert_profile,
+        "replace_profile": anti_dpi.upsert_profile,
+        "remove_profile": anti_dpi.remove_profile,
+        "create_direct": anti_dpi.create_direct_outbound,
+        "set_automatic": anti_dpi.configure_automatic,
+    }
+    if operation not in edits:
+        raise ValueError("Unsupported Anti-DPI operation")
+    if operation == "replace_profile":
+        fields["replace"] = True
+    updated = edits[operation](entries, **fields)
+    if updated == entries:
+        return {"id": row["id"], "revision": revision, "unchanged": True}
+    return await _write_native_document(db, row, updated)
 
 
 async def list_saved_native_routes(db: AsyncSession, config_id: str) -> dict:

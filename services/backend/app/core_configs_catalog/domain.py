@@ -226,11 +226,15 @@ def _native_public_group_paths(entry: dict) -> list[dict]:
 def public_native_routes(entries: list[dict]) -> dict:
     """Build a credential-free routing topology for the PasarGuard editor."""
     groups = [{
-        "name": entry["client_group"], "strategy": entry.get("type", "round-robin"),
-        "protocols": sorted(_native_egress_protocols(entry.get("client_chains", entry.get("client_chain")))),
+        "name": entry["client_group"],
+        "strategy": "anti-dpi Direct" if entry.get("client_chain") == "direct" and "anti_dpi" in entry
+                    else entry.get("type", "round-robin"),
+        "protocols": ["direct"] if entry.get("client_chain") == "direct"
+                     else sorted(_native_egress_protocols(entry.get("client_chains", entry.get("client_chain")))),
         "default": entry.get("default") if isinstance(entry.get("default"), str) else None,
         "members": _native_named_members(entry),
-        "editable_policy": entry.get("type", "round-robin") in {"selector", "round-robin"},
+        "editable_policy": isinstance(entry.get("client_chains"), list)
+                           and entry.get("type", "round-robin") in {"selector", "round-robin"},
         "paths": _native_public_group_paths(entry),
     } for entry in entries if isinstance(entry, dict) and isinstance(entry.get("client_group"), str)]
     group_names = {group["name"] for group in groups}

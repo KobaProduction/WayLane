@@ -12,6 +12,7 @@ import { Badge } from '@/components/ui/badge'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { CoreEditorDataTable } from '@/features/core-editor/components/shared/core-editor-data-table'
 import { BlazeCoreEgressPaths } from './blazecore-egress-paths'
+import { BlazeCoreAntiDpiSection } from './blazecore-anti-dpi-section'
 import { NativeEntryRemoveDialog } from './native-entry-remove-dialog'
 import { BlazeCoreEgressEditor } from './blazecore-egress-editor'
 import type { NativeEgressProtocol } from './native-egress-fields'
@@ -60,6 +61,7 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
   const [hopAction, setHopAction] = useState<HopTopologyAction | null>(null)
   const [hopEdit, setHopEdit] = useState<NativeHopSelection | null>(null)
   const [hopDirty, setHopDirty] = useState(false)
+  const [antiDpiDirty, setAntiDpiDirty] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
   const { t } = useTranslation()
@@ -93,7 +95,7 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
   useEffect(() => { void refresh(); return () => { sequence.current += 1 } }, [refresh, sourceRevision])
   const policyDirty = editing !== null && (strategy !== editing.strategy ||
     (strategy === 'selector' && defaultMember !== (editing.default ?? '')))
-  const dirty = formDirty || policyDirty || hopDirty
+  const dirty = formDirty || policyDirty || hopDirty || antiDpiDirty
   useEffect(() => { onDirtyChange(dirty) }, [dirty, onDirtyChange])
   useEffect(() => () => { onDirtyChange(false) }, [onDirtyChange])
   const usage = useMemo(() => new Map((graph?.groups ?? []).map(group => [group.name,
@@ -246,6 +248,9 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
       {!capabilities && canEdit && <p role="status" className="text-xs text-muted-foreground">{tr('egressCapabilitiesUnavailable')}</p>}
       {graph.revision !== sourceRevision && <p role="status" className="text-xs text-muted-foreground">{tr('outboundStale')}</p>}
     </>}
+    <BlazeCoreAntiDpiSection configId={configId} revision={sourceRevision} canEdit={canEdit}
+      inbounds={graph?.revision === sourceRevision ? graph.inbounds : []}
+      onDirtyChange={setAntiDpiDirty} onSaved={() => { void refresh(); onSaved() }} />
     <Dialog open={!!selectedGroup && !editing && !creating && !hopEdit && !hopAction && !removePath && !removeGroup}
       onOpenChange={open => { if (!open && !editing && !creating && !hopEdit && !hopAction && !removePath) setSelected(null) }}>
       <DialogContent className="flex max-h-[90dvh] w-[calc(100vw-2rem)] max-w-4xl flex-col gap-4 overflow-y-auto">

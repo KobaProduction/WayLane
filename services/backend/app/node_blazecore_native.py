@@ -57,6 +57,15 @@ def _native_name(value: Any, seen: set[str]) -> str:
 
 
 def _native_group(entry: NativeEntry) -> None:
+    if "anti_dpi" in entry:
+        binding = entry["anti_dpi"]
+        valid_binding = (isinstance(binding, str) or isinstance(binding, dict)
+                         and bool(binding) and set(binding) <= {"tcp", "udp"}
+                         and all(isinstance(value, str) for value in binding.values()))
+        if (set(entry) != {"client_group", "client_chain", "anti_dpi"}
+                or entry.get("client_chain") != "direct" or not valid_binding):
+            raise ValueError("Anti-DPI named Direct outbound requires a scalar profile and one Direct hop")
+        return
     if set(entry) - NATIVE_GROUP_FIELDS:
         raise ValueError("Unsupported native client group fields")
     if entry.get("type", "round-robin") not in {"round-robin", "selector", "url-test"}:
@@ -142,10 +151,21 @@ def validate_native_entries(entries: list[NativeEntry], ports: dict[str, int]) -
     seen_names: set[str] = set()
     sockets = {("tcp", int(port)) for port in ports.values()}
     listeners: list[str] = []
+    has_global = False
     for entry in entries:
         if not isinstance(entry, dict):
             raise ValueError("Native entries must be objects")
-        if "pem" in entry:
+        if "global_settings" in entry:
+            if has_global or set(entry) != {"global_settings"} or not isinstance(entry["global_settings"], dict):
+                raise ValueError("Native configuration allows one global settings entry")
+            has_global = True
+            profiles = entry["global_settings"].get("anti_dpi_profiles", {})
+            if (not isinstance(profiles, dict) or len(profiles) > 32
+                    or any(not isinstance(name, str) or not 1 <= len(name) <= 63
+                           or not isinstance(value, dict) or not isinstance(value.get("strategy"), str)
+                           for name, value in profiles.items())):
+                raise ValueError("Native Anti-DPI profile registry is invalid")
+        elif "pem" in entry:
             if set(entry) != {"pem", "data"} or not isinstance(entry["data"], str) or not entry["data"]:
                 raise ValueError("Only inline named PEM data is permitted")
             _native_name(entry["pem"], seen_names)
@@ -156,6 +176,24 @@ def validate_native_entries(entries: list[NativeEntry], ports: dict[str, int]) -
             name = _native_name(entry.get("name"), seen_names)
             _native_listener(entry, sockets)
             listeners.append(name)
+    # Resolve scalar manual bindings against the same global profile registry.
+    from app.core_configs_catalog.anti_dpi import _profile_names
+
+    registry = _profile_names(entries)
+    for entry in entries:
+        binding = entry.get("anti_dpi")
+        referenced = [binding] if isinstance(binding, str) else (
+            list(binding.values()) if isinstance(binding, dict) else [])
+        if any(name not in registry for name in referenced):
+            raise ValueError("Native Anti-DPI Direct group references an unknown profile")
+        for rule in entry.get("rules", []) if isinstance(entry.get("rules"), list) else []:
+            if not isinstance(rule, dict):
+                continue
+            if isinstance(rule.get("anti_dpi"), str) and rule["anti_dpi"] not in registry:
+                raise ValueError("Native Anti-DPI rule references an unknown profile")
+            auto = rule.get("anti_dpi_auto")
+            if isinstance(auto, dict) and any(name not in registry for name in auto.get("profiles", [])):
+                raise ValueError("Native automatic Anti-DPI references an unknown profile")
     return sorted(listeners)
 
 
