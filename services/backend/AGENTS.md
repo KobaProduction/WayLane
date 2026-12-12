@@ -5,6 +5,15 @@ Source: https://github.com/KobaProduction/WayLane/tree/main/services/backend
 Reusable engineering guidance: https://github.com/ArthurKoba/ai-agent-workflow
 Read the upstream workflow AGENTS.md and load only task-relevant skills.
 
+## Subscription Access
+
+When changing `/sub` delivery, admission, HWID, response policies, browser
+HTML or signed device webhooks, read the normative
+[Subscription Access contract](../../docs/contracts/subscription-access.md)
+first. It defines stage order, the default-English response invariant, strict
+device limits and SA-01–SA-12 acceptance evidence. Update its evidence with
+any implemented or tested behavior; backend OpenAPI remains schema authority.
+
 ## Code and contracts
 - `app/`: FastAPI API, persistence and node orchestration.
 - `app/templates/subscription/`: current subscription HTML.

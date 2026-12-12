@@ -95,9 +95,11 @@ class ResponsePolicy(BaseModel):
         for reason, languages in self.notices.items():
             if reason not in KNOWN_REASONS:
                 raise ValueError("Unsupported notice reason")
-            if not languages:
-                raise ValueError("Notice needs at least one language")
+            if "en" not in languages:
+                raise ValueError("Each notice reason requires an English fallback")
         for rule in self.rules:
+            if rule.active and rule.mode == "notice_200" and rule.reason == "invalid_link":
+                raise ValueError("Invalid subscription tokens cannot produce a successful notice")
             if rule.active and rule.mode == "notice_200" and rule.reason not in self.notices:
                 raise ValueError(f"Notice template is required for reason: {rule.reason}")
         return self

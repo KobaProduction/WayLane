@@ -39,6 +39,17 @@ resources before publishing changes that depend on them.
 Preserve all original upstream licenses and service history.
 No production DNS, data, token or routing changes before authorized cutover.
 
+## Subscription Access contract routing
+
+For any change to public subscription URLs, client-format detection, denial
+presentation, commercial admission, HWID, browser subscription pages or device
+webhooks, first read [Subscription Access](docs/contracts/subscription-access.md)
+**in full**. It owns the product intent, request-stage invariants, client
+response matrix and SA-01–SA-12 acceptance checklist. Check relevant scenarios
+against implementation and tests, update the evidence in the same change and
+do not call pending hardware/client acceptance complete. Backend OpenAPI owns
+the HTTP schema; this product contract is not a second API definition.
+
 ## Git delivery — validated direct push to main
 
 For this repository, the operator selected **local validation followed by a

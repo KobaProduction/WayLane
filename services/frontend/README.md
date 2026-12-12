@@ -39,6 +39,12 @@ Vue has been implemented yet.
   outbound RTT remains unverified: Core Editor displays assignment/runtime
   state instead of misrepresenting it as a network latency measurement.
 
+**Subscription Access contract:** [cross-service requirements and acceptance
+matrix](../../docs/contracts/subscription-access.md) own browser visibility,
+client format selection and denial messages. New frontend behavior must agree
+with Backend's public subscription routes and this contract, rather than
+inventing separate UI-only semantics.
+
 The existing subscription-page HTML lives in backend until Vue replacement is
 built, to avoid breaking client links. WayLane subscriptions belong to this
 KobaProduction panel; a separately configured external Core authorization

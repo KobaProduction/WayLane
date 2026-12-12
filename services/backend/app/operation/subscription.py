@@ -445,11 +445,11 @@ class SubscriptionOperation(BaseOperation):
         global_hwid_conf: HWIDSettings = await hwid_settings()
         effective_hwid_conf = resolve_effective_hwid_settings(global_hwid_conf, role_hwid_settings)
 
-        # Registration is gated on the master "enabled" switch only: whenever HWID is
-        # enabled we record/refresh the device on any request that carries an X-HWID,
-        # independent of forced/limit. `forced` only controls whether the header is
-        # required; `limit` only caps the number of distinct devices. An explicit
-        # hwid_limit of 0 opts the user out entirely.
+        # The effective positive device cap is strict: without an HWID there
+        # is no safe way to count devices, so a client cannot bypass the cap
+        # by omitting the header or requesting an explicit manual format.
+        # `forced` also requires the header without a numeric cap; explicit
+        # subscription limit 0 remains the opt-out.
         if effective_hwid_conf is None or not effective_hwid_conf.enabled or user_hwid_limit == 0:
             return
 
@@ -460,9 +460,7 @@ class SubscriptionOperation(BaseOperation):
         limit = self.resolve_subscription_hwid_limit(user_hwid_limit, effective_hwid_conf)
 
         if not x_hwid:
-            # Only a forced policy requires the header. A bare limit just caps device
-            # count (enforced below once an X-HWID is actually presented).
-            if forced:
+            if forced or (limit is not None and limit > 0):
                 await self.raise_error(message="HWID header required", code=403)
             return
 
@@ -514,15 +512,15 @@ class SubscriptionOperation(BaseOperation):
         is_hwid_enabled: bool,
         hwid: str | None,
     ) -> bool:
-        """Browser may show metadata while withholding unadmitted config links.
+        """Browser may display metadata without a device identity, never config.
 
-        An external device receiver cannot approve a browser copy without the
-        HWID it checks. Manual-copy policy remains an explicit operator choice.
+        When device admission is enabled for this subscription, copying links
+        and app import URLs requires an HWID and the same admission checks as
+        native clients. Visibility controls do not grant an exception.
         """
-        global_hwid_conf: HWIDSettings = await hwid_settings()
         if not (sub_settings.allow_browser_config and sub_settings.browser_display.config_links):
             return False
-        return not (is_hwid_enabled and global_hwid_conf.require_hwid_for_manual_sub)
+        return not is_hwid_enabled or bool(hwid)
 
     async def user_subscription(
         self,

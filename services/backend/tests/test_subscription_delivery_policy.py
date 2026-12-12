@@ -18,6 +18,7 @@ from app.subscription.response_policy import (
     failure_reason,
     matches_success_denial,
     matching_rule,
+    notice_for_reason,
 )
 
 
@@ -47,6 +48,71 @@ def test_ordered_user_agent_selection_and_english_language_fallback():
     assert client_language("ru-RU, en;q=0.4") == "ru"
     assert client_language("fa;q=0.8,en;q=0.9") == "en"
     assert client_language("fr-FR,zz") == "en"
+    assert notice_for_reason(config, "device_limit", "zh").title == "Device limit"
+
+
+def test_unknown_client_may_receive_explicit_safe_installation_notice():
+    policy = ResponsePolicy(
+        rules=[
+            ResponseRule(
+                id="unsupported",
+                name="Recommend client",
+                reason="unsupported_client",
+                mode="notice_200",
+            )
+        ],
+        notices={
+            "unsupported_client": {
+                "en": Notice(
+                    title="Unsupported VPN client",
+                    lines=["Install Happ or V2RayTun"],
+                )
+            }
+        },
+    )
+    reply = evaluate_response(
+        policy,
+        reason="unsupported_client",
+        user_agent="UnknownClient/1.0",
+        accept="*/*",
+        language="en",
+        client_format=None,
+    )
+    assert reply is not None and reply.status_code == 200
+    message = base64.b64decode(reply.body, validate=True).decode("utf-8")
+    assert "Install%20Happ%20or%20V2RayTun" in message
+    assert "@192.0.2.1:1#" in message
+    assert (
+        evaluate_response(
+            policy,
+            reason="unsupported_client",
+            user_agent="Clash/2",
+            accept="application/yaml",
+            language="en",
+            client_format=None,
+        )
+        is None
+    )
+    assert (
+        evaluate_response(
+            policy,
+            reason="unsupported_client",
+            user_agent="Clash/2",
+            accept="*/*",
+            language="en",
+            client_format="clash",
+        )
+        is None
+    )
+
+
+def test_notice_requires_an_english_fallback():
+    with pytest.raises(ValidationError, match="English fallback"):
+        ResponsePolicy(
+            notices={
+                "device_limit": {"ru": Notice(title="Лимит", lines=["Удалите устройство"])},
+            }
+        )
 
 
 def test_notice_200_contains_only_inert_links_and_no_granted_endpoints():
@@ -79,16 +145,10 @@ def test_notice_200_contains_only_inert_links_and_no_granted_endpoints():
             )
             is None
         )
-    for reason in ("invalid_link", "unsupported_client"):
-        blocked = ResponsePolicy(
-            rules=[ResponseRule(id="deny", name="Deny", reason=reason, mode="notice_200")],
-            notices={reason: {"en": Notice(title="Invalid", lines=["No access"])}},
-        )
-        assert (
-            evaluate_response(
-                blocked, reason=reason, user_agent="Happ", accept="*/*", client_format="links_base64", language="en"
-            )
-            is None
+    with pytest.raises(ValidationError, match="Invalid subscription tokens"):
+        ResponsePolicy(
+            rules=[ResponseRule(id="deny", name="Deny", reason="invalid_link", mode="notice_200")],
+            notices={"invalid_link": {"en": Notice(title="Invalid", lines=["No access"])}},
         )
 
 

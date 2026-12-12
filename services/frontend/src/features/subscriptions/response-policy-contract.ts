@@ -97,6 +97,7 @@ export function responsePolicyErrors(
     if (!rule.name.trim() || rule.name.length > 80) errors.push(`${translate('rule', 'Правило')} ${index + 1}: ${translate('name', 'название 1–80 символов')}`)
     if (rule.ua_value.length > 128) errors.push(`${translate('rule', 'Правило')} ${index + 1}: ${translate('uaTooLong', 'User-Agent слишком длинный')}`)
     if (rule.active !== false && rule.mode === 'notice_200') {
+      if (rule.reason === 'invalid_link') errors.push(`${translate('rule', 'Правило')} ${index + 1}: ${translate('invalidInertReason', 'неверный токен не может возвращать 200')}`)
       const texts = Object.values(policy.notices[rule.reason] ?? {})
       if (!texts.length || !texts.some(t => t?.title.trim() && t.lines.length && t.lines.every(l => l.trim()))) {
         errors.push(`${translate('rule', 'Правило')} ${index + 1}: ${translate('missingNotice', 'заполните текст информационного ответа')}`)
@@ -104,6 +105,9 @@ export function responsePolicyErrors(
     }
   }
   for (const [reason, texts] of Object.entries(policy.notices)) {
+    if (!texts.en?.title?.trim() || !texts.en.lines?.length || texts.en.lines.some(line => !line.trim())) {
+      errors.push(`${translate('template', 'Шаблон')} ${reason}: ${translate('englishFallbackRequired', 'требуется английский текст по умолчанию')}`)
+    }
     for (const [lang, notice] of Object.entries(texts)) {
       if (!notice || !notice.title.trim() || notice.title.length > 256 || notice.lines.length < 1 || notice.lines.length > 8 || notice.lines.some(line => !line.trim() || line.length > 256)) {
         errors.push(`${translate('template', 'Шаблон')} ${reason}/${lang}: ${translate('invalidNotice', 'заголовок и 1–8 непустых строк, до 256 символов')}`)

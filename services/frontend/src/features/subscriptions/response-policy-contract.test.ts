@@ -14,6 +14,8 @@ test('localized response text remains isolated by reason and language', () => {
   assert.equal(getNotice(en, 'device_limit', 'ru').title, 'Лимит')
   assert.equal(getNotice(en, 'device_limit', 'en').title, 'Device limit')
   assert.equal(getNotice(en, 'device_limit', 'fa').title, '')
+  assert.ok(responsePolicyErrors(ru).some(error => error.includes('английский')))
+  assert.deepEqual(responsePolicyErrors(en), [])
   assert.deepEqual(empty.notices, {})
 })
 
@@ -40,6 +42,11 @@ test('missing notices and unsafe headers fail before a save', () => {
   assert.deepEqual(responsePolicyErrors(withNotice(active, 'device_limit', 'en', {
     title: 'Limit', lines: ['Remove device'],
   })), [])
+  assert.ok(responsePolicyErrors({
+    ...active, rules: [{
+      ...active.rules[0], reason: 'invalid_link',
+    }], notices: { invalid_link: { en: { title: 'Invalid', lines: ['No access'] } } },
+  }).some(error => error.includes('неверный токен')))
   assert.ok(responsePolicyErrors({
     ...active, rules: [{
       ...active.rules[0], mode: 'http_error',

@@ -167,7 +167,10 @@ async def preview_response_policy(
         decision = "http_error"
     # Token and commercial authorization errors happen before format selection.
     downstream = reason in ("device_limit", "hwid_required")
-    rejected_by_format = unsupported and (downstream or (reason == "client_blocked" and not matched_block))
+    rejected_by_format = unsupported and response is None and (
+        downstream or (reason == "client_blocked" and not matched_block)
+        or reason == "unsupported_client"
+    )
     status = 406 if rejected_by_format else (
         200 if response is not None or decision == "normal_subscription" else http_status
     )
@@ -184,6 +187,7 @@ async def preview_response_policy(
         effective_client_format=client_format,
         format_source=source,
         delivery_rule_pattern=delivery_pattern,
-        wire_format=client_format if response is not None else None,
+        wire_format=("links_base64" if reason == "unsupported_client" and client_format in (None, "block")
+                     else client_format) if response is not None else None,
         note="Preview only: not a real entitlement check, VPN connection, or client refresh.",
     )

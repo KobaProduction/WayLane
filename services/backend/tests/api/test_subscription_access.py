@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import json
+from datetime import UTC, datetime, timedelta
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
@@ -35,6 +36,7 @@ def test_dev_standalone_valid_link_renders_native_formats_and_checks_hwid(monkey
     original_forced = mock_settings["hwid"]["forced"]
     original_policy = mock_settings["subscription"].get("response_policy")
     original_display = mock_settings["subscription"].get("browser_display")
+    original_rules = mock_settings["subscription"]["rules"]
     monkeypatch.setattr(subscription_env_settings, "dev_allow_unpaid", True)
     monkeypatch.setenv("DEPLOYMENT_ENVIRONMENT", "development")
     monkeypatch.setitem(mock_settings["subscription"], "url_prefix", "http://localhost")
@@ -104,6 +106,70 @@ def test_dev_standalone_valid_link_renders_native_formats_and_checks_hwid(monkey
 
         plain = client.get(path + "/links", headers=first_headers)
         assert plain.status_code == 200 and "ss://" in plain.text
+
+        # A valid token with no known client renderer can receive an
+        # explicitly configured inert installation recommendation. A missing
+        # token must still be a 404, never an identity oracle.
+        monkeypatch.setitem(
+            mock_settings["subscription"],
+            "rules",
+            [
+                {"pattern": "^Happ", "target": "links_base64"},
+            ],
+        )
+        asyncio.run(refresh_caches())
+        mystery_headers = {"User-Agent": "UnknownVPNApp/1.0", "Accept": "*/*"}
+        unknown_default = client.get(path, headers=mystery_headers)
+        assert unknown_default.status_code == 406
+        unsupported_policy = {
+            "rules": [
+                {
+                    "id": "install-app",
+                    "name": "Supported apps",
+                    "reason": "unsupported_client",
+                    "mode": "notice_200",
+                }
+            ],
+            "notices": {
+                "unsupported_client": {
+                    "en": {
+                        "title": "Unsupported VPN application",
+                        "lines": ["Install Happ or V2RayTun"],
+                    },
+                },
+            },
+        }
+        monkeypatch.setitem(mock_settings["subscription"], "response_policy", unsupported_policy)
+        asyncio.run(refresh_caches())
+        unknown_notice = client.get(path, headers=mystery_headers)
+        assert unknown_notice.status_code == 200
+        decoded_notice = base64.b64decode(unknown_notice.content, validate=True).decode()
+        assert "Install%20Happ%20or%20V2RayTun" in decoded_notice
+        assert "@192.0.2.1:1#" in decoded_notice and "@127.0.0.1:" not in decoded_notice
+        no_identity = client.get("/sub/not-a-valid-token", headers=mystery_headers)
+        assert no_identity.status_code == 404
+
+        preview = client.post(
+            ACCESS + "/preview",
+            headers=headers,
+            json={
+                "config": unsupported_policy,
+                "user_agent": "UnknownVPNApp/1.0",
+                "reason": "unsupported_client",
+                "client_format": "auto",
+                "accept_language": "en",
+            },
+        )
+        assert preview.status_code == 200
+        assert preview.json()["decision"] == "notice_200"
+        assert preview.json()["status"] == 200
+        assert preview.json()["wire_format"] == "links_base64"
+        monkeypatch.setitem(mock_settings["subscription"], "rules", original_rules)
+        if original_policy is None:
+            mock_settings["subscription"].pop("response_policy", None)
+        else:
+            monkeypatch.setitem(mock_settings["subscription"], "response_policy", original_policy)
+        asyncio.run(refresh_caches())
 
         clash = client.get(
             path,
@@ -219,6 +285,33 @@ def test_dev_standalone_valid_link_renders_native_formats_and_checks_hwid(monkey
         )
         assert denied.status_code == 403
         assert "device limit" in denied.text.lower()
+
+        # A positive cap must be strict even if global `forced` is false;
+        # otherwise clients can omit X-HWID to evade device counting.
+        missing_without_forced = client.get(path, headers={"User-Agent": "Happ/2.0"})
+        assert missing_without_forced.status_code == 403
+        assert "hwid" in missing_without_forced.text.lower()
+        missing_on_manual = client.get(path + "/links", headers={"User-Agent": "Happ/2.0"})
+        assert missing_on_manual.status_code == 403
+        anonymous_browser = client.get(
+            path,
+            headers={
+                "User-Agent": "Mozilla/5.0",
+                "Accept": "text/html",
+            },
+        )
+        assert anonymous_browser.status_code == 200
+        assert "Subscription Links" not in anonymous_browser.text
+        admitted_browser = client.get(
+            path,
+            headers={
+                "User-Agent": "Mozilla/5.0",
+                "Accept": "text/html",
+                "X-HWID": "qa-device-A",
+            },
+        )
+        assert admitted_browser.status_code == 200
+        assert "Subscription Links" in admitted_browser.text
 
         monkeypatch.setitem(
             mock_settings["subscription"],
@@ -364,6 +457,82 @@ def test_dev_standalone_valid_link_renders_native_formats_and_checks_hwid(monkey
             headers={"User-Agent": "Mozilla/5.0", "Accept": "text/html"},
         )
         assert browser_denial.status_code == 403
+
+        # Metadata, usage and HEAD are not configuration feeds. An explicit
+        # payment notice must not misrepresent these endpoints as authorized.
+        for auxiliary in ("/info", "/raw", "/apps", "/usage"):
+            auxiliary_denial = client.get(
+                path + auxiliary,
+                headers={**first_headers, "Accept": "application/json"},
+            )
+            assert auxiliary_denial.status_code == 403, (auxiliary, auxiliary_denial.status_code)
+        assert client.head(path, headers=first_headers).status_code == 403
+
+        # Operator-defined denial messages also apply after technical expiry
+        # and traffic exhaustion, not just commercial and HWID failures.
+        monkeypatch.setattr(subscription_env_settings, "dev_allow_unpaid", True)
+        monkeypatch.setitem(
+            mock_settings["subscription"],
+            "response_policy",
+            {
+                "rules": [
+                    {
+                        "id": "expired",
+                        "name": "Expired message",
+                        "ua_value": "Happ",
+                        "reason": "subscription_expired",
+                        "mode": "notice_200",
+                    },
+                    {
+                        "id": "traffic",
+                        "name": "Traffic message",
+                        "ua_value": "Happ",
+                        "reason": "traffic_limit",
+                        "mode": "notice_200",
+                    },
+                ],
+                "notices": {
+                    "subscription_expired": {
+                        "en": {"title": "Subscription expired", "lines": ["Renew your subscription"]}
+                    },
+                    "traffic_limit": {"en": {"title": "Traffic exhausted", "lines": ["Buy more traffic"]}},
+                },
+            },
+        )
+        asyncio.run(refresh_caches())
+
+        async def set_temporary_subscription_limits(*, expired: bool, exhausted: bool):
+            async with TestSession() as session:
+                sub = (
+                    await session.execute(
+                        select(Subscription).where(
+                            Subscription.uuid == created_sub,
+                        )
+                    )
+                ).scalar_one()
+                sub.expire = datetime.now(UTC) - timedelta(days=1) if expired else None
+                sub.data_limit = 100 if exhausted else None
+                sub.used_traffic = 100 if exhausted else 0
+                await session.commit()
+
+        for reason, expired, exhausted, message in (
+            ("subscription_expired", True, False, "Renew%20your%20subscription"),
+            ("traffic_limit", False, True, "Buy%20more%20traffic"),
+        ):
+            asyncio.run(set_temporary_subscription_limits(expired=expired, exhausted=exhausted))
+            human = client.get(path, headers=first_headers)
+            assert human.status_code == 200, (reason, human.status_code)
+            content = base64.b64decode(human.content, validate=True).decode()
+            assert message in content and "@192.0.2.1:1#" in content
+            assert "@127.0.0.1:" not in content
+            denied_native = client.get(
+                path,
+                headers={
+                    "User-Agent": "Clash/2.0",
+                    "X-HWID": "qa-device-A",
+                },
+            )
+            assert denied_native.status_code == 403, (reason, denied_native.status_code)
     finally:
         try:
             if created_sub is not None:
@@ -380,6 +549,7 @@ def test_dev_standalone_valid_link_renders_native_formats_and_checks_hwid(monkey
         finally:
             monkeypatch.setitem(mock_settings["subscription"], "url_prefix", original_prefix)
             monkeypatch.setitem(mock_settings["hwid"], "forced", original_forced)
+            monkeypatch.setitem(mock_settings["subscription"], "rules", original_rules)
             if original_policy is None:
                 mock_settings["subscription"].pop("response_policy", None)
             else:

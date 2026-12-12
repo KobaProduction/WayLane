@@ -472,6 +472,12 @@ not HTTP-01, EAB, DNS providers beyond Cloudflare, or an always-on scheduler.
 
 ## Subscription Access: one configuration, device admission, response policy
 
+**Normative product contract and outstanding acceptance scenarios:**
+[Subscription Access](../../docs/contracts/subscription-access.md). Do not
+change subscription routing, refusal rendering, HWID or webhook semantics
+without checking this contract and updating its acceptance evidence. Backend
+OpenAPI still owns the API schemas.
+
 The single authoritative configuration is `settings.subscription`. Its
 `rules` select client formats by User-Agent, `response_policy` selects
 denial representation (normal 4xx or explicitly configured inert notice 200),
@@ -503,11 +509,16 @@ The retired `/api/subscription-firewall` and
 2. Check signed subscription token, UUID-first Core entitlement, expiration,
    traffic/usage status and explicit client-block rules before serving config.
 3. For non-browser requests, choose the first matching SubRule or verify the
-   explicit manual format. Unknown/blocked formats return HTTP 406.
-4. Enforce per-subscription, global and role HWID rules. Missing required
-   HWID or exceeding the device limit denies new config; registration and
-   device events share a database commit. Browser config links are withheld
-   unless the manual-copy and effective HWID policy permit them.
+   explicit manual format. Unknown/blocked formats normally return HTTP 406;
+   a valid token may instead receive an **explicit operator-configured inert
+   Base64 installation notice**. This best-effort response never grants access
+   or guarantees unknown applications can import it.
+4. Enforce per-subscription, global and role HWID rules. An **effective
+   positive device cap itself requires X-HWID**, even when `forced=false` or
+   the client uses a manual-format URL; otherwise it could evade accounting.
+   New-device registration and events share a database commit. Anonymous
+   browsers may view permitted metadata but cannot copy config/QR/import
+   links while strict device admission applies.
 5. Produce the requested format and headers, or the configured response-policy
    action after a denial. No policy can turn a Core 503 into HTTP 200.
 
@@ -520,13 +531,15 @@ backoff and leased claims, and can be requeued explicitly. The receiving
 service decides whether and how to notify a user; WayLane neither sends
 messages to end-users nor stores their Telegram identity.
 
-Refusal messages support English/Russian/Farsi/Chinese and default to English
-when a requested language is unavailable. An optional notice 200 is made only
-of inert Shadowsocks links pointing at TEST-NET-1, for compatible link clients.
-Browser errors preserve the original HTTP status and HTML-escape message
-content. Invalid token errors remain HTTP 404; commercial denials remain
-HTTP 403; unavailable Core auth remains HTTP 503. User-Agent is spoofable and
-does not revoke previously issued VPN credentials on a Node.
+Refusal messages support English/Russian/Farsi/Chinese; an English translation
+is required for each configured reason and is the **only fallback** when a
+requested language is unavailable. An explicit notice 200 uses only inert
+Shadowsocks links pointing at TEST-NET-1, never real VPN endpoints. Browser
+errors preserve their original status and escape HTML content. Invalid tokens
+remain HTTP 404; commercial admission stays **denied** even if a compatible
+client sees an inert HTTP 200 after the denial. Core authorization outages
+remain HTTP 503. Metadata/HEAD endpoints retain real HTTP denials. User-Agent
+is spoofable and cannot revoke previously issued VPN credentials on a Node.
 
 ### Schema replacement (development stage)
 

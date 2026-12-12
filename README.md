@@ -53,6 +53,9 @@ ancestries; their historical paths are unchanged. Historical commits remain avai
 former standalone repositories were retired. Do not restore their links
 in current runtime or release consumers.
 Read docs/deployment/README.md for gates and topology.
+The [Subscription Access contract](docs/contracts/subscription-access.md) is the
+product and acceptance authority for public subscription URLs, client formats,
+HWID admission, refusal presentation, browser display and device webhooks.
 For **standalone local development and functional testing** (real FastAPI
 application, SQLite, React/Vite HMR, local API/business logic and Internal
 Playwright without Docker or live VPN), follow

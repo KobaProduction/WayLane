@@ -81,7 +81,7 @@ def failure_reason(exc: HTTPException) -> str | None:
 
 def notice_for_reason(policy: ResponsePolicy, reason: str, language: Locale) -> Notice | None:
     notices = policy.notices.get(reason) or {}
-    return notices.get(language) or notices.get("en") or notices.get("ru")
+    return notices.get(language) or notices.get("en")
 
 
 def render_inert_notice(
@@ -133,8 +133,13 @@ def evaluate_response(
     rule = matching_rule(policy, user_agent, reason)
     if rule is None or rule.mode == "http_error":
         return None
-    if reason in ("invalid_link", "unsupported_client"):
+    if reason == "invalid_link":
         return None
+    if reason == "unsupported_client" and client_format in (None, "block"):
+        # Valid token, explicit operator rule, but no client renderer. Offer
+        # a best-effort inert Base64 link list; never invent working nodes.
+        # A JSON/YAML/HTML client cannot safely consume this representation.
+        client_format = "links_base64"
     if any(value in accept.lower() for value in (
         "text/html", "application/json", "application/yaml", "text/yaml",
         "application/zip", "application/octet-stream",

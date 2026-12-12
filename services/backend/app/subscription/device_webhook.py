@@ -79,7 +79,7 @@ def validate_webhook_url(url: str) -> str:
     except ValueError:
         address = None
     local_dev = os.getenv("WAYLANE_WEBHOOK_ALLOW_LOCAL_TEST") == "1"
-    # Legacy bot/webhook receivers may be exposed only on an internal Coolify
+    # Device-event webhook receivers may be exposed only on an internal
     # network. Require explicit server-side host allowlisting, never a blind
     # exemption for private IPs or localhost based on a submitted URL.
     trusted = {

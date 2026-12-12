@@ -38,10 +38,10 @@ async def user_subscription(
             **headers.model_dump(),
         )
     except HTTPException as exc:
-        # Legacy client adapters require HTTP 200 with informational proxy
-        # links, but only for explicit HWID clients and enabled templates.
-        # Use the same configured format selector as the normal response.
-        # A 200 notice is only representable by links or links_base64 clients.
+        # Denial presentation is independent of entitlement. A compatible
+        # text-link client may receive explicit inert informational content,
+        # but no nonauthorized request receives a working VPN configuration.
+        # Reuse the native format selector for the response representation.
         from app.settings import subscription_settings
         config = await subscription_settings()
         matching = subscription_operator.detect_client_rule(user_agent, config.rules)
