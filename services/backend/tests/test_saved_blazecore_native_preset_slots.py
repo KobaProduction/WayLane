@@ -19,9 +19,11 @@ from app.core_configs_catalog.preset_bindings import (
     compiled_saved_entries,
     detach,
     list_saved_bindings,
+    preview_attach,
 )
 from app.core_configs_catalog.preset_overlays import assert_preserved_binding_targets
 from app.core_configs_catalog.preset_targets import public_native_preset_targets
+from app.core_configs_catalog.wireguard import change_wg_peer, new_wg_listener
 from app.db.base import Base
 from app.node_blazecore_native import decode_native_entries
 
@@ -86,9 +88,82 @@ def test_native_presets_reject_peer_reordering_even_with_identical_allowed_ip():
     bind = [{"insertion_mode": "replace", "target_pointer": "/0/protocol/peers/0/allowed_ips/0"}]
     changed = deepcopy(source)
     changed[0]["protocol"]["peers"].reverse()
-    with pytest.raises(CompositionError, match="hop or peer moved"):
+    with pytest.raises(CompositionError, match="entry moved or changed|hop or peer moved"):
         assert_preserved_binding_targets(source, changed, bind)
     assert_preserved_binding_targets(source, deepcopy(source), bind)
+
+
+
+
+def test_wg_library_block_binds_only_to_its_saved_peer_without_leaking_keys(tmp_path, monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+
+    async def run():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'wg-peer-preset.db'}")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with sessions() as db:
+                saved = await cores.create_saved_configuration(db, "Reusable WireGuard peer")
+                identifier = saved["id"]
+                first = new_wg_listener(
+                    name="wg-native", bind_host="0.0.0.0", port=51821, private_key=key(1),
+                    address="10.77.0.1/24", peer_public_key=key(2), peer_allowed_ip="10.77.0.2/32",
+                    peer_pre_shared_key=key(3), mtu=1408, amnezia=None,
+                )
+                entries = change_wg_peer([first], name="wg-native", index=None,
+                                         allowed_ip="10.77.0.3/32", public_key=key(4),
+                                         pre_shared_key=key(5))
+                created = await cores.append_saved_native_entries(db, identifier, 1, [*entries, local_proxy()])
+                assert created["revision"] == 2
+                secret = key(9)
+                block = await presets.create_block(db, engine="wg", kind="wg.psk",
+                                                   name="Shared tunnel PSK", document=secret)
+                listing = await list_saved_bindings(db, identifier)
+                candidate = next(item for item in listing["candidates"] if item["id"] == block["id"])
+                assert candidate["overlay_compatible"] and not candidate["compatible"]
+                listener = listing["targets"][0]
+                peers = [slot for slot in listener["slots"] if slot.get("peer_index") is not None]
+                assert [(slot["peer_index"], slot["field"]) for slot in peers] == [
+                    (0, "wg.peer_public_key"), (0, "wg.pre_shared_key"), (0, "wg.allowed_ip"),
+                    (1, "wg.peer_public_key"), (1, "wg.pre_shared_key"), (1, "wg.allowed_ip"),
+                ]
+                pointer = next(slot["pointer"] for slot in peers if slot["peer_index"] == 1
+                               and slot["field"] == "wg.pre_shared_key")
+                with pytest.raises(ValueError, match="incompatible"):
+                    await preview_attach(db, identifier, 2, block["id"], 1, insertion_mode="replace",
+                                         target_pointer="/1/protocol/password")
+                public = await preview_attach(db, identifier, 2, block["id"], 1,
+                                              insertion_mode="replace", target_pointer=pointer)
+                assert public["target_pointer"] == pointer and public["requires_manual_node_apply"]
+                assert secret not in json.dumps(listing) and secret not in json.dumps(public)
+                bound = await attach(db, identifier, 2, block["id"], 1, pin=False,
+                                     insertion_mode="replace", target_pointer=pointer)
+                assert bound["core_revision"] == 3
+                row = await saved_repository.saved_row(db, identifier)
+                assert secret not in row["encrypted_native_config"]
+                original = decode_native_entries(row["encrypted_native_config"])
+                assert original[0]["protocol"]["peers"][1]["pre_shared_key"] == key(5)
+                compiled = await compiled_saved_entries(db, row)
+                assert compiled[0]["protocol"]["peers"][0]["pre_shared_key"] == key(3)
+                assert compiled[0]["protocol"]["peers"][1]["pre_shared_key"] == secret
+                # Changing an unrelated peer subnet preserves the binding and native routing.
+                changed = await cores.save_saved_wireguard_peer(db, identifier, 3, "wg-native",
+                      index=1, allowed_ip="10.77.0.4/32")
+                assert changed["revision"] == 4
+                assert (await compiled_saved_entries(db, await saved_repository.saved_row(db, identifier)))[0][
+                    "protocol"]["peers"][1]["pre_shared_key"] == secret
+                # Removing peer 0 would reindex the protected peer; reject before persistence.
+                with pytest.raises(cores.SavedConfigurationError, match="Protected preset target"):
+                    await cores.delete_saved_wireguard_peer(db, identifier, 4, "wg-native", 0)
+                await db.rollback()
+                assert (await saved_repository.saved_row(db, identifier))["revision"] == 4
+                assert await saved_repository.list_assignments(db, identifier) == []
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
 
 
 def test_saved_native_hop_presets_compile_only_privately_and_survive_unrelated_edits(tmp_path, monkeypatch):

@@ -128,6 +128,14 @@ def target_identity(source: list[dict], pointer: str) -> str:
         # plaintext binding metadata or returning it in the API.
         digest = hashlib.sha256(repr(owner).encode()).hexdigest()[:32]
         return f"tls-target:{digest}"
+    # Only new peer bindings need positional identity in the durable metadata.
+    # Existing egress bindings retain their established identity contract;
+    # native edits already verify their hop ownership before saving.
+    child_owner = (_owned_collection_identity(source, pointer)
+                   if tokens[1:3] == ["protocol", "peers"] else None)
+    if child_owner is not None:
+        digest = hashlib.sha256(repr(child_owner).encode()).hexdigest()[:32]
+        return f"wg-peer:{digest}"
     for key, kind in (("name", "listener"), ("client_group", "egress"), ("pem", "pem")):
         value = entry.get(key)
         if isinstance(value, str) and value:

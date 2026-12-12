@@ -8,6 +8,7 @@ import PageHeader from '@/components/layout/page-header'
 import { StickySaveBar } from '@/features/core-editor/components/shell/sticky-save-bar'
 import { BlazeCorePresetsSection } from '@/features/core-editor/components/blaze/blazecore-presets-section'
 import { CORE_EDITOR_ENGINE_MANIFEST } from '@/features/core-editor/kit/core-engine-manifest'
+import type { NativeWireGuardPeerPresetField } from '@/features/core-editor/kit/native-preset-slots'
 import { CoreEditorViewSwitch } from '@/features/core-editor/components/shell/core-editor-view-switch'
 import type { BlazeCoreSection } from '@/features/core-editor/kit/core-section-nav'
 import { BlazeCoreOutboundsSection } from '@/features/core-editor/components/blaze/blazecore-outbounds-section'
@@ -115,6 +116,7 @@ export default function BlazeCoreDocumentPage() {
       query.delete('presetPath')
       query.delete('presetHop')
       query.delete('presetSlot')
+      query.delete('presetPeer')
       return query
     })
   }
@@ -130,6 +132,23 @@ export default function BlazeCoreDocumentPage() {
       query.delete('presetPath')
       query.delete('presetHop')
       query.delete('presetSlot')
+      query.delete('template')
+      return query
+    })
+  }
+
+  function openPresetForInboundPeer(entryName: string, peerIndex: number, field: NativeWireGuardPeerPresetField) {
+    if (dirty || !canEdit) return
+    setParams(previous => {
+      const query = new URLSearchParams(previous)
+      query.set('tab', 'presets')
+      query.set('presetTarget', entryName)
+      query.set('presetKind', 'listener')
+      query.set('presetSlot', field)
+      query.set('presetPeer', String(peerIndex))
+      query.delete('presetField')
+      query.delete('presetPath')
+      query.delete('presetHop')
       query.delete('template')
       return query
     })
@@ -235,7 +254,8 @@ export default function BlazeCoreDocumentPage() {
     {saved && !loadError && tab === 'inbounds' && <BlazeCoreInboundsSection key={saved.id} configId={saved.id}
       sourceRevision={saved.revision} nativeSummary={saved.native_summary} canEdit={canEdit}
       onDirtyChange={setEditorDirty} onSaved={() => void load()} onCreateTemplate={startNativeTemplate}
-      onBindPreset={openPresetForInbound} onBindTlsPreset={openPresetForInboundTls} />}
+      onBindPreset={openPresetForInbound} onBindTlsPreset={openPresetForInboundTls}
+      onBindWgPeerPreset={openPresetForInboundPeer} />}
     {saved && !loadError && tab === 'outbounds' && <BlazeCoreOutboundsSection
       configId={saved.id} sourceRevision={saved.revision} canEdit={canEdit}
       onCreateTemplate={startNativeTemplate} onNavigateRouting={() => selectTab('routing')}
@@ -249,6 +269,11 @@ export default function BlazeCoreDocumentPage() {
       configId={saved.id} revision={saved.revision} canEdit={canEdit} canCreateBlock={canCreateBlock}
       initialTargetName={params.get('presetTarget')}
       initialIntent={params.get('presetTarget') && params.get('presetKind') === 'listener' &&
+        (params.get('presetSlot') === 'wg.peer_public_key' || params.get('presetSlot') === 'wg.pre_shared_key') &&
+        /^(0|[1-9]\d*)$/.test(params.get('presetPeer') ?? '') && Number(params.get('presetPeer')) < 32
+        ? { name: params.get('presetTarget')!, kind: 'listener',
+            peerIndex: Number(params.get('presetPeer')), field: params.get('presetSlot')! }
+        : params.get('presetTarget') && params.get('presetKind') === 'listener' &&
         params.get('presetSlot') === 'tls.certificate_pair'
         ? { name: params.get('presetTarget')!, kind: 'listener', field: 'tls.certificate_pair' }
         : params.get('presetTarget') && params.get('presetKind') === 'egress' &&

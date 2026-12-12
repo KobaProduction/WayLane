@@ -36,6 +36,26 @@ test('Native preset slots resolve backend-owned positions and types, not client-
   assert.equal(slotSupportsPlacement(slot, 'replace'), true)
 })
 
+test('Multiple WireGuard peers bind only to a server-projected peer index', () => {
+  const listener: NativePresetTarget = { index: 3, name: 'wg-native', kind: 'listener', slots: [
+    { pointer: '/3/protocol/peers/0/public_key', field: 'wg.peer_public_key', shape: 'string',
+      path_name: null, hop_index: null, peer_index: 0 },
+    { pointer: '/3/protocol/peers/1/public_key', field: 'wg.peer_public_key', shape: 'string',
+      path_name: null, hop_index: null, peer_index: 1 },
+    { pointer: '/3/protocol/peers/1/pre_shared_key', field: 'wg.pre_shared_key', shape: 'string',
+      path_name: null, hop_index: null, peer_index: 1 },
+  ] }
+  assert.equal(matchNativePresetSlot(listener, { name: 'wg-native', kind: 'listener',
+    peerIndex: 1, field: 'wg.peer_public_key' })?.pointer, '/3/protocol/peers/1/public_key')
+  assert.equal(matchNativePresetSlot(listener, { name: 'wg-native', kind: 'listener',
+    peerIndex: 0, field: 'wg.pre_shared_key' }), undefined)
+  assert.equal(matchNativePresetSlot(listener, { name: 'wg-native', kind: 'listener',
+    field: 'wg.peer_public_key' }), undefined)
+  const projection = JSON.stringify(protectedNativeJsonOutline([listener], 8, []))
+  assert.ok(projection.includes('peer_index'))
+  assert.ok(!projection.includes('peer-secret-value'))
+})
+
 test('Redacted JSON structure never includes native endpoints, PSKs or secret-bearing values', () => {
   const outline = protectedNativeJsonOutline(targets, 5, [{
     insertion_mode: 'replace', target_pointer: '/2/client_chains/0/chain/1/protocol/private_key',

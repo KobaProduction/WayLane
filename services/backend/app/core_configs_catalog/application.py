@@ -36,7 +36,7 @@ from app.core_configs_catalog.native_json_view import (
     protected_json_document,
 )
 from app.core_configs_catalog.preset_overlays import assert_preserved_binding_targets
-from app.core_configs_catalog.preset_targets import public_native_tls_listener_targets
+from app.core_configs_catalog.preset_targets import public_native_preset_targets, public_native_tls_listener_targets
 from app.core_configs_catalog.reality import (
     change_reality_listener,
     native_reality_entry,
@@ -438,7 +438,16 @@ async def list_saved_wireguard_peers(db: AsyncSession, config_id: str, name: str
     if row is None:
         raise SavedConfigurationError("Saved BlazeCore configuration does not exist")
     entries = decode_native_entries(row["encrypted_native_config"])
-    return {"revision": row["revision"], **public_wg_peers(entries, name)}
+    inventory = public_wg_peers(entries, name)
+    targets = public_native_preset_targets(entries)
+    slots = next((target["slots"] for target in targets
+                  if target["kind"] == "listener" and target["name"] == name), [])
+    peer_keys = {"wg.peer_public_key", "wg.pre_shared_key"}
+    for peer in inventory["peers"]:
+        peer["preset_fields"] = sorted({slot["field"] for slot in slots
+                                        if slot.get("peer_index") == peer["index"]
+                                        and slot["field"] in peer_keys})
+    return {"revision": row["revision"], **inventory}
 
 
 async def save_saved_wireguard_peer(db: AsyncSession, config_id: str, revision: int,

@@ -12,6 +12,7 @@ import { BlazeCoreLocalProxyDialog, type ProxyEntry } from './local-proxy-editor
 import type { NativeTemplateType } from '@/features/nodes/components/native-editor-templates'
 import { BlazeCoreRealityDialog, type RealityListener } from './reality-editor'
 import { BlazeCoreWireGuardDialog, type WireGuardListener } from './wireguard-editor'
+import type { NativeWireGuardPeerPresetField } from '@/features/core-editor/kit/native-preset-slots'
 import { BlazeCoreXhttpDialog, type XhttpListener } from './xhttp-editor'
 import { NativeEntryRemoveDialog, type NativeEntryToRemove } from './native-entry-remove-dialog'
 
@@ -25,7 +26,7 @@ type ActiveDialog =
 
 
 /** Single PasarGuard inbound list with protected native protocol adapters. */
-export function BlazeCoreInboundsSection({ configId, sourceRevision, nativeSummary, canEdit, onSaved, onDirtyChange, onCreateTemplate, onBindPreset, onBindTlsPreset }: {
+export function BlazeCoreInboundsSection({ configId, sourceRevision, nativeSummary, canEdit, onSaved, onDirtyChange, onCreateTemplate, onBindPreset, onBindTlsPreset, onBindWgPeerPreset }: {
   configId: string
   sourceRevision: number
   nativeSummary: { listener_count?: number; names?: string[] } | null
@@ -35,6 +36,7 @@ export function BlazeCoreInboundsSection({ configId, sourceRevision, nativeSumma
   onCreateTemplate: (template: NativeTemplateType) => void
   onBindPreset: (entryName: string, fieldPath: '/protocol/password' | '/protocol/private_key') => void
   onBindTlsPreset: (entryName: string) => void
+  onBindWgPeerPreset: (entryName: string, peerIndex: number, field: NativeWireGuardPeerPresetField) => void
 }) {
   const { t } = useTranslation()
   const tr = (key: string, values?: Record<string, number | string>) => t(`coreEditor.blaze.${key}`, values)
@@ -174,7 +176,11 @@ const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
     {canEdit && editing?.kind === 'wg' && snapshot && <BlazeCoreWireGuardDialog
       key={`wg:${editing.item === 'new' ? String(editing.newAmnezia) : editing.item.name}`}
       configId={configId} revision={snapshot.revision} item={editing.item} newAmnezia={editing.newAmnezia}
-      onClose={() => setEditing(null)} onSaved={saved} onDirtyChange={onDirtyChange} />}
+      onClose={() => setEditing(null)} onSaved={saved} onDirtyChange={onDirtyChange}
+      onBindPeerPreset={(name, peerIndex, field) => {
+        setEditing(null)
+        onBindWgPeerPreset(name, peerIndex, field)
+      }} />}
     {canEdit && editing?.kind === 'reality' && snapshot && <BlazeCoreRealityDialog
       key={`reality:${editing.item === 'new' ? 'new' : editing.item.name}`}
       configId={configId} revision={snapshot.revision} item={editing.item}

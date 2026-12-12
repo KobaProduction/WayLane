@@ -66,6 +66,13 @@ def _compatible(row: dict) -> bool:
     return row["engine"] in {"any", "blazecore"} and row["kind"] in NATIVE_BLOCK_KINDS
 
 
+def _wireguard_slot(source: list[dict], pointer: str | None) -> bool:
+    if pointer is None:
+        return False
+    return any(slot["pointer"] == pointer and slot["field"].startswith("wg.")
+               for target in public_native_preset_targets(source) for slot in target["slots"])
+
+
 async def list_saved_bindings(db: AsyncSession, config_id: str) -> dict:
     saved = await cores.saved_row(db, config_id)
     if saved is None:
@@ -75,6 +82,7 @@ async def list_saved_bindings(db: AsyncSession, config_id: str) -> dict:
     # Only identities and positions are projected; never native protocols or credentials.
     source_entries = decode_native_entries(saved["encrypted_native_config"])
     targets = public_native_preset_targets(source_entries)
+    has_wg_slots = any(slot["field"].startswith("wg.") for target in targets for slot in target["slots"])
     attached_ids = {row["block_id"] for row in attached}
     return {
         "config_id": config_id, "revision": saved["revision"], "targets": targets,
@@ -90,9 +98,11 @@ async def list_saved_bindings(db: AsyncSession, config_id: str) -> dict:
             "engine": row["engine"], "revision": row["revision"],
             "value_shape": _public_value_shape(row["encrypted_document"]),
             "compatible": _compatible(row) and row["id"] not in attached_ids,
-            "overlay_compatible": row["engine"] in {"any", "blazecore"} and row["id"] not in attached_ids,
+            "overlay_compatible": (row["engine"] in {"any", "blazecore"} or
+                                   row["engine"] == "wg" and has_wg_slots) and row["id"] not in attached_ids,
             "overlay_reason": ("already_bound" if row["id"] in attached_ids else
-                               "engine_mismatch" if row["engine"] not in {"any", "blazecore"} else None),
+                               "engine_mismatch" if row["engine"] not in {"any", "blazecore"}
+                               and not (row["engine"] == "wg" and has_wg_slots) else None),
             "reason": ("already_bound" if row["id"] in attached_ids else
                        "engine_mismatch" if row["engine"] not in {"any", "blazecore"} else
                        "unsupported_kind" if row["kind"] not in NATIVE_BLOCK_KINDS else None),
@@ -101,18 +111,22 @@ async def list_saved_bindings(db: AsyncSession, config_id: str) -> dict:
 
 
 async def _expand(db: AsyncSession, block_id: str, expected_block_revision: int | None, *,
-                  append: bool = True) -> tuple[str, object, dict]:
+                  append: bool = True, source: list[dict] | None = None,
+                  pointer: str | None = None) -> tuple[str, object, dict]:
     block = await blocks.read_block(db, block_id, lock=True)
     if block is None:
         raise BindingConflict("Selected protected preset block no longer exists")
     if expected_block_revision is not None and block["revision"] != expected_block_revision:
         raise BindingConflict("Preset block changed; reload its current revision")
-    if block["engine"] not in {"any", "blazecore"} or (append and block["kind"] not in NATIVE_BLOCK_KINDS):
-        raise ValueError("Preset block engine or kind is incompatible with BlazeCore")
+    native_wg = block["engine"] == "wg"
+    if (native_wg and (append or source is None or not _wireguard_slot(source, pointer)) or
+            block["engine"] not in {"any", "blazecore", "wg"} or
+            append and block["kind"] not in NATIVE_BLOCK_KINDS):
+        raise ValueError("Preset block engine or target is incompatible with BlazeCore")
     # The entire reference occupies one JSON string value and is expanded only
     # inside the trusted Backend. Its private resolved content never goes to UI.
     ref = f"%preset:block:{block_id}@{block['revision']}%"
-    material = await presets.resolve_for_node(db, ref, "blazecore")
+    material = await presets.resolve_for_node(db, ref, "wg" if native_wg else "blazecore")
     if block["kind"] == "tls-pair":
         if (not isinstance(material, dict) or set(material) != {"cert", "key"}
                 or not isinstance(material["cert"], str)
@@ -147,6 +161,7 @@ async def _compose(db: AsyncSession, saved: dict, bindings: list[dict], *,
             raise BindingConflict("Protected native preset target identity changed; reattach the binding")
         kind, material, _ = await _expand(
             db, binding["block_id"], binding["pinned_revision"], append=mode == "append",
+            source=original, pointer=pointer,
         )
         if mode == "append":
             parts.append((kind, material))
@@ -193,7 +208,10 @@ async def preview_attach(db: AsyncSession, config_id: str,
         raise BindingConflict("Target already contains a protected preset overlay")
     identity = (target_identity(decode_native_entries(saved["encrypted_native_config"]), target_pointer)
                 if target_pointer is not None else None)
-    kind, material, block = await _expand(db, block_id, block_revision, append=insertion_mode == "append")
+    kind, material, block = await _expand(
+        db, block_id, block_revision, append=insertion_mode == "append",
+        source=decode_native_entries(saved["encrypted_native_config"]), pointer=target_pointer,
+    )
     await _compose(db, saved, bindings, extra=(kind, material, insertion_mode, target_pointer, identity))
     return {
         "config_id": config_id, "core_revision": config_revision,

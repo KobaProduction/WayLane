@@ -6,6 +6,8 @@ import { Badge } from '@/components/ui/badge'
 import { Plus, Trash2 } from 'lucide-react'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Input } from '@/components/ui/input'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import type { NativeWireGuardPeerPresetField } from '@/features/core-editor/kit/native-preset-slots'
 import { PasswordInput } from '@/components/ui/password-input'
 import { Switch } from '@/components/ui/switch'
 import { CoreEditorFormDialog } from '@/features/core-editor/components/shared/core-editor-form-dialog'
@@ -19,7 +21,8 @@ import {
 
 export type { WireGuardListener } from './native-wireguard-fields'
 
-type Peer = { index: number; allowed_ip: string; has_pre_shared_key: boolean }
+type Peer = { index: number; allowed_ip: string; has_pre_shared_key: boolean;
+  preset_fields: NativeWireGuardPeerPresetField[] }
 type PeerInventory = { revision: number; name: string; peer_count: number; editable: boolean; peers: Peer[] }
 type PeerDraft = {
   index: number | null
@@ -32,7 +35,8 @@ type PeerDraft = {
 }
 
 /** PasarGuard editor form for native WG/AWG; existing keys and peers are write-only. */
-export function BlazeCoreWireGuardDialog({ configId, revision, item, newAmnezia, onClose, onSaved, onDirtyChange }: {
+export function BlazeCoreWireGuardDialog({ configId, revision, item, newAmnezia, onClose, onSaved, onDirtyChange,
+  onBindPeerPreset }: {
   configId: string
   revision: number
   item: WireGuardListener | 'new'
@@ -40,6 +44,7 @@ export function BlazeCoreWireGuardDialog({ configId, revision, item, newAmnezia,
   onClose: () => void
   onSaved: () => void
   onDirtyChange: (dirty: boolean) => void
+  onBindPeerPreset: (name: string, peerIndex: number, field: NativeWireGuardPeerPresetField) => void
 }) {
   const { t } = useTranslation()
   const tr = (key: string, values?: Record<string, number | string>) => t(`coreEditor.blaze.${key}`, values)
@@ -234,10 +239,24 @@ export function BlazeCoreWireGuardDialog({ configId, revision, item, newAmnezia,
               </div>
               <code className="block break-all text-xs text-muted-foreground">{peer.allowed_ip}</code>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Button type="button" variant="outline" size="sm" disabled={!canEditPeers || !!peerDraft} onClick={() => beginPeer(peer.index)}>
                 {tr('wgPeerEdit')}
               </Button>
+              {peer.preset_fields?.length > 0 && <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button type="button" variant="outline" size="sm"
+                    disabled={!canEditPeers || !!peerDraft} aria-label={`${tr('presetLinkToField')} · ${tr('wgPeerNumber', { number: peer.index + 1 })}`}>
+                    {tr('presetLinkToField')}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {peer.preset_fields.map(field => <DropdownMenuItem key={field}
+                    onSelect={() => onBindPeerPreset(item.name, peer.index, field)}>
+                    {tr(`presetField_${field.replace(/\./g, '_')}`)}
+                  </DropdownMenuItem>)}
+                </DropdownMenuContent>
+              </DropdownMenu>}
               <Button type="button" variant="outline" size="sm" aria-label={tr('wgPeerDelete')}
                 disabled={!canEditPeers || !!peerDraft || peerInventory.peer_count <= 1} onClick={() => setRemovingPeer(peer)}>
                 <Trash2 className="size-4" aria-hidden />

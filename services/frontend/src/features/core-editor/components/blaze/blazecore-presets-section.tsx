@@ -151,6 +151,7 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
   const expectedShape = matchedSlot?.shape ?? nativePresetExpectedShape(placement, targetPointer.trim(), shortcuts)
   const compatibleCandidates = (workspace?.candidates ?? []).filter(candidate =>
     (isOverlay ? candidate.overlay_compatible : candidate.compatible) &&
+    (candidate.engine !== 'wg' || (isOverlay && matchedSlot?.field.startsWith('wg.'))) &&
     nativePresetShapeCompatible(candidate.value_shape, expectedShape) &&
     (candidate.kind !== 'tls-pair' || (placement === 'merge' && matchedSlot?.field === 'tls.certificate_pair')) &&
     (matchedSlot?.field !== 'tls.certificate_pair' || candidate.kind === 'tls-pair'))
@@ -327,6 +328,7 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
               <SelectContent>{availableSlots.map(slot => <SelectItem key={slot.pointer} value={slot.pointer}>
                 {tr(`presetField_${slot.field.replace(/\./g, '_')}`)}
                 {slot.path_name !== null ? ` · ${slot.path_name} · ${tr('egressHop', { number: (slot.hop_index ?? 0) + 1 })}` : ''}
+                {slot.peer_index !== undefined ? ` · ${tr('wgPeerNumber', { number: slot.peer_index + 1 })}` : ''}
                 {slot.target_kind !== undefined ? ` · ${slot.target_kind.toUpperCase()} #${(slot.target_index ?? 0) + 1}` : ''}
                 {' · '}{tr(`presetValueShape_${slot.shape}`)}
               </SelectItem>)}</SelectContent>

@@ -25,7 +25,8 @@ def _shape(value: Any) -> str:
 
 
 def _add(slots: list[dict], parent: Any, *, base: str, field: str, key: str,
-         path_name: str | None = None, hop_index: int | None = None) -> None:
+         path_name: str | None = None, hop_index: int | None = None,
+         peer_index: int | None = None) -> None:
     if not isinstance(parent, dict) or key not in parent:
         return
     value = parent[key]
@@ -34,12 +35,13 @@ def _add(slots: list[dict], parent: Any, *, base: str, field: str, key: str,
     slots.append({
         "pointer": f"{base}/{key}", "field": field, "shape": _shape(value),
         "path_name": path_name, "hop_index": hop_index,
+        **({"peer_index": peer_index} if peer_index is not None else {}),
     })
 
 
 def _add_array_first(slots: list[dict], parent: Any, *, base: str, field: str,
                      key: str, path_name: str | None = None,
-                     hop_index: int | None = None) -> None:
+                     hop_index: int | None = None, peer_index: int | None = None) -> None:
     if not isinstance(parent, dict):
         return
     values = parent.get(key)
@@ -47,6 +49,7 @@ def _add_array_first(slots: list[dict], parent: Any, *, base: str, field: str,
         slots.append({
             "pointer": f"{base}/{key}/0", "field": field, "shape": _shape(values[0]),
             "path_name": path_name, "hop_index": hop_index,
+            **({"peer_index": peer_index} if peer_index is not None else {}),
         })
 
 
@@ -113,9 +116,12 @@ def public_native_preset_targets(entries: list[dict]) -> list[dict]:
                     if isinstance(peers, list):
                         for peer_index, peer in enumerate(peers[:32]):
                             peer_base = f"{base}/peers/{peer_index}"
-                            _add(slots, peer, base=peer_base, field="wg.peer_public_key", key="public_key")
-                            _add(slots, peer, base=peer_base, field="wg.pre_shared_key", key="pre_shared_key")
-                            _add_array_first(slots, peer, base=peer_base, field="wg.allowed_ip", key="allowed_ips")
+                            _add(slots, peer, base=peer_base, field="wg.peer_public_key",
+                                 key="public_key", peer_index=peer_index)
+                            _add(slots, peer, base=peer_base, field="wg.pre_shared_key",
+                                 key="pre_shared_key", peer_index=peer_index)
+                            _add_array_first(slots, peer, base=peer_base, field="wg.allowed_ip",
+                                             key="allowed_ips", peer_index=peer_index)
         elif kind == "pem":
             _add(slots, entry, base=f"/{root}", field="pem.data", key="data")
         elif kind == "egress":

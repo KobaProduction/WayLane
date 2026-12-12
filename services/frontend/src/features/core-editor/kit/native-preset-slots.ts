@@ -2,12 +2,14 @@
  * Backend discovers existing positions from encrypted native JSON; the client
  * must never invent a slot or infer a secret from a redacted response. */
 export type NativePresetValueShape = 'string' | 'object' | 'array' | 'number' | 'boolean' | 'null' | 'unknown'
+export type NativeWireGuardPeerPresetField = 'wg.peer_public_key' | 'wg.pre_shared_key'
 export type NativePresetSlot = {
   pointer: string
   field: string
   shape: Exclude<NativePresetValueShape, 'unknown'>
   path_name: string | null
   hop_index: number | null
+  peer_index?: number
   target_index?: number
   target_kind?: 'tls' | 'reality'
 }
@@ -24,6 +26,7 @@ export type NativePresetIntent = {
   field?: string | null
   pathName?: string | null
   hopIndex?: number | null
+  peerIndex?: number | null
   legacyFieldPath?: string | null
 }
 
@@ -36,7 +39,8 @@ export function matchNativePresetSlot(target: NativePresetTarget, intent: Native
     return target.slots?.find(slot => slot.pointer === `/${target.index}${intent.legacyFieldPath}`)
   }
   return target.slots?.find(slot => slot.field === intent.field &&
-    slot.path_name === (intent.pathName ?? null) && slot.hop_index === (intent.hopIndex ?? null))
+    slot.path_name === (intent.pathName ?? null) && slot.hop_index === (intent.hopIndex ?? null) &&
+    slot.peer_index === (intent.peerIndex ?? undefined))
 }
 
 export function slotSupportsPlacement(slot: NativePresetSlot, mode: 'replace' | 'merge' | 'concat'): boolean {
@@ -61,6 +65,7 @@ export function protectedNativeJsonOutline(
         pointer: slot.pointer,
         field: slot.field,
         type: slot.shape,
+        ...(slot.peer_index !== undefined ? { peer_index: slot.peer_index } : {}),
         value: '[protected]',
         preset: bindings.find(bound => bound.target_pointer === slot.pointer)?.name ?? null,
       })),
