@@ -94,19 +94,19 @@ def native_reality_entry(*, name: str, bind_host: str, port: int, sni: str,
 
 
 def editable_reality_listener(entry: dict) -> bool:
-    """Only a single pure REALITY target can be safely edited without old secrets."""
+    """Only pure REALITY/VLESS target maps are editable; target material stays sealed."""
     if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
         return False
     protocol = entry.get("protocol")
     if not isinstance(protocol, dict) or protocol.get("type") != "tls":
         return False
     targets = protocol.get("reality_targets")
-    if not isinstance(targets, dict) or len(targets) != 1:
+    if not isinstance(targets, dict) or not targets:
         return False
     if any(key in protocol for key in ("sni_targets", "tls_targets", "default_target")):
         return False
-    value = next(iter(targets.values()))
-    if not isinstance(value, dict) or not isinstance(value.get("protocol"), dict) or value["protocol"].get("type") != "vless":
+    if any(not isinstance(target, dict) or not isinstance(target.get("protocol"), dict)
+           or target["protocol"].get("type") != "vless" for target in targets.values()):
         return False
     try:
         host, port = entry["address"].rsplit(":", 1)
@@ -123,10 +123,11 @@ def public_reality_listeners(entries: list[dict]) -> list[dict]:
         if not editable_reality_listener(entry):
             continue
         bind_host, port = entry["address"].rsplit(":", 1)
-        target = next(iter(entry["protocol"]["reality_targets"].values()))
+        targets = entry["protocol"]["reality_targets"].values()
         result.append({
             "name": entry["name"], "bind_host": bind_host, "port": int(port),
-            "target_count": 1, "has_private_key": bool(target.get("private_key")),
+            "target_count": len(entry["protocol"]["reality_targets"]),
+            "has_private_key": any(bool(target.get("private_key")) for target in targets),
         })
     return result
 

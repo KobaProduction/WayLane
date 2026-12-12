@@ -62,11 +62,34 @@ def test_reality_port_patch_keeps_target_vless_and_routing_byte_for_byte():
     assert entry == original
     with pytest.raises(ValueError, match="safely"):
         change_reality_listener([entry], name="nonexistent", bind_host="127.0.0.1", port=29555)
-    complex_listener = deepcopy(entry)
-    complex_listener["protocol"]["reality_targets"]["edge2.example.org"] = deepcopy(
-        complex_listener["protocol"]["reality_targets"]["edge.example.org"])
-    assert not editable_reality_listener(complex_listener)
-    assert public_reality_listeners([complex_listener]) == []
+    multi_target = deepcopy(entry)
+    second = deepcopy(multi_target["protocol"]["reality_targets"]["edge.example.org"])
+    second["short_ids"] = ["aabbccdd"]
+    multi_target["protocol"]["reality_targets"]["edge2.example.org"] = second
+    assert editable_reality_listener(multi_target)
+    multi_public = public_reality_listeners([multi_target])
+    assert multi_public == [{
+        "name": "reality-inbound", "bind_host": "0.0.0.0", "port": 29443,
+        "target_count": 2, "has_private_key": True,
+    }]
+    for private in (second["private_key"], "edge2.example.org", "aabbccdd",
+                    second["protocol"]["user_id"]):
+        assert private not in str(multi_public)
+    multi_original = deepcopy(multi_target)
+    multi_changed = change_reality_listener([multi_target], name="reality-inbound",
+                                             bind_host="127.0.0.1", port=29556)
+    assert multi_changed[0]["address"] == "127.0.0.1:29556"
+    assert multi_changed[0]["protocol"] == multi_original["protocol"]
+    assert multi_target == multi_original
+
+    mixed = deepcopy(entry)
+    mixed["protocol"]["tls_targets"] = {"edge.example.org": {"protocol": {"type": "vless"}}}
+    assert not editable_reality_listener(mixed)
+    assert public_reality_listeners([mixed]) == []
+    non_vless = deepcopy(entry)
+    non_vless["protocol"]["reality_targets"]["edge.example.org"]["protocol"]["type"] = "trojan"
+    assert not editable_reality_listener(non_vless)
+    assert public_reality_listeners([non_vless]) == []
 
 
 def test_reality_rejects_bad_host_port_key_sni_shortid_and_vless_uuid():

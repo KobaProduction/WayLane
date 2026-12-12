@@ -26,7 +26,7 @@ test('Native REALITY form validates and emits canonical PasarGuard private X2551
 
 test('Existing REALITY listener edit never reconstructs protected SNI, key, destination or UUID', () => {
   const existing = { name: 'existing-real', bind_host: '10.20.30.40', port: 29443,
-    target_count: 1, has_private_key: true }
+    target_count: 2, has_private_key: true }
   const draft = initialNativeRealityDraft(existing)
   assert.equal(draft.privateKey, '')
   assert.equal(draft.shortId, '')

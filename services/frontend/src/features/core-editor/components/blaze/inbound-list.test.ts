@@ -43,13 +43,14 @@ test('native WireGuard and AmneziaWG become editable native PasarGuard inbound r
 
 test('native REALITY/VLESS is a native editable inbound row while SNI and keys remain concealed', () => {
   const rows = nativeInboundRows([], [], ['reality-entry'], [], [
-    { name: 'reality-entry', bind_host: '0.0.0.0', port: 29443, target_count: 1, has_private_key: true },
+    { name: 'reality-entry', bind_host: '0.0.0.0', port: 29443, target_count: 2, has_private_key: true },
   ])
   assert.equal(rows.length, 1)
   assert.equal(rows[0].kind, 'reality')
   assert.equal(rows[0].protocol, 'REALITY / VLESS')
   assert.equal(rows[0].editable, true)
   assert.equal(rows[0].address, '0.0.0.0:29443')
+  assert.ok(rows[0].detail.includes('2'))
   assert.ok(!JSON.stringify(rows).includes('short_id'))
   assert.ok(!JSON.stringify(rows).includes('sni_hostname'))
 })

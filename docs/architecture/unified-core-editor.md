@@ -142,7 +142,10 @@ WayLane уже расширил его поддержкой AmneziaWG. Нара�
   SNI, private key или native body в DTO. Таблица Inbounds загружает один
   согласованный по ревизии и обезличенный снимок `/inbounds` для SOCKS,
   XHTTP, WG/AWG, REALITY и TLS, вместо пяти повторных расшифровок Core.
-  Адресные API редактирования остаются под владельцами протоколов.
+  REALITY/VLESS-адаптер поддерживает один или несколько чистых `reality_targets`;
+  существующие target maps и их секреты остаются закрытыми, а typed edit меняет
+  только bind address/port. Смешанные TLS/SNI maps и не-VLESS targets остаются
+  read-only. Адресные API редактирования остаются под владельцами протоколов.
   Эта разница принадлежит адаптерам, а не отдельным layout-компонентам.
 - **Anti-DPI в Outbounds BlazeCore:** нативные настройки хранятся внутри
   зашифрованного Core, а не в Xray `finalMask`. Реальный BlazeCore поддерживает
