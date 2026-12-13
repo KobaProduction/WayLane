@@ -22,3 +22,9 @@ test('XHTTP draft validates bounded name, port, path before submitting a documen
   ]) assert.equal(validXhttpDraft({ ...draft, ...patch }, true), false, JSON.stringify(patch))
   assert.equal(validXhttpDraft({ ...draft, name: '' }, false), true) // immutable name on edit
 })
+
+test('an existing XHTTP listener with a non-private bind must be moved to a private IPv4 before saving', () => {
+  const existing = { name: 'imported-xhttp', bindHost: '8.8.8.8', port: '29443', path: '/private-up' }
+  assert.equal(validXhttpDraft(existing, false), false)
+  assert.equal(validXhttpDraft({ ...existing, bindHost: '10.20.30.40' }, false), true)
+})

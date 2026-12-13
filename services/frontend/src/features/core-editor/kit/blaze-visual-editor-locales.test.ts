@@ -13,6 +13,7 @@ const sourceFiles = [
   'src/features/core-editor/components/blaze/blazecore-native-templates-section.tsx',
   'src/features/core-editor/components/blaze/wireguard-editor.tsx',
   'src/features/core-editor/components/blaze/reality-editor.tsx',
+  'src/features/core-editor/components/blaze/xhttp-editor.tsx',
 ]
 
 test('all static Blaze editor labels resolve across EN/RU/FA/ZH without raw i18n keys', () => {

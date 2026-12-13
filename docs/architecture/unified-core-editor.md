@@ -145,7 +145,14 @@ WayLane уже расширил его поддержкой AmneziaWG. Нара�
   REALITY/VLESS-адаптер поддерживает один или несколько чистых `reality_targets`;
   существующие target maps и их секреты остаются закрытыми, а typed edit меняет
   только bind address/port. Смешанные TLS/SNI maps и не-VLESS targets остаются
-  read-only. Адресные API редактирования остаются под владельцами протоколов.
+  read-only. XHTTP-адаптер ограничен managed TCP packet-up VLESS: создание и
+  сохранение требуют loopback/RFC1918 IPv4, порт и HTTP path. Новая запись
+  использует managed users, `decryption: none` и DIRECT; у существующей записи
+  приватный decryption не возвращается в браузер, UI получает только признак
+  наличия и сохраняет исходное значение при изменении bind/path. Публикация
+  через TLS ingress и применение к Node остаются отдельными операциями;
+  unmanaged VLESS и QUIC XHTTP не считаются поддержанными typed-формой.
+  Адресные API редактирования остаются под владельцами протоколов.
   Эта разница принадлежит адаптерам, а не отдельным layout-компонентам.
 - **Anti-DPI в Outbounds BlazeCore:** нативные настройки хранятся внутри
   зашифрованного Core, а не в Xray `finalMask`. Реальный BlazeCore поддерживает

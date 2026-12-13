@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { $fetch } from '@/service/http'
 import { Button } from '@/components/ui/button'
@@ -29,13 +30,20 @@ export function BlazeCoreXhttpDialog({ configId, revision, item, onClose, onSave
   onSaved: () => void
   onDirtyChange: (dirty: boolean) => void
 }) {
+  const { t } = useTranslation()
+  const tr = (key: string) => t('coreEditor.blaze.' + key)
   const [baseline] = useState(() => initialXhttpDraft(item))
   const [draft, setDraft] = useState<XhttpDraft>(baseline)
   const [saving, setSaving] = useState(false)
   const dirty = JSON.stringify(draft) !== JSON.stringify(baseline)
+  const valid = validXhttpDraft(draft, item === 'new')
   useEffect(() => { onDirtyChange(dirty) }, [dirty, onDirtyChange])
   useEffect(() => () => { onDirtyChange(false) }, [onDirtyChange])
-  const canSave = !saving && validXhttpDraft(draft, item === 'new') && (item === 'new' || dirty)
+  const canSave = !saving && valid && (item === 'new' || dirty)
+  const title = item === 'new' ? tr('xhttpNewTitle') : tr('xhttpEditTitle')
+  const info = item === 'new' ? tr('xhttpNewInfo') : tr('xhttpEditInfo')
+  const decryptionInfo = item === 'new' ? null : item.has_private_decryption
+    ? tr('xhttpPrivateDecryptionProtected') : tr('xhttpNoPrivateDecryption')
   const url = `/api/core-configurations/blazecore/${configId}/xhttp-listeners`
 
   async function save() {
@@ -45,40 +53,46 @@ export function BlazeCoreXhttpDialog({ configId, revision, item, onClose, onSave
       const body = { expected_revision: revision, bind_host: draft.bindHost, port: Number(draft.port), path: draft.path }
       if (item === 'new') await $fetch(url, { method: 'POST', body: { ...body, name: draft.name } })
       else await $fetch(`${url}/${encodeURIComponent(item.name)}`, { method: 'PATCH', body })
-      toast.success('Конфигурация XHTTP сохранена. Node не изменён.')
+      toast.success(tr('xhttpSaved'))
       onClose()
       onSaved()
-    } catch { toast.error('Не удалось сохранить XHTTP: проверьте приватный адрес, путь, порт и ревизию.') }
-    finally { setSaving(false) }
+    } catch (reason) {
+      const status = (reason as { status?: number }).status
+      toast.error(status === 409 ? tr('xhttpConflict')
+        : status === 422 ? tr('xhttpValidation') : tr('xhttpSaveError'))
+    } finally { setSaving(false) }
   }
 
   return <CoreEditorFormDialog isDialogOpen onOpenChange={open => { if (!open && !saving) onClose() }}
-    title={item === 'new' ? 'Новый VLESS/XHTTP listener' : 'Настроить VLESS/XHTTP'}
-    description="Изменения затрагивают только сохранённый документ. Публикация через TLS ingress и применение к Node — отдельные операции."
+    title={title}
+    description={tr('xhttpDescription')}
     showDescription size="md" inlinePersistValidation={false}
     initialData={baseline} getCurrentData={() => draft}
     footerExtra={<Button type="button" disabled={!canSave} onClick={() => void save()}>
-      {saving ? 'Сохранение…' : 'Сохранить документ'}
+      {saving ? tr('xhttpSaving') : tr('xhttpSaveButton')}
     </Button>}>
     <div className="space-y-3">
-      <label className="block space-y-1 text-sm"><span>Имя listener</span>
-        <Input maxLength={128} value={draft.name} disabled={saving || item !== 'new'} onChange={event => setDraft(value => ({ ...value, name: event.target.value }))} placeholder="private-xhttp" />
+      <label className="block space-y-1 text-sm"><span>{tr('xhttpName')}</span>
+        <Input dir="ltr" maxLength={128} value={draft.name} disabled={saving || item !== 'new'}
+          onChange={event => setDraft(value => ({ ...value, name: event.target.value }))} placeholder="private-xhttp" />
       </label>
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_120px]">
-        <label className="block space-y-1 text-sm"><span>Частный IPv4 для прослушивания</span>
-          <Input value={draft.bindHost} disabled={saving} onChange={event => setDraft(value => ({ ...value, bindHost: event.target.value }))} placeholder="127.0.0.1" />
+        <label className="block space-y-1 text-sm"><span>{tr('xhttpBind')}</span>
+          <Input dir="ltr" value={draft.bindHost} disabled={saving}
+            onChange={event => setDraft(value => ({ ...value, bindHost: event.target.value }))} placeholder="127.0.0.1" />
         </label>
-        <label className="block space-y-1 text-sm"><span>TCP-порт</span>
-          <Input inputMode="numeric" value={draft.port} disabled={saving} onChange={event => setDraft(value => ({ ...value, port: event.target.value }))} placeholder="29443" />
+        <label className="block space-y-1 text-sm"><span>{tr('xhttpPort')}</span>
+          <Input dir="ltr" inputMode="numeric" value={draft.port} disabled={saving}
+            onChange={event => setDraft(value => ({ ...value, port: event.target.value }))} placeholder="29443" />
         </label>
       </div>
-      <label className="block space-y-1 text-sm"><span>XHTTP path</span>
-        <Input value={draft.path} maxLength={256} disabled={saving} onChange={event => setDraft(value => ({ ...value, path: event.target.value }))} placeholder="/private-up" />
+      <label className="block space-y-1 text-sm"><span>{tr('xhttpPath')}</span>
+        <Input dir="ltr" value={draft.path} maxLength={256} disabled={saving}
+          onChange={event => setDraft(value => ({ ...value, path: event.target.value }))} placeholder="/private-up" />
       </label>
-      <p className="rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground">
-        {item === 'new' ? 'Новый listener использует managed VLESS, decryption: none и DIRECT. Для внешнего доступа нужен отдельно настроенный TLS ingress.' :
-          'Текущее VLESS-шифрование и параметры внешней публикации сохраняются без изменений. Приватный ключ не возвращается в браузер.'}
-      </p>
+      {!valid && (dirty || item !== 'new') && <p role="alert" className="text-xs text-destructive">{tr('xhttpValidation')}</p>}
+      <p className="rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground">{info}</p>
+      {decryptionInfo && <p className="text-xs text-muted-foreground">{decryptionInfo}</p>}
     </div>
   </CoreEditorFormDialog>
 }
