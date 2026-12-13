@@ -143,9 +143,13 @@ WayLane уже расширил его поддержкой AmneziaWG. Нара�
   согласованный по ревизии и обезличенный снимок `/inbounds` для SOCKS,
   XHTTP, WG/AWG, REALITY и TLS, вместо пяти повторных расшифровок Core.
   REALITY/VLESS-адаптер поддерживает один или несколько чистых `reality_targets`;
-  существующие target maps и их секреты остаются закрытыми, а typed edit меняет
-  только bind address/port. Смешанные TLS/SNI maps и не-VLESS targets остаются
-  read-only. XHTTP-адаптер ограничен managed TCP packet-up VLESS: создание и
+  адресная форма меняет только bind address/port, а отдельная target-форма
+  использует revision-bound `protected-json` для write-only замены private key,
+  fallback destination, Short IDs и VLESS UUID, а также изменения уже
+  представленных Vision/max-time-diff. SNI-ключи остаются только в Backend;
+  нумерация целей стабильна в пределах ревизии, их порядок и количество
+  неизменяемы, отсутствующие optional-поля не добавляются, а неизвестные
+  поля сохраняются. Смешанные TLS/SNI maps и не-VLESS targets остаются read-only. XHTTP-адаптер ограничен managed TCP packet-up VLESS: создание и
   сохранение требуют loopback/RFC1918 IPv4, порт и HTTP path. Новая запись
   использует managed users, `decryption: none` и DIRECT; у существующей записи
   приватный decryption не возвращается в браузер, UI получает только признак

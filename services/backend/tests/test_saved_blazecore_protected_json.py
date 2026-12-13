@@ -220,6 +220,7 @@ def reality_listener_multi_target():
     second["short_ids"] = ["1234", ""]
     second["dest"] = "south.example.org:443"
     second["vision"] = True
+    second["max_time_diff"] = 60000
     second["extra_future_option"] = {"sensitive_future_field": "opaque-future-reality-value"}
     original["protocol"]["reality_targets"]["south.example.org"] = second
     return original
@@ -266,11 +267,18 @@ def test_guarded_reality_targets_are_indexed_and_dns_keys_not_leaked(monkeypatch
     changed[0]["protocol"]["reality_targets"][1]["fields"]["private_key"] = new_key
     changed[0]["protocol"]["reality_targets"][1]["fields"]["dest"] = "fallback.example.org:8443"
     changed[0]["protocol"]["reality_targets"][1]["fields"]["short_ids"][0] = "beef"
+    new_user_id = str(uuid4())
+    changed[0]["protocol"]["reality_targets"][1]["fields"]["protocol"]["user_id"] = new_user_id
+    changed[0]["protocol"]["reality_targets"][1]["fields"]["vision"] = False
+    changed[0]["protocol"]["reality_targets"][1]["fields"]["max_time_diff"] = 45000
     updated = apply_protected_json_document([entry], changed, document_id, 7)[0]
     target = updated["protocol"]["reality_targets"]["south.example.org"]
     assert target["private_key"] == new_key
     assert target["dest"] == "fallback.example.org:8443"
     assert target["short_ids"] == ["beef", ""]
+    assert target["protocol"]["user_id"] == new_user_id
+    assert target["vision"] is False
+    assert target["max_time_diff"] == 45000
     assert target["extra_future_option"] == entry["protocol"]["reality_targets"]["south.example.org"]["extra_future_option"]
     assert updated["protocol"]["reality_targets"]["north.example.org"] == entry["protocol"]["reality_targets"]["north.example.org"]
     assert entry["protocol"]["reality_targets"]["south.example.org"]["dest"] == "south.example.org:443"

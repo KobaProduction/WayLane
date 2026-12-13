@@ -11,6 +11,7 @@ import { nativeInboundRows, type NativeInboundRow, type NativeTlsListener } from
 import { BlazeCoreLocalProxyDialog, type ProxyEntry } from './local-proxy-editor'
 import type { NativeTemplateType } from '@/features/nodes/components/native-editor-templates'
 import { BlazeCoreRealityDialog, type RealityListener } from './reality-editor'
+import { BlazeCoreRealityTargetsDialog } from './reality-target-editor'
 import { BlazeCoreWireGuardDialog, type WireGuardListener } from './wireguard-editor'
 import type { NativeWireGuardPeerPresetField } from '@/features/core-editor/kit/native-preset-slots'
 import { BlazeCoreXhttpDialog, type XhttpListener } from './xhttp-editor'
@@ -23,6 +24,7 @@ type ActiveDialog =
   | { kind: 'xhttp'; item: XhttpListener | 'new' }
   | { kind: 'wg'; item: WireGuardListener | 'new'; newAmnezia?: boolean }
   | { kind: 'reality'; item: RealityListener | 'new' }
+  | { kind: 'reality-targets'; item: RealityListener }
 
 
 /** Single PasarGuard inbound list with protected native protocol adapters. */
@@ -136,6 +138,11 @@ const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
             return [{ key: 'bind-tls', label: tr('inboundTlsBind'),
               onSelect: () => onBindTlsPreset(row.name) }, ...remove]
           }
+          if (canEdit && !editing && row.kind === 'reality' && snapshot.revision === sourceRevision) {
+            const item = snapshot.reality.find(entry => entry.name === row.name)
+            if (item) return [{ key: 'reality-targets', label: tr('realityTargetsAction'),
+              onSelect: () => setEditing({ kind: 'reality-targets', item }) }, ...remove]
+          }
           if (canEdit && row.editable && (row.kind === 'local' || row.kind === 'wg')) {
             return [{ key: 'bind-preset', label: tr('presetLinkToField'),
               onSelect: () => onBindPreset(row.name, row.kind === 'wg' ? '/protocol/private_key' : '/protocol/password') }, ...remove]
@@ -183,6 +190,10 @@ const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
       }} />}
     {canEdit && editing?.kind === 'reality' && snapshot && <BlazeCoreRealityDialog
       key={`reality:${editing.item === 'new' ? 'new' : editing.item.name}`}
+      configId={configId} revision={snapshot.revision} item={editing.item}
+      onClose={() => setEditing(null)} onSaved={saved} onDirtyChange={onDirtyChange} />}
+    {canEdit && editing?.kind === 'reality-targets' && snapshot && <BlazeCoreRealityTargetsDialog
+      key={`reality-targets:${editing.item.name}`}
       configId={configId} revision={snapshot.revision} item={editing.item}
       onClose={() => setEditing(null)} onSaved={saved} onDirtyChange={onDirtyChange} />}
     <NativeEntryRemoveDialog configId={configId} revision={sourceRevision} target={removeEntry}
