@@ -10,9 +10,12 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { JsonCodeEditorPanel } from '@/features/core-editor/components/shared/json-code-editor-panel'
 import { type NativeTemplateType, NATIVE_TEMPLATE_TYPES } from '@/features/nodes/components/native-editor-templates'
 import { $fetch } from '@/service/http'
+import { getCoreEditorAdapter } from '@/features/core-editor/kit/core-editor-adapters'
 import type { NativeRoutingGraph } from './routing-links'
 import { protectedNativeJsonOutline, type NativePresetTarget } from '@/features/core-editor/kit/native-preset-slots'
 import { addNativeTemplate, containsUnresolvedTemplate, parsedNativeAdditions, parsedNativeReplacement, nativeReplacementExample, nativeReplacementIdentityMatches, NATIVE_REPLACEMENT_TEMPLATES } from './native-template-append'
+
+const blazeModelAdapter = getCoreEditorAdapter('blazecore')
 
 const labels: Record<NativeTemplateType, string> = {
   'reality-server': 'REALITY · inbound',
@@ -72,9 +75,8 @@ export function BlazeCoreNativeTemplatesSection({ configId, revision, canEdit, i
   const validReplacement = mode !== 'replace' || (!Array.isArray(parsed) && nativeReplacementIdentityMatches(parsed, targetKind, targetName))
   const protectedEntries = useMemo(() => {
     try {
-      const entries: unknown = JSON.parse(protectedDraft)
-      return Array.isArray(entries) && entries.every(item => item !== null && typeof item === 'object' && !Array.isArray(item))
-        ? entries : null
+      const parsed = blazeModelAdapter.parseDocument(JSON.parse(protectedDraft))
+      return parsed.ok ? parsed.model : null
     } catch { return null }
   }, [protectedDraft])
   const protectedCanSave = canEdit && !pending && protectedDirty && !!protectedEntries &&
@@ -126,7 +128,9 @@ export function BlazeCoreNativeTemplatesSection({ configId, revision, canEdit, i
       `/api/core-configurations/blazecore/${configId}/protected-json`, { retry: 0 },
     ).then(result => {
       if (cancelled) return
-      const text = JSON.stringify(result.entries, null, 2)
+      const parsed = blazeModelAdapter.parseDocument(result.entries)
+      if (!parsed.ok) throw new Error(parsed.issues[0]?.message ?? 'Invalid protected document')
+      const text = JSON.stringify(blazeModelAdapter.serializeDocument(parsed.model), null, 2)
       setProtectedSnapshot({ revision: result.revision, text })
       setProtectedDraft(text)
     }).catch(() => {
@@ -208,7 +212,7 @@ export function BlazeCoreNativeTemplatesSection({ configId, revision, canEdit, i
     setPending(true)
     try {
       await $fetch(`/api/core-configurations/blazecore/${configId}/protected-json`, {
-        method: 'PUT', body: { expected_revision: protectedSnapshot.revision, entries: protectedEntries },
+        method: 'PUT', body: { expected_revision: protectedSnapshot.revision, entries: blazeModelAdapter.serializeDocument(protectedEntries) },
       })
       setProtectedSnapshot({ revision: protectedSnapshot.revision, text: protectedDraft })
       toast.success(tr('nativeProtectedSaved'))

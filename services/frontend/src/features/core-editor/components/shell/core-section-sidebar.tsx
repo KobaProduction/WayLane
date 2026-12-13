@@ -1,9 +1,9 @@
 import { cn } from '@/lib/utils'
 import { usePersistValidationItems } from '@/features/core-editor/components/shared/persist-validation-context'
 import { filterValidationListBlockingErrors } from '@/features/core-editor/components/shared/validation-summary'
-import { groupValidationIssues } from '@/features/core-editor/kit/validation-location'
+import { groupValidationIssues, type ValidationSection } from '@/features/core-editor/kit/validation-location'
 import { useCoreEditorStore } from '@/features/core-editor/state/core-editor-store'
-import { CORE_EDITOR_ENGINE_MANIFEST } from '@/features/core-editor/kit/core-engine-manifest'
+import { CORE_EDITOR_ADAPTERS } from '@/features/core-editor/kit/core-editor-adapters'
 import { CoreEditorViewSwitch } from './core-editor-view-switch'
 import { useTranslation } from 'react-i18next'
 import { useEffect, useRef, type ReactNode } from 'react'
@@ -18,7 +18,7 @@ export function CoreSectionTabs({ className }: { className?: string }) {
   const rawPending = useCoreEditorStore(s => s.monacoDirty || s.rawSectionPending)
   const validation = usePersistValidationItems()
   const groups = groupValidationIssues(kind, filterValidationListBlockingErrors(validation))
-  const items = CORE_EDITOR_ENGINE_MANIFEST[kind].sections
+  const items = CORE_EDITOR_ADAPTERS[kind].sections
   const lastVisual = useRef('inbounds')
   useEffect(() => {
     if (active !== 'advanced') lastVisual.current = active
@@ -37,8 +37,8 @@ export function CoreSectionTabs({ className }: { className?: string }) {
       id: item.id,
       icon: item.icon,
       label: t(item.labelKey, { defaultValue: item.defaultLabel }),
-      count: groups.get(item.id)?.length ?? 0,
-      countLabel: t('coreEditor.diagnostics.errorCount', { count: groups.get(item.id)?.length ?? 0 }),
+      count: groups.get(item.id as ValidationSection)?.length ?? 0,
+      countLabel: t('coreEditor.diagnostics.errorCount', { count: groups.get(item.id as ValidationSection)?.length ?? 0 }),
       disabled: rawPending && active !== item.id,
     }))}
   />
@@ -86,7 +86,7 @@ export function CoreSectionTabsPlaceholder({
   className?: string
 }) {
   const { t } = useTranslation()
-  const items = CORE_EDITOR_ENGINE_MANIFEST[kind].sections
+  const items = CORE_EDITOR_ADAPTERS[kind].sections
   const active = activeSectionId ?? 'inbounds'
 
   return (

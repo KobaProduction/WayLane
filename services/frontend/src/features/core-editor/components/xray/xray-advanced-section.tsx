@@ -5,8 +5,7 @@ import { ConfigDiffPanel } from '@/features/core-editor/components/shared/config
 import { JsonCodeEditorPanel } from '@/features/core-editor/components/shared/json-code-editor-panel'
 import { useCoreEditorStore } from '@/features/core-editor/state/core-editor-store'
 import { useCoreDraftMonacoSync } from '@/features/core-editor/state/use-core-draft-sync'
-import { profileToPersistedConfig } from '@/features/core-editor/kit/xray-adapter'
-import { draftToPersistedConfig } from '@/features/core-editor/kit/wireguard-adapter'
+import { getCoreEditorAdapter } from '@/features/core-editor/kit/core-editor-adapters'
 import useDirDetection from '@/hooks/use-dir-detection'
 import type { JsonValue } from '@waylane/xray-config-kit'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -17,6 +16,9 @@ interface JsonValidationState {
   isValid: boolean
   error?: string
 }
+
+const xrayModelAdapter = getCoreEditorAdapter('xray')
+const wireGuardModelAdapter = getCoreEditorAdapter('wg')
 
 type AdvancedTab = 'all' | 'inbounds' | 'outbounds' | 'routing'
 
@@ -182,8 +184,8 @@ export function XrayAdvancedSection() {
   const beforeJson = useMemo<JsonValue>(() => {
     try {
       let full: unknown
-      if (kind === 'wg' && wgBaseline) full = draftToPersistedConfig(wgBaseline)
-      else if (kind === 'xray' && xrayBaseline) full = profileToPersistedConfig(xrayBaseline)
+      if (kind === 'wg' && wgBaseline) full = wireGuardModelAdapter.serializeDocument(wgBaseline)
+      else if (kind === 'xray' && xrayBaseline) full = xrayModelAdapter.serializeDocument(xrayBaseline)
       else return {} as JsonValue
       const cloned = JSON.parse(JSON.stringify(full)) as Record<string, unknown>
       return (projectForTab(cloned, effectiveTab) ?? {}) as JsonValue
@@ -195,8 +197,8 @@ export function XrayAdvancedSection() {
   const afterJson = useMemo<JsonValue>(() => {
     try {
       let full: unknown
-      if (kind === 'wg' && wgDraft) full = draftToPersistedConfig(wgDraft)
-      else if (kind === 'xray' && xrayProfile) full = profileToPersistedConfig(xrayProfile)
+      if (kind === 'wg' && wgDraft) full = wireGuardModelAdapter.serializeDocument(wgDraft)
+      else if (kind === 'xray' && xrayProfile) full = xrayModelAdapter.serializeDocument(xrayProfile)
       else return {} as JsonValue
       const cloned = JSON.parse(JSON.stringify(full)) as Record<string, unknown>
       return (projectForTab(cloned, effectiveTab) ?? {}) as JsonValue

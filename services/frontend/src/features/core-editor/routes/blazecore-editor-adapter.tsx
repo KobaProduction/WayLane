@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useBeforeUnload, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ArrowLeft, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import PageHeader from '@/components/layout/page-header'
-import { StickySaveBar } from '@/features/core-editor/components/shell/sticky-save-bar'
 import { BlazeCorePresetsSection } from '@/features/core-editor/components/blaze/blazecore-presets-section'
-import { CORE_EDITOR_ENGINE_MANIFEST } from '@/features/core-editor/kit/core-engine-manifest'
+import { CORE_EDITOR_ADAPTERS } from '@/features/core-editor/kit/core-editor-adapters'
 import type { NativeWireGuardPeerPresetField } from '@/features/core-editor/kit/native-preset-slots'
 import { CoreEditorViewSwitch } from '@/features/core-editor/components/shell/core-editor-view-switch'
 import type { BlazeCoreSection } from '@/features/core-editor/kit/core-section-nav'
@@ -16,11 +15,7 @@ import { BlazeCoreNativeTemplatesSection } from '@/features/core-editor/componen
 import { NATIVE_TEMPLATE_TYPES, type NativeTemplateType } from '@/features/nodes/components/native-editor-templates'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
-import { CoreEditorFrame } from '@/features/core-editor/components/shell/core-editor-layout'
+import { CoreEditorWorkspace } from '@/features/core-editor/components/shell/core-editor-workspace'
 import { CoreEditorSectionTabs } from '@/features/core-editor/components/shell/core-section-sidebar'
 import { BlazeCoreInboundsSection } from '@/features/core-editor/components/blaze/blazecore-inbounds-section'
 import { BlazeCoreRoutingSection } from '@/features/core-editor/components/blaze/blazecore-routing-section'
@@ -43,10 +38,10 @@ type Assignment = {
   status: string
 }
 
-const BLAZE_CORE_SECTION_NAV = CORE_EDITOR_ENGINE_MANIFEST.blazecore.sections
+const BLAZE_CORE_SECTION_NAV = CORE_EDITOR_ADAPTERS.blazecore.sections
 
 /** BlazeCore uses its native encrypted graph; this page reuses the PasarGuard editor shell, not Xray JSON conversion. */
-export default function BlazeCoreDocumentPage() {
+export default function BlazeCoreEditorAdapter() {
   const { coreId } = useParams<{ coreId: string }>()
   const navigate = useNavigate()
   const { admin } = useAdmin()
@@ -97,11 +92,7 @@ export default function BlazeCoreDocumentPage() {
   }, [canReadNodes, url])
   useEffect(() => { if (tab === 'assignments') void refreshAssignments() }, [tab, refreshAssignments])
 
-  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty &&
-    (currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search))
-  useBeforeUnload(useCallback(event => {
-    if (dirty || savingName) { event.preventDefault(); event.returnValue = '' }
-  }, [dirty, savingName]))
+
 
   function selectTab(next: string) {
     if (dirty || next === tab) return
@@ -305,7 +296,7 @@ export default function BlazeCoreDocumentPage() {
   </div>
 
   return <>
-    <CoreEditorFrame header={header}
+    <CoreEditorWorkspace header={header}
       sectionHeader={<PageHeader title={currentHeader.title} description={currentHeader.description}
         className="flex-wrap gap-x-3 gap-y-2 py-2.5 sm:gap-4 sm:py-4 md:pt-6" />}
       tabs={<CoreEditorSectionTabs
@@ -326,24 +317,24 @@ export default function BlazeCoreDocumentPage() {
         </div>
         {main}
       </>}
-      footer={nameDirty ? <StickySaveBar dirty canSave={canEdit && !editorDirty}
-        saveLabel={tr('pageSaveName')} saving={savingName} onSave={() => void saveName()}
-        onDiscard={discardName} onCancel={() => navigate('/nodes/cores?engine=blazecore')}
-        restartNodes={false} onRestartChange={() => {}} /> :
-        <div className="border-t px-4 py-3 text-xs text-muted-foreground">
-          {tr('pageSaveNotice')}
-        </div>}
+      session={{
+        engine: 'blazecore',
+        documentId: coreId ?? null,
+        revision: saved?.revision ?? null,
+        name: nameDraft,
+        dirty: nameDirty,
+        navigationDirty: dirty,
+        saving: savingName,
+        canSave: canEdit && !editorDirty,
+        saveLabel: tr('pageSaveName'),
+        onSave: () => { void saveName() },
+        onDiscard: discardName,
+        onCancel: () => navigate('/nodes/cores?engine=blazecore'),
+      }}
+      idleFooter={<div className="border-t px-4 py-3 text-xs text-muted-foreground">
+        {tr('pageSaveNotice')}
+      </div>}
     />
-    <AlertDialog open={blocker.state === 'blocked'} onOpenChange={open => { if (!open && blocker.state === 'blocked') blocker.reset() }}>
-      <AlertDialogContent>
-        <AlertDialogHeader><AlertDialogTitle>{tr('pageDiscardTitle')}</AlertDialogTitle>
-          <AlertDialogDescription>{tr('pageDiscardDescription')}</AlertDialogDescription></AlertDialogHeader>
-        <AlertDialogFooter><AlertDialogCancel>{tr('pageContinueEditing')}</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" onClick={event => {
-            event.preventDefault()
-            if (blocker.state === 'blocked') blocker.proceed()
-          }}>{tr('pageDiscard')}</AlertDialogAction></AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+
   </>
 }

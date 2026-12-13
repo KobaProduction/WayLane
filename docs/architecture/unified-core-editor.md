@@ -2,6 +2,33 @@
 
 **Статус:** решение владельца продукта, 11 декабря 2026 года; реализация поэтапная.
 
+## Реализация универсального редактора — 2026-12-13
+
+- Единственный маршрут `/nodes/cores/:coreId` входит через `CoreEditorPage`.
+  Модель выбирается явным `engine` query-параметром; UUID распознаётся только
+  как fallback для старых BlazeCore deep links. Xray и WireGuard используют
+  существующий PasarGuard editor adapter; BlazeCore — свой model adapter.
+- `CoreEditorWorkspace` — единственная общая оболочка: header/section tabs,
+  StickySaveBar, dirty-state и route/beforeunload guard. Обе модели передают
+  один `CoreEditorSession` contract (engine, document identity/revision,
+  name, dirty/saving, save/discard/cancel).
+- Единственный registry `CORE_EDITOR_ADAPTERS` объединяет engine capabilities,
+  native format, JSON shape, sections, Advanced mode и typed model contract
+  `createEmpty/clone/parseDocument/serializeDocument/validateDocument` для
+  Xray, WireGuard и BlazeCore. Отдельных manifest/model-adapter registries нет.
+  Xray/WG store hydration, Visual↔JSON serialization, change detection и save
+  validation используют этот же registry; BlazeCore protected JSON projection
+  также проходит через свой adapter.
+- Engine-specific forms остаются адаптерными разделами общего редактора,
+  а не самостоятельными версиями shell/session/navigation.
+- **Оставшийся архитектурный разрыв:** существующие BlazeCore Inbounds,
+  Outbounds, Routing и Presets операции пока используют часть собственных
+  API-backed dialog drafts; guarded Advanced JSON также имеет локальный
+  черновик. Их нужно перевести на единый document Draft и общий Save/Discard,
+  чтобы Visual и JSON редактировали одну сессию. До этого миграция UI shell
+  завершена, но полная синхронизация документа между всеми BlazeCore разделами
+  ещё не принята.
+
 ## Цель
 
 Один редактор WayLane для Xray, BlazeCore, WireGuard/AmneziaWG и будущих ядер.
@@ -12,9 +39,10 @@
 
 ## Границы и контракт
 
-1. **UI:** один `CoreEditorFrame`, общая навигация и два представления:
-   **Формы** и **JSON**. Доступные разделы, поля и операции объявляет
-   engine manifest. Не дублировать редактор под каждый движок.
+1. **UI:** один `CoreEditorWorkspace`, один `CoreEditorSession` contract и общие
+   навигация, Save/Discard, dirty-state и защита переходов. Xray, WireGuard/AWG
+   и BlazeCore подключаются как model adapters; доступные разделы и возможности
+   объявляет `CORE_EDITOR_ADAPTERS`. Не дублировать редактор под каждый движок.
 2. **Документ:** JSON — каноническое представление редактора. Общий контракт
    описывает идентичности, возможности и операции, **не** утверждая, что
    Xray `outbounds`, WireGuard peers и BlazeCore `client_chains` являются

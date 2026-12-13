@@ -39,7 +39,7 @@ test('Native protected preset picker follows compact PasarGuard selectors', () =
 
 test('Native routing prioritizes the PasarGuard rule table and exposes topology on demand', () => {
   const routing = readBlaze('blazecore-routing-section.tsx')
-  const page = readFileSync('src/features/core-editor/routes/blazecore-document-page.tsx', 'utf8')
+  const page = readFileSync('src/features/core-editor/routes/blazecore-editor-adapter.tsx', 'utf8')
   assert.ok(routing.includes('<CoreEditorDataTable'))
   assert.ok(routing.includes('aria-expanded={showTopology}'))
   assert.ok(routing.includes('showTopology && <div'))

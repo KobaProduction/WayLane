@@ -1,6 +1,8 @@
 import type { CoreEditorStoreState } from '@/features/core-editor/state/core-editor-store'
-import { profileToPersistedConfig } from '@/features/core-editor/kit/xray-adapter'
-import { draftToPersistedConfig } from '@/features/core-editor/kit/wireguard-adapter'
+import { getCoreEditorAdapter } from '@/features/core-editor/kit/core-editor-adapters'
+
+const xrayAdapter = getCoreEditorAdapter('xray')
+const wireGuardAdapter = getCoreEditorAdapter('wg')
 
 function stableStringify(value: unknown): string {
   try {
@@ -33,11 +35,11 @@ function currentConfigString(s: CoreEditorStoreState): string {
   }
   if (s.kind === 'wg' && s.wgDraft) {
     const draft = s.wgDraft
-    return safeConfigString('wg_current_config', () => draftToPersistedConfig(draft))
+    return safeConfigString('wg_current_config', () => wireGuardAdapter.serializeDocument(draft))
   }
   if (s.kind === 'xray' && s.xrayProfile) {
     const profile = s.xrayProfile
-    return safeConfigString('xray_current_config', () => profileToPersistedConfig(profile))
+    return safeConfigString('xray_current_config', () => xrayAdapter.serializeDocument(profile))
   }
   return ''
 }
@@ -45,11 +47,11 @@ function currentConfigString(s: CoreEditorStoreState): string {
 function baselineConfigString(s: CoreEditorStoreState): string {
   if (s.kind === 'wg' && s.wgBaseline) {
     const draft = s.wgBaseline
-    return safeConfigString('wg_baseline_config', () => draftToPersistedConfig(draft))
+    return safeConfigString('wg_baseline_config', () => wireGuardAdapter.serializeDocument(draft))
   }
   if (s.kind === 'xray' && s.xrayBaseline) {
     const profile = s.xrayBaseline
-    return safeConfigString('xray_baseline_config', () => profileToPersistedConfig(profile))
+    return safeConfigString('xray_baseline_config', () => xrayAdapter.serializeDocument(profile))
   }
   return ''
 }

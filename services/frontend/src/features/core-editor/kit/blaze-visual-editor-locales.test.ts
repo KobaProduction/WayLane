@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
 const sourceFiles = [
-  'src/features/core-editor/routes/blazecore-document-page.tsx',
+  'src/features/core-editor/routes/blazecore-editor-adapter.tsx',
   'src/features/core-editor/components/blaze/blazecore-inbounds-section.tsx',
   'src/features/core-editor/components/blaze/blazecore-outbounds-section.tsx',
   'src/features/core-editor/components/blaze/blazecore-routing-section.tsx',

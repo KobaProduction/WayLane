@@ -423,7 +423,7 @@ export function CoreEditorDataTable<TData>({
       />
     )
 
-  /** Hosts list uses bare `DndContext`/`SortableContext` (no modifiers). Nested `overflow-y-auto` in {@link CoreEditorLayout} stacks badly with default auto-scroll, so programmatic scroll during drag is off here. */
+  /** Hosts list uses bare `DndContext`/`SortableContext` (no modifiers). Nested `overflow-y-auto` in {@link CoreEditorWorkspace} stacks badly with default auto-scroll, so programmatic scroll during drag is off here. */
   const listWrapped = reorderEnabled ? (
     <DndContext sensors={effectiveSortingDisabled ? [] : sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd} autoScroll={false}>
       <SortableContext items={sortableIds} strategy={rectSortingStrategy}>

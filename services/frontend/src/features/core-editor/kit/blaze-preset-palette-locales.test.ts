@@ -12,7 +12,7 @@ test('safe BlazeCore preset palette has translated clear runtime limitation in e
 })
 
 test('BlazeCore page links catalog via a safe palette, not a second editor blocker', () => {
-  const source = readFileSync('src/features/core-editor/routes/blazecore-document-page.tsx', 'utf8')
+  const source = readFileSync('src/features/core-editor/routes/blazecore-editor-adapter.tsx', 'utf8')
   assert.ok(source.includes('<BlazeCorePresetsSection'))
   assert.ok(source.includes('configId={saved.id} revision={saved.revision} canEdit={canEdit}'))
   assert.ok(!source.includes('<ComposablePresetsPanel'))

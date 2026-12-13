@@ -5,20 +5,22 @@ import { create } from 'zustand'
 import type { CoreResponse } from '@/service/api'
 import { apiCoreTypeToKind } from '../kit/core-kind'
 import { coreServerFingerprint } from '../kit/core-editor-session'
-import { createNewXrayProfile, importRawToProfile, profileToPersistedConfig } from '../kit/xray-adapter'
-import { createNewWireGuardDraft, draftToPersistedConfig, wireGuardConfigToDraft } from '../kit/wireguard-adapter'
+import { getCoreEditorAdapter } from '../kit/core-editor-adapters'
 import { applyAmneziaPreset } from '../kit/amneziawg-settings'
+
+const xrayAdapter = getCoreEditorAdapter('xray')
+const wireGuardAdapter = getCoreEditorAdapter('wg')
 
 export type XrayCoreSection = 'bindings' | 'inbounds' | 'outbounds' | 'routing' | 'balancers' | 'dns' | 'presets' | 'api' | 'advanced'
 
 export type WgCoreSection = 'inbounds' | 'advanced'
 
 function cloneProfile(p: Profile): Profile {
-  return JSON.parse(JSON.stringify(p)) as Profile
+  return xrayAdapter.clone(p)
 }
 
 function cloneWg(d: WireGuardCoreDraft): WireGuardCoreDraft {
-  return JSON.parse(JSON.stringify(d)) as WireGuardCoreDraft
+  return wireGuardAdapter.clone(d)
 }
 
 export interface PersistedSnapshot {
@@ -180,9 +182,9 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
     const nav =
       preserveNavigation && prev && prev.coreId === core.id && prev.kind === kind ? { activeSection: prev.activeSection, restartNodes: prev.restartNodes } : { activeSection: defaultSection(kind), restartNodes: false }
     if (kind === 'wg') {
-      const parsed = wireGuardConfigToDraft(core.config)
+      const parsed = wireGuardAdapter.parseDocument(core.config)
       if (!parsed.ok) {
-        const fallbackDraft = createNewWireGuardDraft()
+        const fallbackDraft = wireGuardAdapter.createEmpty()
         set({
           hydrated: true,
           isNew: false,
@@ -201,13 +203,13 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
           monacoJson: JSON.stringify(core.config, null, 2),
           monacoDirty: false,
           rawSectionPending: false,
-          xrayImportWarnings: [parsed.message],
+          xrayImportWarnings: parsed.issues.map(issue => `${issue.path}: ${issue.message}`),
           serverHydratedFingerprint: serverFingerprint,
         })
         set({ persistedSnapshot: captureSnapshot(get()) })
         return
       }
-      const draft = parsed.draft
+      const draft = parsed.model
       set({
         hydrated: true,
         isNew: false,
@@ -223,7 +225,7 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
         wgBaseline: cloneWg(draft),
         activeSection: nav.activeSection,
         dirty: false,
-        monacoJson: JSON.stringify(draftToPersistedConfig(draft), null, 2),
+        monacoJson: JSON.stringify(wireGuardAdapter.serializeDocument(draft), null, 2),
         monacoDirty: false,
         rawSectionPending: false,
         xrayImportWarnings: [],
@@ -232,7 +234,8 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
       set({ persistedSnapshot: captureSnapshot(get()) })
       return
     }
-    const { profile, issues } = importRawToProfile(core.config)
+    const parsedXray = xrayAdapter.parseDocument(core.config)
+    const profile = parsedXray.ok ? parsedXray.model : xrayAdapter.createEmpty()
     const p = cloneProfile(profile)
     set({
       hydrated: true,
@@ -249,10 +252,10 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
       wgBaseline: null,
       activeSection: nav.activeSection,
       dirty: false,
-      monacoJson: JSON.stringify(profileToPersistedConfig(p), null, 2),
+      monacoJson: JSON.stringify(xrayAdapter.serializeDocument(p), null, 2),
       monacoDirty: false,
       rawSectionPending: false,
-      xrayImportWarnings: issues.filter(i => i.severity !== 'error').map(i => i.message),
+      xrayImportWarnings: parsedXray.ok ? parsedXray.warnings : parsedXray.issues.map(issue => `${issue.path}: ${issue.message}`),
       serverHydratedFingerprint: serverFingerprint,
     })
     set({ persistedSnapshot: captureSnapshot(get()) })
@@ -260,7 +263,7 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
 
   initNew: (kind, name = '') => {
     if (kind === 'wg') {
-      const draft = applyAmneziaPreset(createNewWireGuardDraft())
+      const draft = applyAmneziaPreset(wireGuardAdapter.createEmpty())
       set({
         hydrated: true,
         isNew: true,
@@ -276,7 +279,7 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
         wgBaseline: cloneWg(draft),
         activeSection: defaultSection(kind),
         dirty: false,
-        monacoJson: JSON.stringify(draftToPersistedConfig(draft), null, 2),
+        monacoJson: JSON.stringify(wireGuardAdapter.serializeDocument(draft), null, 2),
         monacoDirty: false,
         rawSectionPending: false,
         xrayImportWarnings: [],
@@ -285,7 +288,7 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
       set({ persistedSnapshot: captureSnapshot(get()) })
       return
     }
-    const p = createNewXrayProfile()
+    const p = xrayAdapter.createEmpty()
     set({
       hydrated: true,
       isNew: true,
@@ -301,7 +304,7 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
       wgBaseline: null,
       activeSection: defaultSection(kind),
       dirty: false,
-      monacoJson: JSON.stringify(profileToPersistedConfig(p), null, 2),
+      monacoJson: JSON.stringify(xrayAdapter.serializeDocument(p), null, 2),
       monacoDirty: false,
       rawSectionPending: false,
       xrayImportWarnings: [],
@@ -393,7 +396,7 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
     const cur = get().kind
     if (nextKind === cur) return
     if (nextKind === 'wg') {
-      const draft = applyAmneziaPreset(createNewWireGuardDraft())
+      const draft = applyAmneziaPreset(wireGuardAdapter.createEmpty())
       set({
         kind: 'wg',
         fallbacksInboundTags: [],
@@ -404,14 +407,14 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
         wgBaseline: cloneWg(draft),
         activeSection: defaultSection('wg'),
         dirty: true,
-        monacoJson: JSON.stringify(draftToPersistedConfig(draft), null, 2),
+        monacoJson: JSON.stringify(wireGuardAdapter.serializeDocument(draft), null, 2),
         monacoDirty: false,
         rawSectionPending: false,
         xrayImportWarnings: [],
       })
       return
     }
-    const p = createNewXrayProfile()
+    const p = xrayAdapter.createEmpty()
     set({
       kind: 'xray',
       fallbacksInboundTags: [],
@@ -422,7 +425,7 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
       wgBaseline: null,
       activeSection: defaultSection('xray'),
       dirty: true,
-      monacoJson: JSON.stringify(profileToPersistedConfig(p), null, 2),
+      monacoJson: JSON.stringify(xrayAdapter.serializeDocument(p), null, 2),
       monacoDirty: false,
       rawSectionPending: false,
       xrayImportWarnings: [],
@@ -437,9 +440,9 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
     const { kind, xrayProfile, wgDraft } = get()
     try {
       if (kind === 'wg' && wgDraft) {
-        set({ monacoJson: JSON.stringify(draftToPersistedConfig(wgDraft), null, 2), monacoDirty: false })
+        set({ monacoJson: JSON.stringify(wireGuardAdapter.serializeDocument(wgDraft), null, 2), monacoDirty: false })
       } else if (kind === 'xray' && xrayProfile) {
-        set({ monacoJson: JSON.stringify(profileToPersistedConfig(xrayProfile), null, 2), monacoDirty: false })
+        set({ monacoJson: JSON.stringify(xrayAdapter.serializeDocument(xrayProfile), null, 2), monacoDirty: false })
       }
     } catch {
       /* keep previous monacoJson */
@@ -455,23 +458,27 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
       return { ok: false, error: e instanceof Error ? e.message : 'Invalid JSON' }
     }
     if (kind === 'wg') {
-      const r = wireGuardConfigToDraft(parsed)
-      if (!r.ok) return { ok: false, error: r.message }
-      set({ wgDraft: r.draft, dirty: true, monacoDirty: false })
+      const result = wireGuardAdapter.parseDocument(parsed)
+      if (!result.ok) {
+        return { ok: false, error: result.issues.map(issue => `${issue.path}: ${issue.message}`).join('; ') }
+      }
+      set({ wgDraft: result.model, dirty: true, monacoDirty: false })
       return { ok: true }
     }
-    const { profile, issues } = importRawToProfile(parsed)
-    const errors = issues.filter(i => i.severity === 'error')
-    if (errors.length > 0) {
-      return { ok: false, error: errors.map(e => e.message).join('; ') }
+    const result = xrayAdapter.parseDocument(parsed)
+    if (!result.ok) {
+      return { ok: false, error: result.issues.map(issue => `${issue.path}: ${issue.message}`).join('; ') }
     }
-    const p = cloneProfile(profile)
+    if (result.errors.length > 0) {
+      return { ok: false, error: result.errors.map(issue => `${issue.path}: ${issue.message}`).join('; ') }
+    }
+    const p = cloneProfile(result.model)
     set({
       xrayProfile: p,
       dirty: true,
       monacoDirty: false,
       rawSectionPending: false,
-      xrayImportWarnings: issues.filter(i => i.severity !== 'error').map(i => i.message),
+      xrayImportWarnings: result.warnings,
     })
     return { ok: true }
   },

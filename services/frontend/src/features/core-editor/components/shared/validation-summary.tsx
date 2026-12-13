@@ -1,15 +1,14 @@
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { cn } from '@/lib/utils'
-import type { CoreKitValidationIssue } from '@waylane/core-kit'
-import type { Issue, Profile } from '@waylane/xray-config-kit'
-import type { WireGuardValidationIssue } from '@waylane/wireguard-config-kit'
+import type { Profile } from '@waylane/xray-config-kit'
+import type { CoreEditorModelIssue } from '@/features/core-editor/kit/core-editor-adapters'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown, AlertCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { groupValidationIssues } from '@/features/core-editor/kit/validation-location'
 import { useCoreEditorStore } from '@/features/core-editor/state/core-editor-store'
 
-export type ValidationListItem = { source: 'core-kit'; issue: CoreKitValidationIssue } | { source: 'xray'; issue: Issue } | { source: 'wireguard'; issue: WireGuardValidationIssue }
+export type ValidationListItem = CoreEditorModelIssue
 
 export function validationListItemPath(item: ValidationListItem): string {
   const p = item.issue.path

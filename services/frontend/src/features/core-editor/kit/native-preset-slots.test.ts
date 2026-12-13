@@ -107,7 +107,7 @@ test('Native TLS target locations are safe indexed slots suitable for a guarded 
   assert.ok(ui.includes('canCreateBlock'))
   assert.ok(ui.includes('tlsAlreadyBound'))
   assert.ok(ui.includes('tlsPairCreatePermission'))
-  const route = readFileSync('src/features/core-editor/routes/blazecore-document-page.tsx', 'utf8')
+  const route = readFileSync('src/features/core-editor/routes/blazecore-editor-adapter.tsx', 'utf8')
   assert.ok(route.includes('canCreateBlock={canCreateBlock}'))
 })
 

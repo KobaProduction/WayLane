@@ -1,5 +1,6 @@
 import type { ValidationListItem } from '@/features/core-editor/components/shared/validation-summary'
-import { validateProfileForPersist, type ManagedCorePresetBinding } from '@/features/core-editor/kit/xray-adapter'
+import type { ManagedCorePresetBinding } from '@/features/core-editor/kit/xray-adapter'
+import { getCoreEditorAdapter } from '@/features/core-editor/kit/core-editor-adapters'
 import { useListCoreBindings } from '@/service/api'
 import { useCoreEditorStore } from '@/features/core-editor/state/core-editor-store'
 import { useMemo } from 'react'
@@ -29,12 +30,7 @@ export function useXrayPersistValidationItems(): ValidationListItem[] {
 
   return useMemo(() => {
     if (!hydrated || kind !== 'xray' || !profile || (coreId !== null && bindingsPending)) return []
-    const r = validateProfileForPersist(profile, bindings)
-    if (r.ok) return []
-    const items: ValidationListItem[] = r.strictBlockers.map(issue => ({ source: 'xray' as const, issue }))
-    for (const issue of r.coreKitIssues) {
-      items.push({ source: 'core-kit' as const, issue })
-    }
-    return items
+    const result = getCoreEditorAdapter('xray').validateDocument(profile, { presetBindings: bindings })
+    return result.status === 'invalid' ? result.issues : []
   }, [hydrated, kind, profile, coreId, bindingsPending, bindings])
 }

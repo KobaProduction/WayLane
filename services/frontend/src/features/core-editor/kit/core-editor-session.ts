@@ -1,4 +1,24 @@
 import type { CoreResponse } from '@/service/api'
+import type { CoreEditorEngineId } from './core-editor-adapters'
+
+export interface CoreEditorSession {
+  readonly engine: CoreEditorEngineId
+  readonly documentId: string | number | null
+  readonly revision: number | null
+  readonly name: string
+  readonly dirty: boolean
+  readonly navigationDirty?: boolean
+  readonly saving: boolean
+  isSaving?: () => boolean
+  readonly canSave?: boolean
+  readonly saveLabel?: string
+  readonly showRestart?: boolean
+  readonly restartNodes?: boolean
+  onSave: () => void
+  onDiscard: () => void
+  onCancel: () => void
+  onRestartChange?: (value: boolean) => void
+}
 
 function canonicalJson(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalJson)
