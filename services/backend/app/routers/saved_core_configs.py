@@ -319,41 +319,99 @@ class NativeEntriesAppendInput(BaseModel):
     entries: list[dict] = Field(min_length=1, max_length=3)
 
 
-class AntiDpiProfileInput(BaseModel):
+class AntiDpiProfileFields(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    expected_revision: int = Field(strict=True, ge=1)
     name: str = Field(min_length=1, max_length=63)
     strategy: str = Field(min_length=3, max_length=70)
     options: dict = Field(default_factory=dict)
 
 
-class AntiDpiProfileReplaceInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class AntiDpiProfileInput(AntiDpiProfileFields):
     expected_revision: int = Field(strict=True, ge=1)
+
+
+class AntiDpiProfileReplaceFields(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     strategy: str = Field(min_length=3, max_length=70)
     options: dict = Field(default_factory=dict)
 
 
-class AntiDpiManualInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class AntiDpiProfileReplaceInput(AntiDpiProfileReplaceFields):
     expected_revision: int = Field(strict=True, ge=1)
+
+
+class AntiDpiManualFields(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=63)
     binding: str | dict
 
 
-class AntiDpiManualRebindInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class AntiDpiManualInput(AntiDpiManualFields):
     expected_revision: int = Field(strict=True, ge=1)
+
+
+class AntiDpiManualRebindFields(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     binding: str | dict
 
 
-class AntiDpiAutomaticInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class AntiDpiManualRebindInput(AntiDpiManualRebindFields):
     expected_revision: int = Field(strict=True, ge=1)
+
+
+class AntiDpiAutomaticFields(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     target: str = Field(min_length=9, max_length=2048)
     profiles: list[str] = Field(min_length=1, max_length=4)
     transport: Literal["https", "http3"] = "https"
     fallback: str | None = Field(default=None, max_length=63)
+
+
+class AntiDpiAutomaticInput(AntiDpiAutomaticFields):
+    expected_revision: int = Field(strict=True, ge=1)
+
+
+class EditorAntiDpiProfileCreate(AntiDpiProfileFields):
+    operation: Literal["anti_dpi_profile_create"]
+
+
+class EditorAntiDpiProfileUpdate(AntiDpiProfileReplaceFields):
+    operation: Literal["anti_dpi_profile_update"]
+    name: str = Field(min_length=1, max_length=63)
+
+
+class EditorAntiDpiProfileRemove(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["anti_dpi_profile_remove"]
+    name: str = Field(min_length=1, max_length=63)
+
+
+class EditorAntiDpiDirectCreate(AntiDpiManualFields):
+    operation: Literal["anti_dpi_direct_create"]
+
+
+class EditorAntiDpiDirectUpdate(AntiDpiManualRebindFields):
+    operation: Literal["anti_dpi_direct_update"]
+    name: str = Field(min_length=1, max_length=63)
+
+
+class EditorAntiDpiAutomaticSet(AntiDpiAutomaticFields):
+    operation: Literal["anti_dpi_automatic_set"]
+    inbound: str = Field(min_length=1, max_length=128)
+
+
+class EditorAntiDpiAutomaticRemove(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["anti_dpi_automatic_remove"]
+    inbound: str = Field(min_length=1, max_length=128)
+
+
+EditorAntiDpiChange = Annotated[
+    EditorAntiDpiProfileCreate | EditorAntiDpiProfileUpdate | EditorAntiDpiProfileRemove |
+    EditorAntiDpiDirectCreate | EditorAntiDpiDirectUpdate |
+    EditorAntiDpiAutomaticSet | EditorAntiDpiAutomaticRemove,
+    Field(discriminator="operation"),
+]
 
 
 class NativeGroupPolicyInput(BaseModel):
@@ -516,7 +574,24 @@ class EditorNativeEntryRemove(BaseModel):
     name: str = Field(min_length=1, max_length=128)
 
 
-EditorEntryChange = Annotated[EditorNativeEntryRemove, Field(discriminator="operation")]
+class EditorNativeEntriesAppend(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["native_entries_append"]
+    entries: list[dict] = Field(min_length=1, max_length=3)
+
+
+class EditorNativeEntryReplace(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["native_entry_replace"]
+    kind: Literal["listener", "group"]
+    name: str = Field(min_length=1, max_length=128)
+    entry: dict
+
+
+EditorEntryChange = Annotated[
+    EditorNativeEntryRemove | EditorNativeEntriesAppend | EditorNativeEntryReplace,
+    Field(discriminator="operation"),
+]
 
 
 class EditorDocumentInput(BaseModel):
@@ -527,6 +602,7 @@ class EditorDocumentInput(BaseModel):
     protected_entries: list[dict] | None = Field(default=None, max_length=32)
     inbound_changes: list[EditorInboundChange] = Field(default_factory=list, max_length=64)
     egress_changes: list[EditorEgressChange] = Field(default_factory=list, max_length=64)
+    anti_dpi_changes: list[EditorAntiDpiChange] = Field(default_factory=list, max_length=64)
     entry_changes: list[EditorEntryChange] = Field(default_factory=list, max_length=32)
     routing_links: list[EditorRoutingLinkInput] = Field(default_factory=list, max_length=32)
     group_policies: list[EditorGroupPolicyInput] = Field(default_factory=list, max_length=32)
@@ -1252,6 +1328,7 @@ async def save_blazecore_editor_document(
             protected_entries=body.protected_entries,
             inbound_changes=[item.model_dump(mode="python") for item in body.inbound_changes],
             egress_changes=[_editor_egress_change_payload(item) for item in body.egress_changes],
+            anti_dpi_changes=[item.model_dump(mode='python') for item in body.anti_dpi_changes],
             entry_changes=[item.model_dump() for item in body.entry_changes],
             routing_links=[item.model_dump() for item in body.routing_links],
             group_policies=[item.model_dump() for item in body.group_policies],
@@ -1278,6 +1355,7 @@ async def preview_blazecore_editor_document(
             db, str(config_id), body.expected_revision,
             inbound_changes=[item.model_dump(mode="python") for item in body.inbound_changes],
             egress_changes=[_editor_egress_change_payload(item) for item in body.egress_changes],
+            anti_dpi_changes=[item.model_dump(mode='python') for item in body.anti_dpi_changes],
             entry_changes=[item.model_dump() for item in body.entry_changes],
             routing_links=[item.model_dump() for item in body.routing_links],
             group_policies=[item.model_dump() for item in body.group_policies],

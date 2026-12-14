@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core_configs_catalog import application, repository
-from app.core_configs_catalog.domain import managed_xhttp_entry
+from app.core_configs_catalog.domain import local_proxy_entry, managed_xhttp_entry
 from app.core_configs_catalog.native_json_view import (
     NativeJsonEditError,
     apply_protected_json_document,
@@ -348,6 +348,64 @@ def test_editor_document_stages_native_listener_removal_in_the_same_save(tmp_pat
     asyncio.run(exercise())
 
 
+def test_editor_document_native_append_and_replace_are_ordered_in_one_draft(tmp_path, monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+
+    with pytest.raises(ValidationError):
+        EditorDocumentInput(expected_revision=1, entry_changes=[{
+            "operation": "native_entries_append", "entries": [], "unexpected": True,
+        }])
+    async def exercise():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'native-entry-document.db'}")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with sessions() as db:
+                saved = await application.create_saved_configuration(db, "Native append replace Draft")
+                identifier = saved["id"]
+                appended = local_proxy_entry("new-native", "socks", 31991, "test-user", "synthetic-password")
+                replacement = local_proxy_entry("new-native", "socks", 31992, "test-user", "synthetic-password")
+                changes = [
+                    {"operation": "native_entries_append", "entries": [appended]},
+                    {"operation": "native_entry_replace", "kind": "listener",
+                     "name": "new-native", "entry": replacement},
+                ]
+                with pytest.raises(ValueError, match="preserve its native identity"):
+                    await application.preview_saved_editor_document(
+                        db, identifier, 1, entry_changes=[{
+                            "operation": "native_entry_replace", "kind": "listener",
+                            "name": "new-native",
+                            "entry": local_proxy_entry("different-name", "socks", 31992,
+                                                       "test-user", "synthetic-password"),
+                        }],
+                    )
+                preview = await application.preview_saved_editor_document(
+                    db, identifier, 1, entry_changes=changes,
+                )
+                assert preview["revision"] == 1
+                assert preview["inbounds"]["proxies"] == [{
+                    "name": "new-native", "kind": "socks", "address": "127.0.0.1:31992",
+                    "has_credentials": True,
+                }]
+                assert "synthetic-password" not in str(preview)
+                assert (await repository.saved_row(db, identifier))["revision"] == 1
+                updated = await application.update_saved_editor_document(
+                    db, identifier, 1, entry_changes=changes,
+                )
+                assert updated["revision"] == 2
+                entries = decode_native_entries((await repository.saved_row(db, identifier))["encrypted_native_config"])
+                assert len(entries) == 1
+                assert entries[0]["name"] == "new-native"
+                assert entries[0]["address"] == "127.0.0.1:31992"
+                assert entries[0]["protocol"]["username"] == "test-user"
+                assert entries[0]["protocol"]["password"] == "synthetic-password"
+        finally:
+            await engine.dispose()
+
+    asyncio.run(exercise())
+
+
 def test_editor_document_http_adapter_reports_conflict_and_invalid_native_changes(tmp_path, monkeypatch):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
@@ -371,14 +429,25 @@ def test_editor_document_http_adapter_reports_conflict_and_invalid_native_change
                     "hops": [{"protocol": "reality", "endpoint": "edge.example.org:443",
                               "public_key": egress_public_key, "sni": "edge.example.org",
                               "user_id": egress_user_id}],
-                }], entry_changes=[{
+                }], anti_dpi_changes=[
+                    {"operation": "anti_dpi_profile_create", "name": "tls-http",
+                     "strategy": "tls_record_split", "options": {"record_split_offsets": [4]}},
+                    {"operation": "anti_dpi_automatic_set", "inbound": "office-socks",
+                     "target": "https://probe.example.org/health", "profiles": ["tls-http"],
+                     "transport": "https", "fallback": "tls-http"},
+                ], entry_changes=[{
                     "operation": "native_entry_remove", "kind": "group", "name": "vpn-egress",
                 }])
                 preview = await preview_blazecore_editor_document(UUID(identifier), body, db, None)
                 assert preview["revision"] == 2
                 assert preview["inbounds"]["proxies"][-1]["name"] == "preview-proxy"
                 assert [item["name"] for item in preview["routing_graph"]["groups"]] == ["extra-egress"]
+                assert [item["name"] for item in preview["anti_dpi"]["profiles"]] == ["tls-http"]
+                assert preview["anti_dpi"]["automatic"] == [{
+                    "inbound": "office-socks", "transport": "https", "profiles": ["tls-http"],
+                }]
                 assert "preview-secret" not in str(preview)
+                assert "probe.example.org" not in str(preview)
                 assert egress_public_key not in str(preview) and egress_user_id not in str(preview)
                 unchanged_row = await repository.saved_row(db, identifier)
                 assert unchanged_row["revision"] == 2 and unchanged_row["name"] == "Router fixture"
@@ -386,7 +455,7 @@ def test_editor_document_http_adapter_reports_conflict_and_invalid_native_change
                 assert changed["revision"] == 3 and changed["name"] == "Router saved"
                 persisted = decode_native_entries((await repository.saved_row(db, identifier))["encrypted_native_config"])
                 assert [item.get("name") or item.get("client_group") for item in persisted] == [
-                    "office-socks", "preview-proxy", "extra-egress",
+                    None, "office-socks", "preview-proxy", "extra-egress",
                 ]
                 with pytest.raises(HTTPException) as stale:
                     await save_blazecore_editor_document(

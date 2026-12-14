@@ -28,6 +28,10 @@ export type BlazeNativeEntryChange = {
   name: string
 }
 
+export type BlazeEntryChange = BlazeNativeEntryChange
+  | { operation: 'native_entries_append'; entries: Record<string, unknown>[] }
+  | { operation: 'native_entry_replace'; kind: 'listener' | 'group'; name: string; entry: Record<string, unknown> }
+
 export type BlazeEgressAmnezia = {
   version: '3.1'
   s1: number
@@ -70,16 +74,27 @@ export type BlazeEgressChange =
   | { operation: 'egress_hop_reorder'; group_name: string; path_name: string; from_index: number; to_index: number }
   | { operation: 'egress_hop_remove'; group_name: string; path_name: string; hop_index: number }
 
+export type BlazeAntiDpiChange =
+  | { operation: 'anti_dpi_profile_create'; name: string; strategy: string; options: Record<string, unknown> }
+  | { operation: 'anti_dpi_profile_update'; name: string; strategy: string; options: Record<string, unknown> }
+  | { operation: 'anti_dpi_profile_remove'; name: string }
+  | { operation: 'anti_dpi_direct_create'; name: string; binding: string | Record<string, unknown> }
+  | { operation: 'anti_dpi_direct_update'; name: string; binding: string | Record<string, unknown> }
+  | { operation: 'anti_dpi_automatic_set'; inbound: string; target: string; profiles: string[];
+      transport: 'https' | 'http3'; fallback?: string }
+  | { operation: 'anti_dpi_automatic_remove'; inbound: string }
+
 export type BlazeDocumentChanges = {
   inbounds: BlazeInboundChange[]
   egress: BlazeEgressChange[]
-  entries: BlazeNativeEntryChange[]
+  antiDpi: BlazeAntiDpiChange[]
+  entries: BlazeEntryChange[]
   routing: Record<string, BlazeRouteChange>
   groups: Record<string, BlazeGroupChange>
 }
 
 export const EMPTY_BLAZE_DOCUMENT_CHANGES: BlazeDocumentChanges = {
-  inbounds: [], egress: [], entries: [], routing: {}, groups: {},
+  inbounds: [], egress: [], antiDpi: [], entries: [], routing: {}, groups: {},
 }
 
 export function stageBlazeInbound(
@@ -94,8 +109,14 @@ export function stageBlazeEgress(
   return { ...current, egress: [...current.egress, next] }
 }
 
+export function stageBlazeAntiDpi(
+  current: BlazeDocumentChanges, next: BlazeAntiDpiChange,
+): BlazeDocumentChanges {
+  return { ...current, antiDpi: [...current.antiDpi, next] }
+}
+
 export function stageBlazeEntry(
-  current: BlazeDocumentChanges, next: BlazeNativeEntryChange,
+  current: BlazeDocumentChanges, next: BlazeEntryChange,
 ): BlazeDocumentChanges {
   return { ...current, entries: [...current.entries, next] }
 }
@@ -122,7 +143,7 @@ export function stageBlazeGroup(
 }
 
 export function hasBlazeDocumentChanges(value: BlazeDocumentChanges): boolean {
-  return value.inbounds.length !== 0 || value.egress.length !== 0 || value.entries.length !== 0 ||
+  return value.inbounds.length !== 0 || value.egress.length !== 0 || value.antiDpi.length !== 0 || value.entries.length !== 0 ||
     Object.keys(value.routing).length !== 0 || Object.keys(value.groups).length !== 0
 }
 
@@ -136,6 +157,7 @@ export function blazeEditorDocumentPayload(
     ...(protectedEntries === null ? {} : { protected_entries: protectedEntries }),
     inbound_changes: changes.inbounds,
     egress_changes: changes.egress,
+    anti_dpi_changes: changes.antiDpi,
     entry_changes: changes.entries,
     routing_links: Object.values(changes.routing),
     group_policies: Object.values(changes.groups),

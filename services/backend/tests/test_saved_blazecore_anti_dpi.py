@@ -18,6 +18,7 @@ from app.routers.saved_core_configs import (
     AntiDpiManualInput,
     AntiDpiManualRebindInput,
     AntiDpiProfileInput,
+    EditorDocumentInput,
 )
 
 
@@ -405,3 +406,96 @@ def test_anti_dpi_nested_reference_maps_and_custom_automatic_rules_do_not_get_ov
         anti_dpi.configure_automatic(imported, inbound="in-a", target="https://owned.example/health",
                                      profiles=["tcp-safe"])
     assert imported[1]["rules"][0]["anti_dpi_auto"]["ca_pem"] == "external-ca-reference"
+
+
+def test_editor_document_anti_dpi_commands_are_typed_and_order_dependencies(tmp_path, monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+
+    with pytest.raises(ValidationError):
+        EditorDocumentInput(expected_revision=1, anti_dpi_changes=[{
+            "operation": "anti_dpi_profile_create", "name": "bad", "strategy": "tls_record_split",
+            "options": {}, "unexpected": True,
+        }])
+    with pytest.raises(ValidationError):
+        EditorDocumentInput(expected_revision=1, anti_dpi_changes=[{
+            "operation": "anti_dpi_automatic_set", "inbound": "socks-a",
+            "target": "https://owned.example/health", "profiles": [], "transport": "https",
+        }])
+
+    async def exercise():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'anti-dpi-document.db'}")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with sessions() as db:
+                saved = await cores.create_saved_configuration(db, "Anti-DPI unified Draft")
+                identifier = saved["id"]
+                await cores.append_saved_native_entries(db, identifier, 1, [listener("socks-a", 32311)])
+                create = [
+                    {"operation": "anti_dpi_profile_create", "name": "tcp-small",
+                     "strategy": "tls_record_split", "options": {"record_split_offsets": [4, 12]}},
+                    {"operation": "anti_dpi_profile_create", "name": "udp-repeat",
+                     "strategy": "quic_initial_repeat", "options": {"repeat_copies": 2}},
+                    {"operation": "anti_dpi_direct_create", "name": "direct-anti",
+                     "binding": {"tcp": "tcp-small", "udp": "udp-repeat"}},
+                    {"operation": "anti_dpi_automatic_set", "inbound": "socks-a",
+                     "target": "https://owned.example/health?nonce=secret",
+                     "profiles": ["tcp-small"], "transport": "https", "fallback": "tcp-small"},
+                ]
+                preview = await cores.preview_saved_editor_document(
+                    db, identifier, 2, anti_dpi_changes=create,
+                )
+                assert preview["revision"] == 2
+                assert [item["name"] for item in preview["anti_dpi"]["profiles"]] == ["tcp-small", "udp-repeat"]
+                assert preview["anti_dpi"]["manual"][0]["binding"] == {"tcp": "tcp-small", "udp": "udp-repeat"}
+                assert preview["anti_dpi"]["automatic"] == [{
+                    "inbound": "socks-a", "transport": "https", "profiles": ["tcp-small"],
+                }]
+                assert "owned.example" not in str(preview)
+                assert "nonce=secret" not in str(preview)
+                assert (await saved_repository.saved_row(db, identifier))["revision"] == 2
+
+                created = await cores.update_saved_editor_document(
+                    db, identifier, 2, anti_dpi_changes=create,
+                )
+                assert created["revision"] == 3
+                with pytest.raises(anti_dpi.AntiDpiError, match="Detach active"):
+                    await cores.preview_saved_editor_document(db, identifier, 3, anti_dpi_changes=[{
+                        "operation": "anti_dpi_profile_update", "name": "tcp-small",
+                        "strategy": "quic_initial_repeat", "options": {"repeat_copies": 2},
+                    }])
+
+                cleanup = [
+                    {"operation": "anti_dpi_direct_update", "name": "direct-anti", "binding": "udp-repeat"},
+                    {"operation": "anti_dpi_automatic_remove", "inbound": "socks-a"},
+                    {"operation": "anti_dpi_profile_remove", "name": "tcp-small"},
+                ]
+                preview = await cores.preview_saved_editor_document(
+                    db, identifier, 3, anti_dpi_changes=cleanup,
+                )
+                assert [item["name"] for item in preview["anti_dpi"]["profiles"]] == ["udp-repeat"]
+                assert preview["anti_dpi"]["manual"][0]["binding"] == "udp-repeat"
+                assert preview["anti_dpi"]["automatic"] == []
+                assert (await saved_repository.saved_row(db, identifier))["revision"] == 3
+
+                changed = await cores.update_saved_editor_document(
+                    db, identifier, 3, anti_dpi_changes=cleanup,
+                )
+                assert changed["revision"] == 4
+                row = await saved_repository.saved_row(db, identifier)
+                assert row["revision"] == 4
+                entries = decode_native_entries(row["encrypted_native_config"])
+                assert anti_dpi._profile_names(entries) == {
+                    "udp-repeat": {"strategy": "quic_initial_repeat", "repeat_copies": 2},
+                }
+                assert next(item for item in entries if item.get("client_group") == "direct-anti")["anti_dpi"] == "udp-repeat"
+                assert next(item for item in entries if item.get("name") == "socks-a")["rules"] == [
+                    listener("socks-a", 32311)["rules"][0],
+                ]
+                assert "owned.example" not in row["encrypted_native_config"]
+                assert await saved_repository.list_assignments(db, identifier) == []
+        finally:
+            await engine.dispose()
+
+    asyncio.run(exercise())

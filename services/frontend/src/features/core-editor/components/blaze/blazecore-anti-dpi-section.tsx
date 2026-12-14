@@ -10,6 +10,7 @@ import { validateAntiDpiStrategyOptions } from '../../kit/blaze-anti-dpi-validat
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { $fetch } from '@/service/http'
+import type { BlazeAntiDpiChange } from '@/features/core-editor/kit/blaze-document-draft'
 import type { NativeInboundRoute } from './routing-links'
 import { buildManualBinding, emptyManualBindingDraft, parseManualBinding, protocolBranches,
   type BranchChoice, type NativeManualBinding } from '../../kit/native-anti-dpi-binding'
@@ -18,7 +19,7 @@ type Transport = 'tcp' | 'udp'
 type Strategy = { id: string; transport: Transport; defaults: Record<string, unknown>; automatic: boolean }
 type Profile = { name: string; strategy: string; transport: Transport | 'unknown'; options: Record<string, unknown> }
 type Automatic = { inbound: string; transport: 'https' | 'http3'; profiles: string[] }
-type Overview = {
+export type NativeAntiDpiOverview = {
   revision: number
   profiles: Profile[]
   manual: Array<{ name: string; profile: string; editable: boolean; binding: NativeManualBinding | null }>
@@ -31,13 +32,14 @@ type PendingDelete = { kind: 'profile' | 'automatic'; name: string }
 /** Anti-DPI is a Direct-outbound/rule adapter, not an Xray finalMask variant.
  * The editor never downloads the original native rules, probe URLs or keys.
  * Actual binary support is confirmed only at explicit Node apply. */
-export function BlazeCoreAntiDpiSection({ configId, revision, canEdit, inbounds,
-  onSaved, onDirtyChange }: {
+export function BlazeCoreAntiDpiSection({ configId, revision, canEdit, inbounds, draftOverview,
+  onStage, onDirtyChange }: {
   configId: string
   revision: number
   canEdit: boolean
   inbounds: readonly NativeInboundRoute[]
-  onSaved: () => void
+  draftOverview: NativeAntiDpiOverview | null
+  onStage: (change: BlazeAntiDpiChange) => Promise<boolean>
   onDirtyChange: (dirty: boolean) => void
 }) {
   const { t } = useTranslation()
@@ -45,7 +47,8 @@ export function BlazeCoreAntiDpiSection({ configId, revision, canEdit, inbounds,
     t(`coreEditor.blaze.${key}`, values), [t])
   const endpoint = `/api/core-configurations/blazecore/${configId}/anti-dpi`
   const seq = useRef(0)
-  const [overview, setOverview] = useState<Overview | null>(null)
+  const [savedOverview, setSavedOverview] = useState<NativeAntiDpiOverview | null>(null)
+  const overview = draftOverview ?? savedOverview
   const [loading, setLoading] = useState(canEdit)
   const [error, setError] = useState(false)
   const [pending, setPending] = useState(false)
@@ -82,15 +85,15 @@ export function BlazeCoreAntiDpiSection({ configId, revision, canEdit, inbounds,
     setLoading(true)
     setError(false)
     try {
-      const next = await $fetch<Overview>(endpoint, { retry: 0 })
-      if (request === seq.current) setOverview(next)
+      const next = await $fetch<NativeAntiDpiOverview>(endpoint, { retry: 0 })
+      if (request === seq.current) setSavedOverview(next)
     } catch {
-      if (request === seq.current) { setError(true); setOverview(null) }
+      if (request === seq.current) { setError(true); setSavedOverview(null) }
     } finally { if (request === seq.current) setLoading(false) }
   }, [canEdit, endpoint])
   useEffect(() => { void refresh(); return () => { seq.current += 1 } }, [refresh, revision])
 
-  const canWrite = canEdit && !pending && !loading && !error && overview?.revision === revision
+  const canWrite = canEdit && !pending && (!loading || !!draftOverview) && (!error || !!draftOverview) && overview?.revision === revision
   const selectedKind = overview?.strategies.find(item => item.id === profileStrategy)
   const parsedOptions = useMemo(() => {
     try {
@@ -139,31 +142,22 @@ export function BlazeCoreAntiDpiSection({ configId, revision, canEdit, inbounds,
     setAutoFallback('')
   }
 
-  async function mutate(url: string, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', body?: Record<string, unknown>) {
+  async function mutate(change: BlazeAntiDpiChange) {
     if (!canWrite) return false
     setPending(true)
     try {
-      await $fetch(url, { method, ...(body ? { body: { expected_revision: revision, ...body } } : {}) })
-      toast.success(tr('antiDpiSaved'))
-      onSaved()
-      return true
-    } catch (reason) {
-      toast.error((reason as { status?: number }).status === 409
-        ? tr('nativeConflict') : tr('antiDpiFailed'))
-      return false
+      const accepted = await onStage(change)
+      if (accepted) toast.success(tr('draftStaged'))
+      return accepted
     } finally { setPending(false) }
   }
 
   async function saveProfile() {
     if (!canWrite || !parsedOptions || !profileOptionsValid || !selectedKind || !profileName.trim() ||
         (editProfile && !profileTouched)) return
-    const success = await mutate(
-      editProfile ? `${endpoint}/profiles/${encodeURIComponent(editProfile)}` : `${endpoint}/profiles`,
-      editProfile ? 'PUT' : 'POST',
-      editProfile
-        ? { strategy: profileStrategy, options: parsedOptions }
-        : { name: profileName.trim(), strategy: profileStrategy, options: parsedOptions },
-    )
+    const success = await mutate(editProfile
+      ? { operation: 'anti_dpi_profile_update', name: editProfile, strategy: profileStrategy, options: parsedOptions }
+      : { operation: 'anti_dpi_profile_create', name: profileName.trim(), strategy: profileStrategy, options: parsedOptions })
     if (success) resetProfile()
   }
 
@@ -172,7 +166,7 @@ export function BlazeCoreAntiDpiSection({ configId, revision, canEdit, inbounds,
     setManualEditing(null)
     setManualDraft(emptyManualBindingDraft())
   }
-  function selectManual(item: Overview['manual'][number]) {
+  function selectManual(item: NativeAntiDpiOverview['manual'][number]) {
     if (!item.editable || !item.binding || !overview) return
     const parsed = parseManualBinding(item.binding, overview.profiles)
     if (!parsed) return
@@ -183,15 +177,15 @@ export function BlazeCoreAntiDpiSection({ configId, revision, canEdit, inbounds,
   async function saveManual() {
     if (!manualBinding || (!manualEditing && !manualName.trim())) return
     if (await mutate(manualEditing
-      ? `${endpoint}/direct/${encodeURIComponent(manualEditing)}` : `${endpoint}/direct`,
-      manualEditing ? 'PATCH' : 'POST', manualEditing
-        ? { binding: manualBinding } : { name: manualName.trim(), binding: manualBinding })) resetManual()
+      ? { operation: 'anti_dpi_direct_update', name: manualEditing, binding: manualBinding }
+      : { operation: 'anti_dpi_direct_create', name: manualName.trim(), binding: manualBinding })) resetManual()
   }
 
   async function saveAutomatic() {
     if (!autoInbound || !autoTarget.trim() || !autoProfiles.length) return
-    const success = await mutate(`${endpoint}/automatic/${encodeURIComponent(autoInbound)}`, 'PUT', {
-      target: autoTarget.trim(), profiles: autoProfiles, transport: autoTransport,
+    const success = await mutate({
+      operation: 'anti_dpi_automatic_set', inbound: autoInbound, target: autoTarget.trim(),
+      profiles: autoProfiles, transport: autoTransport,
       ...(autoFallback && autoFallback !== '__none' ? { fallback: autoFallback } : {}),
     })
     if (success) resetAuto()
@@ -199,10 +193,9 @@ export function BlazeCoreAntiDpiSection({ configId, revision, canEdit, inbounds,
 
   async function confirmDelete() {
     if (!deleteTarget) return
-    const url = deleteTarget.kind === 'profile'
-      ? `${endpoint}/profiles/${encodeURIComponent(deleteTarget.name)}`
-      : `${endpoint}/automatic/${encodeURIComponent(deleteTarget.name)}`
-    const success = await mutate(`${url}?expected_revision=${revision}`, 'DELETE')
+    const success = await mutate(deleteTarget.kind === 'profile'
+      ? { operation: 'anti_dpi_profile_remove', name: deleteTarget.name }
+      : { operation: 'anti_dpi_automatic_remove', inbound: deleteTarget.name })
     if (success) {
       if (deleteTarget.kind === 'profile' && editProfile === deleteTarget.name) resetProfile()
       if (deleteTarget.kind === 'automatic' && autoInbound === deleteTarget.name) resetAuto()
@@ -220,10 +213,10 @@ export function BlazeCoreAntiDpiSection({ configId, revision, canEdit, inbounds,
       <Button type="button" size="sm" variant="outline" disabled={pending || loading || dirty}
         onClick={() => void refresh()}>{tr('outboundReload')}</Button>
     </div>
-    {loading && <p role="status" className="text-xs text-muted-foreground">{tr('outboundLoading')}</p>}
-    {error && <p role="alert" className="text-sm text-destructive">{tr('antiDpiLoadError')}</p>}
+    {loading && !draftOverview && <p role="status" className="text-xs text-muted-foreground">{tr('outboundLoading')}</p>}
+    {error && !draftOverview && <p role="alert" className="text-sm text-destructive">{tr('antiDpiLoadError')}</p>}
     {overview?.revision !== revision && overview && <p role="alert" className="text-xs text-destructive">{tr('outboundStale')}</p>}
-    {overview && !loading && !error && <>
+    {overview && (!loading || !!draftOverview) && (!error || !!draftOverview) && <>
       {overview.automatic.length > 0 && <div className="min-w-0 space-y-2 rounded-md border p-3">
         <h4 className="text-sm font-semibold">{tr('antiDpiConfiguredAutomatic')}</h4>
         {overview.automatic.map(item => <div key={item.inbound}

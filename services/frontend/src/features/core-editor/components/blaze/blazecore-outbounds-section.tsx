@@ -12,14 +12,14 @@ import { Badge } from '@/components/ui/badge'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { CoreEditorDataTable } from '@/features/core-editor/components/shared/core-editor-data-table'
 import { BlazeCoreEgressPaths } from './blazecore-egress-paths'
-import { BlazeCoreAntiDpiSection } from './blazecore-anti-dpi-section'
+import { BlazeCoreAntiDpiSection, type NativeAntiDpiOverview } from './blazecore-anti-dpi-section'
 import { NativeEntryRemoveDialog } from './native-entry-remove-dialog'
 import { BlazeCoreEgressEditor } from './blazecore-egress-editor'
 import type { NativeEgressProtocol } from './native-egress-fields'
 import { BlazeCoreEgressHopDialog, type NativeHopSelection } from './blazecore-egress-hop-dialog'
 import type { NativeGroup, NativeRoutingGraph } from '@/features/core-editor/components/blaze/routing-links'
 import { $fetch } from '@/service/http'
-import type { BlazeEgressChange, BlazeGroupChange, BlazeNativeEntryChange } from '@/features/core-editor/kit/blaze-document-draft'
+import type { BlazeAntiDpiChange, BlazeEgressChange, BlazeGroupChange, BlazeNativeEntryChange } from '@/features/core-editor/kit/blaze-document-draft'
 import type { NativeTemplateType } from '@/features/nodes/components/native-editor-templates'
 
 type EgressCapabilities = {
@@ -42,14 +42,16 @@ type HopTopologyAction =
 
 /** Native client groups occupy the same Outbounds workspace as PasarGuard Xray. */
 export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, disableImmediateWrites, disableStaging,
-  draftGraph, stagedGroupPolicies, onStageGroupPolicy, onStageEntryRemove, onStageEgress, onCreateTemplate,
-  onNavigateRouting, onNavigatePresets, onDirtyChange, onSaved }: {
+  draftGraph, draftAntiDpi, stagedGroupPolicies, onStageGroupPolicy, onStageEntryRemove, onStageEgress, onStageAntiDpi, onCreateTemplate,
+  onNavigateRouting, onNavigatePresets, onDirtyChange }: {
   configId: string
   sourceRevision: number
   canEdit: boolean
   disableImmediateWrites: boolean
   disableStaging: boolean
   draftGraph: NativeRoutingGraph | null
+  draftAntiDpi: NativeAntiDpiOverview | null
+  onStageAntiDpi: (change: BlazeAntiDpiChange) => Promise<boolean>
   onStageEntryRemove: (change: BlazeNativeEntryChange) => Promise<boolean>
   onStageEgress: (change: BlazeEgressChange) => Promise<boolean>
   stagedGroupPolicies: Record<string, BlazeGroupChange>
@@ -59,7 +61,6 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, d
   onNavigatePresets: (groupName: string, pathName: string, hopIndex: number,
                       field: 'wg.private_key' | 'reality.public_key') => void
   onDirtyChange: (dirty: boolean) => void
-  onSaved: () => void
 }) {
   const [savedGraph, setSavedGraph] = useState<NativeRoutingGraph | null>(null)
   const graph = useMemo(() => draftGraph ?? (savedGraph && ({
@@ -249,9 +250,9 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, d
       {!capabilities && canEdit && <p role="status" className="text-xs text-muted-foreground">{tr('egressCapabilitiesUnavailable')}</p>}
       {graph.revision !== sourceRevision && <p role="status" className="text-xs text-muted-foreground">{tr('outboundStale')}</p>}
     </>}
-    <BlazeCoreAntiDpiSection configId={configId} revision={sourceRevision} canEdit={directEdit}
+    <BlazeCoreAntiDpiSection configId={configId} revision={sourceRevision} canEdit={canStage}
       inbounds={graph?.revision === sourceRevision ? graph.inbounds : []}
-      onDirtyChange={setAntiDpiDirty} onSaved={() => { void refresh(); onSaved() }} />
+      draftOverview={draftAntiDpi} onStage={onStageAntiDpi} onDirtyChange={setAntiDpiDirty} />
     <Dialog open={!!selectedGroup && !editing && !creating && !hopEdit && !hopAction && !removePath && !removeGroup}
       onOpenChange={open => { if (!open && !editing && !creating && !hopEdit && !hopAction && !removePath) setSelected(null) }}>
       <DialogContent className="flex max-h-[90dvh] w-[calc(100vw-2rem)] max-w-4xl flex-col gap-4 overflow-y-auto">

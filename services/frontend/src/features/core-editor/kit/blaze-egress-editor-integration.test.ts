@@ -25,6 +25,27 @@ test('Native egress adapter presents typed hop forms only from Backend supported
   assert.ok(read('blazecore-egress-hop-dialog.tsx').includes('<BlazeCoreEgressHopFields'))
 })
 
+test('Anti-DPI profile and rule operations stage into the same document Preview', () => {
+  const panel = read('blazecore-outbounds-section.tsx')
+  const anti = read('blazecore-anti-dpi-section.tsx')
+  const page = readFileSync('src/features/core-editor/routes/blazecore-editor-adapter.tsx', 'utf8')
+  assert.ok(anti.includes("operation: 'anti_dpi_profile_create'"))
+  assert.ok(anti.includes("operation: 'anti_dpi_profile_update'"))
+  assert.ok(anti.includes("operation: 'anti_dpi_profile_remove'"))
+  assert.ok(anti.includes("operation: 'anti_dpi_direct_create'"))
+  assert.ok(anti.includes("operation: 'anti_dpi_direct_update'"))
+  assert.ok(anti.includes("operation: 'anti_dpi_automatic_set'"))
+  assert.ok(anti.includes("operation: 'anti_dpi_automatic_remove'"))
+  assert.ok(anti.includes('onStage(change)'))
+  assert.ok(!anti.includes("method: 'POST'"))
+  assert.ok(!anti.includes("method: 'PUT'"))
+  assert.ok(panel.includes('draftOverview={draftAntiDpi}'))
+  assert.ok(panel.includes('onStage={onStageAntiDpi}'))
+  assert.ok(page.includes('anti_dpi: NativeAntiDpiOverview'))
+  assert.ok(page.includes('stageBlazeAntiDpi'))
+  assert.ok(page.includes('onStageAntiDpi={stageAntiDpi}'))
+})
+
 test('Egress group and path operations require explicit confirmation and show safe revision errors', () => {
   const panel = read('blazecore-outbounds-section.tsx')
   assert.ok(panel.includes('egressRemoveConfirm'))

@@ -275,17 +275,70 @@ def _apply_editor_egress_changes(entries: list[dict], changes: list[dict]) -> tu
     return updated, pending_path_removals
 
 
+def _apply_editor_anti_dpi_changes(entries: list[dict], changes: list[dict]) -> list[dict]:
+    """Apply Anti-DPI dependencies in order: profiles, bindings, profile edits/removals."""
+    updated = entries
+    for change in changes:
+        if change["operation"] == "anti_dpi_profile_create":
+            updated = anti_dpi.upsert_profile(
+                updated, name=change["name"], strategy=change["strategy"], options=change["options"],
+            )
+    for change in changes:
+        operation = change["operation"]
+        if operation == "anti_dpi_profile_create":
+            continue
+        if operation == "anti_dpi_direct_create":
+            updated = anti_dpi.create_direct_outbound(
+                updated, name=change["name"], binding=change["binding"],
+            )
+        elif operation == "anti_dpi_direct_update":
+            updated = anti_dpi.update_direct_outbound(
+                updated, name=change["name"], binding=change["binding"],
+            )
+        elif operation == "anti_dpi_automatic_set":
+            updated = anti_dpi.configure_automatic(
+                updated, inbound=change["inbound"], target=change["target"],
+                profiles=change["profiles"], transport=change["transport"],
+                fallback=change.get("fallback"),
+            )
+        elif operation == "anti_dpi_automatic_remove":
+            updated = anti_dpi.configure_automatic(
+                updated, inbound=change["inbound"], target="", profiles=[], clear=True,
+            )
+        elif operation not in {"anti_dpi_profile_update", "anti_dpi_profile_remove"}:
+            raise ValueError("Unsupported typed Anti-DPI editor operation")
+    for change in changes:
+        operation = change["operation"]
+        if operation == "anti_dpi_profile_update":
+            updated = anti_dpi.upsert_profile(
+                updated, name=change["name"], strategy=change["strategy"],
+                options=change["options"], replace=True,
+            )
+        elif operation == "anti_dpi_profile_remove":
+            updated = anti_dpi.remove_profile(updated, change["name"])
+    return updated
+
+
 def _apply_editor_document_changes(
     original: list[dict], config_id: str, revision: int, *,
     inbound_changes: list[dict] | None = None,
     egress_changes: list[dict] | None = None,
+    anti_dpi_changes: list[dict] | None = None,
     protected_entries: list[dict] | None = None,
     routing_links: list[dict] | None = None,
     group_policies: list[dict] | None = None,
     entry_changes: list[dict] | None = None,
 ) -> list[dict]:
     updated = _apply_editor_inbound_changes(original, inbound_changes or [])
+    for change in entry_changes or []:
+        if change["operation"] == "native_entries_append":
+            updated = append_native_operator_entries(updated, change["entries"])
+        elif change["operation"] == "native_entry_replace":
+            updated = replace_native_operator_entry(
+                updated, kind=change["kind"], name=change["name"], replacement=change["entry"],
+            )
     updated, pending_path_removals = _apply_editor_egress_changes(updated, egress_changes or [])
+    updated = _apply_editor_anti_dpi_changes(updated, anti_dpi_changes or [])
     seen_groups: set[str] = set()
     for change in group_policies or []:
         group_name = change["name"]
@@ -306,6 +359,8 @@ def _apply_editor_document_changes(
         updated = linked_native_route(updated, inbound_name, change["mode"], change.get("group_name"))
     seen_entries: set[tuple[str, str]] = set()
     for change in entry_changes or []:
+        if change["operation"] != "native_entry_remove":
+            continue
         target = (change["kind"], change["name"])
         if target in seen_entries:
             raise ValueError("A native entry may be removed only once per document save")
@@ -320,6 +375,7 @@ async def preview_saved_editor_document(
     db: AsyncSession, config_id: str, revision: int, *,
     inbound_changes: list[dict] | None = None,
     egress_changes: list[dict] | None = None,
+    anti_dpi_changes: list[dict] | None = None,
     routing_links: list[dict] | None = None,
     group_policies: list[dict] | None = None,
     entry_changes: list[dict] | None = None,
@@ -331,8 +387,8 @@ async def preview_saved_editor_document(
     original = decode_native_entries(row["encrypted_native_config"])
     updated = _apply_editor_document_changes(
         original, config_id, revision, inbound_changes=inbound_changes,
-        egress_changes=egress_changes, routing_links=routing_links,
-        group_policies=group_policies, entry_changes=entry_changes,
+        egress_changes=egress_changes, anti_dpi_changes=anti_dpi_changes,
+        routing_links=routing_links, group_policies=group_policies, entry_changes=entry_changes,
     )
     summary = await _validate_native_document(db, row, updated)
     return {
@@ -342,6 +398,7 @@ async def preview_saved_editor_document(
         "protected_entries": protected_json_document(updated, config_id, revision),
         "inbounds": _public_native_inbounds(updated, revision),
         "routing_graph": {"id": row["id"], "revision": revision, **public_native_routes(updated)},
+        "anti_dpi": {"revision": revision, **anti_dpi.public_overview(updated)},
     }
 
 
@@ -350,6 +407,7 @@ async def update_saved_editor_document(
     name: str | None = None, protected_entries: list[dict] | None = None,
     inbound_changes: list[dict] | None = None,
     egress_changes: list[dict] | None = None,
+    anti_dpi_changes: list[dict] | None = None,
     routing_links: list[dict] | None = None,
     group_policies: list[dict] | None = None,
     entry_changes: list[dict] | None = None,
@@ -368,7 +426,8 @@ async def update_saved_editor_document(
     updated = _apply_editor_document_changes(
         original, config_id, revision, inbound_changes=inbound_changes,
         protected_entries=protected_entries, egress_changes=egress_changes,
-        routing_links=routing_links, group_policies=group_policies, entry_changes=entry_changes,
+        anti_dpi_changes=anti_dpi_changes, routing_links=routing_links,
+        group_policies=group_policies, entry_changes=entry_changes,
     )
     if name is not None:
         name = configuration_name(name)

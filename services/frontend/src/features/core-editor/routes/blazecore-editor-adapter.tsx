@@ -8,13 +8,14 @@ import PageHeader from '@/components/layout/page-header'
 import { BlazeCorePresetsSection } from '@/features/core-editor/components/blaze/blazecore-presets-section'
 import { CORE_EDITOR_ADAPTERS } from '@/features/core-editor/kit/core-editor-adapters'
 import { EMPTY_BLAZE_DOCUMENT_CHANGES, blazeEditorDocumentPayload, hasBlazeDocumentChanges,
-  stageBlazeEgress, stageBlazeEntry, stageBlazeGroup, stageBlazeInbound, stageBlazeRoute,
-  type BlazeDocumentChanges, type BlazeEgressChange, type BlazeGroupChange, type BlazeInboundChange,
-  type BlazeNativeEntryChange, type BlazeRouteChange } from '@/features/core-editor/kit/blaze-document-draft'
+  stageBlazeAntiDpi, stageBlazeEgress, stageBlazeEntry, stageBlazeGroup, stageBlazeInbound, stageBlazeRoute,
+  type BlazeAntiDpiChange, type BlazeDocumentChanges, type BlazeEgressChange, type BlazeEntryChange,
+  type BlazeGroupChange, type BlazeInboundChange, type BlazeNativeEntryChange, type BlazeRouteChange } from '@/features/core-editor/kit/blaze-document-draft'
 import type { NativeWireGuardPeerPresetField } from '@/features/core-editor/kit/native-preset-slots'
 import { CoreEditorViewSwitch } from '@/features/core-editor/components/shell/core-editor-view-switch'
 import type { BlazeCoreSection } from '@/features/core-editor/kit/core-section-nav'
 import { BlazeCoreOutboundsSection } from '@/features/core-editor/components/blaze/blazecore-outbounds-section'
+import type { NativeAntiDpiOverview } from '@/features/core-editor/components/blaze/blazecore-anti-dpi-section'
 import { BlazeCoreNativeTemplatesSection } from '@/features/core-editor/components/blaze/blazecore-native-templates-section'
 import { NATIVE_TEMPLATE_TYPES, type NativeTemplateType } from '@/features/nodes/components/native-editor-templates'
 import { useTranslation } from 'react-i18next'
@@ -71,6 +72,7 @@ export default function BlazeCoreEditorAdapter() {
   const [protectedDraft, setProtectedDraft] = useState('[]')
   const [inboundPreview, setInboundPreview] = useState<NativeInboundSnapshot | null>(null)
   const [routingGraphPreview, setRoutingGraphPreview] = useState<NativeRoutingGraph | null>(null)
+  const [antiDpiPreview, setAntiDpiPreview] = useState<NativeAntiDpiOverview | null>(null)
   const [previewing, setPreviewing] = useState(false)
   const protectedJsonDirty = protectedBase !== null && protectedDraft !== protectedBase.text
   const protectedEntries = useMemo(() => {
@@ -102,6 +104,7 @@ export default function BlazeCoreEditorAdapter() {
       setProtectedBase(previous => previous?.revision === next.revision ? previous : null)
       setInboundPreview(null)
       setRoutingGraphPreview(null)
+      setAntiDpiPreview(null)
       if (!nameTouched.current) setNameDraft(next.name)
     }
     catch { setLoadError(true) }
@@ -237,6 +240,7 @@ export default function BlazeCoreEditorAdapter() {
         protected_entries: Record<string, unknown>[]
         inbounds: NativeInboundSnapshot
         routing_graph: NativeRoutingGraph
+        anti_dpi: NativeAntiDpiOverview
       }>(url + '/editor-document/preview', {
         method: 'POST',
         body: blazeEditorDocumentPayload(saved.revision, null, nextChanges, null),
@@ -250,6 +254,7 @@ export default function BlazeCoreEditorAdapter() {
       setProtectedDraft(draftText)
       setInboundPreview(preview.inbounds)
       setRoutingGraphPreview(preview.routing_graph)
+      setAntiDpiPreview(preview.anti_dpi)
       return true
     } catch (reason) {
       const status = (reason as { status?: number }).status
@@ -267,8 +272,12 @@ export default function BlazeCoreEditorAdapter() {
     previewDocumentChanges(stageBlazeGroup(changes, change, savedPolicy)), [previewDocumentChanges, changes])
   const stageEntryRemove = useCallback((change: BlazeNativeEntryChange) =>
     previewDocumentChanges(stageBlazeEntry(changes, change), 'nativeEntryRemoveBlocked'), [previewDocumentChanges, changes])
+  const stageEntryChange = useCallback((change: BlazeEntryChange) =>
+    previewDocumentChanges(stageBlazeEntry(changes, change)), [previewDocumentChanges, changes])
   const stageEgress = useCallback((change: BlazeEgressChange) =>
     previewDocumentChanges(stageBlazeEgress(changes, change)), [previewDocumentChanges, changes])
+  const stageAntiDpi = useCallback((change: BlazeAntiDpiChange) =>
+    previewDocumentChanges(stageBlazeAntiDpi(changes, change), 'antiDpiFailed'), [previewDocumentChanges, changes])
 
   function discardDocument() {
     if (!saved || savingDocument || previewing || editorDirty) return
@@ -279,6 +288,7 @@ export default function BlazeCoreEditorAdapter() {
     setProtectedDraft(protectedOriginal?.text ?? '[]')
     setInboundPreview(null)
     setRoutingGraphPreview(null)
+    setAntiDpiPreview(null)
   }
 
   async function saveDocument() {
@@ -301,6 +311,7 @@ export default function BlazeCoreEditorAdapter() {
       setProtectedDraft('[]')
       setInboundPreview(null)
       setRoutingGraphPreview(null)
+      setAntiDpiPreview(null)
       setSaved({ ...saved, ...updated })
       setNameDraft(updated.name)
       toast.success(tr('documentSaved'))
@@ -355,9 +366,9 @@ export default function BlazeCoreEditorAdapter() {
       onCreateTemplate={startNativeTemplate} onNavigateRouting={() => selectTab('routing')}
       onNavigatePresets={openPresetForOutbound}
       disableImmediateWrites={dirty || previewing} disableStaging={protectedJsonDirty || previewing}
-      draftGraph={routingGraphPreview} stagedGroupPolicies={changes.groups}
+      draftGraph={routingGraphPreview} draftAntiDpi={antiDpiPreview} stagedGroupPolicies={changes.groups}
       onStageGroupPolicy={stageGroup} onStageEntryRemove={stageEntryRemove}
-      onStageEgress={stageEgress} onDirtyChange={setEditorDirty} onSaved={() => void load()} />}
+      onStageEgress={stageEgress} onStageAntiDpi={stageAntiDpi} onDirtyChange={setEditorDirty} />}
     {saved && !loadError && tab === 'routing' && <BlazeCoreRoutingSection key={saved.id}
       configId={saved.id} revision={saved.revision} canEdit={canEdit} saving={savingDocument}
       draftGraph={routingGraphPreview} onNavigateOutbounds={() => selectTab('outbounds')}
@@ -386,10 +397,10 @@ export default function BlazeCoreEditorAdapter() {
     {saved && !loadError && tab === 'advanced' && <BlazeCoreNativeTemplatesSection
       configId={saved.id} revision={saved.revision} canEdit={canEdit}
       initialTemplate={NATIVE_TEMPLATE_TYPES.find(value => value === params.get('template'))}
-      protectedSnapshot={protectedBase} protectedDraft={protectedDraft}
+      protectedSnapshot={protectedBase} protectedDraft={protectedDraft} draftGraph={routingGraphPreview}
       onProtectedSnapshot={acceptProtectedSnapshot} onProtectedDraftChange={setProtectedDraft}
-      disableImmediateWrites={dirty}
-      onDirtyChange={setEditorDirty} onSaved={() => void load()} />}
+      disableStaging={protectedJsonDirty || previewing}
+      onDirtyChange={setEditorDirty} onStageEntryChange={stageEntryChange} />}
     {saved && !loadError && tab === 'assignments' && canReadNodes && <section className="space-y-3" aria-label="Использование конфигурации">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-medium">{tr('pageAssignedTitle')}</h2>
