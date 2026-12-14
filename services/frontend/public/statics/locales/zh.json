@@ -3258,6 +3258,7 @@
     "presetField_reality_user_id": "VLESS 用户 UUID",
     "tlsPairAlreadyBound": "此 TLS 目标已有受保护绑定。若要选择另一证书，请先解除现有绑定。",
     "tlsPairCreatePermission": "准备可复用 TLS 块需要创建 Core 的权限。仍可通过上方选择器使用已有块。",
+    "tlsPairUnsavedDraft": "创建新的 TLS 块之前，请先保存或放弃当前文档的未保存更改。",
     "tlsPairHeading": "TLS 证书资源",
     "tlsPairDescription": "选择现有 TLS 目标并准备可复用的受保护证书与私钥组合。只有明确应用到 Node 时 Backend 才解析私钥；TLS 资源轮换无需修改 Core。",
     "tlsPairChooseTarget": "TLS 目标",

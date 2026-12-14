@@ -61,11 +61,12 @@ export type NativePresetAttachPreview = {
 /** A binding selector inside the original PasarGuard editor, not another catalog.
  * Secret-bearing block bodies remain encrypted and never enter browser state. */
 export function BlazeCorePresetsSection({ configId, revision, canEdit, draftWorkspace, onStageBinding,
-  onPreviewBinding, onPendingChange, initialTargetName, initialFieldPath, initialIntent, canCreateBlock }: {
+  onPreviewBinding, onPendingChange, initialTargetName, initialFieldPath, initialIntent, canCreateBlock, documentDirty }: {
   configId: string
   revision: number
   canEdit: boolean
   canCreateBlock: boolean
+  documentDirty: boolean
   draftWorkspace: NativePresetWorkspace | null
   onStageBinding: (change: BlazePresetBindingChange) => Promise<boolean>
   onPreviewBinding: (change: Extract<BlazePresetBindingChange, { operation: 'preset_binding_attach' }>) =>
@@ -104,6 +105,7 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, draftWork
   const serverStale = !workspace || workspace.revision !== revision
   const workspaceReady = !!draftWorkspace || (!loading && !error)
   const canMutate = canEdit && !serverStale && workspaceReady && !pending && !previewLoading && !tlsPreparing
+  const canPrepareTlsBlock = canMutate && canCreateBlock && !documentDirty
 
   const refresh = useCallback(async () => {
     const current = ++request.current
@@ -173,7 +175,7 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, draftWork
   })
 
   async function prepareTlsPair(resource: CoreTlsResource) {
-    if (!canMutate || !canCreateBlock || !tlsTargetSlot || tlsAlreadyBound) return
+    if (!canPrepareTlsBlock || !tlsTargetSlot || tlsAlreadyBound) return
     setTlsPreparing(true)
     setPreview(null)
     try {
@@ -384,6 +386,9 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, draftWork
         {!canCreateBlock && canEdit && <p className="text-xs text-muted-foreground">
           {tr('tlsPairCreatePermission')}
         </p>}
+        {canCreateBlock && documentDirty && canEdit && <p className="text-xs text-muted-foreground">
+          {tr('tlsPairUnsavedDraft')}
+        </p>}
         {tlsLoading && <p role="status" className="text-xs text-muted-foreground">{t('coreEditor.tlsResources.loading')}</p>}
         {tlsError && <p role="alert" className="text-xs text-destructive">{t('coreEditor.tlsResources.failed')}</p>}
         {!tlsLoading && !tlsError && certificates.length === 0 &&
@@ -400,7 +405,7 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, draftWork
             </SelectItem>)}</SelectContent>
           </Select>
         </label> : <p className="text-xs text-muted-foreground">{tr('tlsPairNoTarget')}</p>}
-        <CoreTlsResourceList resources={certificates} busy={tlsPreparing} disabled={!canMutate || !canCreateBlock ||
+        <CoreTlsResourceList resources={certificates} busy={tlsPreparing} disabled={!canPrepareTlsBlock ||
           !tlsTargetSlot || tlsAlreadyBound || tlsLoading || tlsError}
           actionLabel={tr('tlsPairPrepare')} actionPendingLabel={tr('tlsPairPreparing')}
           expiresLabel={tr('tlsPairExpires')} onAction={cert => { void prepareTlsPair(cert) }} />

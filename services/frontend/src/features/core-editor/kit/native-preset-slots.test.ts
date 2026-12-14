@@ -109,10 +109,23 @@ test('Native TLS target locations are safe indexed slots suitable for a guarded 
   assert.ok(ui.includes('canCreateBlock'))
   assert.ok(ui.includes('tlsAlreadyBound'))
   assert.ok(ui.includes('tlsPairCreatePermission'))
+  assert.ok(ui.includes('tlsPairUnsavedDraft'))
+  assert.ok(ui.includes('const canPrepareTlsBlock = canMutate && canCreateBlock && !documentDirty'))
+  assert.ok(ui.includes("{!canCreateBlock && canEdit && <p"))
+  assert.ok(ui.includes("{canCreateBlock && documentDirty && canEdit && <p"))
   const route = readFileSync('src/features/core-editor/routes/blazecore-editor-adapter.tsx', 'utf8')
-  assert.ok(route.includes('canCreateBlock={canCreateBlock && !dirty}'))
+  assert.ok(route.includes('canCreateBlock={canCreateBlock} documentDirty={dirty}'))
 })
 
+
+test('Draft and permission TLS notices are separately localized', () => {
+  for (const language of ['ru', 'en', 'fa', 'zh']) {
+    const labels = JSON.parse(readFileSync(`public/statics/locales/${language}.json`, 'utf8')).coreEditor.blaze
+    assert.ok(labels.tlsPairUnsavedDraft?.trim(), `${language}: missing draft notice`)
+    assert.ok(labels.tlsPairCreatePermission?.trim(), `${language}: missing permission notice`)
+    assert.notEqual(labels.tlsPairUnsavedDraft, labels.tlsPairCreatePermission)
+  }
+})
 
 test('Xray and BlazeCore share metadata-only TLS inventory with separate owner operations', () => {
   const component = readFileSync('src/features/core-editor/components/shared/core-tls-resource-catalog.tsx', 'utf8')

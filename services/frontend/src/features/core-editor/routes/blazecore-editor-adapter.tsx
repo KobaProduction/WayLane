@@ -404,7 +404,7 @@ export default function BlazeCoreEditorAdapter() {
       stagedRoutes={changes.routing} onStageRoute={stageRoute}
       onDirtyChange={setEditorDirty} />}
     {saved && !loadError && tab === 'presets' && <BlazeCorePresetsSection
-      configId={saved.id} revision={saved.revision} canEdit={canEdit} canCreateBlock={canCreateBlock && !dirty}
+      configId={saved.id} revision={saved.revision} canEdit={canEdit} canCreateBlock={canCreateBlock} documentDirty={dirty}
       draftWorkspace={presetWorkspacePreview} onStageBinding={stagePresetBinding}
       onPreviewBinding={previewPresetBinding}
       initialTargetName={params.get('presetTarget')}

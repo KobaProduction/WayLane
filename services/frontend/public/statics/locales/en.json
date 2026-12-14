@@ -3305,6 +3305,7 @@
     "presetField_reality_user_id": "VLESS user UUID",
     "tlsPairAlreadyBound": "This TLS target already has a protected binding. Detach it before selecting a different certificate.",
     "tlsPairCreatePermission": "Creating reusable TLS blocks requires the Core create permission. Existing compatible blocks can still be selected above.",
+    "tlsPairUnsavedDraft": "Save or discard the current document draft before preparing a new TLS block.",
     "tlsPairHeading": "TLS certificate resources",
     "tlsPairDescription": "Select an existing TLS target and prepare a reusable protected certificate pair. The certificate and private key are resolved only inside Backend on explicit Node apply. The TLS resource may rotate without changing this Core.",
     "tlsPairChooseTarget": "TLS target",
