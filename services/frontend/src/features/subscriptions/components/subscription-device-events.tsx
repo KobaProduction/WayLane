@@ -197,7 +197,11 @@ export function SubscriptionDeviceEvents({ webhookEnabled, canUpdate }: Props) {
               ))
               : visibleEvents.map(event => (
                 <TableRow key={event.id} className="cursor-pointer" onClick={() => setDetailEvent(event)}>
-                  <TableCell className="font-medium">{t(`subscriptionDeviceEvents.ui.eventKind.${event.event_type}`, { defaultValue: deviceEventLabel(event.event_type) })}</TableCell>
+                  <TableCell className="font-medium">
+                    <Button type="button" variant="link" className="h-auto max-w-full justify-start p-0 text-left text-sm font-medium" onClick={clickEvent => { clickEvent.stopPropagation(); setDetailEvent(event) }}>
+                      {t(`subscriptionDeviceEvents.ui.eventKind.${event.event_type}`, { defaultValue: deviceEventLabel(event.event_type) })}
+                    </Button>
+                  </TableCell>
                   <TableCell>{statusBadge(event.status)}</TableCell>
                   <TableCell className="tabular-nums">{event.attempts}/10</TableCell>
                   <TableCell className="text-xs text-muted-foreground">{formatDate(event.created_at)}</TableCell>

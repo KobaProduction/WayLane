@@ -114,7 +114,9 @@ export function SubscriptionApplicationsSection({
                       <PlatformIcon platform={row.application.platform} />
                     </span>
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-medium">{row.application.name || t('settings.subscriptions.applications.application')}</p>
+                      <Button type="button" variant="link" className="h-auto max-w-full justify-start p-0 text-left text-sm font-medium" onClick={event => { event.stopPropagation(); setDetailRow(row) }}>
+                        <span className="truncate">{row.application.name || t('settings.subscriptions.applications.application')}</span>
+                      </Button>
                       <p className="text-xs text-muted-foreground">{platformLabel(row.application.platform)}</p>
                     </div>
                   </div>
@@ -197,8 +199,8 @@ export function SubscriptionApplicationsSection({
                 [t('settings.subscriptions.applications.name'), detailRow.application.name],
                 [t('settings.subscriptions.applications.platform'), platformLabel(detailRow.application.platform)],
                 [t('settings.subscriptions.applications.importUrl'), detailRow.application.import_url || '—'],
-                [t('settings.subscriptions.applications.recommended'), detailRow.application.recommended ? t('yes', { defaultValue: 'Yes' }) : t('no', { defaultValue: 'No' })],
-                [t('settings.subscriptions.applications.showWhenHwidEnabled'), detailRow.application.show_when_hwid_enabled ? t('yes', { defaultValue: 'Yes' }) : t('no', { defaultValue: 'No' })],
+                [t('settings.subscriptions.applications.recommended'), detailRow.application.recommended ? t('subscriptionAccess.ui.webhooks.statusEnabled') : t('subscriptionAccess.ui.webhooks.statusDisabled')],
+                [t('settings.subscriptions.applications.showWhenHwidEnabled'), detailRow.application.show_when_hwid_enabled ? t('subscriptionAccess.ui.webhooks.statusEnabled') : t('subscriptionAccess.ui.webhooks.statusDisabled')],
               ].map(([label, value]) => (
                 <div key={label} className="grid gap-1 px-3 py-2 sm:grid-cols-[12rem_minmax(0,1fr)]">
                   <dt className="text-muted-foreground">{label}</dt>
@@ -219,6 +221,7 @@ export function SubscriptionApplicationsSection({
             </dl>
           )}
           <DialogFooter>
+            <Button type="button" variant="destructive" className="sm:mr-auto" onClick={() => { if (detailRow) { setDeleteIndex(detailRow.index); setDetailRow(null) } }}>{t('delete')}</Button>
             <Button type="button" variant="outline" onClick={() => setDetailRow(null)}>{t('subscriptionAccess.ui.close')}</Button>
             <Button type="button" onClick={() => detailRow && openEdit(detailRow.index)}>{t('edit')}</Button>
           </DialogFooter>

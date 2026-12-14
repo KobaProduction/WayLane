@@ -174,7 +174,17 @@ export function SubscriptionRulesSection({
             {visibleRows.map(row => (
               <TableRow key={row.rowId} className="cursor-pointer" onClick={() => setDetailRow(row)}>
                 <TableCell className="tabular-nums text-muted-foreground">{row.index + 1}</TableCell>
-                <TableCell><code dir="ltr" className="block max-w-[34rem] truncate text-xs">{row.pattern}</code></TableCell>
+                <TableCell>
+                  <Button
+                    type="button"
+                    variant="link"
+                    dir="ltr"
+                    className="h-auto w-full max-w-[34rem] justify-start p-0 text-left font-mono text-xs font-normal"
+                    onClick={event => { event.stopPropagation(); setDetailRow(row) }}
+                  >
+                    <span className="block min-w-0 truncate">{row.pattern}</span>
+                  </Button>
+                </TableCell>
                 <TableCell><Badge variant="outline">{formatLabel(row.target)}</Badge></TableCell>
                 <TableCell>
                   {Object.keys(row.response_headers || {}).length
@@ -283,6 +293,12 @@ export function SubscriptionRulesSection({
             </dl>
           )}
           <DialogFooter>
+            <Button
+              type="button"
+              variant="destructive"
+              className="sm:mr-auto"
+              onClick={() => { if (detailRow) { setDeleteIndex(detailRow.index); setDetailRow(null) } }}
+            >{t('delete')}</Button>
             <Button type="button" variant="outline" onClick={() => setDetailRow(null)}>{t('subscriptionAccess.ui.close')}</Button>
             <Button type="button" onClick={() => detailRow && openEdit(detailRow)}>{t('edit')}</Button>
           </DialogFooter>

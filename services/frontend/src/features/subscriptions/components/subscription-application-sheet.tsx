@@ -94,7 +94,7 @@ export function SubscriptionApplicationSheet({
         </DialogHeader>
 
         <Form {...form}>
-          <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+          <form onSubmit={event => { event.stopPropagation(); void submit(event) }} className="flex min-h-0 flex-1 flex-col">
             <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-4">
               <div className="grid gap-4 sm:grid-cols-2">
                 <FormField

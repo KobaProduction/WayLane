@@ -322,7 +322,9 @@ export function SubscriptionWebhooks() {
               <TableBody>
                 {rows.map(row => (
                   <TableRow key={row.key} className="cursor-pointer" onClick={() => setDetailRow(row)}>
-                    <TableCell className="font-medium">{row.title}</TableCell>
+                    <TableCell className="font-medium">
+                      <Button type="button" variant="link" className="h-auto max-w-full justify-start p-0 text-left text-sm font-medium" onClick={event => { event.stopPropagation(); setDetailRow(row) }}>{row.title}</Button>
+                    </TableCell>
                     <TableCell>
                       <code dir="ltr" className="block max-w-[20rem] truncate text-xs">{endpointHost(row.url)}</code>
                     </TableCell>

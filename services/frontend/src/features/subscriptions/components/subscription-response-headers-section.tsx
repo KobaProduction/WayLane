@@ -136,7 +136,11 @@ export function SubscriptionResponseHeadersSection({ form }: Props) {
           <TableBody>
             {visibleRows.map(row => (
               <TableRow key={row.id} className="cursor-pointer" onClick={() => setDetailRow(row)}>
-                <TableCell><code dir="ltr" className="rounded bg-muted px-1.5 py-0.5 text-xs">{row.name}</code></TableCell>
+                <TableCell>
+                  <Button type="button" variant="link" dir="ltr" className="h-auto max-w-full p-0 text-left font-mono text-xs font-normal" onClick={event => { event.stopPropagation(); setDetailRow(row) }}>
+                    <code className="max-w-[14rem] truncate rounded bg-muted px-1.5 py-0.5">{row.name}</code>
+                  </Button>
+                </TableCell>
                 <TableCell className="max-w-[32rem] truncate">{row.value || <span className="text-muted-foreground">—</span>}</TableCell>
                 <TableCell className="text-right" onClick={event => event.stopPropagation()}>
                   <DropdownMenu>
@@ -213,6 +217,7 @@ export function SubscriptionResponseHeadersSection({ form }: Props) {
             </dl>
           )}
           <DialogFooter>
+            <Button type="button" variant="destructive" className="sm:mr-auto" onClick={() => { if (detailRow) { setDeleteName(detailRow.name); setDetailRow(null) } }}>{t('delete')}</Button>
             <Button type="button" variant="outline" onClick={() => setDetailRow(null)}>{t('subscriptionAccess.ui.close')}</Button>
             <Button type="button" onClick={() => detailRow && openEdit(detailRow)}>{t('edit')}</Button>
           </DialogFooter>

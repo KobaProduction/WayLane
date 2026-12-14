@@ -338,10 +338,31 @@ empty response rules outside the multi-column table, uses compact mobile
 webhook rows with visible view/edit controls, removes redundant response
 containers and corrects notification and boolean-status labels. Isolated
 FastAPI/Vite DOM and webhook detail/editor interactions were rechecked
-without saving to the shared DEV. Final visual acceptance of the new patch
-on Koba DEV, screenshots of the local HMR page (CDP capture timed out),
-multi-page pagination, CJK font rendering and real client refresh remain
-**pending**.
+without saving to the shared DEV. Revision `28a7ac8` was subsequently
+deployed to Frontend DEV: GitHub `verify` and `image` checks passed,
+Coolify reported healthy, and authenticated desktop/390px mobile screenshots
+confirmed the response-rule empty state and mobile webhook actions.
+Backend DEV did not redeploy. Full multi-page coverage across every list,
+CJK font rendering and real client refresh remain **pending**.
+
+**2026-12-14 continued local CRUD/pagination acceptance:** Internal Playwright
+on the standalone FastAPI/Vite environment added five temporary delivery
+rules to the six existing rules, verified page 1 (`1–10 / 11`), page 2
+(`11–11 / 11`), disabled boundary controls, and a 20-item page returning
+to `1–11 / 11`. The uncommitted draft was discarded. A separate delivery
+rule was created, viewed, edited, explicitly saved and checked after reload,
+then deleted with confirmation and saved; the original six rules remained.
+The application editor exposed a real defect: submitting its nested form
+also invoked the parent subscription settings form through the React Dialog
+portal, incorrectly marking the app draft saved. Stopping submit propagation
+restored explicit Save/Cancel behavior. A temporary application was then
+created, saved, reloaded, edited, saved/reloaded and deleted with confirmation;
+the local application list returned to empty. Desktop and 390px mobile
+checks also confirmed keyboard `Enter` access to an application detail,
+localized boolean status, and a nine-entry default application list
+loaded only as a disposable draft. No new automated tests were added.
+Other list datasets beyond one page, real client imports, external receiver
+interoperability and production acceptance are still separate gates.
 
 **Visual QA caveat:** the local Internal Chromium rendered Chinese glyphs as
 missing-font boxes in desktop and mobile screenshots, although DOM text and
