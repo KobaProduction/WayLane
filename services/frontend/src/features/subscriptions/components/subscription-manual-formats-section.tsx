@@ -1,177 +1,74 @@
-import type { SubscriptionSettingsForm } from './subscription-settings-schema'
+import type { SubscriptionFormInput, SubscriptionSettingsForm } from './subscription-settings-schema'
+import type { ReactNode } from 'react'
+import { SubscriptionInfoHint } from './subscription-info-hint'
 import { WireguardIcon, XrayIcon, SingboxIcon, MihomoIcon } from '@/components/icons/format-icons'
-import { FormControl, FormDescription, FormField, FormItem, FormLabel } from '@/components/ui/form'
 import { Switch } from '@/components/ui/switch'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Cat, Code, GlobeLock, ListTree } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+
+type FormatKey = keyof NonNullable<SubscriptionFormInput['manual_sub_request']>
+type FormatOption = { key: FormatKey; label: string; description: string; icon: ReactNode }
 
 export interface SubscriptionManualFormatsSectionProps {
   form: SubscriptionSettingsForm
 }
 
+const formats: FormatOption[] = [
+  { key: 'links', label: 'links', description: 'linksDescription', icon: <ListTree className="size-4" /> },
+  { key: 'links_base64', label: 'linksBase64', description: 'linksBase64Description', icon: <Code className="size-4" /> },
+  { key: 'xray', label: 'xray', description: 'xrayDescription', icon: <XrayIcon className="size-4" /> },
+  { key: 'wireguard', label: 'wireguard', description: 'wireguardDescription', icon: <WireguardIcon className="size-4" /> },
+  { key: 'sing_box', label: 'singBox', description: 'singBoxDescription', icon: <SingboxIcon className="size-4" /> },
+  { key: 'clash', label: 'clash', description: 'clashDescription', icon: <Cat className="size-4" /> },
+  { key: 'clash_meta', label: 'clashMeta', description: 'clashMetaDescription', icon: <MihomoIcon className="size-4" /> },
+  { key: 'outline', label: 'outline', description: 'outlineDescription', icon: <GlobeLock className="size-4" /> },
+]
+
 export function SubscriptionManualFormatsSection({ form }: SubscriptionManualFormatsSectionProps) {
   const { t } = useTranslation()
+  const manualFormats = form.watch('manual_sub_request')
 
   return (
-    <div className="space-y-3">
-      <div className="space-y-1">
-        <h3 className="flex items-center gap-2 text-base font-semibold sm:text-lg">{t('settings.subscriptions.formats.title')}</h3>
-        <p className="text-muted-foreground text-xs sm:text-sm">{t('settings.subscriptions.formats.description')}</p>
+    <section className="space-y-4" data-testid="subscription-manual-formats">
+      <div className="flex items-center gap-2">
+        <h3 className="text-base font-semibold">{t('settings.subscriptions.formats.title')}</h3>
+        <SubscriptionInfoHint content={t('settings.subscriptions.formats.description')} />
       </div>
-
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 lg:gap-6">
-        <FormField
-          control={form.control}
-          name="manual_sub_request.links"
-          render={({ field }) => (
-            <FormItem className="bg-card hover:bg-accent/50 flex flex-row items-center justify-between space-y-0 rounded-lg border p-3 transition-colors sm:p-4">
-              <div className="space-y-0.5">
-                <FormLabel className="flex cursor-pointer items-center gap-2 text-xs font-medium sm:text-sm">
-                  <ListTree className="h-4 w-4" />
-                  {t('settings.subscriptions.formats.links')}
-                </FormLabel>
-                <FormDescription className="text-muted-foreground text-xs">{t('settings.subscriptions.formats.linksDescription')}</FormDescription>
-              </div>
-              <FormControl>
-                <Switch checked={field.value} onCheckedChange={field.onChange} />
-              </FormControl>
-            </FormItem>
-          )}
-        />
-
-        <FormField
-          control={form.control}
-          name="manual_sub_request.links_base64"
-          render={({ field }) => (
-            <FormItem className="bg-card hover:bg-accent/50 flex flex-row items-center justify-between space-y-0 rounded-lg border p-3 transition-colors sm:p-4">
-              <div className="space-y-0.5">
-                <FormLabel className="flex cursor-pointer items-center gap-2 text-xs font-medium sm:text-sm">
-                  <Code className="h-4 w-4" />
-                  {t('settings.subscriptions.formats.linksBase64')}
-                </FormLabel>
-                <FormDescription className="text-muted-foreground text-xs">{t('settings.subscriptions.formats.linksBase64Description')}</FormDescription>
-              </div>
-              <FormControl>
-                <Switch checked={field.value} onCheckedChange={field.onChange} />
-              </FormControl>
-            </FormItem>
-          )}
-        />
-
-        <FormField
-          control={form.control}
-          name="manual_sub_request.xray"
-          render={({ field }) => (
-            <FormItem className="bg-card hover:bg-accent/50 flex flex-row items-center justify-between space-y-0 rounded-lg border p-3 transition-colors sm:p-4">
-              <div className="space-y-0.5">
-                <FormLabel className="flex cursor-pointer items-center gap-2 text-xs font-medium sm:text-sm">
-                  <XrayIcon className="h-4 w-4" />
-                  {t('settings.subscriptions.formats.xray')}
-                </FormLabel>
-                <FormDescription className="text-muted-foreground text-xs">{t('settings.subscriptions.formats.xrayDescription')}</FormDescription>
-              </div>
-              <FormControl>
-                <Switch checked={field.value} onCheckedChange={field.onChange} />
-              </FormControl>
-            </FormItem>
-          )}
-        />
-
-        <FormField
-          control={form.control}
-          name="manual_sub_request.wireguard"
-          render={({ field }) => (
-            <FormItem className="bg-card hover:bg-accent/50 flex flex-row items-center justify-between space-y-0 rounded-lg border p-3 transition-colors sm:p-4">
-              <div className="space-y-0.5">
-                <FormLabel className="flex cursor-pointer items-center gap-2 text-xs font-medium sm:text-sm">
-                  <WireguardIcon className="h-4 w-4" />
-                  {t('settings.subscriptions.formats.wireguard')}
-                </FormLabel>
-                <FormDescription className="text-muted-foreground text-xs">{t('settings.subscriptions.formats.wireguardDescription')}</FormDescription>
-              </div>
-              <FormControl>
-                <Switch checked={field.value} onCheckedChange={field.onChange} />
-              </FormControl>
-            </FormItem>
-          )}
-        />
-
-        <FormField
-          control={form.control}
-          name="manual_sub_request.sing_box"
-          render={({ field }) => (
-            <FormItem className="bg-card hover:bg-accent/50 flex flex-row items-center justify-between space-y-0 rounded-lg border p-3 transition-colors sm:p-4">
-              <div className="space-y-0.5">
-                <FormLabel className="flex cursor-pointer items-center gap-2 text-xs font-medium sm:text-sm">
-                  <SingboxIcon className="h-4 w-4" />
-                  {t('settings.subscriptions.formats.singBox')}
-                </FormLabel>
-                <FormDescription className="text-muted-foreground text-xs">{t('settings.subscriptions.formats.singBoxDescription')}</FormDescription>
-              </div>
-              <FormControl>
-                <Switch checked={field.value} onCheckedChange={field.onChange} />
-              </FormControl>
-            </FormItem>
-          )}
-        />
-
-        <FormField
-          control={form.control}
-          name="manual_sub_request.clash"
-          render={({ field }) => (
-            <FormItem className="bg-card hover:bg-accent/50 flex flex-row items-center justify-between space-y-0 rounded-lg border p-3 transition-colors sm:p-4">
-              <div className="space-y-0.5">
-                <FormLabel className="flex cursor-pointer items-center gap-2 text-xs font-medium sm:text-sm">
-                  <Cat className="h-4 w-4" />
-                  {t('settings.subscriptions.formats.clash')}
-                </FormLabel>
-                <FormDescription className="text-muted-foreground text-xs">{t('settings.subscriptions.formats.clashDescription')}</FormDescription>
-              </div>
-              <FormControl>
-                <Switch checked={field.value} onCheckedChange={field.onChange} />
-              </FormControl>
-            </FormItem>
-          )}
-        />
-
-        <FormField
-          control={form.control}
-          name="manual_sub_request.clash_meta"
-          render={({ field }) => (
-            <FormItem className="bg-card hover:bg-accent/50 flex flex-row items-center justify-between space-y-0 rounded-lg border p-3 transition-colors sm:p-4">
-              <div className="space-y-0.5">
-                <FormLabel className="flex cursor-pointer items-center gap-2 text-xs font-medium sm:text-sm">
-                  <MihomoIcon className="h-4 w-4" />
-                  {t('settings.subscriptions.formats.clashMeta')}
-                </FormLabel>
-                <FormDescription className="text-muted-foreground text-xs">{t('settings.subscriptions.formats.clashMetaDescription')}</FormDescription>
-              </div>
-              <FormControl>
-                <Switch checked={field.value} onCheckedChange={field.onChange} />
-              </FormControl>
-            </FormItem>
-          )}
-        />
-
-        <FormField
-          control={form.control}
-          name="manual_sub_request.outline"
-          render={({ field }) => (
-            <FormItem className="bg-card hover:bg-accent/50 flex flex-row items-center justify-between space-y-0 rounded-lg border p-3 transition-colors sm:p-4">
-              <div className="space-y-0.5">
-                <FormLabel className="flex cursor-pointer items-center gap-2 text-xs font-medium sm:text-sm">
-                  <GlobeLock className="h-4 w-4" />
-                  {t('settings.subscriptions.formats.outline')}
-                </FormLabel>
-                <FormDescription className="text-muted-foreground text-xs">{t('settings.subscriptions.formats.outlineDescription')}</FormDescription>
-              </div>
-              <FormControl>
-                <Switch checked={field.value} onCheckedChange={field.onChange} />
-              </FormControl>
-            </FormItem>
-          )}
-        />
+      <div className="overflow-hidden rounded-md border">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t('settings.subscriptions.formats.format', { defaultValue: 'Format' })}</TableHead>
+              <TableHead className="w-[120px] text-right">{t('enabled', { defaultValue: 'Enabled' })}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {formats.map(format => {
+              const label = t(`settings.subscriptions.formats.${format.label}`)
+              const enabled = manualFormats?.[format.key] ?? true
+              return (
+                <TableRow key={format.key}>
+                  <TableCell>
+                    <div className="flex items-center gap-2">
+                      <span className="text-muted-foreground">{format.icon}</span>
+                      <span className="font-medium">{label}</span>
+                      <SubscriptionInfoHint content={t(`settings.subscriptions.formats.${format.description}`)} />
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <Switch
+                      checked={enabled}
+                      onCheckedChange={checked => form.setValue(`manual_sub_request.${format.key}`, checked, { shouldDirty: true, shouldValidate: true })}
+                      aria-label={label}
+                    />
+                  </TableCell>
+                </TableRow>
+              )
+            })}
+          </TableBody>
+        </Table>
       </div>
-    </div>
+    </section>
   )
 }

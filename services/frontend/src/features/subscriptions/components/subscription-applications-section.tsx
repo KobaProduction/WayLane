@@ -1,95 +1,259 @@
-import { SortableApplication } from '@/features/subscriptions/components/sortable-application'
-import type { SubscriptionSettingsForm, SubscriptionApplicationFormData, SubscriptionFormData } from '@/features/subscriptions/components/subscription-settings-schema'
+import { SubscriptionApplicationSheet } from '@/features/subscriptions/components/subscription-application-sheet'
+import { SubscriptionInfoHint } from '@/features/subscriptions/components/subscription-info-hint'
+import { SubscriptionTablePagination } from '@/features/subscriptions/components/subscription-table-pagination'
+import { platformOptions, PlatformIcon } from '@/features/subscriptions/components/subscription-application-shared'
+import type { SubscriptionApplicationFormData } from '@/features/subscriptions/components/subscription-settings-schema'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { closestCenter, DndContext, DragEndEvent } from '@dnd-kit/core'
-import { rectSortingStrategy, SortableContext } from '@dnd-kit/sortable'
-import { Plus, RotateCcw, Settings } from 'lucide-react'
-import type { ComponentProps } from 'react'
-import type { FieldArrayWithId } from 'react-hook-form'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { MoreHorizontal, Plus, RotateCcw } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-const PLATFORM_KEYS = ['ios', 'android', 'windows', 'macos', 'linux', 'appletv', 'androidtv'] as const
+type ApplicationField = { id: string }
+type ApplicationRow = { id: string; index: number; application: SubscriptionApplicationFormData }
 
-type DndContextSensors = NonNullable<ComponentProps<typeof DndContext>['sensors']>
-
-export interface SubscriptionApplicationsSectionProps {
-  form: SubscriptionSettingsForm
-  applicationFields: FieldArrayWithId<SubscriptionFormData, 'applications'>[]
-  sensors: DndContextSensors
-  onDragEnd: (event: DragEndEvent) => void
+type Props = {
+  applicationFields: ApplicationField[]
+  applications: SubscriptionApplicationFormData[]
+  onMove: (from: number, to: number) => void
   onLoadOrReset: () => void
-  onAddApplication: () => void
-  onRemoveApplication: (index: number) => void
+  onAdd: (application: SubscriptionApplicationFormData) => void
+  onUpdate: (index: number, application: SubscriptionApplicationFormData) => void
+  onRemove: (index: number) => void
+  isSaving: boolean
 }
 
-export function SubscriptionApplicationsSection({ form, applicationFields, sensors, onDragEnd, onLoadOrReset, onAddApplication, onRemoveApplication }: SubscriptionApplicationsSectionProps) {
+export function SubscriptionApplicationsSection({
+  applicationFields,
+  applications,
+  onMove,
+  onLoadOrReset,
+  onAdd,
+  onUpdate,
+  onRemove,
+  isSaving,
+}: Props) {
   const { t } = useTranslation()
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [editingIndex, setEditingIndex] = useState<number | null>(null)
+  const [detailRow, setDetailRow] = useState<ApplicationRow | null>(null)
+  const [deleteIndex, setDeleteIndex] = useState<number | null>(null)
+  const [resetOpen, setResetOpen] = useState(false)
+  const [pageIndex, setPageIndex] = useState(0)
+  const [pageSize, setPageSize] = useState(10)
+
+  const rows = useMemo<ApplicationRow[]>(() => applications.map((application, index) => ({
+    id: applicationFields[index]?.id ?? String(index),
+    index,
+    application,
+  })), [applications, applicationFields])
+  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize))
+  const currentPage = Math.min(pageIndex, pageCount - 1)
+  const visibleRows = rows.slice(currentPage * pageSize, (currentPage + 1) * pageSize)
+
+  const platformLabel = (platform: string) => {
+    const option = platformOptions.find(item => item.value === platform)
+    return option ? t(option.label) : platform
+  }
+
+  const openCreate = () => {
+    setEditingIndex(null)
+    setEditorOpen(true)
+  }
+
+  const openEdit = (index: number) => {
+    if (!applications[index]) return
+    setEditingIndex(index)
+    setDetailRow(null)
+    setEditorOpen(true)
+  }
+
+  const selectedApplication = editingIndex === null ? undefined : applications[editingIndex]
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
-        <div className="min-w-0 flex-1 space-y-1">
-          <h3 className="flex flex-wrap items-center gap-2 text-base font-semibold sm:text-lg">
-            {t('settings.subscriptions.applications.title')}
-            {applicationFields.length > 0 && (
-              <Badge variant="secondary" className="ml-2 shrink-0">
-                {applicationFields.length}
-              </Badge>
-            )}
-          </h3>
-          <p className="text-muted-foreground text-xs sm:text-sm">{t('settings.subscriptions.applications.description')}</p>
+    <section className="space-y-4" data-testid="subscription-applications">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <h3 className="text-base font-semibold">{t('settings.subscriptions.applications.title')}</h3>
+          <Badge variant="secondary">{applications.length}</Badge>
+          <SubscriptionInfoHint content={t('settings.subscriptions.applications.description')} />
         </div>
-        <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center sm:gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={onLoadOrReset} className="flex w-full shrink-0 items-center justify-center gap-2 sm:w-auto">
-            <RotateCcw className="h-4 w-4" />
-            <span className="hidden sm:inline">
-              {applicationFields.length === 0
-                ? t('settings.subscriptions.applications.loadDefaults', { defaultValue: 'Load defaults' })
-                : t('settings.subscriptions.applications.resetToDefault', { defaultValue: 'Reset to default' })}
-            </span>
-            <span className="sm:hidden">
-              {applicationFields.length === 0
-                ? t('settings.subscriptions.applications.loadDefaults', { defaultValue: 'Load' })
-                : t('settings.subscriptions.applications.resetToDefault', { defaultValue: 'Reset' })}
-            </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" onClick={() => setResetOpen(true)} disabled={isSaving}>
+            <RotateCcw className="mr-1.5 size-4" />
+            {applications.length === 0
+              ? t('settings.subscriptions.applications.loadDefaults', { defaultValue: 'Load defaults' })
+              : t('settings.subscriptions.applications.resetToDefault', { defaultValue: 'Reset to defaults' })}
           </Button>
-          <Button type="button" variant="outline" size="sm" onClick={onAddApplication} className="flex w-full shrink-0 items-center justify-center gap-2 sm:w-auto">
-            <Plus className="h-4 w-4" />
-            <span className="hidden sm:inline">{t('settings.subscriptions.applications.addApplication')}</span>
-            <span className="sm:hidden">{t('settings.subscriptions.applications.addApplication', { defaultValue: 'Add' })}</span>
+          <Button type="button" onClick={openCreate} disabled={isSaving}>
+            <Plus className="mr-1.5 size-4" />{t('settings.subscriptions.applications.addApplication')}
           </Button>
         </div>
       </div>
 
-      {applicationFields.length === 0 ? (
-        <div className="text-muted-foreground py-8 text-center">
-          <Settings className="mx-auto mb-3 h-8 w-8 opacity-30" />
-          <p className="mb-1 text-xs font-medium sm:text-sm">{t('settings.subscriptions.applications.noApplications')}</p>
-          <p className="text-xs">{t('settings.subscriptions.applications.noApplicationsDescription')}</p>
-        </div>
-      ) : (
-        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
-          {PLATFORM_KEYS.map(platformKey => {
-            const currentApplications = (form.getValues('applications') || []) as SubscriptionApplicationFormData[]
-            const indices = applicationFields.map((f, idx) => ({ id: f.id, idx })).filter(({ idx }) => currentApplications[idx]?.platform === platformKey)
-            if (indices.length === 0) return null
-            return (
-              <SortableContext key={platformKey} items={indices.map(i => i.id)} strategy={rectSortingStrategy}>
-                <div className="mt-2 mb-2 flex items-center gap-2 px-1 sm:px-0">
-                  <span className="text-muted-foreground shrink-0 text-[10px] font-medium tracking-wide uppercase">{t(`settings.subscriptions.applications.platforms.${platformKey}`)}</span>
-                  <div className="bg-border hidden h-px min-w-0 flex-1 sm:block" />
+      <div className="overflow-hidden rounded-md border">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t('settings.subscriptions.applications.application')}</TableHead>
+              <TableHead className="w-[150px]">{t('settings.subscriptions.applications.recommended')}</TableHead>
+              <TableHead className="w-[120px]">{t('settings.subscriptions.applications.downloadLinks')}</TableHead>
+              <TableHead className="w-[56px] text-right">{t('actions', { defaultValue: 'Actions' })}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {visibleRows.map(row => (
+              <TableRow key={row.id} className="cursor-pointer" onClick={() => setDetailRow(row)}>
+                <TableCell>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                      <PlatformIcon platform={row.application.platform} />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium">{row.application.name || t('settings.subscriptions.applications.application')}</p>
+                      <p className="text-xs text-muted-foreground">{platformLabel(row.application.platform)}</p>
+                    </div>
+                  </div>
+                </TableCell>
+                <TableCell>
+                  {row.application.recommended
+                    ? <Badge variant="secondary">{t('settings.subscriptions.applications.recommended')}</Badge>
+                    : <span className="text-muted-foreground">—</span>}
+                </TableCell>
+                <TableCell><Badge variant="outline">{row.application.download_links?.length ?? 0}</Badge></TableCell>
+                <TableCell className="text-right" onClick={event => event.stopPropagation()}>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button type="button" variant="ghost" size="icon" aria-label={t('actions', { defaultValue: 'Actions' })}>
+                        <MoreHorizontal className="size-4" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onSelect={() => setDetailRow(row)}>{t('view', { defaultValue: 'View' })}</DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => openEdit(row.index)}>{t('edit')}</DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem disabled={row.index === 0} onSelect={() => { onMove(row.index, row.index - 1); setPageIndex(currentPage) }}>
+                        {t('subscriptionAccess.ui.applications.moveUp', { defaultValue: 'Move up' })}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem disabled={row.index === applications.length - 1} onSelect={() => { onMove(row.index, row.index + 1); setPageIndex(currentPage) }}>
+                        {t('subscriptionAccess.ui.applications.moveDown', { defaultValue: 'Move down' })}
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setDeleteIndex(row.index)}>{t('delete')}</DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </TableCell>
+              </TableRow>
+            ))}
+            {visibleRows.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={4}>
+                  <div className="py-8 text-center">
+                    <p className="text-sm font-medium">{t('settings.subscriptions.applications.noApplications')}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{t('settings.subscriptions.applications.noApplicationsDescription')}</p>
+                    <Button type="button" size="sm" className="mt-3" variant="outline" onClick={openCreate}>
+                      <Plus className="mr-1.5 size-4" />{t('settings.subscriptions.applications.addApplication')}
+                    </Button>
+                  </div>
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+        <SubscriptionTablePagination
+          pageIndex={currentPage}
+          pageSize={pageSize}
+          total={rows.length}
+          onPageChange={setPageIndex}
+          onPageSizeChange={size => { setPageSize(size); setPageIndex(0) }}
+        />
+      </div>
+
+      <SubscriptionApplicationSheet
+        variant={editingIndex === null ? 'create' : 'edit'}
+        open={editorOpen}
+        onOpenChange={setEditorOpen}
+        application={selectedApplication}
+        isSaving={isSaving}
+        onConfirm={application => {
+          if (editingIndex === null) onAdd(application)
+          else onUpdate(editingIndex, application)
+        }}
+      />
+
+      <Dialog open={detailRow !== null} onOpenChange={open => { if (!open) setDetailRow(null) }}>
+        <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>{t('subscriptionAccess.ui.applications.details', { defaultValue: 'Application details' })}</DialogTitle>
+            <DialogDescription>{detailRow?.application.name}</DialogDescription>
+          </DialogHeader>
+          {detailRow && (
+            <dl className="divide-y rounded-md border text-sm">
+              {[
+                [t('settings.subscriptions.applications.name'), detailRow.application.name],
+                [t('settings.subscriptions.applications.platform'), platformLabel(detailRow.application.platform)],
+                [t('settings.subscriptions.applications.importUrl'), detailRow.application.import_url || '—'],
+                [t('settings.subscriptions.applications.recommended'), detailRow.application.recommended ? t('yes', { defaultValue: 'Yes' }) : t('no', { defaultValue: 'No' })],
+                [t('settings.subscriptions.applications.showWhenHwidEnabled'), detailRow.application.show_when_hwid_enabled ? t('yes', { defaultValue: 'Yes' }) : t('no', { defaultValue: 'No' })],
+              ].map(([label, value]) => (
+                <div key={label} className="grid gap-1 px-3 py-2 sm:grid-cols-[12rem_minmax(0,1fr)]">
+                  <dt className="text-muted-foreground">{label}</dt>
+                  <dd className="min-w-0 break-all">{value}</dd>
                 </div>
-                <div className="grid grid-cols-1 gap-3 sm:gap-4 md:grid-cols-2" dir="ltr">
-                  {indices.map(({ id, idx }) => (
-                    <SortableApplication key={id} id={id} index={idx} onRemove={onRemoveApplication} form={form} />
+              ))}
+              <div className="space-y-2 px-3 py-3">
+                <dt className="text-muted-foreground">{t('settings.subscriptions.applications.downloadLinks')}</dt>
+                <dd className="space-y-2">
+                  {(detailRow.application.download_links || []).map((link, index) => (
+                    <div key={`${link.language}-${index}`} className="rounded-md bg-muted/40 p-2">
+                      <p className="font-medium">{link.name} <span className="text-xs font-normal text-muted-foreground">· {link.language}</span></p>
+                      <p className="break-all font-mono text-xs">{link.url}</p>
+                    </div>
                   ))}
-                </div>
-              </SortableContext>
-            )
-          })}
-        </DndContext>
-      )}
-    </div>
+                </dd>
+              </div>
+            </dl>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setDetailRow(null)}>{t('subscriptionAccess.ui.close')}</Button>
+            <Button type="button" onClick={() => detailRow && openEdit(detailRow.index)}>{t('edit')}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={deleteIndex !== null} onOpenChange={open => { if (!open) setDeleteIndex(null) }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('subscriptionAccess.ui.applications.deleteTitle', { defaultValue: 'Delete application?' })}</AlertDialogTitle>
+            <AlertDialogDescription>{t('subscriptionAccess.ui.applications.deleteConfirm', { defaultValue: 'This application will be removed from the unsaved configuration.' })}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { if (deleteIndex !== null) onRemove(deleteIndex); setDeleteIndex(null) }}>
+              {t('delete')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={resetOpen} onOpenChange={setResetOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('settings.subscriptions.applications.resetToDefault', { defaultValue: 'Reset applications?' })}</AlertDialogTitle>
+            <AlertDialogDescription>{t('subscriptionAccess.ui.applications.resetConfirm', { defaultValue: 'The current application list will be replaced by the standard set.' })}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { onLoadOrReset(); setResetOpen(false) }}>
+              {t('settings.subscriptions.applications.resetToDefault', { defaultValue: 'Reset to defaults' })}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </section>
   )
 }

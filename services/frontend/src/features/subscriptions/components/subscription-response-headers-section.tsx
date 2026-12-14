@@ -1,150 +1,236 @@
-import { withCustomVariableDefaults, type SubscriptionFormInput, type SubscriptionSettingsForm } from './subscription-settings-schema'
+import { withCustomVariableDefaults, type SubscriptionSettingsForm } from './subscription-settings-schema'
+import { SubscriptionInfoHint } from './subscription-info-hint'
+import { SubscriptionTablePagination } from './subscription-table-pagination'
+import { CustomVariablesPopover } from '@/components/ui/variables-popover'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
-import { CustomVariablesPopover, VariablesList } from '@/components/ui/variables-popover'
-import useDirDetection from '@/hooks/use-dir-detection'
-import { useIsMobile } from '@/hooks/use-mobile'
-import { Info, Plus, Trash2 } from 'lucide-react'
+import { MoreHorizontal, Plus } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useWatch } from 'react-hook-form'
 
-export interface SubscriptionResponseHeadersSectionProps {
-  form: SubscriptionSettingsForm
-}
+type HeaderRow = { id: string; name: string; value: string }
+type Props = { form: SubscriptionSettingsForm }
 
-export function SubscriptionResponseHeadersSection({ form }: SubscriptionResponseHeadersSectionProps) {
+export function SubscriptionResponseHeadersSection({ form }: Props) {
   const { t } = useTranslation()
-  const customVariables = withCustomVariableDefaults(form.watch('custom_variables'))
-  const dir = useDirDetection()
-  const isMobile = useIsMobile()
-  const infoPopoverSide = isMobile ? 'bottom' : dir === 'rtl' ? 'left' : 'right'
-  const infoPopoverAlign = isMobile ? 'center' : 'start'
+  const headers = useWatch({ control: form.control, name: 'response_headers' }) || {}
+  const placement = useWatch({ control: form.control, name: 'header_placement' }) || 'header'
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [editingName, setEditingName] = useState<string | null>(null)
+  const [detailRow, setDetailRow] = useState<HeaderRow | null>(null)
+  const [deleteName, setDeleteName] = useState<string | null>(null)
+  const [draftName, setDraftName] = useState('')
+  const [draftValue, setDraftValue] = useState('')
+  const [nameError, setNameError] = useState('')
+  const [pageIndex, setPageIndex] = useState(0)
+  const [pageSize, setPageSize] = useState(10)
 
-  const responseHeaders = (form.watch('response_headers') || {}) as Record<string, string>
-  const responseHeaderEntries = Object.entries(responseHeaders)
-  const responseHeaderCount = responseHeaderEntries.length
+  const rows = useMemo<HeaderRow[]>(() => Object.entries(headers).map(([name, value], index) => ({
+    id: `${index}-${name}`,
+    name,
+    value: String(value ?? ''),
+  })), [headers])
+  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize))
+  const currentPage = Math.min(pageIndex, pageCount - 1)
+  const visibleRows = rows.slice(currentPage * pageSize, (currentPage + 1) * pageSize)
 
-  const addResponseHeader = () => {
-    const nextKey = `x-header-${Object.keys(responseHeaders).length + 1}`
-    form.setValue(
-      'response_headers',
-      {
-        ...responseHeaders,
-        [nextKey]: '',
-      },
-      { shouldDirty: true },
+  const openCreate = () => {
+    setEditingName(null)
+    setDraftName('')
+    setDraftValue('')
+    setNameError('')
+    setEditorOpen(true)
+  }
+
+  const openEdit = (row: HeaderRow) => {
+    setEditingName(row.name)
+    setDraftName(row.name)
+    setDraftValue(row.value)
+    setNameError('')
+    setDetailRow(null)
+    setEditorOpen(true)
+  }
+
+  const saveHeader = () => {
+    const name = draftName.trim()
+    if (!name) {
+      setNameError(t('validation.required', { field: t('settings.subscriptions.responseHeaders.headerName') }))
+      return
+    }
+    const duplicate = Object.keys(headers).some(existing =>
+      existing.toLowerCase() === name.toLowerCase() && existing !== editingName,
     )
+    if (duplicate) {
+      setNameError(t('subscriptionAccess.ui.responseHeaders.duplicate', { defaultValue: 'This header already exists.' }))
+      return
+    }
+    if (name.length > 64 || /[\r\n:]/.test(name)) {
+      setNameError(t('subscriptionAccess.ui.responseHeaders.invalidName', { defaultValue: 'Use a valid HTTP header name (maximum 64 characters).' }))
+      return
+    }
+
+    const next = { ...headers }
+    if (editingName && editingName !== name) delete next[editingName]
+    next[name] = draftValue
+    form.setValue('response_headers', next, { shouldDirty: true, shouldValidate: true })
+    setEditorOpen(false)
   }
 
-  const updateResponseHeaderName = (currentKey: string, nextKey: string) => {
-    const updatedHeaders = Object.fromEntries(responseHeaderEntries.map(([headerKey, headerValue]) => [headerKey === currentKey ? nextKey : headerKey, headerValue]))
-    form.setValue('response_headers', updatedHeaders, { shouldDirty: true })
-  }
-
-  const updateResponseHeaderValue = (headerKey: string, value: string) => {
-    form.setValue(
-      'response_headers',
-      {
-        ...responseHeaders,
-        [headerKey]: value,
-      },
-      { shouldDirty: true },
-    )
-  }
-
-  const removeResponseHeader = (headerKey: string) => {
-    const updatedHeaders = { ...responseHeaders }
-    delete updatedHeaders[headerKey]
-    form.setValue('response_headers', updatedHeaders, { shouldDirty: true })
+  const removeHeader = () => {
+    if (!deleteName) return
+    const next = { ...headers }
+    delete next[deleteName]
+    form.setValue('response_headers', next, { shouldDirty: true, shouldValidate: true })
+    setDeleteName(null)
   }
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-start justify-between gap-2 lg:min-h-[5rem]">
-        <div className="min-w-0 flex-1 space-y-2">
-          <h3 className="text-base font-semibold sm:text-lg">{t('settings.subscriptions.responseHeaders.title')}</h3>
-          <p className="text-muted-foreground text-xs sm:text-sm">{t('settings.subscriptions.responseHeaders.description')}</p>
+    <section className="space-y-4" data-testid="subscription-response-headers">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <h3 className="text-base font-semibold">{t('settings.subscriptions.responseHeaders.title')}</h3>
+          <SubscriptionInfoHint content={t('settings.subscriptions.responseHeaders.description')} />
+          <CustomVariablesPopover customVariables={withCustomVariableDefaults(form.watch('custom_variables'))} side="top" align="start" sideOffset={6} />
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button type="button" variant="ghost" size="icon" className="h-8 w-8 shrink-0">
-                <Info className="text-muted-foreground h-4 w-4" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-[min(90vw,20rem)] p-3 sm:w-80" side={infoPopoverSide} align={infoPopoverAlign} sideOffset={5}>
-              <div className="space-y-1.5">
-                <h4 className="mb-2 text-[11px] font-medium">{t('hostsDialog.variables.title')}</h4>
-                <div className="max-h-[60vh] space-y-1 overflow-y-auto pr-1">
-                  <VariablesList includeProfileTitle={true} includeFormat={true} />
-                </div>
-              </div>
-            </PopoverContent>
-          </Popover>
-          <CustomVariablesPopover customVariables={customVariables} side={infoPopoverSide} align={infoPopoverAlign} sideOffset={5} />
-          <Button type="button" variant="outline" size="sm" onClick={addResponseHeader}>
-            <Plus className="mr-1.5 h-3.5 w-3.5" />
-            {t('settings.subscriptions.responseHeaders.addHeader')}
-          </Button>
-        </div>
+        <Button type="button" onClick={openCreate}>
+          <Plus className="mr-1.5 size-4" />{t('settings.subscriptions.responseHeaders.addHeader')}
+        </Button>
       </div>
 
-      <div className="space-y-2">
-        <h4 className="text-base font-semibold sm:text-lg">{t('settings.subscriptions.responseHeaders.placement.title')}</h4>
-        <p className="text-muted-foreground text-xs sm:text-sm">{t('settings.subscriptions.responseHeaders.placement.description')}</p>
+      <div className="flex flex-wrap items-center gap-3 border-b pb-3">
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-medium">{t('subscriptionAccess.ui.headerPlacement.title', { defaultValue: 'Header placement' })}</span>
+          <SubscriptionInfoHint content={t('subscriptionAccess.ui.headerPlacement.description', { defaultValue: 'Choose whether headers are sent as real HTTP headers or embedded in the subscription body.' })} />
+        </div>
         <Select
-          value={form.watch('header_placement') ?? 'header'}
-          onValueChange={value => form.setValue('header_placement', value as SubscriptionFormInput['header_placement'], { shouldDirty: true })}
+          value={placement}
+          onValueChange={value => form.setValue('header_placement', value as 'header' | 'body_start' | 'body_end', { shouldDirty: true, shouldValidate: true })}
         >
-          <SelectTrigger aria-label={t('settings.subscriptions.responseHeaders.placement.title')} className="text-xs sm:text-sm">
+          <SelectTrigger className="w-full min-w-[220px] sm:w-[260px]">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="header" className="text-xs sm:text-sm">
-              {t('settings.subscriptions.responseHeaders.placement.header')}
-            </SelectItem>
-            <SelectItem value="body_start" className="text-xs sm:text-sm">
-              {t('settings.subscriptions.responseHeaders.placement.bodyStart')}
-            </SelectItem>
-            <SelectItem value="body_end" className="text-xs sm:text-sm">
-              {t('settings.subscriptions.responseHeaders.placement.bodyEnd')}
-            </SelectItem>
+            <SelectItem value="header">{t('subscriptionAccess.ui.headerPlacement.header', { defaultValue: 'HTTP header (default)' })}</SelectItem>
+            <SelectItem value="body_start">{t('subscriptionAccess.ui.headerPlacement.bodyStart', { defaultValue: 'Body start' })}</SelectItem>
+            <SelectItem value="body_end">{t('subscriptionAccess.ui.headerPlacement.bodyEnd', { defaultValue: 'Body end' })}</SelectItem>
           </SelectContent>
         </Select>
       </div>
 
-      <div className="space-y-3">
-        {responseHeaderCount > 0 ? (
-          responseHeaderEntries.map(([headerKey, headerValue], index) => (
-            <div key={`sub-header-${index}`} className="bg-card/50 space-y-2 rounded-lg border p-3">
-              <div className="flex items-start gap-2">
-                <Input
-                  value={headerKey}
-                  onChange={e => updateResponseHeaderName(headerKey, e.target.value)}
-                  placeholder={t('settings.subscriptions.responseHeaders.headerName')}
-                  className="font-mono text-xs"
-                />
-                <Button type="button" variant="ghost" size="icon" className="text-destructive hover:bg-destructive/10 h-8 w-8 shrink-0" onClick={() => removeResponseHeader(headerKey)}>
-                  <Trash2 className="h-4 w-4" />
-                </Button>
-              </div>
-              <Textarea
-                value={headerValue}
-                onChange={e => updateResponseHeaderValue(headerKey, e.target.value)}
-                placeholder={t('settings.subscriptions.responseHeaders.headerValue')}
-                className="min-h-[60px] resize-none font-mono text-xs"
-                rows={2}
-              />
-            </div>
-          ))
-        ) : (
-          <div className="border-border/70 rounded-lg border border-dashed px-4 py-8 text-center">
-            <p className="text-muted-foreground text-sm">{t('settings.subscriptions.responseHeaders.noHeaders')}</p>
-          </div>
-        )}
+      <div className="overflow-hidden rounded-md border">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t('settings.subscriptions.responseHeaders.headerName')}</TableHead>
+              <TableHead>{t('settings.subscriptions.responseHeaders.headerValue')}</TableHead>
+              <TableHead className="w-[56px] text-right">{t('actions', { defaultValue: 'Actions' })}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {visibleRows.map(row => (
+              <TableRow key={row.id} className="cursor-pointer" onClick={() => setDetailRow(row)}>
+                <TableCell><code dir="ltr" className="rounded bg-muted px-1.5 py-0.5 text-xs">{row.name}</code></TableCell>
+                <TableCell className="max-w-[32rem] truncate">{row.value || <span className="text-muted-foreground">—</span>}</TableCell>
+                <TableCell className="text-right" onClick={event => event.stopPropagation()}>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button type="button" variant="ghost" size="icon" aria-label={t('actions', { defaultValue: 'Actions' })}><MoreHorizontal className="size-4" /></Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onSelect={() => setDetailRow(row)}>{t('view', { defaultValue: 'View' })}</DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => openEdit(row)}>{t('edit')}</DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setDeleteName(row.name)}>{t('delete')}</DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </TableCell>
+              </TableRow>
+            ))}
+            {visibleRows.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={3}>
+                  <div className="py-8 text-center text-sm text-muted-foreground">{t('settings.subscriptions.responseHeaders.noHeaders')}</div>
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+        <SubscriptionTablePagination
+          pageIndex={currentPage}
+          pageSize={pageSize}
+          total={rows.length}
+          onPageChange={setPageIndex}
+          onPageSizeChange={size => { setPageSize(size); setPageIndex(0) }}
+        />
       </div>
-    </div>
+
+      <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>{editingName
+              ? t('subscriptionAccess.ui.responseHeaders.edit', { defaultValue: 'Edit response header' })
+              : t('settings.subscriptions.responseHeaders.addHeader')}</DialogTitle>
+            <DialogDescription>{t('settings.subscriptions.responseHeaders.description')}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <label className="block space-y-1.5 text-sm">
+              <span>{t('settings.subscriptions.responseHeaders.headerName')}</span>
+              <Input value={draftName} onChange={event => { setDraftName(event.target.value); setNameError('') }} placeholder="Cache-Control" dir="ltr" maxLength={64} />
+              {nameError && <span className="text-xs text-destructive">{nameError}</span>}
+            </label>
+            <label className="block space-y-1.5 text-sm">
+              <span>{t('settings.subscriptions.responseHeaders.headerValue')}</span>
+              <Textarea value={draftValue} onChange={event => setDraftValue(event.target.value)} rows={3} maxLength={256} dir="ltr" />
+            </label>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setEditorOpen(false)}>{t('cancel')}</Button>
+            <Button type="button" onClick={saveHeader}>{t('save')}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={detailRow !== null} onOpenChange={open => { if (!open) setDetailRow(null) }}>
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader><DialogTitle>{t('subscriptionAccess.ui.responseHeaders.details', { defaultValue: 'Header details' })}</DialogTitle></DialogHeader>
+          {detailRow && (
+            <dl className="divide-y rounded-md border text-sm">
+              <div className="grid gap-1 px-3 py-2 sm:grid-cols-[9rem_minmax(0,1fr)]">
+                <dt className="text-muted-foreground">{t('settings.subscriptions.responseHeaders.headerName')}</dt>
+                <dd><code dir="ltr">{detailRow.name}</code></dd>
+              </div>
+              <div className="grid gap-1 px-3 py-2 sm:grid-cols-[9rem_minmax(0,1fr)]">
+                <dt className="text-muted-foreground">{t('settings.subscriptions.responseHeaders.headerValue')}</dt>
+                <dd className="break-all font-mono text-xs">{detailRow.value || '—'}</dd>
+              </div>
+            </dl>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setDetailRow(null)}>{t('subscriptionAccess.ui.close')}</Button>
+            <Button type="button" onClick={() => detailRow && openEdit(detailRow)}>{t('edit')}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={deleteName !== null} onOpenChange={open => { if (!open) setDeleteName(null) }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('subscriptionAccess.ui.responseHeaders.deleteTitle', { defaultValue: 'Delete header?' })}</AlertDialogTitle>
+            <AlertDialogDescription>{t('subscriptionAccess.ui.responseHeaders.deleteConfirm', { defaultValue: 'This header will be removed from the unsaved configuration.' })}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
+            <AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={removeHeader}>{t('delete')}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </section>
   )
 }

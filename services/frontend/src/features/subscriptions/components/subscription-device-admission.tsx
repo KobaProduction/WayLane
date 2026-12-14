@@ -1,295 +1,431 @@
-import { useBeforeUnload, useBlocker, useSearchParams, Link, Navigate } from 'react-router'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
-import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
+import { SubscriptionDeviceEvents } from './subscription-device-events'
+import { SubscriptionInfoHint } from './subscription-info-hint'
+import { getSubscriptionAccess, saveSubscriptionAccess, type SubscriptionAccessSnapshot, type CommercialAccessWebhookSettings, type DeviceEventSettings } from '@/features/subscriptions/subscription-access-contract'
+import { validateCommercialAccessWebhookFields, validateWebhookFields } from '@/features/subscriptions/subscription-device-contract'
+import { hasPermission } from '@/utils/rbac'
+import { useAdmin } from '@/hooks/use-admin'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
-import {
-  accessQueryKey, getSubscriptionAccess, saveSubscriptionAccess,
-} from '../subscription-access-contract'
-import type {
-  CommercialAccessWebhookSettings, DeviceEventSettings, SubscriptionAccessSnapshot,
-} from '../subscription-access-contract'
-import {
-  validateCommercialAccessWebhookFields, validateWebhookFields,
-} from '../subscription-device-contract'
-import { SubscriptionDeviceEvents } from './subscription-device-events'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { RefreshCw, Webhook } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
-export function SubscriptionWebhooks({ canUpdate = true }: { canUpdate?: boolean }) {
-  const { t, i18n } = useTranslation()
-  const queryClient = useQueryClient()
-  const [params, setParams] = useSearchParams()
-  const selectedTab = params.get('tab')
-  const tab = selectedTab === 'events' ? 'events' : 'webhook'
+type WebhookKind = 'commercial_access' | 'device_events'
+type WebhookRow = {
+  key: WebhookKind
+  title: string
+  enabled: boolean
+  url: string
+  timeout: number | null
+  summary: string
+}
+
+type CommercialEditor = CommercialAccessWebhookSettings
+type DeviceEventsEditor = DeviceEventSettings
+type EditorDraft = {
+  enabled: boolean
+  webhook_url: string
+  timeout_seconds?: number
+  allow_private_network: boolean
+}
+
+const endpointHost = (value: string) => {
+  try { return new URL(value).host } catch { return value || '—' }
+}
+
+export function SubscriptionWebhooks() {
+  const { t } = useTranslation()
+  const { admin } = useAdmin()
+  const canRead = hasPermission(admin, 'settings', 'read')
+  const canUpdate = hasPermission(admin, 'settings', 'update')
   const [saved, setSaved] = useState<SubscriptionAccessSnapshot | null>(null)
-  const [draft, setDraft] = useState<{
-    device_events: DeviceEventSettings
-    commercial_access_webhook: CommercialAccessWebhookSettings
-  } | null>(null)
+  const [draft, setDraft] = useState<SubscriptionAccessSnapshot | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const [conflict, setConflict] = useState(false)
-  const [reloadOpen, setReloadOpen] = useState(false)
-  const request = useRef(0)
-  const dirty = Boolean(saved && draft && (
-    JSON.stringify(saved.config.device_events) !== JSON.stringify(draft.device_events) ||
-    JSON.stringify(saved.config.commercial_access_webhook) !== JSON.stringify(draft.commercial_access_webhook)
-  ))
+  const [conflictOpen, setConflictOpen] = useState(false)
+  const [discardOpen, setDiscardOpen] = useState(false)
+  const [discardAction, setDiscardAction] = useState<'cancel' | 'reload'>('cancel')
+  const [activeTab, setActiveTab] = useState('webhooks')
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [editingKind, setEditingKind] = useState<WebhookKind | null>(null)
+  const [detailRow, setDetailRow] = useState<WebhookRow | null>(null)
+  const [editorDraft, setEditorDraft] = useState<EditorDraft | null>(null)
+  const [editorError, setEditorError] = useState('')
 
-  const loadConfig = useCallback(async () => {
-    const currentRequest = ++request.current
+  const dirty = Boolean(saved && draft && JSON.stringify(saved) !== JSON.stringify(draft))
+
+  const refresh = useCallback(async () => {
+    if (!canRead) return
     setLoading(true)
     setError('')
     try {
-      const current = await getSubscriptionAccess()
-      if (request.current !== currentRequest) return
-      const deviceEvents = current.config.device_events ?? {
-        webhook_enabled: false, webhook_url: null, allow_private_network: false,
-      }
-      const commercialAccess = current.config.commercial_access_webhook ?? {
-        enabled: false, webhook_url: null, timeout_seconds: 4, allow_private_network: false,
-      }
-      setSaved(current)
-      setDraft({
-        device_events: deviceEvents,
-        commercial_access_webhook: commercialAccess,
-      })
-      queryClient.setQueryData(accessQueryKey, current)
-      setConflict(false)
+      const result = await getSubscriptionAccess()
+      setSaved(result)
+      setDraft(result)
+      setConflictOpen(false)
     } catch (reason) {
-      if (request.current === currentRequest) {
-        setError((reason as { status?: number }).status === 403
-          ? i18n.t('subscriptionDeviceEvents.ui.permissionDenied')
-          : i18n.t('subscriptionDeviceEvents.ui.backendUnavailable'))
-      }
+      setError(reason instanceof Error ? reason.message : t('subscriptionAccess.loadError', { defaultValue: 'Failed to load access settings.' }))
     } finally {
-      if (request.current === currentRequest) setLoading(false)
+      setLoading(false)
     }
-  }, [queryClient, i18n])
+  }, [canRead, t])
 
-  useEffect(() => {
-    void loadConfig()
-    return () => { request.current += 1 }
-  }, [loadConfig])
+  useEffect(() => { void refresh() }, [refresh])
 
-  const navigationBlocker = useBlocker(({ currentLocation, nextLocation }) =>
-    dirty && currentLocation.pathname !== nextLocation.pathname,
-  )
-  useBeforeUnload(useCallback(event => {
-    if (!dirty) return
-    event.preventDefault()
-    event.returnValue = ''
-  }, [dirty]))
-
-  const translate = (key: string, defaultValue: string) => t(`subscriptionDeviceEvents.ui.${key}`, { defaultValue })
-  const problems = draft ? [
-    ...validateWebhookFields(draft.device_events, translate),
-    ...validateCommercialAccessWebhookFields(draft.commercial_access_webhook, translate),
-  ] : []
-
-  function updateDeviceEvents(patch: Partial<DeviceEventSettings>) {
-    if (!canUpdate) return
+  const updateCommercial = (patch: Partial<CommercialEditor>) => {
     setDraft(current => current ? {
       ...current,
-      device_events: { ...current.device_events, ...patch },
+      config: {
+        ...current.config,
+        commercial_access_webhook: { ...current.config.commercial_access_webhook, ...patch },
+      },
     } : current)
-    setError('')
   }
 
-  function updateCommercialAccess(patch: Partial<CommercialAccessWebhookSettings>) {
-    if (!canUpdate) return
+  const updateDeviceEvents = (patch: Partial<DeviceEventsEditor>) => {
     setDraft(current => current ? {
       ...current,
-      commercial_access_webhook: { ...current.commercial_access_webhook, ...patch },
+      config: {
+        ...current.config,
+        device_events: { ...current.config.device_events, ...patch },
+      },
     } : current)
-    setError('')
   }
 
-  async function save() {
-    if (!canUpdate || !saved || !draft || !dirty || saving || conflict || problems.length) return
-    setSaving(true)
-    const submitted = draft
-    try {
-      const persisted = await saveSubscriptionAccess({
-        ...saved,
-        config: {
-          ...saved.config,
-          device_events: submitted.device_events,
-          commercial_access_webhook: submitted.commercial_access_webhook,
-        },
+  const rows = useMemo<WebhookRow[]>(() => {
+    if (!draft) return []
+    const commercial = draft.config.commercial_access_webhook
+    const device = draft.config.device_events
+    return [
+      {
+        key: 'commercial_access',
+        title: t('subscriptionAccess.ui.webhooks.commercialTitle'),
+        enabled: commercial.enabled,
+        url: commercial.webhook_url ?? '',
+        timeout: commercial.timeout_seconds,
+        summary: t('subscriptionAccess.ui.webhooks.commercialDescription'),
+      },
+      {
+        key: 'device_events',
+        title: t('subscriptionAccess.ui.webhooks.deviceTitle'),
+        enabled: device.webhook_enabled,
+        url: device.webhook_url ?? '',
+        timeout: null,
+        summary: t('subscriptionAccess.ui.webhooks.deviceDescription'),
+      },
+    ]
+  }, [draft, t])
+
+  const openEdit = (kind: WebhookKind) => {
+    if (!draft || !canUpdate) return
+    if (kind === 'commercial_access') {
+      const config = draft.config.commercial_access_webhook
+      setEditorDraft({
+        enabled: config.enabled,
+        webhook_url: config.webhook_url ?? '',
+        timeout_seconds: config.timeout_seconds,
+        allow_private_network: config.allow_private_network,
       })
-      setSaved(persisted)
-      setDraft(current => current === submitted ? {
-        device_events: persisted.config.device_events,
-        commercial_access_webhook: persisted.config.commercial_access_webhook,
-      } : current)
-      queryClient.setQueryData(accessQueryKey, persisted)
-      setError('')
-      setConflict(false)
-      toast.success(t('subscriptionAccess.deviceSaved'))
+    } else {
+      const config = draft.config.device_events
+      setEditorDraft({
+        enabled: config.webhook_enabled,
+        webhook_url: config.webhook_url ?? '',
+        allow_private_network: config.allow_private_network ?? false,
+      })
+    }
+    setEditingKind(kind)
+    setEditorError('')
+    setDetailRow(null)
+    setEditorOpen(true)
+  }
+
+  const saveWebhookDraft = () => {
+    if (!editingKind || !editorDraft || !draft) return
+    const url = editorDraft.webhook_url.trim()
+    const translate = (key: string, fallback: string) => t(`subscriptionDeviceEvents.ui.${key}`, { defaultValue: fallback })
+
+    if (editingKind === 'commercial_access') {
+      const config: CommercialAccessWebhookSettings = {
+        enabled: editorDraft.enabled,
+        webhook_url: url || null,
+        timeout_seconds: Number(editorDraft.timeout_seconds ?? 4),
+        allow_private_network: editorDraft.allow_private_network,
+      }
+      const problems = validateCommercialAccessWebhookFields(config, translate)
+      if (problems.length) {
+        setEditorError(problems.join(' '))
+        return
+      }
+      updateCommercial(config)
+    } else {
+      const config: DeviceEventSettings = {
+        webhook_enabled: editorDraft.enabled,
+        webhook_url: url || null,
+        allow_private_network: editorDraft.allow_private_network,
+      }
+      const problems = validateWebhookFields(config, translate)
+      if (problems.length) {
+        setEditorError(problems.join(' '))
+        return
+      }
+      updateDeviceEvents(config)
+    }
+    setEditorOpen(false)
+  }
+
+  const save = async () => {
+    if (!draft || !saved || !canUpdate || !dirty || saving) return
+    setSaving(true)
+    setError('')
+    try {
+      const result = await saveSubscriptionAccess(draft)
+      setSaved(result)
+      setDraft(result)
+      toast.success(t('subscriptionAccess.ui.webhooks.saveSuccess'))
     } catch (reason) {
-      const failure = reason as { status?: number; data?: { detail?: string } }
-      if (failure.status === 409) setConflict(true)
-      setError(failure.status === 409 ? t('subscriptionDeviceEvents.ui.conflictDesc')
-        : failure.data?.detail ?? t('subscriptionDeviceEvents.ui.unknownError'))
+      const status = (reason as { status?: number; response?: { status?: number } })?.status
+        ?? (reason as { response?: { status?: number } })?.response?.status
+      if (status === 409 || status === 412) {
+        setConflictOpen(true)
+        setError(t('subscriptionAccess.ui.webhooks.conflict'))
+      } else {
+        setError(reason instanceof Error ? reason.message : t('subscriptionAccess.ui.webhooks.saveFailed'))
+      }
     } finally {
       setSaving(false)
     }
   }
 
-  function changeTab(next: string) {
-    const query = new URLSearchParams(params)
-    if (next === 'webhook') query.delete('tab')
-    else query.set('tab', 'events')
-    query.delete('scenario')
-    setParams(query)
+  const cancel = () => {
+    if (saved) setDraft(saved)
+    setError('')
+    setConflictOpen(false)
+    setDiscardOpen(false)
   }
 
-  if (selectedTab === 'messages' || selectedTab === 'preview') {
-    return <Navigate to={`/subscriptions/access/response-policies${selectedTab === 'preview' ? '?tab=preview' : '?tab=messages'}`} replace />
+  const requestDiscard = (action: 'cancel' | 'reload') => {
+    setDiscardAction(action)
+    if (!dirty) {
+      if (action === 'reload') void refresh()
+      else cancel()
+      return
+    }
+    setDiscardOpen(true)
+  }
+
+  const confirmDiscard = () => {
+    setDiscardOpen(false)
+    if (discardAction === 'reload') void refresh()
+    else cancel()
+  }
+
+  if (!canRead) {
+    return <p role="alert" className="text-sm text-muted-foreground">{t('subscriptionResponsePolicy.ui.noAccess')}</p>
+  }
+
+  if (loading) {
+    return <div className="py-6"><p className="text-sm text-muted-foreground">{t('loading', { defaultValue: 'Loading…' })}</p></div>
+  }
+
+  if (!draft || !saved) {
+    return (
+      <div className="py-6">
+        <p className="text-sm text-destructive">{error || t('subscriptionAccess.ui.webhooks.loadFailed')}</p>
+        <Button type="button" className="mt-3" variant="outline" onClick={() => void refresh()}>{t('subscriptionDeviceEvents.ui.refresh')}</Button>
+      </div>
+    )
   }
 
   return (
-    <div className="min-w-0 space-y-4 px-4 py-4" data-testid="subscription-device-admission">
-      <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border p-4">
-        <div className="space-y-1">
-          <h3 className="font-semibold">{t('subscriptionDeviceEvents.ui.webhookHeading')}</h3>
-          <p className="text-sm text-muted-foreground">{t('subscriptionDeviceEvents.ui.webhookDescription')}</p>
-          <p className="text-xs text-muted-foreground" role="status">
-            {loading ? t('subscriptionDeviceEvents.ui.loadingSettings')
-              : dirty ? t('subscriptionDeviceEvents.ui.unsaved') : t('subscriptionDeviceEvents.ui.clean')}
-          </p>
+    <div className="w-full min-w-0 space-y-4" data-testid="subscription-webhook-settings">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
+        <div className="flex items-center gap-2">
+          <h3 className="text-base font-semibold">{t('subscriptionAccess.ui.webhooks.title')}</h3>
+          <SubscriptionInfoHint content={t('subscriptionAccess.ui.webhooks.description')} />
+          <Badge variant={rows.some(row => row.enabled) ? 'secondary' : 'outline'}>
+            {rows.some(row => row.enabled) ? t('subscriptionAccess.ui.webhooks.statusEnabled') : t('subscriptionAccess.ui.webhooks.statusDisabled')}
+          </Badge>
+          <span className="text-xs text-muted-foreground" role="status">
+            {dirty ? t('subscriptionAccess.ui.status.unsaved') : t('subscriptionAccess.ui.status.saved')}
+          </span>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" size="sm" variant="outline" disabled={loading || saving} onClick={() => dirty ? setReloadOpen(true) : void loadConfig()}>
-            {t('subscriptionDeviceEvents.ui.reload')}
+          <Button type="button" variant="outline" disabled={loading || saving} onClick={() => requestDiscard('reload')}>
+            <RefreshCw className="mr-1.5 size-4" />{t('subscriptionDeviceEvents.ui.refresh')}
           </Button>
-          {canUpdate && <Button type="button" size="sm" disabled={!dirty || loading || saving || conflict || problems.length > 0} onClick={() => void save()}>
-            {saving ? t('subscriptionDeviceEvents.ui.saving') : t('subscriptionDeviceEvents.ui.saveChanges')}
-          </Button>}
+          <Button type="button" variant="outline" disabled={!dirty || saving} onClick={() => requestDiscard('cancel')}>{t('cancel')}</Button>
+          {canUpdate && <Button type="button" disabled={!dirty || saving} onClick={() => void save()}>{saving ? t('saving') : t('save')}</Button>}
         </div>
       </div>
-      {!canUpdate && <p role="status" className="text-sm text-muted-foreground">{t('subscriptionDeviceEvents.ui.readOnly')}</p>}
-      {error && <p role="alert" className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">{error}</p>}
-      {conflict && <Button type="button" variant="outline" onClick={() => setReloadOpen(true)}>{t('subscriptionDeviceEvents.ui.loadServer')}</Button>}
-      {problems.length > 0 && <ul role="alert" className="list-disc space-y-1 pl-6 text-sm text-destructive">
-        {problems.map(problem => <li key={problem}>{problem}</li>)}
-      </ul>}
-      <Tabs value={tab} onValueChange={changeTab} className="space-y-4">
-        <TabsList aria-label={t('subscriptionDeviceEvents.ui.sections')} className="h-auto w-full justify-start gap-1">
-          <TabsTrigger value="webhook">{t('subscriptionDeviceEvents.ui.webhookHeading')}</TabsTrigger>
-          <TabsTrigger value="events">{t('subscriptionDeviceEvents.ui.eventsTab')}</TabsTrigger>
+
+      {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
+
+      <Tabs value={activeTab} onValueChange={setActiveTab}>
+        <TabsList className="h-auto w-full justify-start gap-1">
+          <TabsTrigger value="webhooks">{t('subscriptionAccess.ui.webhooks.webhooksTab')}</TabsTrigger>
+          <TabsTrigger value="events">{t('subscriptionAccess.ui.webhooks.eventsTab')}</TabsTrigger>
         </TabsList>
-        <TabsContent value="webhook" className="space-y-4">
-          {draft && <>
-            <section className="space-y-4 rounded-lg border p-4">
-              <div className="space-y-1">
-                <h4 className="font-semibold">{t('subscriptionDeviceEvents.ui.commercialAccessTitle')}</h4>
-                <p className="text-sm text-muted-foreground">{t('subscriptionDeviceEvents.ui.commercialAccessDescription')}</p>
-              </div>
-              <label className="flex items-center gap-3 text-sm">
-                <Switch
-                  aria-label={t('subscriptionDeviceEvents.ui.commercialAccessEnabled')}
-                  checked={draft.commercial_access_webhook.enabled}
-                  disabled={!canUpdate || saving}
-                  onCheckedChange={enabled => updateCommercialAccess({ enabled })}
-                />
-                {t('subscriptionDeviceEvents.ui.commercialAccessEnabled')}
-              </label>
-              <label className="block space-y-2 text-sm">
-                <span>{t('subscriptionDeviceEvents.ui.commercialAccessURL')}</span>
-                <Input
-                  type="url"
-                  aria-label={t('subscriptionDeviceEvents.ui.commercialAccessURL')}
-                  autoComplete="off"
-                  disabled={!canUpdate || saving}
-                  maxLength={2048}
-                  value={draft.commercial_access_webhook.webhook_url ?? ''}
-                  onChange={event => updateCommercialAccess({ webhook_url: event.target.value || null })}
-                />
-              </label>
-              <label className="block space-y-2 text-sm">
-                <span>{t('subscriptionDeviceEvents.ui.commercialAccessTimeout')}</span>
-                <Input
-                  type="number"
-                  aria-label={t('subscriptionDeviceEvents.ui.commercialAccessTimeout')}
-                  min={1}
-                  max={10}
-                  step={1}
-                  disabled={!canUpdate || saving}
-                  value={String(draft.commercial_access_webhook.timeout_seconds)}
-                  onChange={event => updateCommercialAccess({
-                    timeout_seconds: Math.max(1, Math.min(10, Number(event.target.value) || 1)),
-                  })}
-                />
-              </label>
-              <label className="flex items-center gap-3 text-sm">
-                <Switch
-                  aria-label={t('subscriptionDeviceEvents.ui.commercialAccessPrivateNetwork')}
-                  checked={draft.commercial_access_webhook.allow_private_network}
-                  disabled={!canUpdate || saving}
-                  onCheckedChange={allow_private_network => updateCommercialAccess({ allow_private_network })}
-                />
-                {t('subscriptionDeviceEvents.ui.commercialAccessPrivateNetwork')}
-              </label>
-            </section>
-            <section className="space-y-4 rounded-lg border p-4">
-              <div className="space-y-1">
-                <h4 className="font-semibold">{t('subscriptionDeviceEvents.ui.deviceWebhookTitle')}</h4>
-                <p className="text-sm text-muted-foreground">{t('subscriptionDeviceEvents.ui.webhookSecurity')}</p>
-              </div>
-              <label className="flex items-center gap-3 text-sm">
-                <Switch
-                  aria-label={t('subscriptionDeviceEvents.ui.sendDeviceEvents')}
-                  checked={draft.device_events.webhook_enabled}
-                  disabled={!canUpdate || saving}
-                  onCheckedChange={webhook_enabled => updateDeviceEvents({ webhook_enabled })}
-                />
-                {t('subscriptionDeviceEvents.ui.sendDeviceEvents')}
-              </label>
-              <label className="block space-y-2 text-sm">
-                <span>{t('subscriptionDeviceEvents.ui.webhookURL')}</span>
-                <Input
-                  type="url"
-                  aria-label={t('subscriptionDeviceEvents.ui.webhookURL')}
-                  autoComplete="off"
-                  disabled={!canUpdate || saving}
-                  maxLength={2048}
-                  value={draft.device_events.webhook_url ?? ''}
-                  onChange={event => updateDeviceEvents({ webhook_url: event.target.value || null })}
-                />
-              </label>
-              <label className="flex items-center gap-3 text-sm">
-                <Switch
-                  aria-label={t('subscriptionDeviceEvents.ui.deviceWebhookPrivateNetwork')}
-                  checked={draft.device_events.allow_private_network ?? false}
-                  disabled={!canUpdate || saving}
-                  onCheckedChange={allow_private_network => updateDeviceEvents({ allow_private_network })}
-                />
-                {t('subscriptionDeviceEvents.ui.deviceWebhookPrivateNetwork')}
-              </label>
-            </section>
-          </>}
-          <p className="text-xs text-muted-foreground">
-            <Link className="text-primary underline underline-offset-4" to="/subscriptions/access/response-policies">
-              {t('subscriptionAccess.responses')}
-            </Link>
-            {' · '}{t('subscriptionDeviceEvents.ui.webhookSaveNote')}
-          </p>
+        <TabsContent value="webhooks" className="space-y-3 pt-4">
+          <div className="flex items-center gap-2">
+            <h4 className="text-sm font-medium">{t('subscriptionAccess.ui.webhooks.webhooksTab')}</h4>
+            <SubscriptionInfoHint content={t('subscriptionAccess.ui.webhooks.fixedIntegrationsHelp')} />
+          </div>
+          <div className="overflow-hidden rounded-md border">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{t('subscriptionAccess.ui.webhooks.integration')}</TableHead>
+                  <TableHead>{t('subscriptionAccess.ui.webhooks.endpoint')}</TableHead>
+                  <TableHead className="w-[110px]">{t('subscriptionAccess.ui.webhooks.status')}</TableHead>
+                  <TableHead className="w-[100px]">{t('subscriptionAccess.ui.webhooks.timeout')}</TableHead>
+                  <TableHead className="w-[56px] text-right">{t('actions', { defaultValue: 'Actions' })}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {rows.map(row => (
+                  <TableRow key={row.key} className="cursor-pointer" onClick={() => setDetailRow(row)}>
+                    <TableCell className="font-medium">{row.title}</TableCell>
+                    <TableCell>
+                      <code dir="ltr" className="block max-w-[20rem] truncate text-xs">{endpointHost(row.url)}</code>
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant={row.enabled ? 'secondary' : 'outline'}>{row.enabled ? t('subscriptionAccess.ui.webhooks.statusEnabled') : t('subscriptionAccess.ui.webhooks.statusDisabled')}</Badge>
+                    </TableCell>
+                    <TableCell className="tabular-nums">{row.timeout === null ? '—' : `${row.timeout}s`}</TableCell>
+                    <TableCell className="text-right" onClick={event => event.stopPropagation()}>
+                      <Button type="button" variant="ghost" size="icon" aria-label={t('edit')} disabled={!canUpdate} onClick={() => openEdit(row.key)}>
+                        <Webhook className="size-4" />
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
         </TabsContent>
-        <TabsContent value="events">
-          <SubscriptionDeviceEvents webhookEnabled={Boolean(saved?.config.device_events.webhook_enabled)} canUpdate={canUpdate} />
+        <TabsContent value="events" className="pt-4">
+          <SubscriptionDeviceEvents webhookEnabled={draft.config.device_events.webhook_enabled} canUpdate={canUpdate} />
         </TabsContent>
       </Tabs>
-      <AlertDialog open={reloadOpen} onOpenChange={setReloadOpen}>
+
+      <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader>
+            <div className="flex items-center gap-2">
+              <DialogTitle>{editingKind === 'commercial_access'
+                ? t('subscriptionAccess.ui.webhooks.editCommercial')
+                : t('subscriptionAccess.ui.webhooks.editDevice')}</DialogTitle>
+              <SubscriptionInfoHint content={editingKind === 'commercial_access'
+                ? t('subscriptionAccess.ui.webhooks.commercialDescription')
+                : t('subscriptionAccess.ui.webhooks.deviceDescription')} />
+            </div>
+          </DialogHeader>
+          {editorDraft && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between rounded-md border px-3 py-3">
+                <span className="text-sm font-medium">{t('subscriptionAccess.ui.webhooks.enabled')}</span>
+                <Switch checked={editorDraft.enabled} disabled={!canUpdate} onCheckedChange={enabled => setEditorDraft(current => current ? { ...current, enabled } : current)} />
+              </div>
+              <label className="block space-y-1.5 text-sm">
+                <span>{t('subscriptionAccess.ui.webhooks.endpointUrl')}</span>
+                <Input
+                  value={editorDraft.webhook_url}
+                  dir="ltr"
+                  placeholder="https://example.com/webhook"
+                  disabled={!canUpdate}
+                  onChange={event => { setEditorDraft(current => current ? { ...current, webhook_url: event.target.value } : current); setEditorError('') }}
+                />
+              </label>
+              {editingKind === 'commercial_access' && (
+                <label className="block space-y-1.5 text-sm">
+                  <span className="flex items-center gap-2">
+                    {t('subscriptionAccess.ui.webhooks.timeout')}
+                    <SubscriptionInfoHint content={t('subscriptionAccess.ui.webhooks.timeoutDescription')} />
+                  </span>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={10}
+                    step={1}
+                    value={String(editorDraft.timeout_seconds ?? 4)}
+                    disabled={!canUpdate}
+                    onChange={event => setEditorDraft(current => current ? { ...current, timeout_seconds: Number(event.target.value) } : current)}
+                  />
+                </label>
+              )}
+              <div className="flex items-start justify-between gap-3 rounded-md border px-3 py-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-medium">{t('subscriptionAccess.ui.webhooks.allowPrivateNetwork')}</span>
+                  <SubscriptionInfoHint content={t('subscriptionAccess.ui.webhooks.allowPrivateNetworkDescription')} />
+                </div>
+                <Switch checked={editorDraft.allow_private_network} disabled={!canUpdate} onCheckedChange={allow_private_network => setEditorDraft(current => current ? { ...current, allow_private_network } : current)} />
+              </div>
+              {editorError && <p role="alert" className="text-sm text-destructive">{editorError}</p>}
+            </div>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setEditorOpen(false)}>{t('cancel')}</Button>
+            {canUpdate && <Button type="button" onClick={saveWebhookDraft}>{t('save')}</Button>}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={detailRow !== null} onOpenChange={open => { if (!open) setDetailRow(null) }}>
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader>
+            <div className="flex items-center gap-2">
+              <DialogTitle>{detailRow?.title}</DialogTitle>
+              {detailRow?.summary && <SubscriptionInfoHint content={detailRow.summary} />}
+            </div>
+          </DialogHeader>
+          {detailRow && (
+            <dl className="divide-y rounded-md border text-sm">
+              <div className="grid gap-1 px-3 py-2 sm:grid-cols-[10rem_minmax(0,1fr)]">
+                <dt className="text-muted-foreground">{t('subscriptionAccess.ui.webhooks.status')}</dt>
+                <dd>{detailRow.enabled ? t('subscriptionAccess.ui.webhooks.statusEnabled') : t('subscriptionAccess.ui.webhooks.statusDisabled')}</dd>
+              </div>
+              <div className="grid gap-1 px-3 py-2 sm:grid-cols-[10rem_minmax(0,1fr)]">
+                <dt className="text-muted-foreground">{t('subscriptionAccess.ui.webhooks.endpointUrl')}</dt>
+                <dd className="break-all font-mono text-xs">{detailRow.url || '—'}</dd>
+              </div>
+              {detailRow.timeout !== null && (
+                <div className="grid gap-1 px-3 py-2 sm:grid-cols-[10rem_minmax(0,1fr)]">
+                  <dt className="text-muted-foreground">{t('subscriptionAccess.ui.webhooks.timeout')}</dt>
+                  <dd>{detailRow.timeout}s</dd>
+                </div>
+              )}
+              {detailRow.key === 'commercial_access' && (
+                <div className="grid gap-1 px-3 py-2 sm:grid-cols-[10rem_minmax(0,1fr)]">
+                  <dt className="text-muted-foreground">{t('subscriptionAccess.ui.webhooks.allowPrivateNetwork')}</dt>
+                  <dd>{draft.config.commercial_access_webhook.allow_private_network ? t('yes', { defaultValue: 'Yes' }) : t('no', { defaultValue: 'No' })}</dd>
+                </div>
+              )}
+              {detailRow.key === 'device_events' && (
+                <div className="grid gap-1 px-3 py-2 sm:grid-cols-[10rem_minmax(0,1fr)]">
+                  <dt className="text-muted-foreground">{t('subscriptionAccess.ui.webhooks.allowPrivateNetwork')}</dt>
+                  <dd>{draft.config.device_events.allow_private_network ? t('yes', { defaultValue: 'Yes' }) : t('no', { defaultValue: 'No' })}</dd>
+                </div>
+              )}
+            </dl>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setDetailRow(null)}>{t('subscriptionAccess.ui.close')}</Button>
+            {canUpdate && <Button type="button" onClick={() => detailRow && openEdit(detailRow.key)}>{t('edit')}</Button>}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={discardOpen} onOpenChange={setDiscardOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t('subscriptionDeviceEvents.ui.discardTitle')}</AlertDialogTitle>
@@ -297,19 +433,22 @@ export function SubscriptionWebhooks({ canUpdate = true }: { canUpdate?: boolean
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t('subscriptionDeviceEvents.ui.keepEditing')}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void loadConfig()}>{t('subscriptionDeviceEvents.ui.discardLoad')}</AlertDialogAction>
+            <AlertDialogAction onClick={confirmDiscard}>{t('subscriptionDeviceEvents.ui.discardLoad')}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <AlertDialog open={navigationBlocker.state === 'blocked'} onOpenChange={open => { if (!open && navigationBlocker.state === 'blocked') navigationBlocker.reset() }}>
+
+      <AlertDialog open={conflictOpen} onOpenChange={setConflictOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{t('subscriptionDeviceEvents.ui.discardTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>{t('subscriptionDeviceEvents.ui.discardDescription')}</AlertDialogDescription>
+            <AlertDialogTitle>{t('subscriptionAccess.ui.webhooks.conflictTitle', { defaultValue: 'Settings changed elsewhere' })}</AlertDialogTitle>
+            <AlertDialogDescription>{t('subscriptionAccess.ui.webhooks.conflict')}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => { if (navigationBlocker.state === 'blocked') navigationBlocker.reset() }}>{t('subscriptionDeviceEvents.ui.keepEditing')}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => { if (navigationBlocker.state === 'blocked') navigationBlocker.proceed() }}>{t('subscriptionDeviceEvents.ui.discardLoad')}</AlertDialogAction>
+            <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { setConflictOpen(false); void refresh() }}>
+              {t('subscriptionAccess.ui.webhooks.reload', { defaultValue: 'Reload latest' })}
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

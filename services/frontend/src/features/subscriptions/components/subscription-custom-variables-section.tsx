@@ -1,114 +1,232 @@
+import { SubscriptionInfoHint } from './subscription-info-hint'
+import { SubscriptionTablePagination } from './subscription-table-pagination'
+import { customVariablesSchema, type SubscriptionSettingsForm } from './subscription-settings-schema'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
-import { CustomVariablesPopover, normalizeCustomVariableKey } from '@/components/ui/variables-popover'
-import { builtInVariableKeys, withCustomVariableDefaults, type SubscriptionFormData, type SubscriptionSettingsForm } from '@/features/subscriptions/components/subscription-settings-schema'
-import { Plus, Trash2 } from 'lucide-react'
+import { MoreHorizontal, Plus } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useWatch } from 'react-hook-form'
 
-export interface SubscriptionCustomVariablesSectionProps {
-  form: SubscriptionSettingsForm
-}
+type VariableRow = { id: string; index: number; key: string; value: string }
+type Props = { form: SubscriptionSettingsForm }
 
-const nextCustomVariableKey = (variables: NonNullable<SubscriptionFormData['custom_variables']>) => {
-  let index = variables.length + 1
-  let key = `CUSTOM_${index}`
-  const usedKeys = new Set(variables.map(variable => variable.key))
-  while (usedKeys.has(key)) {
-    index += 1
-    key = `CUSTOM_${index}`
-  }
-  return key
-}
-
-export function SubscriptionCustomVariablesSection({ form }: SubscriptionCustomVariablesSectionProps) {
+export function SubscriptionCustomVariablesSection({ form }: Props) {
   const { t } = useTranslation()
-  const customVariables = withCustomVariableDefaults(form.watch('custom_variables'))
-  const builtInKeys = new Set<string>(builtInVariableKeys)
+  const variables = useWatch({ control: form.control, name: 'custom_variables' }) || []
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [editingIndex, setEditingIndex] = useState<number | null>(null)
+  const [detailRow, setDetailRow] = useState<VariableRow | null>(null)
+  const [deleteIndex, setDeleteIndex] = useState<number | null>(null)
+  const [draftKey, setDraftKey] = useState('')
+  const [draftValue, setDraftValue] = useState('')
+  const [keyError, setKeyError] = useState('')
+  const [pageIndex, setPageIndex] = useState(0)
+  const [pageSize, setPageSize] = useState(10)
 
-  const setCustomVariables = (variables: NonNullable<SubscriptionFormData['custom_variables']>) => {
-    form.setValue('custom_variables', variables, {
-      shouldDirty: true,
-      shouldTouch: true,
-      shouldValidate: true,
-    })
+  const rows = useMemo<VariableRow[]>(() => variables.map((variable, index) => ({
+    id: `${index}-${variable.key || 'variable'}`,
+    index,
+    key: variable.key || '',
+    value: variable.value || '',
+  })), [variables])
+  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize))
+  const currentPage = Math.min(pageIndex, pageCount - 1)
+  const visibleRows = rows.slice(currentPage * pageSize, (currentPage + 1) * pageSize)
+
+  const openCreate = () => {
+    setEditingIndex(null)
+    setDraftKey('')
+    setDraftValue('')
+    setKeyError('')
+    setEditorOpen(true)
   }
 
-  const addVariable = () => {
-    setCustomVariables([...customVariables, { key: nextCustomVariableKey(customVariables), value: '' }])
+  const openEdit = (row: VariableRow) => {
+    setEditingIndex(row.index)
+    setDraftKey(row.key)
+    setDraftValue(row.value)
+    setKeyError('')
+    setDetailRow(null)
+    setEditorOpen(true)
   }
 
-  const updateVariable = (index: number, patch: Partial<NonNullable<SubscriptionFormData['custom_variables']>[number]>) => {
-    setCustomVariables(customVariables.map((variable, variableIndex) => (variableIndex === index ? { ...variable, ...patch } : variable)))
+  const saveVariable = () => {
+    const key = draftKey.trim().toUpperCase()
+    const value = draftValue.trim()
+    const next = [...variables]
+    if (editingIndex === null) next.push({ key, value })
+    else next[editingIndex] = { key, value }
+
+    const parsed = customVariablesSchema.safeParse(next)
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0]
+      setKeyError(issue?.message === 'Duplicate custom variable'
+        ? t('settings.subscriptions.customVariables.duplicateKey')
+        : issue?.message === 'Custom variable conflicts with a built-in variable'
+          ? t('settings.subscriptions.customVariables.builtinConflict')
+          : t('subscriptionAccess.ui.customVariables.invalidKey', { defaultValue: 'Use an uppercase key containing letters, numbers and underscores.' }))
+      return
+    }
+
+    if (!key) {
+      setKeyError(t('validation.required', { field: t('subscriptionAccess.ui.customVariables.key', { defaultValue: 'Key' }) }))
+      return
+    }
+    if (key.length > 64) {
+      setKeyError(t('subscriptionAccess.ui.customVariables.keyMax', { defaultValue: 'Maximum 64 characters.' }))
+      return
+    }
+    if (value.length > 512) {
+      setKeyError(t('subscriptionAccess.ui.customVariables.valueMax', { defaultValue: 'Maximum 512 characters.' }))
+      return
+    }
+    form.setValue('custom_variables', parsed.data, { shouldDirty: true, shouldValidate: true })
+    setEditorOpen(false)
   }
 
-  const removeVariable = (index: number) => {
-    setCustomVariables(customVariables.filter((_, variableIndex) => variableIndex !== index))
+  const removeVariable = () => {
+    if (deleteIndex === null) return
+    form.setValue('custom_variables', variables.filter((_item, index) => index !== deleteIndex), { shouldDirty: true, shouldValidate: true })
+    setDeleteIndex(null)
   }
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-start justify-between gap-2 lg:min-h-[5rem]">
-        <div className="min-w-0 flex-1 space-y-2">
-          <div className="flex items-center gap-1.5">
-            <h3 className="text-base font-semibold sm:text-lg">{t('settings.subscriptions.customVariables.title', { defaultValue: 'Custom Variables' })}</h3>
-            <CustomVariablesPopover customVariables={customVariables} />
-          </div>
-          <p className="text-muted-foreground text-xs sm:text-sm">
-            {t('settings.subscriptions.customVariables.description', { defaultValue: 'Create reusable placeholders for subscription and host output.' })}
-          </p>
+    <section className="space-y-4" data-testid="subscription-custom-variables">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <h3 className="text-base font-semibold">{t('settings.subscriptions.customVariables.title')}</h3>
+          <Badge variant="secondary">{variables.length}</Badge>
+          <SubscriptionInfoHint content={t('settings.subscriptions.customVariables.description')} />
         </div>
-        <Button type="button" variant="outline" size="sm" onClick={addVariable}>
-          <Plus className="mr-1.5 h-3.5 w-3.5" />
-          {t('settings.subscriptions.customVariables.addVariable', { defaultValue: 'Add Variable' })}
+        <Button type="button" onClick={openCreate}>
+          <Plus className="mr-1.5 size-4" />{t('settings.subscriptions.customVariables.addVariable')}
         </Button>
       </div>
 
-      <div className="space-y-3">
-        {customVariables.length > 0 ? (
-          customVariables.map((variable, index) => {
-            const duplicate = !!variable.key && customVariables.some((candidate, candidateIndex) => candidateIndex !== index && candidate.key === variable.key)
-            const conflictsWithBuiltIn = !!variable.key && builtInKeys.has(variable.key)
-            const hasKeyError = duplicate || conflictsWithBuiltIn
-            return (
-              <div key={`custom-variable-${index}`} className="bg-card/50 space-y-2 rounded-lg border p-3">
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <Input
-                      value={variable.key}
-                      onChange={event => updateVariable(index, { key: normalizeCustomVariableKey(event.target.value) })}
-                      placeholder="CUSTOM_HOST"
-                      className="font-mono text-xs"
-                      aria-invalid={hasKeyError}
-                    />
-                    {hasKeyError ? (
-                      <p className="text-destructive text-xs">
-                        {duplicate
-                          ? t('settings.subscriptions.customVariables.duplicateKey', { defaultValue: 'Duplicate custom variable key.' })
-                          : t('settings.subscriptions.customVariables.builtinConflict', { defaultValue: 'This key is reserved for a built-in variable.' })}
-                      </p>
-                    ) : null}
+      <div className="overflow-hidden rounded-md border">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t('subscriptionAccess.ui.customVariables.key', { defaultValue: 'Key' })}</TableHead>
+              <TableHead>{t('subscriptionAccess.ui.customVariables.value', { defaultValue: 'Value' })}</TableHead>
+              <TableHead className="w-[56px] text-right">{t('actions', { defaultValue: 'Actions' })}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {visibleRows.map(row => (
+              <TableRow key={row.id} className="cursor-pointer" onClick={() => setDetailRow(row)}>
+                <TableCell><code dir="ltr" className="rounded bg-muted px-1.5 py-0.5 text-xs">{row.key}</code></TableCell>
+                <TableCell className="max-w-[32rem] truncate">{row.value || <span className="text-muted-foreground">—</span>}</TableCell>
+                <TableCell className="text-right" onClick={event => event.stopPropagation()}>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button type="button" variant="ghost" size="icon" aria-label={t('actions', { defaultValue: 'Actions' })}><MoreHorizontal className="size-4" /></Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onSelect={() => setDetailRow(row)}>{t('view', { defaultValue: 'View' })}</DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => openEdit(row)}>{t('edit')}</DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setDeleteIndex(row.index)}>{t('delete')}</DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </TableCell>
+              </TableRow>
+            ))}
+            {visibleRows.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={3}>
+                  <div className="py-8 text-center">
+                    <p className="text-sm text-muted-foreground">{t('settings.subscriptions.customVariables.empty')}</p>
+                    <Button type="button" size="sm" variant="outline" className="mt-3" onClick={openCreate}>
+                      <Plus className="mr-1.5 size-4" />{t('settings.subscriptions.customVariables.addVariable')}
+                    </Button>
                   </div>
-                  <Button type="button" variant="ghost" size="icon" className="text-destructive hover:bg-destructive/10 h-8 w-8 shrink-0" onClick={() => removeVariable(index)}>
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
-                </div>
-                <Textarea
-                  value={variable.value}
-                  onChange={event => updateVariable(index, { value: event.target.value })}
-                  placeholder="{SUBSCRIPTION_UUID}.example.com"
-                  className="min-h-[60px] resize-none font-mono text-xs"
-                  rows={2}
-                />
-              </div>
-            )
-          })
-        ) : (
-          <div className="border-border/70 rounded-lg border border-dashed px-4 py-8 text-center">
-            <p className="text-muted-foreground text-sm">{t('settings.subscriptions.customVariables.empty', { defaultValue: 'No custom variables configured.' })}</p>
-          </div>
-        )}
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+        <SubscriptionTablePagination
+          pageIndex={currentPage}
+          pageSize={pageSize}
+          total={rows.length}
+          onPageChange={setPageIndex}
+          onPageSizeChange={size => { setPageSize(size); setPageIndex(0) }}
+        />
       </div>
-    </div>
+
+      <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader>
+            <div className="flex items-center gap-2">
+              <DialogTitle>{editingIndex === null
+                ? t('settings.subscriptions.customVariables.addVariable')
+                : t('subscriptionAccess.ui.customVariables.edit')}</DialogTitle>
+              <SubscriptionInfoHint content={t('settings.subscriptions.customVariables.description')} />
+            </div>
+          </DialogHeader>
+          <div className="space-y-3">
+            <label className="block space-y-1.5 text-sm">
+              <span>{t('subscriptionAccess.ui.customVariables.key', { defaultValue: 'Key' })}</span>
+              <Input value={draftKey} onChange={event => { setDraftKey(event.target.value.toUpperCase()); setKeyError('') }} placeholder="MY_VARIABLE" dir="ltr" maxLength={64} />
+              {keyError && <span className="text-xs text-destructive">{keyError}</span>}
+              <span className="text-xs text-muted-foreground">{t('subscriptionAccess.ui.customVariables.keyFormat', { defaultValue: 'Uppercase letters, numbers and underscores. Built-in keys are reserved.' })}</span>
+            </label>
+            <label className="block space-y-1.5 text-sm">
+              <span>{t('subscriptionAccess.ui.customVariables.value', { defaultValue: 'Value' })}</span>
+              <Textarea value={draftValue} onChange={event => setDraftValue(event.target.value)} rows={3} maxLength={512} />
+            </label>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setEditorOpen(false)}>{t('cancel')}</Button>
+            <Button type="button" onClick={saveVariable}>{t('save')}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={detailRow !== null} onOpenChange={open => { if (!open) setDetailRow(null) }}>
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>{t('subscriptionAccess.ui.customVariables.details', { defaultValue: 'Variable details' })}</DialogTitle>
+          </DialogHeader>
+          {detailRow && (
+            <dl className="divide-y rounded-md border text-sm">
+              <div className="grid gap-1 px-3 py-2 sm:grid-cols-[8rem_minmax(0,1fr)]">
+                <dt className="text-muted-foreground">{t('subscriptionAccess.ui.customVariables.key', { defaultValue: 'Key' })}</dt>
+                <dd><code dir="ltr">{detailRow.key}</code></dd>
+              </div>
+              <div className="grid gap-1 px-3 py-2 sm:grid-cols-[8rem_minmax(0,1fr)]">
+                <dt className="text-muted-foreground">{t('subscriptionAccess.ui.customVariables.value', { defaultValue: 'Value' })}</dt>
+                <dd className="break-all">{detailRow.value || '—'}</dd>
+              </div>
+            </dl>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setDetailRow(null)}>{t('subscriptionAccess.ui.close')}</Button>
+            <Button type="button" onClick={() => detailRow && openEdit(detailRow)}>{t('edit')}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={deleteIndex !== null} onOpenChange={open => { if (!open) setDeleteIndex(null) }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('subscriptionAccess.ui.customVariables.deleteTitle', { defaultValue: 'Delete variable?' })}</AlertDialogTitle>
+            <AlertDialogDescription>{t('subscriptionAccess.ui.customVariables.deleteConfirm', { defaultValue: 'This variable will be removed from the unsaved configuration.' })}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
+            <AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={removeVariable}>{t('delete')}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </section>
   )
 }

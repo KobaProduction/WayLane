@@ -1,7 +1,8 @@
-import { FormControl, FormField, FormItem, FormLabel } from '@/components/ui/form'
-import { Switch } from '@/components/ui/switch'
-import { useTranslation } from 'react-i18next'
+import { SubscriptionInfoHint } from './subscription-info-hint'
 import { browserDisplayDefaults, type SubscriptionSettingsForm } from './subscription-settings-schema'
+import { Switch } from '@/components/ui/switch'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { useTranslation } from 'react-i18next'
 
 type BrowserDisplayKey = keyof typeof browserDisplayDefaults
 
@@ -22,35 +23,42 @@ const displayOptions: BrowserDisplayKey[] = [
 export function SubscriptionBrowserDisplaySection({ form }: { form: SubscriptionSettingsForm }) {
   const { t } = useTranslation()
   const key = 'subscriptionBrowserDisplay'
+  const display = form.watch('browser_display') || browserDisplayDefaults
 
   return (
-    <section className="space-y-4">
-      <div className="space-y-2">
-        <h3 className="text-base font-semibold sm:text-lg">{t(`${key}.title`)}</h3>
-        <p className="text-muted-foreground text-xs sm:text-sm">{t(`${key}.description`)}</p>
+    <section className="space-y-4" data-testid="subscription-browser-display">
+      <div className="flex items-center gap-2">
+        <h3 className="text-base font-semibold">{t(`${key}.title`)}</h3>
+        <SubscriptionInfoHint content={<>{t(`${key}.description`)}<span className="mt-2 block">{t(`${key}.safetyHint`)}</span></>} />
       </div>
-      <div className="grid gap-3 md:grid-cols-2">
-        {displayOptions.map(option => (
-          <FormField
-            key={option}
-            control={form.control}
-            name={`browser_display.${option}`}
-            render={({ field }) => (
-              <FormItem className="flex min-w-0 items-center justify-between gap-4 rounded-lg border p-3">
-                <FormLabel className="min-w-0 flex-1 text-sm font-medium">{t(`${key}.${option}`)}</FormLabel>
-                <FormControl>
-                  <Switch
-                    checked={field.value ?? browserDisplayDefaults[option]}
-                    onCheckedChange={field.onChange}
-                    aria-label={t(`${key}.${option}`)}
-                  />
-                </FormControl>
-              </FormItem>
-            )}
-          />
-        ))}
+      <div className="overflow-hidden rounded-md border">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t('settings.subscriptions.browserDisplay.option', { defaultValue: 'Page element' })}</TableHead>
+              <TableHead className="w-[120px] text-right">{t('enabled', { defaultValue: 'Enabled' })}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {displayOptions.map(option => {
+              const label = t(`${key}.${option}`)
+              const enabled = display[option] ?? browserDisplayDefaults[option]
+              return (
+                <TableRow key={option}>
+                  <TableCell className="font-medium">{label}</TableCell>
+                  <TableCell className="text-right">
+                    <Switch
+                      checked={enabled}
+                      onCheckedChange={checked => form.setValue(`browser_display.${option}`, checked, { shouldDirty: true, shouldValidate: true })}
+                      aria-label={label}
+                    />
+                  </TableCell>
+                </TableRow>
+              )
+            })}
+          </TableBody>
+        </Table>
       </div>
-      <p className="text-muted-foreground text-xs">{t(`${key}.safetyHint`)}</p>
     </section>
   )
 }

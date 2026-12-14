@@ -1,100 +1,319 @@
-import { SortableSubscriptionRule } from '@/features/subscriptions/components/sortable-subscription-rule'
-import type { SubscriptionSettingsForm, SubscriptionFormData } from '@/features/subscriptions/components/subscription-settings-schema'
+import { configFormatOptions } from '@/features/subscriptions/components/config-format-options'
+import { ResponseRuleHeadersEditor } from '@/features/subscriptions/components/response-rule-headers-editor'
+import { SubscriptionInfoHint } from '@/features/subscriptions/components/subscription-info-hint'
+import { SubscriptionTablePagination } from '@/features/subscriptions/components/subscription-table-pagination'
+import type { SubscriptionRuleFormData } from '@/features/subscriptions/components/subscription-settings-schema'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { closestCenter, DndContext, DragEndEvent } from '@dnd-kit/core'
-import type { Modifier } from '@dnd-kit/core'
-import { rectSortingStrategy, SortableContext } from '@dnd-kit/sortable'
-import { FileText, Plus, RotateCcw } from 'lucide-react'
-import type { ComponentProps } from 'react'
-import { useMemo, useRef } from 'react'
-import type { FieldArrayWithId } from 'react-hook-form'
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { MoreHorizontal, Plus, RotateCcw } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
-type DndContextSensors = NonNullable<ComponentProps<typeof DndContext>['sensors']>
+type RuleField = { id: string }
+type RuleRow = SubscriptionRuleFormData & { rowId: string; index: number }
 
-const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max)
-
-export interface SubscriptionRulesSectionProps {
-  form: SubscriptionSettingsForm
-  ruleFields: FieldArrayWithId<SubscriptionFormData, 'rules'>[]
-  sensors: DndContextSensors
-  onDragEnd: (event: DragEndEvent) => void
+type Props = {
+  ruleFields: RuleField[]
+  rules: SubscriptionRuleFormData[]
+  onMove: (from: number, to: number) => void
   onResetToDefault: () => void
-  onAddRule: () => void
+  onAddRule: (rule: SubscriptionRuleFormData) => void
+  onUpdateRule: (index: number, rule: SubscriptionRuleFormData) => void
   onRemoveRule: (index: number) => void
-  isSaving: boolean
 }
 
-export function SubscriptionRulesSection({ form, ruleFields, sensors, onDragEnd, onResetToDefault, onAddRule, onRemoveRule, isSaving }: SubscriptionRulesSectionProps) {
+export function SubscriptionRulesSection({
+  ruleFields,
+  rules,
+  onMove,
+  onResetToDefault,
+  onAddRule,
+  onUpdateRule,
+  onRemoveRule,
+}: Props) {
   const { t } = useTranslation()
-  const rulesListRef = useRef<HTMLDivElement>(null)
-  const rulesModifiers = useMemo<Modifier[]>(
-    () => [
-      ({ transform, draggingNodeRect }) => {
-        const listRect = rulesListRef.current?.getBoundingClientRect()
-        if (!draggingNodeRect || !listRect) {
-          return { ...transform, x: 0 }
-        }
-        const edgeAllowance = clamp(draggingNodeRect.height, 56, 120)
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [detailRow, setDetailRow] = useState<RuleRow | null>(null)
+  const [editingIndex, setEditingIndex] = useState<number | null>(null)
+  const [deleteIndex, setDeleteIndex] = useState<number | null>(null)
+  const [resetOpen, setResetOpen] = useState(false)
+  const [pattern, setPattern] = useState('')
+  const [target, setTarget] = useState<SubscriptionRuleFormData['target']>('links')
+  const [headers, setHeaders] = useState<Record<string, string>>({})
+  const [patternError, setPatternError] = useState('')
+  const [pageIndex, setPageIndex] = useState(0)
+  const [pageSize, setPageSize] = useState(10)
 
-        return {
-          ...transform,
-          x: 0,
-          y: clamp(transform.y, listRect.top - draggingNodeRect.top - edgeAllowance, listRect.bottom - draggingNodeRect.bottom + edgeAllowance),
-        }
-      },
-    ],
-    [],
-  )
+  const rows = useMemo<RuleRow[]>(() => rules.map((rule, index) => ({
+    ...rule,
+    rowId: ruleFields[index]?.id ?? String(index),
+    index,
+  })), [rules, ruleFields])
+  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize))
+  const currentPage = Math.min(pageIndex, pageCount - 1)
+  const visibleRows = rows.slice(currentPage * pageSize, (currentPage + 1) * pageSize)
+
+  const formatLabel = (value: SubscriptionRuleFormData['target']) => {
+    const option = configFormatOptions.find(item => item.value === value)
+    return option ? t(option.label) : value
+  }
+
+  const openCreate = () => {
+    setEditingIndex(null)
+    setPattern('')
+    setTarget('links')
+    setHeaders({})
+    setPatternError('')
+    setEditorOpen(true)
+  }
+
+  const openEdit = (row: RuleRow) => {
+    setEditingIndex(row.index)
+    setPattern(row.pattern)
+    setTarget(row.target)
+    setHeaders({ ...(row.response_headers || {}) })
+    setPatternError('')
+    setDetailRow(null)
+    setEditorOpen(true)
+  }
+
+  const saveRule = () => {
+    const normalizedPattern = pattern.trim()
+    if (!normalizedPattern) {
+      setPatternError(t('subscriptionAccess.ui.rules.patternRequired', { defaultValue: 'Pattern is required.' }))
+      return
+    }
+    try {
+      new RegExp(normalizedPattern)
+    } catch {
+      setPatternError(t('subscriptionAccess.ui.rules.patternInvalid', { defaultValue: 'Enter a valid regular expression.' }))
+      return
+    }
+
+    const nextHeaders: Record<string, string> = {}
+    for (const [rawName, rawValue] of Object.entries(headers)) {
+      const name = rawName.trim()
+      if (!name) continue
+      if (Object.keys(nextHeaders).some(existing => existing.toLowerCase() === name.toLowerCase())) {
+        toast.error(t('subscriptionAccess.ui.responseHeaders.duplicate', { defaultValue: 'Header names must be unique.' }))
+        return
+      }
+      nextHeaders[name] = rawValue.trim()
+    }
+
+    const nextRule: SubscriptionRuleFormData = {
+      pattern: normalizedPattern,
+      target,
+      response_headers: nextHeaders,
+    }
+    if (editingIndex === null) onAddRule(nextRule)
+    else onUpdateRule(editingIndex, nextRule)
+    setEditorOpen(false)
+  }
+
+  const columns: Array<{ key: string; label: string; className?: string }> = [
+    {
+      key: 'priority',
+      label: t('subscriptionAccess.ui.rules.priority'),
+      className: 'w-[84px]',
+    },
+    {
+      key: 'pattern',
+      label: t('settings.subscriptions.rules.pattern'),
+    },
+    {
+      key: 'target',
+      label: t('settings.subscriptions.rules.target'),
+      className: 'w-[180px]',
+    },
+    {
+      key: 'headers',
+      label: t('settings.subscriptions.rules.responseHeaders'),
+      className: 'w-[130px]',
+    },
+    {
+      key: 'actions',
+      label: '',
+      className: 'w-[56px]',
+    },
+  ] as const
 
   return (
-    <div className="min-w-0 space-y-3 overflow-hidden">
-      <div className="bg-card rounded-lg border p-3 shadow-sm sm:p-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
-          <div className="min-w-0 flex-1 space-y-1">
-            <h3 className="flex flex-wrap items-center gap-2 text-base font-semibold sm:text-lg">
-              {t('settings.subscriptions.rules.title')}
-              {ruleFields.length > 0 && (
-                <Badge variant="secondary" className="ml-2 shrink-0">
-                  {ruleFields.length}
-                </Badge>
-              )}
-            </h3>
-            <p className="text-muted-foreground text-xs sm:text-sm">{t('settings.subscriptions.rules.description')}</p>
-          </div>
-          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={onResetToDefault} className="flex w-full items-center justify-center gap-2 sm:w-auto" disabled={isSaving}>
-              <RotateCcw className="h-4 w-4" />
-              <span className="hidden sm:inline">{t('settings.subscriptions.resetToDefault', { defaultValue: 'Reset to Default' })}</span>
-              <span className="sm:hidden">{t('settings.subscriptions.resetToDefault', { defaultValue: 'Reset' })}</span>
-            </Button>
-            <Button type="button" variant="outline" size="sm" onClick={onAddRule} className="flex w-full shrink-0 items-center justify-center gap-2 sm:w-auto">
-              <Plus className="h-4 w-4" />
-              {t('settings.subscriptions.rules.addRule')}
-            </Button>
-          </div>
+    <section className="space-y-4" data-testid="subscription-client-rules">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <h3 className="text-base font-semibold">{t('settings.subscriptions.rules.title')}</h3>
+          <Badge variant="secondary">{rules.length}</Badge>
+          <SubscriptionInfoHint content={t('settings.subscriptions.rules.description')} />
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" onClick={() => setResetOpen(true)}>
+            <RotateCcw className="mr-1.5 size-4" />{t('settings.subscriptions.resetToDefault', { defaultValue: 'Reset to defaults' })}
+          </Button>
+          <Button type="button" onClick={openCreate}>
+            <Plus className="mr-1.5 size-4" />{t('settings.subscriptions.rules.addRule')}
+          </Button>
         </div>
       </div>
 
-      {ruleFields.length === 0 ? (
-        <div className="text-muted-foreground py-8 text-center">
-          <FileText className="mx-auto mb-3 h-8 w-8 opacity-30" />
-          <p className="mb-1 text-xs font-medium sm:text-sm">{t('settings.subscriptions.rules.noRules')}</p>
-        </div>
-      ) : (
-        <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={rulesModifiers} onDragEnd={onDragEnd}>
-          <div dir="ltr" className="min-w-0 overflow-visible">
-            <SortableContext items={ruleFields.map(field => field.id)} strategy={rectSortingStrategy}>
-              <div ref={rulesListRef} className="flex min-w-0 touch-pan-y flex-col gap-3 overflow-visible py-1">
-                {ruleFields.map((field, index) => (
-                  <SortableSubscriptionRule key={field.id} id={field.id} index={index} onRemove={onRemoveRule} form={form} />
-                ))}
-              </div>
-            </SortableContext>
+      <div className="overflow-hidden rounded-md border">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              {columns.map(column => <TableHead key={column.key} className={column.className}>{column.label}</TableHead>)}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {visibleRows.map(row => (
+              <TableRow key={row.rowId} className="cursor-pointer" onClick={() => setDetailRow(row)}>
+                <TableCell className="tabular-nums text-muted-foreground">{row.index + 1}</TableCell>
+                <TableCell><code dir="ltr" className="block max-w-[34rem] truncate text-xs">{row.pattern}</code></TableCell>
+                <TableCell><Badge variant="outline">{formatLabel(row.target)}</Badge></TableCell>
+                <TableCell>
+                  {Object.keys(row.response_headers || {}).length
+                    ? <Badge variant="secondary">{Object.keys(row.response_headers || {}).length}</Badge>
+                    : <span className="text-muted-foreground">—</span>}
+                </TableCell>
+                <TableCell className="text-right" onClick={event => event.stopPropagation()}>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button type="button" variant="ghost" size="icon" aria-label={t('actions', { defaultValue: 'Actions' })}><MoreHorizontal className="size-4" /></Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onSelect={() => setDetailRow(row)}>{t('view', { defaultValue: 'View' })}</DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => openEdit(row)}>{t('edit')}</DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem disabled={row.index === 0} onSelect={() => onMove(row.index, row.index - 1)}>{t('subscriptionAccess.ui.rules.moveUp', { defaultValue: 'Move up' })}</DropdownMenuItem>
+                      <DropdownMenuItem disabled={row.index === rules.length - 1} onSelect={() => onMove(row.index, row.index + 1)}>{t('subscriptionAccess.ui.rules.moveDown', { defaultValue: 'Move down' })}</DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setDeleteIndex(row.index)}>{t('delete')}</DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </TableCell>
+              </TableRow>
+            ))}
+            {visibleRows.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={5}>
+                  <div className="py-8 text-center">
+                    <p className="text-sm text-muted-foreground">{t('settings.subscriptions.rules.noRules')}</p>
+                    <Button type="button" size="sm" variant="outline" className="mt-3" onClick={openCreate}>
+                      <Plus className="mr-1.5 size-4" />{t('settings.subscriptions.rules.addRule')}
+                    </Button>
+                  </div>
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+        <SubscriptionTablePagination
+          pageIndex={currentPage}
+          pageSize={pageSize}
+          total={rows.length}
+          onPageChange={setPageIndex}
+          onPageSizeChange={size => { setPageSize(size); setPageIndex(0) }}
+        />
+      </div>
+
+      <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <div className="flex items-center gap-2">
+              <DialogTitle>{editingIndex === null ? t('settings.subscriptions.rules.addRule') : t('edit')}</DialogTitle>
+              <SubscriptionInfoHint content={t('settings.subscriptions.rules.description')} />
+            </div>
+          </DialogHeader>
+          <div className="space-y-4">
+            <label className="block space-y-1.5 text-sm">
+              <span>{t('settings.subscriptions.rules.pattern')}</span>
+              <Input value={pattern} onChange={event => { setPattern(event.target.value); setPatternError('') }} placeholder={t('settings.subscriptions.rules.patternPlaceholder')} dir="ltr" />
+              {patternError && <span className="text-xs text-destructive">{patternError}</span>}
+            </label>
+            <label className="block space-y-1.5 text-sm">
+              <span>{t('settings.subscriptions.rules.target')}</span>
+              <Select value={target} onValueChange={value => setTarget(value as SubscriptionRuleFormData['target'])}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {configFormatOptions.map(option => <SelectItem key={option.value} value={option.value}>{t(option.label)}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </label>
+            <ResponseRuleHeadersEditor headers={headers} disabled={false} onChange={setHeaders} />
           </div>
-        </DndContext>
-      )}
-    </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setEditorOpen(false)}>{t('cancel')}</Button>
+            <Button type="button" onClick={saveRule}>{t('save')}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={detailRow !== null} onOpenChange={open => { if (!open) setDetailRow(null) }}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader><DialogTitle>{t('subscriptionAccess.ui.rules.details', { defaultValue: 'Rule details' })}</DialogTitle></DialogHeader>
+          {detailRow && (
+            <dl className="divide-y rounded-md border text-sm">
+              <div className="grid gap-1 px-3 py-2 sm:grid-cols-[10rem_minmax(0,1fr)]">
+                <dt className="text-muted-foreground">{t('settings.subscriptions.rules.pattern')}</dt>
+                <dd><code dir="ltr" className="break-all">{detailRow.pattern}</code></dd>
+              </div>
+              <div className="grid gap-1 px-3 py-2 sm:grid-cols-[10rem_minmax(0,1fr)]">
+                <dt className="text-muted-foreground">{t('settings.subscriptions.rules.target')}</dt>
+                <dd>{formatLabel(detailRow.target)}</dd>
+              </div>
+              <div className="space-y-2 px-3 py-3">
+                <dt className="text-muted-foreground">{t('settings.subscriptions.rules.responseHeaders')}</dt>
+                <dd className="space-y-2">
+                  {Object.entries(detailRow.response_headers || {}).length
+                    ? Object.entries(detailRow.response_headers || {}).map(([name, value]) => (
+                      <div key={name} className="rounded-md bg-muted/40 p-2">
+                        <p className="font-mono text-xs font-medium">{name}</p>
+                        <p className="break-all font-mono text-xs text-muted-foreground">{value || '—'}</p>
+                      </div>
+                    ))
+                    : <span className="text-muted-foreground">—</span>}
+                </dd>
+              </div>
+            </dl>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setDetailRow(null)}>{t('subscriptionAccess.ui.close')}</Button>
+            <Button type="button" onClick={() => detailRow && openEdit(detailRow)}>{t('edit')}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={deleteIndex !== null} onOpenChange={open => { if (!open) setDeleteIndex(null) }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('subscriptionAccess.ui.rules.deleteTitle', { defaultValue: 'Delete rule?' })}</AlertDialogTitle>
+            <AlertDialogDescription>{t('subscriptionAccess.ui.rules.deleteConfirm', { defaultValue: 'This rule will be removed from the unsaved configuration.' })}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { if (deleteIndex !== null) onRemoveRule(deleteIndex); setDeleteIndex(null) }}>{t('delete')}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={resetOpen} onOpenChange={setResetOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('settings.subscriptions.resetToDefault', { defaultValue: 'Reset to defaults' })}</AlertDialogTitle>
+            <AlertDialogDescription>{t('subscriptionAccess.ui.rules.resetConfirm', { defaultValue: 'The current rule order and custom rules will be replaced by the standard set.' })}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { onResetToDefault(); setResetOpen(false) }}>{t('settings.subscriptions.resetToDefault', { defaultValue: 'Reset to defaults' })}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </section>
   )
 }

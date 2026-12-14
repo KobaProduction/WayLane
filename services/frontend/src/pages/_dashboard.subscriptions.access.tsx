@@ -28,16 +28,21 @@ export default function SubscriptionsAccess() {
   const { t } = useTranslation()
   const location = useLocation()
   const activeTabLinkRef = useRef<HTMLAnchorElement | null>(null)
+
   useEffect(() => {
     activeTabLinkRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
   }, [location.pathname])
+
   const canRead = hasPermission(admin, 'settings', 'read')
   const canEditSettings = canRead && hasPermission(admin, 'settings', 'update')
   const availableTabs = accessTabs.filter(tab => !tab.editableSettings || canEditSettings)
   const isDelivery = location.pathname === '/subscriptions/access'
+  const needsSettingsProvider = isDelivery ||
+    location.pathname === '/subscriptions/access/hwid' ||
+    location.pathname === '/subscriptions/access/notifications'
   const activeTab = location.pathname === '/subscriptions/access/hwid'
     ? 'hwid'
-    : location.pathname === '/subscriptions/access/notifications' || location.pathname === '/subscriptions/access/webhooks'
+    : location.pathname === '/subscriptions/access/notifications'
       ? 'webhook'
       : 'subscriptions'
 
@@ -50,28 +55,28 @@ export default function SubscriptionsAccess() {
   }
 
   return (
-    <SettingsProvider activeTab={activeTab}>
-      <div className="flex min-w-0 w-full flex-col">
-        <PageHeader title="subscriptionAccess.title" description="subscriptionAccess.description" />
-        <nav aria-label={t('subscriptionAccess.tabsLabel')} className="scrollbar-hide flex max-w-full gap-1 overflow-x-auto border-b px-4" >
-          {availableTabs.map(tab => (
-            <NavLink
-              key={tab.path}
-              to={tab.path}
-              ref={location.pathname === tab.path ? activeTabLinkRef : undefined}
-              end
-              className={({ isActive }) => cn(
-                'flex shrink-0 items-center gap-2 border-b-2 px-3 py-3 text-sm font-medium transition-colors',
-                isActive ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <tab.icon aria-hidden="true" className="size-4" />
-              {t(tab.title)}
-            </NavLink>
-          ))}
-        </nav>
-        <Outlet />
-      </div>
-    </SettingsProvider>
+    <div className="flex min-w-0 w-full flex-col">
+      <PageHeader title="subscriptionAccess.title" description="subscriptionAccess.description" />
+      <nav aria-label={t('subscriptionAccess.tabsLabel')} className="scrollbar-hide flex max-w-full gap-1 overflow-x-auto border-b px-4">
+        {availableTabs.map(tab => (
+          <NavLink
+            key={tab.path}
+            to={tab.path}
+            ref={location.pathname === tab.path ? activeTabLinkRef : undefined}
+            end
+            className={({ isActive }) => cn(
+              'flex shrink-0 items-center gap-2 border-b-2 px-3 py-3 text-sm font-medium transition-colors',
+              isActive ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground',
+            )}
+          >
+            <tab.icon aria-hidden="true" className="size-4" />
+            {t(tab.title)}
+          </NavLink>
+        ))}
+      </nav>
+      {needsSettingsProvider
+        ? <SettingsProvider activeTab={activeTab}><Outlet /></SettingsProvider>
+        : <Outlet />}
+    </div>
   )
 }

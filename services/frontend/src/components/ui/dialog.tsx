@@ -4,6 +4,7 @@ import { X } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 import useDirDetection from '@/hooks/use-dir-detection'
+import { useTranslation } from 'react-i18next'
 
 const Dialog = DialogPrimitive.Root
 
@@ -27,6 +28,7 @@ const DialogContent = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & { showCloseButton?: boolean }
 >(({ className, children, showCloseButton = true, ...props }, ref) => {
   const dir = useDirDetection()
+  const { t } = useTranslation()
   return (
     <DialogPortal>
       <DialogOverlay />
@@ -48,7 +50,7 @@ const DialogContent = React.forwardRef<
             )}
           >
             <X className="h-4 w-4" />
-            <span className="sr-only">Close</span>
+            <span className="sr-only">{t('subscriptionAccess.ui.close', { defaultValue: 'Close' })}</span>
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Content>

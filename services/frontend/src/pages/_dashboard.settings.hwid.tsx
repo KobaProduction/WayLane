@@ -1,6 +1,7 @@
 import { DecimalInput } from '@/components/common/decimal-input'
 import { SubscriptionFormActions } from '@/features/subscriptions/components/subscription-form-actions'
-import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
+import { SubscriptionInfoHint } from '@/features/subscriptions/components/subscription-info-hint'
+import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -122,10 +123,10 @@ export default function HwidSettings() {
         <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6 p-4 sm:py-6 lg:py-8">
           <section className="space-y-4">
             <div className="space-y-1.5">
-              <h3 className="text-base font-semibold sm:text-lg">{t('settings.hwid.policy.title', { defaultValue: 'Device registration policy' })}</h3>
-              <p className="text-muted-foreground max-w-3xl text-xs leading-relaxed sm:text-sm">
-                {t('settings.hwid.policy.description', { defaultValue: 'Control subscription access by registered hardware IDs.' })}
-              </p>
+              <div className="flex items-center gap-2">
+                <h3 className="text-base font-semibold sm:text-lg">{t('settings.hwid.policy.title', { defaultValue: 'Device registration policy' })}</h3>
+                <SubscriptionInfoHint content={t('settings.hwid.policy.description', { defaultValue: 'Control subscription access by registered hardware IDs.' })} />
+              </div>
             </div>
 
             <div className="grid gap-3 lg:grid-cols-3">
@@ -134,11 +135,9 @@ export default function HwidSettings() {
                 name="enabled"
                 render={({ field }) => (
                   <FormItem className="bg-card hover:bg-accent/50 flex flex-row items-center justify-between gap-4 space-y-0 rounded-md border p-3 transition-colors sm:p-4">
-                    <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
                       <FormLabel className="cursor-pointer text-sm font-medium">{t('settings.hwid.enabled.title', { defaultValue: 'Enable HWID checks' })}</FormLabel>
-                      <FormDescription className="text-xs leading-relaxed sm:text-sm">
-                        {t('settings.hwid.enabled.description', { defaultValue: 'Register and enforce device IDs on subscription requests.' })}
-                      </FormDescription>
+                      <SubscriptionInfoHint content={t('settings.hwid.enabled.description', { defaultValue: 'Register and enforce device IDs on subscription requests.' })} />
                     </div>
                     <FormControl>
                       <Switch checked={field.value} onCheckedChange={field.onChange} className="shrink-0" />
@@ -152,11 +151,9 @@ export default function HwidSettings() {
                 name="forced"
                 render={({ field }) => (
                   <FormItem className="bg-card hover:bg-accent/50 flex flex-row items-center justify-between gap-4 space-y-0 rounded-md border p-3 transition-colors sm:p-4">
-                    <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
                       <FormLabel className="cursor-pointer text-sm font-medium">{t('settings.hwid.forced.title', { defaultValue: 'Require HWID header' })}</FormLabel>
-                      <FormDescription className="text-xs leading-relaxed sm:text-sm">
-                        {t('settings.hwid.forced.description', { defaultValue: 'Reject subscription requests that do not send X-HWID.' })}
-                      </FormDescription>
+                      <SubscriptionInfoHint content={t('settings.hwid.forced.description', { defaultValue: 'Reject subscription requests that do not send X-HWID.' })} />
                     </div>
                     <FormControl>
                       <Switch checked={field.value} onCheckedChange={field.onChange} disabled={!hwidEnabled} className="shrink-0" />
@@ -170,15 +167,13 @@ export default function HwidSettings() {
                 name="require_hwid_for_manual_sub"
                 render={({ field }) => (
                   <FormItem className="bg-card hover:bg-accent/50 flex flex-row items-center justify-between gap-4 space-y-0 rounded-md border p-3 transition-colors sm:p-4">
-                    <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
                       <FormLabel className="cursor-pointer text-sm font-medium">
                         {t('settings.hwid.manualSubscription.title', { defaultValue: 'Require HWID for manual subscriptions' })}
                       </FormLabel>
-                      <FormDescription className="text-xs leading-relaxed sm:text-sm">
-                        {t('settings.hwid.manualSubscription.description', {
-                          defaultValue: 'Apply HWID policy to manual subscription formats and hide config links on the subscription page.',
-                        })}
-                      </FormDescription>
+                      <SubscriptionInfoHint content={t('settings.hwid.manualSubscription.description', {
+                        defaultValue: 'Apply HWID policy to manual subscription formats and hide config links on the subscription page.',
+                      })} />
                     </div>
                     <FormControl>
                       <Switch checked={field.value} onCheckedChange={field.onChange} disabled={!hwidEnabled} className="shrink-0" />
@@ -191,10 +186,10 @@ export default function HwidSettings() {
 
           <section className="space-y-4">
             <div className="space-y-1.5">
-              <h3 className="text-base font-semibold sm:text-lg">{t('settings.hwid.limits.title', { defaultValue: 'Device limits' })}</h3>
-              <p className="text-muted-foreground max-w-3xl text-xs leading-relaxed sm:text-sm">
-                {t('settings.hwid.limits.description', { defaultValue: 'Set the default device count and optional bounds for per-user HWID limits.' })}
-              </p>
+              <div className="flex items-center gap-2">
+                <h3 className="text-base font-semibold sm:text-lg">{t('settings.hwid.limits.title', { defaultValue: 'Device limits' })}</h3>
+                <SubscriptionInfoHint content={t('settings.hwid.limits.description', { defaultValue: 'Set the default device count and optional bounds for per-user HWID limits.' })} />
+              </div>
             </div>
             <div className="grid gap-4 md:grid-cols-3">
               <FormField
@@ -202,13 +197,13 @@ export default function HwidSettings() {
                 name="fallback_limit"
                 render={({ field }) => (
                   <FormItem className="space-y-2">
-                    <FormLabel className="text-sm font-medium">{t('settings.hwid.fallbackLimit.title', { defaultValue: 'Fallback limit' })}</FormLabel>
+                    <div className="flex items-center gap-2">
+                      <FormLabel className="text-sm font-medium">{t('settings.hwid.fallbackLimit.title', { defaultValue: 'Fallback limit' })}</FormLabel>
+                      <SubscriptionInfoHint content={t('settings.hwid.fallbackLimit.description', { defaultValue: 'Used when a user does not have an explicit HWID limit.' })} />
+                    </div>
                     <FormControl>
                       <DecimalInput placeholder="0" value={field.value} emptyValue={0} zeroValue={0} normalizeDisplayValueOnBlur={Math.floor} onValueChange={value => field.onChange(value ?? 0)} />
                     </FormControl>
-                    <FormDescription className="text-xs leading-relaxed sm:text-sm">
-                      {t('settings.hwid.fallbackLimit.description', { defaultValue: 'Used when a user does not have an explicit HWID limit.' })}
-                    </FormDescription>
                     <FormMessage />
                   </FormItem>
                 )}
@@ -219,13 +214,13 @@ export default function HwidSettings() {
                 name="min_limit"
                 render={({ field }) => (
                   <FormItem className="space-y-2">
-                    <FormLabel className="text-sm font-medium">{t('settings.hwid.minLimit.title', { defaultValue: 'Minimum limit' })}</FormLabel>
+                    <div className="flex items-center gap-2">
+                      <FormLabel className="text-sm font-medium">{t('settings.hwid.minLimit.title', { defaultValue: 'Minimum limit' })}</FormLabel>
+                      <SubscriptionInfoHint content={t('settings.hwid.minLimit.description', { defaultValue: 'Lower bound applied to per-user limits. Use 0 to disable.' })} />
+                    </div>
                     <FormControl>
                       <DecimalInput placeholder="0" value={field.value} emptyValue={0} zeroValue={0} normalizeDisplayValueOnBlur={Math.floor} onValueChange={value => field.onChange(value ?? 0)} />
                     </FormControl>
-                    <FormDescription className="text-xs leading-relaxed sm:text-sm">
-                      {t('settings.hwid.minLimit.description', { defaultValue: 'Lower bound applied to per-user limits. Use 0 to disable.' })}
-                    </FormDescription>
                     <FormMessage />
                   </FormItem>
                 )}
@@ -240,9 +235,7 @@ export default function HwidSettings() {
                     <FormControl>
                       <DecimalInput placeholder="0" value={field.value} emptyValue={0} zeroValue={0} normalizeDisplayValueOnBlur={Math.floor} onValueChange={value => field.onChange(value ?? 0)} />
                     </FormControl>
-                    <FormDescription className="text-xs leading-relaxed sm:text-sm">
-                      {t('settings.hwid.maxLimit.description', { defaultValue: 'Upper bound applied to per-user limits. Use 0 to disable.' })}
-                    </FormDescription>
+                    <SubscriptionInfoHint content={t('settings.hwid.maxLimit.description', { defaultValue: 'Upper bound applied to per-user limits. Use 0 to disable.' })} />
                     <FormMessage />
                   </FormItem>
                 )}

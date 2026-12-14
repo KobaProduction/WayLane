@@ -313,6 +313,17 @@ independently verified; pending entries remain pending across agent handoffs.
   events, delivery signing/retry and limit notification behavior.
 - `services/frontend/src/features/subscriptions/response-policy-contract.test.ts`
   and locale coverage tests — editor validation and RU/EN/FA/ZH labels.
+- **2026-12-14 local Frontend UI verification (shadcn CRUD redesign):**
+  `services/frontend/scripts/verify.sh` passed (pinned vendor kits,
+  focused UI tests, TypeScript and production Vite build); separate `bun test`
+  run reported 572 passed / 22 skipped. Internal Playwright on the isolated
+  FastAPI/Vite stand verified the response-rule create/read/update/delete
+  flow and backend persistence/reload; saved a custom subscription variable
+  and response header; exercised notification threshold validation and delete;
+  checked webhook URL-required behavior and empty device-event state; opened
+  HWID desktop/mobile layouts. Remaining: real Koba DEV visual review, full
+  multi-page pagination/viewport coverage, external webhook receiver and
+  real VPN-client import/refresh acceptance.
 - The isolated `scripts/local-dev/manage.py` and Internal Playwright checks
   establish local API/DOM/layout only; they **do not** prove a real app
   refreshed, expired local credentials, disconnected a Node or showed

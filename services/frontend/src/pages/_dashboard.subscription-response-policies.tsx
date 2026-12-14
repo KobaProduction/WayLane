@@ -12,8 +12,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Badge } from '@/components/ui/badge'
-import { ResponseRuleHeadersEditor } from '@/features/subscriptions/components/response-rule-headers-editor'
-import { Switch } from '@/components/ui/switch'
+import { SubscriptionResponsePolicyRules } from '@/features/subscriptions/components/subscription-response-policy-rules'
+import { SubscriptionInfoHint } from '@/features/subscriptions/components/subscription-info-hint'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -121,16 +121,30 @@ export default function SubscriptionResponsePoliciesPage() {
     setParams(query)
   }
 
-  function updateRule(index: number, patch: Partial<ResponseRule>) {
-    setDraft(current => ({ ...current, rules: current.rules.map((rule, i) => i === index ? { ...rule, ...patch } : rule) }))
+  function updateRule(index: number, rule: ResponseRule) {
+    setDraft(current => ({ ...current, rules: current.rules.map((item, i) => i === index ? rule : item) }))
     setPreview(null)
   }
 
-  function addRule() {
-    setDraft(current => ({ ...current, rules: [...current.rules, {
-      id: 'rule-' + (globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`), name: tc('addRuleName'), ua_match: 'contains',
-      ua_value: '', reason: 'device_limit', mode: 'http_error', active: true,
-    }] }))
+  function addRule(rule: ResponseRule) {
+    setDraft(current => ({ ...current, rules: [...current.rules, rule] }))
+    setPreview(null)
+  }
+
+  function removeRule(index: number) {
+    setDraft(current => ({ ...current, rules: current.rules.filter((_rule, i) => i !== index) }))
+    setPreview(null)
+  }
+
+  function moveRule(from: number, to: number) {
+    setDraft(current => {
+      if (from < 0 || to < 0 || from >= current.rules.length || to >= current.rules.length) return current
+      const rules = [...current.rules]
+      const [moved] = rules.splice(from, 1)
+      if (!moved) return current
+      rules.splice(to, 0, moved)
+      return { ...current, rules }
+    })
     setPreview(null)
   }
 
@@ -189,8 +203,10 @@ export default function SubscriptionResponsePoliciesPage() {
     <div className="space-y-4 px-4 pb-6">
       <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border p-4">
         <div className="space-y-1">
-          <p className="font-semibold">{tc('behaviorTitle')}</p>
-          <p className="max-w-2xl text-sm text-muted-foreground">{tc('behaviorDesc')}</p>
+          <div className="flex items-center gap-2">
+            <p className="font-semibold">{tc('behaviorTitle')}</p>
+            <SubscriptionInfoHint content={tc('behaviorDesc')} />
+          </div>
           <p className="text-xs text-muted-foreground" role="status">{loading && !saved ? tc('loading') : dirty ? tc('unsaved') : tc('saved')}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -201,54 +217,40 @@ export default function SubscriptionResponsePoliciesPage() {
       {error && <p role="alert" className="rounded-lg border border-destructive/50 p-3 text-sm text-destructive">{tc(error)} {conflict && tc('conflictDraft')}</p>}
       {validation.length > 0 && <div role="alert" className="rounded-lg border border-destructive/50 p-3 text-sm text-destructive"><p className="font-semibold">{tc('validationTitle')}</p><ul className="mt-2 list-disc space-y-1 pl-5">{validation.map((error, i) => <li key={i}>{error}</li>)}</ul></div>}
       {saved && <>
-        <section className="space-y-1 rounded-lg border p-4">
+        <section className="flex items-center gap-2 rounded-lg border p-4">
           <h2 className="font-medium">{tc('policyTitle')}</h2>
-          <p className="text-xs text-muted-foreground">{tc('policyDesc')}</p>
+          <SubscriptionInfoHint content={tc('policyDesc')} />
         </section>
         <Tabs value={tab} onValueChange={value => navigate(value as Tab)} className="space-y-4">
           <TabsList className="h-auto w-full flex-wrap justify-start gap-1" aria-label={tc('tabsLabel')}><TabsTrigger value="rules">{tc('rulesTab')}</TabsTrigger>
             <TabsTrigger value="messages">{tc('messagesTab')}</TabsTrigger>
             <TabsTrigger value="preview">{tc('previewTab')}</TabsTrigger>
           </TabsList>
-          <TabsContent value="rules" className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2"><div className="space-y-1"><h3 className="font-semibold">{tc('rulesTitle')}</h3><p className="text-sm text-muted-foreground">{tc('rulesDesc')}</p></div>{canUpdate && <Button size="sm" disabled={!canEdit} onClick={addRule}>{tc('addRule')}</Button>}</div>
-            {draft.rules.length === 0 && <p role="status" className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">{tc('rulesEmpty')}</p>}
-            <div className="space-y-3">
-              {draft.rules.map((rule, index) => <section key={rule.id} className="min-w-0 space-y-3 rounded-lg border p-4" aria-label={`${tc('ruleLabel')} ${index+1}`}>
-                <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="text-sm font-semibold">{tc('ruleLabel')} #{index+1}</h4><div className="flex flex-wrap gap-2">{index>0 && <Button size="sm" variant="ghost" disabled={!canEdit} onClick={()=>setDraft(v=>{const rules=[...v.rules];[rules[index-1],rules[index]]=[rules[index],rules[index-1]];return {...v,rules}})}>{tc('moveUp')}</Button>}{index<draft.rules.length-1 && <Button size="sm" variant="ghost" disabled={!canEdit} onClick={()=>setDraft(v=>{const rules=[...v.rules];[rules[index+1],rules[index]]=[rules[index],rules[index+1]];return {...v,rules}})}>{tc('moveDown')}</Button>}{canUpdate && <Button size="sm" variant="outline" disabled={!canEdit} onClick={()=>setDraft(v=>({...v,rules:v.rules.filter(r=>r.id!==rule.id)}))}>{tc('remove')}</Button>}</div></div>
-                <label className="flex items-center gap-2 text-sm"><Switch aria-label={`${tc('ruleActive')} ${index+1}`} checked={rule.active ?? true} disabled={!canEdit} onCheckedChange={active => updateRule(index, { active })} />{tc('ruleActive')}</label>
-                <label className="block space-y-1 text-sm"><span>{tc('name')}</span><Input aria-label={`${tc('name')} ${index+1}`} disabled={!canEdit} value={rule.name} maxLength={80} onChange={e=>updateRule(index,{name:e.target.value})} /></label>
-                <div className="grid gap-3 sm:grid-cols-[minmax(8rem,12rem)_minmax(0,1fr)]">
-                  <label className="block space-y-1 text-sm"><span>{tc('matchType')}</span><select className="bg-background h-10 w-full rounded-md border px-3" disabled={!canEdit} value={rule.ua_match} onChange={e=>updateRule(index,{ua_match:e.target.value as ResponseRule['ua_match']})}><option value="contains">{tc('contains')}</option><option value="prefix">{tc('prefix')}</option><option value="exact">{tc('exact')}</option></select></label>
-                  <label className="block space-y-1 text-sm"><span>{tc('uaLabel')}</span><Input aria-label={`User-Agent ${index+1}`} disabled={!canEdit} value={rule.ua_value} maxLength={128} placeholder="Happ / 2.0" onChange={e=>updateRule(index,{ua_value:e.target.value})} /></label>
-                </div>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <label className="block space-y-1 text-sm"><span>{tc('reasonLabel')}</span><select aria-label={`${tc('reasonLabel')} ${index+1}`} className="bg-background h-10 w-full rounded-md border px-3" disabled={!canEdit} value={rule.reason} onChange={e=>updateRule(index,{reason:e.target.value as PolicyReason})}>{reasons.map(reason=><option key={reason} value={reason}>{describeReason(reason)}</option>)}</select></label>
-                  <label className="block space-y-1 text-sm"><span>{tc('responseLabel')}</span><select aria-label={`${tc('responseLabel')} ${index+1}`} className="bg-background h-10 w-full rounded-md border px-3" disabled={!canEdit} value={rule.mode} onChange={e=>updateRule(index,{mode:e.target.value as ResponseRule['mode']})}><option value="http_error">{tc('httpError')}</option><option value="notice_200">{tc('notice200')}</option></select></label>
-                </div>
-                {rule.reason==='client_blocked' && <p className="text-xs text-muted-foreground">{tc('blockedNote')}</p>}
-                {rule.mode==='notice_200' && <>
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed p-3 text-xs"><p className="max-w-xl text-muted-foreground">{tc('noticeHelp')}</p><Button type="button" size="sm" variant="outline" onClick={()=>{setEditedReason(rule.reason);navigate('messages')}}>{tc('editMessages')}</Button></div>
-                </>}
-                <ResponseRuleHeadersEditor headers={rule.response_headers ?? {}} disabled={!canEdit} onChange={response_headers => updateRule(index, { response_headers })} />
-              </section>)}
-            </div>
+          <TabsContent value="rules" className="pt-4">
+            <SubscriptionResponsePolicyRules
+              rules={draft.rules}
+              canEdit={canEdit}
+              onAdd={addRule}
+              onUpdate={updateRule}
+              onRemove={removeRule}
+              onMove={moveRule}
+              onEditMessages={reason => { setEditedReason(reason); navigate('messages') }}
+            />
           </TabsContent>
           <TabsContent value="messages" className="space-y-4">
             <section className="space-y-3 rounded-lg border p-4">
-              <h3 className="font-semibold">{tc('messagesTitle')}</h3>
-              <p className="text-sm text-muted-foreground">{tc('messagesDesc')}</p>
+              <div className="flex items-center gap-2"><h3 className="font-semibold">{tc('messagesTitle')}</h3><SubscriptionInfoHint content={tc('messagesDesc')} /></div>
               <div className="grid gap-3 sm:grid-cols-2"><label className="block space-y-1 text-sm"><span>{tc('reasonLabel')}</span><select aria-label={tc('noticeReason')} className="bg-background h-10 w-full rounded-md border px-3" value={reasons.includes(editedReason)?editedReason:'device_limit'} onChange={e=>setEditedReason(e.target.value as PolicyReason)}>{reasons.map(reason=><option key={reason} value={reason}>{describeReason(reason)}</option>)}</select></label><label className="block space-y-1 text-sm"><span>{tc('noticeLanguage')}</span><select aria-label={tc('noticeLanguage')} className="bg-background h-10 w-full rounded-md border px-3" value={language} onChange={e=>navigate(tab,e.target.value as PolicyLanguage)}>{POLICY_LANGUAGES.map(lang=><option key={lang} value={lang}>{LANGUAGE_LABELS[lang]}</option>)}</select></label></div>
               {draft.notices[editedReason]?.[language] ? <Badge variant="outline">{tc('noticePresent')}</Badge> : <Badge variant="outline">{tc('noticeMissing')}</Badge>}
               <label className="block space-y-1 text-sm"><span>{tc('subject')}</span><Input aria-label={tc('subject')} disabled={!canEdit} maxLength={256} value={selectedNotice.title} onChange={e=>changeNotice('title',e.target.value)} /></label>
               <label className="block space-y-1 text-sm"><span>{tc('lines')}</span><Textarea aria-label={tc('lines')} disabled={!canEdit} rows={6} value={selectedNotice.lines.join('\n')} onChange={e=>changeNotice('lines',e.target.value)} /></label>
-              <p className="text-xs text-muted-foreground">{tc('noticeSecurity')}</p>
+              <div className="flex items-center gap-2"><SubscriptionInfoHint content={tc('noticeSecurity')} /></div>
               {canUpdate && <div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant="outline" disabled={!canEdit} onClick={()=>setDraft(v=>withNotice(v,editedReason,language,{title:describeReason(editedReason),lines:[i18n.getFixedT(language)('subscriptionResponsePolicy.ui.defaultNotice')]}))}>{tc('safeFill')}</Button>{draft.notices[editedReason]?.[language] && <Button type="button" size="sm" variant="ghost" disabled={!canEdit} onClick={()=>setDraft(v=>{const notices={...v.notices};const translations={...(notices[editedReason]??{})};delete translations[language];if(Object.keys(translations).length)notices[editedReason]=translations;else delete notices[editedReason];return {...v,notices}})}>{tc('deleteTranslation')}</Button>}</div>}
             </section>
           </TabsContent>
           <TabsContent value="preview" className="space-y-4">
-            <section className="space-y-3 rounded-lg border p-4"><h3 className="font-semibold">{tc('previewTitle')}</h3><p className="text-sm text-muted-foreground">{tc('previewDesc')}</p>
-              <div className="grid gap-3 sm:grid-cols-2"><label className="block space-y-1 text-sm"><span>User-Agent</span><Input aria-label={tc('previewUserAgent')} value={previewAgent} maxLength={512} onChange={e=>setPreviewAgent(e.target.value)} /></label><label className="block space-y-1 text-sm"><span>{tc('previewReason')}</span><select aria-label={tc('previewReason')} value={reasons.includes(previewReason)?previewReason:'device_limit'} className="bg-background h-10 w-full rounded-md border px-3" onChange={e=>setPreviewReason(e.target.value as PolicyReason)}>{reasons.map(reason=><option key={reason} value={reason}>{describeReason(reason)}</option>)}</select></label><label className="block space-y-1 text-sm"><span>{tc('previewFormat')}</span><select aria-label={tc('previewFormat')} className="bg-background h-10 w-full rounded-md border px-3" value={previewFormat} onChange={e=>setPreviewFormat(e.target.value as typeof previewFormat)}>{formats.map(value=><option key={value} value={value}>{tc(`format.${value}`)}</option>)}</select>{previewFormat === 'auto' && <p className="text-xs text-muted-foreground">{tc('autoFormatHint')}</p>}</label><label className="block space-y-1 text-sm"><span>HTTP Accept</span><Input aria-label={tc('previewAccept')} value={previewAccept} maxLength={512} onChange={e=>setPreviewAccept(e.target.value)} /></label></div>
+            <section className="space-y-3 rounded-lg border p-4"><div className="flex items-center gap-2"><h3 className="font-semibold">{tc('previewTitle')}</h3><SubscriptionInfoHint content={tc('previewDesc')} /></div>
+              <div className="grid gap-3 sm:grid-cols-2"><label className="block space-y-1 text-sm"><span>User-Agent</span><Input aria-label={tc('previewUserAgent')} value={previewAgent} maxLength={512} onChange={e=>setPreviewAgent(e.target.value)} /></label><label className="block space-y-1 text-sm"><span>{tc('previewReason')}</span><select aria-label={tc('previewReason')} value={reasons.includes(previewReason)?previewReason:'device_limit'} className="bg-background h-10 w-full rounded-md border px-3" onChange={e=>setPreviewReason(e.target.value as PolicyReason)}>{reasons.map(reason=><option key={reason} value={reason}>{describeReason(reason)}</option>)}</select></label><label className="block space-y-1 text-sm"><span className="flex items-center gap-2">{tc('previewFormat')}<SubscriptionInfoHint content={tc('autoFormatHint')} /></span><select aria-label={tc('previewFormat')} className="bg-background h-10 w-full rounded-md border px-3" value={previewFormat} onChange={e=>setPreviewFormat(e.target.value as typeof previewFormat)}>{formats.map(value=><option key={value} value={value}>{tc(`format.${value}`)}</option>)}</select></label><label className="block space-y-1 text-sm"><span>HTTP Accept</span><Input aria-label={tc('previewAccept')} value={previewAccept} maxLength={512} onChange={e=>setPreviewAccept(e.target.value)} /></label></div>
               <Button disabled={previewPending || validation.length>0} onClick={()=>void runPreview()}>{previewPending ? tc('previewRunning') : tc('previewRun')}</Button>
               {preview && preview.signature !== previewSignature && <p role="status" className="text-sm text-muted-foreground">{tc('previewStale')}</p>}
               {preview && preview.signature === previewSignature && (

@@ -1,9 +1,7 @@
 import { buildDefaultApplications } from '@/features/subscriptions/components/default-applications-catalog'
-import { SubscriptionApplicationSheet } from '@/features/subscriptions/components/subscription-application-sheet'
 import { SubscriptionApplicationsSection } from '@/features/subscriptions/components/subscription-applications-section'
 import { SubscriptionBrowserDisplaySection } from '@/features/subscriptions/components/subscription-browser-display-section'
 import { SubscriptionCustomVariablesSection } from '@/features/subscriptions/components/subscription-custom-variables-section'
-import { SubscriptionFormActions } from '@/features/subscriptions/components/subscription-form-actions'
 import { SubscriptionGeneralSettingsSection } from '@/features/subscriptions/components/subscription-general-settings-section'
 import { SubscriptionManualFormatsSection } from '@/features/subscriptions/components/subscription-manual-formats-section'
 import { SubscriptionResponseHeadersSection } from '@/features/subscriptions/components/subscription-response-headers-section'
@@ -11,20 +9,20 @@ import { SubscriptionRulesSection } from '@/features/subscriptions/components/su
 import { SubscriptionSettingsSkeleton } from '@/features/subscriptions/components/subscription-settings-skeleton'
 import {
   subscriptionSchema,
-  type SubscriptionApplicationFormData,
   type SubscriptionFormData,
   type SubscriptionFormInput,
+  type SubscriptionApplicationFormData,
+  type SubscriptionRuleFormData,
   defaultSubscriptionRules,
   browserDisplayDefaults,
   normalizeCustomVariablesForPayload,
 } from '@/features/subscriptions/components/subscription-settings-schema'
+import { Button } from '@/components/ui/button'
 import { Form } from '@/components/ui/form'
-import { Separator } from '@/components/ui/separator'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { type SubRule as ApiSubRule } from '@/service/api'
-import { DragEndEvent, KeyboardSensor, PointerSensor, useSensor, useSensors } from '@dnd-kit/core'
-import { sortableKeyboardCoordinates } from '@dnd-kit/sortable'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { FieldErrors, useFieldArray, useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -33,7 +31,7 @@ import { useSettingsContext } from './_dashboard.settings'
 export default function SubscriptionSettings() {
   const { t } = useTranslation()
   const { settings, isLoading, error, updateSettings, isSaving } = useSettingsContext()
-  const [isAddAppOpen, setIsAddAppOpen] = useState(false)
+  const [activeSection, setActiveSection] = useState('general')
 
   const form = useForm<SubscriptionFormInput, unknown, SubscriptionFormData>({
     resolver: zodResolver(subscriptionSchema),
@@ -71,94 +69,66 @@ export default function SubscriptionSettings() {
     append: appendRule,
     remove: removeRule,
     move: moveRule,
-  } = useFieldArray({
-    control: form.control,
-    name: 'rules',
-  })
+    update: updateRule,
+    replace: replaceRules,
+  } = useFieldArray({ control: form.control, name: 'rules' })
 
   const {
     fields: applicationFields,
     append: appendApplication,
     remove: removeApplication,
     move: moveApplication,
-  } = useFieldArray({
-    control: form.control,
-    name: 'applications',
-  })
+    update: updateApplication,
+    replace: replaceApplications,
+  } = useFieldArray({ control: form.control, name: 'applications' })
 
-  const sensors = useSensors(
-    useSensor(PointerSensor),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-    }),
-  )
-
-  const handleDragEnd = (event: DragEndEvent) => {
-    const { active, over } = event
-
-    if (over && active.id !== over.id) {
-      const ruleOldIndex = ruleFields.findIndex(field => field.id === active.id)
-      const ruleNewIndex = ruleFields.findIndex(field => field.id === over.id)
-
-      if (ruleOldIndex !== -1 && ruleNewIndex !== -1) {
-        moveRule(ruleOldIndex, ruleNewIndex)
-        return
-      }
-
-      const appOldIndex = applicationFields.findIndex(field => field.id === active.id)
-      const appNewIndex = applicationFields.findIndex(field => field.id === over.id)
-
-      if (appOldIndex !== -1 && appNewIndex !== -1) {
-        const apps = (form.getValues('applications') || []) as SubscriptionApplicationFormData[]
-        const oldPlatform = apps?.[appOldIndex]?.platform
-        const newPlatform = apps?.[appNewIndex]?.platform
-        if (oldPlatform && newPlatform && oldPlatform === newPlatform) {
-          moveApplication(appOldIndex, appNewIndex)
-        }
-        return
-      }
-    }
-  }
+  const toFormValues = useCallback((subscriptionData: NonNullable<typeof settings>['subscription']): SubscriptionFormInput => ({
+    url_prefix: subscriptionData?.url_prefix || '',
+    update_interval: subscriptionData?.update_interval || 24,
+    support_url: subscriptionData?.support_url || '',
+    profile_title: subscriptionData?.profile_title || '',
+    announce: subscriptionData?.announce || '',
+    announce_url: subscriptionData?.announce_url || '',
+    allow_browser_config: subscriptionData?.allow_browser_config ?? true,
+    browser_display: { ...browserDisplayDefaults, ...(subscriptionData?.browser_display || {}) },
+    disable_sub_template: subscriptionData?.disable_sub_template ?? false,
+    randomize_order: subscriptionData?.randomize_order ?? false,
+    custom_variables: subscriptionData?.custom_variables || [],
+    response_headers: Object.fromEntries(
+      Object.entries(subscriptionData?.response_headers || {}).map(([key, value]) => [
+        key,
+        typeof value === 'string' ? value : JSON.stringify(value),
+      ]),
+    ),
+    header_placement: subscriptionData?.header_placement ?? 'header',
+    rules: subscriptionData?.rules?.map((rule: ApiSubRule) => ({
+      pattern: rule.pattern,
+      target: rule.target,
+      response_headers: Object.fromEntries(
+        Object.entries(rule.response_headers || {}).map(([key, value]) => [
+          key,
+          typeof value === 'string' ? value : JSON.stringify(value),
+        ]),
+      ),
+    })) || [],
+    applications: subscriptionData?.applications || [],
+    manual_sub_request: {
+      links: subscriptionData?.manual_sub_request?.links ?? true,
+      links_base64: subscriptionData?.manual_sub_request?.links_base64 ?? true,
+      xray: subscriptionData?.manual_sub_request?.xray ?? true,
+      wireguard: subscriptionData?.manual_sub_request?.wireguard ?? true,
+      sing_box: subscriptionData?.manual_sub_request?.sing_box ?? true,
+      clash: subscriptionData?.manual_sub_request?.clash ?? true,
+      clash_meta: subscriptionData?.manual_sub_request?.clash_meta ?? true,
+      outline: subscriptionData?.manual_sub_request?.outline ?? true,
+    },
+  }), [])
 
   useEffect(() => {
-    // A background refresh must not overwrite edits made while a save or
-    // another administrator's update is in flight.
     if (settings?.subscription && !form.formState.isDirty) {
-      const subscriptionData = settings.subscription
-      form.reset({
-        url_prefix: subscriptionData.url_prefix || '',
-        update_interval: subscriptionData.update_interval || 24,
-        support_url: subscriptionData.support_url || '',
-        profile_title: subscriptionData.profile_title || '',
-        announce: subscriptionData.announce || '',
-        announce_url: subscriptionData.announce_url || '',
-        allow_browser_config: subscriptionData.allow_browser_config ?? true,
-        browser_display: { ...browserDisplayDefaults, ...(subscriptionData.browser_display || {}) },
-        disable_sub_template: subscriptionData.disable_sub_template ?? false,
-        randomize_order: subscriptionData.randomize_order ?? false,
-        custom_variables: subscriptionData.custom_variables || [],
-        response_headers: Object.fromEntries(Object.entries(subscriptionData.response_headers || {}).map(([key, value]) => [key, typeof value === 'string' ? value : JSON.stringify(value)])),
-        header_placement: subscriptionData.header_placement ?? 'header',
-        rules:
-          subscriptionData.rules?.map((rule: ApiSubRule) => ({
-            pattern: rule.pattern,
-            target: rule.target,
-            response_headers: Object.fromEntries(Object.entries(rule.response_headers || {}).map(([key, value]) => [key, typeof value === 'string' ? value : JSON.stringify(value)])),
-          })) || [],
-        applications: subscriptionData.applications || [],
-        manual_sub_request: {
-          links: subscriptionData.manual_sub_request?.links ?? true,
-          links_base64: subscriptionData.manual_sub_request?.links_base64 ?? true,
-          xray: subscriptionData.manual_sub_request?.xray ?? true,
-          wireguard: subscriptionData.manual_sub_request?.wireguard ?? true,
-          sing_box: subscriptionData.manual_sub_request?.sing_box ?? true,
-          clash: subscriptionData.manual_sub_request?.clash ?? true,
-          clash_meta: subscriptionData.manual_sub_request?.clash_meta ?? true,
-          outline: subscriptionData.manual_sub_request?.outline ?? true,
-        },
-      })
+      form.reset(toFormValues(settings.subscription))
     }
-  }, [settings, form, form.formState.isDirty])
+  }, [settings, form, toFormValues])
 
   const onSubmit = async (data: SubscriptionFormData) => {
     try {
@@ -179,7 +149,6 @@ export default function SubscriptionSettings() {
       )
 
       const processedCustomVariables = normalizeCustomVariablesForPayload(data.custom_variables)
-
       const rawApps = (data.applications || [])
         .map(app => ({
           name: app.name?.trim() || '',
@@ -203,9 +172,7 @@ export default function SubscriptionSettings() {
       const processedApplications = rawApps.map(app => {
         if (app.recommended) {
           const recommendationKey = `${app.platform}:${app.show_when_hwid_enabled ? 'hwid' : 'standard'}`
-          if (platformHasRecommended[recommendationKey]) {
-            return { ...app, recommended: false }
-          }
+          if (platformHasRecommended[recommendationKey]) return { ...app, recommended: false }
           platformHasRecommended[recommendationKey] = true
         }
         return app
@@ -228,58 +195,28 @@ export default function SubscriptionSettings() {
 
       const submitted = form.getValues()
       await updateSettings(filteredData)
-      // Clear dirty state only if the operator did not make newer changes
-      // while the request was in flight. Otherwise keep the unsaved draft.
       if (JSON.stringify(form.getValues()) === JSON.stringify(submitted)) {
         form.reset(submitted)
       }
     } catch {
-      // Error handling is done in the parent context
+      // Error handling is done in the parent settings context.
     }
   }
 
   const onInvalid = (errors: FieldErrors<SubscriptionFormInput>) => {
-    const appsErrors = errors?.applications
-    if (Array.isArray(appsErrors)) {
-      for (let i = 0; i < appsErrors.length; i++) {
-        const appErr = appsErrors[i]
-        if (appErr?.name) {
-          toast.error(t('validation.required', { field: t('settings.subscriptions.applications.name') }))
-          return
-        }
-        if (appErr?.download_links?.message) {
-          toast.error(t('settings.subscriptions.applications.downloadLinksRequired', { defaultValue: 'At least one download link is required' }))
-          return
-        }
-        if (Array.isArray(appErr?.download_links)) {
-          for (let j = 0; j < appErr.download_links.length; j++) {
-            const linkErr = appErr.download_links[j]
-            if (linkErr?.name) {
-              toast.error(t('validation.required', { field: t('settings.subscriptions.applications.downloadLinkName', { defaultValue: 'Download link name' }) }))
-              return
-            }
-            if (linkErr?.url) {
-              toast.error(t('validation.url', { defaultValue: 'Please enter a valid URL' }))
-              return
-            }
-          }
-        }
-      }
-    }
-
     const extractFirstMessage = (errObj: unknown): string | undefined => {
       if (!errObj) return undefined
       if (Array.isArray(errObj)) {
         for (const item of errObj) {
-          const msg = extractFirstMessage(item)
-          if (msg) return msg
+          const message = extractFirstMessage(item)
+          if (message) return message
         }
       } else if (typeof errObj === 'object' && errObj !== null) {
-        const errorRecord = errObj as Record<string, unknown>
-        if (typeof errorRecord.message === 'string') return errorRecord.message
-        for (const key of Object.keys(errorRecord)) {
-          const msg = extractFirstMessage(errorRecord[key])
-          if (msg) return msg
+        const record = errObj as Record<string, unknown>
+        if (typeof record.message === 'string') return record.message
+        for (const key of Object.keys(record)) {
+          const message = extractFirstMessage(record[key])
+          if (message) return message
         }
       }
       return undefined
@@ -291,153 +228,100 @@ export default function SubscriptionSettings() {
 
   const handleCancel = () => {
     if (settings?.subscription) {
-      const subscriptionData = settings.subscription
-      form.reset({
-        url_prefix: subscriptionData.url_prefix || '',
-        update_interval: subscriptionData.update_interval || 24,
-        support_url: subscriptionData.support_url || '',
-        profile_title: subscriptionData.profile_title || '',
-        announce: subscriptionData.announce || '',
-        announce_url: subscriptionData.announce_url || '',
-        allow_browser_config: subscriptionData.allow_browser_config ?? true,
-        browser_display: { ...browserDisplayDefaults, ...(subscriptionData.browser_display || {}) },
-        disable_sub_template: subscriptionData.disable_sub_template ?? false,
-        randomize_order: subscriptionData.randomize_order ?? false,
-        custom_variables: subscriptionData.custom_variables || [],
-        response_headers: Object.fromEntries(Object.entries(subscriptionData.response_headers || {}).map(([key, value]) => [key, typeof value === 'string' ? value : JSON.stringify(value)])),
-        header_placement: subscriptionData.header_placement ?? 'header',
-        rules:
-          subscriptionData.rules?.map((rule: ApiSubRule) => ({
-            pattern: rule.pattern,
-            target: rule.target,
-            response_headers: Object.fromEntries(Object.entries(rule.response_headers || {}).map(([key, value]) => [key, typeof value === 'string' ? value : JSON.stringify(value)])),
-          })) || [],
-        applications: subscriptionData.applications || [],
-        manual_sub_request: {
-          links: subscriptionData.manual_sub_request?.links ?? true,
-          links_base64: subscriptionData.manual_sub_request?.links_base64 ?? true,
-          xray: subscriptionData.manual_sub_request?.xray ?? true,
-          wireguard: subscriptionData.manual_sub_request?.wireguard ?? true,
-          sing_box: subscriptionData.manual_sub_request?.sing_box ?? true,
-          clash: subscriptionData.manual_sub_request?.clash ?? true,
-          clash_meta: subscriptionData.manual_sub_request?.clash_meta ?? true,
-          outline: subscriptionData.manual_sub_request?.outline ?? true,
-        },
-      })
+      form.reset(toFormValues(settings.subscription))
       toast.success(t('settings.subscriptions.cancelSuccess'))
     }
   }
 
   const handleResetToDefault = () => {
-    form.setValue('rules', defaultSubscriptionRules)
-    toast.success(t('settings.subscriptions.resetToDefaultSuccess', { defaultValue: 'Reset to default settings' }))
+    replaceRules(defaultSubscriptionRules)
   }
 
   const handleLoadOrResetApplications = () => {
-    const defaults = buildDefaultApplications()
-    form.setValue('applications', defaults)
-    toast.success(
-      applicationFields.length === 0
-        ? t('settings.subscriptions.applications.loadedDefaults', { defaultValue: 'Defaults loaded' })
-        : t('settings.subscriptions.applications.resetToDefaultSuccess', { defaultValue: 'Applications reset to defaults' }),
-    )
+    replaceApplications(buildDefaultApplications())
+    toast.success(t('settings.subscriptions.applications.loadedDefaults', { defaultValue: 'Default applications loaded' }))
   }
 
-  const addRule = () => {
-    appendRule({ pattern: '', target: 'links', response_headers: {} })
-  }
+  const ruleValues = form.watch('rules') || []
+  const applicationValues = form.watch('applications') || []
+  const dirty = form.formState.isDirty
 
-  const addApplication = () => {
-    const hasEmptyApplication = applicationFields.some(field => !field.name || field.name.trim() === '')
-
-    if (hasEmptyApplication) {
-      toast.error(
-        t('settings.subscriptions.applications.duplicateApplication', {
-          defaultValue: 'Please fill in the existing application before adding a new one',
-        }),
-      )
-      return
-    }
-    setIsAddAppOpen(true)
-  }
-
-  if (isLoading) {
-    return <SubscriptionSettingsSkeleton />
-  }
+  if (isLoading) return <SubscriptionSettingsSkeleton />
 
   if (error) {
     return (
-      <div className="flex min-h-[400px] items-center justify-center p-4 sm:py-6 lg:py-8">
-        <div className="space-y-3 text-center">
-          <div className="text-lg text-red-500">⚠️</div>
-          <p className="text-sm text-red-500">Error loading settings</p>
-        </div>
+      <div className="flex min-h-[400px] items-center justify-center p-4">
+        <p className="text-sm text-destructive">{t('settings.subscriptions.loadError', { defaultValue: 'Failed to load subscription settings' })}</p>
       </div>
     )
   }
 
   return (
-    <div className="w-full">
+    <div className="w-full min-w-0 px-4 pb-6 pt-4" data-testid="subscription-delivery-settings">
       <Form {...form}>
-        <form onSubmit={form.handleSubmit(onSubmit, onInvalid)} className="space-y-6 p-4 sm:space-y-8 sm:py-6 lg:space-y-10 lg:py-8">
-          <SubscriptionGeneralSettingsSection form={form} />
-
-          <Separator className="my-3" />
-
-          <SubscriptionBrowserDisplaySection form={form} />
-
-          <Separator className="my-3" />
-
-          <div className="space-y-6 lg:grid lg:grid-cols-2 lg:items-start lg:gap-8 lg:space-y-0">
-            <SubscriptionCustomVariablesSection form={form} />
-            <Separator className="my-3 lg:hidden" />
-            <SubscriptionResponseHeadersSection form={form} />
+        <form onSubmit={form.handleSubmit(onSubmit, onInvalid)} className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
+            <div className="min-w-0">
+              <p className="text-sm font-medium">{t('settings.subscriptions.general.title')}</p>
+              <p className="text-xs text-muted-foreground" role="status">
+                {dirty ? t('subscriptionAccess.ui.status.unsaved') : t('subscriptionAccess.ui.status.saved')}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" variant="outline" disabled={!dirty || isSaving} onClick={handleCancel}>{t('cancel')}</Button>
+              <Button type="submit" disabled={!dirty || isSaving}>{isSaving ? t('saving') : t('save')}</Button>
+            </div>
           </div>
 
-          <Separator className="my-3" />
+          <Tabs value={activeSection} onValueChange={setActiveSection} className="min-w-0">
+            <TabsList className="h-auto w-full justify-start gap-1 overflow-x-auto">
+              <TabsTrigger value="general">{t('subscriptionAccess.ui.tabs.general')}</TabsTrigger>
+              <TabsTrigger value="browser">{t('subscriptionAccess.ui.tabs.browser')}</TabsTrigger>
+              <TabsTrigger value="rules">{t('subscriptionAccess.ui.tabs.rules')}</TabsTrigger>
+              <TabsTrigger value="headers">{t('subscriptionAccess.ui.tabs.headers')}</TabsTrigger>
+              <TabsTrigger value="applications">{t('subscriptionAccess.ui.tabs.applications')}</TabsTrigger>
+              <TabsTrigger value="formats">{t('subscriptionAccess.ui.tabs.formats')}</TabsTrigger>
+            </TabsList>
 
-          <SubscriptionRulesSection
-            form={form}
-            ruleFields={ruleFields}
-            sensors={sensors}
-            onDragEnd={handleDragEnd}
-            onResetToDefault={handleResetToDefault}
-            onAddRule={addRule}
-            onRemoveRule={removeRule}
-            isSaving={isSaving}
-          />
-
-          <Separator className="my-3" />
-
-          <SubscriptionApplicationsSection
-            form={form}
-            applicationFields={applicationFields}
-            sensors={sensors}
-            onDragEnd={handleDragEnd}
-            onLoadOrReset={handleLoadOrResetApplications}
-            onAddApplication={addApplication}
-            onRemoveApplication={removeApplication}
-          />
-
-          <Separator className="my-3" />
-
-          <SubscriptionManualFormatsSection form={form} />
-
-          <SubscriptionFormActions onCancel={handleCancel} isSaving={isSaving} />
+            <TabsContent value="general" className="pt-4">
+              <SubscriptionGeneralSettingsSection form={form} />
+            </TabsContent>
+            <TabsContent value="browser" className="pt-4">
+              <SubscriptionBrowserDisplaySection form={form} />
+            </TabsContent>
+            <TabsContent value="rules" className="pt-4">
+              <SubscriptionRulesSection
+                ruleFields={ruleFields}
+                rules={ruleValues as SubscriptionRuleFormData[]}
+                onMove={moveRule}
+                onResetToDefault={handleResetToDefault}
+                onAddRule={appendRule}
+                onUpdateRule={updateRule}
+                onRemoveRule={removeRule}
+              />
+            </TabsContent>
+            <TabsContent value="headers" className="space-y-8 pt-4">
+              <SubscriptionCustomVariablesSection form={form} />
+              <SubscriptionResponseHeadersSection form={form} />
+            </TabsContent>
+            <TabsContent value="applications" className="pt-4">
+              <SubscriptionApplicationsSection
+                applicationFields={applicationFields}
+                applications={applicationValues as SubscriptionApplicationFormData[]}
+                onMove={moveApplication}
+                onLoadOrReset={handleLoadOrResetApplications}
+                onAdd={appendApplication}
+                onUpdate={updateApplication}
+                onRemove={removeApplication}
+                isSaving={isSaving}
+              />
+            </TabsContent>
+            <TabsContent value="formats" className="pt-4">
+              <SubscriptionManualFormatsSection form={form} />
+            </TabsContent>
+          </Tabs>
         </form>
       </Form>
-
-
-      <SubscriptionApplicationSheet
-        variant="create"
-        open={isAddAppOpen}
-        onOpenChange={setIsAddAppOpen}
-        onConfirm={app => {
-          appendApplication(app)
-          setIsAddAppOpen(false)
-        }}
-        isSaving={isSaving}
-      />
     </div>
   )
 }
