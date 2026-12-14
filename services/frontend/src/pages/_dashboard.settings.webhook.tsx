@@ -389,7 +389,7 @@ export default function WebhookSettings() {
         <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
             <div className="flex min-w-0 items-center gap-2">
-              <h2 className="text-base font-semibold">{t('settings.webhook.title', { defaultValue: 'Notification webhooks' })}</h2>
+              <h2 className="text-base font-semibold">{t('subscriptionAccess.notifications')}</h2>
               <Badge variant={enableWebhook ? 'secondary' : 'outline'}>{enableWebhook ? t('subscriptionAccess.ui.webhooks.statusEnabled') : t('subscriptionAccess.ui.webhooks.statusDisabled')}</Badge>
               <SubscriptionInfoHint content={t('settings.webhook.general.description')} />
             </div>

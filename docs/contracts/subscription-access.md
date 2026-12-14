@@ -329,6 +329,20 @@ independently verified; pending entries remain pending across agent handoffs.
   refreshed, expired local credentials, disconnected a Node or showed
   correct CJK glyphs on an actual device.
 
+**2026-12-14 follow-up interface review:** Koba DEV Frontend revision `8b91624`
+was confirmed deployed and healthy. Authenticated desktop and 390px mobile
+Chromium inspection identified a stale delivery-tab heading, an overflowing
+empty response-rule table, and inaccessible off-screen webhook actions on
+mobile. The subsequent local UI patch updates the active heading, presents
+empty response rules outside the multi-column table, uses compact mobile
+webhook rows with visible view/edit controls, removes redundant response
+containers and corrects notification and boolean-status labels. Isolated
+FastAPI/Vite DOM and webhook detail/editor interactions were rechecked
+without saving to the shared DEV. Final visual acceptance of the new patch
+on Koba DEV, screenshots of the local HMR page (CDP capture timed out),
+multi-page pagination, CJK font rendering and real client refresh remain
+**pending**.
+
 **Visual QA caveat:** the local Internal Chromium rendered Chinese glyphs as
 missing-font boxes in desktop and mobile screenshots, although DOM text and
 RU/EN/FA/ZH locale-key coverage tests passed. This is **not** evidence of a

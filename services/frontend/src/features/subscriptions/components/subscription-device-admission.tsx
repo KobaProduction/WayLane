@@ -280,8 +280,36 @@ export function SubscriptionWebhooks() {
             <h4 className="text-sm font-medium">{t('subscriptionAccess.ui.webhooks.webhooksTab')}</h4>
             <SubscriptionInfoHint content={t('subscriptionAccess.ui.webhooks.fixedIntegrationsHelp')} />
           </div>
-          <div className="overflow-hidden rounded-md border">
-            <Table>
+          <div className="space-y-2 sm:hidden" data-testid="subscription-webhook-mobile-list">
+            {rows.map(row => (
+              <section key={row.key} className="space-y-3 rounded-md border p-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <h5 className="min-w-0 flex-1 text-sm font-medium">{row.title}</h5>
+                  <Badge variant={row.enabled ? 'secondary' : 'outline'}>
+                    {row.enabled ? t('subscriptionAccess.ui.webhooks.statusEnabled') : t('subscriptionAccess.ui.webhooks.statusDisabled')}
+                  </Badge>
+                </div>
+                <dl className="space-y-2 text-sm">
+                  <div className="space-y-1">
+                    <dt className="text-muted-foreground">{t('subscriptionAccess.ui.webhooks.endpoint')}</dt>
+                    <dd dir="ltr" className="break-all font-mono text-xs">{endpointHost(row.url)}</dd>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <dt className="text-muted-foreground">{t('subscriptionAccess.ui.webhooks.timeout')}</dt>
+                    <dd className="tabular-nums">{row.timeout === null ? '—' : `${row.timeout}s`}</dd>
+                  </div>
+                </dl>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" size="sm" variant="outline" onClick={() => setDetailRow(row)}>
+                    {t('view', { defaultValue: 'View' })}
+                  </Button>
+                  {canUpdate && <Button type="button" size="sm" onClick={() => openEdit(row.key)}>{t('edit')}</Button>}
+                </div>
+              </section>
+            ))}
+          </div>
+          <div className="hidden overflow-hidden rounded-md border sm:block">
+            <Table className="min-w-[700px]">
               <TableHeader>
                 <TableRow>
                   <TableHead>{t('subscriptionAccess.ui.webhooks.integration')}</TableHead>
@@ -407,13 +435,13 @@ export function SubscriptionWebhooks() {
               {detailRow.key === 'commercial_access' && (
                 <div className="grid gap-1 px-3 py-2 sm:grid-cols-[10rem_minmax(0,1fr)]">
                   <dt className="text-muted-foreground">{t('subscriptionAccess.ui.webhooks.allowPrivateNetwork')}</dt>
-                  <dd>{draft.config.commercial_access_webhook.allow_private_network ? t('yes', { defaultValue: 'Yes' }) : t('no', { defaultValue: 'No' })}</dd>
+                  <dd>{draft.config.commercial_access_webhook.allow_private_network ? t('subscriptionAccess.ui.webhooks.statusEnabled') : t('subscriptionAccess.ui.webhooks.statusDisabled')}</dd>
                 </div>
               )}
               {detailRow.key === 'device_events' && (
                 <div className="grid gap-1 px-3 py-2 sm:grid-cols-[10rem_minmax(0,1fr)]">
                   <dt className="text-muted-foreground">{t('subscriptionAccess.ui.webhooks.allowPrivateNetwork')}</dt>
-                  <dd>{draft.config.device_events.allow_private_network ? t('yes', { defaultValue: 'Yes' }) : t('no', { defaultValue: 'No' })}</dd>
+                  <dd>{draft.config.device_events.allow_private_network ? t('subscriptionAccess.ui.webhooks.statusEnabled') : t('subscriptionAccess.ui.webhooks.statusDisabled')}</dd>
                 </div>
               )}
             </dl>

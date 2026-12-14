@@ -109,7 +109,8 @@ export function SubscriptionResponsePolicyRules({
       </div>
 
       <div className="overflow-hidden rounded-md border">
-        <Table>
+        {visibleRows.length > 0 ? (
+          <Table className="min-w-[900px]">
           <TableHeader>
             <TableRow>
               <TableHead className="w-[64px]">{t('subscriptionAccess.ui.rules.priority')}</TableHead>
@@ -163,18 +164,14 @@ export function SubscriptionResponsePolicyRules({
                 </TableCell>
               </TableRow>
             ))}
-            {visibleRows.length === 0 && (
-              <TableRow>
-                <TableCell colSpan={7}>
-                  <div className="py-8 text-center">
-                    <p className="text-sm text-muted-foreground">{tc('rulesEmpty')}</p>
-                    {canEdit && <Button type="button" size="sm" variant="outline" className="mt-3" onClick={openCreate}><Plus className="mr-1.5 size-4" />{tc('addRule')}</Button>}
-                  </div>
-                </TableCell>
-              </TableRow>
-            )}
           </TableBody>
-        </Table>
+          </Table>
+        ) : (
+          <div className="flex flex-col items-center gap-3 px-4 py-8 text-center" role="status">
+            <p className="max-w-prose text-sm text-muted-foreground">{tc('rulesEmpty')}</p>
+            {canEdit && <Button type="button" size="sm" variant="outline" onClick={openCreate}><Plus className="mr-1.5 size-4" />{tc('addRule')}</Button>}
+          </div>
+        )}
         <SubscriptionTablePagination
           pageIndex={currentPage}
           pageSize={pageSize}

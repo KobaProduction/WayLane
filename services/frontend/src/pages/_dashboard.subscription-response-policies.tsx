@@ -201,7 +201,7 @@ export default function SubscriptionResponsePoliciesPage() {
   if (!canRead) return <p className="p-4 text-sm text-muted-foreground" role="alert">{tc('noAccess')}</p>
   return <div className="min-w-0 space-y-4" data-testid="subscription-response-policies">
     <div className="space-y-4 px-4 pb-6">
-      <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b pb-3">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <p className="font-semibold">{tc('behaviorTitle')}</p>
@@ -217,7 +217,7 @@ export default function SubscriptionResponsePoliciesPage() {
       {error && <p role="alert" className="rounded-lg border border-destructive/50 p-3 text-sm text-destructive">{tc(error)} {conflict && tc('conflictDraft')}</p>}
       {validation.length > 0 && <div role="alert" className="rounded-lg border border-destructive/50 p-3 text-sm text-destructive"><p className="font-semibold">{tc('validationTitle')}</p><ul className="mt-2 list-disc space-y-1 pl-5">{validation.map((error, i) => <li key={i}>{error}</li>)}</ul></div>}
       {saved && <>
-        <section className="flex items-center gap-2 rounded-lg border p-4">
+        <section className="flex items-center gap-2">
           <h2 className="font-medium">{tc('policyTitle')}</h2>
           <SubscriptionInfoHint content={tc('policyDesc')} />
         </section>

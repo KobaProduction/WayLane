@@ -262,7 +262,7 @@ export default function SubscriptionSettings() {
         <form onSubmit={form.handleSubmit(onSubmit, onInvalid)} className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
             <div className="min-w-0">
-              <p className="text-sm font-medium">{t('settings.subscriptions.general.title')}</p>
+              <p className="text-sm font-medium">{t(`subscriptionAccess.ui.tabs.${activeSection}`)}</p>
               <p className="text-xs text-muted-foreground" role="status">
                 {dirty ? t('subscriptionAccess.ui.status.unsaved') : t('subscriptionAccess.ui.status.saved')}
               </p>
