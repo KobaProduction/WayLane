@@ -27,12 +27,14 @@ from app.core_configs_catalog.egress import (
 from app.db.base import Base
 from app.node_blazecore_native import BlazeNativeEditorInput, decode_native_entries
 from app.routers.saved_core_configs import (
+    EditorDocumentInput,
     NativeEgressEndpointInput,
     NativeEgressHopInsertInput,
     NativeEgressHopPatchInput,
     NativeHopOrderInput,
     NewNativeGroupInput,
     NewNativePathInput,
+    _editor_egress_change_payload,
 )
 
 
@@ -587,6 +589,117 @@ def test_saved_native_insert_hop_revision_protects_secrets_and_avoids_node_apply
                 assert chain[0]["protocol"]["private_key"] == added["private_key"]
                 assert chain[1]["protocol"]["private_key"] == first["private_key"]
                 assert "name" not in chain[1]
+                assert await repository.list_assignments(db, identifier) == []
+        finally:
+            await engine.dispose()
+
+    asyncio.run(exercise())
+
+
+def test_editor_document_egress_commands_are_strict_and_serialize_nested_hops_write_only():
+    wg = wg_hop(awg=True)
+    reality = reality_hop()
+    body = EditorDocumentInput(expected_revision=1, egress_changes=[
+        {"operation": "egress_group_create", "name": "vpn-egress", "path_name": "edge-a", "hops": [wg]},
+        {"operation": "egress_path_create", "group_name": "vpn-egress", "path_name": "edge-b",
+         "hops": [reality]},
+        {"operation": "egress_hop_patch", "group_name": "vpn-egress", "path_name": "edge-b",
+         "hop_index": 0, "changes": {"endpoint": "next.example.org:443", "sni": "next.example.org"}},
+    ])
+    payloads = [_editor_egress_change_payload(item) for item in body.egress_changes]
+    assert payloads[0]["hops"][0]["private_key"] == wg["private_key"]
+    assert payloads[0]["hops"][0]["amnezia"]["version"] == "3.1"
+    assert payloads[1]["hops"][0]["user_id"] == reality["user_id"]
+    assert payloads[2]["changes"] == {"endpoint": "next.example.org:443", "sni": "next.example.org"}
+    assert "private_key" not in payloads[2]["changes"]
+    null_patch = EditorDocumentInput(expected_revision=1, egress_changes=[{
+        "operation": "egress_hop_patch", "group_name": "vpn-egress", "path_name": "edge-b",
+        "hop_index": 0, "changes": {"endpoint": None, "mtu": 1280},
+    }])
+    assert _editor_egress_change_payload(null_patch.egress_changes[0])["changes"] == {
+        "endpoint": None, "mtu": 1280,
+    }
+    for invalid in (
+        {"operation": "egress_hop_remove", "group_name": "vpn-egress",
+         "path_name": "edge-a", "hop_index": True},
+        {"operation": "egress_hop_reorder", "group_name": "vpn-egress",
+         "path_name": "edge-a", "from_index": 0, "to_index": "1"},
+        {"operation": "egress_hop_patch", "group_name": "vpn-egress",
+         "path_name": "edge-a", "hop_index": 0, "changes": {"private_key": "x", "unknown": "x"}},
+        {"operation": "egress_path_remove", "group_name": "vpn-egress",
+         "path_name": "edge-a", "unexpected": True},
+    ):
+        with pytest.raises(ValidationError):
+            EditorDocumentInput(expected_revision=1, egress_changes=[invalid])
+
+
+def test_editor_document_previews_and_saves_ordered_egress_operations_once(tmp_path, monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+
+    async def exercise():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'egress-document.db'}")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with sessions() as db:
+                saved = await application.create_saved_configuration(db, "Unified egress Draft")
+                identifier = saved["id"]
+                first_wg, first_reality, second_wg, inserted_reality = (
+                    wg_hop(awg=True), reality_hop(), wg_hop(), reality_hop(),
+                )
+                changes = [
+                    {"operation": "egress_group_create", "name": "vpn-egress",
+                     "path_name": "edge-a", "hops": [first_wg, first_reality]},
+                    {"operation": "egress_path_create", "group_name": "vpn-egress",
+                     "path_name": "edge-b", "hops": [second_wg]},
+                    {"operation": "egress_hop_insert", "group_name": "vpn-egress",
+                     "path_name": "edge-b", "position": 0, "hop": inserted_reality},
+                    {"operation": "egress_hop_patch", "group_name": "vpn-egress",
+                     "path_name": "edge-b", "hop_index": 0,
+                     "changes": {"endpoint": "patched.example.org:8443", "sni": "patched.example.org"}},
+                    {"operation": "egress_hop_reorder", "group_name": "vpn-egress",
+                     "path_name": "edge-b", "from_index": 0, "to_index": 1},
+                    {"operation": "egress_hop_remove", "group_name": "vpn-egress",
+                     "path_name": "edge-b", "hop_index": 0},
+                    {"operation": "egress_path_remove", "group_name": "vpn-egress", "path_name": "edge-a"},
+                ]
+                policies = [{"name": "vpn-egress", "strategy": "selector", "default": "edge-b"}]
+                preview = await application.preview_saved_editor_document(
+                    db, identifier, 1, egress_changes=changes, group_policies=policies,
+                )
+                assert preview["revision"] == 1
+                assert preview["routing_graph"]["groups"][0]["strategy"] == "selector"
+                assert preview["routing_graph"]["groups"][0]["default"] == "edge-b"
+                assert preview["routing_graph"]["groups"][0]["paths"] == [{
+                    "member": "edge-b", "hops": [["reality", "vless"]],
+                }]
+                for secret in (
+                    first_wg["private_key"], first_wg["peer_public_key"],
+                    first_reality["user_id"], second_wg["private_key"],
+                    inserted_reality["user_id"], inserted_reality["public_key"],
+                ):
+                    assert secret not in str(preview)
+                assert (await repository.saved_row(db, identifier))["revision"] == 1
+
+                changed = await application.update_saved_editor_document(
+                    db, identifier, 1, egress_changes=changes, group_policies=policies,
+                )
+                assert changed["revision"] == 2
+                with pytest.raises(application.SavedConfigurationError, match="changed"):
+                    await application.preview_saved_editor_document(db, identifier, 1, egress_changes=changes)
+                row = await repository.saved_row(db, identifier)
+                assert row["revision"] == 2
+                entries = decode_native_entries(row["encrypted_native_config"])
+                assert len(entries) == 1
+                group = entries[0]
+                assert group["client_group"] == "vpn-egress"
+                assert group["type"] == "selector" and group["default"] == "edge-b"
+                chain = group["client_chains"][0]["chain"]
+                assert len(chain) == 1 and chain[0]["name"] == "edge-b"
+                assert chain[0]["address"] == "patched.example.org:8443"
+                assert chain[0]["protocol"]["sni_hostname"] == "patched.example.org"
+                assert chain[0]["protocol"]["public_key"] == inserted_reality["public_key"]
                 assert await repository.list_assignments(db, identifier) == []
         finally:
             await engine.dispose()

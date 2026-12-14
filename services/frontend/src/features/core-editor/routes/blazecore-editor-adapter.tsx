@@ -8,8 +8,9 @@ import PageHeader from '@/components/layout/page-header'
 import { BlazeCorePresetsSection } from '@/features/core-editor/components/blaze/blazecore-presets-section'
 import { CORE_EDITOR_ADAPTERS } from '@/features/core-editor/kit/core-editor-adapters'
 import { EMPTY_BLAZE_DOCUMENT_CHANGES, blazeEditorDocumentPayload, hasBlazeDocumentChanges,
-  stageBlazeEntry, stageBlazeGroup, stageBlazeInbound, stageBlazeRoute, type BlazeDocumentChanges,
-  type BlazeGroupChange, type BlazeInboundChange, type BlazeNativeEntryChange, type BlazeRouteChange } from '@/features/core-editor/kit/blaze-document-draft'
+  stageBlazeEgress, stageBlazeEntry, stageBlazeGroup, stageBlazeInbound, stageBlazeRoute,
+  type BlazeDocumentChanges, type BlazeEgressChange, type BlazeGroupChange, type BlazeInboundChange,
+  type BlazeNativeEntryChange, type BlazeRouteChange } from '@/features/core-editor/kit/blaze-document-draft'
 import type { NativeWireGuardPeerPresetField } from '@/features/core-editor/kit/native-preset-slots'
 import { CoreEditorViewSwitch } from '@/features/core-editor/components/shell/core-editor-view-switch'
 import type { BlazeCoreSection } from '@/features/core-editor/kit/core-section-nav'
@@ -266,6 +267,8 @@ export default function BlazeCoreEditorAdapter() {
     previewDocumentChanges(stageBlazeGroup(changes, change, savedPolicy)), [previewDocumentChanges, changes])
   const stageEntryRemove = useCallback((change: BlazeNativeEntryChange) =>
     previewDocumentChanges(stageBlazeEntry(changes, change), 'nativeEntryRemoveBlocked'), [previewDocumentChanges, changes])
+  const stageEgress = useCallback((change: BlazeEgressChange) =>
+    previewDocumentChanges(stageBlazeEgress(changes, change)), [previewDocumentChanges, changes])
 
   function discardDocument() {
     if (!saved || savingDocument || previewing || editorDirty) return
@@ -354,7 +357,7 @@ export default function BlazeCoreEditorAdapter() {
       disableImmediateWrites={dirty || previewing} disableStaging={protectedJsonDirty || previewing}
       draftGraph={routingGraphPreview} stagedGroupPolicies={changes.groups}
       onStageGroupPolicy={stageGroup} onStageEntryRemove={stageEntryRemove}
-      onDirtyChange={setEditorDirty} onSaved={() => void load()} />}
+      onStageEgress={stageEgress} onDirtyChange={setEditorDirty} onSaved={() => void load()} />}
     {saved && !loadError && tab === 'routing' && <BlazeCoreRoutingSection key={saved.id}
       configId={saved.id} revision={saved.revision} canEdit={canEdit} saving={savingDocument}
       draftGraph={routingGraphPreview} onNavigateOutbounds={() => selectTab('outbounds')}

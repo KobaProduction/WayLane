@@ -361,23 +361,33 @@ def test_editor_document_http_adapter_reports_conflict_and_invalid_native_change
                 saved = await application.create_saved_configuration(db, "Router fixture")
                 identifier = saved["id"]
                 await application.append_saved_native_entries(db, identifier, 1, [listener(), group()])
+                egress_public_key = base64.urlsafe_b64encode(bytes(range(32))).decode().rstrip("=")
+                egress_user_id = "550e8400-e29b-41d4-a716-446655440000"
                 body = EditorDocumentInput(expected_revision=2, name="Router saved", inbound_changes=[{
                     "operation": "local_proxy_create", "name": "preview-proxy", "kind": "socks",
                     "port": 31991, "username": "preview-user", "password": "preview-secret",
+                }], egress_changes=[{
+                    "operation": "egress_group_create", "name": "extra-egress", "path_name": "edge",
+                    "hops": [{"protocol": "reality", "endpoint": "edge.example.org:443",
+                              "public_key": egress_public_key, "sni": "edge.example.org",
+                              "user_id": egress_user_id}],
                 }], entry_changes=[{
                     "operation": "native_entry_remove", "kind": "group", "name": "vpn-egress",
                 }])
                 preview = await preview_blazecore_editor_document(UUID(identifier), body, db, None)
                 assert preview["revision"] == 2
                 assert preview["inbounds"]["proxies"][-1]["name"] == "preview-proxy"
-                assert preview["routing_graph"]["groups"] == []
+                assert [item["name"] for item in preview["routing_graph"]["groups"]] == ["extra-egress"]
                 assert "preview-secret" not in str(preview)
+                assert egress_public_key not in str(preview) and egress_user_id not in str(preview)
                 unchanged_row = await repository.saved_row(db, identifier)
                 assert unchanged_row["revision"] == 2 and unchanged_row["name"] == "Router fixture"
                 changed = await save_blazecore_editor_document(UUID(identifier), body, db, None)
                 assert changed["revision"] == 3 and changed["name"] == "Router saved"
                 persisted = decode_native_entries((await repository.saved_row(db, identifier))["encrypted_native_config"])
-                assert [item["name"] for item in persisted] == ["office-socks", "preview-proxy"]
+                assert [item.get("name") or item.get("client_group") for item in persisted] == [
+                    "office-socks", "preview-proxy", "extra-egress",
+                ]
                 with pytest.raises(HTTPException) as stale:
                     await save_blazecore_editor_document(
                         UUID(identifier), EditorDocumentInput(expected_revision=2, name="Stale"), db, None,

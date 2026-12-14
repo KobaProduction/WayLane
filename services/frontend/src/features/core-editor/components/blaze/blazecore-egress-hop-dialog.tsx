@@ -4,10 +4,10 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { CoreEditorFormDialog } from '@/features/core-editor/components/shared/core-editor-form-dialog'
-import { $fetch } from '@/service/http'
 import { emptyEgressHopPatch, nativeEgressHopChanges } from './native-egress-hop-patch'
 import { BlazeCoreEgressHopFields } from './blazecore-egress-hop-fields'
 import type { NativeEgressProtocol } from './native-egress-fields'
+import type { BlazeEgressChange, BlazeEgressHopPatch } from '@/features/core-editor/kit/blaze-document-draft'
 
 export type NativeHopSelection = {
   groupName: string
@@ -17,12 +17,10 @@ export type NativeHopSelection = {
 }
 
 /** Existing PasarGuard form dialog, patching selected fields without a secret read. */
-export function BlazeCoreEgressHopDialog({ configId, revision, target, onClose, onSaved, onDirtyChange }: {
-  configId: string
-  revision: number
+export function BlazeCoreEgressHopDialog({ target, onClose, onStage, onDirtyChange }: {
   target: NativeHopSelection
   onClose: () => void
-  onSaved: () => void
+  onStage: (change: BlazeEgressChange) => Promise<boolean>
   onDirtyChange: (dirty: boolean) => void
 }) {
   const { t } = useTranslation()
@@ -46,14 +44,16 @@ export function BlazeCoreEgressHopDialog({ configId, revision, target, onClose, 
     if (pending || !changes) return
     setPending(true)
     try {
-      await $fetch(`/api/core-configurations/blazecore/${configId}/egress-groups/${encodeURIComponent(target.groupName)}/paths/${encodeURIComponent(target.pathName)}/hops/${target.hopIndex}`, {
-        method: 'PATCH', body: { expected_revision: revision, ...changes },
-      })
-      toast.success(tr('egressHopSaved'))
-      onDirtyChange(false)
-      onSaved()
-    } catch (reason) {
-      toast.error((reason as { status?: number }).status === 409 ? tr('egressConflict') : tr('egressSaveError'))
+      const change: BlazeEgressChange = {
+        operation: 'egress_hop_patch', group_name: target.groupName,
+        path_name: target.pathName, hop_index: target.hopIndex,
+        changes: changes as BlazeEgressHopPatch,
+      }
+      if (await onStage(change)) {
+        toast.success(tr('draftStaged'))
+        onDirtyChange(false)
+        onClose()
+      }
     } finally { setPending(false) }
   }
   return <>

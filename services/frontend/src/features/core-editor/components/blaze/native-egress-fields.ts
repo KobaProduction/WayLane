@@ -5,6 +5,7 @@ import {
   type NativeAwgField,
 } from './native-wireguard-fields'
 import { realityPrivateKey } from './native-reality-fields'
+import type { BlazeEgressHopPayload } from '@/features/core-editor/kit/blaze-document-draft'
 
 export type NativeEgressProtocol = 'wireguard' | 'reality'
 export type EgressHopDraft = {
@@ -83,7 +84,7 @@ export function validNativeEgressDraft(draft: NativeEgressDraft, existingGroup: 
     && draft.hops.length >= 1 && draft.hops.length <= 3 && draft.hops.every(validEgressHop)
 }
 
-export function egressHopPayload(hop: EgressHopDraft) {
+export function egressHopPayload(hop: EgressHopDraft): BlazeEgressHopPayload {
   if (hop.protocol === 'wireguard') {
     return {
       protocol: 'wireguard' as const, endpoint: hop.endpoint,
@@ -91,16 +92,9 @@ export function egressHopPayload(hop: EgressHopDraft) {
       ...(hop.preSharedKey ? { pre_shared_key: hop.preSharedKey } : {}),
       address: hop.address, allowed_ip: hop.allowedIp,
       mtu: Number(hop.mtu), keepalive: Number(hop.keepalive),
-      amnezia: nativeWgObfuscation(hop),
+      amnezia: nativeWgObfuscation(hop) ?? null,
     }
   }
   return { protocol: 'reality' as const, endpoint: hop.endpoint,
     public_key: hop.realityPublicKey, sni: hop.realitySni, user_id: hop.realityUserId }
-}
-
-export function nativeEgressRequest(draft: NativeEgressDraft, existingGroup: boolean, revision: number) {
-  return {
-    expected_revision: revision, ...(!existingGroup ? { name: draft.name } : {}),
-    path_name: draft.pathName, hops: draft.hops.map(egressHopPayload),
-  }
 }

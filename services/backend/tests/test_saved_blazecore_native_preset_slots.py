@@ -218,6 +218,14 @@ def test_saved_native_hop_presets_compile_only_privately_and_survive_unrelated_e
                 assert updated["revision"] == 4
                 assert (await compiled_saved_entries(db, await saved_repository.saved_row(db, identifier)))[0]["client_chains"][0]["chain"][0]["protocol"]["private_key"] == secret
 
+                # The shared Draft preview enforces the same protected-hop identity invariant.
+                with pytest.raises(cores.SavedConfigurationError, match="Protected preset target"):
+                    await cores.preview_saved_editor_document(
+                        db, identifier, 4, egress_changes=[{
+                            "operation": "egress_hop_reorder", "group_name": "vpn-egress",
+                            "path_name": "edge", "from_index": 0, "to_index": 1,
+                        }],
+                    )
                 # The preset would otherwise be retargeted to a different hop.
                 for operation in (
                     cores.reorder_saved_native_egress_hop(db, identifier, 4,

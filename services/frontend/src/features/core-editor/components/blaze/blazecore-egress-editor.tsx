@@ -6,20 +6,18 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { CoreEditorFormDialog } from '@/features/core-editor/components/shared/core-editor-form-dialog'
-import { $fetch } from '@/service/http'
 import { BlazeCoreEgressHopFields } from './blazecore-egress-hop-fields'
 import { newEgressHopFormValues, updateNewEgressHop } from './native-egress-hop-patch'
 import {
-  egressHopPayload, nativeEgressRequest, newEgressHop, validNativeEgressDraft,
+  egressHopPayload, newEgressHop, validNativeEgressDraft,
   type EgressHopDraft, type NativeEgressProtocol,
 } from './native-egress-fields'
+import type { BlazeEgressChange } from '@/features/core-editor/kit/blaze-document-draft'
 
 /** A typed native engine adapter within the original PasarGuard form dialog.
  * No existing client-chain credential can be loaded by this form. */
-export function BlazeCoreEgressEditor({ configId, revision, groupName, pathName, insertPosition,
-  initialProtocol, initialAmnezia, supportedProtocols, onClose, onSaved, onDirtyChange }: {
-  configId: string
-  revision: number
+export function BlazeCoreEgressEditor({ groupName, pathName, insertPosition,
+  initialProtocol, initialAmnezia, supportedProtocols, onClose, onStage, onDirtyChange }: {
   groupName?: string
   pathName?: string
   insertPosition?: number
@@ -27,7 +25,7 @@ export function BlazeCoreEgressEditor({ configId, revision, groupName, pathName,
   initialAmnezia?: boolean
   supportedProtocols: NativeEgressProtocol[]
   onClose: () => void
-  onSaved: () => void
+  onStage: (change: BlazeEgressChange) => Promise<boolean>
   onDirtyChange: (dirty: boolean) => void
 }) {
   const { t } = useTranslation()
@@ -46,7 +44,6 @@ export function BlazeCoreEgressEditor({ configId, revision, groupName, pathName,
   const canSave = !saving && validNativeEgressDraft(draft, isPath)
     && draft.hops.every(hop => supportedProtocols.includes(hop.protocol))
     && (!isInsert || (draft.hops.length === 1 && Number.isInteger(insertPosition) && insertPosition! >= 0))
-  const endpoint = `/api/core-configurations/blazecore/${configId}/egress-groups`
 
   function updateHop(id: string, updater: (hop: EgressHopDraft) => EgressHopDraft) {
     setDraft(old => ({ ...old, hops: old.hops.map(hop => hop.id === id ? updater(hop) : hop) }))
@@ -64,22 +61,17 @@ export function BlazeCoreEgressEditor({ configId, revision, groupName, pathName,
     if (!canSave) return
     setSaving(true)
     try {
-      if (isInsert) {
-        await $fetch(`${endpoint}/${encodeURIComponent(groupName!)}/paths/${encodeURIComponent(pathName!)}/hops`, {
-          method: 'POST', body: {
-            expected_revision: revision, position: insertPosition, hop: egressHopPayload(draft.hops[0]),
-          },
-        })
-      } else {
-        const request = nativeEgressRequest(draft, isPath, revision)
-        await $fetch(isPath ? `${endpoint}/${encodeURIComponent(groupName!)}/paths` : endpoint,
-          { method: 'POST', body: request })
+      const hops = draft.hops.map(egressHopPayload)
+      const change: BlazeEgressChange = isInsert
+        ? { operation: 'egress_hop_insert', group_name: groupName!, path_name: pathName!,
+            position: insertPosition!, hop: hops[0] }
+        : isPath
+          ? { operation: 'egress_path_create', group_name: groupName!, path_name: draft.pathName, hops }
+          : { operation: 'egress_group_create', name: draft.name, path_name: draft.pathName, hops }
+      if (await onStage(change)) {
+        toast.success(tr('draftStaged'))
+        onClose()
       }
-      toast.success(tr('egressSaved'))
-      onClose()
-      onSaved()
-    } catch (reason) {
-      toast.error((reason as { status?: number }).status === 409 ? tr('egressConflict') : tr('egressSaveError'))
     } finally { setSaving(false) }
   }
 

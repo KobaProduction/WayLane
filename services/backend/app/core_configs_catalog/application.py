@@ -219,15 +219,73 @@ def _apply_editor_inbound_changes(entries: list[dict], changes: list[dict]) -> l
     return updated
 
 
+def _apply_editor_egress_changes(entries: list[dict], changes: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Apply typed egress topology edits; path removal waits for default-policy changes."""
+    updated = entries
+    pending_path_removals: list[dict] = []
+    removals = {
+        (change["group_name"], change["path_name"])
+        for change in changes if change["operation"] == "egress_path_remove"
+    }
+    creations = {
+        (change["group_name"], change["path_name"])
+        for change in changes if change["operation"] == "egress_path_create"
+    }
+    if removals & creations:
+        raise ValueError("An egress path cannot be removed and recreated in one document save")
+
+    # New groups must exist before their paths, hops or group policies are applied.
+    for change in changes:
+        if change["operation"] == "egress_group_create":
+            updated = create_native_egress_group(
+                updated, name=change["name"], path_name=change["path_name"], hops=change["hops"],
+            )
+    for change in changes:
+        operation = change["operation"]
+        if operation == "egress_group_create":
+            continue
+        if operation == "egress_path_remove":
+            pending_path_removals.append(change)
+        elif operation == "egress_path_create":
+            updated = append_native_egress_path(
+                updated, group_name=change["group_name"], path_name=change["path_name"], hops=change["hops"],
+            )
+        elif operation == "egress_hop_insert":
+            updated = insert_native_egress_hop(
+                updated, group_name=change["group_name"], path_name=change["path_name"],
+                position=change["position"], hop=change["hop"],
+            )
+        elif operation == "egress_hop_patch":
+            updated = patch_native_egress_hop(
+                updated, group_name=change["group_name"], path_name=change["path_name"],
+                hop_index=change["hop_index"], changes=change["changes"],
+            )
+        elif operation == "egress_hop_reorder":
+            updated = reorder_native_egress_hop(
+                updated, group_name=change["group_name"], path_name=change["path_name"],
+                from_index=change["from_index"], to_index=change["to_index"],
+            )
+        elif operation == "egress_hop_remove":
+            updated = remove_native_egress_hop(
+                updated, group_name=change["group_name"], path_name=change["path_name"],
+                hop_index=change["hop_index"],
+            )
+        else:
+            raise ValueError("Unsupported typed egress editor operation")
+    return updated, pending_path_removals
+
+
 def _apply_editor_document_changes(
     original: list[dict], config_id: str, revision: int, *,
     inbound_changes: list[dict] | None = None,
+    egress_changes: list[dict] | None = None,
     protected_entries: list[dict] | None = None,
     routing_links: list[dict] | None = None,
     group_policies: list[dict] | None = None,
     entry_changes: list[dict] | None = None,
 ) -> list[dict]:
     updated = _apply_editor_inbound_changes(original, inbound_changes or [])
+    updated, pending_path_removals = _apply_editor_egress_changes(updated, egress_changes or [])
     seen_groups: set[str] = set()
     for change in group_policies or []:
         group_name = change["name"]
@@ -235,6 +293,10 @@ def _apply_editor_document_changes(
             raise ValueError("A client group may be edited only once per document save")
         seen_groups.add(group_name)
         updated = change_native_group_policy(updated, group_name, change["strategy"], change.get("default"))
+    for change in pending_path_removals:
+        updated = remove_native_egress_path(
+            updated, group_name=change["group_name"], path_name=change["path_name"],
+        )
     seen_routes: set[str] = set()
     for change in routing_links or []:
         inbound_name = change["name"]
@@ -257,6 +319,7 @@ def _apply_editor_document_changes(
 async def preview_saved_editor_document(
     db: AsyncSession, config_id: str, revision: int, *,
     inbound_changes: list[dict] | None = None,
+    egress_changes: list[dict] | None = None,
     routing_links: list[dict] | None = None,
     group_policies: list[dict] | None = None,
     entry_changes: list[dict] | None = None,
@@ -268,7 +331,8 @@ async def preview_saved_editor_document(
     original = decode_native_entries(row["encrypted_native_config"])
     updated = _apply_editor_document_changes(
         original, config_id, revision, inbound_changes=inbound_changes,
-        routing_links=routing_links, group_policies=group_policies, entry_changes=entry_changes,
+        egress_changes=egress_changes, routing_links=routing_links,
+        group_policies=group_policies, entry_changes=entry_changes,
     )
     summary = await _validate_native_document(db, row, updated)
     return {
@@ -285,6 +349,7 @@ async def update_saved_editor_document(
     db: AsyncSession, config_id: str, revision: int, *,
     name: str | None = None, protected_entries: list[dict] | None = None,
     inbound_changes: list[dict] | None = None,
+    egress_changes: list[dict] | None = None,
     routing_links: list[dict] | None = None,
     group_policies: list[dict] | None = None,
     entry_changes: list[dict] | None = None,
@@ -302,8 +367,8 @@ async def update_saved_editor_document(
     original = decode_native_entries(row["encrypted_native_config"])
     updated = _apply_editor_document_changes(
         original, config_id, revision, inbound_changes=inbound_changes,
-        protected_entries=protected_entries, routing_links=routing_links,
-        group_policies=group_policies, entry_changes=entry_changes,
+        protected_entries=protected_entries, egress_changes=egress_changes,
+        routing_links=routing_links, group_policies=group_policies, entry_changes=entry_changes,
     )
     if name is not None:
         name = configuration_name(name)

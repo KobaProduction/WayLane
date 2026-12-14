@@ -141,6 +141,87 @@ NativeHopInput = Annotated[NativeWireguardHopInput | NativeRealityHopInput,
                            Field(discriminator="protocol")]
 
 
+class EditorEgressGroupCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["egress_group_create"]
+    name: str = Field(min_length=1, max_length=128)
+    path_name: str = Field(min_length=1, max_length=128)
+    hops: list[NativeHopInput] = Field(min_length=1, max_length=3)
+
+
+class EditorEgressPathCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["egress_path_create"]
+    group_name: str = Field(min_length=1, max_length=128)
+    path_name: str = Field(min_length=1, max_length=128)
+    hops: list[NativeHopInput] = Field(min_length=1, max_length=3)
+
+
+class EditorEgressPathRemove(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["egress_path_remove"]
+    group_name: str = Field(min_length=1, max_length=128)
+    path_name: str = Field(min_length=1, max_length=128)
+
+
+class EditorEgressHopInsert(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["egress_hop_insert"]
+    group_name: str = Field(min_length=1, max_length=128)
+    path_name: str = Field(min_length=1, max_length=128)
+    position: int = Field(strict=True, ge=0, le=3)
+    hop: NativeHopInput
+
+
+class EditorEgressHopPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["egress_hop_patch"]
+    group_name: str = Field(min_length=1, max_length=128)
+    path_name: str = Field(min_length=1, max_length=128)
+    hop_index: int = Field(strict=True, ge=0, le=2)
+    changes: NativeEgressHopPatchFields
+
+
+class EditorEgressHopReorder(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["egress_hop_reorder"]
+    group_name: str = Field(min_length=1, max_length=128)
+    path_name: str = Field(min_length=1, max_length=128)
+    from_index: int = Field(strict=True, ge=0, le=2)
+    to_index: int = Field(strict=True, ge=0, le=2)
+
+
+class EditorEgressHopRemove(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["egress_hop_remove"]
+    group_name: str = Field(min_length=1, max_length=128)
+    path_name: str = Field(min_length=1, max_length=128)
+    hop_index: int = Field(strict=True, ge=0, le=2)
+
+
+EditorEgressChange = Annotated[
+    EditorEgressGroupCreate | EditorEgressPathCreate | EditorEgressPathRemove |
+    EditorEgressHopInsert | EditorEgressHopPatch | EditorEgressHopReorder | EditorEgressHopRemove,
+    Field(discriminator="operation"),
+]
+
+
+def _editor_egress_change_payload(item: EditorEgressChange) -> dict:
+    if isinstance(item, (EditorEgressGroupCreate, EditorEgressPathCreate)):
+        payload = item.model_dump(mode="python")
+        payload["hops"] = [hop.model_dump(mode="json") for hop in item.hops]
+        return payload
+    if isinstance(item, EditorEgressHopInsert):
+        payload = item.model_dump(mode="python")
+        payload["hop"] = item.hop.model_dump(mode="json")
+        return payload
+    if isinstance(item, EditorEgressHopPatch):
+        payload = item.model_dump(mode="python")
+        payload["changes"] = item.changes.model_dump(mode="json", exclude_unset=True)
+        return payload
+    return item.model_dump(mode="python")
+
+
 class NewNativeGroupInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(strict=True, ge=1)
@@ -163,11 +244,10 @@ class NativeEgressHopInsertInput(BaseModel):
     hop: NativeHopInput
 
 
-class NativeEgressHopPatchInput(BaseModel):
+class NativeEgressHopPatchFields(BaseModel):
     """Write-only fields: omitted values retain the protected stored value."""
 
     model_config = ConfigDict(extra="forbid")
-    expected_revision: int = Field(strict=True, ge=1)
     endpoint: str | None = Field(default=None, min_length=3, max_length=265)
     private_key: str | None = Field(default=None, min_length=44, max_length=44)
     peer_public_key: str | None = Field(default=None, min_length=44, max_length=44)
@@ -182,6 +262,10 @@ class NativeEgressHopPatchInput(BaseModel):
     public_key: str | None = Field(default=None, min_length=43, max_length=43)
     sni: str | None = Field(default=None, min_length=4, max_length=253)
     user_id: UUID | None = None
+
+
+class NativeEgressHopPatchInput(NativeEgressHopPatchFields):
+    expected_revision: int = Field(strict=True, ge=1)
 
 
 class NativeHopOrderInput(BaseModel):
@@ -442,6 +526,7 @@ class EditorDocumentInput(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=128)
     protected_entries: list[dict] | None = Field(default=None, max_length=32)
     inbound_changes: list[EditorInboundChange] = Field(default_factory=list, max_length=64)
+    egress_changes: list[EditorEgressChange] = Field(default_factory=list, max_length=64)
     entry_changes: list[EditorEntryChange] = Field(default_factory=list, max_length=32)
     routing_links: list[EditorRoutingLinkInput] = Field(default_factory=list, max_length=32)
     group_policies: list[EditorGroupPolicyInput] = Field(default_factory=list, max_length=32)
@@ -1166,6 +1251,7 @@ async def save_blazecore_editor_document(
             db, str(config_id), body.expected_revision, name=body.name,
             protected_entries=body.protected_entries,
             inbound_changes=[item.model_dump(mode="python") for item in body.inbound_changes],
+            egress_changes=[_editor_egress_change_payload(item) for item in body.egress_changes],
             entry_changes=[item.model_dump() for item in body.entry_changes],
             routing_links=[item.model_dump() for item in body.routing_links],
             group_policies=[item.model_dump() for item in body.group_policies],
@@ -1191,6 +1277,7 @@ async def preview_blazecore_editor_document(
         return await application.preview_saved_editor_document(
             db, str(config_id), body.expected_revision,
             inbound_changes=[item.model_dump(mode="python") for item in body.inbound_changes],
+            egress_changes=[_editor_egress_change_payload(item) for item in body.egress_changes],
             entry_changes=[item.model_dump() for item in body.entry_changes],
             routing_links=[item.model_dump() for item in body.routing_links],
             group_policies=[item.model_dump() for item in body.group_policies],

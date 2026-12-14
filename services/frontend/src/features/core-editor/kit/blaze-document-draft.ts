@@ -28,21 +28,70 @@ export type BlazeNativeEntryChange = {
   name: string
 }
 
+export type BlazeEgressAmnezia = {
+  version: '3.1'
+  s1: number
+  s2: number
+  h1: number
+  h2: number
+  h3: number
+  h4: number
+}
+
+export type BlazeEgressHopPayload =
+  | { protocol: 'wireguard'; endpoint: string; private_key: string; peer_public_key: string;
+      pre_shared_key?: string; address: string; allowed_ip: string; mtu: number; keepalive: number;
+      amnezia: BlazeEgressAmnezia | null }
+  | { protocol: 'reality'; endpoint: string; public_key: string; sni: string; user_id: string }
+
+export type BlazeEgressHopPatch = {
+  endpoint?: string
+  private_key?: string
+  peer_public_key?: string
+  pre_shared_key?: string
+  clear_pre_shared_key?: boolean
+  tunnel_address?: string
+  allowed_ip?: string
+  mtu?: number
+  keepalive?: number
+  amnezia?: BlazeEgressAmnezia
+  clear_amnezia?: boolean
+  public_key?: string
+  sni?: string
+  user_id?: string
+}
+
+export type BlazeEgressChange =
+  | { operation: 'egress_group_create'; name: string; path_name: string; hops: BlazeEgressHopPayload[] }
+  | { operation: 'egress_path_create'; group_name: string; path_name: string; hops: BlazeEgressHopPayload[] }
+  | { operation: 'egress_path_remove'; group_name: string; path_name: string }
+  | { operation: 'egress_hop_insert'; group_name: string; path_name: string; position: number; hop: BlazeEgressHopPayload }
+  | { operation: 'egress_hop_patch'; group_name: string; path_name: string; hop_index: number; changes: BlazeEgressHopPatch }
+  | { operation: 'egress_hop_reorder'; group_name: string; path_name: string; from_index: number; to_index: number }
+  | { operation: 'egress_hop_remove'; group_name: string; path_name: string; hop_index: number }
+
 export type BlazeDocumentChanges = {
   inbounds: BlazeInboundChange[]
+  egress: BlazeEgressChange[]
   entries: BlazeNativeEntryChange[]
   routing: Record<string, BlazeRouteChange>
   groups: Record<string, BlazeGroupChange>
 }
 
 export const EMPTY_BLAZE_DOCUMENT_CHANGES: BlazeDocumentChanges = {
-  inbounds: [], entries: [], routing: {}, groups: {},
+  inbounds: [], egress: [], entries: [], routing: {}, groups: {},
 }
 
 export function stageBlazeInbound(
   current: BlazeDocumentChanges, next: BlazeInboundChange,
 ): BlazeDocumentChanges {
   return { ...current, inbounds: [...current.inbounds, next] }
+}
+
+export function stageBlazeEgress(
+  current: BlazeDocumentChanges, next: BlazeEgressChange,
+): BlazeDocumentChanges {
+  return { ...current, egress: [...current.egress, next] }
 }
 
 export function stageBlazeEntry(
@@ -73,7 +122,7 @@ export function stageBlazeGroup(
 }
 
 export function hasBlazeDocumentChanges(value: BlazeDocumentChanges): boolean {
-  return value.inbounds.length !== 0 || value.entries.length !== 0 ||
+  return value.inbounds.length !== 0 || value.egress.length !== 0 || value.entries.length !== 0 ||
     Object.keys(value.routing).length !== 0 || Object.keys(value.groups).length !== 0
 }
 
@@ -86,6 +135,7 @@ export function blazeEditorDocumentPayload(
     ...(name === null ? {} : { name }),
     ...(protectedEntries === null ? {} : { protected_entries: protectedEntries }),
     inbound_changes: changes.inbounds,
+    egress_changes: changes.egress,
     entry_changes: changes.entries,
     routing_links: Object.values(changes.routing),
     group_policies: Object.values(changes.groups),

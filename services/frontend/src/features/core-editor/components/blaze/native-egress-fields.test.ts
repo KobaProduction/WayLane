@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  egressHopPayload, nativeEgressRequest, newEgressHop, validEgressEndpoint,
+  egressHopPayload, newEgressHop, validEgressEndpoint,
   validEgressHop, validNativeEgressDraft,
 } from './native-egress-fields'
 
@@ -18,13 +18,12 @@ test('Native egress authoring supports ordered WG → REALITY/VLESS hops without
   reality.realityUserId = userId
   const draft = { name: 'vpn-egress', pathName: 'edge-primary', hops: [wg, reality] }
   assert.ok(validNativeEgressDraft(draft, false))
-  const payload = nativeEgressRequest(draft, false, 5)
-  assert.equal(payload.expected_revision, 5)
-  assert.equal(payload.hops[0].protocol, 'wireguard')
-  assert.equal(payload.hops[1].protocol, 'reality')
-  assert.ok('private_key' in payload.hops[0])
-  assert.ok(!('private_key' in payload.hops[1]))
-  assert.deepEqual((payload.hops[0] as ReturnType<typeof egressHopPayload> & { amnezia: unknown }).amnezia,
+  const payload = draft.hops.map(egressHopPayload)
+  assert.equal(payload[0].protocol, 'wireguard')
+  assert.equal(payload[1].protocol, 'reality')
+  assert.ok('private_key' in payload[0])
+  assert.ok(!('private_key' in payload[1]))
+  assert.deepEqual((payload[0] as ReturnType<typeof egressHopPayload> & { amnezia: unknown }).amnezia,
     { version: '3.1', s1: 12, s2: 24, h1: 101, h2: 201, h3: 301, h4: 401 })
   assert.equal(validNativeEgressDraft({ ...draft, hops: [wg, reality, wg, reality] }, false), false)
   assert.equal(validNativeEgressDraft({ ...draft, name: '' }, false), false)

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   EMPTY_BLAZE_DOCUMENT_CHANGES, blazeEditorDocumentPayload, hasBlazeDocumentChanges,
-  stageBlazeEntry, stageBlazeGroup, stageBlazeInbound, stageBlazeRoute,
+  stageBlazeEgress, stageBlazeEntry, stageBlazeGroup, stageBlazeInbound, stageBlazeRoute,
 } from './blaze-document-draft'
 
 test('native routing and policy changes share one document draft and collapse when reverted', () => {
@@ -13,7 +13,7 @@ test('native routing and policy changes share one document draft and collapse wh
     { strategy: 'round-robin', default: null })
   assert.equal(hasBlazeDocumentChanges(grouped), true)
   assert.deepEqual(blazeEditorDocumentPayload(5, 'Native core', grouped, null), {
-    expected_revision: 5, name: 'Native core', inbound_changes: [], entry_changes: [],
+    expected_revision: 5, name: 'Native core', inbound_changes: [], egress_changes: [], entry_changes: [],
     routing_links: [{ name: 'vpn', mode: 'group', group_name: 'egress' }],
     group_policies: [{ name: 'egress', strategy: 'selector', default: 'first' }],
   })
@@ -51,7 +51,7 @@ test('typed inbound adapters stage into the same revision-fenced document payloa
   const combined = stageBlazeInbound(staged, xhttp)
   assert.equal(hasBlazeDocumentChanges(combined), true)
   assert.deepEqual(blazeEditorDocumentPayload(8, null, combined, null), {
-    expected_revision: 8, inbound_changes: [localProxy, xhttp], entry_changes: [],
+    expected_revision: 8, inbound_changes: [localProxy, xhttp], egress_changes: [], entry_changes: [],
     routing_links: [], group_policies: [],
   })
   assert.equal(EMPTY_BLAZE_DOCUMENT_CHANGES.inbounds.length, 0)
@@ -70,17 +70,47 @@ test('WireGuard peer changes and native entry removal share the same ordered doc
   assert.equal(hasBlazeDocumentChanges(combined), true)
   assert.deepEqual(blazeEditorDocumentPayload(11, null, combined, null), {
     expected_revision: 11, inbound_changes: [peerCreate, peerRemove],
-    entry_changes: [removeGroup], routing_links: [], group_policies: [],
+    egress_changes: [], entry_changes: [removeGroup], routing_links: [], group_policies: [],
   })
   assert.equal(EMPTY_BLAZE_DOCUMENT_CHANGES.inbounds.length, 0)
   assert.equal(EMPTY_BLAZE_DOCUMENT_CHANGES.entries.length, 0)
+})
+
+test('egress groups, paths and ordered hop edits join the same document Draft', () => {
+  const wg = {
+    protocol: 'wireguard' as const, endpoint: 'vpn.example.org:51820',
+    private_key: 'A'.repeat(44), peer_public_key: 'B'.repeat(44),
+    address: '10.77.0.2/32', allowed_ip: '0.0.0.0/0', mtu: 1408, keepalive: 25, amnezia: null,
+  }
+  const create = { operation: 'egress_group_create' as const, name: 'vpn-egress', path_name: 'edge-a', hops: [wg] }
+  const insert = {
+    operation: 'egress_hop_insert' as const, group_name: 'vpn-egress', path_name: 'edge-a',
+    position: 0, hop: { ...wg, endpoint: 'next.example.org:51820' },
+  }
+  const patch = {
+    operation: 'egress_hop_patch' as const, group_name: 'vpn-egress', path_name: 'edge-a',
+    hop_index: 0, changes: { endpoint: 'updated.example.org:51820', mtu: 1280 },
+  }
+  const remove = {
+    operation: 'egress_hop_remove' as const, group_name: 'vpn-egress', path_name: 'edge-a', hop_index: 1,
+  }
+  const staged = stageBlazeEgress(EMPTY_BLAZE_DOCUMENT_CHANGES, create)
+  const combined = stageBlazeEgress(stageBlazeEgress(stageBlazeEgress(staged, insert), patch), remove)
+  assert.equal(hasBlazeDocumentChanges(combined), true)
+  assert.deepEqual(blazeEditorDocumentPayload(12, null, combined, null), {
+    expected_revision: 12, inbound_changes: [],
+    egress_changes: [create, insert, patch, remove], entry_changes: [],
+    routing_links: [], group_policies: [],
+  })
+  assert.equal(EMPTY_BLAZE_DOCUMENT_CHANGES.egress.length, 0)
+  assert.equal(combined.egress.length, 4)
 })
 
 test('protected JSON and route changes are sent through one versioned Save', () => {
   const native = [{ name: 'listener', protocol: { password: 'write-only replacement' } }]
   const payload = blazeEditorDocumentPayload(3, null, EMPTY_BLAZE_DOCUMENT_CHANGES, native)
   assert.deepEqual(payload, {
-    expected_revision: 3, protected_entries: native, inbound_changes: [], entry_changes: [], routing_links: [], group_policies: [],
+    expected_revision: 3, protected_entries: native, inbound_changes: [], egress_changes: [], entry_changes: [], routing_links: [], group_policies: [],
   })
   assert.equal('name' in payload, false)
 })
