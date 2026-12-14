@@ -17,6 +17,7 @@ import { CoreTlsResourceList, useCoreTlsResourceCatalog, type CoreTlsResource } 
 import { nativePresetTargetShortcuts, nativePresetExpectedShape, nativePresetShapeCompatible, type NativePresetPlacement } from '@/features/core-editor/kit/blaze-native-preset-targets'
 import { matchNativePresetSlot, matchNativePresetTarget, slotSupportsPlacement, type NativePresetIntent, type NativePresetTarget, type NativePresetValueShape } from '@/features/core-editor/kit/native-preset-slots'
 import { validNativePresetPointer } from '@/features/nodes/components/composable-preset-insertion'
+import type { BlazePresetBindingChange } from '@/features/core-editor/kit/blaze-document-draft'
 
 type PresetCandidate = {
   id: string
@@ -41,9 +42,9 @@ type Bound = {
   insertion_mode: 'append' | 'replace' | 'merge' | 'concat'
   target_pointer: string | null
 }
-type Workspace = { config_id: string; revision: number; candidates: PresetCandidate[]; bindings: Bound[];
+export type NativePresetWorkspace = { config_id: string; revision: number; candidates: PresetCandidate[]; bindings: Bound[];
   targets: NativePresetTarget[] }
-type Preview = {
+export type NativePresetAttachPreview = {
   config_id: string
   core_revision: number
   block_id: string
@@ -59,13 +60,16 @@ type Preview = {
 
 /** A binding selector inside the original PasarGuard editor, not another catalog.
  * Secret-bearing block bodies remain encrypted and never enter browser state. */
-export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, onPendingChange,
-  initialTargetName, initialFieldPath, initialIntent, canCreateBlock }: {
+export function BlazeCorePresetsSection({ configId, revision, canEdit, draftWorkspace, onStageBinding,
+  onPreviewBinding, onPendingChange, initialTargetName, initialFieldPath, initialIntent, canCreateBlock }: {
   configId: string
   revision: number
   canEdit: boolean
   canCreateBlock: boolean
-  onSaved: () => void
+  draftWorkspace: NativePresetWorkspace | null
+  onStageBinding: (change: BlazePresetBindingChange) => Promise<boolean>
+  onPreviewBinding: (change: Extract<BlazePresetBindingChange, { operation: 'preset_binding_attach' }>) =>
+    Promise<NativePresetAttachPreview | null>
   onPendingChange?: (pending: boolean) => void
   initialTargetName?: string | null
   initialFieldPath?: string | null
@@ -74,7 +78,8 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
   const { t } = useTranslation()
   const tx = (key: string) => t(`nodes.presets.blocks.${key}`)
   const tr = (key: string, values?: Record<string, string | number>) => t(`coreEditor.blaze.${key}`, values)
-  const [workspace, setWorkspace] = useState<Workspace | null>(null)
+  const [savedWorkspace, setSavedWorkspace] = useState<NativePresetWorkspace | null>(null)
+  const workspace = draftWorkspace ?? savedWorkspace
   const { resources: certificates, loading: tlsLoading, error: tlsError,
     refresh: refreshTls } = useCoreTlsResourceCatalog()
   const [loading, setLoading] = useState(true)
@@ -87,7 +92,7 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
   const [targetPointer, setTargetPointer] = useState('')
   const [manualPointer, setManualPointer] = useState(false)
   const [unavailableField, setUnavailableField] = useState(false)
-  const [preview, setPreview] = useState<Preview | null>(null)
+  const [preview, setPreview] = useState<NativePresetAttachPreview | null>(null)
   const [detachId, setDetachId] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   const [previewLoading, setPreviewLoading] = useState(false)
@@ -97,7 +102,8 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
   const isOverlay = placement !== 'append'
   const pointerReady = !isOverlay || validNativePresetPointer(targetPointer.trim())
   const serverStale = !workspace || workspace.revision !== revision
-  const canMutate = canEdit && !serverStale && !loading && !pending && !previewLoading && !tlsPreparing
+  const workspaceReady = !!draftWorkspace || (!loading && !error)
+  const canMutate = canEdit && !serverStale && workspaceReady && !pending && !previewLoading && !tlsPreparing
 
   const refresh = useCallback(async () => {
     const current = ++request.current
@@ -105,10 +111,10 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
     setError(false)
     setPreview(null)
     try {
-      const bindings = await $fetch<Workspace>(endpoint, { retry: 0 })
+      const bindings = await $fetch<NativePresetWorkspace>(endpoint, { retry: 0 })
       if (current !== request.current) return
-      setWorkspace(bindings)
-    } catch { if (current === request.current) { setError(true); setWorkspace(null) } }
+      setSavedWorkspace(bindings)
+    } catch { if (current === request.current) { setError(true); setSavedWorkspace(null) } }
     finally { if (current === request.current) setLoading(false) }
   }, [endpoint])
 
@@ -161,8 +167,8 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
   const attached = workspace?.bindings.find(binding => binding.block_id === detachId)
   const selectedCompatible = !!selected && !boundPointer && !unavailableField &&
     compatibleCandidates.some(candidate => candidate.id === selected.id)
-  const input = (block: PresetCandidate) => ({
-    expected_revision: revision, block_id: block.id, expected_block_revision: block.revision, pin,
+  const input = (block: PresetCandidate): Extract<BlazePresetBindingChange, { operation: 'preset_binding_attach' }> => ({
+    operation: 'preset_binding_attach', block_id: block.id, expected_block_revision: block.revision, pin,
     insertion_mode: placement, ...(isOverlay ? { target_pointer: targetPointer.trim() } : {}),
   })
 
@@ -195,11 +201,8 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
     setPreviewLoading(true)
     setPreview(null)
     try {
-      const result = await $fetch<Preview>(`${endpoint}/preview`, { method: 'POST', body: input(selected) })
-      setPreview(result)
-    } catch (reason) {
-      const status = (reason as { status?: number }).status
-      toast.error(status === 409 ? tr('presetConflict') : tr('presetPreviewRejected'))
+      const result = await onPreviewBinding(input(selected))
+      if (result) setPreview(result)
     } finally { setPreviewLoading(false) }
   }
 
@@ -210,16 +213,11 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
         !selectedCompatible || !pointerReady || (isOverlay && !manualPointer && !matchedSlot) || !canMutate) return
     setPending(true)
     try {
-      await $fetch(endpoint, { method: 'POST', body: input(selected) })
-      toast.success(tr('presetAttached'))
-      setPreview(null)
-      setSelectedId('')
-      await refresh()
-      onSaved()
-    } catch (reason) {
-      const status = (reason as { status?: number }).status
-      toast.error(status === 409 ? tr('presetConflict') : tr('presetPreviewRejected'))
-      setPreview(null)
+      if (await onStageBinding(input(selected))) {
+        toast.success(tr('draftStaged'))
+        setPreview(null)
+        setSelectedId('')
+      }
     } finally { setPending(false) }
   }
 
@@ -227,13 +225,11 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
     if (!attached || !canMutate) return
     setPending(true)
     try {
-      await $fetch(`${endpoint}/${encodeURIComponent(attached.block_id)}?expected_revision=${revision}`, { method: 'DELETE' })
-      toast.success(tr('presetDetached'))
-      setDetachId(null)
-      await refresh()
-      onSaved()
-    } catch { toast.error(tr('presetConflict')) }
-    finally { setPending(false) }
+      if (await onStageBinding({ operation: 'preset_binding_detach', block_id: attached.block_id })) {
+        toast.success(tr('draftStaged'))
+        setDetachId(null)
+      }
+    } finally { setPending(false) }
   }
 
   return <section className="min-w-0 space-y-4" aria-label={tr('presetPickerTitle')}>
@@ -249,9 +245,9 @@ export function BlazeCorePresetsSection({ configId, revision, canEdit, onSaved, 
         <RefreshCw className="me-2 size-4" aria-hidden />{tx('reload')}
       </Button>
     </div>
-    {loading && <p role="status" className="text-sm text-muted-foreground">{tx('loading')}</p>}
-    {error && <p role="alert" className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">{tr('presetLoadError')}</p>}
-    {workspace && !loading && !error && <>
+    {loading && !draftWorkspace && <p role="status" className="text-sm text-muted-foreground">{tx('loading')}</p>}
+    {error && !draftWorkspace && <p role="alert" className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">{tr('presetLoadError')}</p>}
+    {workspace && workspaceReady && <>
       <div className="space-y-2">
         <h3 className="text-sm font-semibold">{tr('presetBoundTitle')}</h3>
         {workspace.bindings.length === 0 && <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">{tr('presetBoundEmpty')}</p>}

@@ -32,6 +32,11 @@ export type BlazeEntryChange = BlazeNativeEntryChange
   | { operation: 'native_entries_append'; entries: Record<string, unknown>[] }
   | { operation: 'native_entry_replace'; kind: 'listener' | 'group'; name: string; entry: Record<string, unknown> }
 
+export type BlazePresetBindingChange =
+  | { operation: 'preset_binding_attach'; block_id: string; expected_block_revision: number;
+      pin: boolean; insertion_mode: 'append' | 'replace' | 'merge' | 'concat'; target_pointer?: string }
+  | { operation: 'preset_binding_detach'; block_id: string }
+
 export type BlazeEgressAmnezia = {
   version: '3.1'
   s1: number
@@ -88,13 +93,14 @@ export type BlazeDocumentChanges = {
   inbounds: BlazeInboundChange[]
   egress: BlazeEgressChange[]
   antiDpi: BlazeAntiDpiChange[]
+  presetBindings: BlazePresetBindingChange[]
   entries: BlazeEntryChange[]
   routing: Record<string, BlazeRouteChange>
   groups: Record<string, BlazeGroupChange>
 }
 
 export const EMPTY_BLAZE_DOCUMENT_CHANGES: BlazeDocumentChanges = {
-  inbounds: [], egress: [], antiDpi: [], entries: [], routing: {}, groups: {},
+  inbounds: [], egress: [], antiDpi: [], presetBindings: [], entries: [], routing: {}, groups: {},
 }
 
 export function stageBlazeInbound(
@@ -113,6 +119,12 @@ export function stageBlazeAntiDpi(
   current: BlazeDocumentChanges, next: BlazeAntiDpiChange,
 ): BlazeDocumentChanges {
   return { ...current, antiDpi: [...current.antiDpi, next] }
+}
+
+export function stageBlazePresetBinding(
+  current: BlazeDocumentChanges, next: BlazePresetBindingChange,
+): BlazeDocumentChanges {
+  return { ...current, presetBindings: [...current.presetBindings, next] }
 }
 
 export function stageBlazeEntry(
@@ -143,7 +155,7 @@ export function stageBlazeGroup(
 }
 
 export function hasBlazeDocumentChanges(value: BlazeDocumentChanges): boolean {
-  return value.inbounds.length !== 0 || value.egress.length !== 0 || value.antiDpi.length !== 0 || value.entries.length !== 0 ||
+  return value.inbounds.length !== 0 || value.egress.length !== 0 || value.antiDpi.length !== 0 || value.presetBindings.length !== 0 || value.entries.length !== 0 ||
     Object.keys(value.routing).length !== 0 || Object.keys(value.groups).length !== 0
 }
 
@@ -158,6 +170,7 @@ export function blazeEditorDocumentPayload(
     inbound_changes: changes.inbounds,
     egress_changes: changes.egress,
     anti_dpi_changes: changes.antiDpi,
+    preset_binding_changes: changes.presetBindings,
     entry_changes: changes.entries,
     routing_links: Object.values(changes.routing),
     group_policies: Object.values(changes.groups),

@@ -15,7 +15,7 @@ test('Native egress opens a shared group-detail dialog with actions on each path
   assert.ok(outbounds.includes('onRemovePath={canStage'))
   assert.ok(outbounds.includes('onEditHop={canStage'))
   assert.ok(outbounds.includes('onInsertHop={canStage'))
-  assert.ok(outbounds.includes('onBindPreset={directEdit'))
+  assert.ok(outbounds.includes('onBindPreset={canStage'))
   const inbounds = readBlaze('blazecore-inbounds-section.tsx')
   assert.ok(inbounds.includes('onBindTlsPreset(row.name)'))
   assert.ok(inbounds.includes('/inbounds'))

@@ -75,20 +75,31 @@
   переназначение inbound на DIRECT/другую группу и удаление прежней группы
   могут войти в один preview и один Save. Ссылки на группу, preset bindings и
   публикации XHTTP по-прежнему проверяются Backend и fail closed.
-- Из визуальных операций вне общего Draft пока остаются привязки пресетов:
-  они принадлежат отдельному защищённому binding lifecycle и пока сохраняют
-  собственный revisioned API. Остальные перечисленные нативные операции
-  выполняются в общей документной сессии.
+- Привязка и отвязка пресетов теперь входят в тот же Draft как
+  typed preset_binding_attach/preset_binding_detach. Preview валидирует
+  ожидаемую ревизию блока, engine/shape, protected target identity,
+  защищённые TLS-цели и результат закрытой Node-facing композиции
+  по **итоговому** Native Graph; клиент получает только безопасные
+  metadata/targets и результат preflight, но не значения блоков.
+  Отвязывание может предшествовать изменению или удалению ранее защищённой
+  цели в рамках одного Draft. При Save таблица ссылок и шифрованный Core
+  изменяются в **одной транзакции под одним revision CAS** и увеличивают
+  ревизию документа только один раз. Подготовка нового TLS-pair блока
+  остаётся самостоятельным действием каталога ресурсов, а не неявной
+  мутацией Core.
+- Параллельные editor save lifecycle, legacy-формы и дублирующие визуальные
+  оболочки не создаются; для каждой модели остаются только её native
+  адаптеры и поля.
 
-**Незавершённое объединение:** привязки пресетов нужно перевести в общий
-Draft/Preview/Save contract с учётом их отдельной модели владения и ревизий.
-Не создавать параллельный editor или универсальную форму для всех протоколов.
+**Оставшаяся приёмка:** завершить сквозной browser acceptance для
+типизированных диалогов, многомодельного Visual↔JSON, конфликтов/навигации
+и проверить Node/native preflight отдельно от сохранения документа.
+Не трактовать локальные source/build-тесты как traffic acceptance или deployment.
 
-Локальная проверка текущих этапов: профильные Backend integration-тесты,
-Frontend Core Editor suite, TypeScript, Vite production build и Ruff. В браузере
-проверены общий Save документа и загрузка разделов Outbounds/Routing. Полная
-сквозная браузерная проверка typed peer/egress/Anti-DPI/Native entry dialogs,
-Node/traffic acceptance и deployment ещё не подтверждены.
+Локальные Backend integration-тесты, Frontend Core Editor suite, TypeScript,
+Vite production build и Ruff проходят в проверенном объёме. Браузерный smoke
+подтвердил общий Save, открытие Outbounds/Routing и Presets; полная
+browser-матрица, Node/traffic acceptance и deployment ещё не подтверждены.
 
 ## Цель
 

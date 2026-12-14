@@ -303,14 +303,33 @@ class NativeRealityCreateInput(NativeRealityUpdateInput):
     vless_user_id: UUID
 
 
-class PresetBindingAttachInput(BaseModel):
+class PresetBindingAttachFields(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    expected_revision: int = Field(strict=True, ge=1)
     block_id: UUID
     expected_block_revision: int = Field(strict=True, ge=1)
     pin: bool = True
     insertion_mode: Literal["append", "replace", "merge", "concat"] = "append"
     target_pointer: str | None = Field(default=None, max_length=256)
+
+
+class PresetBindingAttachInput(PresetBindingAttachFields):
+    expected_revision: int = Field(strict=True, ge=1)
+
+
+class EditorPresetBindingAttach(PresetBindingAttachFields):
+    operation: Literal["preset_binding_attach"]
+
+
+class EditorPresetBindingDetach(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["preset_binding_detach"]
+    block_id: UUID
+
+
+EditorPresetBindingChange = Annotated[
+    EditorPresetBindingAttach | EditorPresetBindingDetach,
+    Field(discriminator="operation"),
+]
 
 
 class NativeEntriesAppendInput(BaseModel):
@@ -603,6 +622,7 @@ class EditorDocumentInput(BaseModel):
     inbound_changes: list[EditorInboundChange] = Field(default_factory=list, max_length=64)
     egress_changes: list[EditorEgressChange] = Field(default_factory=list, max_length=64)
     anti_dpi_changes: list[EditorAntiDpiChange] = Field(default_factory=list, max_length=64)
+    preset_binding_changes: list[EditorPresetBindingChange] = Field(default_factory=list, max_length=32)
     entry_changes: list[EditorEntryChange] = Field(default_factory=list, max_length=32)
     routing_links: list[EditorRoutingLinkInput] = Field(default_factory=list, max_length=32)
     group_policies: list[EditorGroupPolicyInput] = Field(default_factory=list, max_length=32)
@@ -1329,13 +1349,14 @@ async def save_blazecore_editor_document(
             inbound_changes=[item.model_dump(mode="python") for item in body.inbound_changes],
             egress_changes=[_editor_egress_change_payload(item) for item in body.egress_changes],
             anti_dpi_changes=[item.model_dump(mode='python') for item in body.anti_dpi_changes],
+            preset_binding_changes=[item.model_dump(mode='python') for item in body.preset_binding_changes],
             entry_changes=[item.model_dump() for item in body.entry_changes],
             routing_links=[item.model_dump() for item in body.routing_links],
             group_policies=[item.model_dump() for item in body.group_policies],
         )
     except IntegrityError:
         await db.rollback()
-        raise HTTPException(409, "Configuration name already exists") from None
+        raise HTTPException(409, "Saved document or preset binding conflict") from None
     except application.SavedConfigurationError as exc:
         raise HTTPException(409, str(exc)) from exc
     except (NativeJsonEditError, ValueError, TypeError) as exc:
@@ -1356,6 +1377,7 @@ async def preview_blazecore_editor_document(
             inbound_changes=[item.model_dump(mode="python") for item in body.inbound_changes],
             egress_changes=[_editor_egress_change_payload(item) for item in body.egress_changes],
             anti_dpi_changes=[item.model_dump(mode='python') for item in body.anti_dpi_changes],
+            preset_binding_changes=[item.model_dump(mode='python') for item in body.preset_binding_changes],
             entry_changes=[item.model_dump() for item in body.entry_changes],
             routing_links=[item.model_dump() for item in body.routing_links],
             group_policies=[item.model_dump() for item in body.group_policies],

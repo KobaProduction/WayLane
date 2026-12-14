@@ -73,14 +73,10 @@ def _wireguard_slot(source: list[dict], pointer: str | None) -> bool:
                for target in public_native_preset_targets(source) for slot in target["slots"])
 
 
-async def list_saved_bindings(db: AsyncSession, config_id: str) -> dict:
-    saved = await cores.saved_row(db, config_id)
-    if saved is None:
-        raise BindingConflict("Saved BlazeCore configuration does not exist")
-    attached = await cores.list_preset_bindings(db, config_id)
-    choices = await blocks.list_blocks(db)
-    # Only identities and positions are projected; never native protocols or credentials.
-    source_entries = decode_native_entries(saved["encrypted_native_config"])
+def _public_workspace(saved: dict, source_entries: list[dict],
+                      attached: list[dict], choices: list[dict]) -> dict:
+    """Expose only candidate metadata, safe pointers and binding identities."""
+    config_id = saved["id"]
     targets = public_native_preset_targets(source_entries)
     has_wg_slots = any(slot["field"].startswith("wg.") for target in targets for slot in target["slots"])
     attached_ids = {row["block_id"] for row in attached}
@@ -108,6 +104,17 @@ async def list_saved_bindings(db: AsyncSession, config_id: str) -> dict:
                        "unsupported_kind" if row["kind"] not in NATIVE_BLOCK_KINDS else None),
         } for row in choices],
     }
+
+
+async def list_saved_bindings(db: AsyncSession, config_id: str) -> dict:
+    saved = await cores.saved_row(db, config_id)
+    if saved is None:
+        raise BindingConflict("Saved BlazeCore configuration does not exist")
+    attached = await cores.list_preset_bindings(db, config_id)
+    choices = await blocks.list_blocks(db)
+    return _public_workspace(
+        saved, decode_native_entries(saved["encrypted_native_config"]), attached, choices,
+    )
 
 
 async def _expand(db: AsyncSession, block_id: str, expected_block_revision: int | None, *,
@@ -140,8 +147,9 @@ async def _expand(db: AsyncSession, block_id: str, expected_block_revision: int 
 
 
 async def _compose(db: AsyncSession, saved: dict, bindings: list[dict], *,
-                   extra: tuple[str, object, str, str | None, str | None] | None = None) -> list[dict]:
-    original = decode_native_entries(saved["encrypted_native_config"])
+                   extra: tuple[str, object, str, str | None, str | None] | None = None,
+                   source_entries: list[dict] | None = None) -> list[dict]:
+    original = source_entries if source_entries is not None else decode_native_entries(saved["encrypted_native_config"])
 
     def admit_overlay(kind: str, mode: str, pointer: str) -> None:
         tls_pointer = any(f"/{target}/" in pointer for target in ("tls_targets", "sni_targets"))
@@ -220,6 +228,72 @@ async def preview_attach(db: AsyncSession, config_id: str,
         "added_entries": public_native_block_names(kind, material) if insertion_mode == "append" else [],
         "insertion_mode": insertion_mode, "target_pointer": target_pointer,
         "runtime_state": "not_queued", "requires_manual_node_apply": True,
+    }
+
+
+async def preview_document_binding_changes(
+    db: AsyncSession, saved: dict, source_entries: list[dict], changes: list[dict],
+) -> dict:
+    """Preview a binding Draft against the final native document; never expose material."""
+    attached = await cores.list_preset_bindings(db, saved["id"])
+    prospective = list(attached)
+    normalized: list[dict] = []
+    last_attach: dict | None = None
+
+    for change in changes:
+        operation = change["operation"]
+        block_id = str(change["block_id"])
+        if operation == "preset_binding_detach":
+            if not any(row["block_id"] == block_id for row in prospective):
+                raise BindingConflict("Preset binding is not attached to this Core")
+            prospective = [row for row in prospective if row["block_id"] != block_id]
+            normalized.append({"operation": operation, "block_id": block_id})
+            continue
+        if operation != "preset_binding_attach":
+            raise ValueError("Unsupported preset binding Draft operation")
+        if any(row["block_id"] == block_id for row in prospective):
+            raise BindingConflict("Preset block is already attached to this Core")
+        mode = change["insertion_mode"]
+        pointer = change.get("target_pointer")
+        check_overlay(mode, pointer)
+        if pointer is not None and any(row["target_pointer"] == pointer for row in prospective):
+            raise BindingConflict("Preset target is already bound")
+        identity = target_identity(source_entries, pointer) if pointer is not None else None
+        kind, material, block = await _expand(
+            db, block_id, change["expected_block_revision"], append=mode == "append",
+            source=source_entries, pointer=pointer,
+        )
+        pinned_revision = block["revision"] if change["pin"] else None
+        prospective.append({
+            "block_id": block_id, "pinned_revision": pinned_revision,
+            "insertion_mode": mode, "target_pointer": pointer, "target_identity": identity,
+            "block_name": block["name"], "block_kind": block["kind"],
+            "block_engine": block["engine"], "block_revision": block["revision"],
+        })
+        normalized.append({
+            "operation": operation, "block_id": block_id,
+            "pinned_revision": pinned_revision, "insertion_mode": mode,
+            "target_pointer": pointer, "target_identity": identity,
+        })
+        last_attach = {
+            "config_id": saved["id"], "core_revision": saved["revision"],
+            "block_id": block_id, "block_revision": block["revision"],
+            "block_name": block["name"], "kind": kind,
+            "added_entries": public_native_block_names(kind, material) if mode == "append" else [],
+            "insertion_mode": mode, "target_pointer": pointer,
+            "runtime_state": "not_queued", "requires_manual_node_apply": True,
+        }
+    if changes:
+        await _compose(db, saved, prospective, source_entries=source_entries)
+    detached_ids = {change["block_id"] for change in normalized
+                    if change["operation"] == "preset_binding_detach"}
+    return {
+        "workspace": _public_workspace(
+            saved, source_entries, prospective, await blocks.list_blocks(db),
+        ),
+        "preview": last_attach,
+        "normalized": normalized,
+        "retained": [row for row in attached if row["block_id"] not in detached_ids],
     }
 
 

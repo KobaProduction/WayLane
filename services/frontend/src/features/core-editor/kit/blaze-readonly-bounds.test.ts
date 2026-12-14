@@ -10,7 +10,7 @@ test('Native saved Core read-only user sees summary but does not request cores.u
   assert.ok(source.includes('setLoadedSnapshot({ revision: sourceRevision, proxies: [], xhttp: [], wireguard: [], wireguard_peers: [], reality: [], tls: [] })'))
   assert.ok(source.includes('const directEdit = canEdit && !disableImmediateWrites'))
   assert.ok(source.includes('getRowActions={row => {'))
-  assert.ok(source.includes('if (directEdit && row.editable'))
+  assert.ok(source.includes('if (canStage && row.editable'))
   assert.ok(source.includes('return [...(!row.editable ?'))
   assert.ok(source.includes('canStage && snapshot.revision === sourceRevision && !editing'))
   assert.ok(source.includes('toolbarActions={canStage ?'))

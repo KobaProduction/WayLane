@@ -92,7 +92,8 @@ async def create_empty_saved(db: AsyncSession, name: str, ciphertext: str) -> di
 
 
 async def replace_saved_entries(db: AsyncSession, config_id: str, revision: int,
-                                ciphertext: str, summary: dict, *, name: str | None = None) -> bool:
+                                ciphertext: str, summary: dict, *, name: str | None = None,
+                                binding_changes: list[dict] | None = None) -> bool:
     values = {"encrypted_native_config": ciphertext, "native_summary": summary,
               "revision": revision + 1, "updated_at": datetime.now(UTC)}
     if name is not None:
@@ -104,6 +105,27 @@ async def replace_saved_entries(db: AsyncSession, config_id: str, revision: int,
     if result.rowcount != 1:
         await db.rollback()
         return False
+    for change in binding_changes or []:
+        block_id = change["block_id"]
+        if change["operation"] == "preset_binding_detach":
+            removed = await db.execute(delete(blazecore_preset_bindings).where(
+                blazecore_preset_bindings.c.config_id == config_id,
+                blazecore_preset_bindings.c.block_id == block_id,
+            ))
+            if removed.rowcount != 1:
+                await db.rollback()
+                return False
+        elif change["operation"] == "preset_binding_attach":
+            await db.execute(insert(blazecore_preset_bindings).values(
+                config_id=config_id, block_id=block_id,
+                pinned_revision=change["pinned_revision"],
+                insertion_mode=change["insertion_mode"],
+                target_pointer=change["target_pointer"],
+                target_identity=change["target_identity"],
+                created_at=datetime.now(UTC),
+            ))
+        else:
+            raise ValueError("Unsupported preset binding Draft operation")
     await db.commit()
     return True
 

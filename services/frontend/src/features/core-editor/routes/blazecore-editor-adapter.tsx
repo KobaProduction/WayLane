@@ -5,12 +5,14 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import PageHeader from '@/components/layout/page-header'
-import { BlazeCorePresetsSection } from '@/features/core-editor/components/blaze/blazecore-presets-section'
+import { BlazeCorePresetsSection, type NativePresetWorkspace, type NativePresetAttachPreview } from '@/features/core-editor/components/blaze/blazecore-presets-section'
 import { CORE_EDITOR_ADAPTERS } from '@/features/core-editor/kit/core-editor-adapters'
 import { EMPTY_BLAZE_DOCUMENT_CHANGES, blazeEditorDocumentPayload, hasBlazeDocumentChanges,
-  stageBlazeAntiDpi, stageBlazeEgress, stageBlazeEntry, stageBlazeGroup, stageBlazeInbound, stageBlazeRoute,
+  stageBlazeAntiDpi, stageBlazeEgress, stageBlazeEntry, stageBlazeGroup, stageBlazeInbound,
+  stageBlazePresetBinding, stageBlazeRoute,
   type BlazeAntiDpiChange, type BlazeDocumentChanges, type BlazeEgressChange, type BlazeEntryChange,
-  type BlazeGroupChange, type BlazeInboundChange, type BlazeNativeEntryChange, type BlazeRouteChange } from '@/features/core-editor/kit/blaze-document-draft'
+  type BlazeGroupChange, type BlazeInboundChange, type BlazeNativeEntryChange,
+  type BlazePresetBindingChange, type BlazeRouteChange } from '@/features/core-editor/kit/blaze-document-draft'
 import type { NativeWireGuardPeerPresetField } from '@/features/core-editor/kit/native-preset-slots'
 import { CoreEditorViewSwitch } from '@/features/core-editor/components/shell/core-editor-view-switch'
 import type { BlazeCoreSection } from '@/features/core-editor/kit/core-section-nav'
@@ -73,6 +75,7 @@ export default function BlazeCoreEditorAdapter() {
   const [inboundPreview, setInboundPreview] = useState<NativeInboundSnapshot | null>(null)
   const [routingGraphPreview, setRoutingGraphPreview] = useState<NativeRoutingGraph | null>(null)
   const [antiDpiPreview, setAntiDpiPreview] = useState<NativeAntiDpiOverview | null>(null)
+  const [presetWorkspacePreview, setPresetWorkspacePreview] = useState<NativePresetWorkspace | null>(null)
   const [previewing, setPreviewing] = useState(false)
   const protectedJsonDirty = protectedBase !== null && protectedDraft !== protectedBase.text
   const protectedEntries = useMemo(() => {
@@ -105,6 +108,7 @@ export default function BlazeCoreEditorAdapter() {
       setInboundPreview(null)
       setRoutingGraphPreview(null)
       setAntiDpiPreview(null)
+      setPresetWorkspacePreview(null)
       if (!nameTouched.current) setNameDraft(next.name)
     }
     catch { setLoadError(true) }
@@ -143,7 +147,7 @@ export default function BlazeCoreEditorAdapter() {
   }
 
   function openPresetForInbound(entryName: string, fieldPath: '/protocol/password' | '/protocol/private_key') {
-    if (dirty || !canEdit) return
+    if (!canEdit || protectedJsonDirty || previewing || editorDirty) return
     setParams(previous => {
       const query = new URLSearchParams(previous)
       query.set('tab', 'presets')
@@ -159,7 +163,7 @@ export default function BlazeCoreEditorAdapter() {
   }
 
   function openPresetForInboundPeer(entryName: string, peerIndex: number, field: NativeWireGuardPeerPresetField) {
-    if (dirty || !canEdit) return
+    if (!canEdit || protectedJsonDirty || previewing || editorDirty) return
     setParams(previous => {
       const query = new URLSearchParams(previous)
       query.set('tab', 'presets')
@@ -176,7 +180,7 @@ export default function BlazeCoreEditorAdapter() {
   }
 
   function openPresetForInboundTls(entryName: string) {
-    if (dirty || !canEdit) return
+    if (!canEdit || protectedJsonDirty || previewing || editorDirty) return
     setParams(previous => {
       const query = new URLSearchParams(previous)
       query.set('tab', 'presets')
@@ -195,7 +199,7 @@ export default function BlazeCoreEditorAdapter() {
     groupName: string, pathName: string, hopIndex: number,
     field: 'wg.private_key' | 'reality.public_key',
   ) {
-    if (dirty || !canEdit) return
+    if (!canEdit || protectedJsonDirty || previewing || editorDirty) return
     setParams(previous => {
       const query = new URLSearchParams(previous)
       query.set('tab', 'presets')
@@ -211,7 +215,7 @@ export default function BlazeCoreEditorAdapter() {
   }
 
   function startNativeTemplate(template: NativeTemplateType) {
-    if (dirty || !canEdit) return
+    if (!canEdit || protectedJsonDirty || previewing || editorDirty) return
     setParams(previous => {
       const query = new URLSearchParams(previous)
       query.set('tab', 'advanced')
@@ -241,6 +245,7 @@ export default function BlazeCoreEditorAdapter() {
         inbounds: NativeInboundSnapshot
         routing_graph: NativeRoutingGraph
         anti_dpi: NativeAntiDpiOverview
+        preset_bindings: NativePresetWorkspace
       }>(url + '/editor-document/preview', {
         method: 'POST',
         body: blazeEditorDocumentPayload(saved.revision, null, nextChanges, null),
@@ -255,6 +260,7 @@ export default function BlazeCoreEditorAdapter() {
       setInboundPreview(preview.inbounds)
       setRoutingGraphPreview(preview.routing_graph)
       setAntiDpiPreview(preview.anti_dpi)
+      setPresetWorkspacePreview(preview.preset_bindings)
       return true
     } catch (reason) {
       const status = (reason as { status?: number }).status
@@ -278,6 +284,27 @@ export default function BlazeCoreEditorAdapter() {
     previewDocumentChanges(stageBlazeEgress(changes, change)), [previewDocumentChanges, changes])
   const stageAntiDpi = useCallback((change: BlazeAntiDpiChange) =>
     previewDocumentChanges(stageBlazeAntiDpi(changes, change), 'antiDpiFailed'), [previewDocumentChanges, changes])
+  const stagePresetBinding = useCallback((change: BlazePresetBindingChange) =>
+    previewDocumentChanges(stageBlazePresetBinding(changes, change), 'presetPreviewRejected'), [previewDocumentChanges, changes])
+  const previewPresetBinding = useCallback(async (
+    change: Extract<BlazePresetBindingChange, { operation: 'preset_binding_attach' }>,
+  ): Promise<NativePresetAttachPreview | null> => {
+    if (!saved || !canEdit || previewing || protectedJsonDirty) return null
+    setPreviewing(true)
+    try {
+      const result = await $fetch<{ preset_preview: NativePresetAttachPreview | null }>(
+        url + '/editor-document/preview', {
+          method: 'POST',
+          body: blazeEditorDocumentPayload(saved.revision, null,
+            stageBlazePresetBinding(changes, change), null),
+        })
+      return result.preset_preview
+    } catch (reason) {
+      toast.error((reason as { status?: number }).status === 409
+        ? tr('presetConflict') : tr('presetPreviewRejected'))
+      return null
+    } finally { setPreviewing(false) }
+  }, [saved, canEdit, previewing, protectedJsonDirty, url, changes, tr])
 
   function discardDocument() {
     if (!saved || savingDocument || previewing || editorDirty) return
@@ -289,6 +316,7 @@ export default function BlazeCoreEditorAdapter() {
     setInboundPreview(null)
     setRoutingGraphPreview(null)
     setAntiDpiPreview(null)
+    setPresetWorkspacePreview(null)
   }
 
   async function saveDocument() {
@@ -312,6 +340,7 @@ export default function BlazeCoreEditorAdapter() {
       setInboundPreview(null)
       setRoutingGraphPreview(null)
       setAntiDpiPreview(null)
+      setPresetWorkspacePreview(null)
       setSaved({ ...saved, ...updated })
       setNameDraft(updated.name)
       toast.success(tr('documentSaved'))
@@ -375,7 +404,9 @@ export default function BlazeCoreEditorAdapter() {
       stagedRoutes={changes.routing} onStageRoute={stageRoute}
       onDirtyChange={setEditorDirty} />}
     {saved && !loadError && tab === 'presets' && <BlazeCorePresetsSection
-      configId={saved.id} revision={saved.revision} canEdit={canEdit && !dirty} canCreateBlock={canCreateBlock && !dirty}
+      configId={saved.id} revision={saved.revision} canEdit={canEdit} canCreateBlock={canCreateBlock && !dirty}
+      draftWorkspace={presetWorkspacePreview} onStageBinding={stagePresetBinding}
+      onPreviewBinding={previewPresetBinding}
       initialTargetName={params.get('presetTarget')}
       initialIntent={params.get('presetTarget') && params.get('presetKind') === 'listener' &&
         (params.get('presetSlot') === 'wg.peer_public_key' || params.get('presetSlot') === 'wg.pre_shared_key') &&
@@ -393,7 +424,7 @@ export default function BlazeCoreEditorAdapter() {
             field: params.get('presetSlot')! } : null}
       initialFieldPath={['/protocol/password', '/protocol/private_key'].includes(params.get('presetField') ?? '')
         ? params.get('presetField') : null}
-      onPendingChange={setEditorDirty} onSaved={() => void load()} />}
+      onPendingChange={setEditorDirty} />}
     {saved && !loadError && tab === 'advanced' && <BlazeCoreNativeTemplatesSection
       configId={saved.id} revision={saved.revision} canEdit={canEdit}
       initialTemplate={NATIVE_TEMPLATE_TYPES.find(value => value === params.get('template'))}

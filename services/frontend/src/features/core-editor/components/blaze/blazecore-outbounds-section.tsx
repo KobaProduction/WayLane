@@ -292,7 +292,7 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, d
               graph?.revision === sourceRevision ? beginInsert : undefined}
             onEditHop={canStage && !pending && selectedGroup.editable_policy && graph?.revision === sourceRevision
               ? editHop : undefined}
-            onBindPreset={directEdit && !pending && !dirty && graph?.revision === sourceRevision
+            onBindPreset={canStage && !pending && !dirty && graph?.revision === sourceRevision
               ? (pathName, hopIndex, field) => onNavigatePresets(selectedGroup.name, pathName, hopIndex, field)
               : undefined}
             onMoveHop={canStage && !pending && selectedGroup.editable_policy && graph?.revision === sourceRevision

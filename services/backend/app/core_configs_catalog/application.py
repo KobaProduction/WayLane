@@ -5,7 +5,7 @@ import json
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.composable_presets.domain import CompositionError
-from app.core_configs_catalog import anti_dpi, repository
+from app.core_configs_catalog import anti_dpi, preset_bindings, repository
 from app.core_configs_catalog.domain import (
     append_native_operator_entries,
     change_native_group_policy,
@@ -50,6 +50,7 @@ from app.core_configs_catalog.wireguard import (
     remove_wg_peer,
     update_wg_listener,
 )
+from app.db.base import begin_immediate_if_sqlite
 from app.node_blazecore_native import (
     BlazeNativeEditorInput,
     decode_native_entries,
@@ -113,9 +114,13 @@ async def list_local_proxy_editor(db: AsyncSession, config_id: str) -> dict:
             "items": public_local_proxies(entries)}
 
 
-async def _validate_native_document(db: AsyncSession, row: dict, entries: list[dict]) -> dict:
-    """Validate the complete saved graph and all document-owned dependencies."""
-    attached = await repository.list_preset_bindings(db, row["id"])
+async def _validate_native_document(
+    db: AsyncSession, row: dict, entries: list[dict], *,
+    retained_bindings: list[dict] | None = None,
+) -> dict:
+    """Validate the complete graph against bindings retained by this Draft."""
+    attached = (retained_bindings if retained_bindings is not None
+                else await repository.list_preset_bindings(db, row["id"]))
     if attached:
         previous = decode_native_entries(row["encrypted_native_config"])
         try:
@@ -133,11 +138,18 @@ async def _validate_native_document(db: AsyncSession, row: dict, entries: list[d
             "groups": sorted(entry["client_group"] for entry in entries if "client_group" in entry)}
 
 
-async def _write_native_document(db: AsyncSession, row: dict, entries: list[dict], *, name: str | None = None) -> dict:
-    summary = await _validate_native_document(db, row, entries)
+async def _write_native_document(
+    db: AsyncSession, row: dict, entries: list[dict], *,
+    name: str | None = None, binding_changes: list[dict] | None = None,
+    retained_bindings: list[dict] | None = None,
+) -> dict:
+    summary = await _validate_native_document(db, row, entries, retained_bindings=retained_bindings)
     blob = encrypt_private_key(json.dumps(entries, ensure_ascii=False,
                                          separators=(",", ":"), sort_keys=True, allow_nan=False))
-    if not await repository.replace_saved_entries(db, row["id"], row["revision"], blob, summary, name=name):
+    if not await repository.replace_saved_entries(
+        db, row["id"], row["revision"], blob, summary,
+        name=name, binding_changes=binding_changes,
+    ):
         raise SavedConfigurationError("Configuration changed; reload editor before saving")
     return {"id": row["id"], "revision": row["revision"] + 1,
             "name": name if name is not None else row["name"], "native_summary": summary}
@@ -376,6 +388,7 @@ async def preview_saved_editor_document(
     inbound_changes: list[dict] | None = None,
     egress_changes: list[dict] | None = None,
     anti_dpi_changes: list[dict] | None = None,
+    preset_binding_changes: list[dict] | None = None,
     routing_links: list[dict] | None = None,
     group_policies: list[dict] | None = None,
     entry_changes: list[dict] | None = None,
@@ -390,10 +403,19 @@ async def preview_saved_editor_document(
         egress_changes=egress_changes, anti_dpi_changes=anti_dpi_changes,
         routing_links=routing_links, group_policies=group_policies, entry_changes=entry_changes,
     )
-    summary = await _validate_native_document(db, row, updated)
+    try:
+        binding_preview = await preset_bindings.preview_document_binding_changes(
+            db, row, updated, preset_binding_changes or [],
+        )
+    except preset_bindings.BindingConflict as exc:
+        raise SavedConfigurationError(str(exc)) from exc
+    retained = binding_preview["retained"]
+    summary = await _validate_native_document(db, row, updated, retained_bindings=retained)
     return {
         "id": row["id"], "name": row["name"], "revision": revision,
         "native_summary": summary,
+        "preset_bindings": binding_preview["workspace"],
+        "preset_preview": binding_preview["preview"],
         "base_protected_entries": protected_json_document(original, config_id, revision),
         "protected_entries": protected_json_document(updated, config_id, revision),
         "inbounds": _public_native_inbounds(updated, revision),
@@ -408,6 +430,7 @@ async def update_saved_editor_document(
     inbound_changes: list[dict] | None = None,
     egress_changes: list[dict] | None = None,
     anti_dpi_changes: list[dict] | None = None,
+    preset_binding_changes: list[dict] | None = None,
     routing_links: list[dict] | None = None,
     group_policies: list[dict] | None = None,
     entry_changes: list[dict] | None = None,
@@ -419,6 +442,8 @@ async def update_saved_editor_document(
     projection; plaintext and unknown native fields stay behind the Backend.
     No Node apply occurs.
     """
+    if preset_binding_changes:
+        await begin_immediate_if_sqlite(db)
     row = await repository.saved_row(db, config_id)
     if row is None or row["revision"] != revision:
         raise SavedConfigurationError("Saved configuration changed; reload editor before saving")
@@ -431,14 +456,28 @@ async def update_saved_editor_document(
     )
     if name is not None:
         name = configuration_name(name)
-    if updated == original:
+    if updated == original and not preset_binding_changes:
         if name is not None and name != row["name"]:
             if not await repository.rename_saved(db, config_id, revision, name):
                 raise SavedConfigurationError("Saved configuration changed; reload editor before saving")
             return {"id": row["id"], "name": name, "revision": revision + 1,
                     "native_summary": row["native_summary"]}
         return {"id": row["id"], "name": row["name"], "revision": revision, "unchanged": True}
-    return await _write_native_document(db, row, updated, name=name)
+    if not preset_binding_changes:
+        return await _write_native_document(db, row, updated, name=name)
+
+    try:
+        binding_preview = await preset_bindings.preview_document_binding_changes(
+            db, row, updated, preset_binding_changes,
+        )
+    except preset_bindings.BindingConflict as exc:
+        raise SavedConfigurationError(str(exc)) from exc
+    retained = binding_preview["retained"]
+    return await _write_native_document(
+        db, row, updated, name=name,
+        binding_changes=binding_preview["normalized"],
+        retained_bindings=retained,
+    )
 
 
 async def add_local_proxy(db: AsyncSession, config_id: str, revision: int,

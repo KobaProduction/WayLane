@@ -152,7 +152,7 @@ const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
                 icon: <Trash2 className="size-4 shrink-0" aria-hidden />,
                 onSelect: () => setRemoveEntry({ kind: 'listener' as const, name: row.name }) }]
             : []
-          if (directEdit && row.kind === 'tls' && snapshot.revision === sourceRevision &&
+          if (canStage && row.kind === 'tls' && snapshot.revision === sourceRevision &&
               (snapshot.tls.find(item => item.name === row.name)?.bindable_count ?? 0) > 0) {
             return [{ key: 'bind-tls', label: tr('inboundTlsBind'),
               onSelect: () => onBindTlsPreset(row.name) }, ...remove]
@@ -162,7 +162,7 @@ const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
             if (item) return [{ key: 'reality-targets', label: tr('realityTargetsAction'),
               onSelect: () => setEditing({ kind: 'reality-targets', item }) }, ...remove]
           }
-          if (directEdit && row.editable && (row.kind === 'local' || row.kind === 'wg')) {
+          if (canStage && row.editable && (row.kind === 'local' || row.kind === 'wg')) {
             return [{ key: 'bind-preset', label: tr('presetLinkToField'),
               onSelect: () => onBindPreset(row.name, row.kind === 'wg' ? '/protocol/private_key' : '/protocol/password') }, ...remove]
           }

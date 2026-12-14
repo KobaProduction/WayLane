@@ -10,9 +10,10 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.composable_presets import application as presets
 from app.core_configs_catalog import application, repository
 from app.core_configs_catalog.domain import local_proxy_entry, managed_xhttp_entry
 from app.core_configs_catalog.native_json_view import (
@@ -20,6 +21,7 @@ from app.core_configs_catalog.native_json_view import (
     apply_protected_json_document,
     protected_json_document,
 )
+from app.core_configs_catalog.preset_bindings import compiled_saved_entries
 from app.core_configs_catalog.reality import native_reality_entry
 from app.core_configs_catalog.wireguard import new_wg_listener
 from app.db.base import Base
@@ -47,6 +49,139 @@ def test_guarded_json_projects_and_validates_the_safe_xhttp_path(monkeypatch):
     invalid[0]["protocol"]["path"] = "https://outside.example/path"
     with pytest.raises(NativeJsonEditError, match="XHTTP path"):
         apply_protected_json_document(source, invalid, "native-editor", 3)
+
+
+def test_editor_document_presets_stage_attach_detach_with_native_changes(tmp_path, monkeypatch):
+    """The Core ciphertext and reference table share one CAS transaction."""
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+
+    with pytest.raises(ValidationError):
+        EditorDocumentInput(expected_revision=1, preset_binding_changes=[{
+            "operation": "preset_binding_attach", "block_id": "not-uuid",
+            "expected_block_revision": 1, "insertion_mode": "replace",
+            "target_pointer": "/0/protocol/password",
+        }])
+
+    async def exercise():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'binding-document.db'}")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with sessions() as db:
+                saved = await application.create_saved_configuration(db, "Preset shared Draft")
+                identifier = saved["id"]
+                secret = "operator-only-long-password"
+                block = await presets.create_block(
+                    db, engine="blazecore", kind="secret-field",
+                    name="Shared proxy password", document=secret,
+                )
+                attached = {
+                    "operation": "preset_binding_attach", "block_id": block["id"],
+                    "expected_block_revision": block["revision"], "pin": True,
+                    "insertion_mode": "replace", "target_pointer": "/0/protocol/password",
+                }
+                initial = {
+                    "operation": "local_proxy_create", "name": "local-socks",
+                    "kind": "socks", "port": 31670,
+                    "username": "operator-user", "password": "stored-placeholder",
+                }
+                body = EditorDocumentInput(
+                    expected_revision=1, inbound_changes=[initial],
+                    preset_binding_changes=[attached],
+                )
+                preview = await preview_blazecore_editor_document(UUID(identifier), body, db, None)
+                assert preview["revision"] == 1
+                assert preview["preset_preview"]["block_id"] == block["id"]
+                assert preview["preset_preview"]["target_pointer"] == "/0/protocol/password"
+                assert preview["preset_bindings"]["bindings"][0]["block_id"] == block["id"]
+                assert preview["inbounds"]["proxies"][0]["name"] == "local-socks"
+                assert secret not in str(preview)
+                assert "stored-placeholder" not in str(preview)
+                assert (await repository.saved_row(db, identifier))["revision"] == 1
+                assert await repository.list_preset_bindings(db, identifier) == []
+
+                # A DB write failure after the Core CAS must roll back both tables.
+                await db.execute(text("""
+                    CREATE TRIGGER reject_binding BEFORE INSERT ON blazecore_preset_bindings
+                    BEGIN SELECT RAISE(FAIL, 'test rejection'); END
+                """))
+                await db.commit()
+                with pytest.raises(HTTPException) as atomic_error:
+                    await save_blazecore_editor_document(UUID(identifier), body, db, None)
+                assert atomic_error.value.status_code == 409
+                assert (await repository.saved_row(db, identifier))["revision"] == 1
+                assert await repository.list_preset_bindings(db, identifier) == []
+                await db.execute(text("DROP TRIGGER reject_binding"))
+                await db.commit()
+
+                changed = await save_blazecore_editor_document(UUID(identifier), body, db, None)
+                assert changed["revision"] == 2
+                row = await repository.saved_row(db, identifier)
+                assert secret not in row["encrypted_native_config"]
+                assert "stored-placeholder" not in row["encrypted_native_config"]
+                raw = decode_native_entries(row["encrypted_native_config"])
+                assert raw[0]["protocol"]["password"] == "stored-placeholder"
+                compiled = await compiled_saved_entries(db, row)
+                assert compiled[0]["protocol"]["password"] == secret
+                assert len(await repository.list_preset_bindings(db, identifier)) == 1
+
+                with pytest.raises(HTTPException) as stale:
+                    await save_blazecore_editor_document(UUID(identifier), body, db, None)
+                assert stale.value.status_code == 409
+
+                bad = EditorDocumentInput(expected_revision=2, preset_binding_changes=[
+                    {"operation": "preset_binding_detach", "block_id": block["id"]},
+                    {**attached, "expected_block_revision": block["revision"] + 1},
+                ])
+                with pytest.raises(HTTPException) as rejected:
+                    await preview_blazecore_editor_document(UUID(identifier), bad, db, None)
+                assert rejected.value.status_code == 409
+                assert (await repository.saved_row(db, identifier))["revision"] == 2
+
+                # A detached block can be rebound to a newly staged listener in one Save.
+                rebind = EditorDocumentInput(expected_revision=2, inbound_changes=[{
+                    "operation": "local_proxy_create", "name": "second-socks",
+                    "kind": "socks", "port": 31671, "username": "second-user",
+                    "password": "second-placeholder",
+                }], preset_binding_changes=[
+                    {"operation": "preset_binding_detach", "block_id": block["id"]},
+                    {**attached, "target_pointer": "/1/protocol/password"},
+                ])
+                rebind_preview = await preview_blazecore_editor_document(
+                    UUID(identifier), rebind, db, None,
+                )
+                assert rebind_preview["preset_bindings"]["bindings"][0]["target_pointer"] == "/1/protocol/password"
+                assert secret not in str(rebind_preview)
+                rebound = await save_blazecore_editor_document(UUID(identifier), rebind, db, None)
+                assert rebound["revision"] == 3
+                row = await repository.saved_row(db, identifier)
+                assert decode_native_entries(row["encrypted_native_config"])[1]["protocol"]["password"] == "second-placeholder"
+                assert (await compiled_saved_entries(db, row))[1]["protocol"]["password"] == secret
+
+                detach_and_rotate = EditorDocumentInput(expected_revision=3, inbound_changes=[{
+                    "operation": "local_proxy_update", "name": "local-socks", "password": "fresh-password",
+                }], preset_binding_changes=[{
+                    "operation": "preset_binding_detach", "block_id": block["id"],
+                }])
+                staged = await preview_blazecore_editor_document(
+                    UUID(identifier), detach_and_rotate, db, None,
+                )
+                assert staged["preset_bindings"]["bindings"] == []
+                assert staged["revision"] == 3
+                result = await save_blazecore_editor_document(
+                    UUID(identifier), detach_and_rotate, db, None,
+                )
+                assert result["revision"] == 4
+                row = await repository.saved_row(db, identifier)
+                assert row["revision"] == 4
+                assert await repository.list_preset_bindings(db, identifier) == []
+                assert decode_native_entries(row["encrypted_native_config"])[0]["protocol"]["password"] == "fresh-password"
+                assert await repository.list_assignments(db, identifier) == []
+        finally:
+            await engine.dispose()
+
+    asyncio.run(exercise())
 
 
 def test_editor_document_input_rejects_unknown_and_untyped_operations():
