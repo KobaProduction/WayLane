@@ -19,6 +19,7 @@ import type { NativeEgressProtocol } from './native-egress-fields'
 import { BlazeCoreEgressHopDialog, type NativeHopSelection } from './blazecore-egress-hop-dialog'
 import type { NativeGroup, NativeRoutingGraph } from '@/features/core-editor/components/blaze/routing-links'
 import { $fetch } from '@/service/http'
+import type { BlazeGroupChange } from '@/features/core-editor/kit/blaze-document-draft'
 import type { NativeTemplateType } from '@/features/nodes/components/native-editor-templates'
 
 type EgressCapabilities = {
@@ -40,11 +41,15 @@ type HopTopologyAction =
   | { kind: 'remove'; groupName: string; pathName: string; hopIndex: number }
 
 /** Native client groups occupy the same Outbounds workspace as PasarGuard Xray. */
-export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, onCreateTemplate,
+export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, disableImmediateWrites,
+  stagedGroupPolicies, onStageGroupPolicy, onCreateTemplate,
   onNavigateRouting, onNavigatePresets, onDirtyChange, onSaved }: {
   configId: string
   sourceRevision: number
   canEdit: boolean
+  disableImmediateWrites: boolean
+  stagedGroupPolicies: Record<string, BlazeGroupChange>
+  onStageGroupPolicy: (change: BlazeGroupChange, savedPolicy: { strategy: string; default: string | null }) => void
   onCreateTemplate: (template: NativeTemplateType) => void
   onNavigateRouting: () => void
   onNavigatePresets: (groupName: string, pathName: string, hopIndex: number,
@@ -52,7 +57,14 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
   onDirtyChange: (dirty: boolean) => void
   onSaved: () => void
 }) {
-  const [graph, setGraph] = useState<NativeRoutingGraph | null>(null)
+  const [savedGraph, setSavedGraph] = useState<NativeRoutingGraph | null>(null)
+  const graph = useMemo(() => savedGraph && ({
+    ...savedGraph, groups: savedGraph.groups.map(group => {
+      const staged = stagedGroupPolicies[group.name]
+      return staged ? { ...group, strategy: staged.strategy, default: staged.default } : group
+    }),
+  }), [savedGraph, stagedGroupPolicies])
+  const directEdit = canEdit && !disableImmediateWrites
   const [capabilities, setCapabilities] = useState<EgressCapabilities | null>(null)
   const [creating, setCreating] = useState<CreateState | null>(null)
   const [formDirty, setFormDirty] = useState(false)
@@ -85,10 +97,10 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
           .catch(() => null),
       ])
       if (request === sequence.current) {
-        setGraph(result)
+        setSavedGraph(result)
         setCapabilities(supported)
       }
-    } catch { if (request === sequence.current) { setError(true); setGraph(null) } }
+    } catch { if (request === sequence.current) { setError(true); setSavedGraph(null) } }
     finally { if (request === sequence.current) setLoading(false) }
   }, [configId])
 
@@ -121,11 +133,11 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
     setEditing(item)
   }
   function beginCreate(protocol: NativeEgressProtocol, awg = false, groupName?: string) {
-    if (!canEdit || !capabilities?.protocols.includes(protocol) || editing || pending) return
+    if (!directEdit || !capabilities?.protocols.includes(protocol) || editing || pending) return
     setCreating({ protocol, awg, groupName })
   }
   function beginInsert(pathName: string, position: number, protocol: NativeEgressProtocol, awg = false) {
-    if (!selectedGroup || !canEdit || !capabilities || pending || creating || editing || removePath || hopAction || hopEdit ||
+    if (!selectedGroup || !directEdit || !capabilities || pending || creating || editing || removePath || hopAction || hopEdit ||
       graph?.revision !== sourceRevision || !selectedGroup.editable_policy ||
       !capabilities.protocols.includes(protocol)) return
     const path = selectedGroup.paths.find(item => item.member === pathName)
@@ -133,20 +145,20 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
     setCreating({ groupName: selectedGroup.name, pathName, insertPosition: position, protocol, awg })
   }
   function editHop(pathName: string, hopIndex: number, protocol: NativeEgressProtocol) {
-    if (!selectedGroup || !canEdit || pending || creating || editing || removePath ||
+    if (!selectedGroup || !directEdit || pending || creating || editing || removePath ||
       hopEdit || graph?.revision !== sourceRevision || !selectedGroup.editable_policy) return
     setHopEdit({ groupName: selectedGroup.name, pathName, hopIndex, protocol })
   }
   function reorderHop(pathName: string, fromIndex: number, toIndex: number) {
-    if (!selectedGroup || !canEdit || pending || graph?.revision !== sourceRevision || hopEdit) return
+    if (!selectedGroup || !directEdit || pending || graph?.revision !== sourceRevision || hopEdit) return
     setHopAction({ kind: 'move', groupName: selectedGroup.name, pathName, fromIndex, toIndex })
   }
   function removeHop(pathName: string, hopIndex: number) {
-    if (!selectedGroup || !canEdit || pending || graph?.revision !== sourceRevision || hopEdit) return
+    if (!selectedGroup || !directEdit || pending || graph?.revision !== sourceRevision || hopEdit) return
     setHopAction({ kind: 'remove', groupName: selectedGroup.name, pathName, hopIndex })
   }
   async function applyHopAction() {
-    if (!hopAction || !canEdit || pending || graph?.revision !== sourceRevision) return
+    if (!hopAction || !directEdit || pending || graph?.revision !== sourceRevision) return
     setPending(true)
     try {
       const base = `/api/core-configurations/blazecore/${configId}/egress-groups/${encodeURIComponent(hopAction.groupName)}/paths/${encodeURIComponent(hopAction.pathName)}`
@@ -167,7 +179,7 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
     } finally { setPending(false) }
   }
   async function deletePath() {
-    if (!removePath || !canEdit || pending || graph?.revision !== sourceRevision) return
+    if (!removePath || !directEdit || pending || graph?.revision !== sourceRevision) return
     setPending(true)
     try {
       await $fetch(`/api/core-configurations/blazecore/${configId}/egress-groups/${encodeURIComponent(removePath.groupName)}/paths/${encodeURIComponent(removePath.pathName)}?expected_revision=${sourceRevision}`,
@@ -184,23 +196,15 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
     !!(editing?.members.length && editing.members.includes(defaultMember))
   const canSave = canEdit && !pending && !!editing && graph?.revision === sourceRevision && policyDirty && validPolicy
 
-  async function savePolicy() {
+  function stagePolicy() {
     setConfirm(false)
-    if (!canSave || !editing) return
-    setPending(true)
-    try {
-      await $fetch(`/api/core-configurations/blazecore/${configId}/egress-groups/${encodeURIComponent(editing.name)}/policy`, {
-        method: 'PATCH', body: {
-          expected_revision: sourceRevision, strategy,
-          ...(strategy === 'selector' ? { default: defaultMember } : {}),
-        },
-      })
-      setEditing(null)
-      toast.success(tr('groupSaved'))
-      await refresh()
-      onSaved()
-    } catch { toast.error(tr('groupSaveFailed')) }
-    finally { setPending(false) }
+    if (!canSave || !editing || !savedGraph) return
+    const savedPolicy = savedGraph.groups.find(group => group.name === editing.name)
+    if (!savedPolicy) return
+    onStageGroupPolicy({
+      name: editing.name, strategy, default: strategy === 'selector' ? defaultMember : null,
+    }, { strategy: savedPolicy.strategy, default: savedPolicy.default ?? null })
+    setEditing(null)
   }
 
   return <section className="min-w-0 space-y-3" aria-label={tr('outboundTitle')}>
@@ -223,7 +227,7 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
           { key: 'details', label: tr('outboundDetailsTitle'),
             icon: <Eye className="size-4 shrink-0" aria-hidden />,
             onSelect: () => openGroup(group) },
-          ...(canEdit && !pending && graph?.revision === sourceRevision && (usage.get(group.name) ?? 0) === 0
+          ...(directEdit && !pending && graph?.revision === sourceRevision && (usage.get(group.name) ?? 0) === 0
             ? [{ key: 'remove-group', label: tr('nativeEntryRemove'),
                 icon: <Trash2 className="size-4 shrink-0" aria-hidden />,
                 onSelect: () => { setSelected(null); setRemoveGroup(group.name) } }]
@@ -231,7 +235,7 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
         ]}
         emptyLabel={tr('outboundEmpty')}
         searchPlaceholder={tr('outboundSearch')}
-        toolbarActions={canEdit ? <DropdownMenu>
+        toolbarActions={directEdit ? <DropdownMenu>
           <DropdownMenuTrigger asChild><Button type="button" size="sm"><Plus className="me-2 size-4" aria-hidden />{tr('outboundAdd')}</Button></DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem disabled={!capabilities?.protocols.includes('wireguard')}
@@ -248,7 +252,7 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
       {!capabilities && canEdit && <p role="status" className="text-xs text-muted-foreground">{tr('egressCapabilitiesUnavailable')}</p>}
       {graph.revision !== sourceRevision && <p role="status" className="text-xs text-muted-foreground">{tr('outboundStale')}</p>}
     </>}
-    <BlazeCoreAntiDpiSection configId={configId} revision={sourceRevision} canEdit={canEdit}
+    <BlazeCoreAntiDpiSection configId={configId} revision={sourceRevision} canEdit={directEdit}
       inbounds={graph?.revision === sourceRevision ? graph.inbounds : []}
       onDirtyChange={setAntiDpiDirty} onSaved={() => { void refresh(); onSaved() }} />
     <Dialog open={!!selectedGroup && !editing && !creating && !hopEdit && !hopAction && !removePath && !removeGroup}
@@ -269,12 +273,12 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
             {canEdit && selectedGroup.editable_policy && <Button variant="outline" size="sm" type="button"
               disabled={pending || graph?.revision !== sourceRevision}
               onClick={() => editGroupPolicy(selectedGroup)}>{tr('egressEditPolicy')}</Button>}
-            {canEdit && <Button type="button" size="sm" variant="outline"
+            {directEdit && <Button type="button" size="sm" variant="outline"
               disabled={pending || graph?.revision !== sourceRevision || (usage.get(selectedGroup.name) ?? 0) > 0}
               onClick={() => { setSelected(null); setRemoveGroup(selectedGroup.name) }}>
               <Trash2 className="me-1.5 size-4" aria-hidden />{tr('nativeEntryRemove')}
             </Button>}
-            {canEdit && selectedGroup.editable_policy && !!capabilities?.protocols.length && <Button
+            {directEdit && selectedGroup.editable_policy && !!capabilities?.protocols.length && <Button
               type="button" size="sm" variant="outline"
               disabled={pending || graph?.revision !== sourceRevision || selectedGroup.paths.length >= capabilities.max_group_paths}
               onClick={() => beginCreate(capabilities.protocols[0], false, selectedGroup.name)}>
@@ -286,18 +290,18 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
           </p>}
           <BlazeCoreEgressPaths group={selectedGroup}
             supportedProtocols={capabilities?.protocols} maxHops={capabilities?.max_hops ?? 3}
-            onInsertHop={canEdit && !pending && !!capabilities && selectedGroup.editable_policy &&
+            onInsertHop={directEdit && !pending && !!capabilities && selectedGroup.editable_policy &&
               graph?.revision === sourceRevision ? beginInsert : undefined}
-            onEditHop={canEdit && !pending && selectedGroup.editable_policy && graph?.revision === sourceRevision
+            onEditHop={directEdit && !pending && selectedGroup.editable_policy && graph?.revision === sourceRevision
               ? editHop : undefined}
-            onBindPreset={canEdit && !pending && !dirty && graph?.revision === sourceRevision
+            onBindPreset={directEdit && !pending && !dirty && graph?.revision === sourceRevision
               ? (pathName, hopIndex, field) => onNavigatePresets(selectedGroup.name, pathName, hopIndex, field)
               : undefined}
-            onMoveHop={canEdit && !pending && selectedGroup.editable_policy && graph?.revision === sourceRevision
+            onMoveHop={directEdit && !pending && selectedGroup.editable_policy && graph?.revision === sourceRevision
               ? reorderHop : undefined}
-            onRemoveHop={canEdit && !pending && selectedGroup.editable_policy && graph?.revision === sourceRevision
+            onRemoveHop={directEdit && !pending && selectedGroup.editable_policy && graph?.revision === sourceRevision
               ? removeHop : undefined}
-            onRemovePath={canEdit && !pending && selectedGroup.editable_policy && graph?.revision === sourceRevision
+            onRemovePath={directEdit && !pending && selectedGroup.editable_policy && graph?.revision === sourceRevision
               ? pathName => setRemovePath({ groupName: selectedGroup.name, pathName }) : undefined} />
         </>}
         <DialogFooter className="flex flex-wrap gap-2">
@@ -329,7 +333,7 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
       getCurrentData={() => ({ strategy, default: strategy === 'selector' ? defaultMember : '' })}
       inlinePersistValidation={false}
       footerExtra={<Button type="button" size="sm" disabled={!canSave} onClick={() => setConfirm(true)}>
-        {pending ? tr('groupSaving') : tr('groupSave')}
+        {pending ? tr('groupSaving') : tr('draftStage')}
       </Button>}>
       <div className="space-y-3">
         <label className="block space-y-2 text-sm"><span>{tr('groupStrategy')}</span>
@@ -381,8 +385,8 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, o
         <AlertDialogTitle>{tr('groupConfirmTitle')}</AlertDialogTitle>
         <AlertDialogDescription>{tr('groupConfirmDescription')}</AlertDialogDescription>
       </AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>{tr('groupCancel')}</AlertDialogCancel>
-        <AlertDialogAction disabled={!canSave} onClick={event => { event.preventDefault(); void savePolicy() }}>
-          {tr('groupSave')}
+        <AlertDialogAction disabled={!canSave} onClick={event => { event.preventDefault(); stagePolicy() }}>
+          {tr('draftStage')}
         </AlertDialogAction>
       </AlertDialogFooter></AlertDialogContent>
     </AlertDialog>

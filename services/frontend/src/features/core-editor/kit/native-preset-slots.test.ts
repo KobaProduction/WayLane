@@ -72,14 +72,16 @@ test('Redacted JSON structure never includes native endpoints, PSKs or secret-be
   assert.deepEqual(protectedNativeJsonOutline([{ index: 3, name: 'plain', kind: 'pem' }], 1, []).entries[0].protected_fields, [])
 })
 
-test('Native advanced editor uses a separately guarded, write-only JSON endpoint', () => {
+test('Native protected JSON edits the shared revision-bound document draft', () => {
   const source = readFileSync(
     'src/features/core-editor/components/blaze/blazecore-native-templates-section.tsx', 'utf8') as string
+  const page = readFileSync('src/features/core-editor/routes/blazecore-editor-adapter.tsx', 'utf8')
   assert.ok(source.includes("mode === 'edit'"))
   assert.ok(source.includes('/protected-json'))
-  assert.ok(source.includes('expected_revision: protectedSnapshot.revision'))
-  assert.ok(source.includes('mode === \'edit\' ? protectedDraft'))
-  assert.ok(source.includes('nativeProtectedConfirmTitle'))
+  assert.ok(source.includes('onProtectedDraftChange(value)'))
+  assert.ok(!source.includes('saveProtected()'))
+  assert.ok(page.includes("url + '/editor-document'"))
+  assert.ok(page.includes('protectedDirty ? protectedEntries : null'))
   assert.ok(!source.includes('encrypted_native_config'))
 })
 
@@ -108,7 +110,7 @@ test('Native TLS target locations are safe indexed slots suitable for a guarded 
   assert.ok(ui.includes('tlsAlreadyBound'))
   assert.ok(ui.includes('tlsPairCreatePermission'))
   const route = readFileSync('src/features/core-editor/routes/blazecore-editor-adapter.tsx', 'utf8')
-  assert.ok(route.includes('canCreateBlock={canCreateBlock}'))
+  assert.ok(route.includes('canCreateBlock={canCreateBlock && !dirty}'))
 })
 
 

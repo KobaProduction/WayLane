@@ -24,6 +24,21 @@ function protectedMarker(value: unknown): boolean {
   return record(value) && Object.keys(value).length === 1 && typeof value[MARKER] === 'string'
 }
 
+/** A previously staged replacement is operator-supplied, never a recovered native secret. */
+function protectedOrStaged(value: unknown, validate: (value: string) => boolean): boolean {
+  return protectedMarker(value) || typeof value === 'string' && validate(value)
+}
+
+function stagedValue(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function allowedShortIds(value: unknown): boolean {
+  return protectedOrStaged(value, realityShortId) ||
+    Array.isArray(value) && value.length > 0 &&
+    value.every(item => protectedOrStaged(item, realityShortId))
+}
+
 export function protectedRealityTargetDrafts(entries: unknown, listenerName: string): NativeRealityTargetDraft[] | null {
   if (!Array.isArray(entries)) return null
   const entry = entries.find(value => record(value) && value.name === listenerName)
@@ -35,18 +50,22 @@ export function protectedRealityTargetDrafts(entries: unknown, listenerName: str
     if (!record(target) || target.target_index !== index || !record(target.fields)) return null
     const fields = target.fields
     const inner = fields.protocol
-    if (!record(inner) || inner.type !== 'vless' || !protectedMarker(fields.private_key) ||
-        fields.dest !== undefined && !protectedMarker(fields.dest) || !protectedMarker(inner.user_id)) return null
+    if (!record(inner) || inner.type !== 'vless' ||
+        !protectedOrStaged(fields.private_key, realityPrivateKey) ||
+        fields.dest !== undefined && !protectedOrStaged(fields.dest, realityDestination) ||
+        !protectedOrStaged(inner.user_id, realityUserUuid) ||
+        fields.short_ids !== undefined && !allowedShortIds(fields.short_ids)) return null
 
     const shortIds = fields.short_ids === undefined ? []
-      : protectedMarker(fields.short_ids) ? ['']
-        : Array.isArray(fields.short_ids) && fields.short_ids.length > 0 && fields.short_ids.every(protectedMarker)
-          ? fields.short_ids.map(() => '') : null
+      : Array.isArray(fields.short_ids)
+        ? fields.short_ids.map(stagedValue)
+        : [stagedValue(fields.short_ids)]
     if (shortIds === null) return null
 
     const draft: NativeRealityTargetDraft = {
-      targetIndex: index, privateKey: '', destination: '', hasDestination: fields.dest !== undefined,
-      shortIds, vlessUserId: '',
+      targetIndex: index, privateKey: stagedValue(fields.private_key),
+      destination: stagedValue(fields.dest), hasDestination: fields.dest !== undefined,
+      shortIds, vlessUserId: stagedValue(inner.user_id),
     }
     if (typeof fields.vision === 'boolean') draft.vision = fields.vision
     if (typeof fields.max_time_diff === 'number' && Number.isSafeInteger(fields.max_time_diff) &&
@@ -87,25 +106,26 @@ export function applyProtectedRealityTargetDrafts(
     const fields = target.fields
     const inner = fields.protocol
     if (!record(inner) || inner.type !== 'vless' ||
-        !protectedMarker(fields.private_key) || !protectedMarker(inner.user_id)) return null
+        !protectedOrStaged(fields.private_key, realityPrivateKey) ||
+        !protectedOrStaged(inner.user_id, realityUserUuid)) return null
 
     if (draft.privateKey) fields.private_key = draft.privateKey
     if (draft.hasDestination !== (fields.dest !== undefined) ||
-        draft.hasDestination && !protectedMarker(fields.dest) ||
+        draft.hasDestination && !protectedOrStaged(fields.dest, realityDestination) ||
         draft.destination && !draft.hasDestination) return null
     if (draft.destination) fields.dest = draft.destination
     if (draft.vlessUserId) {
-      if (!protectedMarker(inner.user_id)) return null
+      if (!protectedOrStaged(inner.user_id, realityUserUuid)) return null
       inner.user_id = draft.vlessUserId
     }
 
     if (fields.short_ids === undefined) {
       if (draft.shortIds.length !== 0) return null
-    } else if (protectedMarker(fields.short_ids)) {
+    } else if (protectedOrStaged(fields.short_ids, realityShortId)) {
       if (draft.shortIds.length !== 1) return null
       if (draft.shortIds[0]) fields.short_ids = draft.shortIds[0]
     } else if (Array.isArray(fields.short_ids) && fields.short_ids.length === draft.shortIds.length &&
-      fields.short_ids.every(protectedMarker)) {
+      fields.short_ids.every(value => protectedOrStaged(value, realityShortId))) {
       fields.short_ids = fields.short_ids.map((value, index) => draft.shortIds[index] || value)
     } else return null
 

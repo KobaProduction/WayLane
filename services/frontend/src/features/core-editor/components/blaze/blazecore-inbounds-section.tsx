@@ -28,11 +28,20 @@ type ActiveDialog =
 
 
 /** Single PasarGuard inbound list with protected native protocol adapters. */
-export function BlazeCoreInboundsSection({ configId, sourceRevision, nativeSummary, canEdit, onSaved, onDirtyChange, onCreateTemplate, onBindPreset, onBindTlsPreset, onBindWgPeerPreset }: {
+export function BlazeCoreInboundsSection({
+  configId, sourceRevision, nativeSummary, canEdit, disableImmediateWrites,
+  protectedSnapshot, protectedDraft, onProtectedSnapshot, onProtectedDraftChange,
+  onSaved, onDirtyChange, onCreateTemplate, onBindPreset, onBindTlsPreset, onBindWgPeerPreset,
+}: {
   configId: string
   sourceRevision: number
   nativeSummary: { listener_count?: number; names?: string[] } | null
   canEdit: boolean
+  disableImmediateWrites: boolean
+  protectedSnapshot: { revision: number; text: string } | null
+  protectedDraft: string
+  onProtectedSnapshot: (revision: number, text: string) => void
+  onProtectedDraftChange: (text: string) => void
   onSaved: () => void
   onDirtyChange: (dirty: boolean) => void
   onCreateTemplate: (template: NativeTemplateType) => void
@@ -42,6 +51,7 @@ export function BlazeCoreInboundsSection({ configId, sourceRevision, nativeSumma
 }) {
   const { t } = useTranslation()
   const tr = (key: string, values?: Record<string, number | string>) => t(`coreEditor.blaze.${key}`, values)
+const directEdit = canEdit && !disableImmediateWrites
 const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
   { accessorKey: 'name', header: tr('outboundName'), cell: ({ row }) => <span className="break-all font-medium">{row.original.name}</span> },
   { accessorKey: 'protocol', header: tr('routeProtocol'), cell: ({ row }) => <span className="text-xs">{row.original.protocol}</span> },
@@ -87,7 +97,7 @@ const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
 
   function openRow(row: NativeInboundRow) {
     if (!snapshot) return
-    if (!canEdit) { setInspect(row); return }
+    if (!directEdit) { setInspect(row); return }
     if (row.kind === 'other' || row.kind === 'tls') { setInspect(row); return }
     if (row.kind === 'local') {
       const item = snapshot.proxies.find(entry => entry.name === row.name)
@@ -126,14 +136,14 @@ const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
     {snapshot && !loading && <>
       <CoreEditorDataTable columns={columns} data={rows}
         getRowId={entry => entry.name} getSearchableText={entry => `${entry.name} ${entry.protocol} ${entry.address} ${entry.detail}`}
-        onRowClick={openRow} canEditRow={row => canEdit && row.editable} enableSelection={false}
+        onRowClick={openRow} canEditRow={row => directEdit && row.editable} enableSelection={false}
         getRowActions={row => {
-          const remove = canEdit && snapshot.revision === sourceRevision && !editing
+          const remove = directEdit && snapshot.revision === sourceRevision && !editing
             ? [{ key: 'remove-entry', label: tr('nativeEntryRemove'),
                 icon: <Trash2 className="size-4 shrink-0" aria-hidden />,
                 onSelect: () => setRemoveEntry({ kind: 'listener' as const, name: row.name }) }]
             : []
-          if (canEdit && row.kind === 'tls' && snapshot.revision === sourceRevision &&
+          if (directEdit && row.kind === 'tls' && snapshot.revision === sourceRevision &&
               (snapshot.tls.find(item => item.name === row.name)?.bindable_count ?? 0) > 0) {
             return [{ key: 'bind-tls', label: tr('inboundTlsBind'),
               onSelect: () => onBindTlsPreset(row.name) }, ...remove]
@@ -143,14 +153,14 @@ const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
             if (item) return [{ key: 'reality-targets', label: tr('realityTargetsAction'),
               onSelect: () => setEditing({ kind: 'reality-targets', item }) }, ...remove]
           }
-          if (canEdit && row.editable && (row.kind === 'local' || row.kind === 'wg')) {
+          if (directEdit && row.editable && (row.kind === 'local' || row.kind === 'wg')) {
             return [{ key: 'bind-preset', label: tr('presetLinkToField'),
               onSelect: () => onBindPreset(row.name, row.kind === 'wg' ? '/protocol/private_key' : '/protocol/password') }, ...remove]
           }
           return [...(!row.editable ? [{ key: 'info', label: tr('routeWhyDisabled'), onSelect: () => setInspect(row) }] : []), ...remove]
         }}
         emptyLabel={tr('inboundEmpty')} searchPlaceholder={tr('inboundSearch')}
-        toolbarActions={canEdit ? <DropdownMenu>
+        toolbarActions={directEdit ? <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button type="button" size="sm"><Plus className="me-2 size-4" aria-hidden />{tr('inboundAdd')}</Button>
           </DropdownMenuTrigger>
@@ -172,15 +182,15 @@ const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
         {tr('inboundStale', { revision: snapshot.revision })}
       </p>}
     </>}
-    {canEdit && editing?.kind === 'local' && snapshot && <BlazeCoreLocalProxyDialog
+    {directEdit && editing?.kind === 'local' && snapshot && <BlazeCoreLocalProxyDialog
       key={`local:${editing.item === 'new' ? editing.newKind : editing.item.name}`}
       configId={configId} revision={snapshot.revision} item={editing.item} kind={editing.newKind}
       onClose={() => setEditing(null)} onSaved={saved} onDirtyChange={onDirtyChange} />}
-    {canEdit && editing?.kind === 'xhttp' && snapshot && <BlazeCoreXhttpDialog
+    {directEdit && editing?.kind === 'xhttp' && snapshot && <BlazeCoreXhttpDialog
       key={`xhttp:${editing.item === 'new' ? 'new' : editing.item.name}`}
       configId={configId} revision={snapshot.revision} item={editing.item}
       onClose={() => setEditing(null)} onSaved={saved} onDirtyChange={onDirtyChange} />}
-    {canEdit && editing?.kind === 'wg' && snapshot && <BlazeCoreWireGuardDialog
+    {directEdit && editing?.kind === 'wg' && snapshot && <BlazeCoreWireGuardDialog
       key={`wg:${editing.item === 'new' ? String(editing.newAmnezia) : editing.item.name}`}
       configId={configId} revision={snapshot.revision} item={editing.item} newAmnezia={editing.newAmnezia}
       onClose={() => setEditing(null)} onSaved={saved} onDirtyChange={onDirtyChange}
@@ -188,15 +198,17 @@ const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
         setEditing(null)
         onBindWgPeerPreset(name, peerIndex, field)
       }} />}
-    {canEdit && editing?.kind === 'reality' && snapshot && <BlazeCoreRealityDialog
+    {directEdit && editing?.kind === 'reality' && snapshot && <BlazeCoreRealityDialog
       key={`reality:${editing.item === 'new' ? 'new' : editing.item.name}`}
       configId={configId} revision={snapshot.revision} item={editing.item}
       onClose={() => setEditing(null)} onSaved={saved} onDirtyChange={onDirtyChange} />}
     {canEdit && editing?.kind === 'reality-targets' && snapshot && <BlazeCoreRealityTargetsDialog
       key={`reality-targets:${editing.item.name}`}
       configId={configId} revision={snapshot.revision} item={editing.item}
-      onClose={() => setEditing(null)} onSaved={saved} onDirtyChange={onDirtyChange} />}
-    <NativeEntryRemoveDialog configId={configId} revision={sourceRevision} target={removeEntry}
+      protectedSnapshot={protectedSnapshot} protectedDraft={protectedDraft}
+      onProtectedSnapshot={onProtectedSnapshot} onProtectedDraftChange={onProtectedDraftChange}
+      onClose={() => setEditing(null)} onDirtyChange={onDirtyChange} />}
+    <NativeEntryRemoveDialog configId={configId} revision={sourceRevision} target={directEdit ? removeEntry : null}
       onClose={() => setRemoveEntry(null)} onDeleted={() => {
         setRemoveEntry(null)
         void load()

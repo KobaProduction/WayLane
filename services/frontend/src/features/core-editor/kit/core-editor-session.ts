@@ -8,6 +8,8 @@ export interface CoreEditorSession {
   readonly name: string
   readonly dirty: boolean
   readonly navigationDirty?: boolean
+  /** A section-local form may block tab changes even when document-level drafts may not. */
+  readonly blockInDocumentNavigation?: boolean
   readonly saving: boolean
   isSaving?: () => boolean
   readonly canSave?: boolean

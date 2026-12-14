@@ -23,9 +23,14 @@ export function CoreEditorWorkspace({
   const { t } = useTranslation()
   const navigationDirty = session.navigationDirty ?? session.dirty
   const saving = session.saving || session.isSaving?.() === true
-  const blocker = useBlocker(({ currentLocation, nextLocation }) =>
-    (navigationDirty || session.saving || session.isSaving?.() === true) &&
-    (currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search))
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => {
+    const sameDocument = currentLocation.pathname === nextLocation.pathname &&
+      new URLSearchParams(currentLocation.search).get('engine') ===
+      new URLSearchParams(nextLocation.search).get('engine')
+    return (navigationDirty || saving) &&
+      (!sameDocument || saving || (session.blockInDocumentNavigation !== false &&
+        currentLocation.search !== nextLocation.search))
+  })
 
   useBeforeUnload(useCallback(event => {
     if (navigationDirty || session.saving || session.isSaving?.() === true) {

@@ -92,12 +92,15 @@ async def create_empty_saved(db: AsyncSession, name: str, ciphertext: str) -> di
 
 
 async def replace_saved_entries(db: AsyncSession, config_id: str, revision: int,
-                                ciphertext: str, summary: dict) -> bool:
+                                ciphertext: str, summary: dict, *, name: str | None = None) -> bool:
+    values = {"encrypted_native_config": ciphertext, "native_summary": summary,
+              "revision": revision + 1, "updated_at": datetime.now(UTC)}
+    if name is not None:
+        values["name"] = name
     result = await db.execute(update(blazecore_saved_configs).where(
         blazecore_saved_configs.c.id == config_id,
         blazecore_saved_configs.c.revision == revision,
-    ).values(encrypted_native_config=ciphertext, native_summary=summary,
-             revision=revision + 1, updated_at=datetime.now(UTC)))
+    ).values(**values))
     if result.rowcount != 1:
         await db.rollback()
         return False

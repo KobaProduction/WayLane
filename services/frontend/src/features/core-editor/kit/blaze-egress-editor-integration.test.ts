@@ -27,5 +27,6 @@ test('Egress group and path operations require explicit confirmation and show sa
   assert.ok(panel.includes('expected_revision=${sourceRevision}'))
   assert.ok(panel.includes("method: 'DELETE'"))
   assert.ok(read('blazecore-egress-paths.tsx').includes('group.default === path.member'))
-  assert.ok(panel.includes('groupSaveFailed'))
+  assert.ok(panel.includes('onStageGroupPolicy('))
+  assert.ok(panel.includes('const directEdit = canEdit && !disableImmediateWrites'))
 })

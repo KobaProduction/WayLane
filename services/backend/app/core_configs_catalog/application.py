@@ -113,7 +113,7 @@ async def list_local_proxy_editor(db: AsyncSession, config_id: str) -> dict:
             "items": public_local_proxies(entries)}
 
 
-async def _write_native_document(db: AsyncSession, row: dict, entries: list[dict]) -> dict:
+async def _write_native_document(db: AsyncSession, row: dict, entries: list[dict], *, name: str | None = None) -> dict:
     # The saved source and protected preset pointers have separate lifecycles.
     # A native edit must not silently move a bound field to another hop/peer.
     attached = await repository.list_preset_bindings(db, row["id"])
@@ -134,9 +134,10 @@ async def _write_native_document(db: AsyncSession, row: dict, entries: list[dict
                "groups": sorted(entry["client_group"] for entry in entries if "client_group" in entry)}
     blob = encrypt_private_key(json.dumps(entries, ensure_ascii=False,
                                          separators=(",", ":"), sort_keys=True, allow_nan=False))
-    if not await repository.replace_saved_entries(db, row["id"], row["revision"], blob, summary):
+    if not await repository.replace_saved_entries(db, row["id"], row["revision"], blob, summary, name=name):
         raise SavedConfigurationError("Configuration changed; reload editor before saving")
-    return {"id": row["id"], "revision": row["revision"] + 1, "native_summary": summary}
+    return {"id": row["id"], "revision": row["revision"] + 1,
+            "name": name if name is not None else row["name"], "native_summary": summary}
 
 
 async def list_saved_protected_json(db: AsyncSession, config_id: str) -> dict:
@@ -158,6 +159,50 @@ async def update_saved_protected_json(db: AsyncSession, config_id: str, revision
     if next_entries == original:
         return {"id": row["id"], "revision": revision, "unchanged": True}
     return await _write_native_document(db, row, next_entries)
+
+
+async def update_saved_editor_document(
+    db: AsyncSession, config_id: str, revision: int, *,
+    name: str | None = None, protected_entries: list[dict] | None = None,
+    routing_links: list[dict] | None = None,
+    group_policies: list[dict] | None = None,
+) -> dict:
+    """Apply one editor Draft under a single CAS and revision increment.
+
+    Only typed native operations are accepted. Protected fields are resolved
+    against the original revision-bound projection; plaintext and unknown
+    native fields never need to leave the Backend. No Node apply occurs.
+    """
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Saved configuration changed; reload editor before saving")
+    original = decode_native_entries(row["encrypted_native_config"])
+    updated = (apply_protected_json_document(original, protected_entries, config_id, revision)
+               if protected_entries is not None else original)
+    seen_groups: set[str] = set()
+    for change in group_policies or []:
+        group_name = change["name"]
+        if group_name in seen_groups:
+            raise ValueError("A client group may be edited only once per document save")
+        seen_groups.add(group_name)
+        updated = change_native_group_policy(updated, group_name, change["strategy"], change.get("default"))
+    seen_routes: set[str] = set()
+    for change in routing_links or []:
+        inbound_name = change["name"]
+        if inbound_name in seen_routes:
+            raise ValueError("An inbound route may be edited only once per document save")
+        seen_routes.add(inbound_name)
+        updated = linked_native_route(updated, inbound_name, change["mode"], change.get("group_name"))
+    if name is not None:
+        name = configuration_name(name)
+    if updated == original:
+        if name is not None and name != row["name"]:
+            if not await repository.rename_saved(db, config_id, revision, name):
+                raise SavedConfigurationError("Saved configuration changed; reload editor before saving")
+            return {"id": row["id"], "name": name, "revision": revision + 1,
+                    "native_summary": row["native_summary"]}
+        return {"id": row["id"], "name": row["name"], "revision": revision, "unchanged": True}
+    return await _write_native_document(db, row, updated, name=name)
 
 
 async def add_local_proxy(db: AsyncSession, config_id: str, revision: int,

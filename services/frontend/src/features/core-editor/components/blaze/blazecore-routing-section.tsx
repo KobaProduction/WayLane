@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
 import { ArrowRight, Network, RefreshCw } from 'lucide-react'
-import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -10,29 +9,42 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { CoreEditorDataTable } from '@/features/core-editor/components/shared/core-editor-data-table'
 import { CoreEditorFormDialog } from '@/features/core-editor/components/shared/core-editor-form-dialog'
 import { $fetch } from '@/service/http'
+import type { BlazeRouteChange } from '@/features/core-editor/kit/blaze-document-draft'
 import { nativeRoutingChoice, nativeRoutingDestination, nativeRoutingUpdate } from './routing-links'
 import { BlazeCoreRoutingTopology } from './blazecore-routing-topology'
 import type { NativeInboundRoute, NativeRoutingGraph } from './routing-links'
 
 /** A credential-free, PasarGuard-style routing-link editor for native BlazeCore. */
-export function BlazeCoreRoutingSection({ configId, revision, canEdit, onSaved, onDirtyChange, onNavigateOutbounds }: {
+export function BlazeCoreRoutingSection({ configId, revision, canEdit, saving, stagedRoutes,
+  onStageRoute, onDirtyChange, onNavigateOutbounds }: {
   configId: string
   revision: number
   canEdit: boolean
-  onSaved: () => void
+  saving: boolean
+  stagedRoutes: Record<string, BlazeRouteChange>
+  onStageRoute: (change: BlazeRouteChange, savedChoice: string) => void
   onDirtyChange: (dirty: boolean) => void
   onNavigateOutbounds: () => void
 }) {
   const { t } = useTranslation()
   const tr = (key: string, values?: Record<string, string | number>) => t(`coreEditor.blaze.${key}`, values)
-  const [graph, setGraph] = useState<NativeRoutingGraph | null>(null)
+  const [savedGraph, setSavedGraph] = useState<NativeRoutingGraph | null>(null)
+  const graph = useMemo(() => savedGraph && ({
+    ...savedGraph, inbounds: savedGraph.inbounds.map(item => {
+      const staged = stagedRoutes[item.name]
+      return staged ? {
+        ...item, mode: staged.mode, group_name: staged.group_name,
+        missing_group: staged.mode === 'group' && !savedGraph.groups.some(group => group.name === staged.group_name),
+      } : item
+    }),
+  }), [savedGraph, stagedRoutes])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
   const [selected, setSelected] = useState<NativeInboundRoute | null>(null)
   const [target, setTarget] = useState('')
   const [baseline, setBaseline] = useState('')
   const [confirm, setConfirm] = useState(false)
-  const [pending, setPending] = useState(false)
+  const pending = saving
   const [inspection, setInspection] = useState<NativeInboundRoute | null>(null)
   const [showTopology, setShowTopology] = useState(false)
   const requests = useRef(0)
@@ -44,8 +56,8 @@ export function BlazeCoreRoutingSection({ configId, revision, canEdit, onSaved, 
     setError(false)
     try {
       const next = await $fetch<NativeRoutingGraph>(endpoint, { retry: 0 })
-      if (request === requests.current) setGraph(next)
-    } catch { if (request === requests.current) { setError(true); setGraph(null) } }
+      if (request === requests.current) setSavedGraph(next)
+    } catch { if (request === requests.current) { setError(true); setSavedGraph(null) } }
     finally { if (request === requests.current) setLoading(false) }
   }, [endpoint])
   useEffect(() => {
@@ -76,20 +88,16 @@ export function BlazeCoreRoutingSection({ configId, revision, canEdit, onSaved, 
   const validTarget = !!nativeRoutingUpdate(graph?.revision ?? 0, target, graph?.groups ?? [])
   const canSave = canEdit && !pending && !!selected && !!graph && graph.revision === revision && !loading && target !== baseline && validTarget
 
-  async function save() {
+  function stageRoute() {
     setConfirm(false)
-    if (!canSave || !selected || !graph) return
-    setPending(true)
-    try {
-      const body = nativeRoutingUpdate(graph.revision, target, graph.groups)
-      if (!body) return
-      await $fetch(`${endpoint}/${encodeURIComponent(selected.name)}`, { method: 'PATCH', body })
-      setSelected(null)
-      toast.success(tr('routeSaved'))
-      await refresh()
-      onSaved()
-    } catch { toast.error(tr('routeSaveError')) }
-    finally { setPending(false) }
+    if (!canSave || !selected || !graph || !savedGraph) return
+    const savedRoute = savedGraph.inbounds.find(item => item.name === selected.name)
+    const body = nativeRoutingUpdate(graph.revision, target, graph.groups)
+    if (!savedRoute || !body) return
+    onStageRoute({
+      name: selected.name, mode: body.mode, group_name: body.group_name ?? null,
+    }, nativeRoutingChoice(savedRoute))
+    setSelected(null)
   }
 
   return <section className="space-y-4" aria-label={tr('routeAria')}>
@@ -168,7 +176,7 @@ export function BlazeCoreRoutingSection({ configId, revision, canEdit, onSaved, 
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter><AlertDialogCancel>{tr('groupCancel')}</AlertDialogCancel>
-          <AlertDialogAction disabled={!canSave} onClick={event => { event.preventDefault(); void save() }}>{tr('routeConfirmSave')}</AlertDialogAction>
+          <AlertDialogAction disabled={!canSave} onClick={event => { event.preventDefault(); stageRoute() }}>{tr('draftStage')}</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

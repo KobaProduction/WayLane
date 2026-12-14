@@ -67,6 +67,29 @@ test('target updates replace only supplied write-only fields and preserve every 
   assert.deepEqual(entries, projectedEntries())
 })
 
+test('REALITY visual fields reopen the same staged document as Advanced JSON without losing earlier edits', () => {
+  const projection = projectedEntries()
+  const firstDraft = protectedRealityTargetDrafts(projection, 'reality-edge')!
+  firstDraft[1] = {
+    ...firstDraft[1], privateKey: privateKey(9), destination: 'fallback.example.org:8443',
+    shortIds: ['beef', ''], vlessUserId: uuid, vision: false, maxTimeDiff: '0',
+  }
+  const staged = applyProtectedRealityTargetDrafts(projection, 'reality-edge', firstDraft)!
+  const reopened = protectedRealityTargetDrafts(staged, 'reality-edge')!
+  assert.equal(reopened[1].privateKey, privateKey(9))
+  assert.equal(reopened[1].destination, 'fallback.example.org:8443')
+  assert.deepEqual(reopened[1].shortIds, ['beef', ''])
+  assert.equal(reopened[1].vlessUserId, uuid)
+  const updated = applyProtectedRealityTargetDrafts(staged, 'reality-edge', [
+    { ...reopened[0], shortIds: ['aabb'] }, reopened[1],
+  ])!
+  assert.equal((updated[0].protocol as { reality_targets: Array<{ fields: Record<string, unknown> }> })
+    .reality_targets[0].fields.short_ids, 'aabb')
+  assert.equal((updated[0].protocol as { reality_targets: Array<{ fields: Record<string, unknown> }> })
+    .reality_targets[1].fields.private_key, privateKey(9))
+  assert.deepEqual(projection, projectedEntries(), 'original protected markers remain untouched')
+})
+
 test('target draft validation follows the write-only Backend contract', () => {
   const baseline = protectedRealityTargetDrafts(projectedEntries(), 'reality-edge')!
   assert.equal(validRealityTargetDrafts(baseline), true)
@@ -133,12 +156,13 @@ test('target updates cannot resize or reorder the projected target and short-ID 
   assert.equal(applyProtectedRealityTargetDrafts(entries, 'reality-edge', reordered), null)
 })
 
-test('REALITY target form uses the existing revision-bound protected JSON contract', () => {
+test('REALITY target form stages the existing guarded projection without a second Save endpoint', () => {
   const editor = readFileSync('src/features/core-editor/components/blaze/reality-target-editor.tsx', 'utf8')
   const inbounds = readFileSync('src/features/core-editor/components/blaze/blazecore-inbounds-section.tsx', 'utf8')
   assert.ok(editor.includes('/protected-json'))
-  assert.ok(editor.includes("method: 'PUT'"))
-  assert.ok(editor.includes('expected_revision: snapshot.revision'))
+  assert.ok(editor.includes('onProtectedDraftChange(JSON.stringify(entries, null, 2))'))
+  assert.ok(editor.includes('protectedSnapshot'))
+  assert.ok(!editor.includes("method: 'PUT'"))
   assert.ok(editor.includes('applyProtectedRealityTargetDrafts'))
   assert.ok(!editor.includes('sni_hostname'))
   assert.ok(!editor.includes('reality_targets'))

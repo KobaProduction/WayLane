@@ -292,6 +292,30 @@ class NativeRouteLinkInput(BaseModel):
     group_name: str | None = Field(default=None, max_length=128)
 
 
+class EditorRoutingLinkInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=128)
+    mode: Literal["direct", "group"]
+    group_name: str | None = Field(default=None, max_length=128)
+
+
+class EditorGroupPolicyInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=128)
+    strategy: Literal["round-robin", "selector"]
+    default: str | None = Field(default=None, max_length=128)
+
+
+class EditorDocumentInput(BaseModel):
+    """One revision-fenced editor save; omitted areas are unchanged."""
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(strict=True, ge=1)
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    protected_entries: list[dict] | None = Field(default=None, max_length=32)
+    routing_links: list[EditorRoutingLinkInput] = Field(default_factory=list, max_length=32)
+    group_policies: list[EditorGroupPolicyInput] = Field(default_factory=list, max_length=32)
+
+
 class CopyInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=128)
@@ -992,6 +1016,30 @@ async def save_protected_native_json(
         return await application.update_saved_protected_json(
             db, str(config_id), body.expected_revision, body.entries,
         )
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (NativeJsonEditError, ValueError, TypeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.put("/{config_id}/editor-document")
+async def save_blazecore_editor_document(
+    config_id: UUID, body: EditorDocumentInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    from app.core_configs_catalog.native_json_view import NativeJsonEditError
+
+    try:
+        return await application.update_saved_editor_document(
+            db, str(config_id), body.expected_revision, name=body.name,
+            protected_entries=body.protected_entries,
+            routing_links=[item.model_dump() for item in body.routing_links],
+            group_policies=[item.model_dump() for item in body.group_policies],
+        )
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(409, "Configuration name already exists") from None
     except application.SavedConfigurationError as exc:
         raise HTTPException(409, str(exc)) from exc
     except (NativeJsonEditError, ValueError, TypeError) as exc:
