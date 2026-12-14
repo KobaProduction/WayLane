@@ -111,7 +111,7 @@ def test_uuid_subscription_wireguard_pool_reuses_freed_peer_without_changing_ent
         delete_core(access_token, core["id"])
 
 
-def test_shared_wireguard_cidr_uses_one_peer_address_in_uuid_subscription_links(access_token, core_entitlement_headers):
+def test_shared_wireguard_cidr_uses_one_peer_address_in_uuid_subscription_links(access_token, core_sync_headers):
     """Multiple WireGuard interfaces sharing one subnet must not allocate duplicate client addresses."""
     from urllib.parse import parse_qs, urlsplit
 
@@ -146,14 +146,14 @@ def test_shared_wireguard_cidr_uses_one_peer_address_in_uuid_subscription_links(
         assert response.json()["entitlement"] == "payment_required"
         enabled = client.put(
             f"/api/subscriptions/{sid}/entitlement",
-            headers=core_entitlement_headers,
+            headers=core_sync_headers,
             json={"entitlement": "active", "revision": 1},
         )
         assert enabled.status_code == 200, enabled.text
         link = client.get(f"/api/subscriptions/{sid}/link", headers=headers)
         assert link.status_code == 200, link.text
         token = link.json()["url"].split("/sub/", 1)[-1]
-        formats = client.get(f"/sub/{token}/links")
+        formats = client.get(f"/sub/{token}/links", headers={"X-HWID": f"qa-{sid}"})
         assert formats.status_code == 200, formats.text
         addresses = [
             parse_qs(urlsplit(line).query)["address"]

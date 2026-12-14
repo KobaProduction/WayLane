@@ -33,8 +33,8 @@ from app.models.admin import AdminDetails
 from app.models.subscription_models import SubscriptionCreate, SubscriptionModify
 from app.models.subscription_template import SubscriptionTemplateCreate, SubscriptionTemplateModify
 from app.operation.permissions import apply_group_access, get_scope_admin_id
-from app.subscription.core_authorization import authorize_core_subscription
-from app.subscription.entitlements import entitlement_allows_access
+from app.subscription.entitlements import SubscriptionEntitlement, entitlement_allows_access
+from app.subscription.external_access import external_commercial_access_granted
 from app.subscription.identity import subscription_from_token
 from app.utils.helpers import ensure_datetime_timezone
 
@@ -162,26 +162,7 @@ class BaseOperation:
         subscription = await subscription_from_token(db, token)
         if subscription is None:
             await self.raise_error(message="Subscription not found", code=404)
-        if not entitlement_allows_access(
-            subscription.entitlement,
-            entitlement_revision=getattr(subscription, "entitlement_revision", 0),
-            policy_revision=getattr(subscription, "policy_revision", 0),
-        ):
-            from app.subscription.entitlements import SubscriptionEntitlement
-            reason = (
-                "Subscription payment required"
-                if subscription.entitlement == SubscriptionEntitlement.PAYMENT_REQUIRED
-                else "Subscription expired"
-                if subscription.entitlement == SubscriptionEntitlement.EXPIRED
-                else "Subscription access denied"
-            )
-            await self.raise_error(message=reason, code=403)
 
-        # GET/HEAD/info/raw/apps/usage and explicit formats all pass this
-        # validated-token boundary before rendering or registering HWIDs.
-        await authorize_core_subscription(subscription)
-
-        db_user = None
         if wireguard_fast:
             db_user = await get_wireguard_subscription_node_identity(
                 db, subscription.uuid, load_admin_role=load_admin_role
@@ -201,10 +182,8 @@ class BaseOperation:
         if not db_user:
             await self.raise_error(message="Not Found", code=404)
 
-        # Subscription links must reflect provider-owned access immediately,
-        # not only after the background status-review loop has run. This guard
-        # applies to direct /sub requests as well as management-independent
-        # subscription formats and cannot be bypassed by a valid signed token.
+        # WayLane's provider-owned technical state is final and is checked
+        # before any external commercial fallback can be considered.
         if (
             db_user.status not in (SubscriptionStatus.active, SubscriptionStatus.on_hold)
             or db_user.is_expired
@@ -213,6 +192,24 @@ class BaseOperation:
             reason = (
                 "Subscription expired" if db_user.is_expired
                 else "Subscription traffic limit reached" if db_user.is_limited
+                else "Subscription access denied"
+            )
+            await self.raise_error(message=reason, code=403)
+
+        # WayLane evaluates its committed commercial state first. Only a
+        # remaining local commercial denial triggers the optional UI-configured
+        # webhook. A signed external allow applies to this request only; it
+        # cannot override provider status, expiry, traffic or device admission.
+        if not entitlement_allows_access(
+            subscription.entitlement,
+            entitlement_revision=getattr(subscription, "entitlement_revision", 0),
+            policy_revision=getattr(subscription, "policy_revision", 0),
+        ) and not await external_commercial_access_granted(subscription.uuid):
+            reason = (
+                "Subscription payment required"
+                if subscription.entitlement == SubscriptionEntitlement.PAYMENT_REQUIRED
+                else "Subscription expired"
+                if subscription.entitlement == SubscriptionEntitlement.EXPIRED
                 else "Subscription access denied"
             )
             await self.raise_error(message=reason, code=403)

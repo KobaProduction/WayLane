@@ -23,7 +23,6 @@ class LocalLauncherTests(unittest.TestCase):
     def test_isolated_environment_drops_remote_credentials(self) -> None:
         secret_env = {
             "SQLALCHEMY_DATABASE_URL": "postgresql+asyncpg://wrong-target",
-            "WAYLANE_CORE_AUTHORIZATION_URL": "https://external.invalid",
             "WAYLANE_DEVICE_WEBHOOK_SECRET": "must-not-inherit",
             "GH_TOKEN": "must-not-inherit",
             "WAYLANE_LOCAL_DEV_STATE": "/tmp/outside-fixture",

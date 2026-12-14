@@ -25,7 +25,7 @@ from app.models.subscription import SubscriptionUsageQuery
 from app.models.subscription_models import SubscriptionAccessResponse, SubscriptionWithInbounds
 from app.settings import hwid_settings, subscription_settings
 from app.subscription import sub_update_buffer as _sub_update_buffer  # noqa: F401  # registers per-worker flush loop
-from app.subscription.response_policy import matches_success_denial
+from app.subscription.response_policy import accepts_browser_html, matches_success_denial
 from app.subscription.share import (
     apply_custom_format_variables,
     encode_title,
@@ -541,7 +541,7 @@ class SubscriptionOperation(BaseOperation):
         sub_settings: SubSettings = await subscription_settings()
         matched_rule = self.detect_client_rule(user_agent, sub_settings.rules)
         wireguard_fast = (
-            "text/html" not in accept_header
+            not accepts_browser_html(accept_header)
             and matched_rule is not None
             and matched_rule.target == ConfigFormat.wireguard
         )
@@ -551,10 +551,10 @@ class SubscriptionOperation(BaseOperation):
             )
         user = await self.validated_subscription(db_user)
         await self.reject_blocked_client(db, user_agent)
-        is_browser_request = "text/html" in accept_header
+        is_browser_request = accepts_browser_html(accept_header)
         is_subscription_page_request = is_browser_request and not sub_settings.disable_sub_template
         if is_subscription_page_request:
-            is_hwid_enabled = await self.is_user_hwid_enabled(db_user)
+            is_hwid_enabled = await self.is_user_hwid_enabled(db_user, is_manual_sub=True)
             template = (
                 db_user.admin.sub_template
                 if db_user.admin and db_user.admin.sub_template
@@ -753,7 +753,10 @@ class SubscriptionOperation(BaseOperation):
             "browser_support_url": _safe_browser_link(sub_settings.support_url) if display.support_link else None,
             "links": links if display.config_links else [],
             "announce": formatted_announce if display.announcement else "",
-            "announce_url": _safe_browser_link(self._format_announce_url(sub_settings, format_variables)) if display.announcement else "",
+            "announce_url": (
+                _safe_browser_link(self._format_announce_url(sub_settings, format_variables))
+                if display.announcement and display.announcement_link else ""
+            ),
             "apps": apps,
         }
 
@@ -790,7 +793,7 @@ class SubscriptionOperation(BaseOperation):
         db_user = await self.get_validated_sub(db, token, load_admin_role=True, **self._SUB_CONFIG_LOAD)
         user = await self.validated_subscription(db_user)
         await self.reject_blocked_client(db, user_agent)
-        is_hwid_enabled = await self.is_user_hwid_enabled(db_user)
+        is_hwid_enabled = await self.is_user_hwid_enabled(db_user, is_manual_sub=True)
 
         links = []
         if await self.allow_browser_links(db, sub_settings, is_hwid_enabled, x_hwid):
@@ -883,22 +886,47 @@ class SubscriptionOperation(BaseOperation):
         return user_response, response_headers
 
     async def get_subscription_apps(
-        self, db: AsyncSession, token: str, user_agent: str = ""
+        self,
+        db: AsyncSession,
+        token: str,
+        user_agent: str = "",
+        ip: str = "",
+        x_hwid: str | None = None,
+        x_device_os: str | None = None,
+        x_ver_os: str | None = None,
+        x_device_model: str | None = None,
     ) -> list[Application]:
-        """
-        Get available applications for user's subscription.
-        """
-        db_user = await self.get_validated_sub(db, token=token, load_admin_role=True, **self._SUB_CONFIG_LOAD)
+        """Return app metadata without bypassing browser configuration admission."""
+        db_user = await self.get_validated_sub(
+            db, token=token, load_admin_role=True, **self._SUB_CONFIG_LOAD,
+        )
         user = await self.validated_subscription(db_user)
         await self.reject_blocked_client(db, user_agent)
-        is_hwid_enabled = await self.is_user_hwid_enabled(db_user)
         sub_settings: SubSettings = await subscription_settings()
+        if not sub_settings.browser_display.applications:
+            return []
+
+        is_hwid_enabled = await self.is_user_hwid_enabled(db_user, is_manual_sub=True)
+        allow_import_urls = await self.allow_browser_links(
+            db, sub_settings, is_hwid_enabled, x_hwid,
+        )
+        if allow_import_urls:
+            await self.admit_subscription_device(
+                db, db_user, token, user_agent, ip,
+                x_hwid, x_device_os, x_ver_os, x_device_model,
+                manual=True,
+            )
+
         format_variables = await self.get_format_variables(user)
-        return self._make_apps_import_urls(
+        applications = self._make_apps_import_urls(
             sub_settings.applications,
             format_variables,
             is_hwid_enabled=is_hwid_enabled,
         )
+        if not allow_import_urls:
+            for application in applications:
+                application.import_url = ""
+        return applications
 
     def _make_apps_import_urls(
         self, applications: list[Application], format_variables: dict, *, is_hwid_enabled: bool
@@ -931,7 +959,7 @@ class SubscriptionOperation(BaseOperation):
         db_user = await self.get_validated_sub(db, token, load_admin_role=True, **self._SUB_CONFIG_LOAD)
         user = await self.validated_subscription(db_user)
         await self.reject_blocked_client(db, user_agent)
-        is_browser_request = "text/html" in accept_header
+        is_browser_request = accepts_browser_html(accept_header)
         is_subscription_page_request = is_browser_request and not sub_settings.disable_sub_template
         if is_subscription_page_request:
             response_headers = {

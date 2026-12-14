@@ -13,6 +13,7 @@ const displayOptions: BrowserDisplayKey[] = [
   'traffic_used',
   'expiry',
   'announcement',
+  'announcement_link',
   'support_link',
   'applications',
   'config_links',

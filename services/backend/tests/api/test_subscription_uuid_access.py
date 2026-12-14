@@ -27,7 +27,7 @@ from tests.api.helpers import (
 )
 
 
-def test_subscription_uuid_api_and_no_numeric_user_id_in_public_link(access_token, core_entitlement_headers):
+def test_subscription_uuid_api_and_no_numeric_user_id_in_public_link(access_token, core_sync_headers):
     headers = auth_headers(access_token)
     core = create_core(access_token)
     group = create_group(access_token, inbound_tags=[get_inbounds(access_token)[0]])
@@ -70,7 +70,7 @@ def test_subscription_uuid_api_and_no_numeric_user_id_in_public_link(access_toke
         def entitlement(value, revision):
             return client.put(
                 f"/api/subscriptions/{sid}/entitlement",
-                headers=core_entitlement_headers,
+                headers=core_sync_headers,
                 json={"entitlement": value, "revision": revision},
             )
 
@@ -98,7 +98,7 @@ def test_subscription_uuid_api_and_no_numeric_user_id_in_public_link(access_toke
         delete_core(access_token, core["id"])
 
 
-def test_product_subscription_creation_and_policy_use_uuid_only(access_token, core_entitlement_headers):
+def test_product_subscription_creation_and_policy_use_uuid_only(access_token, core_sync_headers):
     sid = str(uuid4())
     headers = auth_headers(access_token)
     core = create_core(access_token)
@@ -123,7 +123,7 @@ def test_product_subscription_creation_and_policy_use_uuid_only(access_token, co
 
         enabled = client.put(
             f"/api/subscriptions/{sid}/entitlement",
-            headers=core_entitlement_headers,
+            headers=core_sync_headers,
             json={"entitlement": "active", "revision": 1},
         )
         assert enabled.status_code == 200
@@ -134,7 +134,7 @@ def test_product_subscription_creation_and_policy_use_uuid_only(access_token, co
         assert staff_policy.status_code == 403, staff_policy.text
         policy = client.put(
             f"/api/subscriptions/{sid}/policy",
-            headers=core_entitlement_headers,
+            headers=core_sync_headers,
             json={"device_limit": 3, "revision": 1},
         )
         assert policy.status_code == 200, policy.text
@@ -142,19 +142,19 @@ def test_product_subscription_creation_and_policy_use_uuid_only(access_token, co
         assert policy.json()["policy_revision"] == 1
         repeat_policy = client.put(
             f"/api/subscriptions/{sid}/policy",
-            headers=core_entitlement_headers,
+            headers=core_sync_headers,
             json={"device_limit": 3, "revision": 1},
         )
         assert repeat_policy.status_code == 200, repeat_policy.text
         conflicting_policy = client.put(
             f"/api/subscriptions/{sid}/policy",
-            headers=core_entitlement_headers,
+            headers=core_sync_headers,
             json={"device_limit": 4, "revision": 1},
         )
         assert conflicting_policy.status_code == 409, conflicting_policy.text
         stale_policy = client.put(
             f"/api/subscriptions/{sid}/policy",
-            headers=core_entitlement_headers,
+            headers=core_sync_headers,
             json={"device_limit": 5, "revision": 0, "enabled": False},
         )
         assert stale_policy.status_code == 409
@@ -250,7 +250,7 @@ def test_subscription_analytics_have_uuid_first_public_paths(access_token):
     assert client.post("/api/users/reset", headers=headers).status_code == 404
 
 
-def test_selected_subscription_bulk_api_uses_uuid_not_node_id(access_token, core_entitlement_headers):
+def test_selected_subscription_bulk_api_uses_uuid_not_node_id(access_token, core_sync_headers):
     headers = auth_headers(access_token)
     core = create_core(access_token)
     group = create_group(access_token, inbound_tags=[get_inbounds(access_token)[0]])
@@ -279,21 +279,21 @@ def test_selected_subscription_bulk_api_uses_uuid_not_node_id(access_token, core
 
         claimed = client.put(
             f"/api/subscriptions/{sid}/entitlement",
-            headers=core_entitlement_headers,
+            headers=core_sync_headers,
             json={"entitlement": "payment_required", "revision": 1},
         )
         assert claimed.status_code == 200, claimed.text
         assert claimed.json()["managed"] is True
         staff_disabled = client.post(f"{batch}/disable", headers=headers, json={"uuids": [sid]})
         assert staff_disabled.status_code == 403, staff_disabled.text
-        disabled = client.post(f"{batch}/disable", headers=core_entitlement_headers, json={"uuids": [sid]})
+        disabled = client.post(f"{batch}/disable", headers=core_sync_headers, json={"uuids": [sid]})
         assert disabled.status_code == 200, disabled.text
         assert disabled.json() == {"uuids": [sid], "count": 1}
         assert client.get(f"/api/subscriptions/{sid}", headers=headers).json()["technical_status"] == "disabled"
-        repeated = client.post(f"{batch}/disable", headers=core_entitlement_headers, json={"uuids": [sid]})
+        repeated = client.post(f"{batch}/disable", headers=core_sync_headers, json={"uuids": [sid]})
         assert repeated.status_code == 200, repeated.text
         assert repeated.json() == {"uuids": [], "count": 0}
-        enabled = client.post(f"{batch}/enable", headers=core_entitlement_headers, json={"uuids": [sid]})
+        enabled = client.post(f"{batch}/enable", headers=core_sync_headers, json={"uuids": [sid]})
         assert enabled.status_code == 200, enabled.text
         assert enabled.json()["count"] == 1
         restored = client.get(f"/api/subscriptions/{sid}", headers=headers).json()
@@ -306,7 +306,7 @@ def test_selected_subscription_bulk_api_uses_uuid_not_node_id(access_token, core
         delete_core(access_token, core["id"])
 
 
-def test_selected_subscription_bulk_reset_reissue_and_delete(access_token, core_entitlement_headers):
+def test_selected_subscription_bulk_reset_reissue_and_delete(access_token, core_sync_headers):
     headers = auth_headers(access_token)
     core = create_core(access_token)
     group = create_group(access_token, inbound_tags=[get_inbounds(access_token)[0]])
@@ -327,14 +327,14 @@ def test_selected_subscription_bulk_reset_reissue_and_delete(access_token, core_
 
         claimed = client.put(
             f"/api/subscriptions/{sid}/entitlement",
-            headers=core_entitlement_headers,
+            headers=core_sync_headers,
             json={"entitlement": "payment_required", "revision": 1},
         )
         assert claimed.status_code == 200, claimed.text
         assert claimed.json()["managed"] is True
         staff_reset = client.post(f"{batch}/reset_usage", headers=headers, json={"uuids": [sid]})
         assert staff_reset.status_code == 403, staff_reset.text
-        reset = client.post(f"{batch}/reset_usage", headers=core_entitlement_headers, json={"uuids": [sid]})
+        reset = client.post(f"{batch}/reset_usage", headers=core_sync_headers, json={"uuids": [sid]})
         assert reset.status_code == 200, reset.text
         assert reset.json()["uuids"] == [sid]
         reissue = client.post(f"{batch}/reissue", headers=headers, json={"uuids": [sid]})
@@ -663,8 +663,8 @@ def test_subscription_list_paginates_uuid_only_and_rejects_legacy_identity_field
         delete_core(access_token, core["id"])
 
 
-def test_subscription_formats_are_commercially_fenced_with_uuid_token(access_token, core_entitlement_headers):
-    """Replace old /api/user-created format checks with Core-authorized UUID token delivery."""
+def test_subscription_formats_are_commercially_fenced_with_uuid_token(access_token, core_sync_headers):
+    """Core-synchronized local entitlement fences every UUID token delivery surface."""
     headers = auth_headers(access_token)
     core = create_core(access_token)
     group = create_group(access_token, inbound_tags=[get_inbounds(access_token)[0]])
@@ -683,7 +683,7 @@ def test_subscription_formats_are_commercially_fenced_with_uuid_token(access_tok
 
         active = client.put(
             f"/api/subscriptions/{sid}/entitlement",
-            headers=core_entitlement_headers,
+            headers=core_sync_headers,
             json={"entitlement": "active", "revision": 1},
         )
         assert active.status_code == 200, active.text
@@ -702,14 +702,17 @@ def test_subscription_formats_are_commercially_fenced_with_uuid_token(access_tok
             "/wireguard",
             "/xray",
         ):
-            allowed = client.get(path + suffix, headers={"Accept": "text/html"} if suffix == "" else None)
+            allowed_headers = {"X-HWID": f"qa-{sid}"}
+            if suffix == "":
+                allowed_headers["Accept"] = "text/html"
+            allowed = client.get(path + suffix, headers=allowed_headers)
             assert allowed.status_code == 200, (suffix, allowed.status_code, allowed.text[:150])
         head = client.head(path)
         assert head.status_code == 200 and not head.content
 
         denied = client.put(
             f"/api/subscriptions/{sid}/entitlement",
-            headers=core_entitlement_headers,
+            headers=core_sync_headers,
             json={"entitlement": "suspended", "revision": 2},
         )
         assert denied.status_code == 200, denied.text
@@ -895,7 +898,7 @@ def test_uuid_device_grants_never_widen_subscription_visibility(access_token, su
         delete_core(access_token, core["id"])
 
 
-def test_uuid_subscription_device_registration_limit_and_reset_workflow(access_token, core_entitlement_headers):
+def test_uuid_subscription_device_registration_limit_and_reset_workflow(access_token, core_sync_headers):
     """An entitled UUID subscription enforces the HWID cap through public/administrative UUID paths."""
     headers = auth_headers(access_token)
     core = create_core(access_token)
@@ -908,7 +911,7 @@ def test_uuid_subscription_device_registration_limit_and_reset_workflow(access_t
     try:
         enabled = client.put(
             f"/api/subscriptions/{sid}/entitlement",
-            headers=core_entitlement_headers,
+            headers=core_sync_headers,
             json={"entitlement": "active", "revision": 1},
         )
         assert enabled.status_code == 200, enabled.text

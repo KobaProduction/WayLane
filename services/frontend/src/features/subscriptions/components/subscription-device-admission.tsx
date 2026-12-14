@@ -15,26 +15,34 @@ import {
   accessQueryKey, getSubscriptionAccess, saveSubscriptionAccess,
 } from '../subscription-access-contract'
 import type {
-  DeviceEventSettings, SubscriptionAccessSnapshot,
+  CommercialAccessWebhookSettings, DeviceEventSettings, SubscriptionAccessSnapshot,
 } from '../subscription-access-contract'
-import { validateWebhookFields } from '../subscription-device-contract'
+import {
+  validateCommercialAccessWebhookFields, validateWebhookFields,
+} from '../subscription-device-contract'
 import { SubscriptionDeviceEvents } from './subscription-device-events'
 
-export function SubscriptionDeviceAdmission({ canUpdate = true }: { canUpdate?: boolean }) {
+export function SubscriptionWebhooks({ canUpdate = true }: { canUpdate?: boolean }) {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const [params, setParams] = useSearchParams()
   const selectedTab = params.get('tab')
   const tab = selectedTab === 'events' ? 'events' : 'webhook'
   const [saved, setSaved] = useState<SubscriptionAccessSnapshot | null>(null)
-  const [draft, setDraft] = useState<DeviceEventSettings | null>(null)
+  const [draft, setDraft] = useState<{
+    device_events: DeviceEventSettings
+    commercial_access_webhook: CommercialAccessWebhookSettings
+  } | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [conflict, setConflict] = useState(false)
   const [reloadOpen, setReloadOpen] = useState(false)
   const request = useRef(0)
-  const dirty = Boolean(saved && draft && JSON.stringify(saved.config.device_events) !== JSON.stringify(draft))
+  const dirty = Boolean(saved && draft && (
+    JSON.stringify(saved.config.device_events) !== JSON.stringify(draft.device_events) ||
+    JSON.stringify(saved.config.commercial_access_webhook) !== JSON.stringify(draft.commercial_access_webhook)
+  ))
 
   const loadConfig = useCallback(async () => {
     const currentRequest = ++request.current
@@ -43,8 +51,17 @@ export function SubscriptionDeviceAdmission({ canUpdate = true }: { canUpdate?: 
     try {
       const current = await getSubscriptionAccess()
       if (request.current !== currentRequest) return
+      const deviceEvents = current.config.device_events ?? {
+        webhook_enabled: false, webhook_url: null, allow_private_network: false,
+      }
+      const commercialAccess = current.config.commercial_access_webhook ?? {
+        enabled: false, webhook_url: null, timeout_seconds: 4, allow_private_network: false,
+      }
       setSaved(current)
-      setDraft(current.config.device_events)
+      setDraft({
+        device_events: deviceEvents,
+        commercial_access_webhook: commercialAccess,
+      })
       queryClient.setQueryData(accessQueryKey, current)
       setConflict(false)
     } catch (reason) {
@@ -73,11 +90,26 @@ export function SubscriptionDeviceAdmission({ canUpdate = true }: { canUpdate?: 
   }, [dirty]))
 
   const translate = (key: string, defaultValue: string) => t(`subscriptionDeviceEvents.ui.${key}`, { defaultValue })
-  const problems = draft ? validateWebhookFields(draft, translate) : []
+  const problems = draft ? [
+    ...validateWebhookFields(draft.device_events, translate),
+    ...validateCommercialAccessWebhookFields(draft.commercial_access_webhook, translate),
+  ] : []
 
-  function update(patch: Partial<DeviceEventSettings>) {
+  function updateDeviceEvents(patch: Partial<DeviceEventSettings>) {
     if (!canUpdate) return
-    setDraft(current => current ? { ...current, ...patch } : current)
+    setDraft(current => current ? {
+      ...current,
+      device_events: { ...current.device_events, ...patch },
+    } : current)
+    setError('')
+  }
+
+  function updateCommercialAccess(patch: Partial<CommercialAccessWebhookSettings>) {
+    if (!canUpdate) return
+    setDraft(current => current ? {
+      ...current,
+      commercial_access_webhook: { ...current.commercial_access_webhook, ...patch },
+    } : current)
     setError('')
   }
 
@@ -88,10 +120,17 @@ export function SubscriptionDeviceAdmission({ canUpdate = true }: { canUpdate?: 
     try {
       const persisted = await saveSubscriptionAccess({
         ...saved,
-        config: { ...saved.config, device_events: submitted },
+        config: {
+          ...saved.config,
+          device_events: submitted.device_events,
+          commercial_access_webhook: submitted.commercial_access_webhook,
+        },
       })
       setSaved(persisted)
-      setDraft(current => current === submitted ? persisted.config.device_events : current)
+      setDraft(current => current === submitted ? {
+        device_events: persisted.config.device_events,
+        commercial_access_webhook: persisted.config.commercial_access_webhook,
+      } : current)
       queryClient.setQueryData(accessQueryKey, persisted)
       setError('')
       setConflict(false)
@@ -114,8 +153,6 @@ export function SubscriptionDeviceAdmission({ canUpdate = true }: { canUpdate?: 
     setParams(query)
   }
 
-  // Old deep links remain reachable but no longer edit a competing response
-  // configuration. The single response editor now owns all notice templates.
   if (selectedTab === 'messages' || selectedTab === 'preview') {
     return <Navigate to={`/subscriptions/access/response-policies${selectedTab === 'preview' ? '?tab=preview' : '?tab=messages'}`} replace />
   }
@@ -151,27 +188,102 @@ export function SubscriptionDeviceAdmission({ canUpdate = true }: { canUpdate?: 
           <TabsTrigger value="webhook">{t('subscriptionDeviceEvents.ui.webhookHeading')}</TabsTrigger>
           <TabsTrigger value="events">{t('subscriptionDeviceEvents.ui.eventsTab')}</TabsTrigger>
         </TabsList>
-        <TabsContent value="webhook">
-          <section className="space-y-4 rounded-lg border p-4">
-            <p className="text-sm text-muted-foreground">{t('subscriptionDeviceEvents.ui.webhookSecurity')}</p>
-            <p className="text-xs text-muted-foreground">
-              <Link className="text-primary underline underline-offset-4" to="/subscriptions/access/response-policies">
-                {t('subscriptionAccess.responses')}
-              </Link>
-              {' · '}{t('subscriptionDeviceEvents.ui.webhookSaveNote')}
-            </p>
-            {draft && <>
+        <TabsContent value="webhook" className="space-y-4">
+          {draft && <>
+            <section className="space-y-4 rounded-lg border p-4">
+              <div className="space-y-1">
+                <h4 className="font-semibold">{t('subscriptionDeviceEvents.ui.commercialAccessTitle')}</h4>
+                <p className="text-sm text-muted-foreground">{t('subscriptionDeviceEvents.ui.commercialAccessDescription')}</p>
+              </div>
               <label className="flex items-center gap-3 text-sm">
-                <Switch aria-label={t('subscriptionDeviceEvents.ui.sendDeviceEvents')} checked={draft.webhook_enabled} disabled={!canUpdate || saving} onCheckedChange={webhook_enabled => update({ webhook_enabled })} />
+                <Switch
+                  aria-label={t('subscriptionDeviceEvents.ui.commercialAccessEnabled')}
+                  checked={draft.commercial_access_webhook.enabled}
+                  disabled={!canUpdate || saving}
+                  onCheckedChange={enabled => updateCommercialAccess({ enabled })}
+                />
+                {t('subscriptionDeviceEvents.ui.commercialAccessEnabled')}
+              </label>
+              <label className="block space-y-2 text-sm">
+                <span>{t('subscriptionDeviceEvents.ui.commercialAccessURL')}</span>
+                <Input
+                  type="url"
+                  aria-label={t('subscriptionDeviceEvents.ui.commercialAccessURL')}
+                  autoComplete="off"
+                  disabled={!canUpdate || saving}
+                  maxLength={2048}
+                  value={draft.commercial_access_webhook.webhook_url ?? ''}
+                  onChange={event => updateCommercialAccess({ webhook_url: event.target.value || null })}
+                />
+              </label>
+              <label className="block space-y-2 text-sm">
+                <span>{t('subscriptionDeviceEvents.ui.commercialAccessTimeout')}</span>
+                <Input
+                  type="number"
+                  aria-label={t('subscriptionDeviceEvents.ui.commercialAccessTimeout')}
+                  min={1}
+                  max={10}
+                  step={1}
+                  disabled={!canUpdate || saving}
+                  value={String(draft.commercial_access_webhook.timeout_seconds)}
+                  onChange={event => updateCommercialAccess({
+                    timeout_seconds: Math.max(1, Math.min(10, Number(event.target.value) || 1)),
+                  })}
+                />
+              </label>
+              <label className="flex items-center gap-3 text-sm">
+                <Switch
+                  aria-label={t('subscriptionDeviceEvents.ui.commercialAccessPrivateNetwork')}
+                  checked={draft.commercial_access_webhook.allow_private_network}
+                  disabled={!canUpdate || saving}
+                  onCheckedChange={allow_private_network => updateCommercialAccess({ allow_private_network })}
+                />
+                {t('subscriptionDeviceEvents.ui.commercialAccessPrivateNetwork')}
+              </label>
+            </section>
+            <section className="space-y-4 rounded-lg border p-4">
+              <div className="space-y-1">
+                <h4 className="font-semibold">{t('subscriptionDeviceEvents.ui.deviceWebhookTitle')}</h4>
+                <p className="text-sm text-muted-foreground">{t('subscriptionDeviceEvents.ui.webhookSecurity')}</p>
+              </div>
+              <label className="flex items-center gap-3 text-sm">
+                <Switch
+                  aria-label={t('subscriptionDeviceEvents.ui.sendDeviceEvents')}
+                  checked={draft.device_events.webhook_enabled}
+                  disabled={!canUpdate || saving}
+                  onCheckedChange={webhook_enabled => updateDeviceEvents({ webhook_enabled })}
+                />
                 {t('subscriptionDeviceEvents.ui.sendDeviceEvents')}
               </label>
               <label className="block space-y-2 text-sm">
                 <span>{t('subscriptionDeviceEvents.ui.webhookURL')}</span>
-                <Input type="url" aria-label={t('subscriptionDeviceEvents.ui.webhookURL')} autoComplete="off" disabled={!canUpdate || saving} maxLength={2048}
-                  value={draft.webhook_url ?? ''} onChange={event => update({ webhook_url: event.target.value || null })} />
+                <Input
+                  type="url"
+                  aria-label={t('subscriptionDeviceEvents.ui.webhookURL')}
+                  autoComplete="off"
+                  disabled={!canUpdate || saving}
+                  maxLength={2048}
+                  value={draft.device_events.webhook_url ?? ''}
+                  onChange={event => updateDeviceEvents({ webhook_url: event.target.value || null })}
+                />
               </label>
-            </>}
-          </section>
+              <label className="flex items-center gap-3 text-sm">
+                <Switch
+                  aria-label={t('subscriptionDeviceEvents.ui.deviceWebhookPrivateNetwork')}
+                  checked={draft.device_events.allow_private_network ?? false}
+                  disabled={!canUpdate || saving}
+                  onCheckedChange={allow_private_network => updateDeviceEvents({ allow_private_network })}
+                />
+                {t('subscriptionDeviceEvents.ui.deviceWebhookPrivateNetwork')}
+              </label>
+            </section>
+          </>}
+          <p className="text-xs text-muted-foreground">
+            <Link className="text-primary underline underline-offset-4" to="/subscriptions/access/response-policies">
+              {t('subscriptionAccess.responses')}
+            </Link>
+            {' · '}{t('subscriptionDeviceEvents.ui.webhookSaveNote')}
+          </p>
         </TabsContent>
         <TabsContent value="events">
           <SubscriptionDeviceEvents webhookEnabled={Boolean(saved?.config.device_events.webhook_enabled)} canUpdate={canUpdate} />

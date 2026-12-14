@@ -102,13 +102,18 @@ async def user_subscription_raw(
 
 @router.get("/{token}/apps", response_model=list[Application])
 async def get_subscription_apps(
-    token: str, db: AsyncSession = Depends(get_db),
+    request: Request,
+    token: str,
+    db: AsyncSession = Depends(get_db),
     user_agent: str = Header(default=""),
+    headers=Depends(get_subscription_headers),
 ):
-    """
-    Get applications available for user's subscription.
-    """
-    return await subscription_operator.get_subscription_apps(db, token, user_agent=user_agent)
+    """Get recommended applications without bypassing browser config admission."""
+    return await subscription_operator.get_subscription_apps(
+        db, token, user_agent=user_agent,
+        ip=request.client.host if request.client else "",
+        **headers.model_dump(),
+    )
 
 
 @router.get("/{token}/usage", response_model=SubscriptionUsageStatsList)

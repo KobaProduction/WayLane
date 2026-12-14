@@ -62,38 +62,55 @@ def due_event_filter(now: datetime):
     )
 
 
-def validate_webhook_url(url: str) -> str:
-    """Forbid redirects, credentials and private-address SSRF in production."""
-    parts = urlsplit(url)
+def validate_webhook_url(url: str, *, allow_private_network: bool = False) -> str:
+    """Validate an operator-configured destination and require opt-in for internal hosts."""
+    try:
+        parts = urlsplit(url)
+        host_value = parts.hostname
+        _ = parts.port
+    except ValueError as error:
+        raise ValueError("Webhook URL is malformed") from error
+
     if (
         parts.scheme not in ("https", "http")
-        or not parts.hostname
+        or not host_value
         or parts.username
         or parts.password
         or parts.fragment
     ):
         raise ValueError("Webhook requires a valid HTTP(S) URL without credentials/fragment")
-    host = parts.hostname.lower()
+
+    host = host_value.rstrip(".").lower()
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
         address = None
+
     local_dev = os.getenv("WAYLANE_WEBHOOK_ALLOW_LOCAL_TEST") == "1"
-    # Device-event webhook receivers may be exposed only on an internal
-    # network. Require explicit server-side host allowlisting, never a blind
-    # exemption for private IPs or localhost based on a submitted URL.
-    trusted = {
-        value.strip().lower()
-        for value in os.getenv("WAYLANE_WEBHOOK_ALLOWED_INTERNAL_HOSTS", "").split(",")
-        if value.strip()
-    }
-    allow_internal = host in trusted or (local_dev and host in ("localhost", "127.0.0.1", "::1"))
-    if parts.scheme != "https" and not allow_internal:
-        raise ValueError("Webhook URL must use HTTPS or an explicitly allowlisted internal host")
-    if address and not address.is_global and not allow_internal:
-        raise ValueError("Private IP address webhook destinations are prohibited")
-    if host in {"localhost", "localhost.localdomain"} and not allow_internal:
-        raise ValueError("Loopback webhook destinations are prohibited")
+    if address is not None:
+        if address.is_link_local or address.is_reserved or address.is_multicast or address.is_unspecified:
+            raise ValueError("Link-local, reserved, multicast and unspecified webhook addresses are prohibited")
+        if address.is_loopback and not local_dev:
+            raise ValueError("Loopback webhook destinations are prohibited")
+        internal_destination = not address.is_global
+    else:
+        if (host in {"localhost", "localhost.localdomain"} or host.endswith(".localhost")) and not local_dev:
+            raise ValueError("Loopback webhook destinations are prohibited")
+        internal_destination = (
+            "." not in host
+            or host.endswith((".internal", ".local", ".lan", ".home", ".home.arpa", ".intranet"))
+        )
+
+    if internal_destination and not allow_private_network and not local_dev:
+        raise ValueError("Private/internal webhook destinations require explicit UI approval")
+
+    if (
+        parts.scheme != "https"
+        and not local_dev
+        and (not allow_private_network or not internal_destination)
+    ):
+        raise ValueError("Webhook URL must use HTTPS unless an internal HTTP destination is explicitly approved")
+
     return url
 
 
@@ -185,7 +202,7 @@ async def deliver_device_event(event_id: str, *, force: bool = False) -> bool:
         url = settings["webhook_url"]
 
     try:
-        validate_webhook_url(url)
+        validate_webhook_url(url, allow_private_network=settings.get("allow_private_network", False))
         body = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
         timestamp = str(int(datetime.now(UTC).timestamp()))
         signature = hmac.new(secret.encode(), timestamp.encode() + b"." + body, hashlib.sha256).hexdigest()

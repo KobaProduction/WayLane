@@ -36,7 +36,7 @@ const TrafficAccounting = lazyWithChunkRecovery(() => import('../pages/_dashboar
 const HwidSettings = lazyWithChunkRecovery(() => import('../pages/_dashboard.settings.hwid'))
 const SubscriptionSettings = lazyWithChunkRecovery(() => import('../pages/_dashboard.settings.subscriptions'))
 const SubscriptionAccess = lazyWithChunkRecovery(() => import('../pages/_dashboard.subscriptions.access'))
-const SubscriptionFirewallPage = lazyWithChunkRecovery(() => import('../pages/_dashboard.subscription-devices'))
+const SubscriptionWebhooksPage = lazyWithChunkRecovery(() => import('../pages/_dashboard.subscription-devices'))
 const SubscriptionResponsePolicies = lazyWithChunkRecovery(() => import('../pages/_dashboard.subscription-response-policies'))
 const WebhookSettings = lazyWithChunkRecovery(() => import('../pages/_dashboard.settings.webhook'))
 const Statistics = lazyWithChunkRecovery(() => import('../pages/_dashboard.statistics'))
@@ -116,7 +116,7 @@ export const router = createHashRouter([
           { index: true, element: <Suspense fallback={<LoadingSpinner />}><SubscriptionSettings /></Suspense> },
           { path: 'response-policies', element: <Suspense fallback={<LoadingSpinner />}><SubscriptionResponsePolicies /></Suspense> },
           { path: 'hwid', element: <Suspense fallback={<LoadingSpinner />}><HwidSettings /></Suspense> },
-          { path: 'devices', element: <Suspense fallback={<LoadingSpinner />}><SubscriptionFirewallPage /></Suspense> },
+          { path: 'webhooks', element: <Suspense fallback={<LoadingSpinner />}><SubscriptionWebhooksPage /></Suspense> },
           { path: 'notifications', element: <Suspense fallback={<LoadingSpinner />}><WebhookSettings /></Suspense> },
         ],
       },

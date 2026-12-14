@@ -35,11 +35,27 @@ There is no `Subscription.id` synonym or other alternate identity: application c
 `Subscription.uuid` and explicit `subscription_uuid` names. Admin and Node IDs remain
 their own entities. Preserve data through versioned Alembic migrations; keep DEV
 rollout separate from production.
-For explicitly Core-managed subscriptions, the configured external Core owns
-commercial entitlement and tariff policy. WayLane must reject administrator
-or legacy changes to their group/traffic/expiry/admission state, including
-indirect bulk operations. Standalone Koba subscriptions do not require a
-separate Core service.
+For explicitly Core-managed subscriptions, VPN Core maintains the commercial
+subscription mirror and pushes revision-fenced entitlement/policy changes
+through the scoped WayLane management API. WayLane validates and commits those
+changes locally, queues Node reconciliation, and is the final runtime
+enforcement authority for public subscription delivery. Public `/sub` requests
+validate the token and enforce WayLane's provider status, expiry and traffic
+quota first; these technical denials never call an external service. Then
+WayLane evaluates its committed entitlement. Only when local entitlement
+denies access may the optional signed commercial-access webhook configured in
+Subscription Access call Core; a signed 204 allows the commercial gate for
+that request only, 403 denies, and timeout/unexpected response fails closed
+with 503. Normal locally allowed requests never call Core; no external allow is
+cached or written into local state. WayLane always enforces its own client,
+format and HWID/device policy after a commercial allow. The webhook URL,
+timeout and private-network permission belong in the Subscription Access UI;
+both private-network permissions default to false and require explicit
+per-webhook approval for trusted internal destinations. Do not introduce a
+Core URL or internal-host allowlist environment variable.
+Keep the existing restrictions on administrator/legacy overrides of
+Core-synchronized fields unless an explicit ownership policy change is
+approved. Standalone Koba subscriptions do not require a separate Core service.
 
 WayLane Node registration/Discovery and the associated IP registry live in
 `app/routers/node_registry.py`; the authenticated binary WSS transport lives in

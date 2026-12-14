@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'bun:test'
 
-import { builtInVariableKeys, customVariablesSchema, defaultSubscriptionRules } from './subscription-settings-schema'
+import {
+  browserDisplayDefaults,
+  browserDisplaySchema,
+  builtInVariableKeys,
+  customVariablesSchema,
+  defaultSubscriptionRules,
+} from './subscription-settings-schema'
 
 const matchDefaultRule = (userAgent: string) =>
   defaultSubscriptionRules.find(rule => new RegExp(rule.pattern).test(userAgent))?.target
@@ -21,6 +27,18 @@ describe('default subscription rules', () => {
   })
 })
 
+
+describe('browser subscription visibility', () => {
+  it('can hide the announcement social link without hiding its text', () => {
+    expect(browserDisplayDefaults.announcement).toBe(true)
+    expect(browserDisplayDefaults.announcement_link).toBe(true)
+    expect(browserDisplaySchema.safeParse({
+      ...browserDisplayDefaults,
+      announcement: true,
+      announcement_link: false,
+    }).success).toBe(true)
+  })
+})
 
 describe('subscription UUID format variables', () => {
   it('provides subscription UUID and does not offer retired subscriber usernames', () => {

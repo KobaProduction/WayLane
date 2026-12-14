@@ -12,6 +12,7 @@ from fastapi import status
 from sqlalchemy import select
 
 from app.db.models import Subscription
+from app.settings import refresh_caches
 from app.utils.crypto import generate_wireguard_keypair, get_wireguard_public_key
 from tests.api import TestSession, client
 from tests.api.helpers import (
@@ -54,9 +55,13 @@ class RenderableSubscription:
     url: str
     proxy_settings: dict
 
+    @property
+    def request_headers(self) -> dict[str, str]:
+        return {"X-HWID": f"qa-{self.uuid}"}
+
 
 def _create_renderable_subscription(
-    access_token: str, core_entitlement_headers: dict[str, str], *, group_ids: list[int]
+    access_token: str, core_sync_headers: dict[str, str], *, group_ids: list[int]
 ) -> RenderableSubscription:
     sid = str(uuid4())
     headers = auth_headers(access_token)
@@ -65,7 +70,7 @@ def _create_renderable_subscription(
     assert created.json()["entitlement"] == "payment_required"
     entitled = client.put(
         f"/api/subscriptions/{sid}/entitlement",
-        headers=core_entitlement_headers,
+        headers=core_sync_headers,
         json={"entitlement": "active", "revision": 1},
     )
     assert entitled.status_code == 200, entitled.text
@@ -90,7 +95,7 @@ def _delete_renderable_subscription(access_token: str, subscription: RenderableS
     assert removed.status_code == 204, removed.text
 
 
-def test_subscription_uses_inbound_flow_for_vless_udp443(access_token, core_entitlement_headers):
+def test_subscription_uses_inbound_flow_for_vless_udp443(access_token, core_sync_headers):
     """Inbound flow should be used even when user proxy settings do not define one."""
     config = deepcopy(XRAY_CONFIG)
     inbound = next(item for item in config["inbounds"] if item["tag"] == "VLESS TCP REALITY")
@@ -115,14 +120,14 @@ def test_subscription_uses_inbound_flow_for_vless_udp443(access_token, core_enti
     host = host_response.json()
     subscription = _create_renderable_subscription(
         access_token,
-        core_entitlement_headers,
+        core_sync_headers,
         group_ids=[group["id"]],
     )
 
     try:
         assert "flow" not in subscription.proxy_settings["vless"]
 
-        response = client.get(f"{subscription.url}/links")
+        response = client.get(f"{subscription.url}/links", headers=subscription.request_headers)
         assert response.status_code == status.HTTP_200_OK
         assert "flow=xtls-rprx-vision-udp443" in response.text
     finally:
@@ -132,16 +137,16 @@ def test_subscription_uses_inbound_flow_for_vless_udp443(access_token, core_enti
         delete_core(access_token, core["id"])
 
 
-def test_subscription_info_returns_request_ip(access_token, core_entitlement_headers):
+def test_subscription_info_returns_request_ip(access_token, core_sync_headers):
     core, groups = setup_groups(access_token, 1)
     subscription = _create_renderable_subscription(
         access_token,
-        core_entitlement_headers,
+        core_sync_headers,
         group_ids=[groups[0]["id"]],
     )
     try:
         ip = "198.51.100.7"
-        response = client.get(f"{subscription.url}/info", headers={"X-Forwarded-For": ip})
+        response = client.get(f"{subscription.url}/info", headers={**subscription.request_headers, "X-Forwarded-For": ip})
         assert response.status_code == status.HTTP_200_OK
         assert response.json()["ip"] == ip
     finally:
@@ -149,11 +154,12 @@ def test_subscription_info_returns_request_ip(access_token, core_entitlement_hea
         cleanup_groups(access_token, core, groups)
 
 
-def test_subscription_applies_rule_response_headers(access_token, core_entitlement_headers):
-    """Custom rule response headers should persist and keep subscription requests healthy."""
-    settings_response = client.get("/api/settings", headers=auth_headers(access_token))
-    assert settings_response.status_code == status.HTTP_200_OK
-    original_subscription = settings_response.json()["subscription"]
+def test_subscription_applies_rule_response_headers(access_token, mock_settings, core_sync_headers):
+    """Custom rule response headers use the unified Subscription Access document."""
+    access_response = client.get("/api/subscription-access", headers=auth_headers(access_token))
+    assert access_response.status_code == status.HTTP_200_OK
+    original_access = access_response.json()
+    original_subscription = original_access["config"]
 
     updated_subscription = {
         **original_subscription,
@@ -169,37 +175,44 @@ def test_subscription_applies_rule_response_headers(access_token, core_entitleme
             *original_subscription["rules"],
         ],
     }
-
     update_response = client.put(
-        "/api/settings",
+        "/api/subscription-access",
         headers=auth_headers(access_token),
-        json={"subscription": updated_subscription},
+        json={**original_access, "config": updated_subscription},
     )
-    assert update_response.status_code == status.HTTP_200_OK
-    assert update_response.json()["subscription"]["rules"][0]["response_headers"]["x-subheader"] == "Hello {SUBSCRIPTION_UUID}"
+    assert update_response.status_code == status.HTTP_200_OK, update_response.text
+    saved_access = update_response.json()
+    assert saved_access["config"]["rules"][0]["response_headers"]["x-subheader"] == "Hello {SUBSCRIPTION_UUID}"
+
+    # Runtime settings are a static test snapshot; mirror the saved document.
+    original_rules = mock_settings["subscription"]["rules"]
+    mock_settings["subscription"]["rules"] = updated_subscription["rules"]
+    asyncio.run(refresh_caches())
 
     core, groups = setup_groups(access_token, 1)
     hosts = create_hosts_for_inbounds(access_token)
     subscription = _create_renderable_subscription(
         access_token,
-        core_entitlement_headers,
+        core_sync_headers,
         group_ids=[groups[0]["id"]],
     )
 
     try:
         response = client.get(
             subscription.url,
-            headers={"User-Agent": "WayLaneRuleHeaderClient"},
+            headers={**subscription.request_headers, "User-Agent": "WayLaneRuleHeaderClient"},
         )
         assert response.status_code == status.HTTP_200_OK
         assert response.text
     finally:
         restore_response = client.put(
-            "/api/settings",
+            "/api/subscription-access",
             headers=auth_headers(access_token),
-            json={"subscription": original_subscription},
+            json={**saved_access, "config": original_subscription},
         )
-        assert restore_response.status_code == status.HTTP_200_OK
+        assert restore_response.status_code == status.HTTP_200_OK, restore_response.text
+        mock_settings["subscription"]["rules"] = original_rules
+        asyncio.run(refresh_caches())
         _delete_renderable_subscription(access_token, subscription)
         for host in hosts:
             client.delete(f"/api/host/{host['id']}", headers=auth_headers(access_token))
@@ -207,41 +220,45 @@ def test_subscription_applies_rule_response_headers(access_token, core_entitleme
 
 
 def test_subscription_body_start_placement_moves_headers_into_body(
-    access_token, mock_settings, core_entitlement_headers
+    access_token, mock_settings, core_sync_headers
 ):
-    """When header_placement is body_start, subscription metadata moves into #comment lines."""
-    settings_response = client.get("/api/settings", headers=auth_headers(access_token))
-    assert settings_response.status_code == status.HTTP_200_OK
-    original_subscription = settings_response.json()["subscription"]
+    """The unified Subscription Access document can place metadata in the body."""
+    access_response = client.get("/api/subscription-access", headers=auth_headers(access_token))
+    assert access_response.status_code == status.HTTP_200_OK
+    original_access = access_response.json()
+    original_subscription = original_access["config"]
 
     updated_subscription = {
         **original_subscription,
         "header_placement": "body_start",
     }
-
     update_response = client.put(
-        "/api/settings",
+        "/api/subscription-access",
         headers=auth_headers(access_token),
-        json={"subscription": updated_subscription},
+        json={**original_access, "config": updated_subscription},
     )
-    assert update_response.status_code == status.HTTP_200_OK
-    assert update_response.json()["subscription"]["header_placement"] == "body_start"
+    assert update_response.status_code == status.HTTP_200_OK, update_response.text
+    saved_access = update_response.json()
+    assert saved_access["config"]["header_placement"] == "body_start"
 
-    # tests/api mocks app.settings.get_settings to a static snapshot (see conftest.mock_settings),
-    # so runtime subscription generation doesn't observe the PUT above; mirror it in the snapshot.
+    # Runtime settings are a static test snapshot; mirror the saved document.
     original_header_placement = mock_settings["subscription"].get("header_placement", "header")
     mock_settings["subscription"]["header_placement"] = "body_start"
+    asyncio.run(refresh_caches())
 
     core, groups = setup_groups(access_token, 1)
     hosts = create_hosts_for_inbounds(access_token)
     subscription = _create_renderable_subscription(
         access_token,
-        core_entitlement_headers,
+        core_sync_headers,
         group_ids=[groups[0]["id"]],
     )
 
     try:
-        response = client.get(subscription.url, headers={"User-Agent": "GenericClient"})
+        response = client.get(
+            subscription.url,
+            headers={**subscription.request_headers, "User-Agent": "GenericClient"},
+        )
         assert response.status_code == status.HTTP_200_OK
         assert "profile-update-interval" not in response.headers
 
@@ -253,20 +270,21 @@ def test_subscription_body_start_placement_moves_headers_into_body(
         comment_indexes = [i for i, line in enumerate(lines) if line.startswith("#")]
         assert all(i < config_line_index for i in comment_indexes)
     finally:
-        mock_settings["subscription"]["header_placement"] = original_header_placement
         restore_response = client.put(
-            "/api/settings",
+            "/api/subscription-access",
             headers=auth_headers(access_token),
-            json={"subscription": original_subscription},
+            json={**saved_access, "config": original_subscription},
         )
-        assert restore_response.status_code == status.HTTP_200_OK
+        assert restore_response.status_code == status.HTTP_200_OK, restore_response.text
+        mock_settings["subscription"]["header_placement"] = original_header_placement
+        asyncio.run(refresh_caches())
         _delete_renderable_subscription(access_token, subscription)
         for host in hosts:
             client.delete(f"/api/host/{host['id']}", headers=auth_headers(access_token))
         cleanup_groups(access_token, core, groups)
 
 
-def test_wireguard_subscription_outputs_are_consistent(access_token, core_entitlement_headers):
+def test_wireguard_subscription_outputs_are_consistent(access_token, core_sync_headers):
     interface_private_key, _ = generate_wireguard_keypair()
     interface_public_key = get_wireguard_public_key(interface_private_key)
     interface_name = unique_name("wg_subscription")
@@ -304,12 +322,12 @@ def test_wireguard_subscription_outputs_are_consistent(access_token, core_entitl
     host_id = host_response.json()["id"]
 
     group = create_group(access_token, name=unique_name("wg_subscription_group"), inbound_tags=[interface_name])
-    subscription = _create_renderable_subscription(access_token, core_entitlement_headers, group_ids=[group["id"]])
+    subscription = _create_renderable_subscription(access_token, core_sync_headers, group_ids=[group["id"]])
     expected_remark = f"WG {subscription.uuid}"
 
     try:
-        links_response = client.get(f"{subscription.url}/links")
-        wireguard_response = client.get(f"{subscription.url}/wireguard")
+        links_response = client.get(f"{subscription.url}/links", headers=subscription.request_headers)
+        wireguard_response = client.get(f"{subscription.url}/wireguard", headers=subscription.request_headers)
 
         assert links_response.status_code == status.HTTP_200_OK
         assert wireguard_response.status_code == status.HTTP_200_OK
@@ -348,7 +366,7 @@ def test_wireguard_subscription_outputs_are_consistent(access_token, core_entitl
         delete_core(access_token, core["id"])
 
 
-def test_xray_subscription_includes_wireguard_outbound(access_token, core_entitlement_headers):
+def test_xray_subscription_includes_wireguard_outbound(access_token, core_sync_headers):
     interface_private_key, _ = generate_wireguard_keypair()
     interface_public_key = get_wireguard_public_key(interface_private_key)
     interface_name = unique_name("wg_xray_subscription")
@@ -385,10 +403,10 @@ def test_xray_subscription_includes_wireguard_outbound(access_token, core_entitl
     host_id = host_response.json()["id"]
 
     group = create_group(access_token, name=unique_name("wg_xray_group"), inbound_tags=[interface_name])
-    subscription = _create_renderable_subscription(access_token, core_entitlement_headers, group_ids=[group["id"]])
+    subscription = _create_renderable_subscription(access_token, core_sync_headers, group_ids=[group["id"]])
 
     try:
-        response = client.get(f"{subscription.url}/xray")
+        response = client.get(f"{subscription.url}/xray", headers=subscription.request_headers)
         assert response.status_code == status.HTTP_200_OK
 
         configs = response.json()
@@ -427,7 +445,7 @@ def test_xray_subscription_includes_wireguard_outbound(access_token, core_entitl
         delete_core(access_token, core["id"])
 
 
-def test_xray_subscription_uses_host_specific_template_override(access_token, core_entitlement_headers):
+def test_xray_subscription_uses_host_specific_template_override(access_token, core_sync_headers):
     # Use a unique inbound tag so other tests' hosts can't affect config count.
     unique_inbound = unique_name("xray_override_inbound")
     core = create_core(
@@ -479,10 +497,10 @@ def test_xray_subscription_uses_host_specific_template_override(access_token, co
     host_id = host_response.json()["id"]
 
     group = create_group(access_token, name=unique_name("xray_override_group"), inbound_tags=[inbound])
-    subscription = _create_renderable_subscription(access_token, core_entitlement_headers, group_ids=[group["id"]])
+    subscription = _create_renderable_subscription(access_token, core_sync_headers, group_ids=[group["id"]])
 
     try:
-        response = client.get(f"{subscription.url}/xray")
+        response = client.get(f"{subscription.url}/xray", headers=subscription.request_headers)
         assert response.status_code == status.HTTP_200_OK
 
         configs = response.json()
@@ -499,7 +517,7 @@ def test_xray_subscription_uses_host_specific_template_override(access_token, co
         delete_core(access_token, core["id"])
 
 
-def test_xray_subscription_template_override_isolated_per_host(access_token, core_entitlement_headers):
+def test_xray_subscription_template_override_isolated_per_host(access_token, core_sync_headers):
     # Use a unique inbound tag so other tests' hosts can't affect config count.
     unique_inbound = unique_name("xray_isolated_inbound")
     core = create_core(
@@ -566,10 +584,10 @@ def test_xray_subscription_template_override_isolated_per_host(access_token, cor
     second_host_id = second_host_response.json()["id"]
 
     group = create_group(access_token, name=unique_name("xray_isolated_group"), inbound_tags=[inbound])
-    subscription = _create_renderable_subscription(access_token, core_entitlement_headers, group_ids=[group["id"]])
+    subscription = _create_renderable_subscription(access_token, core_sync_headers, group_ids=[group["id"]])
 
     try:
-        response = client.get(f"{subscription.url}/xray")
+        response = client.get(f"{subscription.url}/xray", headers=subscription.request_headers)
         assert response.status_code == status.HTTP_200_OK
 
         configs = response.json()
@@ -592,7 +610,7 @@ def test_xray_subscription_template_override_isolated_per_host(access_token, cor
         delete_core(access_token, core["id"])
 
 
-def test_singbox_subscription_includes_wireguard_endpoint(access_token, core_entitlement_headers):
+def test_singbox_subscription_includes_wireguard_endpoint(access_token, core_sync_headers):
     interface_private_key, interface_public_key = generate_wireguard_keypair()
     pre_shared_key, _ = generate_wireguard_keypair()
     interface_name = unique_name("wg_singbox_subscription")
@@ -632,11 +650,11 @@ def test_singbox_subscription_includes_wireguard_endpoint(access_token, core_ent
     host_id = host_response.json()["id"]
 
     group = create_group(access_token, name=unique_name("wg_singbox_group"), inbound_tags=[interface_name])
-    subscription = _create_renderable_subscription(access_token, core_entitlement_headers, group_ids=[group["id"]])
+    subscription = _create_renderable_subscription(access_token, core_sync_headers, group_ids=[group["id"]])
     expected_tag = f"WG Singbox {subscription.uuid}"
 
     try:
-        response = client.get(f"{subscription.url}/sing_box")
+        response = client.get(f"{subscription.url}/sing_box", headers=subscription.request_headers)
         assert response.status_code == status.HTTP_200_OK
 
         config = response.json()

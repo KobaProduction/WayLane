@@ -160,7 +160,6 @@ def test_direct_otlp_logs_traces_are_sanitized(monkeypatch):
         )
         emit("node.heartbeat", node_uuid=node_uuid, stats_readonly=False, xray_supported=True)
         emit("subscription.reconcile", outcome="no_target", target_nodes=0, duration_ms=2)
-        emit("subscription.core_admission", outcome="denied", response_status=403, duration_ms=12)
         emit("node.xray.usage", node_uuid=node_uuid, updated=2, ignored=1,
              billing=False, billed_bytes=0, observed_uplink_bytes=77, observed_downlink_bytes=141)
         emit("node.xray.delivery", node_uuid=node_uuid, generation=15, outcome="synthetic-invalid-status")
@@ -239,7 +238,6 @@ def test_direct_otlp_logs_traces_are_sanitized(monkeypatch):
         assert not fields("node.heartbeat")["stats_readonly"].bool_value
         assert fields("node.heartbeat")["xray_supported"].bool_value
         assert fields("subscription.reconcile")["target_nodes"].int_value == 0
-        assert fields("subscription.core_admission")["response_status"].int_value == 403
         assert fields("node.xray.usage")["observed_uplink_bytes"].int_value == 77
         assert fields("node.xray.usage")["observed_downlink_bytes"].int_value == 141
         assert "outcome" not in fields("node.xray.delivery")

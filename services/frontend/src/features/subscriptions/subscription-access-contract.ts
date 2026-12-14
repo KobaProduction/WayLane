@@ -5,11 +5,20 @@ import type { ResponsePolicy } from './response-policy-contract'
 export interface DeviceEventSettings {
   webhook_enabled: boolean
   webhook_url: string | null
+  allow_private_network?: boolean
+}
+
+export interface CommercialAccessWebhookSettings {
+  enabled: boolean
+  webhook_url: string | null
+  timeout_seconds: number
+  allow_private_network: boolean
 }
 
 export type SubscriptionAccessConfig = NativeSubscription & {
   browser_display?: Record<string, boolean>
   response_policy: ResponsePolicy
+  commercial_access_webhook: CommercialAccessWebhookSettings
   device_events: DeviceEventSettings
 }
 

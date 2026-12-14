@@ -13,6 +13,8 @@ from pydantic import ValidationError
 from app.models.subscription_response_policy import Notice, ResponsePolicy, ResponseRule
 from app.subscription.access_response import response_for_failure
 from app.subscription.response_policy import (
+    accepts_browser_html,
+    accepts_inert_text,
     client_language,
     evaluate_response,
     failure_reason,
@@ -49,6 +51,65 @@ def test_ordered_user_agent_selection_and_english_language_fallback():
     assert client_language("fa;q=0.8,en;q=0.9") == "en"
     assert client_language("fr-FR,zz") == "en"
     assert notice_for_reason(config, "device_limit", "zh").title == "Device limit"
+
+
+@pytest.mark.parametrize(
+    ("accept", "allowed"),
+    [
+        ("", True),
+        ("*/*", True),
+        ("text/*", True),
+        ("text/plain", True),
+        ("text/plain;q=1.000", True),
+        ("text/plain;q=1.001", False),
+        ("text/plain;q=0.1234", False),
+        ("text/plain;q=.8", False),
+        ("application/json", False),
+        ("application/problem+json", False),
+        ("application/yaml", False),
+        ("application/x-yaml", False),
+        ("application/octet-stream", False),
+        ("text/html", False),
+        ("text/plain;q=0, */*;q=1", False),
+        ("application/json, */*", False),
+        ("application/yaml, */*", False),
+        ("text/xml, */*", False),
+        ("application/xml, */*", False),
+        ("application/zip, */*", False),
+        ("application/octet-stream, */*", False),
+        ("application/json, text/plain;q=0.4", True),
+        ("application/json, text/*;q=0.4", True),
+        ("text/html;q=0.5, text/plain;q=1", True),
+        ("application/xhtml+xml;q=0.5, text/plain;q=1", True),
+        ("text/html;q=0.5, */*;q=0.8", True),
+        ("text/html;q=0.8, text/plain;q=0.5", False),
+        ("application/xhtml+xml;q=0.8, text/plain;q=0.5", False),
+    ],
+)
+def test_inert_notice_requires_an_acceptable_text_media_type(accept, allowed):
+    assert accepts_inert_text(accept) is allowed
+
+
+@pytest.mark.parametrize(
+    ("accept", "is_browser"),
+    [
+        ("", False),
+        ("*/*", False),
+        ("text/html", True),
+        ("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", True),
+        ("text/html;q=0, text/plain;q=1", False),
+        ("application/xhtml+xml;q=0, */*;q=1", False),
+        ("application/json, */*", False),
+        ("application/json, text/plain;q=0.4", False),
+        ("text/html;q=0.5, text/plain;q=1", False),
+        ("application/xhtml+xml;q=0.5, text/plain;q=1", False),
+        ("text/html;q=0.8, text/plain;q=0.5", True),
+        ("application/xhtml+xml;q=0.8, text/plain;q=0.5", True),
+        ("text/html;q=0.5, */*;q=0.8", False),
+    ],
+)
+def test_browser_html_classification_respects_explicit_quality(accept, is_browser):
+    assert accepts_browser_html(accept) is is_browser
 
 
 def test_unknown_client_may_receive_explicit_safe_installation_notice():
@@ -228,7 +289,7 @@ def test_errors_are_classified_without_creating_new_grants():
     assert failure_reason(HTTPException(403, "Device limit reached")) == "device_limit"
     assert failure_reason(HTTPException(403, "HWID header required")) == "hwid_required"
     assert failure_reason(HTTPException(403, "Subscription payment required")) == "payment_required"
-    assert failure_reason(HTTPException(503, "Core unavailable")) is None
+    assert failure_reason(HTTPException(503, "Subscription service unavailable")) is None
 
 
 @pytest.mark.asyncio
@@ -266,6 +327,19 @@ async def test_response_for_failure_uses_one_config_and_keeps_real_error_status(
         assert (
             await response_for_failure(
                 error,
+                client_accept="text/html;q=0, */*;q=1",
+                user_agent="Happ",
+                accept_language="en",
+                client_format="links_base64",
+            )
+            is None
+        )
+        assert error.status_code == 403 and "Too many devices" in error.detail
+
+        error = HTTPException(403, "Device limit reached")
+        assert (
+            await response_for_failure(
+                error,
                 client_accept="application/json",
                 user_agent="Happ",
                 accept_language="en",
@@ -275,10 +349,10 @@ async def test_response_for_failure_uses_one_config_and_keeps_real_error_status(
         )
         assert error.status_code == 403 and "Too many devices" in error.detail
 
-        # No notice can transform failed Core admission into HTTP 200.
+        # No notice can transform an upstream/service failure into HTTP 200.
         assert (
             await response_for_failure(
-                HTTPException(503, "Core unavailable"),
+                HTTPException(503, "Subscription service unavailable"),
                 client_accept="*/*",
                 user_agent="Happ",
                 client_format="links_base64",

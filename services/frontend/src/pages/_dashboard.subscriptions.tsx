@@ -219,7 +219,7 @@ export default function SubscriptionsPage() {
             </> : null}
             {canResetUsage && !selectedHasCoreManaged ? <Button type="button" variant="outline" size="sm" disabled={!selectedUuids.length || batch.isPending} onClick={() => setPending({ kind: 'batch', action: 'reset_usage', uuids: [...selectedUuids] })}>{t('bulk.resetUsage', { defaultValue: 'Reset usage' })}</Button> : null}
             {canReissue ? <Button type="button" variant="outline" size="sm" disabled={!selectedUuids.length || batch.isPending} onClick={() => setPending({ kind: 'batch', action: 'reissue', uuids: [...selectedUuids] })}>{t('subscriptionRotateCode', { defaultValue: 'Reissue VPN keys' })}</Button> : null}
-            {selectedHasCoreManaged ? <span className="text-muted-foreground text-xs">{t('subscriptionCoreOwnedPolicy', { defaultValue: 'Technical policy and usage of Core-managed subscriptions are controlled in VPN Core' })}</span> : null}
+            {selectedHasCoreManaged ? <span className="text-muted-foreground text-xs">{t('subscriptionCoreOwnedPolicy', { defaultValue: 'Core-managed entitlement and policy changes are synchronized into WayLane; WayLane enforces the committed local state' })}</span> : null}
             {canDelete ? <Button type="button" variant="destructive" size="sm" disabled={!selectedUuids.length || batch.isPending} onClick={() => setPending({ kind: 'batch', action: 'delete', uuids: [...selectedUuids] })}>{t('delete', { defaultValue: 'Delete' })}</Button> : null}
           </div>
         ) : null}

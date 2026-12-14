@@ -36,6 +36,11 @@ def test_dev_standalone_valid_link_renders_native_formats_and_checks_hwid(monkey
     original_forced = mock_settings["hwid"]["forced"]
     original_policy = mock_settings["subscription"].get("response_policy")
     original_display = mock_settings["subscription"].get("browser_display")
+    original_announce = mock_settings["subscription"].get("announce", "")
+    original_announce_url = mock_settings["subscription"].get("announce_url", "")
+    original_support_url = mock_settings["subscription"].get("support_url", "")
+    original_allow_browser_config = mock_settings["subscription"].get("allow_browser_config", True)
+    original_applications = mock_settings["subscription"]["applications"]
     original_rules = mock_settings["subscription"]["rules"]
     monkeypatch.setattr(subscription_env_settings, "dev_allow_unpaid", True)
     monkeypatch.setenv("DEPLOYMENT_ENVIRONMENT", "development")
@@ -313,6 +318,100 @@ def test_dev_standalone_valid_link_renders_native_formats_and_checks_hwid(monkey
         assert admitted_browser.status_code == 200
         assert "Subscription Links" in admitted_browser.text
 
+        # The auxiliary app-list endpoint must not leak alternate import URLs
+        # around the same browser/HWID copy gate used by the HTML page.
+        monkeypatch.setitem(
+            mock_settings["subscription"],
+            "applications",
+            [
+                {
+                    "name": "Test client",
+                    "import_url": "test-client://import/{url}",
+                    "platform": "ios",
+                    "show_when_hwid_enabled": True,
+                    "download_links": [
+                        {
+                            "name": "Download",
+                            "url": "https://example.invalid/app",
+                            "language": "en",
+                        }
+                    ],
+                }
+            ],
+        )
+        asyncio.run(refresh_caches())
+        apps_without_hwid = client.get(path + "/apps", headers={"User-Agent": "Mozilla/5.0"})
+        assert apps_without_hwid.status_code == 200
+        assert apps_without_hwid.json()
+        assert all(not app["import_url"] for app in apps_without_hwid.json())
+        apps_with_hwid = client.get(
+            path + "/apps",
+            headers={
+                "User-Agent": "Mozilla/5.0",
+                "X-HWID": "qa-device-A",
+            },
+        )
+        assert apps_with_hwid.status_code == 200
+        assert any(app["import_url"] for app in apps_with_hwid.json())
+
+        monkeypatch.setitem(mock_settings["subscription"], "allow_browser_config", False)
+        asyncio.run(refresh_caches())
+        apps_copy_disabled = client.get(
+            path + "/apps",
+            headers={
+                "User-Agent": "Mozilla/5.0",
+                "X-HWID": "qa-device-A",
+            },
+        )
+        assert apps_copy_disabled.status_code == 200
+        assert all(not app["import_url"] for app in apps_copy_disabled.json())
+        monkeypatch.setitem(mock_settings["subscription"], "allow_browser_config", True)
+        monkeypatch.setitem(
+            mock_settings["subscription"],
+            "browser_display",
+            {
+                "applications": False,
+            },
+        )
+        asyncio.run(refresh_caches())
+        apps_hidden = client.get(
+            path + "/apps",
+            headers={
+                "User-Agent": "Mozilla/5.0",
+                "X-HWID": "qa-device-A",
+            },
+        )
+        assert apps_hidden.status_code == 200 and apps_hidden.json() == []
+        monkeypatch.setitem(mock_settings["subscription"], "browser_display", original_display)
+        asyncio.run(refresh_caches())
+
+        monkeypatch.setitem(mock_settings["subscription"], "announce", "Account information")
+        monkeypatch.setitem(mock_settings["subscription"], "announce_url", "https://t.me/example")
+        monkeypatch.setitem(mock_settings["subscription"], "support_url", "https://support.example.invalid/help")
+        monkeypatch.setitem(
+            mock_settings["subscription"],
+            "browser_display",
+            {
+                "announcement": True,
+                "announcement_link": False,
+                "support_link": True,
+            },
+        )
+        asyncio.run(refresh_caches())
+        announcement_only = client.get(
+            path,
+            headers={
+                "User-Agent": "Mozilla/5.0",
+                "Accept": "text/html",
+                "X-HWID": "qa-device-A",
+            },
+        )
+        assert announcement_only.status_code == 200
+        assert "Account information" in announcement_only.text
+        assert "More info" not in announcement_only.text
+        assert "https://t.me/example" not in announcement_only.text
+        assert "https://support.example.invalid/help" in announcement_only.text
+
         monkeypatch.setitem(
             mock_settings["subscription"],
             "response_policy",
@@ -558,6 +657,11 @@ def test_dev_standalone_valid_link_renders_native_formats_and_checks_hwid(monkey
                 mock_settings["subscription"].pop("browser_display", None)
             else:
                 monkeypatch.setitem(mock_settings["subscription"], "browser_display", original_display)
+            monkeypatch.setitem(mock_settings["subscription"], "announce", original_announce)
+            monkeypatch.setitem(mock_settings["subscription"], "announce_url", original_announce_url)
+            monkeypatch.setitem(mock_settings["subscription"], "support_url", original_support_url)
+            monkeypatch.setitem(mock_settings["subscription"], "allow_browser_config", original_allow_browser_config)
+            monkeypatch.setitem(mock_settings["subscription"], "applications", original_applications)
             asyncio.run(refresh_caches())
 
 

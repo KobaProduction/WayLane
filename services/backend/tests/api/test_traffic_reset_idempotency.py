@@ -23,7 +23,7 @@ def isolated_application_sessions(monkeypatch):
 
 
 def test_keyed_traffic_reset_persists_receipt_and_preserves_new_usage(
-    isolated_application_sessions, access_token, core_entitlement_headers, active_subscription_factory
+    isolated_application_sessions, access_token, core_sync_headers, active_subscription_factory
 ):
     sid = UUID(active_subscription_factory()["uuid"])
     key = uuid4()
@@ -53,13 +53,13 @@ def test_keyed_traffic_reset_persists_receipt_and_preserves_new_usage(
     assert client.put(route).status_code == 401
     assert client.put(route, headers=auth_headers(access_token)).status_code == 403
     assert asyncio.run(observed()) == (100, 0, 0)
-    first = client.put(route, headers=core_entitlement_headers)
+    first = client.put(route, headers=core_sync_headers)
     assert first.status_code == 200, first.text
     assert asyncio.run(observed()) == (0, 1, 1)
 
     asyncio.run(set_usage(150))
     # Response loss: the exact same operation is replayed after new usage arrives.
-    reply = client.put(route, headers=core_entitlement_headers)
+    reply = client.put(route, headers=core_sync_headers)
     assert reply.status_code == 200, reply.text
     assert reply.json()["used_traffic"] == 150
     assert asyncio.run(observed()) == (150, 1, 1)
@@ -73,16 +73,16 @@ def test_keyed_traffic_reset_persists_receipt_and_preserves_new_usage(
             await db.commit()
 
     asyncio.run(clear_logs())
-    assert client.put(route, headers=core_entitlement_headers).status_code == 200
+    assert client.put(route, headers=core_sync_headers).status_code == 200
     assert asyncio.run(observed()) == (150, 0, 1)
 
     # Independent operations remain legitimate. PostgreSQL uses independent
     # connections and the real owner-row lock, not an in-process mutex.
     next_route = f"/api/subscriptions/{sid}/traffic/resets/{uuid4()}"
     if IS_SQLITE:
-        replies = [client.put(next_route, headers=core_entitlement_headers) for _ in range(2)]
+        replies = [client.put(next_route, headers=core_sync_headers) for _ in range(2)]
     else:
         with ThreadPoolExecutor(max_workers=2) as pool:
-            replies = list(pool.map(lambda _: client.put(next_route, headers=core_entitlement_headers), range(2)))
+            replies = list(pool.map(lambda _: client.put(next_route, headers=core_sync_headers), range(2)))
     assert all(reply.status_code == 200 for reply in replies), [reply.text for reply in replies]
     assert asyncio.run(observed()) == (0, 1, 2)

@@ -23,9 +23,6 @@ _EVENTS = {
     "node.xray.delivery": {"generation": int, "outcome": frozenset({"queued", "prepare_failed"})},
     "node.xray.usage": {"updated": int, "ignored": int, "billing": bool,
                         "billed_bytes": int, "observed_uplink_bytes": int, "observed_downlink_bytes": int},
-    "subscription.core_admission": {"outcome": frozenset({"allowed", "denied", "unavailable", "standalone",
-                                                           "misconfigured", "transport_error", "unexpected_status"}),
-                                     "response_status": int, "duration_ms": int},
 }
 
 

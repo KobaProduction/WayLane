@@ -126,6 +126,97 @@ def render_browser_refusal(
     )
 
 
+def _parse_qvalue(value: str) -> float:
+    """Parse the RFC qvalue form: 0..1 with at most three fractional digits."""
+    if value in {"0", "1"}:
+        return float(value)
+    if value.startswith("0.") and len(value[2:]) <= 3 and all(char in "0123456789" for char in value[2:]):
+        return float(value)
+    if value.startswith("1.") and len(value[2:]) <= 3 and all(char == "0" for char in value[2:]):
+        return 1.0
+    return 0.0
+
+
+def _parse_accept_header(accept: str) -> list[tuple[str, float]]:
+    """Parse media ranges and normalize malformed or out-of-range qvalues to zero."""
+    accepted: list[tuple[str, float]] = []
+    for entry in accept.split(","):
+        parts = entry.strip().split(";")
+        media_type = parts[0].strip().lower()
+        if "/" not in media_type:
+            continue
+        quality = 1.0
+        for parameter in parts[1:]:
+            key, separator, value = parameter.strip().partition("=")
+            if separator and key.strip().lower() == "q":
+                quality = _parse_qvalue(value.strip()) if separator else 0.0
+                break
+        accepted.append((media_type, quality))
+    return accepted
+
+
+def _quality_for(accepted: list[tuple[str, float]], media_type: str) -> float:
+    """Resolve a representation's quality using the most specific matching range."""
+    exact = [quality for candidate, quality in accepted if candidate == media_type]
+    if exact:
+        return max(exact)
+
+    major_type = media_type.split("/", 1)[0]
+    type_wildcard = f"{major_type}/*"
+    wildcard = [quality for candidate, quality in accepted if candidate == type_wildcard]
+    if wildcard:
+        return max(wildcard)
+
+    any_type = [quality for candidate, quality in accepted if candidate == "*/*"]
+    return max(any_type, default=0.0)
+
+
+def accepts_browser_html(accept: str) -> bool:
+    """Recognize browser intent only when explicit HTML is not less preferred than plain text."""
+    if not accept or len(accept) > 2048:
+        return False
+
+    accepted = _parse_accept_header(accept)
+    browser_types = ("text/html", "application/xhtml+xml")
+    explicitly_accepted = [
+        media_type for media_type in browser_types
+        if any(candidate == media_type and quality > 0 for candidate, quality in accepted)
+    ]
+    if not explicitly_accepted:
+        return False
+
+    html_quality = max(_quality_for(accepted, media_type) for media_type in explicitly_accepted)
+    plain_quality = _quality_for(accepted, "text/plain")
+    return html_quality > 0 and html_quality >= plain_quality
+
+
+def accepts_inert_text(accept: str) -> bool:
+    """Allow inert text only when text is acceptable and explicit formats do not conflict."""
+    if not accept.strip():
+        return True
+    if len(accept) > 2048:
+        return False
+
+    accepted = _parse_accept_header(accept)
+    if _quality_for(accepted, "text/plain") <= 0 or accepts_browser_html(accept):
+        return False
+
+    # Preserve the product rule that an explicit non-text client request must
+    # opt into text explicitly; a generic */* fallback is not sufficient.
+    explicit_text = any(
+        media_type in {"text/plain", "text/*"} and quality > 0
+        for media_type, quality in accepted
+    )
+    explicit_non_text = any(
+        media_type not in {
+            "*/*", "text/plain", "text/*", "text/html", "application/xhtml+xml",
+        }
+        and quality > 0
+        for media_type, quality in accepted
+    )
+    return not explicit_non_text or explicit_text
+
+
 def evaluate_response(
     policy: ResponsePolicy, *, reason: str, user_agent: str, accept: str,
     language: str, client_format: str | None,
@@ -140,10 +231,7 @@ def evaluate_response(
         # a best-effort inert Base64 link list; never invent working nodes.
         # A JSON/YAML/HTML client cannot safely consume this representation.
         client_format = "links_base64"
-    if any(value in accept.lower() for value in (
-        "text/html", "application/json", "application/yaml", "text/yaml",
-        "application/zip", "application/octet-stream",
-    )):
+    if not accepts_inert_text(accept):
         return None
     if client_format not in ("links", "links_base64"):
         return None

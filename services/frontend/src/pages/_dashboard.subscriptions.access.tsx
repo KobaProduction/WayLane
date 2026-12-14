@@ -4,6 +4,7 @@ import { useAdmin } from '@/hooks/use-admin'
 import { hasPermission } from '@/utils/rbac'
 import { cn } from '@/lib/utils'
 import { Fingerprint, FileText, ListFilter, Bell, Webhook, type LucideIcon } from 'lucide-react'
+import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { NavLink, Navigate, Outlet, useLocation } from 'react-router'
 
@@ -18,7 +19,7 @@ const accessTabs: AccessTab[] = [
   { title: 'subscriptionAccess.delivery', path: '/subscriptions/access', icon: ListFilter, editableSettings: true },
   { title: 'subscriptionAccess.responses', path: '/subscriptions/access/response-policies', icon: FileText },
   { title: 'subscriptionAccess.hwid', path: '/subscriptions/access/hwid', icon: Fingerprint, editableSettings: true },
-  { title: 'subscriptionAccess.devices', path: '/subscriptions/access/devices', icon: Webhook },
+  { title: 'subscriptionAccess.webhooks', path: '/subscriptions/access/webhooks', icon: Webhook },
   { title: 'subscriptionAccess.notifications', path: '/subscriptions/access/notifications', icon: Bell, editableSettings: true },
 ]
 
@@ -26,13 +27,17 @@ export default function SubscriptionsAccess() {
   const { admin } = useAdmin()
   const { t } = useTranslation()
   const location = useLocation()
+  const activeTabLinkRef = useRef<HTMLAnchorElement | null>(null)
+  useEffect(() => {
+    activeTabLinkRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [location.pathname])
   const canRead = hasPermission(admin, 'settings', 'read')
   const canEditSettings = canRead && hasPermission(admin, 'settings', 'update')
   const availableTabs = accessTabs.filter(tab => !tab.editableSettings || canEditSettings)
   const isDelivery = location.pathname === '/subscriptions/access'
   const activeTab = location.pathname === '/subscriptions/access/hwid'
     ? 'hwid'
-    : location.pathname === '/subscriptions/access/notifications'
+    : location.pathname === '/subscriptions/access/notifications' || location.pathname === '/subscriptions/access/webhooks'
       ? 'webhook'
       : 'subscriptions'
 
@@ -53,6 +58,7 @@ export default function SubscriptionsAccess() {
             <NavLink
               key={tab.path}
               to={tab.path}
+              ref={location.pathname === tab.path ? activeTabLinkRef : undefined}
               end
               className={({ isActive }) => cn(
                 'flex shrink-0 items-center gap-2 border-b-2 px-3 py-3 text-sm font-medium transition-colors',

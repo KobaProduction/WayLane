@@ -551,7 +551,7 @@
             {% if announce %}
             <div class="announcement">
                 <span>{{ announce | replace('\n', '<br>' | safe) }}</span>
-                {% if announce_url %}
+                {% if browser_display.announcement_link and announce_url %}
                 <a href="{{ announce_url }}" target="_blank" rel="noopener noreferrer">More info</a>
                 {% endif %}
             </div>

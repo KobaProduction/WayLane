@@ -5,6 +5,7 @@ from fastapi.responses import Response
 
 from app.settings import subscription_settings
 from app.subscription.response_policy import (
+    accepts_browser_html,
     client_language,
     evaluate_response,
     failure_reason,
@@ -35,7 +36,7 @@ async def response_for_failure(
     if rule is not None and rule.mode == "http_error":
         language = client_language(accept_language)
         notice = notice_for_reason(policy, reason, language)
-        if notice is not None and "text/html" in client_accept.lower():
+        if notice is not None and accepts_browser_html(client_accept):
             return render_browser_refusal(
                 notice, status=exc.status_code, language=language,
                 response_headers=rule.response_headers,

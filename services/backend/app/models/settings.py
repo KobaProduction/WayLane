@@ -189,6 +189,7 @@ class BrowserDisplay(BaseModel):
     traffic_used: bool = True
     expiry: bool = True
     announcement: bool = True
+    announcement_link: bool = True
     applications: bool = True
     config_links: bool = True
     profile_title: bool = False
@@ -199,6 +200,16 @@ class DeviceEventSettings(BaseModel):
     model_config = ConfigDict(extra='forbid')
     webhook_enabled: bool = False
     webhook_url: str | None = Field(default=None, max_length=2048)
+    # Internal receivers require an explicit operator opt-in in the Webhooks UI.
+    allow_private_network: bool = False
+
+
+class CommercialAccessWebhookSettings(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    enabled: bool = False
+    webhook_url: str | None = Field(default=None, max_length=2048)
+    timeout_seconds: int = Field(default=4, ge=1, le=10)
+    allow_private_network: bool = False
 
 
 class Subscription(BaseModel):
@@ -218,6 +229,9 @@ class Subscription(BaseModel):
     allow_browser_config: bool = Field(default=True)
     browser_display: BrowserDisplay = Field(default_factory=BrowserDisplay)
     response_policy: ResponsePolicy = Field(default_factory=ResponsePolicy)
+    commercial_access_webhook: CommercialAccessWebhookSettings = Field(
+        default_factory=CommercialAccessWebhookSettings
+    )
     device_events: DeviceEventSettings = Field(default_factory=DeviceEventSettings)
     disable_sub_template: bool = Field(default=False)
     randomize_order: bool = Field(default=False)

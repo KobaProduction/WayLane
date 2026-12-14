@@ -8,7 +8,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db import Base
 from app.db.crud.hwid import (
-    delete_subscription_hwid, register_subscription_hwid,
+    delete_subscription_hwid,
+    register_subscription_hwid,
     reset_subscription_hwids,
 )
 from app.db.models import Subscription

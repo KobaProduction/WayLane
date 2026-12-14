@@ -28,17 +28,32 @@ async def read_subscription_access(db: AsyncSession) -> SubscriptionAccessSnapsh
 async def update_subscription_access(
     db: AsyncSession, body: SubscriptionAccessSnapshot,
 ) -> SubscriptionAccessSnapshot:
-    """Validate device endpoints and publish only after an atomic commit."""
+    """Validate all subscription webhook destinations before the atomic commit."""
     devices = body.config.device_events
+    commercial = body.config.commercial_access_webhook
+
     try:
         if devices.webhook_url:
-            validate_webhook_url(devices.webhook_url)
+            validate_webhook_url(
+                devices.webhook_url,
+                allow_private_network=devices.allow_private_network,
+            )
+        if commercial.webhook_url:
+            validate_webhook_url(
+                commercial.webhook_url,
+                allow_private_network=commercial.allow_private_network,
+            )
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
+
     if devices.webhook_enabled and not devices.webhook_url:
         raise HTTPException(422, "Device webhook URL is required when delivery is enabled")
-    if devices.webhook_enabled and len(os.getenv("WAYLANE_DEVICE_WEBHOOK_SECRET", "")) < 32:
-        raise HTTPException(422, "Backend device webhook secret is not configured")
+    if commercial.enabled and not commercial.webhook_url:
+        raise HTTPException(422, "Commercial access webhook URL is required when the check is enabled")
+
+    webhook_secret = os.getenv("WAYLANE_DEVICE_WEBHOOK_SECRET", "")
+    if (devices.webhook_enabled or commercial.enabled) and len(webhook_secret) < 32:
+        raise HTTPException(422, "The shared WayLane webhook signing secret is not configured")
 
     try:
         persisted, changed = await write_access_snapshot(db, body)

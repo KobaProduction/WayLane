@@ -64,9 +64,9 @@ def test_wireguard_core_create(access_token):
 
 
 def test_wireguard_core_create_skips_user_scan_and_allocates_on_group(
-    access_token, active_subscription_factory, core_entitlement_headers
+    access_token, active_subscription_factory, core_sync_headers
 ):
-    """WireGuard allocation changes only after a Core-authorized UUID policy update."""
+    """WireGuard allocation changes only after a Core-synchronized UUID policy update."""
     starter = create_core(access_token, name=unique_name("wg_create_starter"))
     starter_group = create_group(access_token, name=unique_name("wg_create_starter_group"))
     subscription = active_subscription_factory(group_ids=[starter_group["id"]])
@@ -104,7 +104,7 @@ def test_wireguard_core_create_skips_user_scan_and_allocates_on_group(
         try:
             policy = client.put(
                 f"/api/subscriptions/{sid}/policy",
-                headers=core_entitlement_headers,
+                headers=core_sync_headers,
                 json={"revision": 1, "group_ids": [starter_group["id"], wg_group["id"]]},
             )
             assert policy.status_code == status.HTTP_200_OK, policy.text
