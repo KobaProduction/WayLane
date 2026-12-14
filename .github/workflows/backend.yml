@@ -41,7 +41,14 @@ jobs:
           tests/test_host_balancers.py
           tests/test_core_presets.py
           tests/test_business_analytics_readonly.py
-          tests/test_subscription_firewall.py
+          tests/api/test_subscription_access.py
+          tests/api/test_subscription_client_formats.py
+          tests/api/test_subscription_uuid_access.py
+          tests/api/test_subscription_update_snapshot.py
+          tests/test_subscription_access_policy.py
+          tests/test_subscription_access_state.py
+          tests/test_subscription_delivery_policy.py
+          tests/test_subscription_device_events.py
           tests/test_device_webhook_receiver_integration.py
           tests/test_device_webhook_auto_retry.py
           tests/test_dashboard_api_only.py
