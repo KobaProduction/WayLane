@@ -32,4 +32,6 @@ test('Egress group and path operations require explicit confirmation and show sa
   assert.ok(panel.includes('const directEdit = canEdit && !disableImmediateWrites'))
   const page = readFileSync('src/features/core-editor/routes/blazecore-editor-adapter.tsx', 'utf8')
   assert.ok(page.includes('previewDocumentChanges(stageBlazeGroup(changes, change, savedPolicy))'))
+  assert.ok(panel.includes('draftGraph: NativeRoutingGraph | null'))
+  assert.ok(read('native-entry-remove-dialog.tsx').includes('onStage(target)'))
 })

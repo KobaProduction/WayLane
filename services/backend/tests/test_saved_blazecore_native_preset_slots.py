@@ -154,7 +154,14 @@ def test_wg_library_block_binds_only_to_its_saved_peer_without_leaking_keys(tmp_
                 assert changed["revision"] == 4
                 assert (await compiled_saved_entries(db, await saved_repository.saved_row(db, identifier)))[0][
                     "protocol"]["peers"][1]["pre_shared_key"] == secret
-                # Removing peer 0 would reindex the protected peer; reject before persistence.
+                # Removing peer 0 would reindex the protected peer; reject in the shared preview too.
+                with pytest.raises(cores.SavedConfigurationError, match="Protected preset target"):
+                    await cores.preview_saved_editor_document(
+                        db, identifier, 4, inbound_changes=[{
+                            "operation": "wireguard_peer_remove", "name": "wg-native", "index": 0,
+                        }],
+                    )
+                # The old peer mutation path enforces the same binding invariant.
                 with pytest.raises(cores.SavedConfigurationError, match="Protected preset target"):
                     await cores.delete_saved_wireguard_peer(db, identifier, 4, "wg-native", 0)
                 await db.rollback()

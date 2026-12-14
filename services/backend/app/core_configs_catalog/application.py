@@ -201,6 +201,19 @@ def _apply_editor_inbound_changes(entries: list[dict], changes: list[dict]) -> l
             updated = change_reality_listener(
                 updated, name=fields["name"], bind_host=fields["bind_host"], port=fields["port"],
             )
+        elif operation == "wireguard_peer_create":
+            updated = change_wg_peer(
+                updated, name=fields["name"], index=None, allowed_ip=fields["allowed_ip"],
+                public_key=fields["public_key"], pre_shared_key=fields.get("pre_shared_key"),
+            )
+        elif operation == "wireguard_peer_update":
+            updated = change_wg_peer(
+                updated, name=fields["name"], index=fields["index"], allowed_ip=fields["allowed_ip"],
+                pre_shared_key=fields.get("pre_shared_key"),
+                clear_pre_shared_key=fields.get("clear_pre_shared_key", False),
+            )
+        elif operation == "wireguard_peer_remove":
+            updated = remove_wg_peer(updated, name=fields["name"], index=fields["index"])
         else:
             raise ValueError("Unsupported typed inbound editor operation")
     return updated
@@ -212,6 +225,7 @@ def _apply_editor_document_changes(
     protected_entries: list[dict] | None = None,
     routing_links: list[dict] | None = None,
     group_policies: list[dict] | None = None,
+    entry_changes: list[dict] | None = None,
 ) -> list[dict]:
     updated = _apply_editor_inbound_changes(original, inbound_changes or [])
     seen_groups: set[str] = set()
@@ -228,6 +242,13 @@ def _apply_editor_document_changes(
             raise ValueError("An inbound route may be edited only once per document save")
         seen_routes.add(inbound_name)
         updated = linked_native_route(updated, inbound_name, change["mode"], change.get("group_name"))
+    seen_entries: set[tuple[str, str]] = set()
+    for change in entry_changes or []:
+        target = (change["kind"], change["name"])
+        if target in seen_entries:
+            raise ValueError("A native entry may be removed only once per document save")
+        seen_entries.add(target)
+        updated = remove_native_operator_entry(updated, kind=target[0], name=target[1])
     if protected_entries is not None:
         updated = apply_protected_json_document(updated, protected_entries, config_id, revision)
     return updated
@@ -238,6 +259,7 @@ async def preview_saved_editor_document(
     inbound_changes: list[dict] | None = None,
     routing_links: list[dict] | None = None,
     group_policies: list[dict] | None = None,
+    entry_changes: list[dict] | None = None,
 ) -> dict:
     """Return the same native document after staged adapter operations, without writing it."""
     row = await repository.saved_row(db, config_id)
@@ -246,7 +268,7 @@ async def preview_saved_editor_document(
     original = decode_native_entries(row["encrypted_native_config"])
     updated = _apply_editor_document_changes(
         original, config_id, revision, inbound_changes=inbound_changes,
-        routing_links=routing_links, group_policies=group_policies,
+        routing_links=routing_links, group_policies=group_policies, entry_changes=entry_changes,
     )
     summary = await _validate_native_document(db, row, updated)
     return {
@@ -255,6 +277,7 @@ async def preview_saved_editor_document(
         "base_protected_entries": protected_json_document(original, config_id, revision),
         "protected_entries": protected_json_document(updated, config_id, revision),
         "inbounds": _public_native_inbounds(updated, revision),
+        "routing_graph": {"id": row["id"], "revision": revision, **public_native_routes(updated)},
     }
 
 
@@ -264,6 +287,7 @@ async def update_saved_editor_document(
     inbound_changes: list[dict] | None = None,
     routing_links: list[dict] | None = None,
     group_policies: list[dict] | None = None,
+    entry_changes: list[dict] | None = None,
 ) -> dict:
     """Apply one editor Draft under a single CAS and revision increment.
 
@@ -279,7 +303,7 @@ async def update_saved_editor_document(
     updated = _apply_editor_document_changes(
         original, config_id, revision, inbound_changes=inbound_changes,
         protected_entries=protected_entries, routing_links=routing_links,
-        group_policies=group_policies,
+        group_policies=group_policies, entry_changes=entry_changes,
     )
     if name is not None:
         name = configuration_name(name)
@@ -469,13 +493,31 @@ async def replace_saved_native_entry(db: AsyncSession, config_id: str,
     return await _write_native_document(db, row, changed)
 
 
+def _public_wireguard_peer_inventory(entries: list[dict], name: str, revision: int) -> dict:
+    inventory = public_wg_peers(entries, name)
+    targets = public_native_preset_targets(entries)
+    slots = next((target["slots"] for target in targets
+                  if target["kind"] == "listener" and target["name"] == name), [])
+    peer_keys = {"wg.peer_public_key", "wg.pre_shared_key"}
+    for peer in inventory["peers"]:
+        peer["preset_fields"] = sorted({slot["field"] for slot in slots
+                                        if slot.get("peer_index") == peer["index"]
+                                        and slot["field"] in peer_keys})
+    return {"revision": revision, **inventory}
+
+
 def _public_native_inbounds(entries: list[dict], revision: int) -> dict:
     """One safe, revision-coherent projection for the unified Inbounds adapter."""
+    wireguard = public_wg_listeners(entries)
     return {
         "revision": revision,
         "proxies": public_local_proxies(entries),
         "xhttp": public_managed_xhttp(entries),
-        "wireguard": public_wg_listeners(entries),
+        "wireguard": wireguard,
+        "wireguard_peers": [
+            _public_wireguard_peer_inventory(entries, listener["name"], revision)
+            for listener in wireguard
+        ],
         "reality": public_reality_listeners(entries),
         "tls": public_native_tls_listener_targets(entries),
     }
@@ -566,16 +608,7 @@ async def list_saved_wireguard_peers(db: AsyncSession, config_id: str, name: str
     if row is None:
         raise SavedConfigurationError("Saved BlazeCore configuration does not exist")
     entries = decode_native_entries(row["encrypted_native_config"])
-    inventory = public_wg_peers(entries, name)
-    targets = public_native_preset_targets(entries)
-    slots = next((target["slots"] for target in targets
-                  if target["kind"] == "listener" and target["name"] == name), [])
-    peer_keys = {"wg.peer_public_key", "wg.pre_shared_key"}
-    for peer in inventory["peers"]:
-        peer["preset_fields"] = sorted({slot["field"] for slot in slots
-                                        if slot.get("peer_index") == peer["index"]
-                                        and slot["field"] in peer_keys})
-    return {"revision": row["revision"], **inventory}
+    return _public_wireguard_peer_inventory(entries, name, row["revision"])
 
 
 async def save_saved_wireguard_peer(db: AsyncSession, config_id: str, revision: int,

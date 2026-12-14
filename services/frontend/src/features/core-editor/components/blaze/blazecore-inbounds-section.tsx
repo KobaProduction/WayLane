@@ -17,7 +17,7 @@ import { BlazeCoreRealityDialog, type RealityListener } from './reality-editor'
 import { BlazeCoreRealityTargetsDialog } from './reality-target-editor'
 import { BlazeCoreWireGuardDialog, type WireGuardListener } from './wireguard-editor'
 import type { NativeWireGuardPeerPresetField } from '@/features/core-editor/kit/native-preset-slots'
-import type { BlazeInboundChange } from '@/features/core-editor/kit/blaze-document-draft'
+import type { BlazeInboundChange, BlazeNativeEntryChange } from '@/features/core-editor/kit/blaze-document-draft'
 import { BlazeCoreXhttpDialog, type XhttpListener } from './xhttp-editor'
 import { NativeEntryRemoveDialog, type NativeEntryToRemove } from './native-entry-remove-dialog'
 
@@ -34,8 +34,8 @@ type ActiveDialog =
 export function BlazeCoreInboundsSection({
   configId, sourceRevision, nativeSummary, canEdit, disableImmediateWrites, disableStaging,
   draftSnapshot, protectedEntries, protectedSnapshot, protectedDraft,
-  onProtectedSnapshot, onProtectedDraftChange, onStageInbound,
-  onSaved, onDirtyChange, onCreateTemplate, onBindPreset, onBindTlsPreset, onBindWgPeerPreset,
+  onProtectedSnapshot, onProtectedDraftChange, onStageInbound, onStageEntryRemove,
+  onDirtyChange, onCreateTemplate, onBindPreset, onBindTlsPreset, onBindWgPeerPreset,
 }: {
   configId: string
   sourceRevision: number
@@ -46,11 +46,11 @@ export function BlazeCoreInboundsSection({
   draftSnapshot: NativeInboundSnapshot | null
   protectedEntries: Record<string, unknown>[] | null
   onStageInbound: (change: BlazeInboundChange) => Promise<boolean>
+  onStageEntryRemove: (change: BlazeNativeEntryChange) => Promise<boolean>
   protectedSnapshot: { revision: number; text: string } | null
   protectedDraft: string
   onProtectedSnapshot: (revision: number, text: string) => void
   onProtectedDraftChange: (text: string) => void
-  onSaved: () => void
   onDirtyChange: (dirty: boolean) => void
   onCreateTemplate: (template: NativeTemplateType) => void
   onBindPreset: (entryName: string, fieldPath: '/protocol/password' | '/protocol/private_key') => void
@@ -90,7 +90,7 @@ const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
     if (!canEdit) {
       // cores.read may see safe summary names, but typed editor projections require
       // cores.update. Never issue privileged private metadata queries for read-only roles.
-      setLoadedSnapshot({ revision: sourceRevision, proxies: [], xhttp: [], wireguard: [], reality: [], tls: [] })
+      setLoadedSnapshot({ revision: sourceRevision, proxies: [], xhttp: [], wireguard: [], wireguard_peers: [], reality: [], tls: [] })
       setLoading(false)
       return
     }
@@ -128,12 +128,6 @@ const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
       if (item) setEditing({ kind: 'xhttp', item })
     }
   }
-  function saved() {
-    setEditing(null)
-    void load()
-    onSaved()
-  }
-
   return <section className="min-w-0 space-y-3" aria-label={tr('inboundAria')}>
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
       <div>
@@ -153,7 +147,7 @@ const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
         getRowId={entry => entry.name} getSearchableText={entry => `${entry.name} ${entry.protocol} ${entry.address} ${entry.detail}`}
         onRowClick={openRow} canEditRow={row => canStage && row.editable} enableSelection={false}
         getRowActions={row => {
-          const remove = directEdit && snapshot.revision === sourceRevision && !editing
+          const remove = canStage && snapshot.revision === sourceRevision && !editing
             ? [{ key: 'remove-entry', label: tr('nativeEntryRemove'),
                 icon: <Trash2 className="size-4 shrink-0" aria-hidden />,
                 onSelect: () => setRemoveEntry({ kind: 'listener' as const, name: row.name }) }]
@@ -207,9 +201,10 @@ const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
       onClose={() => setEditing(null)} onStage={onStageInbound} onDirtyChange={onDirtyChange} />}
     {canEdit && editing?.kind === 'wg' && snapshot && <BlazeCoreWireGuardDialog
       key={`wg:${editing.item === 'new' ? String(editing.newAmnezia) : editing.item.name}`}
-      configId={configId} revision={snapshot.revision} item={editing.item} newAmnezia={editing.newAmnezia}
-      onClose={() => setEditing(null)} onSaved={saved} onStage={onStageInbound}
-      allowPeerOperations={directEdit} onDirtyChange={onDirtyChange}
+      revision={snapshot.revision} item={editing.item} newAmnezia={editing.newAmnezia}
+      peerInventory={editing.item === 'new' ? null : snapshot.wireguard_peers.find(value => value.name === (editing.item as WireGuardListener).name) ?? null}
+      onClose={() => setEditing(null)} onStage={onStageInbound}
+      allowPeerOperations={canStage} allowPresetBinding={directEdit} onDirtyChange={onDirtyChange}
       onBindPeerPreset={(name, peerIndex, field) => {
         setEditing(null)
         onBindWgPeerPreset(name, peerIndex, field)
@@ -224,12 +219,9 @@ const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
       protectedSnapshot={protectedSnapshot} protectedDraft={protectedDraft}
       onProtectedSnapshot={onProtectedSnapshot} onProtectedDraftChange={onProtectedDraftChange}
       onClose={() => setEditing(null)} onDirtyChange={onDirtyChange} />}
-    <NativeEntryRemoveDialog configId={configId} revision={sourceRevision} target={directEdit ? removeEntry : null}
-      onClose={() => setRemoveEntry(null)} onDeleted={() => {
-        setRemoveEntry(null)
-        void load()
-        onSaved()
-      }} />
+    <NativeEntryRemoveDialog target={removeEntry}
+      onClose={() => setRemoveEntry(null)}
+      onStage={target => onStageEntryRemove({ operation: 'native_entry_remove', ...target })} />
     <Dialog open={inspect !== null} onOpenChange={open => { if (!open) setInspect(null) }}>
       <DialogContent className="max-w-md">
         <DialogHeader>

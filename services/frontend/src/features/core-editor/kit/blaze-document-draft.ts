@@ -17,19 +17,38 @@ export type BlazeInboundChange =
   | { operation: 'reality_create'; name: string; bind_host: string; port: number; sni: string; destination: string;
       private_key: string; short_id: string; vless_user_id: string }
   | { operation: 'reality_update'; name: string; bind_host: string; port: number }
+  | { operation: 'wireguard_peer_create'; name: string; public_key: string; allowed_ip: string; pre_shared_key?: string }
+  | { operation: 'wireguard_peer_update'; name: string; index: number; allowed_ip: string;
+      pre_shared_key?: string; clear_pre_shared_key?: boolean }
+  | { operation: 'wireguard_peer_remove'; name: string; index: number }
+
+export type BlazeNativeEntryChange = {
+  operation: 'native_entry_remove'
+  kind: 'listener' | 'group'
+  name: string
+}
 
 export type BlazeDocumentChanges = {
   inbounds: BlazeInboundChange[]
+  entries: BlazeNativeEntryChange[]
   routing: Record<string, BlazeRouteChange>
   groups: Record<string, BlazeGroupChange>
 }
 
-export const EMPTY_BLAZE_DOCUMENT_CHANGES: BlazeDocumentChanges = { inbounds: [], routing: {}, groups: {} }
+export const EMPTY_BLAZE_DOCUMENT_CHANGES: BlazeDocumentChanges = {
+  inbounds: [], entries: [], routing: {}, groups: {},
+}
 
 export function stageBlazeInbound(
   current: BlazeDocumentChanges, next: BlazeInboundChange,
 ): BlazeDocumentChanges {
   return { ...current, inbounds: [...current.inbounds, next] }
+}
+
+export function stageBlazeEntry(
+  current: BlazeDocumentChanges, next: BlazeNativeEntryChange,
+): BlazeDocumentChanges {
+  return { ...current, entries: [...current.entries, next] }
 }
 
 export function stageBlazeRoute(
@@ -54,7 +73,7 @@ export function stageBlazeGroup(
 }
 
 export function hasBlazeDocumentChanges(value: BlazeDocumentChanges): boolean {
-  return value.inbounds.length !== 0 ||
+  return value.inbounds.length !== 0 || value.entries.length !== 0 ||
     Object.keys(value.routing).length !== 0 || Object.keys(value.groups).length !== 0
 }
 
@@ -67,6 +86,7 @@ export function blazeEditorDocumentPayload(
     ...(name === null ? {} : { name }),
     ...(protectedEntries === null ? {} : { protected_entries: protectedEntries }),
     inbound_changes: changes.inbounds,
+    entry_changes: changes.entries,
     routing_links: Object.values(changes.routing),
     group_policies: Object.values(changes.groups),
   }

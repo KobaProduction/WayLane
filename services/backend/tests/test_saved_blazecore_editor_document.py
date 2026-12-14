@@ -71,6 +71,19 @@ def test_editor_document_input_rejects_unknown_and_untyped_operations():
             "operation": "local_proxy_create", "name": "proxy", "kind": "socks",
             "port": 31001, "username": "user",
         }])
+    with pytest.raises(ValidationError):
+        EditorDocumentInput(expected_revision=1, inbound_changes=[{
+            "operation": "wireguard_peer_remove", "name": "wg-in", "index": True,
+        }])
+    with pytest.raises(ValidationError):
+        EditorDocumentInput(expected_revision=1, entry_changes=[{
+            "operation": "native_entry_remove", "kind": "secret", "name": "wg-in",
+        }])
+    with pytest.raises(ValidationError):
+        EditorDocumentInput(expected_revision=1, entry_changes=[{
+            "operation": "native_entry_remove", "kind": "listener", "name": "wg-in",
+            "arbitrary": True,
+        }])
 
 
 def test_editor_document_atomic_mixed_save_and_conflicts(tmp_path, monkeypatch):
@@ -169,6 +182,11 @@ def test_editor_document_previews_and_saves_all_typed_inbound_adapters_once(tmp_
         {"operation": "xhttp_update", "name": "xhttp-in", "bind_host": "127.0.0.1", "port": 31102, "path": "/next"},
         {"operation": "wireguard_update", "name": "wg-in", "bind_host": "127.0.0.1", "port": 31103,
          "mtu": 1420, "amnezia": amnezia},
+        {"operation": "wireguard_peer_create", "name": "wg-in", "public_key": wg_key(9),
+         "allowed_ip": "10.77.0.3/32", "pre_shared_key": wg_key(10)},
+        {"operation": "wireguard_peer_update", "name": "wg-in", "index": 0,
+         "allowed_ip": "10.77.0.4/32", "pre_shared_key": wg_key(11)},
+        {"operation": "wireguard_peer_remove", "name": "wg-in", "index": 1},
         {"operation": "reality_update", "name": "reality-in", "bind_host": "127.0.0.1", "port": 31104},
         {"operation": "local_proxy_create", "name": "local-mixed", "kind": "mixed", "port": 31105,
          "username": "mixed-user", "password": "mixed-password"},
@@ -176,6 +194,8 @@ def test_editor_document_previews_and_saves_all_typed_inbound_adapters_once(tmp_
         {"operation": "wireguard_create", "name": "wg-new", "bind_host": "127.0.0.1", "port": 31107,
          "mtu": 1408, "amnezia": None, "private_key": wg_key(5), "address": "10.78.0.1/24",
          "peer_public_key": wg_key(6), "peer_allowed_ip": "10.78.0.2/32", "peer_pre_shared_key": wg_key(7)},
+        {"operation": "wireguard_peer_update", "name": "wg-new", "index": 0,
+         "allowed_ip": "10.78.0.2/32", "clear_pre_shared_key": True},
         {"operation": "reality_create", "name": "reality-new", "bind_host": "127.0.0.1", "port": 31108,
          "sni": "new.example.org", "destination": "new.example.org:443", "private_key": reality_key(8),
          "short_id": "aabb", "vless_user_id": "550e8400-e29b-41d4-a716-446655440001"},
@@ -201,10 +221,17 @@ def test_editor_document_previews_and_saves_all_typed_inbound_adapters_once(tmp_
                 assert next(item for item in preview["inbounds"]["proxies"] if item["name"] == "office-socks")["address"] == "127.0.0.1:31101"
                 assert next(item for item in preview["inbounds"]["xhttp"] if item["name"] == "xhttp-in")["path"] == "/next"
                 assert next(item for item in preview["inbounds"]["wireguard"] if item["name"] == "wg-in")["mtu"] == 1420
+                peer_inventory = next(item for item in preview["inbounds"]["wireguard_peers"] if item["name"] == "wg-in")
+                assert peer_inventory["peer_count"] == 1
+                assert peer_inventory["peers"] == [{
+                    "index": 0, "allowed_ip": "10.77.0.4/32", "has_pre_shared_key": True,
+                    "preset_fields": ["wg.peer_public_key", "wg.pre_shared_key"],
+                }]
                 assert next(item for item in preview["inbounds"]["reality"] if item["name"] == "reality-in")["port"] == 31104
                 public = json.dumps({"entries": preview["protected_entries"], "inbounds": preview["inbounds"]})
                 for secret in ("old-password", "new-password", original_wg_key, wg_key(5),
-                               original_reality_key, reality_key(8), "mixed-password"):
+                               original_reality_key, reality_key(8), "mixed-password",
+                               wg_key(7), wg_key(9), wg_key(10), wg_key(11)):
                     assert secret not in public
                 before = await repository.saved_row(db, identifier)
                 assert before["revision"] == 3
@@ -223,11 +250,98 @@ def test_editor_document_previews_and_saves_all_typed_inbound_adapters_once(tmp_
                 assert actual[1]["address"] == "127.0.0.1:31102" and actual[1]["protocol"]["path"] == "/next"
                 assert actual[2]["protocol"]["private_key"] == original_wg_key
                 assert actual[2]["protocol"]["mtu"] == 1420 and actual[2]["protocol"]["amnezia"] == amnezia
+                assert actual[2]["protocol"]["peers"] == [{
+                    "public_key": wg_key(3), "allowed_ips": ["10.77.0.4/32"],
+                    "pre_shared_key": wg_key(11),
+                }]
                 assert actual[3]["protocol"]["reality_targets"]["edge.example.org"]["private_key"] == original_reality_key
                 assert [item["name"] for item in actual[4:]] == ["local-mixed", "xhttp-new", "wg-new", "reality-new"]
                 assert actual[6]["protocol"]["private_key"] == wg_key(5)
+                assert "pre_shared_key" not in actual[6]["protocol"]["peers"][0]
                 assert actual[7]["protocol"]["reality_targets"]["new.example.org"]["private_key"] == reality_key(8)
                 assert (await db.execute(select(node_agent_blazecore_profiles))).all() == []
+        finally:
+            await engine.dispose()
+
+    asyncio.run(exercise())
+
+
+def test_editor_document_reassigns_routes_before_staging_native_group_removal(tmp_path, monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+
+    async def exercise():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'entry-remove.db'}")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with sessions() as db:
+                saved = await application.create_saved_configuration(db, "Remove native group")
+                identifier = saved["id"]
+                await application.append_saved_native_entries(db, identifier, 1, [listener(), group()])
+                linked = await application.update_saved_editor_document(
+                    db, identifier, 2,
+                    routing_links=[{"name": "office-socks", "mode": "group", "group_name": "vpn-egress"}],
+                )
+                assert linked["revision"] == 3
+                changes = [{"operation": "native_entry_remove", "kind": "group", "name": "vpn-egress"}]
+                with pytest.raises(ValueError, match="Reassign inbound routing references"):
+                    await application.preview_saved_editor_document(db, identifier, 3, entry_changes=changes)
+                preview = await application.preview_saved_editor_document(
+                    db, identifier, 3,
+                    routing_links=[{"name": "office-socks", "mode": "direct", "group_name": None}],
+                    entry_changes=changes,
+                )
+                assert preview["revision"] == 3
+                assert preview["routing_graph"]["groups"] == []
+                assert preview["routing_graph"]["inbounds"][0]["mode"] == "direct"
+                assert len(preview["protected_entries"]) == 1
+                before = await repository.saved_row(db, identifier)
+                assert before["revision"] == 3
+                outcome = await application.update_saved_editor_document(
+                    db, identifier, 3,
+                    routing_links=[{"name": "office-socks", "mode": "direct", "group_name": None}],
+                    entry_changes=changes,
+                    protected_entries=preview["protected_entries"],
+                )
+                assert outcome["revision"] == 4
+                actual = decode_native_entries((await repository.saved_row(db, identifier))["encrypted_native_config"])
+                assert len(actual) == 1
+                assert actual[0]["rules"][0]["client_chain"] == {"protocol": {"type": "direct"}}
+                assert await repository.list_assignments(db, identifier) == []
+        finally:
+            await engine.dispose()
+
+    asyncio.run(exercise())
+
+
+def test_editor_document_stages_native_listener_removal_in_the_same_save(tmp_path, monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+
+    async def exercise():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'listener-remove.db'}")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with sessions() as db:
+                saved = await application.create_saved_configuration(db, "Remove native listener")
+                identifier = saved["id"]
+                await application.append_saved_native_entries(db, identifier, 1, [listener(), group()])
+                changes = [{"operation": "native_entry_remove", "kind": "listener", "name": "office-socks"}]
+                preview = await application.preview_saved_editor_document(db, identifier, 2, entry_changes=changes)
+                assert preview["inbounds"]["proxies"] == []
+                assert preview["routing_graph"]["inbounds"] == []
+                assert len(preview["protected_entries"]) == 1
+                before = await repository.saved_row(db, identifier)
+                assert before["revision"] == 2
+                outcome = await application.update_saved_editor_document(
+                    db, identifier, 2, entry_changes=changes,
+                    protected_entries=preview["protected_entries"],
+                )
+                assert outcome["revision"] == 3
+                actual = decode_native_entries((await repository.saved_row(db, identifier))["encrypted_native_config"])
+                assert len(actual) == 1 and actual[0]["client_group"] == "vpn-egress"
         finally:
             await engine.dispose()
 
@@ -250,15 +364,20 @@ def test_editor_document_http_adapter_reports_conflict_and_invalid_native_change
                 body = EditorDocumentInput(expected_revision=2, name="Router saved", inbound_changes=[{
                     "operation": "local_proxy_create", "name": "preview-proxy", "kind": "socks",
                     "port": 31991, "username": "preview-user", "password": "preview-secret",
+                }], entry_changes=[{
+                    "operation": "native_entry_remove", "kind": "group", "name": "vpn-egress",
                 }])
                 preview = await preview_blazecore_editor_document(UUID(identifier), body, db, None)
                 assert preview["revision"] == 2
                 assert preview["inbounds"]["proxies"][-1]["name"] == "preview-proxy"
+                assert preview["routing_graph"]["groups"] == []
                 assert "preview-secret" not in str(preview)
                 unchanged_row = await repository.saved_row(db, identifier)
                 assert unchanged_row["revision"] == 2 and unchanged_row["name"] == "Router fixture"
                 changed = await save_blazecore_editor_document(UUID(identifier), body, db, None)
                 assert changed["revision"] == 3 and changed["name"] == "Router saved"
+                persisted = decode_native_entries((await repository.saved_row(db, identifier))["encrypted_native_config"])
+                assert [item["name"] for item in persisted] == ["office-socks", "preview-proxy"]
                 with pytest.raises(HTTPException) as stale:
                     await save_blazecore_editor_document(
                         UUID(identifier), EditorDocumentInput(expected_revision=2, name="Stale"), db, None,

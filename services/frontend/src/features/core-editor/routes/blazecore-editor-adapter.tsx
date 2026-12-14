@@ -8,8 +8,8 @@ import PageHeader from '@/components/layout/page-header'
 import { BlazeCorePresetsSection } from '@/features/core-editor/components/blaze/blazecore-presets-section'
 import { CORE_EDITOR_ADAPTERS } from '@/features/core-editor/kit/core-editor-adapters'
 import { EMPTY_BLAZE_DOCUMENT_CHANGES, blazeEditorDocumentPayload, hasBlazeDocumentChanges,
-  stageBlazeGroup, stageBlazeInbound, stageBlazeRoute, type BlazeDocumentChanges,
-  type BlazeGroupChange, type BlazeInboundChange, type BlazeRouteChange } from '@/features/core-editor/kit/blaze-document-draft'
+  stageBlazeEntry, stageBlazeGroup, stageBlazeInbound, stageBlazeRoute, type BlazeDocumentChanges,
+  type BlazeGroupChange, type BlazeInboundChange, type BlazeNativeEntryChange, type BlazeRouteChange } from '@/features/core-editor/kit/blaze-document-draft'
 import type { NativeWireGuardPeerPresetField } from '@/features/core-editor/kit/native-preset-slots'
 import { CoreEditorViewSwitch } from '@/features/core-editor/components/shell/core-editor-view-switch'
 import type { BlazeCoreSection } from '@/features/core-editor/kit/core-section-nav'
@@ -22,6 +22,7 @@ import { CoreEditorWorkspace } from '@/features/core-editor/components/shell/cor
 import { CoreEditorSectionTabs } from '@/features/core-editor/components/shell/core-section-sidebar'
 import { BlazeCoreInboundsSection } from '@/features/core-editor/components/blaze/blazecore-inbounds-section'
 import type { NativeInboundSnapshot } from '@/features/core-editor/components/blaze/inbound-list'
+import type { NativeRoutingGraph } from '@/features/core-editor/components/blaze/routing-links'
 import { BlazeCoreRoutingSection } from '@/features/core-editor/components/blaze/blazecore-routing-section'
 import { useAdmin } from '@/hooks/use-admin'
 import { $fetch } from '@/service/http'
@@ -68,6 +69,7 @@ export default function BlazeCoreEditorAdapter() {
   const [protectedBase, setProtectedBase] = useState<{ revision: number; text: string } | null>(null)
   const [protectedDraft, setProtectedDraft] = useState('[]')
   const [inboundPreview, setInboundPreview] = useState<NativeInboundSnapshot | null>(null)
+  const [routingGraphPreview, setRoutingGraphPreview] = useState<NativeRoutingGraph | null>(null)
   const [previewing, setPreviewing] = useState(false)
   const protectedJsonDirty = protectedBase !== null && protectedDraft !== protectedBase.text
   const protectedEntries = useMemo(() => {
@@ -98,6 +100,7 @@ export default function BlazeCoreEditorAdapter() {
       setProtectedOriginal(previous => previous?.revision === next.revision ? previous : null)
       setProtectedBase(previous => previous?.revision === next.revision ? previous : null)
       setInboundPreview(null)
+      setRoutingGraphPreview(null)
       if (!nameTouched.current) setNameDraft(next.name)
     }
     catch { setLoadError(true) }
@@ -219,10 +222,7 @@ export default function BlazeCoreEditorAdapter() {
     setProtectedBase(snapshot)
     setProtectedDraft(text)
   }, [])
-  const stageRoute = useCallback((change: BlazeRouteChange, savedChoice: string) => {
-    setChanges(previous => stageBlazeRoute(previous, change, savedChoice))
-  }, [])
-  const previewDocumentChanges = useCallback(async (nextChanges: BlazeDocumentChanges): Promise<boolean> => {
+  const previewDocumentChanges = useCallback(async (nextChanges: BlazeDocumentChanges, failureKey = 'nativeError'): Promise<boolean> => {
     if (!saved || !canEdit || previewing) return false
     if (protectedJsonDirty) {
       toast.error(tr('draftJsonConflict'))
@@ -235,6 +235,7 @@ export default function BlazeCoreEditorAdapter() {
         base_protected_entries: Record<string, unknown>[]
         protected_entries: Record<string, unknown>[]
         inbounds: NativeInboundSnapshot
+        routing_graph: NativeRoutingGraph
       }>(url + '/editor-document/preview', {
         method: 'POST',
         body: blazeEditorDocumentPayload(saved.revision, null, nextChanges, null),
@@ -247,18 +248,24 @@ export default function BlazeCoreEditorAdapter() {
       setProtectedBase({ revision: preview.revision, text: draftText })
       setProtectedDraft(draftText)
       setInboundPreview(preview.inbounds)
+      setRoutingGraphPreview(preview.routing_graph)
       return true
     } catch (reason) {
-      toast.error((reason as { status?: number }).status === 409
-        ? tr('nativeConflict') : tr('nativeError'))
+      const status = (reason as { status?: number }).status
+      toast.error(status === 409 ? tr('nativeConflict')
+        : status === 422 ? tr(failureKey) : tr('nativeError'))
       return false
     } finally { setPreviewing(false) }
   }, [saved, canEdit, previewing, protectedJsonDirty, url, tr])
 
   const stageInbound = useCallback((change: BlazeInboundChange) =>
     previewDocumentChanges(stageBlazeInbound(changes, change)), [previewDocumentChanges, changes])
+  const stageRoute = useCallback((change: BlazeRouteChange, savedChoice: string) =>
+    previewDocumentChanges(stageBlazeRoute(changes, change, savedChoice)), [previewDocumentChanges, changes])
   const stageGroup = useCallback((change: BlazeGroupChange, savedPolicy: { strategy: string; default: string | null }) =>
     previewDocumentChanges(stageBlazeGroup(changes, change, savedPolicy)), [previewDocumentChanges, changes])
+  const stageEntryRemove = useCallback((change: BlazeNativeEntryChange) =>
+    previewDocumentChanges(stageBlazeEntry(changes, change), 'nativeEntryRemoveBlocked'), [previewDocumentChanges, changes])
 
   function discardDocument() {
     if (!saved || savingDocument || previewing || editorDirty) return
@@ -268,6 +275,7 @@ export default function BlazeCoreEditorAdapter() {
     setProtectedBase(protectedOriginal)
     setProtectedDraft(protectedOriginal?.text ?? '[]')
     setInboundPreview(null)
+    setRoutingGraphPreview(null)
   }
 
   async function saveDocument() {
@@ -289,6 +297,7 @@ export default function BlazeCoreEditorAdapter() {
       setProtectedBase(null)
       setProtectedDraft('[]')
       setInboundPreview(null)
+      setRoutingGraphPreview(null)
       setSaved({ ...saved, ...updated })
       setNameDraft(updated.name)
       toast.success(tr('documentSaved'))
@@ -334,8 +343,8 @@ export default function BlazeCoreEditorAdapter() {
       draftSnapshot={inboundPreview} protectedEntries={protectedEntries}
       protectedSnapshot={protectedBase} protectedDraft={protectedDraft}
       onProtectedSnapshot={acceptProtectedSnapshot} onProtectedDraftChange={setProtectedDraft}
-      onStageInbound={stageInbound}
-      onDirtyChange={setEditorDirty} onSaved={() => void load()} onCreateTemplate={startNativeTemplate}
+      onStageInbound={stageInbound} onStageEntryRemove={stageEntryRemove}
+      onDirtyChange={setEditorDirty} onCreateTemplate={startNativeTemplate}
       onBindPreset={openPresetForInbound} onBindTlsPreset={openPresetForInboundTls}
       onBindWgPeerPreset={openPresetForInboundPeer} />}
     {saved && !loadError && tab === 'outbounds' && <BlazeCoreOutboundsSection
@@ -343,11 +352,12 @@ export default function BlazeCoreEditorAdapter() {
       onCreateTemplate={startNativeTemplate} onNavigateRouting={() => selectTab('routing')}
       onNavigatePresets={openPresetForOutbound}
       disableImmediateWrites={dirty || previewing} disableStaging={protectedJsonDirty || previewing}
-      stagedGroupPolicies={changes.groups} onStageGroupPolicy={stageGroup}
+      draftGraph={routingGraphPreview} stagedGroupPolicies={changes.groups}
+      onStageGroupPolicy={stageGroup} onStageEntryRemove={stageEntryRemove}
       onDirtyChange={setEditorDirty} onSaved={() => void load()} />}
     {saved && !loadError && tab === 'routing' && <BlazeCoreRoutingSection key={saved.id}
       configId={saved.id} revision={saved.revision} canEdit={canEdit} saving={savingDocument}
-      onNavigateOutbounds={() => selectTab('outbounds')}
+      draftGraph={routingGraphPreview} onNavigateOutbounds={() => selectTab('outbounds')}
       stagedRoutes={changes.routing} onStageRoute={stageRoute}
       onDirtyChange={setEditorDirty} />}
     {saved && !loadError && tab === 'presets' && <BlazeCorePresetsSection

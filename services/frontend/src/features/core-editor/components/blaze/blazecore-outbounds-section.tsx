@@ -19,7 +19,7 @@ import type { NativeEgressProtocol } from './native-egress-fields'
 import { BlazeCoreEgressHopDialog, type NativeHopSelection } from './blazecore-egress-hop-dialog'
 import type { NativeGroup, NativeRoutingGraph } from '@/features/core-editor/components/blaze/routing-links'
 import { $fetch } from '@/service/http'
-import type { BlazeGroupChange } from '@/features/core-editor/kit/blaze-document-draft'
+import type { BlazeGroupChange, BlazeNativeEntryChange } from '@/features/core-editor/kit/blaze-document-draft'
 import type { NativeTemplateType } from '@/features/nodes/components/native-editor-templates'
 
 type EgressCapabilities = {
@@ -42,13 +42,15 @@ type HopTopologyAction =
 
 /** Native client groups occupy the same Outbounds workspace as PasarGuard Xray. */
 export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, disableImmediateWrites, disableStaging,
-  stagedGroupPolicies, onStageGroupPolicy, onCreateTemplate,
+  draftGraph, stagedGroupPolicies, onStageGroupPolicy, onStageEntryRemove, onCreateTemplate,
   onNavigateRouting, onNavigatePresets, onDirtyChange, onSaved }: {
   configId: string
   sourceRevision: number
   canEdit: boolean
   disableImmediateWrites: boolean
   disableStaging: boolean
+  draftGraph: NativeRoutingGraph | null
+  onStageEntryRemove: (change: BlazeNativeEntryChange) => Promise<boolean>
   stagedGroupPolicies: Record<string, BlazeGroupChange>
   onStageGroupPolicy: (change: BlazeGroupChange, savedPolicy: { strategy: string; default: string | null }) => Promise<boolean>
   onCreateTemplate: (template: NativeTemplateType) => void
@@ -59,12 +61,12 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, d
   onSaved: () => void
 }) {
   const [savedGraph, setSavedGraph] = useState<NativeRoutingGraph | null>(null)
-  const graph = useMemo(() => savedGraph && ({
+  const graph = useMemo(() => draftGraph ?? (savedGraph && ({
     ...savedGraph, groups: savedGraph.groups.map(group => {
       const staged = stagedGroupPolicies[group.name]
       return staged ? { ...group, strategy: staged.strategy, default: staged.default } : group
     }),
-  }), [savedGraph, stagedGroupPolicies])
+  })), [draftGraph, savedGraph, stagedGroupPolicies])
   const directEdit = canEdit && !disableImmediateWrites
   const canStage = canEdit && !disableStaging
   const [capabilities, setCapabilities] = useState<EgressCapabilities | null>(null)
@@ -229,7 +231,7 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, d
           { key: 'details', label: tr('outboundDetailsTitle'),
             icon: <Eye className="size-4 shrink-0" aria-hidden />,
             onSelect: () => openGroup(group) },
-          ...(directEdit && !pending && graph?.revision === sourceRevision && (usage.get(group.name) ?? 0) === 0
+          ...(canStage && !pending && graph?.revision === sourceRevision && (usage.get(group.name) ?? 0) === 0
             ? [{ key: 'remove-group', label: tr('nativeEntryRemove'),
                 icon: <Trash2 className="size-4 shrink-0" aria-hidden />,
                 onSelect: () => { setSelected(null); setRemoveGroup(group.name) } }]
@@ -275,7 +277,7 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, d
             {canStage && selectedGroup.editable_policy && <Button variant="outline" size="sm" type="button"
               disabled={pending || graph?.revision !== sourceRevision}
               onClick={() => editGroupPolicy(selectedGroup)}>{tr('egressEditPolicy')}</Button>}
-            {directEdit && <Button type="button" size="sm" variant="outline"
+            {canStage && <Button type="button" size="sm" variant="outline"
               disabled={pending || graph?.revision !== sourceRevision || (usage.get(selectedGroup.name) ?? 0) > 0}
               onClick={() => { setSelected(null); setRemoveGroup(selectedGroup.name) }}>
               <Trash2 className="me-1.5 size-4" aria-hidden />{tr('nativeEntryRemove')}
@@ -356,14 +358,10 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, d
         <p className="text-xs text-muted-foreground">{tr('groupCredentialsProtected')}</p>
       </div>
     </CoreEditorFormDialog>}
-    <NativeEntryRemoveDialog configId={configId} revision={sourceRevision}
+    <NativeEntryRemoveDialog
       target={removeGroup ? { kind: 'group', name: removeGroup } : null}
-      onClose={() => setRemoveGroup(null)} onDeleted={() => {
-        setRemoveGroup(null)
-        setSelected(null)
-        void refresh()
-        onSaved()
-      }} />
+      onClose={() => { setRemoveGroup(null); setSelected(null) }}
+      onStage={target => onStageEntryRemove({ operation: 'native_entry_remove', ...target })} />
     <AlertDialog open={hopAction !== null} onOpenChange={open => { if (!open && !pending) setHopAction(null) }}>
       <AlertDialogContent><AlertDialogHeader>
         <AlertDialogTitle>{tr('egressHopConfirm')}</AlertDialogTitle>

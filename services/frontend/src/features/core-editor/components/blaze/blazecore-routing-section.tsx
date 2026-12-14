@@ -15,21 +15,22 @@ import { BlazeCoreRoutingTopology } from './blazecore-routing-topology'
 import type { NativeInboundRoute, NativeRoutingGraph } from './routing-links'
 
 /** A credential-free, PasarGuard-style routing-link editor for native BlazeCore. */
-export function BlazeCoreRoutingSection({ configId, revision, canEdit, saving, stagedRoutes,
+export function BlazeCoreRoutingSection({ configId, revision, canEdit, saving, draftGraph, stagedRoutes,
   onStageRoute, onDirtyChange, onNavigateOutbounds }: {
   configId: string
   revision: number
   canEdit: boolean
   saving: boolean
+  draftGraph: NativeRoutingGraph | null
   stagedRoutes: Record<string, BlazeRouteChange>
-  onStageRoute: (change: BlazeRouteChange, savedChoice: string) => void
+  onStageRoute: (change: BlazeRouteChange, savedChoice: string) => Promise<boolean>
   onDirtyChange: (dirty: boolean) => void
   onNavigateOutbounds: () => void
 }) {
   const { t } = useTranslation()
   const tr = (key: string, values?: Record<string, string | number>) => t(`coreEditor.blaze.${key}`, values)
   const [savedGraph, setSavedGraph] = useState<NativeRoutingGraph | null>(null)
-  const graph = useMemo(() => savedGraph && ({
+  const graph = useMemo(() => draftGraph ?? (savedGraph && ({
     ...savedGraph, inbounds: savedGraph.inbounds.map(item => {
       const staged = stagedRoutes[item.name]
       return staged ? {
@@ -37,7 +38,7 @@ export function BlazeCoreRoutingSection({ configId, revision, canEdit, saving, s
         missing_group: staged.mode === 'group' && !savedGraph.groups.some(group => group.name === staged.group_name),
       } : item
     }),
-  }), [savedGraph, stagedRoutes])
+  })), [draftGraph, savedGraph, stagedRoutes])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
   const [selected, setSelected] = useState<NativeInboundRoute | null>(null)
@@ -88,16 +89,16 @@ export function BlazeCoreRoutingSection({ configId, revision, canEdit, saving, s
   const validTarget = !!nativeRoutingUpdate(graph?.revision ?? 0, target, graph?.groups ?? [])
   const canSave = canEdit && !pending && !!selected && !!graph && graph.revision === revision && !loading && target !== baseline && validTarget
 
-  function stageRoute() {
+  async function stageRoute() {
     setConfirm(false)
     if (!canSave || !selected || !graph || !savedGraph) return
     const savedRoute = savedGraph.inbounds.find(item => item.name === selected.name)
     const body = nativeRoutingUpdate(graph.revision, target, graph.groups)
     if (!savedRoute || !body) return
-    onStageRoute({
+    const accepted = await onStageRoute({
       name: selected.name, mode: body.mode, group_name: body.group_name ?? null,
     }, nativeRoutingChoice(savedRoute))
-    setSelected(null)
+    if (accepted) setSelected(null)
   }
 
   return <section className="space-y-4" aria-label={tr('routeAria')}>

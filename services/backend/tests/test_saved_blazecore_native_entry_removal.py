@@ -123,6 +123,10 @@ def test_bound_native_listener_cannot_be_removed_without_detaching_block(tmp_pat
                                      insertion_mode="replace", target_pointer="/0/protocol/password")
                 assert bound["core_revision"] == 3
                 with pytest.raises(cores.SavedConfigurationError, match="Protected preset target"):
+                    await cores.preview_saved_editor_document(db, identifier, 3, entry_changes=[{
+                        "operation": "native_entry_remove", "kind": "listener", "name": "office",
+                    }])
+                with pytest.raises(cores.SavedConfigurationError, match="Protected preset target"):
                     await cores.remove_saved_native_entry(db, identifier, 3, "listener", "office")
                 await db.rollback()
                 changed = await detach(db, identifier, 3, block["id"])

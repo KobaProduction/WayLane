@@ -389,13 +389,50 @@ class EditorRealityUpdate(BaseModel):
     port: int = Field(strict=True, ge=1024, le=65535)
 
 
+class EditorWireguardPeerCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["wireguard_peer_create"]
+    name: str = Field(min_length=1, max_length=128)
+    public_key: str = Field(min_length=44, max_length=44)
+    allowed_ip: str = Field(min_length=3, max_length=64)
+    pre_shared_key: str | None = Field(default=None, min_length=44, max_length=44)
+
+
+class EditorWireguardPeerUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["wireguard_peer_update"]
+    name: str = Field(min_length=1, max_length=128)
+    index: int = Field(strict=True, ge=0, le=31)
+    allowed_ip: str = Field(min_length=3, max_length=64)
+    pre_shared_key: str | None = Field(default=None, min_length=44, max_length=44)
+    clear_pre_shared_key: bool = Field(default=False, strict=True)
+
+
+class EditorWireguardPeerRemove(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["wireguard_peer_remove"]
+    name: str = Field(min_length=1, max_length=128)
+    index: int = Field(strict=True, ge=0, le=31)
+
+
 EditorInboundChange = Annotated[
     EditorLocalProxyCreate | EditorLocalProxyUpdate |
     EditorXhttpCreate | EditorXhttpUpdate |
     EditorWireguardCreate | EditorWireguardUpdate |
-    EditorRealityCreate | EditorRealityUpdate,
+    EditorRealityCreate | EditorRealityUpdate |
+    EditorWireguardPeerCreate | EditorWireguardPeerUpdate | EditorWireguardPeerRemove,
     Field(discriminator="operation"),
 ]
+
+
+class EditorNativeEntryRemove(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["native_entry_remove"]
+    kind: Literal["listener", "group"]
+    name: str = Field(min_length=1, max_length=128)
+
+
+EditorEntryChange = Annotated[EditorNativeEntryRemove, Field(discriminator="operation")]
 
 
 class EditorDocumentInput(BaseModel):
@@ -404,7 +441,8 @@ class EditorDocumentInput(BaseModel):
     expected_revision: int = Field(strict=True, ge=1)
     name: str | None = Field(default=None, min_length=1, max_length=128)
     protected_entries: list[dict] | None = Field(default=None, max_length=32)
-    inbound_changes: list[EditorInboundChange] = Field(default_factory=list, max_length=32)
+    inbound_changes: list[EditorInboundChange] = Field(default_factory=list, max_length=64)
+    entry_changes: list[EditorEntryChange] = Field(default_factory=list, max_length=32)
     routing_links: list[EditorRoutingLinkInput] = Field(default_factory=list, max_length=32)
     group_policies: list[EditorGroupPolicyInput] = Field(default_factory=list, max_length=32)
 
@@ -1128,6 +1166,7 @@ async def save_blazecore_editor_document(
             db, str(config_id), body.expected_revision, name=body.name,
             protected_entries=body.protected_entries,
             inbound_changes=[item.model_dump(mode="python") for item in body.inbound_changes],
+            entry_changes=[item.model_dump() for item in body.entry_changes],
             routing_links=[item.model_dump() for item in body.routing_links],
             group_policies=[item.model_dump() for item in body.group_policies],
         )
@@ -1152,6 +1191,7 @@ async def preview_blazecore_editor_document(
         return await application.preview_saved_editor_document(
             db, str(config_id), body.expected_revision,
             inbound_changes=[item.model_dump(mode="python") for item in body.inbound_changes],
+            entry_changes=[item.model_dump() for item in body.entry_changes],
             routing_links=[item.model_dump() for item in body.routing_links],
             group_policies=[item.model_dump() for item in body.group_policies],
         )

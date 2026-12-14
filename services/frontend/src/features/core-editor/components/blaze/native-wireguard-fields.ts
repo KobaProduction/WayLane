@@ -14,6 +14,21 @@ export type WireGuardListener = {
   amnezia: NativeAwg | null
 }
 
+export type NativeWireGuardPeer = {
+  index: number
+  allowed_ip: string
+  has_pre_shared_key: boolean
+  preset_fields: ('wg.peer_public_key' | 'wg.pre_shared_key')[]
+}
+
+export type NativeWireGuardPeerInventory = {
+  revision: number
+  name: string
+  peer_count: number
+  editable: boolean
+  peers: NativeWireGuardPeer[]
+}
+
 export type NativeWgDraft = {
   name: string
   bindHost: string

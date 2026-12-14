@@ -1,6 +1,6 @@
 import type { RealityListener } from './native-reality-fields'
 import type { ProxyEntry } from './local-proxy-editor'
-import type { WireGuardListener } from './native-wireguard-fields'
+import type { NativeWireGuardPeerInventory, WireGuardListener } from './native-wireguard-fields'
 import type { XhttpListener } from './xhttp-editor'
 
 export type NativeTlsListener = { name: string; target_count: number; bindable_count: number }
@@ -10,6 +10,7 @@ export type NativeInboundSnapshot = {
   proxies: ProxyEntry[]
   xhttp: XhttpListener[]
   wireguard: WireGuardListener[]
+  wireguard_peers: NativeWireGuardPeerInventory[]
   reality: RealityListener[]
   tls: NativeTlsListener[]
 }
@@ -42,11 +43,13 @@ export function nativeInboundSnapshotFromProtectedEntries(
     proxies: new Map(base.proxies.map(item => [item.name, item])),
     xhttp: new Map(base.xhttp.map(item => [item.name, item])),
     wireguard: new Map(base.wireguard.map(item => [item.name, item])),
+    wireguardPeers: new Map(base.wireguard_peers.map(item => [item.name, item])),
     reality: new Map(base.reality.map(item => [item.name, item])),
   }
   const proxies: ProxyEntry[] = []
   const xhttp: XhttpListener[] = []
   const wireguard: WireGuardListener[] = []
+  const wireguardPeers: NativeWireGuardPeerInventory[] = []
   const reality: RealityListener[] = []
 
   for (const entry of entries) {
@@ -82,7 +85,27 @@ export function nativeInboundSnapshotFromProtectedEntries(
       const address = nativeAddress(entry.address, {
         host: old?.bind_host ?? '0.0.0.0', port: old?.port ?? 0,
       })
-      const peers = Array.isArray(protocol.peers) ? protocol.peers.length : old?.peer_count ?? 0
+      const peerInventory = previous.wireguardPeers.get(name)
+      const hasPeerArray = Array.isArray(protocol.peers)
+      const peerSource: unknown[] = Array.isArray(protocol.peers) ? protocol.peers : []
+      const peers = hasPeerArray ? peerSource.length : old?.peer_count ?? 0
+      const peerItems = hasPeerArray ? peerSource.map((value, index) => {
+        const previousPeer = peerInventory?.peers.find(peer => peer.index === index)
+        const peer = nativeRecord(value) ? value : {}
+        const allowed = Array.isArray(peer.allowed_ips) ? peer.allowed_ips[0] : undefined
+        const protectedPsk = protectedValue(peer.pre_shared_key)
+        return {
+          index,
+          allowed_ip: typeof allowed === 'string' ? allowed : previousPeer?.allowed_ip ?? '',
+          has_pre_shared_key: typeof peer.pre_shared_key === 'string' ? peer.pre_shared_key.length > 0
+            : protectedPsk ? previousPeer?.has_pre_shared_key ?? false : false,
+          preset_fields: previousPeer?.preset_fields ?? [],
+        }
+      }) : peerInventory?.peers ?? []
+      wireguardPeers.push({
+        revision: base.revision, name, editable: peerInventory?.editable ?? false,
+        peer_count: peers, peers: peerItems,
+      })
       const hasPrivateKey = typeof protocol.private_key === 'string'
         ? protocol.private_key.length > 0
         : protectedValue(protocol.private_key) ? old?.has_private_key ?? false : false
@@ -121,7 +144,7 @@ export function nativeInboundSnapshotFromProtectedEntries(
     }
   }
 
-  return { ...base, proxies, xhttp, wireguard, reality }
+  return { ...base, proxies, xhttp, wireguard, wireguard_peers: wireguardPeers, reality }
 }
 
 export type NativeInboundRow = {

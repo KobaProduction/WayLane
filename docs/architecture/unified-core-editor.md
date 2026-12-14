@@ -46,22 +46,33 @@
   Неизвестные нативные поля сохраняются, секреты не публикуются, работающий
   Node не изменяется. Общий Discard возвращает исходный документ и отменяет
   изменения всех подключённых разделов.
+- WireGuard peer add/edit/delete теперь являются typed inbound-командами
+  общего Draft. Preview возвращает согласованный список peers с AllowedIPs,
+  PSK-индикаторами и доступными preset slots; приватные/public keys не
+  раскрываются. Изменение AllowedIPs, PSK и удаление peer проверяются
+  существующим нативным адаптером. Нельзя удалить последнего peer, нарушить
+  маски/пересечения или сдвинуть защищённую preset-привязку.
+- Удаление named listener и egress group также проходит через общий Draft.
+  Команды удаления применяются **после** staged routing changes, поэтому
+  переназначение inbound на DIRECT/другую группу и удаление прежней группы
+  могут войти в один preview и один Save. Ссылки на группу, preset bindings и
+  публикации XHTTP по-прежнему проверяются Backend и fail closed.
 - Визуальные операции, которые пока ещё используют прямые API, блокируются
   при несохранённом общем Draft, чтобы не обойти его CAS. Это относится к
-  WG peer mutations, удалению native entries, привязкам пресетов, операциям
-  с egress hops и Anti-DPI, а также append/replace Native JSON.
+  привязкам пресетов, операциям с egress hops/paths и Anti-DPI, а также
+  append/replace Native JSON.
 
-**Незавершённое объединение:** WG peer add/edit/delete, удаление listener/group,
-пресеты, управление egress hops/цепочками и Anti-DPI пока не входят в общий
-набор typed document operations. Эти операции нужно перевести в тот же Draft
-и preview/save contract, переиспользуя существующие формы и нативные адаптеры.
-Не создавать параллельный editor или универсальную форму для всех протоколов.
+**Незавершённое объединение:** привязки пресетов, управление egress
+hops/цепочками и Anti-DPI, Native append/replace пока не входят в общий набор
+typed document operations. Их нужно перевести в тот же Draft и preview/save
+contract, переиспользуя существующие формы и нативные адаптеры. Не создавать
+параллельный editor или универсальную форму для всех протоколов.
 
 Локальная проверка текущего этапа: профильные Backend integration-тесты,
 Frontend Core Editor suite, TypeScript, Vite production build и Ruff. В браузере
-повторно проверен общий Save метаданных документа; действия открытия отдельных
-типизированных форм через меню не удалось полноценно пройти. Полная браузерная
-приёмка этих форм, Node/traffic acceptance и deployment ещё не подтверждены.
+проверены общий Save документа и загрузка разделов Outbounds/Routing. Полная
+сквозная браузерная проверка typed peer/removal dialogs, Node/traffic acceptance
+и deployment ещё не подтверждены.
 
 ## Цель
 

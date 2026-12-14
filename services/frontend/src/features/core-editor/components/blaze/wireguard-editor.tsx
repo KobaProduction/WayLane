@@ -14,17 +14,14 @@ import { Switch } from '@/components/ui/switch'
 import { CoreEditorFormDialog } from '@/features/core-editor/components/shared/core-editor-form-dialog'
 import { WireGuardPresharedKeyInput } from '@/features/core-editor/components/shared/wireguard-psk-input'
 import { generateWireGuardKeyPair, getWireGuardPublicKey } from '@/utils/wireguard'
-import { $fetch } from '@/service/http'
 import {
   initialNativeWgDraft, nativeWgDraftValid, nativeWgObfuscation, nativeWgRequest,
-  nativeWireGuardCidr, nativeWireGuardKey, NATIVE_AWG_NUMBER_FIELDS, type WireGuardListener,
+  nativeWireGuardCidr, nativeWireGuardKey, NATIVE_AWG_NUMBER_FIELDS,
+  type NativeWireGuardPeer, type NativeWireGuardPeerInventory, type WireGuardListener,
 } from './native-wireguard-fields'
 
 export type { WireGuardListener } from './native-wireguard-fields'
 
-type Peer = { index: number; allowed_ip: string; has_pre_shared_key: boolean;
-  preset_fields: NativeWireGuardPeerPresetField[] }
-type PeerInventory = { revision: number; name: string; peer_count: number; editable: boolean; peers: Peer[] }
 type PeerDraft = {
   index: number | null
   allowedIp: string
@@ -36,16 +33,16 @@ type PeerDraft = {
 }
 
 /** PasarGuard editor form for native WG/AWG; existing keys and peers are write-only. */
-export function BlazeCoreWireGuardDialog({ configId, revision, item, newAmnezia, onClose, onSaved,
-  onStage, allowPeerOperations, onDirtyChange, onBindPeerPreset }: {
-  configId: string
+export function BlazeCoreWireGuardDialog({ revision, item, newAmnezia, peerInventory, onClose,
+  onStage, allowPeerOperations, allowPresetBinding, onDirtyChange, onBindPeerPreset }: {
   revision: number
   item: WireGuardListener | 'new'
   newAmnezia?: boolean
+  peerInventory: NativeWireGuardPeerInventory | null
   onClose: () => void
-  onSaved: () => void
   onStage: (change: BlazeInboundChange) => Promise<boolean>
   allowPeerOperations: boolean
+  allowPresetBinding: boolean
   onDirtyChange: (dirty: boolean) => void
   onBindPeerPreset: (name: string, peerIndex: number, field: NativeWireGuardPeerPresetField) => void
 }) {
@@ -54,11 +51,8 @@ export function BlazeCoreWireGuardDialog({ configId, revision, item, newAmnezia,
   const [baseline] = useState(() => initialNativeWgDraft(item, newAmnezia))
   const [draft, setDraft] = useState(baseline)
   const [saving, setSaving] = useState(false)
-  const [peerInventory, setPeerInventory] = useState<PeerInventory | null>(null)
-  const [peerLoading, setPeerLoading] = useState(false)
-  const [peerError, setPeerError] = useState(false)
   const [peerDraft, setPeerDraft] = useState<PeerDraft | null>(null)
-  const [removingPeer, setRemovingPeer] = useState<Peer | null>(null)
+  const [removingPeer, setRemovingPeer] = useState<NativeWireGuardPeer | null>(null)
   const isNew = item === 'new'
   const formDirty = JSON.stringify(draft) !== JSON.stringify(baseline)
   const peerDirty = !!peerDraft && (peerDraft.allowedIp !== peerDraft.originalAllowedIp ||
@@ -69,21 +63,6 @@ export function BlazeCoreWireGuardDialog({ configId, revision, item, newAmnezia,
   useEffect(() => () => { onDirtyChange(false) }, [onDirtyChange])
   const valid = nativeWgDraftValid(draft, isNew)
   const canSave = !saving && valid && !peerDirty && (isNew || formDirty)
-  const url = `/api/core-configurations/blazecore/${configId}/wireguard-listeners`
-  const peersUrl = !isNew ? `${url}/${encodeURIComponent(item.name)}/peers` : ''
-
-  useEffect(() => {
-    if (isNew) return
-    let cancelled = false
-    setPeerLoading(true)
-    setPeerError(false)
-    void $fetch<PeerInventory>(peersUrl, { retry: 0 })
-      .then(result => { if (!cancelled) setPeerInventory(result) })
-      .catch(() => { if (!cancelled) setPeerError(true) })
-      .finally(() => { if (!cancelled) setPeerLoading(false) })
-    return () => { cancelled = true }
-  }, [isNew, peersUrl])
-
   const peerRevisionMatches = peerInventory?.revision === revision
   const canEditPeers = allowPeerOperations && !isNew && !saving && !formDirty && !!peerInventory?.editable && peerRevisionMatches
   const canSavePeer = !!peerDraft && canEditPeers && nativeWireGuardCidr(peerDraft.allowedIp, true)
@@ -102,36 +81,34 @@ export function BlazeCoreWireGuardDialog({ configId, revision, item, newAmnezia,
   }
 
   async function savePeer() {
-    if (!peerDraft || !canSavePeer || !peerRevisionMatches) return
+    if (!peerDraft || !canSavePeer || !peerRevisionMatches || isNew) return
     setSaving(true)
     try {
-      const body = { expected_revision: revision, allowed_ip: peerDraft.allowedIp,
-        ...(peerDraft.index === null ? { public_key: peerDraft.publicKey } : {}),
-        ...(peerDraft.presharedKey ? { pre_shared_key: peerDraft.presharedKey } : {}),
-        ...(peerDraft.clearPresharedKey ? { clear_pre_shared_key: true } : {}),
+      const change: BlazeInboundChange = peerDraft.index === null
+        ? { operation: 'wireguard_peer_create', name: item.name, allowed_ip: peerDraft.allowedIp,
+            public_key: peerDraft.publicKey,
+            ...(peerDraft.presharedKey ? { pre_shared_key: peerDraft.presharedKey } : {}) }
+        : { operation: 'wireguard_peer_update', name: item.name, index: peerDraft.index,
+            allowed_ip: peerDraft.allowedIp,
+            ...(peerDraft.presharedKey ? { pre_shared_key: peerDraft.presharedKey } : {}),
+            ...(peerDraft.clearPresharedKey ? { clear_pre_shared_key: true } : {}) }
+      if (await onStage(change)) {
+        toast.success(tr('draftStaged'))
+        setPeerDraft(null)
       }
-      if (peerDraft.index === null) await $fetch(peersUrl, { method: 'POST', body })
-      else await $fetch(`${peersUrl}/${peerDraft.index}`, { method: 'PATCH', body })
-      toast.success(tr('wgPeerSaved'))
-      setPeerDraft(null)
-      onClose()
-      onSaved()
-    } catch (reason) {
-      toast.error((reason as { status?: number }).status === 409 ? tr('wgConflict') : tr('wgPeerError'))
     } finally { setSaving(false) }
   }
 
   async function removePeer() {
-    if (!removingPeer || !canEditPeers || (peerInventory?.peer_count ?? 0) <= 1) return
+    if (!removingPeer || !canEditPeers || (peerInventory?.peer_count ?? 0) <= 1 || isNew) return
     setSaving(true)
     try {
-      await $fetch(`${peersUrl}/${removingPeer.index}?expected_revision=${revision}`, { method: 'DELETE' })
-      toast.success(tr('wgPeerRemoved'))
-      setRemovingPeer(null)
-      onClose()
-      onSaved()
-    } catch (reason) {
-      toast.error((reason as { status?: number }).status === 409 ? tr('wgConflict') : tr('wgPeerError'))
+      if (await onStage({
+        operation: 'wireguard_peer_remove', name: item.name, index: removingPeer.index,
+      })) {
+        toast.success(tr('draftStaged'))
+        setRemovingPeer(null)
+      }
     } finally { setSaving(false) }
   }
 
@@ -224,12 +201,10 @@ export function BlazeCoreWireGuardDialog({ configId, revision, item, newAmnezia,
             <p className="text-xs text-muted-foreground">{tr('wgPeersDescription')}</p>
           </div>
           <div className="flex gap-2">
-            <Button type="button" size="sm" variant="outline" disabled={!canEditPeers || !!peerDraft}
+            <Button type="button" size="sm" variant="outline" disabled={!canEditPeers || !!peerDraft || (peerInventory?.peer_count ?? 0) >= 32}
               onClick={() => beginPeer(null)}><Plus className="me-2 size-4" aria-hidden />{tr('wgPeerAdd')}</Button>
           </div>
         </div>
-        {peerLoading && <p role="status" className="text-xs text-muted-foreground">{tr('wgPeersLoading')}</p>}
-        {peerError && <p role="alert" className="text-xs text-destructive">{tr('wgPeersLoadError')}</p>}
         {peerInventory && <>
           {!peerInventory.editable && <p role="status" className="text-xs text-muted-foreground">{tr('wgPeersCustomPolicy')}</p>}
           {!peerRevisionMatches && <p role="alert" className="text-xs text-destructive">{tr('wgConflict')}</p>}
@@ -248,7 +223,7 @@ export function BlazeCoreWireGuardDialog({ configId, revision, item, newAmnezia,
               {peer.preset_fields?.length > 0 && <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button type="button" variant="outline" size="sm"
-                    disabled={!canEditPeers || !!peerDraft} aria-label={`${tr('presetLinkToField')} · ${tr('wgPeerNumber', { number: peer.index + 1 })}`}>
+                    disabled={!allowPresetBinding || !canEditPeers || !!peerDraft} aria-label={`${tr('presetLinkToField')} · ${tr('wgPeerNumber', { number: peer.index + 1 })}`}>
                     {tr('presetLinkToField')}
                   </Button>
                 </DropdownMenuTrigger>
