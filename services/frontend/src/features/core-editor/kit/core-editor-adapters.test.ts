@@ -68,6 +68,18 @@ test('Xray, WireGuard and BlazeCore enter one route and share one editor workspa
   }
 })
 
+test('shared tabs use roving focus and arrow/Home/End activation for LTR and RTL', () => {
+  const tabs = source('components/shell/core-section-sidebar.tsx')
+  assert.ok(tabs.includes('role="tablist"'))
+  assert.ok(tabs.includes('onKeyDown={handleTabKeyDown}'))
+  assert.ok(tabs.includes('tabIndex={selected ? 0 : -1}'))
+  assert.ok(tabs.includes("'[role=\"tab\"]:not(:disabled)'"))
+  for (const key of ['ArrowRight', 'ArrowLeft', 'Home', 'End']) assert.ok(tabs.includes(key))
+  assert.ok(tabs.includes("getComputedStyle(event.currentTarget).direction === 'rtl'"))
+  assert.ok(tabs.includes('tabs[next].focus()'))
+  assert.ok(tabs.includes('tabs[next].click()'))
+})
+
 test('WireGuard PSK generator is reused by three engine forms, without exposing keys in preset metadata', () => {
   const control = source('components/shared/wireguard-psk-input.tsx')
   assert.ok(control.includes('generateWireGuardPresharedKey'))

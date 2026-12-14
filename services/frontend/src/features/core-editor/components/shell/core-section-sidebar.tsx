@@ -6,7 +6,7 @@ import { useCoreEditorStore } from '@/features/core-editor/state/core-editor-sto
 import { CORE_EDITOR_ADAPTERS } from '@/features/core-editor/kit/core-editor-adapters'
 import { CoreEditorViewSwitch } from './core-editor-view-switch'
 import { useTranslation } from 'react-i18next'
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import type { LucideIcon } from 'lucide-react'
 
 /** Horizontal section tabs — same spacing and triggers as `_dashboard.nodes` primary tabs. */
@@ -53,13 +53,30 @@ export function CoreEditorSectionTabs({ items, active, onSelect, label, classNam
   className?: string
   modeSwitch?: ReactNode
 }) {
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey ||
+        !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+    const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'))
+    const target = event.target instanceof Element ? event.target.closest('[role="tab"]') : null
+    const current = tabs.findIndex(tab => tab === target)
+    if (current < 0 || !tabs.length) return
+    event.preventDefault()
+    const rtl = getComputedStyle(event.currentTarget).direction === 'rtl'
+    const step = event.key === 'ArrowRight' ? (rtl ? -1 : 1) : (rtl ? 1 : -1)
+    const next = event.key === 'Home' ? 0
+      : event.key === 'End' ? tabs.length - 1
+        : (current + step + tabs.length) % tabs.length
+    tabs[next].focus()
+    tabs[next].click()
+  }
+
   return <div className={cn('flex w-full items-center border-b px-4', className)}>
-    <div className="scrollbar-none flex min-w-0 flex-1 overflow-x-auto" role="tablist" aria-label={label}>
+    <div className="scrollbar-none flex min-w-0 flex-1 overflow-x-auto" role="tablist" aria-label={label} onKeyDown={handleTabKeyDown}>
       {items.map(item => {
         const Icon = item.icon
         const selected = item.id === active
         return <button key={item.id} type="button" role="tab" aria-selected={selected}
-          disabled={item.disabled} onClick={() => onSelect(item.id)}
+          tabIndex={selected ? 0 : -1} disabled={item.disabled} onClick={() => onSelect(item.id)}
           className={cn('relative shrink-0 px-3 py-2 text-sm font-medium transition-colors disabled:opacity-50',
             selected ? 'border-primary text-foreground border-b-2' : 'text-muted-foreground hover:text-foreground')}>
           <span className="flex items-center gap-1.5 whitespace-nowrap">

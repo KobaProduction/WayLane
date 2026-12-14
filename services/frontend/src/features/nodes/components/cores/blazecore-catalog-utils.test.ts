@@ -1,5 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { canAccessRoute, hasPermission } from '@/utils/rbac'
+import type { AdminDetails } from '@/service/api'
 import { filterSavedDocuments, isSavedBlazeCoreId, savedBlazeCoreEditorUrl, selectSavedDocument } from './blazecore-catalog-utils'
 
 const docs = [
@@ -22,6 +25,24 @@ test('saved editor direct links preserve engine context when switching documents
   const closed = selectSavedDocument(opened, null)
   assert.equal(closed.toString(), 'engine=blazecore&origin=node')
   assert.equal(before.get('config'), 'old')
+})
+
+test('read-only catalog shows safe metadata without navigating into update-protected editor APIs', () => {
+  const viewer = { status: 'active', role: { is_owner: false, permissions: {
+    cores: { read: true },
+  } } } as unknown as AdminDetails
+  assert.equal(hasPermission(viewer, 'cores', 'read'), true)
+  assert.equal(hasPermission(viewer, 'cores', 'update'), false)
+  assert.equal(canAccessRoute(viewer, '/nodes/cores'), true)
+  assert.equal(canAccessRoute(viewer, '/nodes/cores/73213a45-2195-457c-adea-deead27c02b4'), false)
+
+  const catalog = readFileSync('src/features/nodes/components/cores/blazecore-saved-catalog.tsx', 'utf8')
+  assert.ok(catalog.includes('!canEdit && <details'))
+  assert.ok(catalog.includes('item.native_summary.names?.map'))
+  assert.ok(catalog.includes('{canEdit && <Button'))
+  assert.ok(catalog.includes('{canReadNodes && canEdit && <DropdownMenuItem onSelect={onUsage}>'))
+  assert.ok(catalog.includes('if (canEdit) openConfig(created.id)'))
+  assert.ok(catalog.includes('if (canEdit) openConfig(result.id)'))
 })
 
 test('canonical shared Core editor dispatch accepts only native UUID document IDs', () => {

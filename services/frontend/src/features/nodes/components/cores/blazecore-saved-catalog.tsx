@@ -35,17 +35,26 @@ function DocumentRow({ item, canEdit, canCopy, canDelete, canReadNodes, onOpen, 
 }) {
   return <div className="flex min-w-0 flex-col gap-3 border-b px-3 py-3 last:border-b-0 hover:bg-muted/20 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
     <div className="min-w-0 flex-1">
-      <button type="button" className="max-w-full text-start font-medium text-foreground hover:text-primary hover:underline underline-offset-2 focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" onClick={onOpen}>
+      {canEdit ? <button type="button" className="max-w-full text-start font-medium text-foreground hover:text-primary hover:underline underline-offset-2 focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" onClick={onOpen}>
         <span className="break-words">{item.name}</span>
-      </button>
+      </button> : <span className="break-words font-medium">{item.name}</span>}
       <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
         <span>BlazeCore</span>
         <span className="tabular-nums">Ревизия v{item.revision}</span>
         <span className="tabular-nums">Inbound: {item.native_summary?.listener_count ?? 0}</span>
       </div>
+      {!canEdit && <details className="mt-2 text-sm">
+        <summary className="w-fit cursor-pointer rounded-sm text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">Просмотреть сведения</summary>
+        <div className="mt-2 space-y-2 rounded-md border p-3 text-muted-foreground">
+          <p>Доступны только метаданные. Для защищённых нативных полей требуется право на редактирование Core.</p>
+          {(item.native_summary?.names ?? []).length > 0
+            ? <ul className="list-inside list-disc break-all">{item.native_summary.names?.map(name => <li key={name}>{name}</li>)}</ul>
+            : <p>Именованных listener’ов нет.</p>}
+        </div>
+      </details>}
     </div>
     <div className="flex shrink-0 items-center gap-1 self-end sm:self-auto">
-      <Button type="button" variant="outline" size="sm" onClick={onOpen}>{canEdit ? 'Открыть редактор' : 'Просмотреть'}</Button>
+      {canEdit && <Button type="button" variant="outline" size="sm" onClick={onOpen}>Открыть редактор</Button>}
       {(canEdit || canCopy || canDelete || canReadNodes) && <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button type="button" variant="ghost" size="icon" aria-label={`Действия с конфигурацией ${item.name}`}>
@@ -53,7 +62,7 @@ function DocumentRow({ item, canEdit, canCopy, canDelete, canReadNodes, onOpen, 
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          {canReadNodes && <DropdownMenuItem onSelect={onUsage}><Users className="size-4" />Где используется</DropdownMenuItem>}
+          {canReadNodes && canEdit && <DropdownMenuItem onSelect={onUsage}><Users className="size-4" />Где используется</DropdownMenuItem>}
           {canReadNodes && <DropdownMenuItem asChild><Link to="/nodes"><Server className="size-4" />Перейти к серверам</Link></DropdownMenuItem>}
           {(canReadNodes && (canEdit || canCopy || canDelete)) && <DropdownMenuSeparator />}
           {canEdit && <DropdownMenuItem onSelect={() => onAction('rename')}><Pencil className="size-4" />Переименовать</DropdownMenuItem>}
@@ -121,7 +130,7 @@ export default function BlazeCoreSavedCatalog() {
       setCreateMode(null)
       toast.success('Конфигурация сохранена в каталоге, без изменения Node.')
       await load()
-      openConfig(created.id)
+      if (canEdit) openConfig(created.id)
     } catch { toast.error('Не удалось создать документ. Проверьте имя и исходный профиль.') }
     finally { setSaving(false) }
   }
@@ -140,7 +149,7 @@ export default function BlazeCoreSavedCatalog() {
           method: 'POST', body: { expected_revision: item.revision, name: actionName.trim() },
         })
         await load()
-        openConfig(result.id)
+        if (canEdit) openConfig(result.id)
       } else if (kind === 'rename') {
         await $fetch(`${library}/${item.id}`, { method: 'PATCH', body: { expected_revision: item.revision, name: actionName.trim() } })
         await load()
