@@ -8,8 +8,8 @@ import PageHeader from '@/components/layout/page-header'
 import { BlazeCorePresetsSection } from '@/features/core-editor/components/blaze/blazecore-presets-section'
 import { CORE_EDITOR_ADAPTERS } from '@/features/core-editor/kit/core-editor-adapters'
 import { EMPTY_BLAZE_DOCUMENT_CHANGES, blazeEditorDocumentPayload, hasBlazeDocumentChanges,
-  stageBlazeGroup, stageBlazeRoute, type BlazeDocumentChanges, type BlazeGroupChange,
-  type BlazeRouteChange } from '@/features/core-editor/kit/blaze-document-draft'
+  stageBlazeGroup, stageBlazeInbound, stageBlazeRoute, type BlazeDocumentChanges,
+  type BlazeGroupChange, type BlazeInboundChange, type BlazeRouteChange } from '@/features/core-editor/kit/blaze-document-draft'
 import type { NativeWireGuardPeerPresetField } from '@/features/core-editor/kit/native-preset-slots'
 import { CoreEditorViewSwitch } from '@/features/core-editor/components/shell/core-editor-view-switch'
 import type { BlazeCoreSection } from '@/features/core-editor/kit/core-section-nav'
@@ -21,6 +21,7 @@ import { toast } from 'sonner'
 import { CoreEditorWorkspace } from '@/features/core-editor/components/shell/core-editor-workspace'
 import { CoreEditorSectionTabs } from '@/features/core-editor/components/shell/core-section-sidebar'
 import { BlazeCoreInboundsSection } from '@/features/core-editor/components/blaze/blazecore-inbounds-section'
+import type { NativeInboundSnapshot } from '@/features/core-editor/components/blaze/inbound-list'
 import { BlazeCoreRoutingSection } from '@/features/core-editor/components/blaze/blazecore-routing-section'
 import { useAdmin } from '@/hooks/use-admin'
 import { $fetch } from '@/service/http'
@@ -63,23 +64,26 @@ export default function BlazeCoreEditorAdapter() {
   const [nameDraft, setNameDraft] = useState('')
   const [savingDocument, setSavingDocument] = useState(false)
   const [changes, setChanges] = useState<BlazeDocumentChanges>(EMPTY_BLAZE_DOCUMENT_CHANGES)
-  const [protectedSnapshot, setProtectedSnapshot] = useState<{ revision: number; text: string } | null>(null)
+  const [protectedOriginal, setProtectedOriginal] = useState<{ revision: number; text: string } | null>(null)
+  const [protectedBase, setProtectedBase] = useState<{ revision: number; text: string } | null>(null)
   const [protectedDraft, setProtectedDraft] = useState('[]')
-  const protectedDirty = protectedSnapshot !== null && protectedDraft !== protectedSnapshot.text
+  const [inboundPreview, setInboundPreview] = useState<NativeInboundSnapshot | null>(null)
+  const [previewing, setPreviewing] = useState(false)
+  const protectedJsonDirty = protectedBase !== null && protectedDraft !== protectedBase.text
   const protectedEntries = useMemo(() => {
-    if (!protectedDirty) return null
+    if (!protectedJsonDirty) return null
     try {
       const parsed = CORE_EDITOR_ADAPTERS.blazecore.parseDocument(JSON.parse(protectedDraft))
       return parsed.ok ? parsed.model : null
     } catch { return null }
-  }, [protectedDirty, protectedDraft])
+  }, [protectedJsonDirty, protectedDraft])
   const stagedDirty = hasBlazeDocumentChanges(changes)
   const lastVisualTab = useRef<BlazeCoreSection>('inbounds')
   useEffect(() => { if (tab !== 'advanced') lastVisualTab.current = tab }, [tab])
   const nameTouched = useRef(false)
   const nameDirty = saved !== null && nameDraft !== saved.name
-  const dirty = nameDirty || stagedDirty || protectedDirty
-  const navigationDirty = dirty || editorDirty
+  const dirty = nameDirty || stagedDirty || protectedJsonDirty
+  const navigationDirty = dirty || editorDirty || previewing
   const [assignments, setAssignments] = useState<Assignment[]>([])
   const [assignmentsLoading, setAssignmentsLoading] = useState(false)
   const [assignmentsError, setAssignmentsError] = useState(false)
@@ -91,7 +95,9 @@ export default function BlazeCoreEditorAdapter() {
     try {
       const next = await $fetch<Saved>(url)
       setSaved(next)
-      setProtectedSnapshot(previous => previous?.revision === next.revision ? previous : null)
+      setProtectedOriginal(previous => previous?.revision === next.revision ? previous : null)
+      setProtectedBase(previous => previous?.revision === next.revision ? previous : null)
+      setInboundPreview(null)
       if (!nameTouched.current) setNameDraft(next.name)
     }
     catch { setLoadError(true) }
@@ -112,7 +118,7 @@ export default function BlazeCoreEditorAdapter() {
 
 
   function selectTab(next: string) {
-    if (editorDirty || savingDocument || next === tab) return
+    if (editorDirty || savingDocument || previewing || next === tab) return
     setParams(previous => {
       const query = new URLSearchParams(previous)
       if (next !== 'inbounds') query.set('tab', next)
@@ -208,28 +214,66 @@ export default function BlazeCoreEditorAdapter() {
   }
 
   const acceptProtectedSnapshot = useCallback((revision: number, text: string) => {
-    setProtectedSnapshot({ revision, text })
+    const snapshot = { revision, text }
+    setProtectedOriginal(previous => previous?.revision === revision ? previous : snapshot)
+    setProtectedBase(snapshot)
     setProtectedDraft(text)
   }, [])
   const stageRoute = useCallback((change: BlazeRouteChange, savedChoice: string) => {
     setChanges(previous => stageBlazeRoute(previous, change, savedChoice))
   }, [])
-  const stageGroup = useCallback((change: BlazeGroupChange, savedPolicy: { strategy: string; default: string | null }) => {
-    setChanges(previous => stageBlazeGroup(previous, change, savedPolicy))
-  }, [])
+  const previewDocumentChanges = useCallback(async (nextChanges: BlazeDocumentChanges): Promise<boolean> => {
+    if (!saved || !canEdit || previewing) return false
+    if (protectedJsonDirty) {
+      toast.error(tr('draftJsonConflict'))
+      return false
+    }
+    setPreviewing(true)
+    try {
+      const preview = await $fetch<{
+        revision: number
+        base_protected_entries: Record<string, unknown>[]
+        protected_entries: Record<string, unknown>[]
+        inbounds: NativeInboundSnapshot
+      }>(url + '/editor-document/preview', {
+        method: 'POST',
+        body: blazeEditorDocumentPayload(saved.revision, null, nextChanges, null),
+      })
+      const baseText = JSON.stringify(preview.base_protected_entries, null, 2)
+      const draftText = JSON.stringify(preview.protected_entries, null, 2)
+      setChanges(nextChanges)
+      setProtectedOriginal(previous => previous?.revision === preview.revision
+        ? previous : { revision: preview.revision, text: baseText })
+      setProtectedBase({ revision: preview.revision, text: draftText })
+      setProtectedDraft(draftText)
+      setInboundPreview(preview.inbounds)
+      return true
+    } catch (reason) {
+      toast.error((reason as { status?: number }).status === 409
+        ? tr('nativeConflict') : tr('nativeError'))
+      return false
+    } finally { setPreviewing(false) }
+  }, [saved, canEdit, previewing, protectedJsonDirty, url, tr])
+
+  const stageInbound = useCallback((change: BlazeInboundChange) =>
+    previewDocumentChanges(stageBlazeInbound(changes, change)), [previewDocumentChanges, changes])
+  const stageGroup = useCallback((change: BlazeGroupChange, savedPolicy: { strategy: string; default: string | null }) =>
+    previewDocumentChanges(stageBlazeGroup(changes, change, savedPolicy)), [previewDocumentChanges, changes])
 
   function discardDocument() {
-    if (!saved || savingDocument || editorDirty) return
+    if (!saved || savingDocument || previewing || editorDirty) return
     setNameDraft(saved.name)
     nameTouched.current = false
     setChanges(EMPTY_BLAZE_DOCUMENT_CHANGES)
-    setProtectedDraft(protectedSnapshot?.text ?? '[]')
+    setProtectedBase(protectedOriginal)
+    setProtectedDraft(protectedOriginal?.text ?? '[]')
+    setInboundPreview(null)
   }
 
   async function saveDocument() {
-    if (!saved || !dirty || !canEdit || editorDirty || savingDocument) return
+    if (!saved || !dirty || !canEdit || editorDirty || savingDocument || previewing) return
     if (!nameDraft.trim()) { toast.error(tr('pageNameRequired')); return }
-    if (protectedDirty && (protectedSnapshot?.revision !== saved.revision || !protectedEntries)) {
+    if (protectedJsonDirty && (protectedBase?.revision !== saved.revision || !protectedEntries)) {
       toast.error(tr('nativeInvalidJsonToast'))
       return
     }
@@ -237,12 +281,14 @@ export default function BlazeCoreEditorAdapter() {
     try {
       const updated = await $fetch<Saved>(url + '/editor-document', {
         method: 'PUT', body: blazeEditorDocumentPayload(saved.revision,
-          nameDirty ? nameDraft.trim() : null, changes, protectedDirty ? protectedEntries : null),
+          nameDirty ? nameDraft.trim() : null, changes, protectedJsonDirty ? protectedEntries : null),
       })
       nameTouched.current = false
       setChanges(EMPTY_BLAZE_DOCUMENT_CHANGES)
-      setProtectedSnapshot(null)
+      setProtectedOriginal(null)
+      setProtectedBase(null)
       setProtectedDraft('[]')
+      setInboundPreview(null)
       setSaved({ ...saved, ...updated })
       setNameDraft(updated.name)
       toast.success(tr('documentSaved'))
@@ -276,7 +322,7 @@ export default function BlazeCoreEditorAdapter() {
   }
   const currentHeader = headers[tab]
 
-  const main = <div className="space-y-4" inert={savingDocument || undefined} aria-busy={savingDocument}>
+  const main = <div className="space-y-4" inert={savingDocument || previewing || undefined} aria-busy={savingDocument || previewing}>
     {loadError && <div role="alert" className="space-y-3 rounded-md border border-destructive/40 p-4 text-sm">
       <p>{tr('pageLoadError')}</p>
       <Button type="button" variant="outline" size="sm" onClick={() => void load()}>{tr('pageRetry')}</Button>
@@ -284,8 +330,11 @@ export default function BlazeCoreEditorAdapter() {
     {loading && !saved && <p role="status" className="text-sm text-muted-foreground">{tr('pageLoading')}</p>}
     {saved && !loadError && tab === 'inbounds' && <BlazeCoreInboundsSection key={saved.id} configId={saved.id}
       sourceRevision={saved.revision} nativeSummary={saved.native_summary} canEdit={canEdit}
-      disableImmediateWrites={dirty} protectedSnapshot={protectedSnapshot} protectedDraft={protectedDraft}
+      disableImmediateWrites={dirty || previewing} disableStaging={protectedJsonDirty || previewing}
+      draftSnapshot={inboundPreview} protectedEntries={protectedEntries}
+      protectedSnapshot={protectedBase} protectedDraft={protectedDraft}
       onProtectedSnapshot={acceptProtectedSnapshot} onProtectedDraftChange={setProtectedDraft}
+      onStageInbound={stageInbound}
       onDirtyChange={setEditorDirty} onSaved={() => void load()} onCreateTemplate={startNativeTemplate}
       onBindPreset={openPresetForInbound} onBindTlsPreset={openPresetForInboundTls}
       onBindWgPeerPreset={openPresetForInboundPeer} />}
@@ -293,7 +342,7 @@ export default function BlazeCoreEditorAdapter() {
       configId={saved.id} sourceRevision={saved.revision} canEdit={canEdit}
       onCreateTemplate={startNativeTemplate} onNavigateRouting={() => selectTab('routing')}
       onNavigatePresets={openPresetForOutbound}
-      disableImmediateWrites={dirty}
+      disableImmediateWrites={dirty || previewing} disableStaging={protectedJsonDirty || previewing}
       stagedGroupPolicies={changes.groups} onStageGroupPolicy={stageGroup}
       onDirtyChange={setEditorDirty} onSaved={() => void load()} />}
     {saved && !loadError && tab === 'routing' && <BlazeCoreRoutingSection key={saved.id}
@@ -324,7 +373,7 @@ export default function BlazeCoreEditorAdapter() {
     {saved && !loadError && tab === 'advanced' && <BlazeCoreNativeTemplatesSection
       configId={saved.id} revision={saved.revision} canEdit={canEdit}
       initialTemplate={NATIVE_TEMPLATE_TYPES.find(value => value === params.get('template'))}
-      protectedSnapshot={protectedSnapshot} protectedDraft={protectedDraft}
+      protectedSnapshot={protectedBase} protectedDraft={protectedDraft}
       onProtectedSnapshot={acceptProtectedSnapshot} onProtectedDraftChange={setProtectedDraft}
       disableImmediateWrites={dirty}
       onDirtyChange={setEditorDirty} onSaved={() => void load()} />}
@@ -350,7 +399,7 @@ export default function BlazeCoreEditorAdapter() {
       tabs={<CoreEditorSectionTabs
         active={tab} onSelect={selectTab} label={t('coreEditor.section.label', { defaultValue: 'Раздел редактора' })}
         modeSwitch={<CoreEditorViewSwitch mode={tab === 'advanced' ? 'json' : 'visual'} fragments
-          disabled={editorDirty || loading || savingDocument}
+          disabled={editorDirty || loading || savingDocument || previewing}
           onChange={next => selectTab(next === 'json' ? 'advanced' : lastVisualTab.current)} />}
         items={BLAZE_CORE_SECTION_NAV.filter(item => item.id !== 'assignments' || canReadNodes).map(item => ({
           id: item.id, label: t(item.labelKey, { defaultValue: item.defaultLabel }), icon: item.icon,
@@ -360,7 +409,7 @@ export default function BlazeCoreEditorAdapter() {
       main={<>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
           <span>{saved ? tr('nativeVersion', { revision: saved.revision }) : tr('pageFallbackName')}</span>
-          <Button type="button" variant="ghost" size="sm" disabled={loading || navigationDirty || savingDocument}
+          <Button type="button" variant="ghost" size="sm" disabled={loading || navigationDirty || savingDocument || previewing}
             onClick={() => void load()}><RefreshCw className="me-2 size-4" aria-hidden />{tr('routeReload')}</Button>
         </div>
         {main}
@@ -374,8 +423,8 @@ export default function BlazeCoreEditorAdapter() {
         navigationDirty,
         blockInDocumentNavigation: editorDirty,
         saving: savingDocument,
-        canSave: canEdit && dirty && !editorDirty && (!protectedDirty ||
-          (!!protectedEntries && protectedSnapshot?.revision === saved?.revision)),
+        canSave: canEdit && dirty && !editorDirty && !previewing && (!protectedJsonDirty ||
+          (!!protectedEntries && protectedBase?.revision === saved?.revision)),
         onSave: () => { void saveDocument() },
         onDiscard: discardDocument,
         onCancel: () => navigate('/nodes/cores?engine=blazecore'),

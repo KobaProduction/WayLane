@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { $fetch } from '@/service/http'
+import type { BlazeInboundChange } from '@/features/core-editor/kit/blaze-document-draft'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { CoreEditorFormDialog } from '@/features/core-editor/components/shared/core-editor-form-dialog'
@@ -22,12 +22,10 @@ function initialXhttpDraft(item: XhttpListener | 'new'): XhttpDraft {
 }
 
 /** Native VLESS/XHTTP remains a separate data schema but shares the PasarGuard editor dialog. */
-export function BlazeCoreXhttpDialog({ configId, revision, item, onClose, onSaved, onDirtyChange }: {
-  configId: string
-  revision: number
+export function BlazeCoreXhttpDialog({ item, onClose, onStage, onDirtyChange }: {
   item: XhttpListener | 'new'
   onClose: () => void
-  onSaved: () => void
+  onStage: (change: BlazeInboundChange) => Promise<boolean>
   onDirtyChange: (dirty: boolean) => void
 }) {
   const { t } = useTranslation()
@@ -44,22 +42,19 @@ export function BlazeCoreXhttpDialog({ configId, revision, item, onClose, onSave
   const info = item === 'new' ? tr('xhttpNewInfo') : tr('xhttpEditInfo')
   const decryptionInfo = item === 'new' ? null : item.has_private_decryption
     ? tr('xhttpPrivateDecryptionProtected') : tr('xhttpNoPrivateDecryption')
-  const url = `/api/core-configurations/blazecore/${configId}/xhttp-listeners`
 
   async function save() {
     if (!canSave) return
     setSaving(true)
     try {
-      const body = { expected_revision: revision, bind_host: draft.bindHost, port: Number(draft.port), path: draft.path }
-      if (item === 'new') await $fetch(url, { method: 'POST', body: { ...body, name: draft.name } })
-      else await $fetch(`${url}/${encodeURIComponent(item.name)}`, { method: 'PATCH', body })
-      toast.success(tr('xhttpSaved'))
-      onClose()
-      onSaved()
-    } catch (reason) {
-      const status = (reason as { status?: number }).status
-      toast.error(status === 409 ? tr('xhttpConflict')
-        : status === 422 ? tr('xhttpValidation') : tr('xhttpSaveError'))
+      const body = { bind_host: draft.bindHost, port: Number(draft.port), path: draft.path }
+      const change: BlazeInboundChange = item === 'new'
+        ? { operation: 'xhttp_create', ...body, name: draft.name }
+        : { operation: 'xhttp_update', ...body, name: item.name }
+      if (await onStage(change)) {
+        toast.success(tr('draftStaged'))
+        onClose()
+      }
     } finally { setSaving(false) }
   }
 
@@ -69,7 +64,7 @@ export function BlazeCoreXhttpDialog({ configId, revision, item, onClose, onSave
     showDescription size="md" inlinePersistValidation={false}
     initialData={baseline} getCurrentData={() => draft}
     footerExtra={<Button type="button" disabled={!canSave} onClick={() => void save()}>
-      {saving ? tr('xhttpSaving') : tr('xhttpSaveButton')}
+      {tr('draftStage')}
     </Button>}>
     <div className="space-y-3">
       <label className="block space-y-1 text-sm"><span>{tr('xhttpName')}</span>

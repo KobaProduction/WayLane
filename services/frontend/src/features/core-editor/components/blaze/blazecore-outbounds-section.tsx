@@ -41,15 +41,16 @@ type HopTopologyAction =
   | { kind: 'remove'; groupName: string; pathName: string; hopIndex: number }
 
 /** Native client groups occupy the same Outbounds workspace as PasarGuard Xray. */
-export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, disableImmediateWrites,
+export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, disableImmediateWrites, disableStaging,
   stagedGroupPolicies, onStageGroupPolicy, onCreateTemplate,
   onNavigateRouting, onNavigatePresets, onDirtyChange, onSaved }: {
   configId: string
   sourceRevision: number
   canEdit: boolean
   disableImmediateWrites: boolean
+  disableStaging: boolean
   stagedGroupPolicies: Record<string, BlazeGroupChange>
-  onStageGroupPolicy: (change: BlazeGroupChange, savedPolicy: { strategy: string; default: string | null }) => void
+  onStageGroupPolicy: (change: BlazeGroupChange, savedPolicy: { strategy: string; default: string | null }) => Promise<boolean>
   onCreateTemplate: (template: NativeTemplateType) => void
   onNavigateRouting: () => void
   onNavigatePresets: (groupName: string, pathName: string, hopIndex: number,
@@ -65,6 +66,7 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, d
     }),
   }), [savedGraph, stagedGroupPolicies])
   const directEdit = canEdit && !disableImmediateWrites
+  const canStage = canEdit && !disableStaging
   const [capabilities, setCapabilities] = useState<EgressCapabilities | null>(null)
   const [creating, setCreating] = useState<CreateState | null>(null)
   const [formDirty, setFormDirty] = useState(false)
@@ -194,17 +196,17 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, d
   }
   const validPolicy = strategy === 'round-robin' ||
     !!(editing?.members.length && editing.members.includes(defaultMember))
-  const canSave = canEdit && !pending && !!editing && graph?.revision === sourceRevision && policyDirty && validPolicy
+  const canSave = canStage && !pending && !!editing && graph?.revision === sourceRevision && policyDirty && validPolicy
 
-  function stagePolicy() {
+  async function stagePolicy() {
     setConfirm(false)
     if (!canSave || !editing || !savedGraph) return
     const savedPolicy = savedGraph.groups.find(group => group.name === editing.name)
     if (!savedPolicy) return
-    onStageGroupPolicy({
+    const accepted = await onStageGroupPolicy({
       name: editing.name, strategy, default: strategy === 'selector' ? defaultMember : null,
     }, { strategy: savedPolicy.strategy, default: savedPolicy.default ?? null })
-    setEditing(null)
+    if (accepted) setEditing(null)
   }
 
   return <section className="min-w-0 space-y-3" aria-label={tr('outboundTitle')}>
@@ -270,7 +272,7 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, d
         </DialogHeader>
         {selectedGroup && <>
           <div className="flex flex-wrap gap-2">
-            {canEdit && selectedGroup.editable_policy && <Button variant="outline" size="sm" type="button"
+            {canStage && selectedGroup.editable_policy && <Button variant="outline" size="sm" type="button"
               disabled={pending || graph?.revision !== sourceRevision}
               onClick={() => editGroupPolicy(selectedGroup)}>{tr('egressEditPolicy')}</Button>}
             {directEdit && <Button type="button" size="sm" variant="outline"

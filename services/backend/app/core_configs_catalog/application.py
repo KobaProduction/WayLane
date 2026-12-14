@@ -10,16 +10,16 @@ from app.core_configs_catalog.domain import (
     append_native_operator_entries,
     change_native_group_policy,
     configuration_name,
-    editable_managed_xhttp,
     linked_native_route,
     local_proxy_entry,
     managed_xhttp_entry,
-    managed_xhttp_fields,
     public_local_proxies,
     public_managed_xhttp,
     public_native_routes,
     remove_native_operator_entry,
     replace_native_operator_entry,
+    update_local_proxy_entry,
+    update_managed_xhttp_entry,
 )
 from app.core_configs_catalog.egress import (
     append_native_egress_path,
@@ -113,9 +113,8 @@ async def list_local_proxy_editor(db: AsyncSession, config_id: str) -> dict:
             "items": public_local_proxies(entries)}
 
 
-async def _write_native_document(db: AsyncSession, row: dict, entries: list[dict], *, name: str | None = None) -> dict:
-    # The saved source and protected preset pointers have separate lifecycles.
-    # A native edit must not silently move a bound field to another hop/peer.
+async def _validate_native_document(db: AsyncSession, row: dict, entries: list[dict]) -> dict:
+    """Validate the complete saved graph and all document-owned dependencies."""
     attached = await repository.list_preset_bindings(db, row["id"])
     if attached:
         previous = decode_native_entries(row["encrypted_native_config"])
@@ -128,10 +127,14 @@ async def _write_native_document(db: AsyncSession, row: dict, entries: list[dict
     names = validate_native_entries(entries, {})
     publications = decode_xhttp_publications(row["encrypted_xhttp_publications"])
     validate_xhttp_publications(entries, publications)
-    summary = {"listener_count": len(names), "names": names,
-               "ports": [int(entry["address"].rsplit(":", 1)[-1])
-                         for entry in entries if "name" in entry and "address" in entry],
-               "groups": sorted(entry["client_group"] for entry in entries if "client_group" in entry)}
+    return {"listener_count": len(names), "names": names,
+            "ports": [int(entry["address"].rsplit(":", 1)[-1])
+                      for entry in entries if "name" in entry and "address" in entry],
+            "groups": sorted(entry["client_group"] for entry in entries if "client_group" in entry)}
+
+
+async def _write_native_document(db: AsyncSession, row: dict, entries: list[dict], *, name: str | None = None) -> dict:
+    summary = await _validate_native_document(db, row, entries)
     blob = encrypt_private_key(json.dumps(entries, ensure_ascii=False,
                                          separators=(",", ":"), sort_keys=True, allow_nan=False))
     if not await repository.replace_saved_entries(db, row["id"], row["revision"], blob, summary, name=name):
@@ -161,24 +164,56 @@ async def update_saved_protected_json(db: AsyncSession, config_id: str, revision
     return await _write_native_document(db, row, next_entries)
 
 
-async def update_saved_editor_document(
-    db: AsyncSession, config_id: str, revision: int, *,
-    name: str | None = None, protected_entries: list[dict] | None = None,
+def _apply_editor_inbound_changes(entries: list[dict], changes: list[dict]) -> list[dict]:
+    """Apply existing native inbound adapter operations without persisting between them."""
+    updated = entries
+    for change in changes:
+        operation = change["operation"]
+        fields = {key: value for key, value in change.items() if key != "operation"}
+        if operation == "local_proxy_create":
+            updated = [*updated, local_proxy_entry(
+                fields["name"], fields["kind"], fields["port"],
+                fields["username"], fields["password"],
+            )]
+        elif operation == "local_proxy_update":
+            updated = update_local_proxy_entry(
+                updated, name=fields["name"], username=fields.get("username"),
+                password=fields.get("password"), port=fields.get("port"),
+            )
+        elif operation == "xhttp_create":
+            updated = [*updated, managed_xhttp_entry(
+                fields["name"], fields["bind_host"], fields["port"], fields["path"],
+            )]
+        elif operation == "xhttp_update":
+            updated = update_managed_xhttp_entry(
+                updated, name=fields["name"], bind_host=fields["bind_host"],
+                port=fields["port"], path=fields["path"],
+            )
+        elif operation == "wireguard_create":
+            updated = [*updated, new_wg_listener(**fields)]
+        elif operation == "wireguard_update":
+            name = fields.pop("name")
+            updated = update_wg_listener(updated, name=name, **fields)
+        elif operation == "reality_create":
+            fields["vless_user_id"] = str(fields["vless_user_id"])
+            updated = [*updated, native_reality_entry(**fields)]
+        elif operation == "reality_update":
+            updated = change_reality_listener(
+                updated, name=fields["name"], bind_host=fields["bind_host"], port=fields["port"],
+            )
+        else:
+            raise ValueError("Unsupported typed inbound editor operation")
+    return updated
+
+
+def _apply_editor_document_changes(
+    original: list[dict], config_id: str, revision: int, *,
+    inbound_changes: list[dict] | None = None,
+    protected_entries: list[dict] | None = None,
     routing_links: list[dict] | None = None,
     group_policies: list[dict] | None = None,
-) -> dict:
-    """Apply one editor Draft under a single CAS and revision increment.
-
-    Only typed native operations are accepted. Protected fields are resolved
-    against the original revision-bound projection; plaintext and unknown
-    native fields never need to leave the Backend. No Node apply occurs.
-    """
-    row = await repository.saved_row(db, config_id)
-    if row is None or row["revision"] != revision:
-        raise SavedConfigurationError("Saved configuration changed; reload editor before saving")
-    original = decode_native_entries(row["encrypted_native_config"])
-    updated = (apply_protected_json_document(original, protected_entries, config_id, revision)
-               if protected_entries is not None else original)
+) -> list[dict]:
+    updated = _apply_editor_inbound_changes(original, inbound_changes or [])
     seen_groups: set[str] = set()
     for change in group_policies or []:
         group_name = change["name"]
@@ -193,6 +228,59 @@ async def update_saved_editor_document(
             raise ValueError("An inbound route may be edited only once per document save")
         seen_routes.add(inbound_name)
         updated = linked_native_route(updated, inbound_name, change["mode"], change.get("group_name"))
+    if protected_entries is not None:
+        updated = apply_protected_json_document(updated, protected_entries, config_id, revision)
+    return updated
+
+
+async def preview_saved_editor_document(
+    db: AsyncSession, config_id: str, revision: int, *,
+    inbound_changes: list[dict] | None = None,
+    routing_links: list[dict] | None = None,
+    group_policies: list[dict] | None = None,
+) -> dict:
+    """Return the same native document after staged adapter operations, without writing it."""
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Saved configuration changed; reload editor before previewing")
+    original = decode_native_entries(row["encrypted_native_config"])
+    updated = _apply_editor_document_changes(
+        original, config_id, revision, inbound_changes=inbound_changes,
+        routing_links=routing_links, group_policies=group_policies,
+    )
+    summary = await _validate_native_document(db, row, updated)
+    return {
+        "id": row["id"], "name": row["name"], "revision": revision,
+        "native_summary": summary,
+        "base_protected_entries": protected_json_document(original, config_id, revision),
+        "protected_entries": protected_json_document(updated, config_id, revision),
+        "inbounds": _public_native_inbounds(updated, revision),
+    }
+
+
+async def update_saved_editor_document(
+    db: AsyncSession, config_id: str, revision: int, *,
+    name: str | None = None, protected_entries: list[dict] | None = None,
+    inbound_changes: list[dict] | None = None,
+    routing_links: list[dict] | None = None,
+    group_policies: list[dict] | None = None,
+) -> dict:
+    """Apply one editor Draft under a single CAS and revision increment.
+
+    Only typed native operations and guarded JSON replacements are accepted.
+    Protected fields are resolved against the post-adapter revision-bound
+    projection; plaintext and unknown native fields stay behind the Backend.
+    No Node apply occurs.
+    """
+    row = await repository.saved_row(db, config_id)
+    if row is None or row["revision"] != revision:
+        raise SavedConfigurationError("Saved configuration changed; reload editor before saving")
+    original = decode_native_entries(row["encrypted_native_config"])
+    updated = _apply_editor_document_changes(
+        original, config_id, revision, inbound_changes=inbound_changes,
+        protected_entries=protected_entries, routing_links=routing_links,
+        group_policies=group_policies,
+    )
     if name is not None:
         name = configuration_name(name)
     if updated == original:
@@ -222,23 +310,15 @@ async def update_local_proxy(db: AsyncSession, config_id: str, revision: int,
     if row is None or row["revision"] != revision:
         raise SavedConfigurationError("Configuration changed or does not exist")
     entries = decode_native_entries(row["encrypted_native_config"])
-    targets = [entry for entry in entries if entry.get("name") == entry_name
-               and entry.get("protocol", {}).get("type") in {"mixed", "socks"}]
-    if len(targets) != 1:
-        raise SavedConfigurationError("Local proxy entry not found")
-    protocol = targets[0]["protocol"]
-    if port is not None:
-        if not 1024 <= port <= 65535:
-            raise SavedConfigurationError("Local proxy port must be 1024–65535")
-        host, _ = targets[0]["address"].rsplit(":", 1)
-        targets[0]["address"] = f"{host}:{port}"
-    if username is not None:
-        protocol["username"] = username
-    if password is not None:
-        protocol["password"] = password
-    if not 1 <= len(protocol["username"].encode()) <= 255 or not 1 <= len(protocol["password"].encode()) <= 255:
-        raise SavedConfigurationError("Credentials must be 1–255 bytes")
-    return await _write_native_document(db, row, entries)
+    try:
+        changed = update_local_proxy_entry(
+            entries, name=entry_name, username=username, password=password, port=port,
+        )
+    except ValueError as exc:
+        if "not found" in str(exc):
+            raise SavedConfigurationError(str(exc)) from exc
+        raise
+    return await _write_native_document(db, row, changed)
 
 
 async def list_managed_xhttp_editor(db: AsyncSession, config_id: str) -> dict:
@@ -266,14 +346,15 @@ async def update_managed_xhttp(db: AsyncSession, config_id: str, revision: int,
     if row is None or row["revision"] != revision:
         raise SavedConfigurationError("Configuration changed or does not exist")
     entries = decode_native_entries(row["encrypted_native_config"])
-    targets = [entry for entry in entries if entry.get("name") == entry_name
-               and editable_managed_xhttp(entry)]
-    if len(targets) != 1:
-        raise SavedConfigurationError("Managed XHTTP listener not found")
-    address, validated_path = managed_xhttp_fields(bind_host, port, path)
-    targets[0]["address"] = address
-    targets[0]["protocol"]["path"] = validated_path
-    return await _write_native_document(db, row, entries)
+    try:
+        changed = update_managed_xhttp_entry(
+            entries, name=entry_name, bind_host=bind_host, port=port, path=path,
+        )
+    except ValueError as exc:
+        if "not found" in str(exc):
+            raise SavedConfigurationError(str(exc)) from exc
+        raise
+    return await _write_native_document(db, row, changed)
 
 
 async def duplicate_saved_configuration(db: AsyncSession, config_id: str,
@@ -388,24 +469,26 @@ async def replace_saved_native_entry(db: AsyncSession, config_id: str,
     return await _write_native_document(db, row, changed)
 
 
-async def list_saved_native_inbound_editor(db: AsyncSession, config_id: str) -> dict:
-    """One revision-coherent, secret-free snapshot for the PasarGuard inbound list.
-
-    All typed adapters run over one encrypted source read. Existing per-kind
-    mutation APIs remain separate and retain their individual access policy.
-    """
-    row = await repository.saved_row(db, config_id)
-    if row is None:
-        raise SavedConfigurationError("Saved BlazeCore configuration does not exist")
-    entries = decode_native_entries(row["encrypted_native_config"])
+def _public_native_inbounds(entries: list[dict], revision: int) -> dict:
+    """One safe, revision-coherent projection for the unified Inbounds adapter."""
     return {
-        "revision": row["revision"],
+        "revision": revision,
         "proxies": public_local_proxies(entries),
         "xhttp": public_managed_xhttp(entries),
         "wireguard": public_wg_listeners(entries),
         "reality": public_reality_listeners(entries),
         "tls": public_native_tls_listener_targets(entries),
     }
+
+
+async def list_saved_native_inbound_editor(db: AsyncSession, config_id: str) -> dict:
+    """One revision-coherent, secret-free snapshot for the PasarGuard inbound list."""
+    row = await repository.saved_row(db, config_id)
+    if row is None:
+        raise SavedConfigurationError("Saved BlazeCore configuration does not exist")
+    return _public_native_inbounds(
+        decode_native_entries(row["encrypted_native_config"]), row["revision"],
+    )
 
 
 async def list_saved_tls_listener_targets(db: AsyncSession, config_id: str) -> dict:

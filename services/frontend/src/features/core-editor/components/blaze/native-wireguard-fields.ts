@@ -96,7 +96,18 @@ export function nativeWgDraftValid(draft: NativeWgDraft, isNew: boolean): boolea
     nativeWireGuardCidr(draft.tunnelAddress, false) && nativeWireGuardCidr(draft.peerAllowedIp, true))
 }
 
-export function nativeWgRequest(draft: NativeWgDraft, isNew: boolean) {
+type NativeWgBaseRequest = {
+  bind_host: string; port: number; mtu: number; amnezia: NativeAwg | null,
+}
+type NativeWgCreateRequest = NativeWgBaseRequest & {
+  name: string; private_key: string; address: string; peer_public_key: string;
+  peer_allowed_ip: string; peer_pre_shared_key?: string,
+}
+
+export function nativeWgRequest(draft: NativeWgDraft, isNew: true): NativeWgCreateRequest
+export function nativeWgRequest(draft: NativeWgDraft, isNew: false): NativeWgBaseRequest
+export function nativeWgRequest(draft: NativeWgDraft, isNew: boolean):
+  NativeWgCreateRequest | NativeWgBaseRequest {
   const base = {
     bind_host: draft.bindHost, port: Number(draft.port), mtu: Number(draft.mtu),
     amnezia: nativeWgObfuscation(draft) ?? null,

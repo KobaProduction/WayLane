@@ -46,6 +46,36 @@ def local_proxy_entry(name: str, kind: str, port: int, username: str, password: 
     }
 
 
+def update_local_proxy_entry(
+    entries: list[dict], *, name: str, username: str | None,
+    password: str | None, port: int | None = None,
+) -> list[dict]:
+    """Patch one owned Mixed/SOCKS listener without exposing its stored credentials."""
+    matches = [
+        index for index, entry in enumerate(entries)
+        if isinstance(entry, dict) and entry.get("name") == name
+        and isinstance(entry.get("protocol"), dict)
+        and entry["protocol"].get("type") in {"mixed", "socks"}
+    ]
+    if len(matches) != 1:
+        raise ValueError("Local proxy entry not found")
+    changed = deepcopy(entries)
+    target = changed[matches[0]]
+    protocol = target["protocol"]
+    if port is not None:
+        if not 1024 <= port <= 65535:
+            raise ValueError("Local proxy port must be 1024–65535")
+        host, _ = target["address"].rsplit(":", 1)
+        target["address"] = f"{host}:{port}"
+    if username is not None:
+        protocol["username"] = username
+    if password is not None:
+        protocol["password"] = password
+    if not 1 <= len(protocol["username"].encode()) <= 255 or not 1 <= len(protocol["password"].encode()) <= 255:
+        raise ValueError("Credentials must be 1–255 bytes")
+    return changed
+
+
 def public_local_proxies(entries: list[dict]) -> list[dict]:
     """Authorized editor projection, never return credential material."""
     result = []
@@ -106,6 +136,23 @@ def editable_managed_xhttp(entry: dict) -> bool:
     return (protocol.get("type") == "xhttp" and protocol.get("mode") == "packet-up"
             and isinstance(inner, dict) and inner.get("type") == "vless"
             and inner.get("managed_users") is True)
+
+
+def update_managed_xhttp_entry(
+    entries: list[dict], *, name: str, bind_host: str, port: int, path: str,
+) -> list[dict]:
+    """Patch the safe bind/path fields while preserving native VLESS extensions."""
+    matches = [
+        index for index, entry in enumerate(entries)
+        if isinstance(entry, dict) and entry.get("name") == name and editable_managed_xhttp(entry)
+    ]
+    if len(matches) != 1:
+        raise ValueError("Managed XHTTP listener not found")
+    address, validated_path = managed_xhttp_fields(bind_host, port, path)
+    changed = deepcopy(entries)
+    changed[matches[0]]["address"] = address
+    changed[matches[0]]["protocol"]["path"] = validated_path
+    return changed
 
 
 def public_managed_xhttp(entries: list[dict]) -> list[dict]:

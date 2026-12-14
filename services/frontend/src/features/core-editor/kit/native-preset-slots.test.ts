@@ -81,7 +81,7 @@ test('Native protected JSON edits the shared revision-bound document draft', () 
   assert.ok(source.includes('onProtectedDraftChange(value)'))
   assert.ok(!source.includes('saveProtected()'))
   assert.ok(page.includes("url + '/editor-document'"))
-  assert.ok(page.includes('protectedDirty ? protectedEntries : null'))
+  assert.ok(page.includes('protectedJsonDirty ? protectedEntries : null'))
   assert.ok(!source.includes('encrypted_native_config'))
 })
 

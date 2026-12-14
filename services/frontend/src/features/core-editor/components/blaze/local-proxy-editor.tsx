@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { $fetch } from '@/service/http'
+import { useTranslation } from 'react-i18next'
+import type { BlazeInboundChange } from '@/features/core-editor/kit/blaze-document-draft'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { CoreEditorFormDialog } from '@/features/core-editor/components/shared/core-editor-form-dialog'
@@ -15,15 +16,15 @@ function initialProxyDraft(item: ProxyEntry | 'new', kind: ProxyEntry['kind']): 
 }
 
 /** Auth fields are write-only. The enclosing PasarGuard editor owns loading, table and revision. */
-export function BlazeCoreLocalProxyDialog({ configId, revision, item, kind = 'mixed', onClose, onSaved, onDirtyChange }: {
-  configId: string
-  revision: number
+export function BlazeCoreLocalProxyDialog({ item, kind = 'mixed', onClose, onStage, onDirtyChange }: {
   item: ProxyEntry | 'new'
   kind?: ProxyEntry['kind']
   onClose: () => void
-  onSaved: () => void
+  onStage: (change: BlazeInboundChange) => Promise<boolean>
   onDirtyChange: (dirty: boolean) => void
 }) {
+  const { t } = useTranslation()
+  const tr = (key: string) => t('coreEditor.blaze.' + key)
   const [initialDraft] = useState(() => initialProxyDraft(item, kind))
   const [draft, setDraft] = useState<Draft>(initialDraft)
   const [saving, setSaving] = useState(false)
@@ -34,29 +35,22 @@ export function BlazeCoreLocalProxyDialog({ configId, revision, item, kind = 'mi
   const validPort = /^\d+$/.test(draft.port) && Number.isInteger(port) && port >= 1024 && port <= 65535
   const validNew = item === 'new' ? !!draft.name.trim() && !!draft.username && !!draft.password : true
   const canSave = !saving && validPort && validNew && (item === 'new' || dirty)
-  const url = `/api/core-configurations/blazecore/${configId}/local-proxies`
 
   async function save() {
     if (!canSave) return
     setSaving(true)
     try {
-      if (item === 'new') {
-        await $fetch(url, { method: 'POST', body: {
-          expected_revision: revision, name: draft.name.trim(), kind: draft.kind,
-          port, username: draft.username, password: draft.password,
-        } })
-      } else {
-        await $fetch(`${url}/${encodeURIComponent(item.name)}`, { method: 'PATCH', body: {
-          expected_revision: revision, port,
-          ...(draft.username ? { username: draft.username } : {}),
-          ...(draft.password ? { password: draft.password } : {}),
-        } })
+      const change: BlazeInboundChange = item === 'new'
+        ? { operation: 'local_proxy_create', name: draft.name.trim(), kind: draft.kind,
+            port, username: draft.username, password: draft.password }
+        : { operation: 'local_proxy_update', name: item.name, port,
+            ...(draft.username ? { username: draft.username } : {}),
+            ...(draft.password ? { password: draft.password } : {}) }
+      if (await onStage(change)) {
+        toast.success(tr('draftStaged'))
+        onClose()
       }
-      toast.success('Конфигурация сохранена. Node не перезапускался.')
-      onClose()
-      onSaved()
-    } catch { toast.error('Не удалось сохранить Mixed/SOCKS. Проверьте поля и актуальность ревизии.') }
-    finally { setSaving(false) }
+    } finally { setSaving(false) }
   }
 
   return <CoreEditorFormDialog isDialogOpen onOpenChange={open => { if (!open && !saving) onClose() }}
@@ -65,7 +59,7 @@ export function BlazeCoreLocalProxyDialog({ configId, revision, item, kind = 'mi
     showDescription size="md" inlinePersistValidation={false}
     initialData={initialDraft} getCurrentData={() => draft}
     footerExtra={<Button type="button" disabled={!canSave} onClick={() => void save()}>
-      {saving ? 'Сохранение…' : 'Сохранить документ'}
+      {tr('draftStage')}
     </Button>}>
     <div className="space-y-3">
       <label className="block space-y-1 text-sm"><span>Имя inbound</span>

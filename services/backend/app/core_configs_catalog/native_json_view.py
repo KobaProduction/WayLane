@@ -16,6 +16,7 @@ from copy import deepcopy
 from ipaddress import ip_interface, ip_network
 from typing import Any
 
+from app.core_configs_catalog.domain import managed_xhttp_fields
 from app.core_configs_catalog.egress import _endpoint
 from app.core_configs_catalog.reality import _client_uuid, _destination, _dns, _private_key
 from app.core_configs_catalog.wireguard import _amnezia, _key
@@ -26,7 +27,7 @@ MARKER = "$waylane_protected"
 _VISIBLE = frozenset({
     "name", "client_group", "pem", "type", "transport", "traffic", "default", "version",
     "udp_enabled", "vision", "max_time_diff", "mtu", "persistent_keepalive", "interval", "timeout", "tolerance",
-    "lazy",
+    "lazy", "path",
 })
 # Dynamic SNI-keyed maps are rendered as position-indexed target records; the
 # hostname itself is never sent as a JSON key or a field value.
@@ -42,7 +43,7 @@ _MASKED_SCALARS = frozenset({
 })
 _EDITABLE_LITERALS = frozenset({
     "mtu", "persistent_keepalive", "interval", "timeout", "tolerance", "lazy",
-    "udp_enabled", "vision", "max_time_diff",
+    "udp_enabled", "vision", "max_time_diff", "path",
 })
 _EDITABLE_MASKED = frozenset({
     "address", "private_key", "public_key", "pre_shared_key", "username", "password",
@@ -87,6 +88,8 @@ def _public_literal_allowed(field: str, path: str) -> bool:
                     and tokens[2].isdecimal() and tokens[3] == "chain" and tokens[4].isdecimal()))
     if field == "type":
         return tokens[-2] == "protocol"
+    if field == "path":
+        return len(tokens) == 3 and tokens[1] == "protocol"
     if field in {"traffic", "udp_enabled", "mtu", "persistent_keepalive"}:
         return tokens[-2] == "protocol"
     if field == "version":
@@ -198,6 +201,11 @@ def _protected_scalar(value: Any, *, key: str, path: str, previous: Any) -> Any:
 def _changed_literal(previous: Any, changed: Any, *, key: str) -> Any:
     if key not in _EDITABLE_LITERALS or type(previous) is not type(changed):
         raise NativeJsonEditError("Native structural identity or type cannot be changed here")
+    if type(changed) is str and key == "path":
+        try:
+            return managed_xhttp_fields("127.0.0.1", 1024, changed)[1]
+        except (ValueError, TypeError) as exc:
+            raise NativeJsonEditError("XHTTP path must be a printable absolute HTTP path") from exc
     if type(changed) is int:
         bounds = {
             "mtu": (576, 9000), "persistent_keepalive": (0, 600),

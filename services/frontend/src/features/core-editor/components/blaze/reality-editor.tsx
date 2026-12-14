@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input'
 import { PasswordInput } from '@/components/ui/password-input'
 import { CoreEditorFormDialog } from '@/features/core-editor/components/shared/core-editor-form-dialog'
 import { generateRealityKeyPair, generateRealityShortId } from '@/lib/xray-generation'
-import { $fetch } from '@/service/http'
+import type { BlazeInboundChange } from '@/features/core-editor/kit/blaze-document-draft'
 import {
   initialNativeRealityDraft, nativeRealityRequest, validNativeRealityDraft,
   type RealityListener,
@@ -16,12 +16,10 @@ export type { RealityListener } from './native-reality-fields'
 
 /** Native REALITY/VLESS uses PasarGuard's existing X25519/short-ID generators.
  * Existing private keys and destinations are never returned or overwritten. */
-export function BlazeCoreRealityDialog({ configId, revision, item, onClose, onSaved, onDirtyChange }: {
-  configId: string
-  revision: number
+export function BlazeCoreRealityDialog({ item, onClose, onStage, onDirtyChange }: {
   item: RealityListener | 'new'
   onClose: () => void
-  onSaved: () => void
+  onStage: (change: BlazeInboundChange) => Promise<boolean>
   onDirtyChange: (dirty: boolean) => void
 }) {
   const { t } = useTranslation()
@@ -34,7 +32,6 @@ export function BlazeCoreRealityDialog({ configId, revision, item, onClose, onSa
   useEffect(() => { onDirtyChange(dirty) }, [dirty, onDirtyChange])
   useEffect(() => () => { onDirtyChange(false) }, [onDirtyChange])
   const canSave = !saving && validNativeRealityDraft(draft, isNew) && (isNew || dirty)
-  const url = `/api/core-configurations/blazecore/${configId}/reality-listeners`
 
   function generateKeys() {
     if (!isNew || saving) return
@@ -46,14 +43,13 @@ export function BlazeCoreRealityDialog({ configId, revision, item, onClose, onSa
     if (!canSave) return
     setSaving(true)
     try {
-      const body = { expected_revision: revision, ...nativeRealityRequest(draft, isNew) }
-      if (isNew) await $fetch(url, { method: 'POST', body })
-      else await $fetch(`${url}/${encodeURIComponent(item.name)}`, { method: 'PATCH', body })
-      toast.success(tr('realitySaved'))
-      onClose()
-      onSaved()
-    } catch (reason) {
-      toast.error((reason as { status?: number }).status === 409 ? tr('realityConflict') : tr('realitySaveError'))
+      const change: BlazeInboundChange = isNew
+        ? { operation: 'reality_create', ...nativeRealityRequest(draft, true) }
+        : { operation: 'reality_update', name: item.name, ...nativeRealityRequest(draft, false) }
+      if (await onStage(change)) {
+        toast.success(tr('draftStaged'))
+        onClose()
+      }
     } finally { setSaving(false) }
   }
 
@@ -62,7 +58,7 @@ export function BlazeCoreRealityDialog({ configId, revision, item, onClose, onSa
     description={tr('realityDescription')} showDescription size="lg" inlinePersistValidation={false}
     initialData={baseline} getCurrentData={() => draft}
     footerExtra={<Button type="button" disabled={!canSave} onClick={() => void save()}>
-      {saving ? tr('groupSaving') : tr('routeConfirmSave')}
+      {tr('draftStage')}
     </Button>}>
     <div className="space-y-4">
       <label className="block space-y-1.5 text-sm"><span>{tr('wgName')}</span>

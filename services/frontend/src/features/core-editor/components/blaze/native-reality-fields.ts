@@ -59,7 +59,15 @@ export function validNativeRealityDraft(draft: NativeRealityDraft, isNew: boolea
     && realityUserUuid(draft.vlessUserId)
 }
 
-export function nativeRealityRequest(draft: NativeRealityDraft, isNew: boolean) {
+type NativeRealityBaseRequest = { bind_host: string; port: number }
+type NativeRealityCreateRequest = NativeRealityBaseRequest & {
+  name: string; sni: string; destination: string; private_key: string; short_id: string; vless_user_id: string,
+}
+
+export function nativeRealityRequest(draft: NativeRealityDraft, isNew: true): NativeRealityCreateRequest
+export function nativeRealityRequest(draft: NativeRealityDraft, isNew: false): NativeRealityBaseRequest
+export function nativeRealityRequest(draft: NativeRealityDraft, isNew: boolean):
+  NativeRealityCreateRequest | NativeRealityBaseRequest {
   const basic = { bind_host: draft.bindHost, port: Number(draft.port) }
   return isNew ? { ...basic, name: draft.name, sni: draft.sni, destination: draft.destination,
     private_key: draft.privateKey, short_id: draft.shortId, vless_user_id: draft.vlessUserId } : basic

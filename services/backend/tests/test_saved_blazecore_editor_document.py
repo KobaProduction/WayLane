@@ -1,6 +1,7 @@
 """One editor Save commits native visual changes with guarded JSON atomically."""
 
 import asyncio
+import base64
 import json
 from copy import deepcopy
 from uuid import UUID
@@ -9,13 +10,43 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core_configs_catalog import application, repository
+from app.core_configs_catalog.domain import managed_xhttp_entry
+from app.core_configs_catalog.native_json_view import (
+    NativeJsonEditError,
+    apply_protected_json_document,
+    protected_json_document,
+)
+from app.core_configs_catalog.reality import native_reality_entry
+from app.core_configs_catalog.wireguard import new_wg_listener
 from app.db.base import Base
+from app.db.models import node_agent_blazecore_profiles
 from app.node_blazecore_native import decode_native_entries
-from app.routers.saved_core_configs import EditorDocumentInput, save_blazecore_editor_document
+from app.routers.saved_core_configs import (
+    EditorDocumentInput,
+    preview_blazecore_editor_document,
+    save_blazecore_editor_document,
+)
 from tests.test_saved_blazecore_protected_json import group, listener
+
+
+def test_guarded_json_projects_and_validates_the_safe_xhttp_path(monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+    source = [managed_xhttp_entry("private-xhttp", "127.0.0.1", 31002, "/before")]
+    projection = protected_json_document(source, "native-editor", 3)
+    assert projection[0]["protocol"]["path"] == "/before"
+    edited = deepcopy(projection)
+    edited[0]["protocol"]["path"] = "/after"
+    changed = apply_protected_json_document(source, edited, "native-editor", 3)
+    assert changed[0]["protocol"]["path"] == "/after"
+    assert source[0]["protocol"]["path"] == "/before"
+    invalid = deepcopy(projection)
+    invalid[0]["protocol"]["path"] = "https://outside.example/path"
+    with pytest.raises(NativeJsonEditError, match="XHTTP path"):
+        apply_protected_json_document(source, invalid, "native-editor", 3)
 
 
 def test_editor_document_input_rejects_unknown_and_untyped_operations():
@@ -30,6 +61,15 @@ def test_editor_document_input_rejects_unknown_and_untyped_operations():
     with pytest.raises(ValidationError):
         EditorDocumentInput(expected_revision=1, routing_links=[{
             "name": "office-socks", "mode": "group", "arbitrary_key": "unsafe",
+        }])
+    with pytest.raises(ValidationError):
+        EditorDocumentInput(expected_revision=1, inbound_changes=[{
+            "operation": "delete_listener", "name": "office-socks",
+        }])
+    with pytest.raises(ValidationError):
+        EditorDocumentInput(expected_revision=1, inbound_changes=[{
+            "operation": "local_proxy_create", "name": "proxy", "kind": "socks",
+            "port": 31001, "username": "user",
         }])
 
 
@@ -47,8 +87,17 @@ def test_editor_document_atomic_mixed_save_and_conflicts(tmp_path, monkeypatch):
                 identifier = saved["id"]
                 await application.append_saved_native_entries(db, identifier, 1, [listener(), group()])
                 revision = 2
-                projection = await application.list_saved_protected_json(db, identifier)
-                edited = deepcopy(projection["entries"])
+                preview = await application.preview_saved_editor_document(
+                    db, identifier, revision,
+                    group_policies=[{"name": "vpn-egress", "strategy": "selector", "default": "wg-path"}],
+                    routing_links=[{"name": "office-socks", "mode": "group", "group_name": "vpn-egress"}],
+                )
+                assert preview["revision"] == revision
+                assert preview["inbounds"]["proxies"][0]["name"] == "office-socks"
+                assert preview["protected_entries"][1]["type"] == "selector"
+                before_save = await repository.saved_row(db, identifier)
+                assert before_save["revision"] == revision and before_save["name"] == "Native editor"
+                edited = deepcopy(preview["protected_entries"])
                 edited[0]["protocol"]["password"] = "rotated-synthetic-password"
                 outcome = await application.update_saved_editor_document(
                     db, identifier, revision, name="Unified editor document",
@@ -95,6 +144,96 @@ def test_editor_document_atomic_mixed_save_and_conflicts(tmp_path, monkeypatch):
     asyncio.run(exercise())
 
 
+def test_editor_document_previews_and_saves_all_typed_inbound_adapters_once(tmp_path, monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+    wg_key = lambda value: base64.b64encode(bytes([value]) * 32).decode()
+    reality_key = lambda value: base64.urlsafe_b64encode(bytes([value]) * 32).decode().rstrip("=")
+    original_wg_key = wg_key(2)
+    original_reality_key = reality_key(4)
+    entries = [
+        listener(),
+        managed_xhttp_entry("xhttp-in", "127.0.0.1", 31002, "/old"),
+        new_wg_listener(name="wg-in", bind_host="127.0.0.1", port=31003,
+                        private_key=original_wg_key, address="10.77.0.1/24",
+                        peer_public_key=wg_key(3), peer_allowed_ip="10.77.0.2/32",
+                        mtu=1408, amnezia=None),
+        native_reality_entry(name="reality-in", bind_host="127.0.0.1", port=31004,
+                             sni="edge.example.org", destination="edge.example.org:443",
+                             private_key=original_reality_key, short_id="01020304",
+                             vless_user_id="550e8400-e29b-41d4-a716-446655440000"),
+    ]
+    amnezia = {"version": "3.1", "s1": 1, "s2": 2, "h1": 11, "h2": 22, "h3": 33, "h4": 44}
+    changes = [
+        {"operation": "local_proxy_update", "name": "office-socks", "port": 31101,
+         "username": "new-user", "password": "new-password"},
+        {"operation": "xhttp_update", "name": "xhttp-in", "bind_host": "127.0.0.1", "port": 31102, "path": "/next"},
+        {"operation": "wireguard_update", "name": "wg-in", "bind_host": "127.0.0.1", "port": 31103,
+         "mtu": 1420, "amnezia": amnezia},
+        {"operation": "reality_update", "name": "reality-in", "bind_host": "127.0.0.1", "port": 31104},
+        {"operation": "local_proxy_create", "name": "local-mixed", "kind": "mixed", "port": 31105,
+         "username": "mixed-user", "password": "mixed-password"},
+        {"operation": "xhttp_create", "name": "xhttp-new", "bind_host": "127.0.0.1", "port": 31106, "path": "/new"},
+        {"operation": "wireguard_create", "name": "wg-new", "bind_host": "127.0.0.1", "port": 31107,
+         "mtu": 1408, "amnezia": None, "private_key": wg_key(5), "address": "10.78.0.1/24",
+         "peer_public_key": wg_key(6), "peer_allowed_ip": "10.78.0.2/32", "peer_pre_shared_key": wg_key(7)},
+        {"operation": "reality_create", "name": "reality-new", "bind_host": "127.0.0.1", "port": 31108,
+         "sni": "new.example.org", "destination": "new.example.org:443", "private_key": reality_key(8),
+         "short_id": "aabb", "vless_user_id": "550e8400-e29b-41d4-a716-446655440001"},
+    ]
+
+    async def exercise():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'typed-inbounds.db'}")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with sessions() as db:
+                saved = await application.create_saved_configuration(db, "Typed inbound adapters")
+                identifier = saved["id"]
+                await application.append_saved_native_entries(db, identifier, 1, entries[:3])
+                await application.append_saved_native_entries(db, identifier, 2, entries[3:])
+                preview = await application.preview_saved_editor_document(db, identifier, 3, inbound_changes=changes)
+                assert preview["revision"] == 3
+                assert len(preview["inbounds"]["proxies"]) == 2
+                assert len(preview["inbounds"]["xhttp"]) == 2
+                assert len(preview["inbounds"]["wireguard"]) == 2
+                assert len(preview["inbounds"]["reality"]) == 2
+                assert next(item for item in preview["inbounds"]["proxies"] if item["name"] == "office-socks")["address"] == "127.0.0.1:31101"
+                assert next(item for item in preview["inbounds"]["xhttp"] if item["name"] == "xhttp-in")["path"] == "/next"
+                assert next(item for item in preview["inbounds"]["wireguard"] if item["name"] == "wg-in")["mtu"] == 1420
+                assert next(item for item in preview["inbounds"]["reality"] if item["name"] == "reality-in")["port"] == 31104
+                public = json.dumps({"entries": preview["protected_entries"], "inbounds": preview["inbounds"]})
+                for secret in ("old-password", "new-password", original_wg_key, wg_key(5),
+                               original_reality_key, reality_key(8), "mixed-password"):
+                    assert secret not in public
+                before = await repository.saved_row(db, identifier)
+                assert before["revision"] == 3
+                saved_result = await application.update_saved_editor_document(
+                    db, identifier, 3, inbound_changes=changes,
+                    protected_entries=preview["protected_entries"],
+                )
+                assert saved_result["revision"] == 4
+                after = await repository.saved_row(db, identifier)
+                actual = decode_native_entries(after["encrypted_native_config"])
+                assert actual[0]["address"] == "127.0.0.1:31101"
+                assert actual[0]["protocol"]["username"] == "new-user"
+                assert actual[0]["protocol"]["new_future_schema"] == listener()["protocol"]["new_future_schema"]
+                assert actual[0]["rules"] == listener()["rules"]
+                assert actual[0]["protocol"]["password"] == "new-password"
+                assert actual[1]["address"] == "127.0.0.1:31102" and actual[1]["protocol"]["path"] == "/next"
+                assert actual[2]["protocol"]["private_key"] == original_wg_key
+                assert actual[2]["protocol"]["mtu"] == 1420 and actual[2]["protocol"]["amnezia"] == amnezia
+                assert actual[3]["protocol"]["reality_targets"]["edge.example.org"]["private_key"] == original_reality_key
+                assert [item["name"] for item in actual[4:]] == ["local-mixed", "xhttp-new", "wg-new", "reality-new"]
+                assert actual[6]["protocol"]["private_key"] == wg_key(5)
+                assert actual[7]["protocol"]["reality_targets"]["new.example.org"]["private_key"] == reality_key(8)
+                assert (await db.execute(select(node_agent_blazecore_profiles))).all() == []
+        finally:
+            await engine.dispose()
+
+    asyncio.run(exercise())
+
+
 def test_editor_document_http_adapter_reports_conflict_and_invalid_native_changes(tmp_path, monkeypatch):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
@@ -108,9 +247,17 @@ def test_editor_document_http_adapter_reports_conflict_and_invalid_native_change
                 saved = await application.create_saved_configuration(db, "Router fixture")
                 identifier = saved["id"]
                 await application.append_saved_native_entries(db, identifier, 1, [listener(), group()])
-                changed = await save_blazecore_editor_document(
-                    UUID(identifier), EditorDocumentInput(expected_revision=2, name="Router saved"), db, None,
-                )
+                body = EditorDocumentInput(expected_revision=2, name="Router saved", inbound_changes=[{
+                    "operation": "local_proxy_create", "name": "preview-proxy", "kind": "socks",
+                    "port": 31991, "username": "preview-user", "password": "preview-secret",
+                }])
+                preview = await preview_blazecore_editor_document(UUID(identifier), body, db, None)
+                assert preview["revision"] == 2
+                assert preview["inbounds"]["proxies"][-1]["name"] == "preview-proxy"
+                assert "preview-secret" not in str(preview)
+                unchanged_row = await repository.saved_row(db, identifier)
+                assert unchanged_row["revision"] == 2 and unchanged_row["name"] == "Router fixture"
+                changed = await save_blazecore_editor_document(UUID(identifier), body, db, None)
                 assert changed["revision"] == 3 and changed["name"] == "Router saved"
                 with pytest.raises(HTTPException) as stale:
                     await save_blazecore_editor_document(

@@ -8,6 +8,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Input } from '@/components/ui/input'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import type { NativeWireGuardPeerPresetField } from '@/features/core-editor/kit/native-preset-slots'
+import type { BlazeInboundChange } from '@/features/core-editor/kit/blaze-document-draft'
 import { PasswordInput } from '@/components/ui/password-input'
 import { Switch } from '@/components/ui/switch'
 import { CoreEditorFormDialog } from '@/features/core-editor/components/shared/core-editor-form-dialog'
@@ -35,14 +36,16 @@ type PeerDraft = {
 }
 
 /** PasarGuard editor form for native WG/AWG; existing keys and peers are write-only. */
-export function BlazeCoreWireGuardDialog({ configId, revision, item, newAmnezia, onClose, onSaved, onDirtyChange,
-  onBindPeerPreset }: {
+export function BlazeCoreWireGuardDialog({ configId, revision, item, newAmnezia, onClose, onSaved,
+  onStage, allowPeerOperations, onDirtyChange, onBindPeerPreset }: {
   configId: string
   revision: number
   item: WireGuardListener | 'new'
   newAmnezia?: boolean
   onClose: () => void
   onSaved: () => void
+  onStage: (change: BlazeInboundChange) => Promise<boolean>
+  allowPeerOperations: boolean
   onDirtyChange: (dirty: boolean) => void
   onBindPeerPreset: (name: string, peerIndex: number, field: NativeWireGuardPeerPresetField) => void
 }) {
@@ -82,7 +85,7 @@ export function BlazeCoreWireGuardDialog({ configId, revision, item, newAmnezia,
   }, [isNew, peersUrl])
 
   const peerRevisionMatches = peerInventory?.revision === revision
-  const canEditPeers = !isNew && !saving && !formDirty && !!peerInventory?.editable && peerRevisionMatches
+  const canEditPeers = allowPeerOperations && !isNew && !saving && !formDirty && !!peerInventory?.editable && peerRevisionMatches
   const canSavePeer = !!peerDraft && canEditPeers && nativeWireGuardCidr(peerDraft.allowedIp, true)
     && (!peerDraft.presharedKey || nativeWireGuardKey(peerDraft.presharedKey))
     && !(peerDraft.clearPresharedKey && !!peerDraft.presharedKey)
@@ -142,14 +145,13 @@ export function BlazeCoreWireGuardDialog({ configId, revision, item, newAmnezia,
     if (!canSave || nativeWgObfuscation(draft) === undefined) return
     setSaving(true)
     try {
-      const body = { expected_revision: revision, ...nativeWgRequest(draft, isNew) }
-      if (isNew) await $fetch(url, { method: 'POST', body })
-      else await $fetch(`${url}/${encodeURIComponent(item.name)}`, { method: 'PATCH', body })
-      toast.success(tr('wgSaved'))
-      onClose()
-      onSaved()
-    } catch (error) {
-      toast.error((error as { status?: number }).status === 409 ? tr('wgConflict') : tr('wgSaveError'))
+      const change: BlazeInboundChange = isNew
+        ? { operation: 'wireguard_create', ...nativeWgRequest(draft, true) }
+        : { operation: 'wireguard_update', name: item.name, ...nativeWgRequest(draft, false) }
+      if (await onStage(change)) {
+        toast.success(tr('draftStaged'))
+        onClose()
+      }
     } finally { setSaving(false) }
   }
 
@@ -159,7 +161,7 @@ export function BlazeCoreWireGuardDialog({ configId, revision, item, newAmnezia,
     initialData={{ ...baseline, peerChanges: null }}
     getCurrentData={() => ({ ...draft, peerChanges: peerDirty ? peerDraft : null })}
     footerExtra={<Button type="button" disabled={!canSave} onClick={() => void save()}>
-      {saving ? tr('groupSaving') : tr('routeConfirmSave')}
+      {tr('draftStage')}
     </Button>}>
     <div className="space-y-4">
       <label className="block space-y-1.5 text-sm"><span>{tr('wgName')}</span>

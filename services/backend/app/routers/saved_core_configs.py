@@ -306,12 +306,105 @@ class EditorGroupPolicyInput(BaseModel):
     default: str | None = Field(default=None, max_length=128)
 
 
+class EditorLocalProxyCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["local_proxy_create"]
+    name: str = Field(min_length=1, max_length=128)
+    kind: Literal["mixed", "socks"]
+    port: int = Field(strict=True, ge=1024, le=65535)
+    username: str = Field(min_length=1, max_length=255)
+    password: str = Field(min_length=1, max_length=255)
+
+
+class EditorLocalProxyUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["local_proxy_update"]
+    name: str = Field(min_length=1, max_length=128)
+    port: int | None = Field(default=None, strict=True, ge=1024, le=65535)
+    username: str | None = Field(default=None, max_length=255)
+    password: str | None = Field(default=None, max_length=255)
+
+
+class EditorXhttpCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["xhttp_create"]
+    name: str = Field(min_length=1, max_length=128)
+    bind_host: str = Field(min_length=7, max_length=15)
+    port: int = Field(strict=True, ge=1024, le=65535)
+    path: str = Field(min_length=1, max_length=256)
+
+
+class EditorXhttpUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["xhttp_update"]
+    name: str = Field(min_length=1, max_length=128)
+    bind_host: str = Field(min_length=7, max_length=15)
+    port: int = Field(strict=True, ge=1024, le=65535)
+    path: str = Field(min_length=1, max_length=256)
+
+
+class EditorWireguardCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["wireguard_create"]
+    name: str = Field(min_length=1, max_length=128)
+    bind_host: str = Field(min_length=7, max_length=45)
+    port: int = Field(strict=True, ge=1024, le=65535)
+    mtu: int = Field(strict=True, ge=576, le=9000)
+    amnezia: AmneziaWGInput | None = None
+    private_key: str = Field(min_length=44, max_length=44)
+    address: str = Field(min_length=3, max_length=64)
+    peer_public_key: str = Field(min_length=44, max_length=44)
+    peer_allowed_ip: str = Field(min_length=3, max_length=64)
+    peer_pre_shared_key: str | None = Field(default=None, min_length=44, max_length=44)
+
+
+class EditorWireguardUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["wireguard_update"]
+    name: str = Field(min_length=1, max_length=128)
+    bind_host: str = Field(min_length=7, max_length=45)
+    port: int = Field(strict=True, ge=1024, le=65535)
+    mtu: int = Field(strict=True, ge=576, le=9000)
+    amnezia: AmneziaWGInput | None = None
+
+
+class EditorRealityCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["reality_create"]
+    name: str = Field(min_length=1, max_length=128)
+    bind_host: str = Field(min_length=7, max_length=45)
+    port: int = Field(strict=True, ge=1024, le=65535)
+    sni: str = Field(min_length=4, max_length=253)
+    destination: str = Field(min_length=6, max_length=260)
+    private_key: str = Field(min_length=43, max_length=43)
+    short_id: str = Field(min_length=2, max_length=16)
+    vless_user_id: UUID
+
+
+class EditorRealityUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["reality_update"]
+    name: str = Field(min_length=1, max_length=128)
+    bind_host: str = Field(min_length=7, max_length=45)
+    port: int = Field(strict=True, ge=1024, le=65535)
+
+
+EditorInboundChange = Annotated[
+    EditorLocalProxyCreate | EditorLocalProxyUpdate |
+    EditorXhttpCreate | EditorXhttpUpdate |
+    EditorWireguardCreate | EditorWireguardUpdate |
+    EditorRealityCreate | EditorRealityUpdate,
+    Field(discriminator="operation"),
+]
+
+
 class EditorDocumentInput(BaseModel):
     """One revision-fenced editor save; omitted areas are unchanged."""
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(strict=True, ge=1)
     name: str | None = Field(default=None, min_length=1, max_length=128)
     protected_entries: list[dict] | None = Field(default=None, max_length=32)
+    inbound_changes: list[EditorInboundChange] = Field(default_factory=list, max_length=32)
     routing_links: list[EditorRoutingLinkInput] = Field(default_factory=list, max_length=32)
     group_policies: list[EditorGroupPolicyInput] = Field(default_factory=list, max_length=32)
 
@@ -1034,12 +1127,34 @@ async def save_blazecore_editor_document(
         return await application.update_saved_editor_document(
             db, str(config_id), body.expected_revision, name=body.name,
             protected_entries=body.protected_entries,
+            inbound_changes=[item.model_dump(mode="python") for item in body.inbound_changes],
             routing_links=[item.model_dump() for item in body.routing_links],
             group_policies=[item.model_dump() for item in body.group_policies],
         )
     except IntegrityError:
         await db.rollback()
         raise HTTPException(409, "Configuration name already exists") from None
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (NativeJsonEditError, ValueError, TypeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/{config_id}/editor-document/preview")
+async def preview_blazecore_editor_document(
+    config_id: UUID, body: EditorDocumentInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    from app.core_configs_catalog.native_json_view import NativeJsonEditError
+
+    try:
+        return await application.preview_saved_editor_document(
+            db, str(config_id), body.expected_revision,
+            inbound_changes=[item.model_dump(mode="python") for item in body.inbound_changes],
+            routing_links=[item.model_dump() for item in body.routing_links],
+            group_policies=[item.model_dump() for item in body.group_policies],
+        )
     except application.SavedConfigurationError as exc:
         raise HTTPException(409, str(exc)) from exc
     except (NativeJsonEditError, ValueError, TypeError) as exc:

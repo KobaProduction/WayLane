@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   EMPTY_BLAZE_DOCUMENT_CHANGES, blazeEditorDocumentPayload, hasBlazeDocumentChanges,
-  stageBlazeGroup, stageBlazeRoute,
+  stageBlazeGroup, stageBlazeInbound, stageBlazeRoute,
 } from './blaze-document-draft'
 
 test('native routing and policy changes share one document draft and collapse when reverted', () => {
@@ -13,7 +13,7 @@ test('native routing and policy changes share one document draft and collapse wh
     { strategy: 'round-robin', default: null })
   assert.equal(hasBlazeDocumentChanges(grouped), true)
   assert.deepEqual(blazeEditorDocumentPayload(5, 'Native core', grouped, null), {
-    expected_revision: 5, name: 'Native core',
+    expected_revision: 5, name: 'Native core', inbound_changes: [],
     routing_links: [{ name: 'vpn', mode: 'group', group_name: 'egress' }],
     group_policies: [{ name: 'egress', strategy: 'selector', default: 'first' }],
   })
@@ -38,11 +38,30 @@ test('native names that resemble object internals cannot corrupt the staged oper
   assert.equal(Object.prototype.hasOwnProperty.call(Object.prototype, 'name'), false)
 })
 
+test('typed inbound adapters stage into the same revision-fenced document payload', () => {
+  const localProxy = {
+    operation: 'local_proxy_update' as const, name: 'local-socks', port: 31101,
+    username: 'operator-user', password: 'operator-password',
+  }
+  const xhttp = {
+    operation: 'xhttp_create' as const, name: 'private-xhttp',
+    bind_host: '127.0.0.1', port: 31102, path: '/private-up',
+  }
+  const staged = stageBlazeInbound(EMPTY_BLAZE_DOCUMENT_CHANGES, localProxy)
+  const combined = stageBlazeInbound(staged, xhttp)
+  assert.equal(hasBlazeDocumentChanges(combined), true)
+  assert.deepEqual(blazeEditorDocumentPayload(8, null, combined, null), {
+    expected_revision: 8, inbound_changes: [localProxy, xhttp],
+    routing_links: [], group_policies: [],
+  })
+  assert.equal(EMPTY_BLAZE_DOCUMENT_CHANGES.inbounds.length, 0)
+})
+
 test('protected JSON and route changes are sent through one versioned Save', () => {
   const native = [{ name: 'listener', protocol: { password: 'write-only replacement' } }]
   const payload = blazeEditorDocumentPayload(3, null, EMPTY_BLAZE_DOCUMENT_CHANGES, native)
   assert.deepEqual(payload, {
-    expected_revision: 3, protected_entries: native, routing_links: [], group_policies: [],
+    expected_revision: 3, protected_entries: native, inbound_changes: [], routing_links: [], group_policies: [],
   })
   assert.equal('name' in payload, false)
 })

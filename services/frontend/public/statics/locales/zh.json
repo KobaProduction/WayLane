@@ -2926,6 +2926,8 @@
       "groupSelectDefault": "选择现有的命名链",
       "groupCredentialsProtected": "此界面不会显示或修改受保护的出站链和密钥。",
       "groupSaving": "保存中…",
+      "draftStaged": "已添加到文档草稿",
+      "draftJsonConflict": "请先保存或放弃高级 JSON 编辑，再继续可视化修改。",
       "draftStage": "加入草稿",
       "documentSaved": "核心配置已保存",
       "draftStageHint": "可视化编辑和受保护 JSON 的更改通过编辑器的保存按钮一起提交。",
