@@ -77,6 +77,39 @@ def test_guarded_document_projects_known_fields_and_never_secret_values(monkeypa
     assert "rules" not in result[0]
 
 
+def test_guarded_url_test_json_edits_bounded_settings_without_disclosing_probe(monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+    source_group = group()
+    source_group.update({
+        "type": "url-test", "url": "https://probe.example.org/generate_204",
+        "interval": 300, "timeout": 5000, "tolerance": 50, "lazy": True,
+    })
+    identifier = str(uuid4())
+    source = [source_group]
+    guarded = protected_json_document(source, identifier, 7)
+    assert guarded[0]["url"].keys() == {MARKER}
+    for key in ("interval", "timeout", "tolerance", "lazy"):
+        assert guarded[0][key] == source_group[key]
+    assert source_group["url"] not in json.dumps(guarded)
+    changed = deepcopy(guarded)
+    changed[0].update({"interval": 120, "timeout": 8000, "tolerance": 15, "lazy": False})
+    updated = apply_protected_json_document(source, changed, identifier, 7)
+    assert updated[0]["url"] == source_group["url"]
+    assert updated[0]["client_chains"] == source_group["client_chains"]
+    for field in ("interval", "timeout", "tolerance", "lazy"):
+        assert updated[0][field] == changed[0][field]
+    assert source[0]["interval"] == 300
+    for field, invalid in (("interval", 4), ("timeout", 99), ("tolerance", -1)):
+        altered = deepcopy(guarded)
+        altered[0][field] = invalid
+        with pytest.raises(NativeJsonEditError):
+            apply_protected_json_document(source, altered, identifier, 7)
+    url_attack = deepcopy(guarded)
+    url_attack[0]["url"] = "https://attacker.example.org/probe"
+    with pytest.raises(NativeJsonEditError):
+        apply_protected_json_document(source, url_attack, identifier, 7)
+
+
 def test_guarded_json_edits_only_existing_fields_and_preserves_every_unknown_value(monkeypatch):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
     source = [listener(), group()]

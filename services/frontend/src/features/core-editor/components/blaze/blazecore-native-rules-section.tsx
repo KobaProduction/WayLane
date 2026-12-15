@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { RefreshCw, ShieldAlert, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, Pencil, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
+import { Switch } from '@/components/ui/switch'
 import { Badge } from '@/components/ui/badge'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
@@ -19,6 +20,7 @@ export type NativeRuleSummary = {
   action: 'allow' | 'block'
   destination: string | null
   removable: boolean
+  no_resolve?: boolean
 }
 export type NativeRuleListener = {
   name: string
@@ -48,16 +50,32 @@ export function BlazeCoreNativeRulesSection({ configId, revision, canEdit, savin
   const [error, setError] = useState(false)
   const [pending, setPending] = useState(false)
   const [editing, setEditing] = useState<NativeRuleListener | null>(null)
+  const [editingRule, setEditingRule] = useState<NativeRuleSummary | null>(null)
+  const [fallbackEditing, setFallbackEditing] = useState<NativeRuleListener | null>(null)
+  const [fallbackTarget, setFallbackTarget] = useState('direct')
   const [removing, setRemoving] = useState<{ listener: string; rule: NativeRuleSummary } | null>(null)
   const [kind, setKind] = useState<'ip_cidr' | 'domain_keyword'>('ip_cidr')
   const [matchInput, setMatchInput] = useState('')
   const [action, setAction] = useState<'allow' | 'block'>('block')
   const [destination, setDestination] = useState('direct')
+  const [noResolve, setNoResolve] = useState(false)
   const request = useRef(0)
   const ready = canEdit && !saving && !pending && !!snapshot && snapshot.revision === revision && !loading && !error
 
-  const dirty = editing !== null && (matchInput.length > 0 || kind !== 'ip_cidr' || action !== 'block')
-  useEffect(() => { onDirtyChange(dirty); return () => onDirtyChange(false) }, [dirty, onDirtyChange])
+  const originalDestination = editingRule?.destination && editingRule.destination !== 'DIRECT'
+    ? `group:${editingRule.destination}` : 'direct'
+  const ruleChanged = editingRule !== null && (
+    kind !== editingRule.kind || action !== editingRule.action ||
+    destination !== originalDestination || noResolve !== (editingRule.no_resolve ?? false)
+  )
+  const dirty = editing !== null && (matchInput.length > 0 ||
+    (editingRule ? ruleChanged : kind !== 'ip_cidr' || action !== 'block' || noResolve))
+  const previousFallback = fallbackEditing?.rules[fallbackEditing.rules.length - 1]?.destination
+  const fallbackBaseline = previousFallback && previousFallback !== 'DIRECT'
+    ? `group:${previousFallback}` : 'direct'
+  const fallbackDirty = fallbackEditing !== null && fallbackTarget !== fallbackBaseline
+  useEffect(() => { onDirtyChange(dirty || fallbackDirty); return () => onDirtyChange(false) },
+    [dirty, fallbackDirty, onDirtyChange])
 
   const refresh = useCallback(async () => {
     const current = ++request.current
@@ -71,19 +89,49 @@ export function BlazeCoreNativeRulesSection({ configId, revision, canEdit, savin
   }, [configId])
   useEffect(() => { void refresh(); return () => { request.current += 1 } }, [refresh, revision])
   const matches = useMemo(() => matchInput.split(/\r?\n/).map(s => s.trim()).filter(Boolean), [matchInput])
-  const valid = matches.length > 0 && matches.length <= 16 && new Set(matches).size === matches.length &&
-    matches.every(item => item.length <= 128) &&
-    (action === 'block' || destination === 'direct' ||
-      groups.some(group => `group:${group.name}` === destination))
+  const validTarget = action === 'block' || destination === 'direct' ||
+    groups.some(group => `group:${group.name}` === destination)
+  const validMatches = matches.length > 0 && matches.length <= 16 &&
+    new Set(matches).size === matches.length && matches.every(item => item.length <= 128)
+  const valid = validTarget && (editingRule
+    ? ((validMatches && dirty) ||
+      (!matches.length && kind === editingRule.kind && ruleChanged))
+    : validMatches)
 
-  function openRule(item: NativeRuleListener) {
-    if (!ready || !item.editable) return
+  function openRule(item: NativeRuleListener, rule: NativeRuleSummary | null = null) {
+    if (!ready || !item.editable || (rule && !rule.removable)) return
     setEditing(item)
-    setKind('ip_cidr')
-    setAction('block')
-    setDestination('direct')
+    setEditingRule(rule)
+    setKind(rule && rule.kind !== 'any_destination' ? rule.kind : 'ip_cidr')
+    setAction(rule?.action ?? 'block')
+    setDestination(rule?.destination && rule.destination !== 'DIRECT'
+      ? `group:${rule.destination}` : 'direct')
+    setNoResolve(rule?.no_resolve ?? false)
     setMatchInput('')
   }
+
+  function submitRule() {
+    if (!editing || !valid) return
+    const target = action === 'block' ? null : destination === 'direct' ? 'DIRECT' : destination.slice(6)
+    if (!editingRule) {
+      void stage({ operation: 'native_rule_add', name: editing.name, kind, values: matches,
+        action, destination: target, ...(noResolve ? { no_resolve: true } : {}) })
+    } else if (matches.length) {
+      void stage({ operation: 'native_rule_replace', name: editing.name, index: editingRule.index,
+        kind, values: matches, action, destination: target,
+        ...(noResolve !== (editingRule.no_resolve ?? false) ? { no_resolve: noResolve } : {}) })
+    } else {
+      void stage({ operation: 'native_rule_retarget', name: editing.name, index: editingRule.index,
+        action, destination: target,
+        ...(noResolve !== (editingRule.no_resolve ?? false) ? { no_resolve: noResolve } : {}) })
+    }
+  }
+  function openFallback(item: NativeRuleListener, rule: NativeRuleSummary) {
+    if (!ready || !item.editable || rule.removable || !rule.destination) return
+    setFallbackEditing(item)
+    setFallbackTarget(rule.destination === 'DIRECT' ? 'direct' : `group:${rule.destination}`)
+  }
+
   async function stage(change: BlazeRuleChange) {
     if (!ready) return
     setPending(true)
@@ -91,6 +139,8 @@ export function BlazeCoreNativeRulesSection({ configId, revision, canEdit, savin
       if (await onStageRule(change)) {
         toast.success(tr('draftStaged'))
         setEditing(null)
+        setEditingRule(null)
+        setFallbackEditing(null)
         setRemoving(null)
         setMatchInput('')
       }
@@ -131,10 +181,32 @@ export function BlazeCoreNativeRulesSection({ configId, revision, canEdit, savin
                 {rule.kind !== 'any_destination' ? ` · ${tr('nativeRuleMatchCount', { count: rule.count })}` : ''}
                 {rule.destination ? ` → ${rule.destination}` : ''}
               </span>
-              {rule.removable && <Button type="button" variant="ghost" size="sm"
-                disabled={!ready} onClick={() => setRemoving({ listener: listener.name, rule })}>
-                <Trash2 className="me-1 size-3.5" aria-hidden />{tr('nativeRuleRemove')}
-              </Button>}
+              {!rule.removable && rule.kind === 'any_destination' && !!rule.destination &&
+                <Button type="button" variant="outline" size="sm" disabled={!ready}
+                  onClick={() => openFallback(listener, rule)}>{tr('nativeRuleFallback')}</Button>}
+              {rule.removable && <div className="flex flex-wrap items-center gap-1">
+                <Button type="button" variant="ghost" size="sm" disabled={!ready}
+                  onClick={() => openRule(listener, rule)}>
+                  <Pencil className="me-1 size-3.5" aria-hidden />{tr('nativeRuleEdit')}
+                </Button>
+                <Button type="button" variant="outline" size="icon" className="size-8"
+                  aria-label={tr('nativeRuleMoveUp')} disabled={!ready || rule.index === 0}
+                  onClick={() => { void stage({ operation: 'native_rule_move',
+                    name: listener.name, index: rule.index, to_index: rule.index - 1 }) }}>
+                  <ArrowUp className="size-3.5" aria-hidden />
+                </Button>
+                <Button type="button" variant="outline" size="icon" className="size-8"
+                  aria-label={tr('nativeRuleMoveDown')}
+                  disabled={!ready || rule.index >= listener.rules.length - 2}
+                  onClick={() => { void stage({ operation: 'native_rule_move',
+                    name: listener.name, index: rule.index, to_index: rule.index + 1 }) }}>
+                  <ArrowDown className="size-3.5" aria-hidden />
+                </Button>
+                <Button type="button" variant="ghost" size="sm" disabled={!ready}
+                  onClick={() => setRemoving({ listener: listener.name, rule })}>
+                  <Trash2 className="me-1 size-3.5" aria-hidden />{tr('nativeRuleRemove')}
+                </Button>
+              </div>}
             </div>)}
           </div>}
           {!listener.editable && <p className="text-xs text-muted-foreground">{tr('nativeRulesReadOnly')}</p>}
@@ -143,13 +215,16 @@ export function BlazeCoreNativeRulesSection({ configId, revision, canEdit, savin
     </>}
     {editing && <CoreEditorFormDialog isDialogOpen onOpenChange={open => { if (!open && !pending) { setEditing(null); setMatchInput('') } }}
       title={tr('nativeRuleEditTitle', { name: editing.name })}
-      description={tr('nativeRuleWriteOnly')} showDescription size="md" inlinePersistValidation={false}
-      initialData={{ kind: 'ip_cidr', matchInput: '', action: 'block', destination: 'direct' }}
-      getCurrentData={() => ({ kind, matchInput, action, destination })}
+      description={tr(editingRule ? 'nativeRuleRetargetHint' : 'nativeRuleWriteOnly')}
+      showDescription size="md" inlinePersistValidation={false}
+      initialData={{ kind: editingRule?.kind ?? 'ip_cidr', matchInput: '',
+        action: editingRule?.action ?? 'block',
+        destination: editingRule?.destination && editingRule.destination !== 'DIRECT'
+          ? `group:${editingRule.destination}` : 'direct',
+        noResolve: editingRule?.no_resolve ?? false }}
+      getCurrentData={() => ({ kind, matchInput, action, destination, noResolve })}
       footerExtra={<Button type="button" size="sm" disabled={!ready || !valid}
-        onClick={() => { if (editing && valid) void stage({ operation: 'native_rule_add', name: editing.name,
-          kind, values: matches, action,
-          destination: action === 'block' ? null : destination === 'direct' ? 'DIRECT' : destination.slice(6) }) }}>
+        onClick={submitRule}>
         {pending ? tr('groupSaving') : tr('draftStage')}
       </Button>}>
       <div className="space-y-3">
@@ -186,8 +261,34 @@ export function BlazeCoreNativeRulesSection({ configId, revision, canEdit, savin
             </SelectContent>
           </Select>
         </label>}
+        <label className="flex items-center gap-2 text-sm">
+          <Switch checked={noResolve} disabled={pending} onCheckedChange={setNoResolve}
+            aria-label={tr('nativeRuleNoResolve')} />
+          {tr('nativeRuleNoResolve')}
+        </label>
         <p className="text-xs text-muted-foreground">{tr('nativeRuleOrderHint')}</p>
       </div>
+    </CoreEditorFormDialog>}
+    {fallbackEditing && <CoreEditorFormDialog isDialogOpen
+      onOpenChange={open => { if (!open && !pending) setFallbackEditing(null) }}
+      title={tr('nativeRuleFallback')}
+      description={tr('nativeRuleFallbackHint')} showDescription size="md"
+      inlinePersistValidation={false}
+      initialData={fallbackBaseline} getCurrentData={() => fallbackTarget}
+      footerExtra={<Button type="button" size="sm"
+        disabled={!ready || !fallbackDirty} onClick={() => { if (fallbackDirty) void stage({
+          operation: 'native_rule_fallback', name: fallbackEditing.name,
+          destination: fallbackTarget === 'direct' ? 'DIRECT' : fallbackTarget.slice(6),
+        }) }}>{tr('draftStage')}</Button>}>
+      <label className="block space-y-2 text-sm"><span>{tr('routeDestination')}</span>
+        <Select value={fallbackTarget} disabled={!ready} onValueChange={setFallbackTarget}>
+          <SelectTrigger aria-label={tr('routeDestination')}><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="direct">DIRECT</SelectItem>
+            {groups.map(group => <SelectItem key={group.name} value={`group:${group.name}`}>{group.name}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </label>
     </CoreEditorFormDialog>}
     <AlertDialog open={removing !== null} onOpenChange={open => { if (!open && !pending) setRemoving(null) }}>
       <AlertDialogContent><AlertDialogHeader>

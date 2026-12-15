@@ -210,6 +210,8 @@ def _changed_literal(previous: Any, changed: Any, *, key: str) -> Any:
         bounds = {
             "mtu": (576, 9000), "persistent_keepalive": (0, 600),
             "max_time_diff": (0, 86400000),
+            "interval": (5, 3600), "timeout": (100, 60000),
+            "tolerance": (0, 10000),
         }
         if key not in bounds or not bounds[key][0] <= changed <= bounds[key][1]:
             raise NativeJsonEditError("Numeric native setting is out of supported range")

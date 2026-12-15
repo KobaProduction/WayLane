@@ -98,10 +98,10 @@ export function BlazeCoreRoutingSection({ configId, revision, canEdit, saving, d
     if (!canSave || !selected || !graph || !savedGraph) return
     const savedRoute = savedGraph.inbounds.find(item => item.name === selected.name)
     const body = nativeRoutingUpdate(graph.revision, target, graph.groups)
-    if (!savedRoute || !body) return
+    if (!body || (!savedRoute && !draftGraph)) return
     const accepted = await onStageRoute({
       name: selected.name, mode: body.mode, group_name: body.group_name ?? null,
-    }, nativeRoutingChoice(savedRoute))
+    }, savedRoute ? nativeRoutingChoice(savedRoute) : baseline)
     if (accepted) setSelected(null)
   }
 

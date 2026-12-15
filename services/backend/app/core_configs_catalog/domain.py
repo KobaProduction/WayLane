@@ -342,10 +342,14 @@ def linked_native_route(entries: list[dict], inbound_name: str,
     return changed
 
 
-def _native_url_test_options(value: dict | None) -> dict:
+def _native_url_test_options(value: dict | None, existing: dict | None = None) -> dict:
     if not isinstance(value, dict) or set(value) != {"url", "interval", "timeout", "tolerance", "lazy"}:
-        raise ValueError("URL-test requires all five native probe settings")
-    uri = value["url"]
+        raise ValueError("URL-test requires native probe settings")
+    # Omitted values update only selected settings of an existing url-test group.
+    # Its stored HTTPS target remains server-side and is never echoed into UI.
+    merged = {key: value[key] if value[key] is not None else (existing or {}).get(key)
+              for key in ("url", "interval", "timeout", "tolerance", "lazy")}
+    uri = merged["url"]
     if not isinstance(uri, str) or not 1 <= len(uri) <= 256:
         raise ValueError("URL-test target must be an HTTPS URL of at most 256 characters")
     try:
@@ -371,10 +375,10 @@ def _native_url_test_options(value: dict | None) -> dict:
     except (ValueError, TypeError):
         raise ValueError("URL-test requires a public HTTPS probe without credentials") from None
     bounds = {"interval": (5, 3600), "timeout": (100, 60000), "tolerance": (0, 10000)}
-    if any(type(value[key]) is not int or not low <= value[key] <= high
-           for key, (low, high) in bounds.items()) or type(value["lazy"]) is not bool:
+    if any(type(merged[key]) is not int or not low <= merged[key] <= high
+           for key, (low, high) in bounds.items()) or type(merged["lazy"]) is not bool:
         raise ValueError("URL-test interval/timeout/tolerance/lazy settings are invalid")
-    return {key: value[key] for key in ("url", "interval", "timeout", "tolerance", "lazy")}
+    return merged
 
 
 def change_native_group_policy(entries: list[dict], name: str,
@@ -397,7 +401,9 @@ def change_native_group_policy(entries: list[dict], name: str,
     if strategy == "url-test":
         if len(members) < 2:
             raise ValueError("URL-test needs at least two named client paths")
-        options = _native_url_test_options(probe)
+        options = _native_url_test_options(
+            probe, matches[0] if matches[0].get("type") == "url-test" else None,
+        )
     elif probe is not None:
         raise ValueError("Only URL-test groups may include probe settings")
     result = deepcopy(entries)

@@ -38,6 +38,34 @@ test('URL-test groups use the same staged policy with explicit write-only probes
   assert.equal(hasBlazeDocumentChanges(removed), false)
 })
 
+test('native matching rules stage edits, safe retargets, ordering and fallback in one Draft', () => {
+  const name = 'staged-inbound'
+  const edit = { operation: 'native_rule_replace' as const, name, index: 0,
+    kind: 'ip_cidr' as const, values: ['10.0.0.0/8'],
+    action: 'block' as const, destination: null }
+  const route = { operation: 'native_rule_retarget' as const, name, index: 1,
+    action: 'allow' as const, destination: 'DIRECT', no_resolve: true }
+  const move = { operation: 'native_rule_move' as const, name, index: 1, to_index: 0 }
+  const fallback = { operation: 'native_rule_fallback' as const, name, destination: 'vpn-egress' }
+  const steps = [edit, route, move, fallback]
+  const staged = steps.reduce((draft, change) => stageBlazeRule(draft, change),
+    EMPTY_BLAZE_DOCUMENT_CHANGES)
+  const payload = blazeEditorDocumentPayload(4, null, staged, null)
+  assert.deepEqual(payload.rule_changes, steps)
+  assert.equal(payload.expected_revision, 4)
+  assert.equal(hasBlazeDocumentChanges(staged), true)
+  assert.equal(EMPTY_BLAZE_DOCUMENT_CHANGES.ruleChanges.length, 0)
+})
+
+test('URL-test partial policy updates retain existing protected probe URL', () => {
+  const partial = { name: 'vpn-egress', strategy: 'url-test' as const,
+    default: null, timeout: 9000 }
+  const staged = stageBlazeGroup(EMPTY_BLAZE_DOCUMENT_CHANGES, partial,
+    { strategy: 'url-test', default: null })
+  assert.deepEqual(blazeEditorDocumentPayload(7, null, staged, null).group_policies, [partial])
+  assert.equal('url' in partial, false)
+})
+
 test('DNS uses native BlazeCore adapter without replacing Xray DNS sections or duplicating editor workspace', () => {
   assert.ok(BLAZE_CORE_SECTION_NAV.some(section => section.id === 'dns'))
   assert.ok(XRAY_CORE_SECTION_NAV.some(section => section.id === 'dns'))
@@ -52,9 +80,15 @@ test('DNS uses native BlazeCore adapter without replacing Xray DNS sections or d
   assert.ok(dnsUi.includes('<CoreEditorFormDialog'))
   assert.ok(dnsUi.includes('onStageDns(change)'))
   assert.ok(ruleUi.includes('onStageRule(change)'))
+  for (const operation of ['native_rule_retarget', 'native_rule_replace',
+    'native_rule_move', 'native_rule_fallback']) assert.ok(ruleUi.includes(operation))
   assert.ok(routing.includes('<BlazeCoreNativeRulesSection'))
   assert.ok(outbounds.includes("value=\"url-test\""))
   assert.ok(outbounds.includes('nativeProbeWriteOnly'))
+  assert.ok(outbounds.includes("onCreateTemplate('url-test')"))
+  assert.ok(outbounds.includes("onCreateTemplate('round-robin')"))
+  assert.ok(route.includes("item.operation === 'wireguard_create'"))
+  assert.ok(routing.includes('!savedRoute && !draftGraph'))
   assert.ok(!dnsUi.includes('encrypted_native_config'))
   assert.ok(!ruleUi.includes('encrypted_native_config'))
 })
@@ -63,8 +97,12 @@ test('native DNS, URL-test and safe routing UI have all supported locale strings
   const copy = (language: string) => JSON.parse(readFileSync(`public/statics/locales/${language}.json`, 'utf8')).coreEditor.blaze
   const required = ['nativeDnsTitle', 'nativeDnsEditTitle', 'nativeDnsWriteOnly', 'nativeDnsServers',
     'nativeDnsReadOnly', 'nativeProbeWriteOnly', 'nativeProbeUrl', 'nativeProbeInterval',
-    'nativeProbeTimeout', 'nativeProbeTolerance', 'nativeProbeLazy', 'nativeRulesTitle',
-    'nativeRulesReadOnly', 'nativeRuleMatches', 'nativeRuleOrderHint', 'nativeRuleKind_ip_cidr',
+    'nativeProbeTimeout', 'nativeProbeTolerance', 'nativeProbeLazy',
+    'nativeProbeKeep', 'nativeProbeEnabled', 'nativeProbeDisabled',
+    'egressAdvancedRoundRobin', 'egressAdvancedUrlTest', 'nativeRulesTitle',
+    'nativeRulesReadOnly', 'nativeRuleMatches', 'nativeRuleOrderHint',
+    'nativeRuleEdit', 'nativeRuleMoveUp', 'nativeRuleMoveDown', 'nativeRuleNoResolve',
+    'nativeRuleRetargetHint', 'nativeRuleFallback', 'nativeRuleFallbackHint', 'nativeRuleKind_ip_cidr',
     'nativeRuleKind_domain_keyword', 'nativeRuleKind_any_destination']
   for (const language of ['ru', 'en', 'fa', 'zh']) {
     const labels = copy(language)

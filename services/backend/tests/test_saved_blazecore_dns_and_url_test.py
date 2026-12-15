@@ -102,6 +102,24 @@ def test_native_url_test_is_native_and_private():
             change_native_group_policy(entries, "two-path-egress", "url-test", None, bad_probe)
 
 
+def test_partial_url_test_policy_preserves_stored_https_target_and_other_options():
+    probe = {"url": "https://probe.example.org/generate_204", "interval": 300,
+             "timeout": 5000, "tolerance": 50, "lazy": True}
+    created = change_native_group_policy([group()], "two-path-egress", "url-test", None, probe)
+    patch = {"url": None, "interval": 90, "timeout": None, "tolerance": None, "lazy": None}
+    updated = change_native_group_policy(created, "two-path-egress", "url-test", None, patch)
+    assert updated[0]["url"] == probe["url"]
+    assert updated[0]["interval"] == 90
+    assert updated[0]["timeout"] == 5000
+    assert updated[0]["tolerance"] == 50
+    assert updated[0]["lazy"] is True
+    assert updated[0]["client_chains"] == created[0]["client_chains"]
+    assert created[0]["interval"] == 300
+    assert probe["url"] not in str(public_native_routes(updated))
+    with pytest.raises(ValueError):
+        change_native_group_policy([group()], "two-path-egress", "url-test", None, patch)
+
+
 def test_editor_dns_and_url_test_are_strictly_typed():
     with pytest.raises(ValidationError):
         EditorDocumentInput(expected_revision=1, group_policies=[{
@@ -111,6 +129,11 @@ def test_editor_dns_and_url_test_are_strictly_typed():
         EditorDocumentInput(expected_revision=1, group_policies=[{
             "name": "two-path-egress", "strategy": "round-robin", "url": "https://probe.example.org",
         }])
+    partial = EditorDocumentInput(expected_revision=1, group_policies=[{
+        "name": "two-path-egress", "strategy": "url-test", "interval": 30,
+    }])
+    assert partial.group_policies[0].url is None
+    assert partial.group_policies[0].interval == 30
     with pytest.raises(ValidationError):
         EditorDocumentInput(expected_revision=1, dns_changes=[{
             "operation": "listener_dns_set", "name": "my-socks", "servers": [], "future_secret": "x",

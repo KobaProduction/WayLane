@@ -56,9 +56,17 @@ This does not reveal saved credentials in the list or automatically deploy
 when a document is saved. Operators can also create a new empty BlazeCore document and edit local
 Mixed/SOCKS inbound listeners in a dedicated form for name, kind, port and
 write-only credentials. The editor only updates the saved document revision,
-not the assigned Node. Full XHTTP/REALITY, WireGuard, DNS, balanced routes,
-per-host address/ingress overrides, and unified engine-specific presets remain
-next stages of #29/#30, and must be accepted separately.
+not the assigned Node. The shared adapter-driven Core Editor now stages typed
+XHTTP/REALITY, WireGuard/AmneziaWG, protected preset bindings, Anti-DPI,
+listener-local DNS, client-group policies including URL-test, and bounded
+native routing rules in the same revision-fenced Draft/Preview/Save flow.
+Existing DNS endpoints, probe URLs, private keys and rule matches remain
+write-only; unknown imported native structures are preserved or visibly
+read-only, not silently converted to Xray JSON. The implemented editor
+contracts are specified in `docs/architecture/unified-core-editor.md`.
+Per-host ingress overrides, unsupported arbitrary native grammar and actual
+Node/runtime preflight are separate acceptance or owner tasks under #29/#30,
+not implied by saving a Core document.
 Operators can now copy a saved BlazeCore document, view which Nodes reference
 its revision and delete an unassigned document after confirmation. The
 Backend enforces revision CAS, permission checks and rejects deleting any

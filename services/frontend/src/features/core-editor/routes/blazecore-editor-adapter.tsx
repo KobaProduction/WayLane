@@ -282,8 +282,17 @@ export default function BlazeCoreEditorAdapter() {
 
   const stageInbound = useCallback((change: BlazeInboundChange) =>
     previewDocumentChanges(stageBlazeInbound(changes, change)), [previewDocumentChanges, changes])
-  const stageRoute = useCallback((change: BlazeRouteChange, savedChoice: string) =>
-    previewDocumentChanges(stageBlazeRoute(changes, change, savedChoice)), [previewDocumentChanges, changes])
+  const stageRoute = useCallback((change: BlazeRouteChange, savedChoice: string) => {
+    // A listener created in the current Draft is not yet in the server routing
+    // snapshot. Use the typed constructor's real initial destination, so
+    // reverting a staged link clears its pending operation.
+    const created = changes.inbounds.find(item => item.name === change.name && (
+      item.operation === 'local_proxy_create' || item.operation === 'xhttp_create' ||
+      item.operation === 'reality_create' || item.operation === 'wireguard_create'
+    ))
+    const baseline = created ? created.operation === 'wireguard_create' ? '' : 'direct' : savedChoice
+    return previewDocumentChanges(stageBlazeRoute(changes, change, baseline))
+  }, [previewDocumentChanges, changes])
   const stageGroup = useCallback((change: BlazeGroupChange, savedPolicy: { strategy: string; default: string | null }) =>
     previewDocumentChanges(stageBlazeGroup(changes, change, savedPolicy)), [previewDocumentChanges, changes])
   const stageEntryRemove = useCallback((change: BlazeNativeEntryChange) =>

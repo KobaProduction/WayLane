@@ -4,7 +4,14 @@ export type BlazeGroupChange = { name: string; strategy: 'selector' | 'round-rob
   url?: string; interval?: number; timeout?: number; tolerance?: number; lazy?: boolean }
 export type BlazeRuleChange =
   | { operation: 'native_rule_add'; name: string; kind: 'ip_cidr' | 'domain_keyword';
-      values: string[]; action: 'allow' | 'block'; destination: string | null }
+      values: string[]; action: 'allow' | 'block'; destination: string | null; no_resolve?: boolean }
+  | { operation: 'native_rule_replace'; name: string; index: number;
+      kind: 'ip_cidr' | 'domain_keyword'; values: string[]; action: 'allow' | 'block';
+      destination: string | null; no_resolve?: boolean }
+  | { operation: 'native_rule_retarget'; name: string; index: number;
+      action: 'allow' | 'block'; destination: string | null; no_resolve?: boolean }
+  | { operation: 'native_rule_move'; name: string; index: number; to_index: number }
+  | { operation: 'native_rule_fallback'; name: string; destination: string }
   | { operation: 'native_rule_remove'; name: string; index: number }
 
 export type BlazeDnsChange =

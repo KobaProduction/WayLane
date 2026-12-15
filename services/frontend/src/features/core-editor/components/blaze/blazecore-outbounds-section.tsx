@@ -9,7 +9,6 @@ import { CoreEditorFormDialog } from '@/features/core-editor/components/shared/c
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Switch } from '@/components/ui/switch'
 import { Badge } from '@/components/ui/badge'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { CoreEditorDataTable } from '@/features/core-editor/components/shared/core-editor-data-table'
@@ -94,7 +93,7 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, d
   const [probeInterval, setProbeInterval] = useState('300')
   const [probeTimeout, setProbeTimeout] = useState('5000')
   const [probeTolerance, setProbeTolerance] = useState('50')
-  const [probeLazy, setProbeLazy] = useState(true)
+  const [probeLazy, setProbeLazy] = useState<boolean | null>(true)
   const [pending, setPending] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const sequence = useRef(0)
@@ -120,7 +119,11 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, d
   useEffect(() => { void refresh(); return () => { sequence.current += 1 } }, [refresh, sourceRevision])
   const policyDirty = editing !== null && (strategy !== editing.strategy ||
     (strategy === 'selector' && defaultMember !== (editing.default ?? '')) ||
-    (strategy === 'url-test' && probeUrl.trim() !== ''))
+    (strategy === 'url-test' && (probeUrl.trim() !== '' ||
+      probeInterval !== (editing.strategy === 'url-test' ? '' : '300') ||
+      probeTimeout !== (editing.strategy === 'url-test' ? '' : '5000') ||
+      probeTolerance !== (editing.strategy === 'url-test' ? '' : '50') ||
+      probeLazy !== (editing.strategy === 'url-test' ? null : true))))
   const dirty = formDirty || policyDirty || hopDirty || antiDpiDirty
   useEffect(() => { onDirtyChange(dirty) }, [dirty, onDirtyChange])
   useEffect(() => () => { onDirtyChange(false) }, [onDirtyChange])
@@ -145,10 +148,10 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, d
     setStrategy(item.strategy === 'selector' ? 'selector' : item.strategy === 'url-test' ? 'url-test' : 'round-robin')
     setDefaultMember(item.default ?? '')
     setProbeUrl('')
-    setProbeInterval('300')
-    setProbeTimeout('5000')
-    setProbeTolerance('50')
-    setProbeLazy(true)
+    setProbeInterval(item.strategy === 'url-test' ? '' : '300')
+    setProbeTimeout(item.strategy === 'url-test' ? '' : '5000')
+    setProbeTolerance(item.strategy === 'url-test' ? '' : '50')
+    setProbeLazy(item.strategy === 'url-test' ? null : true)
     setEditing(item)
   }
   function beginCreate(protocol: NativeEgressProtocol, awg = false, groupName?: string) {
@@ -203,11 +206,15 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, d
       }
     } finally { setPending(false) }
   }
-  const probeParameters = [probeInterval, probeTimeout, probeTolerance].map(Number)
+  const rawProbeNumbers = [probeInterval, probeTimeout, probeTolerance]
+  const probeParameters = rawProbeNumbers.map(value => value.trim() ? Number(value) : undefined)
+  const hasSavedProbe = editing?.strategy === 'url-test' && editing.probe_configured === true
   const validProbe = strategy === 'url-test' && (editing?.members.length ?? 0) >= 2 &&
-    probeUrl.startsWith('https://') && probeUrl.length <= 256 &&
-    probeParameters.every((value, index) => Number.isInteger(value) &&
-      value >= [5, 100, 0][index] && value <= [3600, 60000, 10000][index])
+    ((probeUrl.trim().startsWith('https://') && probeUrl.trim().length <= 256) ||
+      (hasSavedProbe && !probeUrl.trim())) &&
+    probeParameters.every((value, index) => value === undefined ? hasSavedProbe :
+      Number.isInteger(value) && value >= [5, 100, 0][index] && value <= [3600, 60000, 10000][index]) &&
+    (probeLazy !== null || hasSavedProbe)
   const validPolicy = strategy === 'round-robin' ||
     (strategy === 'selector' && !!(editing?.members.length && editing.members.includes(defaultMember))) ||
     validProbe
@@ -221,8 +228,13 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, d
     const savedPolicy = savedGraph.groups.find(group => group.name === editing.name) ?? editing
     const accepted = await onStageGroupPolicy({
       name: editing.name, strategy, default: strategy === 'selector' ? defaultMember : null,
-      ...(strategy === 'url-test' ? { url: probeUrl.trim(), interval: probeParameters[0],
-        timeout: probeParameters[1], tolerance: probeParameters[2], lazy: probeLazy } : {}),
+      ...(strategy === 'url-test' ? {
+        ...(probeUrl.trim() ? { url: probeUrl.trim() } : {}),
+        ...(probeParameters[0] !== undefined ? { interval: probeParameters[0] } : {}),
+        ...(probeParameters[1] !== undefined ? { timeout: probeParameters[1] } : {}),
+        ...(probeParameters[2] !== undefined ? { tolerance: probeParameters[2] } : {}),
+        ...(probeLazy !== null ? { lazy: probeLazy } : {}),
+      } : {}),
     }, { strategy: savedPolicy.strategy, default: savedPolicy.default ?? null })
     if (accepted) setEditing(null)
   }
@@ -264,8 +276,10 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, d
               onSelect={() => beginCreate('wireguard', true)}>AmneziaWG · client</DropdownMenuItem>
             <DropdownMenuItem disabled={!capabilities?.protocols.includes('reality')}
               onSelect={() => beginCreate('reality')}>REALITY / VLESS · client</DropdownMenuItem>
-            <DropdownMenuItem disabled={disableImmediateWrites} onSelect={() => onCreateTemplate('selector')}>{tr('egressAdvancedSelector')}</DropdownMenuItem>
-            <DropdownMenuItem disabled={disableImmediateWrites} onSelect={() => onCreateTemplate('multi-hop')}>{tr('egressAdvancedJson')}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onCreateTemplate('round-robin')}>{tr('egressAdvancedRoundRobin')}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onCreateTemplate('selector')}>{tr('egressAdvancedSelector')}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onCreateTemplate('url-test')}>{tr('egressAdvancedUrlTest')}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onCreateTemplate('multi-hop')}>{tr('egressAdvancedJson')}</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu> : undefined}
       />
@@ -349,7 +363,10 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, d
     {editing && <CoreEditorFormDialog isDialogOpen onOpenChange={open => { if (!open && !pending) setEditing(null) }}
       title={tr('groupEditTitle')} description={tr('groupEditDescription')} showDescription
       initialData={{ strategy: editing.strategy, default: editing.default ?? '', url: '',
-        interval: '300', timeout: '5000', tolerance: '50', lazy: true }}
+        interval: editing.strategy === 'url-test' ? '' : '300',
+        timeout: editing.strategy === 'url-test' ? '' : '5000',
+        tolerance: editing.strategy === 'url-test' ? '' : '50',
+        lazy: editing.strategy === 'url-test' ? null : true }}
       getCurrentData={() => ({ strategy, default: strategy === 'selector' ? defaultMember : '',
         url: probeUrl, interval: probeInterval, timeout: probeTimeout,
         tolerance: probeTolerance, lazy: probeLazy })}
@@ -392,8 +409,17 @@ export function BlazeCoreOutboundsSection({ configId, sourceRevision, canEdit, d
                 disabled={pending} onChange={event => item.setValue(event.target.value)} />
             </label>)}
           </div>
-          <label className="flex items-center gap-2 text-sm"><Switch checked={probeLazy} disabled={pending} onCheckedChange={setProbeLazy}
-            aria-label={tr('nativeProbeLazy')} />{tr('nativeProbeLazy')}</label>
+          <label className="block space-y-1.5 text-sm"><span>{tr('nativeProbeLazy')}</span>
+            <Select value={probeLazy === null ? 'keep' : probeLazy ? 'yes' : 'no'}
+              disabled={pending} onValueChange={value => setProbeLazy(value === 'keep' ? null : value === 'yes')}>
+              <SelectTrigger aria-label={tr('nativeProbeLazy')}><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {hasSavedProbe && <SelectItem value="keep">{tr('nativeProbeKeep')}</SelectItem>}
+                <SelectItem value="yes">{tr('nativeProbeEnabled')}</SelectItem>
+                <SelectItem value="no">{tr('nativeProbeDisabled')}</SelectItem>
+              </SelectContent>
+            </Select>
+          </label>
         </div>}
         <p className="text-xs text-muted-foreground">{tr('groupCredentialsProtected')}</p>
       </div>

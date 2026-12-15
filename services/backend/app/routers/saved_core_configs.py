@@ -475,8 +475,8 @@ class EditorGroupPolicyInput(BaseModel):
     def validate_policy_fields(self):
         options = (self.url, self.interval, self.timeout, self.tolerance, self.lazy)
         if self.strategy == "url-test":
-            if self.default is not None or any(value is None for value in options):
-                raise ValueError("URL-test requires URL and four probe options without selector default")
+            if self.default is not None or all(value is None for value in options):
+                raise ValueError("URL-test needs a probe change and no selector default")
         elif any(value is not None for value in options):
             raise ValueError("Only URL-test may contain probe settings")
         return self
@@ -490,6 +490,44 @@ class EditorRuleAdd(BaseModel):
     values: list[str] = Field(min_length=1, max_length=16)
     action: Literal["allow", "block"]
     destination: str | None = Field(default=None, max_length=128)
+    no_resolve: bool | None = Field(default=None, strict=True)
+
+
+class EditorRuleReplace(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["native_rule_replace"]
+    name: str = Field(min_length=1, max_length=128)
+    index: int = Field(strict=True, ge=0, le=62)
+    kind: Literal["ip_cidr", "domain_keyword"]
+    values: list[str] = Field(min_length=1, max_length=16)
+    action: Literal["allow", "block"]
+    destination: str | None = Field(default=None, max_length=128)
+    no_resolve: bool | None = Field(default=None, strict=True)
+
+
+class EditorRuleRetarget(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["native_rule_retarget"]
+    name: str = Field(min_length=1, max_length=128)
+    index: int = Field(strict=True, ge=0, le=62)
+    action: Literal["allow", "block"]
+    destination: str | None = Field(default=None, max_length=128)
+    no_resolve: bool | None = Field(default=None, strict=True)
+
+
+class EditorRuleMove(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["native_rule_move"]
+    name: str = Field(min_length=1, max_length=128)
+    index: int = Field(strict=True, ge=0, le=62)
+    to_index: int = Field(strict=True, ge=0, le=62)
+
+
+class EditorRuleFallback(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["native_rule_fallback"]
+    name: str = Field(min_length=1, max_length=128)
+    destination: str = Field(min_length=1, max_length=128)
 
 
 class EditorRuleRemove(BaseModel):
@@ -500,7 +538,9 @@ class EditorRuleRemove(BaseModel):
 
 
 EditorRuleChange = Annotated[
-    EditorRuleAdd | EditorRuleRemove, Field(discriminator="operation"),
+    EditorRuleAdd | EditorRuleReplace | EditorRuleRetarget | EditorRuleMove |
+    EditorRuleFallback | EditorRuleRemove,
+    Field(discriminator="operation"),
 ]
 
 
