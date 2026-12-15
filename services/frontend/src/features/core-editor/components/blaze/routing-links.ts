@@ -6,6 +6,7 @@ export type NativeGroup = {
   default: string | null
   members: string[]
   editable_policy: boolean
+  probe_configured?: boolean
   paths: Array<{ member: string; hops: string[][] }>
 }
 export type NativeInboundRoute = {

@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.composable_presets.domain import CompositionError
 from app.core_configs_catalog import anti_dpi, preset_bindings, repository
+from app.core_configs_catalog.dns import public_listener_dns, update_listener_dns
 from app.core_configs_catalog.domain import (
     append_native_operator_entries,
     change_native_group_policy,
@@ -42,6 +43,7 @@ from app.core_configs_catalog.reality import (
     native_reality_entry,
     public_reality_listeners,
 )
+from app.core_configs_catalog.routing_rules import change_native_routing_rule, public_native_rule_summaries
 from app.core_configs_catalog.wireguard import (
     change_wg_peer,
     new_wg_listener,
@@ -339,6 +341,8 @@ def _apply_editor_document_changes(
     protected_entries: list[dict] | None = None,
     routing_links: list[dict] | None = None,
     group_policies: list[dict] | None = None,
+    dns_changes: list[dict] | None = None,
+    rule_changes: list[dict] | None = None,
     entry_changes: list[dict] | None = None,
 ) -> list[dict]:
     updated = _apply_editor_inbound_changes(original, inbound_changes or [])
@@ -351,13 +355,24 @@ def _apply_editor_document_changes(
             )
     updated, pending_path_removals = _apply_editor_egress_changes(updated, egress_changes or [])
     updated = _apply_editor_anti_dpi_changes(updated, anti_dpi_changes or [])
+    seen_dns: set[str] = set()
+    for change in dns_changes or []:
+        name = change["name"]
+        if name in seen_dns:
+            raise ValueError("A listener DNS mapping may be edited only once per document save")
+        seen_dns.add(name)
+        updated = update_listener_dns(
+            updated, name, change["servers"] if change["operation"] == "listener_dns_set" else None,
+        )
     seen_groups: set[str] = set()
     for change in group_policies or []:
         group_name = change["name"]
         if group_name in seen_groups:
             raise ValueError("A client group may be edited only once per document save")
         seen_groups.add(group_name)
-        updated = change_native_group_policy(updated, group_name, change["strategy"], change.get("default"))
+        probe = ({key: change.get(key) for key in ("url", "interval", "timeout", "tolerance", "lazy")}
+                 if change["strategy"] == "url-test" else None)
+        updated = change_native_group_policy(updated, group_name, change["strategy"], change.get("default"), probe)
     for change in pending_path_removals:
         updated = remove_native_egress_path(
             updated, group_name=change["group_name"], path_name=change["path_name"],
@@ -369,6 +384,10 @@ def _apply_editor_document_changes(
             raise ValueError("An inbound route may be edited only once per document save")
         seen_routes.add(inbound_name)
         updated = linked_native_route(updated, inbound_name, change["mode"], change.get("group_name"))
+    # Apply typed conditions after the simple fallback is rebound: both actions
+    # may be staged in one document, while the old single-rule editor remains strict.
+    for change in rule_changes or []:
+        updated = change_native_routing_rule(updated, **change)
     seen_entries: set[tuple[str, str]] = set()
     for change in entry_changes or []:
         if change["operation"] != "native_entry_remove":
@@ -391,6 +410,8 @@ async def preview_saved_editor_document(
     preset_binding_changes: list[dict] | None = None,
     routing_links: list[dict] | None = None,
     group_policies: list[dict] | None = None,
+    dns_changes: list[dict] | None = None,
+    rule_changes: list[dict] | None = None,
     entry_changes: list[dict] | None = None,
 ) -> dict:
     """Return the same native document after staged adapter operations, without writing it."""
@@ -401,7 +422,8 @@ async def preview_saved_editor_document(
     updated = _apply_editor_document_changes(
         original, config_id, revision, inbound_changes=inbound_changes,
         egress_changes=egress_changes, anti_dpi_changes=anti_dpi_changes,
-        routing_links=routing_links, group_policies=group_policies, entry_changes=entry_changes,
+        routing_links=routing_links, group_policies=group_policies, dns_changes=dns_changes,
+        rule_changes=rule_changes, entry_changes=entry_changes,
     )
     try:
         binding_preview = await preset_bindings.preview_document_binding_changes(
@@ -419,6 +441,8 @@ async def preview_saved_editor_document(
         "base_protected_entries": protected_json_document(original, config_id, revision),
         "protected_entries": protected_json_document(updated, config_id, revision),
         "inbounds": _public_native_inbounds(updated, revision),
+        "dns": {"revision": revision, "listeners": public_listener_dns(updated)},
+        "routing_rules": {"revision": revision, "listeners": public_native_rule_summaries(updated)},
         "routing_graph": {"id": row["id"], "revision": revision, **public_native_routes(updated)},
         "anti_dpi": {"revision": revision, **anti_dpi.public_overview(updated)},
     }
@@ -433,6 +457,8 @@ async def update_saved_editor_document(
     preset_binding_changes: list[dict] | None = None,
     routing_links: list[dict] | None = None,
     group_policies: list[dict] | None = None,
+    dns_changes: list[dict] | None = None,
+    rule_changes: list[dict] | None = None,
     entry_changes: list[dict] | None = None,
 ) -> dict:
     """Apply one editor Draft under a single CAS and revision increment.
@@ -452,7 +478,8 @@ async def update_saved_editor_document(
         original, config_id, revision, inbound_changes=inbound_changes,
         protected_entries=protected_entries, egress_changes=egress_changes,
         anti_dpi_changes=anti_dpi_changes, routing_links=routing_links,
-        group_policies=group_policies, entry_changes=entry_changes,
+        group_policies=group_policies, dns_changes=dns_changes,
+        rule_changes=rule_changes, entry_changes=entry_changes,
     )
     if name is not None:
         name = configuration_name(name)
@@ -599,6 +626,22 @@ async def list_saved_native_routes(db: AsyncSession, config_id: str) -> dict:
         raise SavedConfigurationError("Saved BlazeCore configuration was not found")
     topology = public_native_routes(decode_native_entries(row["encrypted_native_config"]))
     return {"id": row["id"], "revision": row["revision"], **topology}
+
+
+async def list_saved_native_rule_summaries(db: AsyncSession, config_id: str) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None:
+        raise SavedConfigurationError("Saved BlazeCore configuration was not found")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    return {"id": row["id"], "revision": row["revision"], "listeners": public_native_rule_summaries(entries)}
+
+
+async def list_saved_listener_dns(db: AsyncSession, config_id: str) -> dict:
+    row = await repository.saved_row(db, config_id)
+    if row is None:
+        raise SavedConfigurationError("Saved BlazeCore configuration was not found")
+    entries = decode_native_entries(row["encrypted_native_config"])
+    return {"id": row["id"], "revision": row["revision"], "listeners": public_listener_dns(entries)}
 
 
 async def update_saved_native_route(db: AsyncSession, config_id: str, revision: int,

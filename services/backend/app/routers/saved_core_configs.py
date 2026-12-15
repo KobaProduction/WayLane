@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -463,8 +463,63 @@ class EditorRoutingLinkInput(BaseModel):
 class EditorGroupPolicyInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=128)
-    strategy: Literal["round-robin", "selector"]
+    strategy: Literal["round-robin", "selector", "url-test"]
     default: str | None = Field(default=None, max_length=128)
+    url: str | None = Field(default=None, max_length=256)
+    interval: int | None = Field(default=None, strict=True)
+    timeout: int | None = Field(default=None, strict=True)
+    tolerance: int | None = Field(default=None, strict=True)
+    lazy: bool | None = None
+
+    @model_validator(mode="after")
+    def validate_policy_fields(self):
+        options = (self.url, self.interval, self.timeout, self.tolerance, self.lazy)
+        if self.strategy == "url-test":
+            if self.default is not None or any(value is None for value in options):
+                raise ValueError("URL-test requires URL and four probe options without selector default")
+        elif any(value is not None for value in options):
+            raise ValueError("Only URL-test may contain probe settings")
+        return self
+
+
+class EditorRuleAdd(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["native_rule_add"]
+    name: str = Field(min_length=1, max_length=128)
+    kind: Literal["ip_cidr", "domain_keyword"]
+    values: list[str] = Field(min_length=1, max_length=16)
+    action: Literal["allow", "block"]
+    destination: str | None = Field(default=None, max_length=128)
+
+
+class EditorRuleRemove(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["native_rule_remove"]
+    name: str = Field(min_length=1, max_length=128)
+    index: int = Field(strict=True, ge=0, le=62)
+
+
+EditorRuleChange = Annotated[
+    EditorRuleAdd | EditorRuleRemove, Field(discriminator="operation"),
+]
+
+
+class EditorListenerDnsSet(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["listener_dns_set"]
+    name: str = Field(min_length=1, max_length=128)
+    servers: list[str] = Field(min_length=1, max_length=16)
+
+
+class EditorListenerDnsRemove(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["listener_dns_remove"]
+    name: str = Field(min_length=1, max_length=128)
+
+
+EditorDnsChange = Annotated[
+    EditorListenerDnsSet | EditorListenerDnsRemove, Field(discriminator="operation"),
+]
 
 
 class EditorLocalProxyCreate(BaseModel):
@@ -626,6 +681,8 @@ class EditorDocumentInput(BaseModel):
     entry_changes: list[EditorEntryChange] = Field(default_factory=list, max_length=32)
     routing_links: list[EditorRoutingLinkInput] = Field(default_factory=list, max_length=32)
     group_policies: list[EditorGroupPolicyInput] = Field(default_factory=list, max_length=32)
+    dns_changes: list[EditorDnsChange] = Field(default_factory=list, max_length=32)
+    rule_changes: list[EditorRuleChange] = Field(default_factory=list, max_length=32)
 
 
 class CopyInput(BaseModel):
@@ -1184,6 +1241,28 @@ async def remove_blazecore_wireguard_peer(
         raise HTTPException(422, str(exc)) from exc
 
 
+@router.get("/{config_id}/rules")
+async def get_blazecore_native_rules(
+    config_id: UUID, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.list_saved_native_rule_summaries(db, str(config_id))
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.get("/{config_id}/dns")
+async def get_blazecore_listener_dns(
+    config_id: UUID, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.list_saved_listener_dns(db, str(config_id))
+    except application.SavedConfigurationError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
 @router.get("/{config_id}/inbounds")
 async def list_blazecore_native_inbounds(
     config_id: UUID, db: AsyncSession = Depends(get_db),
@@ -1353,6 +1432,8 @@ async def save_blazecore_editor_document(
             entry_changes=[item.model_dump() for item in body.entry_changes],
             routing_links=[item.model_dump() for item in body.routing_links],
             group_policies=[item.model_dump() for item in body.group_policies],
+            dns_changes=[item.model_dump() for item in body.dns_changes],
+            rule_changes=[item.model_dump() for item in body.rule_changes],
         )
     except IntegrityError:
         await db.rollback()
@@ -1381,6 +1462,8 @@ async def preview_blazecore_editor_document(
             entry_changes=[item.model_dump() for item in body.entry_changes],
             routing_links=[item.model_dump() for item in body.routing_links],
             group_policies=[item.model_dump() for item in body.group_policies],
+            dns_changes=[item.model_dump() for item in body.dns_changes],
+            rule_changes=[item.model_dump() for item in body.rule_changes],
         )
     except application.SavedConfigurationError as exc:
         raise HTTPException(409, str(exc)) from exc

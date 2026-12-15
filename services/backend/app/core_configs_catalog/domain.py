@@ -4,6 +4,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from ipaddress import IPv4Address, ip_address, ip_network
 from typing import Any
+from urllib.parse import urlsplit
 
 from app.core_configs_catalog.anti_dpi import is_managed_automatic_rule
 
@@ -292,9 +293,10 @@ def public_native_routes(entries: list[dict]) -> dict:
         "protocols": ["direct"] if "anti_dpi" in entry
                      else sorted(_native_egress_protocols(entry.get("client_chains", entry.get("client_chain")))),
         "default": entry.get("default") if isinstance(entry.get("default"), str) else None,
+        "probe_configured": entry.get("type") == "url-test" and isinstance(entry.get("url"), str),
         "members": _native_named_members(entry),
         "editable_policy": isinstance(entry.get("client_chains"), list)
-                           and entry.get("type", "round-robin") in {"selector", "round-robin"},
+                           and entry.get("type", "round-robin") in {"selector", "round-robin", "url-test"},
         "paths": _native_public_group_paths(entry),
     } for entry in entries if isinstance(entry, dict) and isinstance(entry.get("client_group"), str)]
     group_names = {group["name"] for group in groups}
@@ -340,27 +342,74 @@ def linked_native_route(entries: list[dict], inbound_name: str,
     return changed
 
 
+def _native_url_test_options(value: dict | None) -> dict:
+    if not isinstance(value, dict) or set(value) != {"url", "interval", "timeout", "tolerance", "lazy"}:
+        raise ValueError("URL-test requires all five native probe settings")
+    uri = value["url"]
+    if not isinstance(uri, str) or not 1 <= len(uri) <= 256:
+        raise ValueError("URL-test target must be an HTTPS URL of at most 256 characters")
+    try:
+        parsed = urlsplit(uri)
+        hostname = parsed.hostname
+        port = parsed.port
+        if (parsed.scheme != "https" or not hostname or parsed.username or parsed.password
+                or parsed.fragment or port not in {None, 443}
+                or not hostname.isascii() or not all(
+                    label and len(label) <= 63 and label[0].isalnum()
+                    and label[-1].isalnum() and all(char.isalnum() or char == '-' for char in label)
+                    for label in hostname.split(".")
+                )):
+            raise ValueError
+        try:
+            ip = ip_address(hostname)
+        except ValueError:
+            if hostname in {"localhost"} or "." not in hostname:
+                raise ValueError
+        else:
+            if not ip.is_global:
+                raise ValueError
+    except (ValueError, TypeError):
+        raise ValueError("URL-test requires a public HTTPS probe without credentials") from None
+    bounds = {"interval": (5, 3600), "timeout": (100, 60000), "tolerance": (0, 10000)}
+    if any(type(value[key]) is not int or not low <= value[key] <= high
+           for key, (low, high) in bounds.items()) or type(value["lazy"]) is not bool:
+        raise ValueError("URL-test interval/timeout/tolerance/lazy settings are invalid")
+    return {key: value[key] for key in ("url", "interval", "timeout", "tolerance", "lazy")}
+
+
 def change_native_group_policy(entries: list[dict], name: str,
-                               strategy: str, default: str | None) -> list[dict]:
-    """Change only routing strategy metadata, keeping every credential byte intact."""
-    if strategy not in {"round-robin", "selector"}:
+                               strategy: str, default: str | None,
+                               probe: dict | None = None) -> list[dict]:
+    """Change native selector/round-robin/URL-test policy without touching chain secrets."""
+    if strategy not in {"round-robin", "selector", "url-test"}:
         raise ValueError("Unsupported editable native group strategy")
     matches = [entry for entry in entries if entry.get("client_group") == name]
-    if len(matches) != 1 or matches[0].get("type", "round-robin") not in {"round-robin", "selector"}:
+    if len(matches) != 1 or matches[0].get("type", "round-robin") not in {"round-robin", "selector", "url-test"}:
         raise ValueError("Native client group is not editable with the policy selector")
     members = _native_named_members(matches[0])
     if strategy == "selector":
         if not members or not isinstance(default, str) or default not in members:
             raise ValueError("Selector default must match an existing named chain")
+        if probe is not None:
+            raise ValueError("Selector cannot contain URL-test settings")
     elif default is not None:
-        raise ValueError("Round-robin cannot have a selector default")
+        raise ValueError("Only selector groups have a named default")
+    if strategy == "url-test":
+        if len(members) < 2:
+            raise ValueError("URL-test needs at least two named client paths")
+        options = _native_url_test_options(probe)
+    elif probe is not None:
+        raise ValueError("Only URL-test groups may include probe settings")
     result = deepcopy(entries)
     target = next(item for item in result if item.get("client_group") == name)
     target["type"] = strategy
+    target.pop("default", None)
+    for key in ("url", "interval", "timeout", "tolerance", "lazy"):
+        target.pop(key, None)
     if strategy == "selector":
         target["default"] = default
-    else:
-        target.pop("default", None)
+    elif strategy == "url-test":
+        target.update(options)
     return result
 
 

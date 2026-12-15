@@ -9,19 +9,22 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { CoreEditorDataTable } from '@/features/core-editor/components/shared/core-editor-data-table'
 import { CoreEditorFormDialog } from '@/features/core-editor/components/shared/core-editor-form-dialog'
 import { $fetch } from '@/service/http'
-import type { BlazeRouteChange } from '@/features/core-editor/kit/blaze-document-draft'
+import type { BlazeRouteChange, BlazeRuleChange } from '@/features/core-editor/kit/blaze-document-draft'
+import { BlazeCoreNativeRulesSection, type NativeRulesSnapshot } from './blazecore-native-rules-section'
 import { nativeRoutingChoice, nativeRoutingDestination, nativeRoutingUpdate } from './routing-links'
 import { BlazeCoreRoutingTopology } from './blazecore-routing-topology'
 import type { NativeInboundRoute, NativeRoutingGraph } from './routing-links'
 
 /** A credential-free, PasarGuard-style routing-link editor for native BlazeCore. */
-export function BlazeCoreRoutingSection({ configId, revision, canEdit, saving, draftGraph, stagedRoutes,
-  onStageRoute, onDirtyChange, onNavigateOutbounds }: {
+export function BlazeCoreRoutingSection({ configId, revision, canEdit, saving, draftGraph, draftRules, stagedRoutes,
+  onStageRoute, onStageRule, onDirtyChange, onNavigateOutbounds }: {
   configId: string
   revision: number
   canEdit: boolean
   saving: boolean
   draftGraph: NativeRoutingGraph | null
+  draftRules: NativeRulesSnapshot | null
+  onStageRule: (change: BlazeRuleChange) => Promise<boolean>
   stagedRoutes: Record<string, BlazeRouteChange>
   onStageRoute: (change: BlazeRouteChange, savedChoice: string) => Promise<boolean>
   onDirtyChange: (dirty: boolean) => void
@@ -48,6 +51,7 @@ export function BlazeCoreRoutingSection({ configId, revision, canEdit, saving, d
   const pending = saving
   const [inspection, setInspection] = useState<NativeInboundRoute | null>(null)
   const [showTopology, setShowTopology] = useState(false)
+  const [ruleDirty, setRuleDirty] = useState(false)
   const requests = useRef(0)
   const endpoint = `/api/core-configurations/blazecore/${configId}/routing-links`
 
@@ -67,7 +71,7 @@ export function BlazeCoreRoutingSection({ configId, revision, canEdit, saving, d
   }, [refresh, revision])
 
   const draftDirty = selected !== null && target !== baseline
-  useEffect(() => { onDirtyChange(draftDirty) }, [draftDirty, onDirtyChange])
+  useEffect(() => { onDirtyChange(draftDirty || ruleDirty) }, [draftDirty, ruleDirty, onDirtyChange])
   useEffect(() => () => { onDirtyChange(false) }, [onDirtyChange])
 
   const columns = useMemo((): ColumnDef<NativeInboundRoute, unknown>[] => [
@@ -140,6 +144,9 @@ export function BlazeCoreRoutingSection({ configId, revision, canEdit, saving, d
           {tr('routeManageOutbounds')}
         </Button>
       </div>
+      <BlazeCoreNativeRulesSection configId={configId} revision={revision} canEdit={canEdit}
+        saving={saving} groups={graph.groups} draftSnapshot={draftRules}
+        onStageRule={onStageRule} onDirtyChange={setRuleDirty} />
       {showTopology && <div id="blazecore-routing-topology">
         <BlazeCoreRoutingTopology graph={graph} />
       </div>}

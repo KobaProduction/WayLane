@@ -40,6 +40,7 @@ export const BLAZE_CORE_SECTION_NAV = [
   { id: 'inbounds', labelKey: 'coreEditor.section.inbounds', defaultLabel: 'Inbounds', icon: ArrowDownToLine },
   { id: 'outbounds', labelKey: 'coreEditor.section.outbounds', defaultLabel: 'Outbounds', icon: ArrowUpFromLine },
   { id: 'routing', labelKey: 'coreEditor.section.routing', defaultLabel: 'Routing', icon: Waypoints },
+  { id: 'dns', labelKey: 'coreEditor.section.dns', defaultLabel: 'DNS', icon: Globe },
   { id: 'presets', labelKey: 'coreEditor.section.presets', defaultLabel: 'Presets', icon: Layers },
   { id: 'advanced', labelKey: 'coreEditor.section.advanced', defaultLabel: 'Advanced', icon: Braces },
   { id: 'assignments', labelKey: 'coreEditor.blaze.assignments', defaultLabel: 'Assignments', icon: Server },

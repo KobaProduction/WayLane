@@ -8,15 +8,17 @@ import PageHeader from '@/components/layout/page-header'
 import { BlazeCorePresetsSection, type NativePresetWorkspace, type NativePresetAttachPreview } from '@/features/core-editor/components/blaze/blazecore-presets-section'
 import { CORE_EDITOR_ADAPTERS } from '@/features/core-editor/kit/core-editor-adapters'
 import { EMPTY_BLAZE_DOCUMENT_CHANGES, blazeEditorDocumentPayload, hasBlazeDocumentChanges,
-  stageBlazeAntiDpi, stageBlazeEgress, stageBlazeEntry, stageBlazeGroup, stageBlazeInbound,
+  stageBlazeAntiDpi, stageBlazeDns, stageBlazeRule, stageBlazeEgress, stageBlazeEntry, stageBlazeGroup, stageBlazeInbound,
   stageBlazePresetBinding, stageBlazeRoute,
-  type BlazeAntiDpiChange, type BlazeDocumentChanges, type BlazeEgressChange, type BlazeEntryChange,
+  type BlazeAntiDpiChange, type BlazeDnsChange, type BlazeRuleChange, type BlazeDocumentChanges, type BlazeEgressChange, type BlazeEntryChange,
   type BlazeGroupChange, type BlazeInboundChange, type BlazeNativeEntryChange,
   type BlazePresetBindingChange, type BlazeRouteChange } from '@/features/core-editor/kit/blaze-document-draft'
 import type { NativeWireGuardPeerPresetField } from '@/features/core-editor/kit/native-preset-slots'
 import { CoreEditorViewSwitch } from '@/features/core-editor/components/shell/core-editor-view-switch'
 import type { BlazeCoreSection } from '@/features/core-editor/kit/core-section-nav'
 import { BlazeCoreOutboundsSection } from '@/features/core-editor/components/blaze/blazecore-outbounds-section'
+import { BlazeCoreDnsSection, type NativeDnsSnapshot } from '@/features/core-editor/components/blaze/blazecore-dns-section'
+import type { NativeRulesSnapshot } from '@/features/core-editor/components/blaze/blazecore-native-rules-section'
 import type { NativeAntiDpiOverview } from '@/features/core-editor/components/blaze/blazecore-anti-dpi-section'
 import { BlazeCoreNativeTemplatesSection } from '@/features/core-editor/components/blaze/blazecore-native-templates-section'
 import { NATIVE_TEMPLATE_TYPES, type NativeTemplateType } from '@/features/nodes/components/native-editor-templates'
@@ -75,6 +77,8 @@ export default function BlazeCoreEditorAdapter() {
   const [inboundPreview, setInboundPreview] = useState<NativeInboundSnapshot | null>(null)
   const [routingGraphPreview, setRoutingGraphPreview] = useState<NativeRoutingGraph | null>(null)
   const [antiDpiPreview, setAntiDpiPreview] = useState<NativeAntiDpiOverview | null>(null)
+  const [dnsPreview, setDnsPreview] = useState<NativeDnsSnapshot | null>(null)
+  const [rulesPreview, setRulesPreview] = useState<NativeRulesSnapshot | null>(null)
   const [presetWorkspacePreview, setPresetWorkspacePreview] = useState<NativePresetWorkspace | null>(null)
   const [previewing, setPreviewing] = useState(false)
   const protectedJsonDirty = protectedBase !== null && protectedDraft !== protectedBase.text
@@ -108,6 +112,8 @@ export default function BlazeCoreEditorAdapter() {
       setInboundPreview(null)
       setRoutingGraphPreview(null)
       setAntiDpiPreview(null)
+      setDnsPreview(null)
+      setRulesPreview(null)
       setPresetWorkspacePreview(null)
       if (!nameTouched.current) setNameDraft(next.name)
     }
@@ -245,6 +251,8 @@ export default function BlazeCoreEditorAdapter() {
         inbounds: NativeInboundSnapshot
         routing_graph: NativeRoutingGraph
         anti_dpi: NativeAntiDpiOverview
+        dns: NativeDnsSnapshot
+        routing_rules: NativeRulesSnapshot
         preset_bindings: NativePresetWorkspace
       }>(url + '/editor-document/preview', {
         method: 'POST',
@@ -260,6 +268,8 @@ export default function BlazeCoreEditorAdapter() {
       setInboundPreview(preview.inbounds)
       setRoutingGraphPreview(preview.routing_graph)
       setAntiDpiPreview(preview.anti_dpi)
+      setDnsPreview(preview.dns)
+      setRulesPreview(preview.routing_rules)
       setPresetWorkspacePreview(preview.preset_bindings)
       return true
     } catch (reason) {
@@ -282,6 +292,10 @@ export default function BlazeCoreEditorAdapter() {
     previewDocumentChanges(stageBlazeEntry(changes, change)), [previewDocumentChanges, changes])
   const stageEgress = useCallback((change: BlazeEgressChange) =>
     previewDocumentChanges(stageBlazeEgress(changes, change)), [previewDocumentChanges, changes])
+  const stageRule = useCallback((change: BlazeRuleChange) =>
+    previewDocumentChanges(stageBlazeRule(changes, change)), [previewDocumentChanges, changes])
+  const stageDns = useCallback((change: BlazeDnsChange) =>
+    previewDocumentChanges(stageBlazeDns(changes, change)), [previewDocumentChanges, changes])
   const stageAntiDpi = useCallback((change: BlazeAntiDpiChange) =>
     previewDocumentChanges(stageBlazeAntiDpi(changes, change), 'antiDpiFailed'), [previewDocumentChanges, changes])
   const stagePresetBinding = useCallback((change: BlazePresetBindingChange) =>
@@ -340,6 +354,8 @@ export default function BlazeCoreEditorAdapter() {
       setInboundPreview(null)
       setRoutingGraphPreview(null)
       setAntiDpiPreview(null)
+      setDnsPreview(null)
+      setRulesPreview(null)
       setPresetWorkspacePreview(null)
       setSaved({ ...saved, ...updated })
       setNameDraft(updated.name)
@@ -368,6 +384,7 @@ export default function BlazeCoreEditorAdapter() {
     inbounds: { title: 'coreEditor.section.inbounds', description: 'coreEditor.blaze.inboundsHint' },
     outbounds: { title: 'coreEditor.section.outbounds', description: 'coreEditor.blaze.outboundsHint' },
     routing: { title: 'coreEditor.section.routing', description: 'coreEditor.blaze.routingHint' },
+    dns: { title: 'coreEditor.section.dns', description: 'coreEditor.blaze.nativeDnsDescription' },
     presets: { title: 'coreEditor.section.presets', description: 'coreEditor.blaze.presetsHint' },
     advanced: { title: 'coreEditor.section.advanced', description: 'coreEditor.blaze.advancedHint' },
     assignments: { title: 'coreEditor.blaze.assignments', description: 'coreEditor.blaze.assignmentsHint' },
@@ -398,10 +415,13 @@ export default function BlazeCoreEditorAdapter() {
       draftGraph={routingGraphPreview} draftAntiDpi={antiDpiPreview} stagedGroupPolicies={changes.groups}
       onStageGroupPolicy={stageGroup} onStageEntryRemove={stageEntryRemove}
       onStageEgress={stageEgress} onStageAntiDpi={stageAntiDpi} onDirtyChange={setEditorDirty} />}
+    {saved && !loadError && tab === 'dns' && <BlazeCoreDnsSection
+      configId={saved.id} revision={saved.revision} canEdit={canEdit}
+      draftSnapshot={dnsPreview} onStageDns={stageDns} onDirtyChange={setEditorDirty} />}
     {saved && !loadError && tab === 'routing' && <BlazeCoreRoutingSection key={saved.id}
       configId={saved.id} revision={saved.revision} canEdit={canEdit} saving={savingDocument}
-      draftGraph={routingGraphPreview} onNavigateOutbounds={() => selectTab('outbounds')}
-      stagedRoutes={changes.routing} onStageRoute={stageRoute}
+      draftGraph={routingGraphPreview} draftRules={rulesPreview} onNavigateOutbounds={() => selectTab('outbounds')}
+      stagedRoutes={changes.routing} onStageRoute={stageRoute} onStageRule={stageRule}
       onDirtyChange={setEditorDirty} />}
     {saved && !loadError && tab === 'presets' && <BlazeCorePresetsSection
       configId={saved.id} revision={saved.revision} canEdit={canEdit} canCreateBlock={canCreateBlock} documentDirty={dirty}

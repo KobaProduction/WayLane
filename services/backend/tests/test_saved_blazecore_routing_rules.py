@@ -1,0 +1,192 @@
+"""Native matching rules are typed and never expose existing private match values."""
+
+import asyncio
+from uuid import UUID
+
+import pytest
+from cryptography.fernet import Fernet
+from fastapi import HTTPException
+from pydantic import ValidationError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.core_configs_catalog import application, repository
+from app.core_configs_catalog.domain import local_proxy_entry
+from app.core_configs_catalog.routing_rules import (
+    change_native_routing_rule,
+    public_native_rule_summaries,
+)
+from app.db.base import Base
+from app.node_blazecore_native import decode_native_entries
+from app.routers.saved_core_configs import (
+    EditorDocumentInput,
+    get_blazecore_native_rules,
+    preview_blazecore_editor_document,
+    save_blazecore_editor_document,
+)
+
+
+def source():
+    listener = local_proxy_entry("my-socks", "socks", 31888, "tester", "raw-password")
+    group = {"client_group": "vpn-egress", "type": "round-robin",
+             "client_chains": [{"chain": [{"name": "edge-a", "address": "edge.example.org:1080",
+                         "protocol": {"type": "socks", "password": "unpublished-chain-secret"}}]}]}
+    return [listener, group]
+
+
+def test_complex_native_rules_add_and_remove_without_exposing_matches():
+    original = source()
+    first = change_native_routing_rule(original, operation="native_rule_add", name="my-socks",
+        kind="domain_keyword", values=["sensitive.example.org"], action="block", destination=None)
+    second = change_native_routing_rule(first, operation="native_rule_add", name="my-socks",
+        kind="ip_cidr", values=["10.42.0.0/16"], action="allow", destination="vpn-egress")
+    assert len(second[0]["rules"]) == 3
+    assert second[0]["rules"][0]["conditions"] == {"domain_keyword": ["sensitive.example.org"]}
+    assert second[0]["rules"][0]["action"] == "block"
+    assert second[0]["rules"][1]["client_chain"] == "vpn-egress"
+    assert second[0]["rules"][2] == original[0]["rules"][0]
+    assert second[0]["protocol"] == original[0]["protocol"]
+
+    public = public_native_rule_summaries(second)
+    assert public[0]["editable"] is True
+    assert public[0]["rules"][0] == {
+        "index": 0, "kind": "domain_keyword", "count": 1, "action": "block",
+        "destination": None, "removable": True,
+    }
+    assert public[0]["rules"][2]["removable"] is False
+    for secret in ("sensitive.example.org", "10.42.", "raw-password", "unpublished-chain-secret"):
+        assert secret not in str(public)
+    restored = change_native_routing_rule(second, operation="native_rule_remove",
+                                          name="my-socks", index=0)
+    restored = change_native_routing_rule(restored, operation="native_rule_remove",
+                                          name="my-socks", index=0)
+    assert restored == original
+    assert original[0]["rules"] == [original[0]["rules"][0]]
+
+
+@pytest.mark.parametrize("changes", [
+    {"operation": "native_rule_add", "name": "my-socks", "kind": "ip_cidr",
+     "values": ["10.43.1.1/16"], "action": "block"},
+    {"operation": "native_rule_add", "name": "my-socks", "kind": "ip_cidr",
+     "values": ["none"], "action": "block"},
+    {"operation": "native_rule_add", "name": "my-socks", "kind": "domain_keyword",
+     "values": ["bad keyword"], "action": "block"},
+    {"operation": "native_rule_add", "name": "my-socks", "kind": "domain_keyword",
+     "values": ["repeat", "repeat"], "action": "block"},
+    {"operation": "native_rule_add", "name": "my-socks", "kind": "domain_keyword",
+     "values": ["bad"], "action": "allow", "destination": "missing-group"},
+    {"operation": "native_rule_add", "name": "my-socks", "kind": "domain_keyword",
+     "values": ["bad"], "action": "block", "destination": "DIRECT"},
+    {"operation": "native_rule_remove", "name": "my-socks", "index": 0},
+])
+def test_native_rule_rejects_malformed_or_ambiguous_edits(changes):
+    with pytest.raises(ValueError):
+        change_native_routing_rule(source(), **changes)
+
+
+def test_native_rules_fail_closed_for_custom_or_automatic_conditions():
+    custom = source()
+    custom[0]["rules"] = [{
+        "conditions": {"unknown_private_match": "secret"},
+        "action": "block",
+    }, *custom[0]["rules"]]
+    projection = public_native_rule_summaries(custom)
+    assert projection[0]["editable"] is False
+    assert projection[0]["rule_count"] == 2
+    assert projection[0]["rules"] == []
+    assert "secret" not in str(projection)
+    with pytest.raises(ValueError, match="unsupported"):
+        change_native_routing_rule(custom, operation="native_rule_add", name="my-socks",
+                                   kind="ip_cidr", values=["10.0.0.0/8"], action="block")
+
+
+def test_single_document_rebinds_fallback_before_adding_conditions():
+    """Routing link and extra rules belong to one coherent document Draft."""
+    entries = source()
+    changed = application._apply_editor_document_changes(
+        entries, "test-config", 1,
+        routing_links=[{"name": "my-socks", "mode": "group", "group_name": "vpn-egress"}],
+        rule_changes=[{"operation": "native_rule_add", "name": "my-socks",
+                       "kind": "ip_cidr", "values": ["10.42.0.0/16"],
+                       "action": "block", "destination": None}],
+    )
+    assert changed[0]["rules"][-1]["client_chain"] == "vpn-egress"
+    assert changed[0]["rules"][0]["conditions"] == {"ip_cidr": ["10.42.0.0/16"]}
+    assert entries[0]["rules"][0]["client_chain"] == {"protocol": {"type": "direct"}}
+
+
+def test_native_rule_input_rejects_invalid_typed_payloads():
+    with pytest.raises(ValidationError):
+        EditorDocumentInput(expected_revision=1, rule_changes=[
+            {"operation": "native_rule_remove", "name": "my-socks", "index": -1},
+        ])
+    with pytest.raises(ValidationError):
+        EditorDocumentInput(expected_revision=1, rule_changes=[
+            {"operation": "native_rule_add", "name": "my-socks", "kind": "ip_cidr",
+             "values": [], "action": "block"},
+        ])
+    with pytest.raises(ValidationError):
+        EditorDocumentInput(expected_revision=1, rule_changes=[
+            {"operation": "native_rule_remove", "name": "my-socks", "index": 0, "unknown": "secret"},
+        ])
+
+
+def test_complex_native_rule_document_save_preview_and_revisions(tmp_path, monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+
+    async def exercise():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'rule-document.db'}")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with sessions() as db:
+                saved = await application.create_saved_configuration(db, "Native rule document")
+                identifier = saved["id"]
+                start = source()
+                appended = await application.append_saved_native_entries(db, identifier, 1, start)
+                assert appended["revision"] == 2
+                changes = [
+                    {"operation": "native_rule_add", "name": "my-socks",
+                     "kind": "domain_keyword", "values": ["secret-domain.example.org"],
+                     "action": "block", "destination": None},
+                    {"operation": "native_rule_add", "name": "my-socks",
+                     "kind": "ip_cidr", "values": ["10.42.0.0/16"], "action": "allow",
+                     "destination": "vpn-egress"},
+                ]
+                body = EditorDocumentInput(expected_revision=2, rule_changes=changes)
+                preview = await preview_blazecore_editor_document(UUID(identifier), body, db, None)
+                assert preview["revision"] == 2
+                assert preview["routing_rules"]["listeners"][0]["rule_count"] == 3
+                assert preview["routing_graph"]["inbounds"][0]["mode"] == "custom"
+                for secret in ("secret-domain.example.org", "10.42.", "raw-password", "unpublished-chain-secret"):
+                    assert secret not in str(preview)
+                assert (await repository.saved_row(db, identifier))["revision"] == 2
+                updated = await save_blazecore_editor_document(UUID(identifier), body, db, None)
+                assert updated["revision"] == 3
+                row = await repository.saved_row(db, identifier)
+                for secret in ("secret-domain.example.org", "raw-password", "unpublished-chain-secret"):
+                    assert secret not in row["encrypted_native_config"]
+                native = decode_native_entries(row["encrypted_native_config"])
+                assert native[0]["rules"][0]["conditions"]["domain_keyword"] == ["secret-domain.example.org"]
+                assert native[0]["rules"][1]["client_chain"] == "vpn-egress"
+                assert native[0]["rules"][-1] == start[0]["rules"][0]
+                assert native[1] == start[1]
+                exposed = await get_blazecore_native_rules(UUID(identifier), db, None)
+                assert exposed["listeners"][0]["rule_count"] == 3
+                assert "secret-domain" not in str(exposed)
+                with pytest.raises(HTTPException) as stale:
+                    await save_blazecore_editor_document(UUID(identifier), body, db, None)
+                assert stale.value.status_code == 409
+                undo = EditorDocumentInput(expected_revision=3, rule_changes=[
+                    {"operation": "native_rule_remove", "name": "my-socks", "index": 0},
+                    {"operation": "native_rule_remove", "name": "my-socks", "index": 0},
+                ])
+                reset = await save_blazecore_editor_document(UUID(identifier), undo, db, None)
+                assert reset["revision"] == 4
+                native = decode_native_entries((await repository.saved_row(db, identifier))["encrypted_native_config"])
+                assert native == start
+                assert not await repository.list_assignments(db, identifier)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(exercise())

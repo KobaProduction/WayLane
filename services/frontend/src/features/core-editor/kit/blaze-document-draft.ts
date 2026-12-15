@@ -1,6 +1,15 @@
 /** Native changes stay on the single Core Editor session until a revision-fenced Save. */
 export type BlazeRouteChange = { name: string; mode: 'direct' | 'group'; group_name: string | null }
-export type BlazeGroupChange = { name: string; strategy: 'selector' | 'round-robin'; default: string | null }
+export type BlazeGroupChange = { name: string; strategy: 'selector' | 'round-robin' | 'url-test'; default: string | null;
+  url?: string; interval?: number; timeout?: number; tolerance?: number; lazy?: boolean }
+export type BlazeRuleChange =
+  | { operation: 'native_rule_add'; name: string; kind: 'ip_cidr' | 'domain_keyword';
+      values: string[]; action: 'allow' | 'block'; destination: string | null }
+  | { operation: 'native_rule_remove'; name: string; index: number }
+
+export type BlazeDnsChange =
+  | { operation: 'listener_dns_set'; name: string; servers: string[] }
+  | { operation: 'listener_dns_remove'; name: string }
 
 export type BlazeInboundChange =
   | { operation: 'local_proxy_create'; name: string; kind: 'mixed' | 'socks'; port: number; username: string; password: string }
@@ -97,10 +106,12 @@ export type BlazeDocumentChanges = {
   entries: BlazeEntryChange[]
   routing: Record<string, BlazeRouteChange>
   groups: Record<string, BlazeGroupChange>
+  dns: Record<string, BlazeDnsChange>
+  ruleChanges: BlazeRuleChange[]
 }
 
 export const EMPTY_BLAZE_DOCUMENT_CHANGES: BlazeDocumentChanges = {
-  inbounds: [], egress: [], antiDpi: [], presetBindings: [], entries: [], routing: {}, groups: {},
+  inbounds: [], egress: [], antiDpi: [], presetBindings: [], entries: [], routing: {}, groups: {}, dns: {}, ruleChanges: [],
 }
 
 export function stageBlazeInbound(
@@ -148,15 +159,24 @@ export function stageBlazeGroup(
   saved: { strategy: string; default: string | null },
 ): BlazeDocumentChanges {
   const groups = { ...current.groups }
-  if (next.strategy === saved.strategy &&
+  if (next.strategy === saved.strategy && next.strategy !== 'url-test' &&
       (next.strategy !== 'selector' || next.default === saved.default)) delete groups[next.name]
   else Object.defineProperty(groups, next.name, { value: next, enumerable: true, configurable: true, writable: true })
   return { ...current, groups }
 }
 
+export function stageBlazeRule(current: BlazeDocumentChanges, next: BlazeRuleChange): BlazeDocumentChanges {
+  return { ...current, ruleChanges: [...current.ruleChanges, next] }
+}
+
+export function stageBlazeDns(current: BlazeDocumentChanges, next: BlazeDnsChange): BlazeDocumentChanges {
+  return { ...current, dns: { ...current.dns, [next.name]: next } }
+}
+
 export function hasBlazeDocumentChanges(value: BlazeDocumentChanges): boolean {
   return value.inbounds.length !== 0 || value.egress.length !== 0 || value.antiDpi.length !== 0 || value.presetBindings.length !== 0 || value.entries.length !== 0 ||
-    Object.keys(value.routing).length !== 0 || Object.keys(value.groups).length !== 0
+    Object.keys(value.routing).length !== 0 || Object.keys(value.groups).length !== 0 ||
+    Object.keys(value.dns).length !== 0 || value.ruleChanges.length !== 0
 }
 
 export function blazeEditorDocumentPayload(
@@ -174,5 +194,7 @@ export function blazeEditorDocumentPayload(
     entry_changes: changes.entries,
     routing_links: Object.values(changes.routing),
     group_policies: Object.values(changes.groups),
+    dns_changes: Object.values(changes.dns),
+    rule_changes: changes.ruleChanges,
   }
 }

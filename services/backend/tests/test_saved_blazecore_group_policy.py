@@ -55,10 +55,12 @@ def test_group_policy_fails_closed_for_url_test_and_unnamed_client_chain():
     assert public_native_routes(unnamed)["groups"][0]["members"] == []
     with pytest.raises(ValueError):
         change_native_group_policy(unnamed, 'reality-egress', 'selector', 'some-member')
-    locked = [dict(entries[0], type='url-test', url='https://probe.example.org')]
-    assert public_native_routes(locked)["groups"][0]["editable_policy"] is False
-    with pytest.raises(ValueError):
-        change_native_group_policy(locked, 'reality-egress', 'round-robin', None)
+    imported = [dict(entries[0], type='url-test', url='https://probe.example.org')]
+    assert public_native_routes(imported)["groups"][0]["editable_policy"] is True
+    restored = change_native_group_policy(imported, 'reality-egress', 'round-robin', None)
+    assert restored[0]["type"] == "round-robin"
+    assert "url" not in restored[0]
+    assert restored[0]["client_chains"] == imported[0]["client_chains"]
 
 
 def test_saved_policy_cas_is_encrypted_and_does_not_assign_nodes(tmp_path, monkeypatch):
