@@ -11,6 +11,11 @@ def test_subscription_token_and_suffix_are_redacted():
     assert safe_access_path(f"{prefix}/{token}/raw") == prefix + "/[REDACTED]"
 
 
+def test_custom_legacy_prefix_does_not_log_bearer_paths():
+    for suffix in ("", "/", "/info"):
+        assert safe_access_path("/old/panel/private-legacy-token" + suffix) == "/legacy/[REDACTED]"
+
+
 def test_non_subscription_routes_are_preserved():
     assert safe_access_path("/health") == "/health"
     assert safe_access_path("/api/telemetry/browser") == "/api/telemetry/browser"

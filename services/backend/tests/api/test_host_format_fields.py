@@ -160,11 +160,11 @@ def test_subscription_survives_stored_host_with_unrenderable_fields(access_token
 
         for client_type in ("links", "links_base64", "xray", "sing_box", "clash", "clash_meta"):
             config_cache.clear_sub_config_cache()
-            response = client.get(f"{user['url']}/{client_type}")
+            response = client.get(user['url'], headers={"X-HWID": "format-test-device", "User-Agent": f"TestClient/{client_type}"})
             assert response.status_code == status.HTTP_200_OK, (client_type, response.text)
         config_cache.clear_sub_config_cache()
         # The healthy host is still served next to the broken one
-        assert "good.example.com" in client.get(f"{user['url']}/links").text
+        assert "good.example.com" in client.get(user['url'], headers={"X-HWID": "format-test-device", "User-Agent": "TestClient/links"}).text
     finally:
         for host_id in host_ids:
             client.delete(f"/api/host/{host_id}", headers=headers)

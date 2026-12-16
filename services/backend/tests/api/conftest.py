@@ -104,6 +104,10 @@ def mock_settings(monkeypatch: pytest.MonkeyPatch):
             "host_status_filter": False,
             "randomize_order": False,
             "rules": [
+                *[
+                    {"pattern": f"^TestClient/{target}$", "target": target}
+                    for target in ("links", "links_base64", "xray", "wireguard", "sing_box", "clash", "clash_meta", "outline")
+                ],
                 {
                     "pattern": "^([Cc]lash[\\-\\.]?[Vv]erge|[Cc]lash[\\-\\.]?[Mm]eta|[Ff][Ll][Cc]lash|[Mm]ihomo)",
                     "target": "clash_meta",
@@ -121,16 +125,6 @@ def mock_settings(monkeypatch: pytest.MonkeyPatch):
                 {"pattern": "^ktor\\-client", "target": "links_base64"},
                 {"pattern": "^.*", "target": "links_base64"},
             ],
-            "manual_sub_request": {
-                "links": True,
-                "links_base64": True,
-                "xray": True,
-                "wireguard": True,
-                "sing_box": True,
-                "clash": True,
-                "clash_meta": True,
-                "outline": True,
-            },
             "applications": [
                 {
                     "name": "Streisand",

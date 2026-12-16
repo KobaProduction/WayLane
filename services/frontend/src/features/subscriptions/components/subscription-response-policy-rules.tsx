@@ -136,7 +136,7 @@ export function SubscriptionResponsePolicyRules({
                 <TableCell><span className="text-sm">{tc(`reason.${rule.reason}`, { defaultValue: reasonLabel(rule.reason) })}</span></TableCell>
                 <TableCell>
                   <Badge variant={rule.mode === 'notice_200' ? 'secondary' : 'outline'}>
-                    {rule.mode === 'notice_200' ? tc('notice200') : tc('httpError')}
+                    {rule.mode === 'notice_200' || /^happ(?:$|\/)/i.test(rule.ua_value) ? tc('notice200') : tc('httpError')}
                   </Badge>
                 </TableCell>
                 <TableCell>
@@ -220,7 +220,7 @@ export function SubscriptionResponsePolicyRules({
                 </label>
                 <label className="block space-y-1.5 text-sm">
                   <span>{tc('responseLabel')}</span>
-                  <Select value={draft.mode} onValueChange={value => setDraftField('mode', value as PolicyMode)} disabled={!canEdit}>
+                  <Select value={/^happ(?:$|\/)/i.test(draft.ua_value) ? 'notice_200' : draft.mode} onValueChange={value => setDraftField('mode', value as PolicyMode)} disabled={!canEdit || /^happ(?:$|\/)/i.test(draft.ua_value)}>
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="http_error">{tc('httpError')}</SelectItem>
@@ -236,7 +236,7 @@ export function SubscriptionResponsePolicyRules({
               {draft.mode === 'notice_200' && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-dashed p-3">
                   <div className="flex items-center gap-2">
-                    <p className="text-sm text-muted-foreground">{tc('noticeHelp')}</p>
+                    <p className="text-sm text-muted-foreground">{t('accessEditor.happ')}</p>
                     <SubscriptionInfoHint content={tc('noticeSecurity')} />
                   </div>
                   <Button type="button" size="sm" variant="outline" onClick={() => onEditMessages(draft.reason)}>{tc('editMessages')}</Button>
@@ -256,7 +256,7 @@ export function SubscriptionResponsePolicyRules({
           )}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setEditorOpen(false)}>{t('cancel')}</Button>
-            {canEdit && <Button type="button" onClick={saveRule}>{t('save')}</Button>}
+            {canEdit && <Button type="button" onClick={saveRule}>{t('accessEditor.apply')}</Button>}
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -271,7 +271,7 @@ export function SubscriptionResponsePolicyRules({
                 [tc('matchType'), tc(detailRow.rule.ua_match)],
                 [tc('uaLabel'), detailRow.rule.ua_value || '—'],
                 [tc('reasonLabel'), tc(`reason.${detailRow.rule.reason}`, { defaultValue: reasonLabel(detailRow.rule.reason) })],
-                [tc('responseLabel'), detailRow.rule.mode === 'notice_200' ? tc('notice200') : tc('httpError')],
+                [tc('responseLabel'), detailRow.rule.mode === 'notice_200' || /^happ(?:$|\/)/i.test(detailRow.rule.ua_value) ? tc('notice200') : tc('httpError')],
                 [tc('ruleActive'), detailRow.rule.active === false ? t('subscriptionAccess.ui.webhooks.statusDisabled') : t('subscriptionAccess.ui.webhooks.statusEnabled')],
               ].map(([label, value]) => (
                 <div key={label} className="grid gap-1 px-3 py-2 sm:grid-cols-[10rem_minmax(0,1fr)]">

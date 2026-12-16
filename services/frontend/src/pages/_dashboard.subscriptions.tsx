@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Copy, Fingerprint, KeyRound, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { Copy, Link2, Fingerprint, KeyRound, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
+import SubscriptionLinks from '@/features/subscriptions/components/subscription-links'
 import PageHeader from '@/components/layout/page-header'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -27,6 +28,8 @@ type Subscription = {
   technical_status: string | null
   expire_at: string | null
   traffic_limit: number | null
+  effective_device_limit: number | null
+  device_tracking: boolean
   device_limit: number | null
 }
 type SubscriptionList = { items: Subscription[]; total: number; limit: number; offset: number }
@@ -55,6 +58,7 @@ export default function SubscriptionsPage() {
   const [expiresAt, setExpiresAt] = useState('')
   const [pending, setPending] = useState<PendingAction>(null)
   const [selectedUuids, setSelectedUuids] = useState<string[]>([])
+  const [linkId, setLinkId] = useState<string | null>(null)
   const [copying, setCopying] = useState<string | null>(null)
   const [deviceSubscription, setDeviceSubscription] = useState<Subscription | null>(null)
   const canReadDevices = hasPermission(admin, 'hwids', 'read')
@@ -242,7 +246,7 @@ export default function SubscriptionsPage() {
               </div>
               <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
                 <div><dt className="text-muted-foreground text-xs">{t('subscriptionExpiry')}</dt><dd>{item.expire_at ? new Date(item.expire_at).toLocaleDateString() : t('unlimited')}</dd></div>
-                <div><dt className="text-muted-foreground text-xs">{t('subscriptionDevices')}</dt><dd>{item.device_limit ?? t('unlimited')}</dd></div>
+                <div><dt className="text-muted-foreground text-xs">{t('subscriptionDevices')}</dt><dd>{!item.device_tracking ? t('accessEditor.disabled') : [item.device_limit === null ? t('accessEditor.inherited') : '', item.effective_device_limit || t('unlimited')].filter(Boolean).join(' · ')}</dd></div>
                 <div><dt className="text-muted-foreground text-xs">{t('subscriptionTraffic')}</dt><dd>{item.traffic_limit ? `${(item.traffic_limit / (1024 ** 3)).toFixed(2)} GB` : t('unlimited')}</dd></div>
                 <div><dt className="text-muted-foreground text-xs">{t('subscriptionTechnicalStatus', { defaultValue: 'Technical status' })}</dt><dd>{item.technical_status || '—'}</dd></div>
               </dl>
@@ -252,6 +256,9 @@ export default function SubscriptionsPage() {
                 </Button> : null}
                 <Button type="button" variant="outline" size="sm" onClick={() => void copyLink(item)} disabled={copying === item.uuid}>
                   <Copy className="mr-2 size-4" />{t('subscriptionCopyLink')}
+                </Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => setLinkId(item.uuid)}>
+                  <Link2 className="mr-2 size-4" />{t('subscriptionLinks.title')}
                 </Button>
                 {canUpdate ? <>
                   <Button type="button" variant="outline" size="sm" onClick={() => setPending({ kind: 'rotate', subscription: item })}>
@@ -270,6 +277,7 @@ export default function SubscriptionsPage() {
           </nav>
         ) : null}
       </div>
+      {linkId && <SubscriptionLinks uuid={linkId} editable={canUpdate} close={() => setLinkId(null)} />}
       <Dialog open={creating} onOpenChange={setCreating}>
         <DialogContent>
           <DialogHeader><DialogTitle>{t('createSubscription')}</DialogTitle><DialogDescription>{t('subscriptionCreateDescription')}</DialogDescription></DialogHeader>

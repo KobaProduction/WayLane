@@ -44,6 +44,7 @@ async def test_atomic_subscription_access_configuration_and_conflict(tmp_path):
                 assert cache.await_count == 0 and publish.await_count == 0
 
                 changed = original.model_copy(deep=True)
+                changed.hwid.fallback_limit = 5
                 changed.config.update_interval = 17
                 changed.config.device_events.webhook_url = "https://example.com/events"
                 changed.config.response_policy.notices = {
@@ -60,6 +61,7 @@ async def test_atomic_subscription_access_configuration_and_conflict(tmp_path):
             async with sessions() as db:
                 restored = await read_subscription_access(db)
                 assert restored.etag == persisted.etag
+                assert restored.hwid.fallback_limit == 5
                 assert restored.config.response_policy.rules[0].id == "notice"
                 row = (await db.execute(select(Settings))).scalar_one()
                 assert row.subscription["device_events"]["webhook_url"] == "https://example.com/events"
@@ -76,5 +78,14 @@ async def test_atomic_subscription_access_configuration_and_conflict(tmp_path):
                 assert invalid.value.status_code == 422
                 assert (await read_subscription_access(db)).etag == persisted.etag
                 assert cache.await_count == 1 and publish.await_count == 1
+                backup = original.model_copy(update={"etag": restored.etag})
+                rolled_back = await update_subscription_access(db, backup)
+                assert rolled_back == original
+                only_device = original.model_copy(deep=True)
+                only_device.hwid.forced = not only_device.hwid.forced
+                assert (await update_subscription_access(db, only_device)).etag != original.etag
+                with pytest.raises(HTTPException) as stale_device:
+                    await update_subscription_access(db, changed)
+                assert stale_device.value.status_code == 409
     finally:
         await engine.dispose()

@@ -38,7 +38,7 @@ def _core_body(name: str, inbounds: list[dict]) -> dict:
 def _download_addresses(subscription_url: str) -> list[str]:
     """Return the downloadSettings address of every xHTTP outbound in the user's Xray subscription."""
     config_cache.clear_sub_config_cache()
-    response = client.get(f"{subscription_url}/xray")
+    response = client.get(subscription_url, headers={"X-HWID": "format-test-device", "User-Agent": "TestClient/xray"})
     assert response.status_code == status.HTTP_200_OK, response.text
     addresses = []
     for config in response.json():

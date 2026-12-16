@@ -66,6 +66,7 @@ async def test_slim_user_fetch_skips_heavy_relations(db_session):
     assert "usage_logs" in unloaded
     assert "next_plan" in unloaded
     assert "groups" in unloaded
+    assert user.subscription_url.startswith(f"https://subscriptions.example.org/sub/{subscription_uuid}.")
     assert user.lifetime_used_traffic == 1234
     assert "vless-tcp" in await user.inbounds()
     assert "groups" in sa_inspect(user).unloaded
@@ -100,7 +101,16 @@ async def test_inbounds_skips_sql_when_groups_and_inbounds_are_loaded(db_session
 
 
 @pytest.mark.asyncio
-async def test_validated_subscription_uses_lifetime_expression(db_session):
+async def test_validated_subscription_uses_lifetime_expression(db_session, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.models.settings import Subscription as SubscriptionSettings
+
+    monkeypatch.setattr(
+        "app.operation.subscription_management.subscription_settings",
+        AsyncMock(return_value=SubscriptionSettings(url_prefix="https://subscriptions.example.org", rules=[])),
+    )
+    monkeypatch.setattr("app.subscription.identity.get_secret_key", AsyncMock(return_value="local-fixture"))
     session, subscription_uuid, _engine = db_session
     db_user = await get_subscription_by_uuid(
         session,
@@ -111,6 +121,7 @@ async def test_validated_subscription_uses_lifetime_expression(db_session):
         load_lifetime_used_traffic=True,
     )
     user = await SubscriptionOperation.validated_subscription(db_user)
+    assert user.subscription_url.startswith(f"https://subscriptions.example.org/sub/{subscription_uuid}.")
     assert user.lifetime_used_traffic == 1234
     assert user.inbounds == ["vless-tcp"]
 
@@ -133,7 +144,7 @@ async def test_bulk_subscription_insert_assigns_independent_uuid4_and_access_non
 
     assert len(subscriptions) == 2
     assert len({item.uuid for item in subscriptions}) == 2
-    assert all(item.uuid.version == 4 for item in subscriptions)
+    assert all(item.uuid.version == 4 and item.public_uuid == item.uuid for item in subscriptions)
     assert len({item.access_nonce for item in subscriptions}) == 2
     assert all(isinstance(item.access_nonce, bytes) and len(item.access_nonce) == 16 for item in subscriptions)
     assert all(item.entitlement == "payment_required" for item in subscriptions)

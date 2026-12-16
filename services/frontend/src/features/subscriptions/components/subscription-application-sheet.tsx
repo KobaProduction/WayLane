@@ -298,7 +298,7 @@ export function SubscriptionApplicationSheet({
 
             <DialogFooter className="shrink-0 border-t px-6 py-4">
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={isSaving}>{t('cancel')}</Button>
-              <Button type="submit" disabled={isSaving}>{isSaving ? t('saving') : isEdit ? t('save') : t('create')}</Button>
+              <Button type="submit" disabled={isSaving}>{isSaving ? t('saving') : t('accessEditor.apply')}</Button>
             </DialogFooter>
           </form>
         </Form>

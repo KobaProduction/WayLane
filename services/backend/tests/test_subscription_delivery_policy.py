@@ -2,7 +2,6 @@
 
 import base64
 from ipaddress import ip_address
-from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import unquote, urlsplit
 
@@ -10,9 +9,11 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
+from app.models.settings import Subscription
 from app.models.subscription_response_policy import Notice, ResponsePolicy, ResponseRule
 from app.subscription.access_response import response_for_failure
 from app.subscription.response_policy import (
+    Denial,
     accepts_browser_html,
     accepts_inert_text,
     client_language,
@@ -204,12 +205,7 @@ def test_notice_200_contains_only_inert_links_and_no_granted_endpoints():
             evaluate_response(
                 config, reason="device_limit", user_agent="Happ/2.0", accept=accept, client_format=target, language="en"
             )
-            is None
-        )
-    with pytest.raises(ValidationError, match="Invalid subscription tokens"):
-        ResponsePolicy(
-            rules=[ResponseRule(id="deny", name="Deny", reason="invalid_link", mode="notice_200")],
-            notices={"invalid_link": {"en": Notice(title="Invalid", lines=["No access"])}},
+            .status_code == 200
         )
 
 
@@ -240,7 +236,7 @@ def test_configured_denial_reasons_can_use_inert_happ_notice(reason, status, det
         ],
         notices={reason: {"en": Notice(title="Access unavailable", lines=["Review your subscription"])}},
     )
-    assert failure_reason(HTTPException(status, detail)) == reason
+    assert failure_reason(Denial(reason, detail, status)) == reason
     response = evaluate_response(
         config,
         reason=reason,
@@ -286,10 +282,8 @@ def test_rejects_old_policy_flags_and_unsafe_headers():
 
 def test_errors_are_classified_without_creating_new_grants():
     assert failure_reason(HTTPException(404, "Invalid link")) == "invalid_link"
-    assert failure_reason(HTTPException(403, "Device limit reached")) == "device_limit"
-    assert failure_reason(HTTPException(403, "HWID header required")) == "hwid_required"
-    assert failure_reason(HTTPException(403, "Subscription payment required")) == "payment_required"
-    assert failure_reason(HTTPException(503, "Subscription service unavailable")) is None
+    assert failure_reason(HTTPException(403, "Device limit reached")) == "access_denied"
+    assert failure_reason(HTTPException(503, "Subscription service unavailable")) == "service_unavailable"
 
 
 @pytest.mark.asyncio
@@ -308,54 +302,20 @@ async def test_response_for_failure_uses_one_config_and_keeps_real_error_status(
     )
 
     async def settings():
-        return SimpleNamespace(response_policy=config)
+        return Subscription(rules=[], response_policy=config)
 
     with patch("app.subscription.access_response.subscription_settings", settings):
-        error = HTTPException(403, "Device limit reached")
-        response = await response_for_failure(
-            error,
-            client_accept="text/html",
-            user_agent="Happ",
-            accept_language="en",
-            client_format="links_base64",
-        )
-        assert response is not None and response.status_code == 403
-        assert b"Too many devices" in response.body
-        assert response.headers["X-Reason"] == "Device-limit"
-
-        error = HTTPException(403, "Device limit reached")
-        assert (
-            await response_for_failure(
-                error,
-                client_accept="text/html;q=0, */*;q=1",
-                user_agent="Happ",
-                accept_language="en",
-                client_format="links_base64",
+        for accept in ("text/html", "application/json", "*/*"):
+            response = await response_for_failure(
+                Denial("device_limit", "arbitrary detail"), client_accept=accept,
+                user_agent="Clash", accept_language="en",
             )
-            is None
-        )
-        assert error.status_code == 403 and "Too many devices" in error.detail
+            assert response.status_code == 403
+            assert b"Too many devices" in response.body
+            assert response.headers["X-Reason"] == "Device-limit"
+        assert (await response_for_failure(HTTPException(503), client_accept="*/*", user_agent="Clash")).status_code == 503
 
-        error = HTTPException(403, "Device limit reached")
-        assert (
-            await response_for_failure(
-                error,
-                client_accept="application/json",
-                user_agent="Happ",
-                accept_language="en",
-                client_format="clash",
-            )
-            is None
-        )
-        assert error.status_code == 403 and "Too many devices" in error.detail
-
-        # No notice can transform an upstream/service failure into HTTP 200.
-        assert (
-            await response_for_failure(
-                HTTPException(503, "Subscription service unavailable"),
-                client_accept="*/*",
-                user_agent="Happ",
-                client_format="links_base64",
-            )
-            is None
-        )
+    with patch("app.subscription.access_response.subscription_settings", side_effect=RuntimeError):
+        response = await response_for_failure(HTTPException(503), client_accept="*/*", user_agent="Happ")
+        assert response.status_code == 200
+        assert b"@192.0.2.1:1#" in base64.b64decode(response.body)

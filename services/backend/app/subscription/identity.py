@@ -23,7 +23,7 @@ _TOKEN_PATTERN = re.compile(r"^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.([
 def _access_code(subscription: Subscription, signing_key: str) -> str:
     payload = (
         b"waylane:subscription-access:v1:\n"
-        + subscription.uuid.bytes
+        + subscription.public_uuid.bytes
         + subscription.access_generation.to_bytes(8, "big")
         + subscription.access_nonce
     )
@@ -32,7 +32,7 @@ def _access_code(subscription: Subscription, signing_key: str) -> str:
 
 
 async def subscription_token(subscription: Subscription) -> str:
-    return f"{subscription.uuid}.{_access_code(subscription, await get_secret_key())}"
+    return f"{subscription.public_uuid}.{_access_code(subscription, await get_secret_key())}"
 
 
 async def subscription_from_token(db: AsyncSession, token: str) -> Subscription | None:
@@ -42,7 +42,7 @@ async def subscription_from_token(db: AsyncSession, token: str) -> Subscription 
     sid = UUID(match.group(1))
     if sid.version != 4 or str(sid) != match.group(1):
         return None
-    subscription = (await db.execute(select(Subscription).where(Subscription.uuid == sid))).scalar_one_or_none()
+    subscription = (await db.execute(select(Subscription).where(Subscription.public_uuid == sid))).scalar_one_or_none()
     if subscription is None:
         return None
     expected = _access_code(subscription, await get_secret_key())

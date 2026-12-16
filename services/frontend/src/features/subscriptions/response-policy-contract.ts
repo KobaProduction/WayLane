@@ -2,19 +2,27 @@ export const POLICY_REASONS = [
   'client_blocked', 'commercial_denied', 'device_limit',
   'hwid_required', 'unsupported_client', 'invalid_link',
   'payment_required', 'subscription_expired', 'traffic_limit',
-  'rate_limited', 'access_denied',
+  'rate_limited', 'access_denied', 'service_unavailable', 'webhook_timeout',
 ] as const
 export const POLICY_LANGUAGES = ['ru', 'en', 'fa', 'zh'] as const
 export type PolicyLanguage = typeof POLICY_LANGUAGES[number]
 export type PolicyReason = typeof POLICY_REASONS[number]
 export type PolicyMode = 'http_error' | 'notice_200'
 export type PolicyMatch = 'contains' | 'prefix' | 'exact'
+export type Translation = { title?: string | null; text?: string | null; lines?: string[] | null }
+export type Translations = Partial<Record<PolicyLanguage, Translation>>
+export type Preset = { name: string; base: PolicyReason; translations: Translations }
 export type ResponseRule = {
+  status?: number | null; preset?: string | null; translations?: Translations
   id: string; name: string; ua_match: PolicyMatch; ua_value: string
   reason: PolicyReason; mode: PolicyMode; active?: boolean; response_headers?: Record<string, string>
 }
 export type ResponseNotice = { title: string; lines: string[] }
 export type ResponsePolicy = {
+  common?: Record<string, ResponseRule>
+  defaults?: Record<string, string>
+  default_language?: PolicyLanguage
+  presets?: Record<string, Preset>
   rules: ResponseRule[]
   notices: Record<string, Partial<Record<PolicyLanguage, ResponseNotice>>>
 }
@@ -24,7 +32,7 @@ export type ResponsePreview = {
   status: number; matched_rule_id: string | null; language: PolicyLanguage
   preview_title: string | null; preview_lines: string[]; wire_format: string | null; response_headers?: Record<string, string>; note: string
   effective_client_format?: string | null
-  format_source?: 'native_rule' | 'unmatched' | 'explicit'
+  format_source?: 'native_rule' | 'unmatched'
   delivery_rule_pattern?: string | null
 }
 export const REASON_LABELS: Record<string, string> = {
@@ -86,7 +94,7 @@ export function responsePolicyErrors(
     const headers = rule.response_headers ?? {}
     if (Object.keys(headers).length > 16 || Object.entries(headers).some(([name, value]) =>
       !/^[A-Za-z][A-Za-z0-9-]{0,63}$/.test(name) ||
-      /^(announce|subscription-userinfo|cache-control|content-type|content-length|content-encoding|content-disposition|connection|transfer-encoding|authorization|proxy-authorization|cookie|set-cookie|www-authenticate|location|host|server|date|x-content-type-options|content-security-policy)$/i.test(name) ||
+      /^(new-url|announce|subscription-userinfo|cache-control|content-type|content-length|content-encoding|content-disposition|connection|transfer-encoding|authorization|proxy-authorization|cookie|set-cookie|www-authenticate|location|host|server|date|x-content-type-options|content-security-policy)$/i.test(name) ||
       /^(proxy-|x-forwarded-|x-accel-|access-control-)/i.test(name) ||
       !value.trim() || value.length > 256 || /[^\x20-\x7E]|[{}]/.test(value),
     ) || new Set(Object.keys(headers).map(name => name.toLowerCase())).size !== Object.keys(headers).length) {
@@ -96,13 +104,6 @@ export function responsePolicyErrors(
     ids.add(rule.id)
     if (!rule.name.trim() || rule.name.length > 80) errors.push(`${translate('rule', 'Правило')} ${index + 1}: ${translate('name', 'название 1–80 символов')}`)
     if (rule.ua_value.length > 128) errors.push(`${translate('rule', 'Правило')} ${index + 1}: ${translate('uaTooLong', 'User-Agent слишком длинный')}`)
-    if (rule.active !== false && rule.mode === 'notice_200') {
-      if (rule.reason === 'invalid_link') errors.push(`${translate('rule', 'Правило')} ${index + 1}: ${translate('invalidInertReason', 'неверный токен не может возвращать 200')}`)
-      const texts = Object.values(policy.notices[rule.reason] ?? {})
-      if (!texts.length || !texts.some(t => t?.title.trim() && t.lines.length && t.lines.every(l => l.trim()))) {
-        errors.push(`${translate('rule', 'Правило')} ${index + 1}: ${translate('missingNotice', 'заполните текст информационного ответа')}`)
-      }
-    }
   }
   for (const [reason, texts] of Object.entries(policy.notices)) {
     if (!texts.en?.title?.trim() || !texts.en.lines?.length || texts.en.lines.some(line => !line.trim())) {

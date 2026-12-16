@@ -1,6 +1,7 @@
 """UUID identity, revocable access code and commercial state on live HTTP routes."""
 
 import asyncio
+import base64
 import re
 from datetime import UTC, datetime, timedelta, timezone
 from uuid import UUID, uuid1, uuid4
@@ -86,10 +87,22 @@ def test_subscription_uuid_api_and_no_numeric_user_id_in_public_link(access_toke
         assert client.get(f"/sub/{token}/info").status_code == 403
         assert entitlement("active", 2).status_code == 409
         assert entitlement("active", 3).status_code == 200
+        # Reading the link and changing payment state must not rotate either part.
+        assert client.get(f"/api/subscriptions/{sid}/link", headers=headers).json() == result.json()
+        assert client.get(f"/sub/{sid}/info").status_code == 404
         rotated = client.post(f"/api/subscriptions/{sid}/rotate-access", headers=headers)
         assert rotated.status_code == 200, rotated.text
         new_token = rotated.json()["url"].split("/sub/", 1)[-1]
-        assert new_token != token and new_token.split(".", 1)[0] == sid
+        new_uuid, signature = new_token.split(".", 1)
+        assert new_uuid == sid and signature != token.split(".", 1)[1]
+        assert re.fullmatch(r"[A-Za-z0-9_-]{43}", signature)
+        assert client.get(f"/api/subscriptions/{sid}/link", headers=headers).json() == rotated.json()
+        for suffix in ("", "/links", "/links_base64", "/xray", "/wireguard", "/sing_box", "/clash", "/clash_meta", "/outline"):
+            old = client.get(f"/sub/{token}{suffix}", headers={"User-Agent": "Happ/4.1.3"})
+            assert old.status_code == 200
+            labels = base64.b64decode(old.content, validate=True).decode().splitlines()
+            assert labels and all("@192.0.2.1:1#" in line for line in labels)
+            assert client.get(f"/sub/{token}{suffix}", headers={"User-Agent": "Clash"}).status_code == 404
         assert client.get(f"/sub/{token}/info").status_code == 404
         assert client.get(f"/sub/{new_token}/info").status_code == 200
     finally:
@@ -677,7 +690,7 @@ def test_subscription_formats_are_commercially_fenced_with_uuid_token(access_tok
         assert link.status_code == 200, link.text
         token = link.json()["url"].split("/sub/", 1)[-1]
         path = f"/sub/{token}"
-        for suffix in ("", "/info", "/raw", "/links"):
+        for suffix in ("", "/info", "/raw"):
             blocked = client.get(path + suffix)
             assert blocked.status_code == 403, (suffix, blocked.status_code, blocked.text[:150])
 
@@ -687,21 +700,11 @@ def test_subscription_formats_are_commercially_fenced_with_uuid_token(access_tok
             json={"entitlement": "active", "revision": 1},
         )
         assert active.status_code == 200, active.text
-        for suffix in (
-            "",
-            "/info",
-            "/usage",
-            "/apps",
-            "/raw",
-            "/sing_box",
-            "/clash_meta",
-            "/clash",
-            "/outline",
-            "/links",
-            "/links_base64",
-            "/wireguard",
-            "/xray",
-        ):
+        for target in ("links", "links_base64", "xray", "wireguard", "sing_box", "clash", "clash_meta", "outline"):
+            agent_headers = {"X-HWID": f"qa-{sid}", "User-Agent": f"TestClient/{target}"}
+            assert client.get(path, headers=agent_headers).status_code == 200, target
+            assert client.get(f"{path}/{target}", headers=agent_headers).status_code == 404, target
+        for suffix in ("", "/info", "/usage", "/apps", "/raw"):
             allowed_headers = {"X-HWID": f"qa-{sid}"}
             if suffix == "":
                 allowed_headers["Accept"] = "text/html"
@@ -716,7 +719,7 @@ def test_subscription_formats_are_commercially_fenced_with_uuid_token(access_tok
             json={"entitlement": "suspended", "revision": 2},
         )
         assert denied.status_code == 200, denied.text
-        for suffix in ("", "/info", "/raw", "/links", "/xray"):
+        for suffix in ("", "/info", "/raw"):
             blocked = client.get(path + suffix)
             assert blocked.status_code == 403, (suffix, blocked.status_code, blocked.text[:150])
     finally:

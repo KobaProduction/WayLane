@@ -1,13 +1,17 @@
 """Render subscription response policies; never grant VPN authorization."""
 
 import base64
+import re
+from dataclasses import dataclass
 from html import escape
 from urllib.parse import quote
 
 from fastapi import HTTPException
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 
+from app.models.settings import ConfigFormat, SubRule, Subscription
 from app.models.subscription_response_policy import Locale, Notice, ResponsePolicy, ResponseRule
+from app.subscription.presets import Message, resolve_message
 
 LOCALES: tuple[Locale, ...] = ("ru", "en", "fa", "zh")
 # RFC 5737 TEST-NET-1 cannot route to a production VPN server.
@@ -16,7 +20,40 @@ INERT_LINK_PREFIX = (
 )
 
 
-def client_language(header: str) -> Locale:
+def is_happ(agent: str) -> bool:
+    return bool(re.search(r"(?i)(?:^|[ (;/])happ(?=$|[ /;()_-]|\d)", agent))
+
+
+class Denial(HTTPException):
+    def __init__(self, reason: str, detail: str, status: int = 403):
+        super().__init__(status, detail, headers={"Cache-Control": "no-store"})
+        self.reason = reason
+
+
+@dataclass(frozen=True)
+class Delivery:
+    client: SubRule | None
+    target: str | None
+    browser: bool
+    rejection: Denial | None
+    matches: list[int]
+
+
+def select_delivery(settings: Subscription, agent: str, accept: str) -> Delivery:
+    matches = [index for index, rule in enumerate(settings.rules) if rule.matches(agent)]
+    client = settings.rules[matches[0]] if matches else None
+    browser = not is_happ(agent) and not settings.disable_sub_template and accepts_browser_html(accept)
+    target = client.target.value if client else None
+    blocked = (client and client.blocked) or matches_success_denial(settings.response_policy, agent)
+    rejection = None
+    if blocked:
+        rejection = Denial("client_blocked", "Client blocked by delivery policy")
+    elif not browser and target in (None, ConfigFormat.block):
+        rejection = Denial("unsupported_client", "Client not supported", 406)
+    return Delivery(client, target, browser, rejection, matches)
+
+
+def client_language(header: str, default: Locale = "en") -> Locale:
     """Weighted Accept-Language, falling back to English."""
     accepted: list[tuple[float, int, Locale]] = []
     for position, entry in enumerate(header[:512].split(",")):
@@ -32,7 +69,7 @@ def client_language(header: str) -> Locale:
             continue
         if 0 < quality <= 1:
             accepted.append((quality, -position, primary))
-    return max(accepted)[2] if accepted else "en"
+    return max(accepted)[2] if accepted else default
 
 
 def matching_rule(policy: ResponsePolicy, user_agent: str, reason: str) -> ResponseRule | None:
@@ -51,32 +88,10 @@ def matching_rule(policy: ResponsePolicy, user_agent: str, reason: str) -> Respo
 
 
 def failure_reason(exc: HTTPException) -> str | None:
-    if exc.status_code == 503:
-        return None
-    if exc.status_code == 404:
-        return "invalid_link"
-    if exc.status_code == 406:
-        return "unsupported_client"
-    if exc.status_code == 429:
-        return "rate_limited"
-    if exc.status_code != 403:
-        return None
-    detail = str(exc.detail).casefold()
-    if "subscription payment required" in detail:
-        return "payment_required"
-    if "subscription expired" in detail:
-        return "subscription_expired"
-    if "subscription traffic limit" in detail:
-        return "traffic_limit"
-    if "device limit" in detail:
-        return "device_limit"
-    if "hwid header" in detail:
-        return "hwid_required"
-    if "client blocked by delivery policy" in detail:
-        return "client_blocked"
-    if "subscription access denied" in detail:
-        return "commercial_denied"
-    return "access_denied"
+    if isinstance(exc, Denial):
+        return exc.reason
+    return {403: "access_denied", 404: "invalid_link", 406: "unsupported_client",
+            429: "rate_limited", 503: "service_unavailable"}.get(exc.status_code)
 
 
 def notice_for_reason(policy: ResponsePolicy, reason: str, language: Locale) -> Notice | None:
@@ -217,31 +232,65 @@ def accepts_inert_text(accept: str) -> bool:
     return not explicit_non_text or explicit_text
 
 
-def evaluate_response(
-    policy: ResponsePolicy, *, reason: str, user_agent: str, accept: str,
-    language: str, client_format: str | None,
-) -> Response | None:
-    rule = matching_rule(policy, user_agent, reason)
-    if rule is None or rule.mode == "http_error":
-        return None
-    if reason == "invalid_link":
-        return None
+@dataclass(frozen=True)
+class Presentation:
+    response: Response | None
+    rule: ResponseRule | None
+    message: Message | None
+    language: Locale
+    wire_format: str | None
+
+
+def present(policy: ResponsePolicy, *, reason: str, user_agent: str, accept: str, language: str,
+            client_format: str | None, client: SubRule | None = None, status: int = 403) -> Presentation:
+    happ = is_happ(user_agent)
+    rule = next((r for r in client.responses if r.active and r.reason == reason), None) if client else None
+    rule = rule or matching_rule(policy, user_agent, reason)
+    rule = rule or policy.common.get(reason)
+    locale = client_language(language, policy.default_language)
+    message = resolve_message(policy, reason, locale, rule)
+    headers = {k: v for k, v in rule.response_headers.items() if k.lower() != "new-url"} if rule else {}
     if reason == "unsupported_client" and client_format in (None, "block"):
-        # Valid token, explicit operator rule, but no client renderer. Offer
-        # a best-effort inert Base64 link list; never invent working nodes.
-        # A JSON/YAML/HTML client cannot safely consume this representation.
         client_format = "links_base64"
-    if not accepts_inert_text(accept):
-        return None
-    if client_format not in ("links", "links_base64"):
-        return None
-    notice = notice_for_reason(policy, reason, client_language(language))
-    if notice is None:
-        return None
-    return render_inert_notice(
-        notice, as_base64=client_format == "links_base64",
-        response_headers=rule.response_headers,
-    )
+    if happ or (rule and rule.mode == "notice_200" and accepts_inert_text(accept)
+                and client_format in ("links", "links_base64")):
+        if happ:
+            headers = {key: value for key, value in headers.items()
+                       if not key.lower().startswith(("sub-expire", "sub-info-"))}
+        wire = "links_base64" if happ else client_format
+        response = render_inert_notice(message.notice, as_base64=wire == "links_base64", response_headers=headers)
+        if happ:
+            response.headers["sub-info-text"] = "base64:" + base64.b64encode(message.text.encode()).decode()
+        return Presentation(response, rule, message, locale, wire)
+    if (rule and rule.mode == "http_error") or (not rule and reason in policy.defaults):
+        code = (rule and rule.status) or status
+        if accepts_browser_html(accept):
+            response = render_browser_refusal(message.notice, status=code, language=locale, response_headers=headers)
+        else:
+            detail = "\n".join(dict.fromkeys([message.notice.title, message.text, *message.notice.lines]))
+            response = JSONResponse({"detail": detail}, status_code=code, headers={**headers, "Cache-Control": "no-store"})
+        return Presentation(response, rule, message, locale, None)
+    return Presentation(None, rule, None, locale, None)
+
+
+def render_denial(policy: ResponsePolicy, **kwargs) -> Presentation:
+    """Render a wire response even if negotiation rejected the requested notice."""
+    result = present(policy, **kwargs)
+    if result.response is not None:
+        return result
+    reason = kwargs["reason"]
+    status = kwargs["status"]
+    notice = resolve_message(policy, reason, result.language, None)
+    if accepts_browser_html(kwargs["accept"]):
+        response = render_browser_refusal(notice.notice, status=status, language=result.language)
+    else:
+        response = JSONResponse({"detail": "\n".join(notice.notice.lines)}, status_code=status,
+                                headers={"Cache-Control": "no-store"})
+    return Presentation(response, result.rule, notice, result.language, None)
+
+
+def evaluate_response(policy: ResponsePolicy, **kwargs) -> Response | None:
+    return present(policy, **kwargs).response
 
 
 def matches_success_denial(policy: ResponsePolicy, user_agent: str) -> bool:

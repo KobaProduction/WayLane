@@ -23,13 +23,13 @@ configuration owner, reverse proxy, bot check or fallback.
    admission settings, denial-reason response rules, translated notices,
    device events and webhook delivery. `Subscriptions → List / Groups / Hosts`
    remain in the same product navigation area.
-2. **One source of truth:** `settings.subscription`. Its
-   `rules` (`SubRule`), `manual_sub_request`, `response_headers`,
+2. **One access snapshot** covers `settings.subscription` plus `settings.hwid` on the same row. Its
+   `rules` (`SubRule`), `response_headers`,
    `browser_display`, `response_policy` and `device_events` are one
    configuration document; updates use `GET/PUT /api/subscription-access`,
    an ETag and one database transaction. An ETag protects against *two
    browser tabs of one administrator*, not only multi-admin deployments.
-   Other generic-settings APIs cannot write subscription config.
+   Other generic-settings APIs cannot write subscription or HWID config.
 3. **No legacy compatibility layer:** no independent
    `subscription_firewall_config` or `subscription_response_policy`
    tables, no service proxy or incoming bot admission webhook, no parallel
@@ -52,20 +52,74 @@ configuration owner, reverse proxy, bot check or fallback.
    credentials already distributed to a node. A deny-only/inert
    `HTTP 200` must never be treated as an entitlement grant.
 
+### Stable subscription URL
+
+WayLane issues a single primary feed URL, `/sub/{public_uuid}.{signature}`. Format selection
+uses the first matching User-Agent rule. Format suffixes are invalid even
+for a valid signed token. Happ receives an inert invalid-link notice with
+HTTP 200 on these paths. Other clients receive 404. The separate metadata
+operations `info`, `raw`, `apps` and `usage` keep their existing paths.
+
+The public UUIDv4 defaults to the internal subscription UUID. Existing
+signatures remain valid after the schema upgrade. The internal UUID stays
+fixed for Core, HWID, usage, groups and keys. Changing the public UUID
+rotates the 43-character HMAC-SHA256 signature. Ordinary access rotation
+and VPN reissue both remove the legacy binding. Reissue also replaces VPN
+credentials.
+
+### Optional PasarGuard address
+
+In **Subscriptions → Subscription links**, paste one exact old HTTPS feed
+address or change the public UUID and choose to retain the previous WayLane
+URL. The two options share one slot. A blank expiry keeps the address valid
+until removal. The editor displays local time and sends UTC. The last-use
+timestamp records successful legacy responses, without claiming that the
+client saved the new address.
+
+- Keep the old DNS and TLS endpoint pointing to WayLane. Forward the original
+  host, scheme and path. Configure a trusted proxy for TLS termination and
+  redact both old and current bearer paths in proxy access logs.
+- The old address must have a path prefix and a URL-safe PasarGuard token
+  of at least 15 characters. Queries, fragments, credentials, reserved panel
+  paths and format suffixes are unsupported. Plain HTTP is local-only.
+  Host case, default ports and a trailing slash are normalized.
+- Configure a public origin in Subscription Access and keep the deployment
+  vault key `WAYLANE_TLS_SECRET_KEY` stable. A separate derived key encrypts
+  the stored address. A unique SHA-256 digest supports exact lookups.
+- The binding grants the same feed access as the primary link. WayLane does
+  not call the old panel or verify its signatures. Only register a known
+  address for its intended subscription. Revoke it here when retiring it.
+- Both feeds use the same policy, client selection and HWID quota. A
+  successful Happ GET on the old address adds `new-url` with the current
+  primary address. Configure `providerid` in the universal header editor.
+  Both remain HTTP headers under body placement. Refusals, primary requests
+  and other clients never receive the automatic migration header. Metadata
+  routes remain on the primary link.
+
+`GET /api/subscriptions/{uuid}/link` still returns the primary URL.
+`GET /api/subscriptions/{uuid}/links` requires subscription read permission.
+`PUT` on the plural endpoint requires update permission. Submit the public
+UUID, current generation, legacy URL (null clears it), optional expiry and
+`keep_previous`. To retain the current primary URL, send a different public
+UUID, `keep_previous=true` and a null legacy URL. A conflicting UUID,
+duplicate alias or stale rotation generation returns 409. Saving a new
+alias replaces the previous one. Link responses use `Cache-Control: no-store`.
+
 ## 2. Request pipeline and required order
 
 The following describes the **target logical sequence**. Cheap client
 classification may happen before token lookup so a denial can later be
 rendered appropriately; no client-supplied field may grant access.
 
-1. **Classify presentation.** Inspect User-Agent, Accept and explicit
-   format path. Choose browser HTML vs a native VPN client; identify format
+1. **Classify presentation.** Inspect User-Agent and Accept. Choose browser HTML vs a native VPN client; identify format
    (`links`, `links_base64`, Clash/Meta, sing-box, Xray, WireGuard, etc.)
-   using ordered `SubRule` rules, or an explicitly allowed manual format.
+   using ordered `SubRule` rules.
    Unknown clients receive a configurable unsupported-client outcome.
-2. **Validate subscription identity.** Verify token signature/nonce and
-   subscription UUID. Invalid, revoked or nonexistent tokens are HTTP 404;
-   never return a misleading successful subscription for an untrusted URL.
+2. **Validate subscription identity.** Verify the current public UUID and signature
+   or resolve an exact, unexpired legacy feed binding. Both yield the internal
+   subscription UUID. Invalid, revoked or nonexistent tokens produce the internal
+   decision `invalid_link` (404). Happ always receives an inert 200 on feed GET.
+   A token failure can never produce a working subscription.
 3. **Check local technical and commercial admission.** After validating the
    token and loading the WayLane record, enforce provider-owned `status`,
    expiry and traffic quota first. These checks are final and never invoke or
@@ -75,7 +129,7 @@ rendered appropriately; no client-supplied field may grant access.
    WayLane sends the subscription UUID to that configured webhook with the
    shared HMAC signature: `204` grants only the commercial gate for this
    request, `403` preserves the denial, and timeout, invalid signature or any
-   unexpected response fails closed with `503`. No allow is cached and no
+   unexpected response fails closed with internal status `503`. No allow is cached and no
    local entitlement is mutated by the response. If the webhook is
    disabled/unconfigured, the local denial stands. Client-block, format and
    HWID/device rules remain provider-owned and cannot be bypassed by an
@@ -149,21 +203,40 @@ HEAD and auxiliary `/info`, `/raw`, `/apps`, `/usage` preserve
 token/commercial checks and the **real HTTP refusal**: they are metadata
 or control endpoints, **not replaceable native configuration feeds**, so an
 inert `notice_200` must not turn a commercial denial into successful
-metadata/HEAD. Only public subscription GET (auto or explicitly allowed
-format) may use the inert presentation after denial.
+metadata/HEAD. Only public subscription GET may use the inert presentation after denial.
+
+### Happ feed invariant
+
+For Happ on subscription GET, **every application
+outcome is HTTP 200**. This includes invalid links, blocked clients, rejected
+formats, missing HWID, capacity limits, technical and commercial denials,
+rate limits, unavailable checks and settings failures. Match the application
+by User-Agent before validation. Platform is never an admission rule.
+Neither Accept nor an administrator-defined status overrides this invariant.
+HEAD and the named metadata routes are outside this invariant.
+
+On failure send only Base64 inert links, UTF-8 encoded labels, Base64
+`announce` and `sub-info-text`. Exclude conflicting sub-expire headers.
+Successful refresh sets `sub-info-text: 0`. Keep the actual decision, internal
+status and wire status in the refusal log and metric. Never enable VPN
+access or register a device because the wire response was successful.
+This guarantee starts at the application route. A gateway that terminates
+the request first must pass these GETs through to the application.
 
 ## 3. Response policy and client behavior
 
-Each rule specifies `reason`, User-Agent matching, active/inactive state,
-`http_error` vs `notice_200`, optional safe static HTTP headers, and
-translated title/lines. First active match wins. No global policy off
-switch; unmatched requests retain the real HTTP failure. All operator
-rules are stored within the one subscription configuration.
+The first matching client card wins by list order. Its primary and additional
+User-Agent regular expressions are alternatives. A card block is separate from the message for that block.
+Resolve presentation by reason on that card, then the first active existing
+User-Agent response rule, then the common response, then the system default.
+Existing active client-block rules retain their admission effect. Each outcome
+can set a preset, per-language fields, safe static headers and an error status
+(400–599) or a compatible notice. Happ always uses the notice.
 
-- **Normal denial:** actual 403/404/406/429 response, optional localized
+- **Normal denial for other clients:** selected error status, localized
   text and allowed headers. Browser-denial HTML retains the actual status,
   escapes user-provided text and disables caching.
-- **Inert 200 notice:** explicitly chosen for a compatible *text-link*
+- **Inert 200 notice for other clients:** explicitly chosen for a compatible *text-link*
   client (not JSON/YAML/ZIP/binary formats or browser HTML). Return a
   Base64 or plain list of fake Shadowsocks entries with descriptive labels
   and an informational `announce`; no routable VPN endpoint, credentials
@@ -182,9 +255,7 @@ rules are stored within the one subscription configuration.
   or `text/*` must itself be explicitly acceptable. HTML/XHTML are handled
   by the relative-quality rule above; `q=0` is never an acceptance.
 - **Commercial decline:** an unpaid/expired/denied subscription is
-  commercially refused. For Happ, a configured `payment_required`,
-  `subscription_expired` or `commercial_denied` rule **may** present
-  inert HTTP 200 instead of 403. This must not register another device,
+  commercially refused. Happ receives an inert HTTP 200 for every such decision. This must not register another device,
   expose a working host, bypass a Core decision or grant privileges.
 - **Device decline:** strict HWID missing and device limit have separate
   reasons. A compatible client can receive inert 200, while Clash/sing-box
@@ -192,7 +263,7 @@ rules are stored within the one subscription configuration.
 - **Unsupported client:** operator can explain that the client is
   unsupported and recommend configured apps (Happ, V2RayTun, etc.).
   Successful notice replacement is possible **only with a known safe
-  client-readable representation after token/admission validation**. An
+  client-readable representation**. An
   unknown client has no guaranteed parseable output; never promise its
   software imported the message. An unauthenticated 404 cannot be upgraded
   to a working configuration or used for token enumeration.
@@ -201,18 +272,20 @@ rules are stored within the one subscription configuration.
   announcement conventions. Never permit policy-defined headers to
   override authentication, transport, cache security, cookies, content
   type/length or CSP. Do not misrepresent YAML/JSON as a text-link list.
-- **Localization:** `Accept-Language` selects supported languages
-  (`en`, `ru`, `fa`, `zh`); an explicit future mobile locale input
-  may be added as part of the public client contract. When the requested
-  locale is absent, use **English**, not whichever language happens to
-  exist. Every configured notice reason needs an English fallback, or a
-  safe builtin English text for that reason. No silent Russian fallback.
+- **Localization** uses weighted Accept-Language (en, ru, fa, zh) and the
+  configured default (initially English). WayLane has no saved subscriber
+  locale. Resolve title, banner and labels separately from response override,
+  preset translation, system translation, then English. System messages
+  cover every reason in all four languages. Legacy notices require English.
 
 ### Required denial matrix
 
+The table describes internal defaults and other clients. **All rows are
+HTTP 200 on Happ feed GET**, regardless of configured options.
+
 | Reason / decision | Default HTTP | Optional inert 200 | Required boundaries |
 | --- | --- | --- | --- |
-| Missing/invalid token | 404 | **No** | No subscription identity, no content |
+| Missing/invalid token | 404 | Compatible notice | No subscription identity, no real nodes |
 | Payment required | 403 | Yes, compatible link client | No usable nodes or admission |
 | Core-synchronized entitlement denied | 403 | Yes, compatible link client | The committed local entitlement is authoritative for delivery |
 | Expired, disabled or suspended | 403 | Yes, compatible link client | Must keep actual access denied |
@@ -222,7 +295,7 @@ rules are stored within the one subscription configuration.
 | Unsupported client/format | 406 | Conditional; see above | Never return usable config |
 | Explicit client block | 403 | Only if rule allows | User-Agent is not secure identity |
 | Rate limited | 429 | Conservative, rule-based | Rate limiting not bypassed |
-| Core synchronization unavailable | No effect on already-committed local access; if a configured fallback check is needed, its 503 is returned | N/A | Normal locally allowed requests do not call Core; local denials call the configured webhook only when enabled |
+| Core synchronization unavailable | No effect on already-committed local access; if a configured fallback check is needed, its internal status is 503 | Compatible notice | Normal locally allowed requests do not call Core; local denials call the configured webhook only when enabled |
 
 ## 4. Browser presentation contract
 
@@ -258,8 +331,8 @@ private keys or administrative tokens. Browser pages use no-store caching.
 ## 5. Administration, API and data
 
 - Navigation: `Subscriptions → List | Access | Groups | Hosts`; Access has
-  Delivery/Headers, Client responses, HWID, Device events/Webhook and
-  Notifications as applicable. Navigation follows existing RBAC; a single
+  common rules, client cards, presets, devices, browser, integrations and
+  simulator in one draft. Notification reminders retain their separate API. Navigation follows existing RBAC; a single
   administrator should not require artificial user-to-admin bindings to
   access these controls.
 - `GET/PUT /api/subscription-access` is the authoritative document with
@@ -267,8 +340,7 @@ private keys or administrative tokens. Browser pages use no-store caching.
   subscription config. Preview is non-authoritative and must label itself as
   a simulation, not an actual client refresh.
 - The effective device limit is computed from per-subscription, global and
-  inherited role settings; the decision must be the same for auto and
-  explicit formats. No second user/device database.
+  inherited role settings; all clients use the same decision process. No second user/device database.
 - The response-policy `rate_limited` reason can present an upstream HTTP 429,
   but WayLane currently has **no native subscription refresh rate limiter**.
   Do not invent a threshold or key (IP, token, or device); if request
@@ -280,6 +352,20 @@ private keys or administrative tokens. Browser pages use no-store caching.
 - Historical schema migrations are retained for lineage, but deprecated
   tables, routes, bot integration and editor are not runtime fallbacks.
 
+### Migration and rollback
+
+Download the saved snapshot in Defaults before editing. The editor projects
+version 1 into a version 2 draft. It copies a known catch-all to a dedicated
+Happ card immediately before that fallback when no Happ rule exists. It
+preserves the original target, headers and priority of other clients.
+Legacy notices become preset translations. Independent matchers stay ordered
+and visible for operator review. Check repeated patterns and rules below a
+catch-all, then use the simulator to inspect all matches for representative
+agents. No write occurs until Save. To roll back, restore the backup into
+the draft, review it and save against the current ETag. To restore the exact
+old JSON schema, PUT the original config and hwid with the latest ETag before
+rolling back the application. Protect backups like any other admin settings.
+
 ## 6. Required acceptance and evidence
 
 **No green-test count equals full product acceptance.** Each entry is
@@ -287,18 +373,36 @@ independently verified; pending entries remain pending across agent handoffs.
 
 | ID | Acceptance scenario | Current evidence / status |
 | --- | --- | --- |
-| SA-01 | Signed valid link; native Happ/V2RayTun/ClientHub/Clash/Meta/sing-box plus explicit formats contain actual syntactically valid nodes | HTTP integration `tests/api/test_subscription_access.py` passed on synthetic Core; actual imported devices not accepted |
-| SA-02 | Invalid token 404; locally synchronized commercial entitlement and technical denials remain 403 | HTTP integration `tests/api/test_subscription_uuid_access.py` verifies active and suspended entitlement across public token surfaces; conditional external commercial webhook is called only when local entitlement denies and is configured |
-| SA-03 | A locally denied payment-required/suspended entitlement conditionally checks the configured external commercial webhook; signed 204 allows only this request, 403 denies, and 503 fails closed. Compatible Happ may receive only configured inert 200 for a denial | Local WayLane entitlement and response-policy integration tests passed; real Happ refresh pending |
+| SA-01 | Signed valid link; native Happ/V2RayTun/ClientHub/Clash/Meta/sing-box on the universal URL contain actual syntactically valid nodes | HTTP integration `tests/api/test_subscription_access.py` passed on synthetic Core; actual imported devices not accepted |
+| SA-02 | Internal invalid link 404 and admission refusal 403, Happ feed 200 | HTTP integration `tests/api/test_subscription_uuid_access.py` verifies active and suspended entitlement across public token surfaces; conditional external commercial webhook is called only when local entitlement denies and is configured |
+| SA-03 | A locally denied payment-required/suspended entitlement conditionally checks the configured external commercial webhook; signed 204 allows only this request, 403 denies, and 503 fails closed. Happ always receives inert 200 on refusal | Local WayLane entitlement and response-policy integration tests passed; Windows refresh evidence below |
 | SA-04 | Expired/traffic/blocked/unsupported/rate-limited reasons with correct status, custom notice, language, no usable nodes | **HTTP verified for payment/HWID/expiry/traffic and unsupported client; engine verified for client block, locally synchronized entitlement, generic and upstream 429 presentation.** Native subscription refresh rate limiting is not implemented and needs an explicit threshold/identity policy before development |
-| SA-05 | Strict per-subscription HWID requires identification, admits known device, atomically adds new one under cap | **HTTP verified**: a positive cap requires HWID even with `forced=false` and on manual format; anonymous browser and `/apps` return no import URLs; known HWID is admitted; real devices not tested |
+| SA-05 | Strict per-subscription HWID requires identification, admits known device, atomically adds new one under cap | **HTTP verified**: a positive cap requires HWID even with `forced=false`; anonymous browser and `/apps` return no import URLs; known HWID is admitted; real devices not tested |
 | SA-06 | `device.added` / `device.updated` / `device.limit_reached` delivery with dedupe/retry | Local outbox and signed receiver tests passed; external receiver interoperability pending |
 | SA-07 | Browser controls affect rendered HTML, including metadata-off/config-only, links-off, apps-on; no import URL bypass | **HTTP verified:** metadata visibility, support link remains independently visible when announcement URL is hidden, independent announcement text/link, app list, config/QR and `/apps` import URL gates follow the same browser/HWID policy |
-| SA-08 | Uniform refusal presentation for auto/explicit/HEAD/info/raw/apps/usage where meaningful | **HTTP verified:** native GET/explicit paths may replace a denial with inert notice; HEAD/info/raw/apps/usage retain actual commercial `403` even when native GET has a notice rule. Accept tests cover RFC qvalue syntax, most-specific media ranges, HTML/plain-text preference, `q=0` and wildcard fallback |
-| SA-09 | Requested locale missing -> English; if English absent, enforce/supply English fallback | **Implemented and tested:** response-policy model requires English text; all other languages fall back only to English, Frontend blocks saving incomplete locales |
-| SA-10 | Unsupported client gets useful installation recommendation in safe available representation | **HTTP verified:** unknown User-Agent with valid token gets default 406 or explicitly configured inert Base64 200 (recommend Happ/V2RayTun); invalid token stays 404. Real unknown applications may reject Base64 and require device acceptance |
+| SA-08 | Uniform refusal presentation for GET/HEAD/info/raw/apps/usage where meaningful | **HTTP verified:** native GET requests may replace a denial with inert notice; HEAD/info/raw/apps/usage retain actual commercial `403` even when native GET has a notice rule. Accept tests cover RFC qvalue syntax, most-specific media ranges, HTML/plain-text preference, `q=0` and wildcard fallback |
+| SA-09 | Four system languages and independent field overrides | HTTP matrix and draft precedence tests, English system fallback |
+| SA-10 | Unsupported client gets useful installation recommendation in safe available representation | **HTTP verified:** unknown User-Agent with valid token gets default 406 or explicitly configured inert Base64 200 (recommend Happ/V2RayTun); unconfigured non-Happ invalid token stays 404. Real unknown applications may reject Base64 and require device acceptance |
 | SA-11 | Combined settings use one owner, one persistence document, stale ETag 409, no old runtime APIs | Implemented and tested; production/deployment not claimed |
-| SA-12 | Real client imports and refreshes inert 200, displays message and drops obsolete nodes | **Pending actual Happ/V2RayTun device acceptance** |
+| SA-12 | Real client imports and refreshes inert 200, displays message and drops obsolete nodes | Happ 4.1.3 Windows verified with synthetic data below. Mobile and V2RayTun pending. |
+
+**2026-12-16 local acceptance.** FastAPI tests cover all refusal reasons
+on both Happ GET paths in four locales, real signed test subscription
+delivery, rejection of format suffixes, device caps, early denial vs preview,
+atomic HWID access edits and rollback. Chrome with the local API retained a
+card edit across tabs, saved, reloaded, checked the actual invalid-link GET,
+reset the override and checked six panels at 390px. A stale second tab
+received 409, displayed changed paths and kept its own text. Download,
+change, restore and save reproduced the original config and HWID objects.
+The local Vite proxy returned 200 directly for Happ on empty, invalid,
+unknown-format and trailing-slash feed paths. Metadata retained its
+real refusal. Happ Windows 4.1.3
+(604) imported an isolated loopback fixture using the feed router and real
+presenter, with a synthetic admission outcome and inert initial/restored
+nodes. Device limit, payment, invalid link and service unavailable refreshed
+the displayed message and replaced the old node. Restoration cleared the
+banner and restored the test entry. No VPN connection was made. This does
+not verify mobile rendering, actual tunnel connectivity or upstream ingress.
 
 **Evidence owners (keep these aligned with the acceptance IDs):**
 
@@ -385,7 +489,7 @@ Only a local entitlement denial can trigger the optional commercial access
 webhook configured in the Subscription Access UI. The signed request contains
 the canonical subscription UUID; Core `204` allows the commercial gate for
 this request only, `403` denies, and timeout/invalid signature/unexpected
-response returns `503`. No allow is cached and no local entitlement is
+response produces internal refusal `503`. No allow is cached and no local entitlement is
 mutated. When the webhook is disabled or not configured, the local denial
 stands. The shared HMAC signing secret remains a protected runtime secret;
 the endpoint URL, timeout and private-network permission are UI settings.

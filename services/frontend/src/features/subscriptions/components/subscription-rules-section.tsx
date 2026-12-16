@@ -1,3 +1,5 @@
+import { Responses } from '@/pages/_dashboard.subscription-response-policies'
+import { Textarea } from '@/components/ui/textarea'
 import { configFormatOptions } from '@/features/subscriptions/components/config-format-options'
 import { ResponseRuleHeadersEditor } from '@/features/subscriptions/components/response-rule-headers-editor'
 import { SubscriptionInfoHint } from '@/features/subscriptions/components/subscription-info-hint'
@@ -29,16 +31,9 @@ type Props = {
   onRemoveRule: (index: number) => void
 }
 
-export function SubscriptionRulesSection({
-  ruleFields,
-  rules,
-  onMove,
-  onResetToDefault,
-  onAddRule,
-  onUpdateRule,
-  onRemoveRule,
-}: Props) {
+export function SubscriptionRulesSection({ ruleFields, rules, onMove, onResetToDefault, onAddRule, onUpdateRule, onRemoveRule }: Props) {
   const { t } = useTranslation()
+  const [client, setClient] = useState<Partial<SubscriptionRuleFormData>>({})
   const [editorOpen, setEditorOpen] = useState(false)
   const [detailRow, setDetailRow] = useState<RuleRow | null>(null)
   const [editingIndex, setEditingIndex] = useState<number | null>(null)
@@ -51,11 +46,15 @@ export function SubscriptionRulesSection({
   const [pageIndex, setPageIndex] = useState(0)
   const [pageSize, setPageSize] = useState(10)
 
-  const rows = useMemo<RuleRow[]>(() => rules.map((rule, index) => ({
-    ...rule,
-    rowId: ruleFields[index]?.id ?? String(index),
-    index,
-  })), [rules, ruleFields])
+  const rows = useMemo<RuleRow[]>(
+    () =>
+      rules.map((rule, index) => ({
+        ...rule,
+        rowId: ruleFields[index]?.id ?? String(index),
+        index,
+      })),
+    [rules, ruleFields],
+  )
   const pageCount = Math.max(1, Math.ceil(rows.length / pageSize))
   const currentPage = Math.min(pageIndex, pageCount - 1)
   const visibleRows = rows.slice(currentPage * pageSize, (currentPage + 1) * pageSize)
@@ -66,6 +65,7 @@ export function SubscriptionRulesSection({
   }
 
   const openCreate = () => {
+    setClient({})
     setEditingIndex(null)
     setPattern('')
     setTarget('links')
@@ -75,6 +75,7 @@ export function SubscriptionRulesSection({
   }
 
   const openEdit = (row: RuleRow) => {
+    setClient(rules[row.index])
     setEditingIndex(row.index)
     setPattern(row.pattern)
     setTarget(row.target)
@@ -91,7 +92,7 @@ export function SubscriptionRulesSection({
       return
     }
     try {
-      new RegExp(normalizedPattern)
+      for (const expression of [normalizedPattern, ...(client.patterns ?? [])]) new RegExp(expression)
     } catch {
       setPatternError(t('subscriptionAccess.ui.rules.patternInvalid', { defaultValue: 'Enter a valid regular expression.' }))
       return
@@ -101,6 +102,10 @@ export function SubscriptionRulesSection({
     for (const [rawName, rawValue] of Object.entries(headers)) {
       const name = rawName.trim()
       if (!name) continue
+      if (name.toLowerCase() === 'new-url') {
+        toast.error(t('subscriptionLinks.reserved'))
+        return
+      }
       if (Object.keys(nextHeaders).some(existing => existing.toLowerCase() === name.toLowerCase())) {
         toast.error(t('subscriptionAccess.ui.responseHeaders.duplicate', { defaultValue: 'Header names must be unique.' }))
         return
@@ -109,6 +114,8 @@ export function SubscriptionRulesSection({
     }
 
     const nextRule: SubscriptionRuleFormData = {
+      ...client,
+      patterns: client.patterns?.map(x => x.trim()).filter(Boolean),
       pattern: normalizedPattern,
       target,
       response_headers: nextHeaders,
@@ -155,10 +162,12 @@ export function SubscriptionRulesSection({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" variant="outline" onClick={() => setResetOpen(true)}>
-            <RotateCcw className="mr-1.5 size-4" />{t('settings.subscriptions.resetToDefault', { defaultValue: 'Reset to defaults' })}
+            <RotateCcw className="mr-1.5 size-4" />
+            {t('settings.subscriptions.resetToDefault', { defaultValue: 'Reset to defaults' })}
           </Button>
           <Button type="button" onClick={openCreate}>
-            <Plus className="mr-1.5 size-4" />{t('settings.subscriptions.rules.addRule')}
+            <Plus className="mr-1.5 size-4" />
+            {t('settings.subscriptions.rules.addRule')}
           </Button>
         </div>
       </div>
@@ -167,43 +176,65 @@ export function SubscriptionRulesSection({
         <Table>
           <TableHeader>
             <TableRow>
-              {columns.map(column => <TableHead key={column.key} className={column.className}>{column.label}</TableHead>)}
+              {columns.map(column => (
+                <TableHead key={column.key} className={column.className}>
+                  {column.label}
+                </TableHead>
+              ))}
             </TableRow>
           </TableHeader>
           <TableBody>
             {visibleRows.map(row => (
               <TableRow key={row.rowId} className="cursor-pointer" onClick={() => setDetailRow(row)}>
-                <TableCell className="tabular-nums text-muted-foreground">{row.index + 1}</TableCell>
+                <TableCell className="text-muted-foreground tabular-nums">{row.index + 1}</TableCell>
                 <TableCell>
                   <Button
                     type="button"
                     variant="link"
                     dir="ltr"
                     className="h-auto w-full max-w-[34rem] justify-start p-0 text-left font-mono text-xs font-normal"
-                    onClick={event => { event.stopPropagation(); setDetailRow(row) }}
+                    onClick={event => {
+                      event.stopPropagation()
+                      openEdit(row)
+                    }}
                   >
-                    <span className="block min-w-0 truncate">{row.pattern}</span>
+                    <span className="block min-w-0 truncate">
+                      {row.name ? row.name + ' · ' : ''}
+                      {row.pattern}
+                    </span>
                   </Button>
                 </TableCell>
-                <TableCell><Badge variant="outline">{formatLabel(row.target)}</Badge></TableCell>
                 <TableCell>
-                  {Object.keys(row.response_headers || {}).length
-                    ? <Badge variant="secondary">{Object.keys(row.response_headers || {}).length}</Badge>
-                    : <span className="text-muted-foreground">—</span>}
+                  <Badge variant="outline">{formatLabel(row.target)}</Badge>
+                </TableCell>
+                <TableCell>
+                  {Object.keys(row.response_headers || {}).length ? (
+                    <Badge variant="secondary">{Object.keys(row.response_headers || {}).length}</Badge>
+                  ) : (
+                    <span className="text-muted-foreground">—</span>
+                  )}
                 </TableCell>
                 <TableCell className="text-right" onClick={event => event.stopPropagation()}>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <Button type="button" variant="ghost" size="icon" aria-label={t('actions', { defaultValue: 'Actions' })}><MoreHorizontal className="size-4" /></Button>
+                      <Button type="button" variant="ghost" size="icon" aria-label={t('actions', { defaultValue: 'Actions' })}>
+                        <MoreHorizontal className="size-4" />
+                      </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
                       <DropdownMenuItem onSelect={() => setDetailRow(row)}>{t('view', { defaultValue: 'View' })}</DropdownMenuItem>
                       <DropdownMenuItem onSelect={() => openEdit(row)}>{t('edit')}</DropdownMenuItem>
                       <DropdownMenuSeparator />
-                      <DropdownMenuItem disabled={row.index === 0} onSelect={() => onMove(row.index, row.index - 1)}>{t('subscriptionAccess.ui.rules.moveUp', { defaultValue: 'Move up' })}</DropdownMenuItem>
-                      <DropdownMenuItem disabled={row.index === rules.length - 1} onSelect={() => onMove(row.index, row.index + 1)}>{t('subscriptionAccess.ui.rules.moveDown', { defaultValue: 'Move down' })}</DropdownMenuItem>
+                      <DropdownMenuItem disabled={row.index === 0} onSelect={() => onMove(row.index, row.index - 1)}>
+                        {t('subscriptionAccess.ui.rules.moveUp', { defaultValue: 'Move up' })}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem disabled={row.index === rules.length - 1} onSelect={() => onMove(row.index, row.index + 1)}>
+                        {t('subscriptionAccess.ui.rules.moveDown', { defaultValue: 'Move down' })}
+                      </DropdownMenuItem>
                       <DropdownMenuSeparator />
-                      <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setDeleteIndex(row.index)}>{t('delete')}</DropdownMenuItem>
+                      <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setDeleteIndex(row.index)}>
+                        {t('delete')}
+                      </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </TableCell>
@@ -213,9 +244,10 @@ export function SubscriptionRulesSection({
               <TableRow>
                 <TableCell colSpan={5}>
                   <div className="py-8 text-center">
-                    <p className="text-sm text-muted-foreground">{t('settings.subscriptions.rules.noRules')}</p>
+                    <p className="text-muted-foreground text-sm">{t('settings.subscriptions.rules.noRules')}</p>
                     <Button type="button" size="sm" variant="outline" className="mt-3" onClick={openCreate}>
-                      <Plus className="mr-1.5 size-4" />{t('settings.subscriptions.rules.addRule')}
+                      <Plus className="mr-1.5 size-4" />
+                      {t('settings.subscriptions.rules.addRule')}
                     </Button>
                   </div>
                 </TableCell>
@@ -228,7 +260,10 @@ export function SubscriptionRulesSection({
           pageSize={pageSize}
           total={rows.length}
           onPageChange={setPageIndex}
-          onPageSizeChange={size => { setPageSize(size); setPageIndex(0) }}
+          onPageSizeChange={size => {
+            setPageSize(size)
+            setPageIndex(0)
+          }}
         />
       </div>
 
@@ -243,35 +278,82 @@ export function SubscriptionRulesSection({
           <div className="space-y-4">
             <label className="block space-y-1.5 text-sm">
               <span>{t('settings.subscriptions.rules.pattern')}</span>
-              <Input value={pattern} onChange={event => { setPattern(event.target.value); setPatternError('') }} placeholder={t('settings.subscriptions.rules.patternPlaceholder')} dir="ltr" />
-              {patternError && <span className="text-xs text-destructive">{patternError}</span>}
+              <Input
+                value={pattern}
+                onChange={event => {
+                  setPattern(event.target.value)
+                  setPatternError('')
+                }}
+                placeholder={t('settings.subscriptions.rules.patternPlaceholder')}
+                dir="ltr"
+              />
+              {patternError && <span className="text-destructive text-xs">{patternError}</span>}
             </label>
             <label className="block space-y-1.5 text-sm">
               <span>{t('settings.subscriptions.rules.target')}</span>
               <Select value={target} onValueChange={value => setTarget(value as SubscriptionRuleFormData['target'])}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
                 <SelectContent>
-                  {configFormatOptions.map(option => <SelectItem key={option.value} value={option.value}>{t(option.label)}</SelectItem>)}
+                  {configFormatOptions.map(option => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {t(option.label)}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </label>
+            <label className="block text-sm">
+              {t('subscriptionResponsePolicy.ui.name')}
+              <Input value={client.name ?? ''} maxLength={80} onChange={e => setClient({ ...client, name: e.target.value })} />
+            </label>
+            <label className="block text-sm">
+              {t('accessEditor.patterns')}
+              <Textarea dir="ltr" value={client.patterns?.join('\n') ?? ''} onChange={e => setClient({ ...client, patterns: e.target.value.split('\n') })} />
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={!!client.blocked} onChange={e => setClient({ ...client, blocked: e.target.checked })} />
+              {t('subscriptionResponsePolicy.ui.reason.client_blocked')}
+            </label>
             <ResponseRuleHeadersEditor headers={headers} disabled={false} onChange={setHeaders} />
+            <p className="text-muted-foreground text-sm">{t('accessEditor.happ')}</p>
+            <Responses
+              rows={client.responses ?? []}
+              happ={/happ|\[hh\]app/i.test(pattern) || /\[hh\]\[aa\]/i.test(pattern) || /^happ$/i.test(client.name ?? '')}
+              onChange={responses => setClient({ ...client, responses })}
+            />
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setEditorOpen(false)}>{t('cancel')}</Button>
-            <Button type="button" onClick={saveRule}>{t('save')}</Button>
+            <Button type="button" variant="outline" onClick={() => setEditorOpen(false)}>
+              {t('cancel')}
+            </Button>
+            <Button type="button" onClick={saveRule}>
+              {t('accessEditor.apply')}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      <Dialog open={detailRow !== null} onOpenChange={open => { if (!open) setDetailRow(null) }}>
+      <Dialog
+        open={detailRow !== null}
+        onOpenChange={open => {
+          if (!open) setDetailRow(null)
+        }}
+      >
         <DialogContent className="sm:max-w-2xl">
-          <DialogHeader><DialogTitle>{t('subscriptionAccess.ui.rules.details', { defaultValue: 'Rule details' })}</DialogTitle></DialogHeader>
+          <DialogHeader>
+            <DialogTitle>{t('subscriptionAccess.ui.rules.details', { defaultValue: 'Rule details' })}</DialogTitle>
+          </DialogHeader>
           {detailRow && (
             <dl className="divide-y rounded-md border text-sm">
               <div className="grid gap-1 px-3 py-2 sm:grid-cols-[10rem_minmax(0,1fr)]">
                 <dt className="text-muted-foreground">{t('settings.subscriptions.rules.pattern')}</dt>
-                <dd><code dir="ltr" className="break-all">{detailRow.pattern}</code></dd>
+                <dd>
+                  <code dir="ltr" className="break-all">
+                    {detailRow.pattern}
+                  </code>
+                </dd>
               </div>
               <div className="grid gap-1 px-3 py-2 sm:grid-cols-[10rem_minmax(0,1fr)]">
                 <dt className="text-muted-foreground">{t('settings.subscriptions.rules.target')}</dt>
@@ -280,14 +362,16 @@ export function SubscriptionRulesSection({
               <div className="space-y-2 px-3 py-3">
                 <dt className="text-muted-foreground">{t('settings.subscriptions.rules.responseHeaders')}</dt>
                 <dd className="space-y-2">
-                  {Object.entries(detailRow.response_headers || {}).length
-                    ? Object.entries(detailRow.response_headers || {}).map(([name, value]) => (
-                      <div key={name} className="rounded-md bg-muted/40 p-2">
+                  {Object.entries(detailRow.response_headers || {}).length ? (
+                    Object.entries(detailRow.response_headers || {}).map(([name, value]) => (
+                      <div key={name} className="bg-muted/40 rounded-md p-2">
                         <p className="font-mono text-xs font-medium">{name}</p>
-                        <p className="break-all font-mono text-xs text-muted-foreground">{value || '—'}</p>
+                        <p className="text-muted-foreground font-mono text-xs break-all">{value || '—'}</p>
                       </div>
                     ))
-                    : <span className="text-muted-foreground">—</span>}
+                  ) : (
+                    <span className="text-muted-foreground">—</span>
+                  )}
                 </dd>
               </div>
             </dl>
@@ -297,15 +381,31 @@ export function SubscriptionRulesSection({
               type="button"
               variant="destructive"
               className="sm:mr-auto"
-              onClick={() => { if (detailRow) { setDeleteIndex(detailRow.index); setDetailRow(null) } }}
-            >{t('delete')}</Button>
-            <Button type="button" variant="outline" onClick={() => setDetailRow(null)}>{t('subscriptionAccess.ui.close')}</Button>
-            <Button type="button" onClick={() => detailRow && openEdit(detailRow)}>{t('edit')}</Button>
+              onClick={() => {
+                if (detailRow) {
+                  setDeleteIndex(detailRow.index)
+                  setDetailRow(null)
+                }
+              }}
+            >
+              {t('delete')}
+            </Button>
+            <Button type="button" variant="outline" onClick={() => setDetailRow(null)}>
+              {t('subscriptionAccess.ui.close')}
+            </Button>
+            <Button type="button" onClick={() => detailRow && openEdit(detailRow)}>
+              {t('edit')}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      <AlertDialog open={deleteIndex !== null} onOpenChange={open => { if (!open) setDeleteIndex(null) }}>
+      <AlertDialog
+        open={deleteIndex !== null}
+        onOpenChange={open => {
+          if (!open) setDeleteIndex(null)
+        }}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t('subscriptionAccess.ui.rules.deleteTitle', { defaultValue: 'Delete rule?' })}</AlertDialogTitle>
@@ -313,7 +413,14 @@ export function SubscriptionRulesSection({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => { if (deleteIndex !== null) onRemoveRule(deleteIndex); setDeleteIndex(null) }}>{t('delete')}</AlertDialogAction>
+            <AlertDialogAction
+              onClick={() => {
+                if (deleteIndex !== null) onRemoveRule(deleteIndex)
+                setDeleteIndex(null)
+              }}
+            >
+              {t('delete')}
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -322,11 +429,20 @@ export function SubscriptionRulesSection({
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t('settings.subscriptions.resetToDefault', { defaultValue: 'Reset to defaults' })}</AlertDialogTitle>
-            <AlertDialogDescription>{t('subscriptionAccess.ui.rules.resetConfirm', { defaultValue: 'The current rule order and custom rules will be replaced by the standard set.' })}</AlertDialogDescription>
+            <AlertDialogDescription>
+              {t('subscriptionAccess.ui.rules.resetConfirm', { defaultValue: 'The current rule order and custom rules will be replaced by the standard set.' })}
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => { onResetToDefault(); setResetOpen(false) }}>{t('settings.subscriptions.resetToDefault', { defaultValue: 'Reset to defaults' })}</AlertDialogAction>
+            <AlertDialogAction
+              onClick={() => {
+                onResetToDefault()
+                setResetOpen(false)
+              }}
+            >
+              {t('settings.subscriptions.resetToDefault', { defaultValue: 'Reset to defaults' })}
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

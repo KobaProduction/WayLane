@@ -29,6 +29,13 @@ async def update_subscription_access(
     db: AsyncSession, body: SubscriptionAccessSnapshot,
 ) -> SubscriptionAccessSnapshot:
     """Validate all subscription webhook destinations before the atomic commit."""
+    settings = body.config
+    policy = settings.response_policy
+    groups = [settings.response_headers, *(client.response_headers for client in settings.rules)]
+    groups.extend(rule.response_headers for rule in [*policy.rules, *policy.common.values()])
+    groups.extend(rule.response_headers for client in settings.rules for rule in client.responses)
+    if any(key.strip().lower() == "new-url" for headers in groups for key in headers):
+        raise HTTPException(422, "new-url is generated for legacy subscription requests")
     devices = body.config.device_events
     commercial = body.config.commercial_access_webhook
 

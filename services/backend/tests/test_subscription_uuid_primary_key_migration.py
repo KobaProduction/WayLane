@@ -96,7 +96,9 @@ def test_uuid_primary_key_migration_keeps_devices_traffic_and_queued_webhooks(tm
         assert "id" not in {row[1] for row in db.execute("PRAGMA table_info(subscriptions)")}
         for table in CHILD_TABLES:
             assert "subscription_id" not in {item[1] for item in db.execute(f"PRAGMA table_info({table})")}
-        assert db.execute("SELECT uuid FROM subscriptions").fetchone()[0] == canonical.hex
+        assert db.execute("SELECT uuid, public_uuid, legacy_digest FROM subscriptions").fetchone() == (
+            canonical.hex, canonical.hex, None,
+        )
         for table in CHILD_TABLES:
             row = db.execute(f"SELECT subscription_uuid FROM {table}").fetchone()
             assert row is not None and row[0] == canonical.hex, table

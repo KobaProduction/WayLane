@@ -361,7 +361,8 @@ def create_app() -> FastAPI:
         """Never cache native bearer URL documents, previews, or token metadata."""
         response = await call_next(request)
         prefix = "/" + subscription_env_settings.path.strip("/") + "/"
-        if request.url.path.startswith(prefix):
+        if (request.url.path.startswith(prefix) or "legacy_prefix" in request.path_params
+                or request.url.path.startswith("/api/subscriptions/") and request.url.path.endswith(("/links", "/link"))):
             response.headers["Cache-Control"] = "no-store"
             response.headers["Referrer-Policy"] = "no-referrer"
             response.headers["X-Content-Type-Options"] = "nosniff"

@@ -1,6 +1,6 @@
-import type { Subscription as NativeSubscription } from '@/service/api'
+import type { HWIDSettings, SubRule, Subscription as NativeSubscription } from '@/service/api'
 import { $fetch } from '@/service/http'
-import type { ResponsePolicy } from './response-policy-contract'
+import type { ResponsePolicy, ResponseRule } from './response-policy-contract'
 
 export interface DeviceEventSettings {
   webhook_enabled: boolean
@@ -15,7 +15,9 @@ export interface CommercialAccessWebhookSettings {
   allow_private_network: boolean
 }
 
-export type SubscriptionAccessConfig = NativeSubscription & {
+export type SubscriptionAccessConfig = Omit<NativeSubscription, 'rules'> & {
+  client_editor_version?: number
+  rules: (SubRule & { name?: string; patterns?: string[]; responses?: ResponseRule[]; blocked?: boolean })[]
   browser_display?: Record<string, boolean>
   response_policy: ResponsePolicy
   commercial_access_webhook: CommercialAccessWebhookSettings
@@ -23,6 +25,7 @@ export type SubscriptionAccessConfig = NativeSubscription & {
 }
 
 export interface SubscriptionAccessSnapshot {
+  hwid: HWIDSettings
   etag: string
   config: SubscriptionAccessConfig
 }

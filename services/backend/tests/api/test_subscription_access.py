@@ -104,12 +104,21 @@ def test_dev_standalone_valid_link_renders_native_formats_and_checks_hwid(monkey
         first_headers = {"User-Agent": "Happ/2.0", "X-HWID": "qa-device-A"}
 
         base64_response = client.get(path, headers=first_headers)
+        assert base64_response.headers["sub-info-text"] == "0"
         assert base64_response.status_code == 200, base64_response.text[:180]
         decoded = base64.b64decode(base64_response.content, validate=True).decode()
         assert "ss://" in decoded and "@127.0.0.1:" in decoded
         assert "192.0.2.1:1#" not in decoded
 
-        plain = client.get(path + "/links", headers=first_headers)
+        for suffix in ("links", "links_base64", "xray", "sing_box", "clash", "clash_meta", "wireguard", "outline"):
+            old_url = f"{path}/{suffix}"
+            assert client.get(old_url, headers={"User-Agent": "Clash"}).status_code == 404
+            notice = client.get(old_url, headers=first_headers)
+            assert notice.status_code == 200
+            inert = base64.b64decode(notice.content, validate=True)
+            assert b"@192.0.2.1:1#" in inert and b"@127.0.0.1:" not in inert
+
+        plain = client.get(path, headers={**first_headers, "User-Agent": "TestClient/links"})
         assert plain.status_code == 200 and "ss://" in plain.text
 
         # A valid token with no known client renderer can receive an
@@ -161,7 +170,6 @@ def test_dev_standalone_valid_link_renders_native_formats_and_checks_hwid(monkey
                 "config": unsupported_policy,
                 "user_agent": "UnknownVPNApp/1.0",
                 "reason": "unsupported_client",
-                "client_format": "auto",
                 "accept_language": "en",
             },
         )
@@ -264,14 +272,14 @@ def test_dev_standalone_valid_link_renders_native_formats_and_checks_hwid(monkey
         mock_settings["subscription"].pop("browser_display", None)
         asyncio.run(refresh_caches())
 
-        full = client.get(path + "/links_base64", headers=first_headers)
+        full = client.get(path, headers=first_headers)
         assert full.status_code == 200
         assert "ss://" in base64.b64decode(full.content, validate=True).decode()
 
         for suffix in ("clash", "sing_box", "xray"):
-            explicit = client.get(path + "/" + suffix, headers=first_headers)
-            assert explicit.status_code == 200
-            body = yaml.safe_load(explicit.text) if suffix == "clash" else json.loads(explicit.text)
+            rendered = client.get(path, headers={**first_headers, "User-Agent": f"TestClient/{suffix}"})
+            assert rendered.status_code == 200
+            body = yaml.safe_load(rendered.text) if suffix == "clash" else json.loads(rendered.text)
             if suffix == "clash":
                 assert isinstance(body, dict) and body.get("proxies")
             elif suffix == "sing_box":
@@ -288,16 +296,14 @@ def test_dev_standalone_valid_link_renders_native_formats_and_checks_hwid(monkey
                 "X-HWID": "qa-device-B",
             },
         )
-        assert denied.status_code == 403
-        assert "device limit" in denied.text.lower()
+        assert denied.status_code == 200
+        assert "Device%20limit" in base64.b64decode(denied.content).decode()
 
         # A positive cap must be strict even if global `forced` is false;
         # otherwise clients can omit X-HWID to evade device counting.
         missing_without_forced = client.get(path, headers={"User-Agent": "Happ/2.0"})
-        assert missing_without_forced.status_code == 403
-        assert "hwid" in missing_without_forced.text.lower()
-        missing_on_manual = client.get(path + "/links", headers={"User-Agent": "Happ/2.0"})
-        assert missing_on_manual.status_code == 403
+        assert missing_without_forced.status_code == 200
+        assert "HWID" in base64.b64decode(missing_without_forced.content).decode()
         anonymous_browser = client.get(
             path,
             headers={
@@ -463,13 +469,13 @@ def test_dev_standalone_valid_link_renders_native_formats_and_checks_hwid(monkey
         monkeypatch.setitem(mock_settings["hwid"], "forced", True)
         asyncio.run(refresh_caches())
         missing_hwid = client.get(path, headers={"User-Agent": "Happ/2.0"})
-        assert missing_hwid.status_code == 403
-        assert "hwid" in missing_hwid.text.lower()
+        assert missing_hwid.status_code == 200
+        assert "HWID" in base64.b64decode(missing_hwid.content).decode()
 
         monkeypatch.setattr(subscription_env_settings, "dev_allow_unpaid", False)
         commercial_denial = client.get(path, headers=first_headers)
-        assert commercial_denial.status_code == 403
-        assert "payment" in commercial_denial.text.lower()
+        assert commercial_denial.status_code == 200
+        assert "Renew" in base64.b64decode(commercial_denial.content).decode()
 
         # Commercial admission remains denied. Presentation can independently
         # replace that denial with an inert 200 for a compatible client,
@@ -520,17 +526,6 @@ def test_dev_standalone_valid_link_renders_native_formats_and_checks_hwid(monkey
         assert "Продлите подписку" in unquote(fake_nodes)
         assert "@127.0.0.1:" not in fake_nodes
         assert "vless://" not in fake_nodes
-
-        explicit_payment = client.get(
-            path + "/links_base64",
-            headers={
-                **first_headers,
-                "Accept": "*/*",
-                "Accept-Language": "en",
-            },
-        )
-        assert explicit_payment.status_code == 200
-        assert "@192.0.2.1:1#" in base64.b64decode(explicit_payment.content, validate=True).decode()
 
         async def admitted_hwid_count():
             async with TestSession() as session:
@@ -678,8 +673,10 @@ def test_access_requires_auth_and_retires_old_editor_paths(access_token):
     response = client.get(ACCESS, headers=headers)
     assert response.status_code == 200, response.text
     snapshot = response.json()
-    assert set(snapshot) == {"etag", "config"}
+    assert set(snapshot) == {"etag", "config", "hwid"}
     assert {"rules", "response_policy", "device_events"} <= set(snapshot["config"])
+    assert "manual_sub_request" not in snapshot["config"]
+    assert all("manual_formats" not in rule for rule in snapshot["config"]["rules"])
 
 
 def test_one_document_noop_and_stale_etag_are_explicit(access_token):
@@ -733,7 +730,6 @@ def test_preview_is_not_a_commercial_grant(access_token):
         json={
             "config": policy,
             "user_agent": "Happ/2.0",
-            "client_format": "links_base64",
             "accept_language": "en",
             "reason": "device_limit",
         },
@@ -743,19 +739,6 @@ def test_preview_is_not_a_commercial_grant(access_token):
     assert result["decision"] == "notice_200" and result["status"] == 200
     assert result["wire_format"] == "links_base64"
 
-    incompatible = client.post(
-        ACCESS + "/preview",
-        headers=headers,
-        json={
-            "config": policy,
-            "user_agent": "Happ/2.0",
-            "client_format": "clash",
-            "accept_language": "en",
-            "reason": "device_limit",
-        },
-    )
-    assert incompatible.status_code == 200
-    assert incompatible.json()["decision"] == "http_error"
 
     assert (
         client.get(
@@ -765,7 +748,7 @@ def test_preview_is_not_a_commercial_grant(access_token):
                 "Accept": "*/*",
             },
         ).status_code
-        == 404
+        == 200
     )
     assert (
         client.get(
@@ -777,3 +760,101 @@ def test_preview_is_not_a_commercial_grant(access_token):
         ).status_code
         == 404
     )
+
+
+def test_happ_early_denial_and_preview_are_identical(access_token):
+    headers = auth_headers(access_token)
+    for locale in ("en", "ru", "fa", "zh"):
+        for suffix in ("", "/links", "/clash"):
+            response = client.get("/sub/bad-token" + suffix, headers={
+                "User-Agent": "Happ/3", "Accept-Language": locale, "Accept": "application/json",
+            })
+            assert response.status_code == 200
+            assert b"@192.0.2.1:1#" in base64.b64decode(response.content, validate=True)
+            preview = client.post(ACCESS + "/preview", headers=headers, json={
+                "user_agent": "Happ/3", "reason": "invalid_link", "accept_language": locale,
+                "accept": "application/json",
+            }).json()
+            assert preview["internal_status"] == 404
+            assert preview["status"] == 200 and preview["body"] == response.text
+            assert preview["preview_text"] == base64.b64decode(response.headers["sub-info-text"][7:]).decode()
+            assert preview["response_headers"]["announce"] == response.headers["announce"]
+
+
+def test_full_draft_precedence_overrides_and_device_simulation(access_token):
+    headers = auth_headers(access_token)
+    draft = client.get(ACCESS, headers=headers).json()["config"]
+    draft["rules"] = [
+        {"pattern": "^Phone", "patterns": ["^Other"], "target": "links_base64",
+         "responses": [{"id": "limit", "name": "Limit", "reason": "device_limit", "status": 409,
+                        "preset": "custom", "translations": {"ru": {"lines": ["Уберите устройство"]}}}]},
+        {"pattern": ".*", "target": "clash"},
+    ]
+    draft["response_policy"] = {
+        "presets": {"custom": {"base": "device_limit", "name": "Quota",
+                                "translations": {"ru": {"title": "Лимит"}}}},
+        "common": {"unsupported_client": {"id": "manual", "name": "Manual", "reason": "unsupported_client",
+                                            "status": 415, "response_headers": {"X-Reason": "format"}}},
+    }
+
+    def preview(**changes):
+        response = client.post(ACCESS + "/preview", headers=headers, json={
+            "draft": draft, "reason": "allowed", "user_agent": "Other/2", "accept_language": "ru",
+            "device": "new", "device_count": 1, "role": {"mode": "override", "fallback_limit": 1}, **changes,
+        })
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    blocked = preview(reason="unsupported_client", device="missing")
+    assert blocked["status"] == 415 and blocked["internal_status"] == 406
+    assert blocked["response_headers"]["x-reason"] == "format"
+    quota = preview()
+    assert quota["status"] == 409 and quota["matches"] == [0, 1]
+    assert quota["sources"] == {"title": "preset/ru", "lines": "response/ru", "text": "system/ru"}
+    assert quota["preview_lines"] == ["Уберите устройство"] and quota["preview_title"] == "Лимит"
+    assert preview(device_limit=0)["decision"] == "normal_subscription"
+    assert preview(device="known")["decision"] == "normal_subscription"
+    draft["commercial_access_webhook"]["enabled"] = True
+    assert preview(reason="payment_required", webhook="allow")["reason"] == "device_limit"
+    assert preview(reason="payment_required", webhook="timeout")["reason"] == "webhook_timeout"
+    assert preview(reason="traffic_limit", webhook="allow")["reason"] == "traffic_limit"
+    draft["rules"][0]["blocked"] = True
+    assert preview()["reason"] == "client_blocked"
+
+
+def test_happ_all_feed_denials_replace_config_in_four_languages(monkeypatch, mock_settings):
+    from app.models.subscription_response_policy import KNOWN_REASONS
+    from app.routers.subscription import subscription_operator
+    from app.subscription.response_policy import Denial
+
+    async def refuse(*args, **kwargs):
+        raise Denial(reason, "never expose this detail", status)
+
+    monkeypatch.setattr(subscription_operator, "user_subscription", refuse)
+    for reason in KNOWN_REASONS:
+        status = {"invalid_link": 404, "service_unavailable": 503, "webhook_timeout": 503,
+                  "unsupported_client": 406, "rate_limited": 429}.get(reason, 403)
+        messages = set()
+        for locale in ("en", "ru", "fa", "zh"):
+            response = client.get("/sub/test", headers={
+                "User-Agent": "Happ/4.1.3/Windows", "Accept-Language": locale,
+            })
+            assert response.status_code == 200
+            payload = base64.b64decode(response.content, validate=True).decode()
+            assert all("@192.0.2.1:1#" in line for line in payload.splitlines())
+            assert "never expose" not in unquote(payload)
+            assert response.headers["announce"].startswith("base64:")
+            assert response.headers["sub-info-text"].startswith("base64:")
+            messages.add(payload)
+        assert len(messages) == 4
+
+
+def test_happ_missing_token_and_trailing_slash_do_not_redirect():
+    headers = {"User-Agent": "Happ/4.1.3/Windows"}
+    for path in ("/sub", "/sub/", "/sub/bad/links/", "/sub/bad/not-a-format/"):
+        response = client.get(path, headers=headers, follow_redirects=False)
+        assert response.status_code == 200, path
+        assert b"@192.0.2.1:1#" in base64.b64decode(response.content, validate=True)
+    for path in ("/sub/bad/info/", "/sub/bad/apps/", "/sub/bad/raw/", "/sub/bad/usage/"):
+        assert client.get(path, headers=headers, follow_redirects=False).status_code == 404, path
+    assert client.get("/sub/", headers={"User-Agent": "Clash"}).status_code == 404

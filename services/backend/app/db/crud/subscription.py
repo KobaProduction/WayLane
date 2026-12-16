@@ -1574,6 +1574,7 @@ async def revoke_subscription_sub(
         Subscription: The updated user object.
     """
     db_user.sub_revoked_at = datetime.now(UTC)
+    db_user.clear_legacy_link()
     db_user.access_generation += 1
     db_user.proxy_settings = proxy_settings if proxy_settings is not None else build_revoked_proxy_settings(db_user)
     await db.commit()
@@ -1597,6 +1598,7 @@ async def bulk_revoke_subscription_sub(
     revoked_at = datetime.now(UTC)
     for user in users:
         user.sub_revoked_at = revoked_at
+        user.clear_legacy_link()
         user.access_generation += 1
         user.proxy_settings = (
             proxy_settings_by_subscription_uuid.get(user.uuid)

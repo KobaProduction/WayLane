@@ -75,14 +75,14 @@ def test_stored_markup_address_is_left_out_of_subscriptions(access_token, active
         reload = client.put("/api/hosts", headers=auth_headers(access_token), json=[good])
         assert reload.status_code == status.HTTP_200_OK, reload.text
 
-        page = client.get(subscription["url"], headers=BROWSER_HEADERS)
+        page = client.get(subscription["url"], headers={**BROWSER_HEADERS, "X-HWID": "format-test-device"})
         assert page.status_code == status.HTTP_200_OK
         assert "good.example.com" in page.text
         assert "window.__xss" not in page.text
         assert 'onclick="copyLink(this.dataset.link, this)"' in page.text
         assert "copyLink('" not in page.text
 
-        links = client.get(f"{subscription['url']}/links")
+        links = client.get(subscription['url'], headers={"X-HWID": "format-test-device", "User-Agent": "TestClient/links"})
         assert links.status_code == status.HTTP_200_OK
         assert "good.example.com" in links.text
         assert "window.__xss" not in links.text
@@ -112,7 +112,7 @@ def test_hysteria_auth_is_percent_encoded_in_links(access_token, active_subscrip
 
     asyncio.run(_inject_hysteria_credential())
     try:
-        links = client.get(f"{subscription['url']}/links")
+        links = client.get(subscription['url'], headers={"X-HWID": "format-test-device", "User-Agent": "TestClient/links"})
         assert links.status_code == status.HTTP_200_OK
         hysteria_links = [line for line in links.text.splitlines() if line.startswith("hysteria2://")]
         assert hysteria_links, links.text

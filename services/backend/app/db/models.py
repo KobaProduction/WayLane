@@ -271,6 +271,19 @@ class Subscription(Base, CreatedAtOnlyMixin):
     entitlement: Mapped[str] = mapped_column(String(24), default="payment_required")
     entitlement_revision: Mapped[int] = mapped_column(BigInteger, default=0)
     policy_revision: Mapped[int] = mapped_column(BigInteger, default=0)
+    public_uuid: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), init=False, unique=True, index=True,
+        insert_default=lambda context: context.get_current_parameters()["uuid"],
+    )
+    legacy_digest: Mapped[str | None] = mapped_column(String(64), init=False, default=None, unique=True, index=True, repr=False)
+    legacy_ciphertext: Mapped[str | None] = mapped_column(Text, init=False, default=None, repr=False)
+    legacy_expires_at: Mapped[dt | None] = mapped_column(DateTime(timezone=True), init=False, default=None)
+    legacy_last_used_at: Mapped[dt | None] = mapped_column(DateTime(timezone=True), init=False, default=None)
+
+    def clear_legacy_link(self) -> None:
+        self.legacy_digest = self.legacy_ciphertext = None
+        self.legacy_expires_at = self.legacy_last_used_at = None
+
     access_generation: Mapped[int] = mapped_column(BigInteger, default=1)
     access_nonce: Mapped[bytes] = mapped_column(
         LargeBinary(16), default_factory=lambda: token_bytes(16), insert_default=lambda: token_bytes(16)

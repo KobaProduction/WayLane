@@ -18,6 +18,7 @@ from fastapi import HTTPException
 
 from app.settings import subscription_settings
 from app.subscription.device_webhook import validate_webhook_url
+from app.subscription.response_policy import Denial
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +80,8 @@ async def external_commercial_access_granted(subscription_uuid: UUID) -> bool:
             },
         ) as response:
             response_status = response.status_code
+    except httpx.TimeoutException as error:
+        raise Denial("webhook_timeout", "External commercial access check unavailable", 503) from error
     except httpx.HTTPError as error:
         logger.warning("External commercial access webhook request failed: %s", type(error).__name__)
         raise HTTPException(

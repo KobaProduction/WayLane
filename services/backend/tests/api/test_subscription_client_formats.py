@@ -127,7 +127,7 @@ def test_subscription_uses_inbound_flow_for_vless_udp443(access_token, core_sync
     try:
         assert "flow" not in subscription.proxy_settings["vless"]
 
-        response = client.get(f"{subscription.url}/links", headers=subscription.request_headers)
+        response = client.get(subscription.url, headers={**subscription.request_headers, "User-Agent": "TestClient/links"})
         assert response.status_code == status.HTTP_200_OK
         assert "flow=xtls-rprx-vision-udp443" in response.text
     finally:
@@ -326,8 +326,8 @@ def test_wireguard_subscription_outputs_are_consistent(access_token, core_sync_h
     expected_remark = f"WG {subscription.uuid}"
 
     try:
-        links_response = client.get(f"{subscription.url}/links", headers=subscription.request_headers)
-        wireguard_response = client.get(f"{subscription.url}/wireguard", headers=subscription.request_headers)
+        links_response = client.get(subscription.url, headers={**subscription.request_headers, "User-Agent": "TestClient/links"})
+        wireguard_response = client.get(subscription.url, headers={**subscription.request_headers, "User-Agent": "TestClient/wireguard"})
 
         assert links_response.status_code == status.HTTP_200_OK
         assert wireguard_response.status_code == status.HTTP_200_OK
@@ -406,7 +406,7 @@ def test_xray_subscription_includes_wireguard_outbound(access_token, core_sync_h
     subscription = _create_renderable_subscription(access_token, core_sync_headers, group_ids=[group["id"]])
 
     try:
-        response = client.get(f"{subscription.url}/xray", headers=subscription.request_headers)
+        response = client.get(subscription.url, headers={**subscription.request_headers, "User-Agent": "TestClient/xray"})
         assert response.status_code == status.HTTP_200_OK
 
         configs = response.json()
@@ -500,7 +500,7 @@ def test_xray_subscription_uses_host_specific_template_override(access_token, co
     subscription = _create_renderable_subscription(access_token, core_sync_headers, group_ids=[group["id"]])
 
     try:
-        response = client.get(f"{subscription.url}/xray", headers=subscription.request_headers)
+        response = client.get(subscription.url, headers={**subscription.request_headers, "User-Agent": "TestClient/xray"})
         assert response.status_code == status.HTTP_200_OK
 
         configs = response.json()
@@ -587,7 +587,7 @@ def test_xray_subscription_template_override_isolated_per_host(access_token, cor
     subscription = _create_renderable_subscription(access_token, core_sync_headers, group_ids=[group["id"]])
 
     try:
-        response = client.get(f"{subscription.url}/xray", headers=subscription.request_headers)
+        response = client.get(subscription.url, headers={**subscription.request_headers, "User-Agent": "TestClient/xray"})
         assert response.status_code == status.HTTP_200_OK
 
         configs = response.json()
@@ -654,7 +654,7 @@ def test_singbox_subscription_includes_wireguard_endpoint(access_token, core_syn
     expected_tag = f"WG Singbox {subscription.uuid}"
 
     try:
-        response = client.get(f"{subscription.url}/sing_box", headers=subscription.request_headers)
+        response = client.get(subscription.url, headers={**subscription.request_headers, "User-Agent": "TestClient/sing_box"})
         assert response.status_code == status.HTTP_200_OK
 
         config = response.json()

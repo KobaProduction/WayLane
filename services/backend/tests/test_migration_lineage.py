@@ -73,8 +73,9 @@ def test_revision_map_cli_keeps_product_user_unavailable():
     backend_dir = Path(__file__).resolve().parents[1]
     history = ScriptDirectory.from_config(Config("alembic.ini"))
     merged_head = history.get_current_head()
-    assert merged_head == "f8de4560c712", "Unified Subscription Access must extend the saved native Core catalog"
-    assert history.get_revision(merged_head).down_revision == "247b706649ee"
+    assert merged_head == "2ec2b4683d91"
+    assert history.get_revision(merged_head).down_revision == "f8de4560c712"
+    assert history.get_revision("f8de4560c712").down_revision == "247b706649ee"
     assert history.get_revision("247b706649ee").down_revision == "5c81ae320d19"
     assert history.get_revision("5c81ae320d19").down_revision == "71e63d5b9c10"
     assert history.get_revision("71e63d5b9c10").down_revision == "8bbf4e3a79c2"

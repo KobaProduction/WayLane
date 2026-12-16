@@ -80,7 +80,7 @@ def xdrive_user(access_token, active_subscription_factory):
 
 def test_xray_subscription_carries_xdrive_settings(xdrive_user):
     user, _ = xdrive_user
-    response = client.get(f"{user['url']}/xray")
+    response = client.get(user['url'], headers={"X-HWID": "format-test-device", "User-Agent": "TestClient/xray"})
     assert response.status_code == 200, response.text
 
     streams = [
@@ -99,7 +99,7 @@ def test_xray_subscription_carries_xdrive_settings(xdrive_user):
 @pytest.mark.parametrize("client_type", ["links", "links_base64", "sing_box", "clash_meta"])
 def test_formats_without_xdrive_skip_only_the_xdrive_host(xdrive_user, client_type):
     user, remarks = xdrive_user
-    response = client.get(f"{user['url']}/{client_type}")
+    response = client.get(user['url'], headers={"X-HWID": "format-test-device", "User-Agent": f"TestClient/{client_type}"})
     assert response.status_code == 200, response.text
 
     body = response.text
@@ -113,7 +113,7 @@ def test_formats_without_xdrive_skip_only_the_xdrive_host(xdrive_user, client_ty
 def test_formats_without_vless_still_render(xdrive_user, client_type):
     # Neither format carries VLESS, so only the request succeeding is checked.
     user, remarks = xdrive_user
-    response = client.get(f"{user['url']}/{client_type}")
+    response = client.get(user['url'], headers={"X-HWID": "format-test-device", "User-Agent": f"TestClient/{client_type}"})
     assert response.status_code == 200, response.text
     assert remarks["xdrive"] not in response.text
 

@@ -48,7 +48,7 @@ def test_clash_subscriptions_match_pure_yaml_dumper(access_token, active_subscri
                 config_cache.clear_sub_config_cache()
                 # Reality short ids are picked at random per render
                 random.seed(1052)
-                response = client.get(f"{user['url']}/{client_type}")
+                response = client.get(user['url'], headers={"X-HWID": "format-test-device", "User-Agent": f"TestClient/{client_type}"})
                 assert response.status_code == 200
                 bodies.append(response.content)
 

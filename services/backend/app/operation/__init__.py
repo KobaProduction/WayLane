@@ -36,6 +36,8 @@ from app.operation.permissions import apply_group_access, get_scope_admin_id
 from app.subscription.entitlements import SubscriptionEntitlement, entitlement_allows_access
 from app.subscription.external_access import external_commercial_access_granted
 from app.subscription.identity import subscription_from_token
+from app.subscription.legacy import FeedLookup
+from app.subscription.response_policy import Denial
 from app.utils.helpers import ensure_datetime_timezone
 
 
@@ -158,8 +160,9 @@ class BaseOperation:
         load_groups: bool = True,
         load_lifetime_used_traffic: bool = False,
         wireguard_fast: bool = False,
+        feed: FeedLookup | None = None,
     ) -> Subscription:
-        subscription = await subscription_from_token(db, token)
+        subscription = await feed.resolve(db, token) if feed else await subscription_from_token(db, token)
         if subscription is None:
             await self.raise_error(message="Subscription not found", code=404)
 
@@ -189,12 +192,11 @@ class BaseOperation:
             or db_user.is_expired
             or db_user.is_limited
         ):
-            reason = (
-                "Subscription expired" if db_user.is_expired
-                else "Subscription traffic limit reached" if db_user.is_limited
-                else "Subscription access denied"
-            )
-            await self.raise_error(message=reason, code=403)
+            if db_user.is_expired or db_user.status == SubscriptionStatus.expired:
+                raise Denial("subscription_expired", "Subscription expired")
+            if db_user.is_limited or db_user.status == SubscriptionStatus.limited:
+                raise Denial("traffic_limit", "Subscription traffic limit reached")
+            raise Denial("access_denied", "Subscription access denied")
 
         # WayLane evaluates its committed commercial state first. Only a
         # remaining local commercial denial triggers the optional UI-configured
@@ -205,14 +207,11 @@ class BaseOperation:
             entitlement_revision=getattr(subscription, "entitlement_revision", 0),
             policy_revision=getattr(subscription, "policy_revision", 0),
         ) and not await external_commercial_access_granted(subscription.uuid):
-            reason = (
-                "Subscription payment required"
-                if subscription.entitlement == SubscriptionEntitlement.PAYMENT_REQUIRED
-                else "Subscription expired"
-                if subscription.entitlement == SubscriptionEntitlement.EXPIRED
-                else "Subscription access denied"
-            )
-            await self.raise_error(message=reason, code=403)
+            if subscription.entitlement == SubscriptionEntitlement.PAYMENT_REQUIRED:
+                raise Denial("payment_required", "Subscription payment required")
+            if subscription.entitlement == SubscriptionEntitlement.EXPIRED:
+                raise Denial("subscription_expired", "Subscription expired")
+            raise Denial("commercial_denied", "Subscription access denied")
 
         return db_user
 

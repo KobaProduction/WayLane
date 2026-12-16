@@ -33,11 +33,7 @@ const Settings = lazyWithChunkRecovery(() => import('../pages/_dashboard.setting
 const CleanupSettings = lazyWithChunkRecovery(() => import('../pages/_dashboard.settings.cleanup'))
 const GeneralSettings = lazyWithChunkRecovery(() => import('../pages/_dashboard.settings.general'))
 const TrafficAccounting = lazyWithChunkRecovery(() => import('../pages/_dashboard.settings.traffic-accounting'))
-const HwidSettings = lazyWithChunkRecovery(() => import('../pages/_dashboard.settings.hwid'))
-const SubscriptionSettings = lazyWithChunkRecovery(() => import('../pages/_dashboard.settings.subscriptions'))
 const SubscriptionAccess = lazyWithChunkRecovery(() => import('../pages/_dashboard.subscriptions.access'))
-const SubscriptionWebhooksPage = lazyWithChunkRecovery(() => import('../pages/_dashboard.subscription-devices'))
-const SubscriptionResponsePolicies = lazyWithChunkRecovery(() => import('../pages/_dashboard.subscription-response-policies'))
 const WebhookSettings = lazyWithChunkRecovery(() => import('../pages/_dashboard.settings.webhook'))
 const Statistics = lazyWithChunkRecovery(() => import('../pages/_dashboard.statistics'))
 const TemplatesLayout = lazyWithChunkRecovery(() => import('../pages/_dashboard.templates'))
@@ -113,10 +109,7 @@ export const router = createHashRouter([
         path: '/subscriptions/access',
         element: <Suspense fallback={<LoadingSpinner />}><SubscriptionAccess /></Suspense>,
         children: [
-          { index: true, element: <Suspense fallback={<LoadingSpinner />}><SubscriptionSettings /></Suspense> },
-          { path: 'response-policies', element: <Suspense fallback={<LoadingSpinner />}><SubscriptionResponsePolicies /></Suspense> },
-          { path: 'hwid', element: <Suspense fallback={<LoadingSpinner />}><HwidSettings /></Suspense> },
-          { path: 'webhooks', element: <Suspense fallback={<LoadingSpinner />}><SubscriptionWebhooksPage /></Suspense> },
+          ...['clients', 'response-policies', 'hwid', 'browser', 'webhooks', 'simulator'].map(path => ({ path, element: null })),
           { path: 'notifications', element: <Suspense fallback={<LoadingSpinner />}><WebhookSettings /></Suspense> },
         ],
       },

@@ -12,7 +12,7 @@ Match = Literal["contains", "prefix", "exact"]
 KNOWN_REASONS = frozenset({
     "client_blocked", "commercial_denied", "invalid_link", "device_limit",
     "hwid_required", "unsupported_client", "rate_limited", "access_denied",
-    "payment_required", "subscription_expired", "traffic_limit",
+    "payment_required", "subscription_expired", "traffic_limit", "service_unavailable", "webhook_timeout",
 })
 HEADER_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9-]{0,63}$")
 RESERVED_RESPONSE_HEADERS = frozenset({
@@ -36,6 +36,34 @@ class Notice(BaseModel):
         return self
 
 
+class Translation(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title: str | None = Field(default=None, min_length=1, max_length=256)
+    text: str | None = Field(default=None, min_length=1, max_length=200)
+    lines: list[str] | None = Field(default=None, min_length=1, max_length=8)
+
+    @field_validator("lines")
+    @classmethod
+    def validate_lines(cls, value):
+        if value is not None and any(not line.strip() or len(line) > 256 for line in value):
+            raise ValueError("Invalid configuration label")
+        return value
+
+
+class Preset(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=80)
+    base: str
+    translations: dict[Locale, Translation] = Field(default_factory=dict)
+
+    @field_validator("base")
+    @classmethod
+    def validate_base(cls, value: str) -> str:
+        if value not in KNOWN_REASONS:
+            raise ValueError("Unknown system preset")
+        return value
+
+
 class ResponseRule(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str = Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9_-]+$")
@@ -43,6 +71,9 @@ class ResponseRule(BaseModel):
     ua_match: Match = "contains"
     ua_value: str = Field(default="", max_length=128)
     reason: str = Field(min_length=1, max_length=80)
+    status: int | None = Field(default=None, ge=400, le=599)
+    preset: str | None = None
+    translations: dict[Locale, Translation] = Field(default_factory=dict)
     mode: Mode = "http_error"
     active: bool = True
     response_headers: dict[str, str] = Field(default_factory=dict, max_length=16)
@@ -86,6 +117,10 @@ class ResponseRule(BaseModel):
 class ResponsePolicy(BaseModel):
     model_config = ConfigDict(extra="forbid")
     rules: list[ResponseRule] = Field(default_factory=list, max_length=100)
+    common: dict[str, ResponseRule] = Field(default_factory=dict)
+    presets: dict[str, Preset] = Field(default_factory=dict, max_length=100)
+    defaults: dict[str, str] = Field(default_factory=dict)
+    default_language: Locale = "en"
     notices: dict[str, dict[Locale, Notice]] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -97,9 +132,17 @@ class ResponsePolicy(BaseModel):
                 raise ValueError("Unsupported notice reason")
             if "en" not in languages:
                 raise ValueError("Each notice reason requires an English fallback")
-        for rule in self.rules:
-            if rule.active and rule.mode == "notice_200" and rule.reason == "invalid_link":
-                raise ValueError("Invalid subscription tokens cannot produce a successful notice")
-            if rule.active and rule.mode == "notice_200" and rule.reason not in self.notices:
-                raise ValueError(f"Notice template is required for reason: {rule.reason}")
+        for key, preset in self.presets.items():
+            if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", key) or (key in KNOWN_REASONS and preset.base != key):
+                raise ValueError("Invalid preset key or base")
+        if self.defaults.keys() - KNOWN_REASONS:
+            raise ValueError("Invalid default reason")
+        if any(reason != rule.reason for reason, rule in self.common.items()):
+            raise ValueError("Mismatched default response")
+        self.validate_references([*self.rules, *self.common.values()])
         return self
+
+    def validate_references(self, rules: list[ResponseRule]) -> None:
+        for key in [*self.defaults.values(), *(r.preset for r in rules if r.preset is not None)]:
+            if key not in self.presets and key not in KNOWN_REASONS:
+                raise ValueError("Unknown response preset")

@@ -5,7 +5,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.proxy import ShadowsocksMethods
-from app.models.subscription_response_policy import ResponsePolicy
+from app.models.subscription_response_policy import ResponsePolicy, ResponseRule
 
 from .notification_enable import NotificationEnable
 from .validators import ProxyValidator
@@ -81,17 +81,25 @@ class SubRule(BaseModel):
     pattern: str
     target: ConfigFormat
     response_headers: dict[str, Any] = Field(default_factory=dict)
+    name: str = Field(default="", max_length=80)
+    patterns: list[str] = Field(default_factory=list, max_length=32)
+    responses: list[ResponseRule] = Field(default_factory=list, max_length=32)
+    blocked: bool = False
 
+    @model_validator(mode="after")
+    def validate_client(self):
+        for pattern in [self.pattern, *self.patterns]:
+            try:
+                re.compile(pattern)
+            except re.error as error:
+                raise ValueError("Invalid client pattern") from error
+        if len({r.reason for r in self.responses}) != len(self.responses):
+            raise ValueError("Duplicate response for client")
+        return self
 
-class SubFormatEnable(BaseModel):
-    links: bool = Field(default=True)
-    links_base64: bool = Field(default=True)
-    xray: bool = Field(default=True)
-    wireguard: bool = Field(default=True)
-    sing_box: bool = Field(default=True)
-    clash: bool = Field(default=True)
-    clash_meta: bool = Field(default=True)
-    outline: bool = Field(default=True)
+    def matches(self, agent: str) -> bool:
+        return any(re.match(pattern, agent) for pattern in [self.pattern, *self.patterns])
+
 
 
 class Platform(StrEnum):
@@ -223,8 +231,8 @@ class Subscription(BaseModel):
     response_headers: dict[str, Any] = Field(default_factory=dict)
     header_placement: HeaderPlacement = Field(default=HeaderPlacement.header)
     # Rules To Seperate Clients And Send Config As Needed
+    client_editor_version: int = Field(default=1, ge=1, le=2)
     rules: list[SubRule]
-    manual_sub_request: SubFormatEnable = Field(default_factory=SubFormatEnable)
     applications: list[Application] = Field(default_factory=list)
     allow_browser_config: bool = Field(default=True)
     browser_display: BrowserDisplay = Field(default_factory=BrowserDisplay)
@@ -236,6 +244,12 @@ class Subscription(BaseModel):
     disable_sub_template: bool = Field(default=False)
     randomize_order: bool = Field(default=False)
     custom_variables: list[CustomVariable] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_client_responses(self):
+        for rule in self.rules:
+            self.response_policy.validate_references(rule.responses)
+        return self
 
     @field_validator("url_prefix")
     @classmethod

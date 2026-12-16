@@ -59,6 +59,7 @@ routers = [
     subscriptions.router,
     subscription_template.router,
     passkey.router,
+    subscription.legacy_router,
 ]
 
 for router in routers:

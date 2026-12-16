@@ -17,6 +17,10 @@ def safe_access_path(path: str) -> str:
     base = "/" + subscription_env_settings.path.strip("/")
     if path.startswith(base + "/"):
         return base + "/[REDACTED]"
+    # PasarGuard can use any legacy prefix. Hide the whole path, including
+    # trailing metadata, even on failed lookups or unsupported methods.
+    if not path.startswith("/api/") and any(len(part) >= 15 for part in path.split("/")[2:]):
+        return "/legacy/[REDACTED]"
     return path
 
 

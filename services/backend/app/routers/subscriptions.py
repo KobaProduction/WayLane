@@ -10,13 +10,14 @@ from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import UUID4, BaseModel, ConfigDict, Field
+from pydantic import UUID4, AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from app.db import AsyncSession, get_db
 from app.db.base import begin_immediate_if_sqlite
-from app.db.models import Subscription, SubscriptionStatus
+from app.db.models import Admin, Subscription, SubscriptionStatus
 from app.models.admin import AdminDetails
 from app.models.stats import (
     Period,
@@ -36,10 +37,12 @@ from app.operation import OperatorType
 from app.operation.hwid import HWIDOperation
 from app.operation.permissions import PermissionDenied, enforce_permission, is_scope_all
 from app.operation.subscription_management import SubscriptionManagementOperation
-from app.settings import subscription_settings
+from app.settings import hwid_settings, subscription_settings
 from app.subscription.entitlements import SubscriptionEntitlement, is_core_managed
+from app.subscription.legacy import read_alias, set_alias
 from app.subscription.public_url import issue_public_subscription_url
 from app.subscription_delivery import reconcile_subscriptions, sync_subscription_access
+from app.utils.hwid import resolve_effective_hwid_settings
 
 from .authentication import get_current, require_permission
 from .dependencies.subscription_queries import get_subscriptions_usage_breakdown_query, get_subscriptions_usage_query
@@ -58,6 +61,8 @@ class SubscriptionSummary(BaseModel):
     expire_at: datetime | None
     traffic_limit: int | None
     device_limit: int | None
+    effective_device_limit: int | None
+    device_tracking: bool
     used_traffic: int
     automatic_reset: bool
     last_traffic_at: datetime | None
@@ -114,7 +119,11 @@ class SubscriptionLink(BaseModel):
     url: str
 
 
-def _summary(subscription: Subscription) -> SubscriptionSummary:
+async def _summary(subscription: Subscription) -> SubscriptionSummary:
+    role = subscription.admin.role if subscription.admin else None
+    effective = resolve_effective_hwid_settings(await hwid_settings(), role.hwid if role else None)
+    tracking = bool(effective and effective.enabled and subscription.hwid_limit != 0)
+    limit = subscription.hwid_limit if subscription.hwid_limit is not None else effective and effective.fallback_limit
     return SubscriptionSummary(
         uuid=subscription.uuid,
         managed=is_core_managed(subscription),
@@ -126,6 +135,8 @@ def _summary(subscription: Subscription) -> SubscriptionSummary:
         expire_at=subscription.expire,
         traffic_limit=subscription.data_limit,
         device_limit=subscription.hwid_limit,
+        effective_device_limit=limit if tracking else 0,
+        device_tracking=tracking,
         used_traffic=subscription.used_traffic,
         automatic_reset=subscription.data_limit_reset_strategy.value != "no_reset",
         last_traffic_at=subscription.online_at,
@@ -133,7 +144,7 @@ def _summary(subscription: Subscription) -> SubscriptionSummary:
 
 
 def _scoped_statement(admin: AdminDetails, *, resource: str = "subscriptions", action: str = "read"):
-    statement = select(Subscription).options(selectinload(Subscription.groups))
+    statement = select(Subscription).options(selectinload(Subscription.groups), selectinload(Subscription.admin).selectinload(Admin.role))
     if not is_scope_all(admin, resource, action):
         statement = statement.where(Subscription.admin_id == admin.id)
     return statement
@@ -190,7 +201,7 @@ async def create_subscription(
     subscription = await _find_subscription(db, body.uuid, admin)
     # Creation already dispatched once after the CRUD commit. The model
     # defaults to payment_required; no request field can bypass admission.
-    return _summary(subscription)
+    return await _summary(subscription)
 
 
 async def require_core_entitlement_key(admin: AdminDetails = Depends(get_current)) -> AdminDetails:
@@ -262,7 +273,7 @@ async def update_subscription_policy(
         if not _policy_matches(subscription, body):
             raise HTTPException(status_code=409, detail="Conflicting subscription policy revision")
         await sync_subscription_access(subscription)
-        return _summary(subscription)
+        return await _summary(subscription)
 
     changes = {}
     fields = body.model_fields_set
@@ -294,7 +305,7 @@ async def update_subscription_policy(
     await db.refresh(subscription)
     await db.refresh(subscription, ["groups"])
     await sync_subscription_access(subscription)
-    return _summary(subscription)
+    return await _summary(subscription)
 
 
 @router.get("", response_model=SubscriptionPage)
@@ -316,7 +327,7 @@ async def list_subscriptions(
     )
     total = (await db.execute(select(func.count()).select_from(query.order_by(None).subquery()))).scalar_one()
     return SubscriptionPage(
-        items=[_summary(subscription) for subscription in rows], total=total, limit=limit, offset=offset
+        items=[await _summary(subscription) for subscription in rows], total=total, limit=limit, offset=offset
     )
 
 
@@ -480,7 +491,7 @@ async def get_subscription(
     admin: AdminDetails = Depends(require_permission("subscriptions", "read")),
 ):
     subscription = await _find_subscription(db, subscription_uuid, admin)
-    return _summary(subscription)
+    return await _summary(subscription)
 
 
 @router.put("/{subscription_uuid}/entitlement", response_model=SubscriptionSummary)
@@ -502,7 +513,7 @@ async def update_entitlement(
     # Reassert even for a same-revision retry: a previous response may have
     # failed after the DB commit but before node delivery was queued.
     await sync_subscription_access(subscription)
-    return _summary(subscription)
+    return await _summary(subscription)
 
 
 @router.get("/{subscription_uuid}/devices", response_model=SubscriptionDeviceList)
@@ -563,7 +574,7 @@ async def _apply_traffic_reset(
         db, subscription_uuid=subscription.uuid, admin=admin, core_policy=True, operation_uuid=operation_uuid
     )
     await db.refresh(subscription)
-    return _summary(subscription)
+    return await _summary(subscription)
 
 
 @router.post("/{subscription_uuid}/traffic/reset", response_model=SubscriptionSummary)
@@ -611,6 +622,69 @@ async def reissue_subscription(
     return await _subscription_link(subscription)
 
 
+class LinkSettings(SubscriptionLink):
+    public_uuid: UUID4
+    legacy_url: str | None
+    legacy_expires_at: datetime | None
+    legacy_last_used_at: datetime | None
+    generation: int
+
+
+class LinkUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    public_uuid: UUID4
+    generation: int = Field(ge=1)
+    legacy_url: str | None = Field(max_length=4096)
+    legacy_expires_at: AwareDatetime | None = None
+    keep_previous: bool = False
+
+
+def _utc(value: datetime | None) -> datetime | None:
+    return value.replace(tzinfo=UTC) if value and not value.tzinfo else value
+
+
+async def _link_settings(row: Subscription) -> LinkSettings:
+    return LinkSettings(
+        **(await _subscription_link(row)).model_dump(), public_uuid=row.public_uuid,
+        legacy_url=read_alias(row), legacy_expires_at=_utc(row.legacy_expires_at),
+        legacy_last_used_at=_utc(row.legacy_last_used_at), generation=row.access_generation,
+    )
+
+
+@router.get("/{subscription_uuid}/links", response_model=LinkSettings)
+async def read_subscription_links(
+    subscription_uuid: UUID, db: AsyncSession = Depends(get_db),
+    admin: AdminDetails = Depends(require_permission("subscriptions", "read")),
+):
+    return await _link_settings(await _find_subscription(db, subscription_uuid, admin))
+
+
+@router.put("/{subscription_uuid}/links", response_model=LinkSettings)
+async def update_subscription_links(
+    subscription_uuid: UUID, body: LinkUpdate, db: AsyncSession = Depends(get_db),
+    admin: AdminDetails = Depends(require_permission("subscriptions", "update")),
+):
+    row = await _find_subscription(db, subscription_uuid, admin, action="update", lock=True)
+    if row.access_generation != body.generation:
+        raise HTTPException(409, "Link was rotated")
+    changing = row.public_uuid != body.public_uuid
+    if body.keep_previous and (not changing or body.legacy_url):
+        raise HTTPException(422, "Retaining the previous URL requires a new public UUID and an empty alias")
+    alias = (await _subscription_link(row)).url if body.keep_previous else body.legacy_url
+    set_alias(row, alias, body.legacy_expires_at, previous=body.keep_previous)
+    if changing:
+        row.public_uuid = body.public_uuid
+        row.access_generation += 1
+    try:
+        await db.flush()
+        result = await _link_settings(row)
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(409, "Public UUID or legacy URL already in use") from None
+    return result
+
+
 @router.post("/{subscription_uuid}/rotate-access", response_model=SubscriptionLink)
 async def rotate_subscription_access(
     subscription_uuid: UUID,
@@ -618,6 +692,7 @@ async def rotate_subscription_access(
     admin: AdminDetails = Depends(require_permission("subscriptions", "update")),
 ):
     subscription = await _find_subscription(db, subscription_uuid, admin, action="update", lock=True)
+    subscription.clear_legacy_link()
     subscription.access_generation += 1
     await db.commit()
     return await _subscription_link(subscription)

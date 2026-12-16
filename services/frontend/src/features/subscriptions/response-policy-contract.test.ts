@@ -30,7 +30,7 @@ test('inert notice 200 is not a successful VPN configuration', () => {
   assert.equal(reasonLabel('device_limit'), 'Превышен локальный лимит устройств')
 })
 
-test('missing notices and unsafe headers fail before a save', () => {
+test('built-in notices cover invalid links, unsafe headers still fail', () => {
   const active: ResponsePolicy = {
     ...empty,
     rules: [{
@@ -38,15 +38,18 @@ test('missing notices and unsafe headers fail before a save', () => {
       ua_value: 'Happ', mode: 'notice_200',
     }],
   }
-  assert.ok(responsePolicyErrors(active).some(error => error.includes('информационного')))
+  assert.deepEqual(responsePolicyErrors(active), [])
+  assert.ok(responsePolicyErrors({
+    ...active, rules: [{ ...active.rules[0], response_headers: { 'New-URL': 'https://other.invalid' } }],
+  }).some(error => error.includes('заголовок')))
   assert.deepEqual(responsePolicyErrors(withNotice(active, 'device_limit', 'en', {
     title: 'Limit', lines: ['Remove device'],
   })), [])
-  assert.ok(responsePolicyErrors({
+  assert.deepEqual(responsePolicyErrors({
     ...active, rules: [{
       ...active.rules[0], reason: 'invalid_link',
     }], notices: { invalid_link: { en: { title: 'Invalid', lines: ['No access'] } } },
-  }).some(error => error.includes('неверный токен')))
+  }), [])
   assert.ok(responsePolicyErrors({
     ...active, rules: [{
       ...active.rules[0], mode: 'http_error',

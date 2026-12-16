@@ -153,7 +153,7 @@ def test_shared_wireguard_cidr_uses_one_peer_address_in_uuid_subscription_links(
         link = client.get(f"/api/subscriptions/{sid}/link", headers=headers)
         assert link.status_code == 200, link.text
         token = link.json()["url"].split("/sub/", 1)[-1]
-        formats = client.get(f"/sub/{token}/links", headers={"X-HWID": f"qa-{sid}"})
+        formats = client.get(f"/sub/{token}", headers={"X-HWID": f"qa-{sid}", "User-Agent": "TestClient/links"})
         assert formats.status_code == 200, formats.text
         addresses = [
             parse_qs(urlsplit(line).query)["address"]

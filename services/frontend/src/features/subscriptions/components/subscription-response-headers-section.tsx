@@ -64,6 +64,10 @@ export function SubscriptionResponseHeadersSection({ form }: Props) {
       setNameError(t('validation.required', { field: t('settings.subscriptions.responseHeaders.headerName') }))
       return
     }
+    if (name.toLowerCase() === 'new-url') {
+      setNameError(t('subscriptionLinks.reserved'))
+      return
+    }
     const duplicate = Object.keys(headers).some(existing =>
       existing.toLowerCase() === name.toLowerCase() && existing !== editingName,
     )

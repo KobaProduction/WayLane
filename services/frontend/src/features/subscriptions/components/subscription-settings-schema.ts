@@ -1,3 +1,4 @@
+import type { ResponseRule } from '../response-policy-contract'
 import { z } from 'zod'
 import type { UseFormReturn } from 'react-hook-form'
 
@@ -141,24 +142,16 @@ export const subscriptionSchema = z.object({
   header_placement: z.enum(['header', 'body_start', 'body_end']).optional(),
   rules: z.array(
     z.object({
+      name: z.string().optional(),
+      patterns: z.array(z.string()).optional(),
+      responses: z.array(z.custom<ResponseRule>()).optional(),
+      blocked: z.boolean().optional(),
       pattern: z.string().min(1, 'Pattern is required'),
       target: z.enum(['links', 'links_base64', 'xray', 'wireguard', 'sing_box', 'clash', 'clash_meta', 'outline', 'block']),
       response_headers: z.record(z.string()).optional(),
     }),
   ),
   applications: z.array(subscriptionApplicationSchema).optional(),
-  manual_sub_request: z
-    .object({
-      links: z.boolean().optional(),
-      links_base64: z.boolean().optional(),
-      xray: z.boolean().optional(),
-      wireguard: z.boolean().optional(),
-      sing_box: z.boolean().optional(),
-      clash: z.boolean().optional(),
-      clash_meta: z.boolean().optional(),
-      outline: z.boolean().optional(),
-    })
-    .optional(),
 })
 
 export type SubscriptionFormData = z.infer<typeof subscriptionSchema>
@@ -193,8 +186,12 @@ export const defaultSubscriptionRules: SubscriptionRuleFormData[] = [
     target: 'links',
   },
   {
-    // Happ, Streisand and Ktor consume a full Xray JSON config.
-    pattern: '^([Ss]treisand|[Hh]app|[Kk]tor\\-client)',
+    name: 'Happ',
+    pattern: '^[Hh][Aa][Pp][Pp]',
+    target: 'xray',
+  },
+  {
+    pattern: '^([Ss]treisand|[Kk]tor\\-client)',
     target: 'xray',
   },
   {

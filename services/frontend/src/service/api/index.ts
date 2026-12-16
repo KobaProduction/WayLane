@@ -2175,16 +2175,6 @@ export interface ReorderRequest {
   ordered_ids: number[];
 }
 
-export interface SubFormatEnable {
-  clash?: boolean;
-  clash_meta?: boolean;
-  links?: boolean;
-  links_base64?: boolean;
-  outline?: boolean;
-  sing_box?: boolean;
-  wireguard?: boolean;
-  xray?: boolean;
-}
 
 export type SubRuleResponseHeaders = { [key: string]: unknown };
 
@@ -2205,7 +2195,6 @@ export interface Subscription {
   custom_variables?: CustomVariable[];
   disable_sub_template?: boolean;
   header_placement?: HeaderPlacement;
-  manual_sub_request?: SubFormatEnable;
   profile_title?: string;
   randomize_order?: boolean;
   response_headers?: SubscriptionResponseHeaders;

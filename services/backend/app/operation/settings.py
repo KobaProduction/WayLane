@@ -18,7 +18,7 @@ class SettingsOperation(BaseOperation):
     async def modify_settings(self, db: AsyncSession, modify: SettingsSchema) -> SettingsSchema:
         # Subscription access has one authoritative write endpoint; the generic
         # settings route must not bypass its optimistic locking.
-        if modify.subscription is not None or (modify.general and modify.general.custom_variables is not None):
+        if modify.hwid is not None or modify.subscription is not None or (modify.general and modify.general.custom_variables is not None):
             raise HTTPException(410, "Use PUT /api/subscription-access for subscription configuration")
         db_settings = await get_settings_for_update(db)
 

@@ -74,7 +74,7 @@ def test_xray_wireguard_lifecycle_preserves_kernel_allocations(access_token, act
         assert detail["protocol"] == "wireguard"
         assert detail["network"] == "udp"
 
-        response = client.get(f"{subscription['url']}/links")
+        response = client.get(subscription['url'], headers={"X-HWID": "format-test-device", "User-Agent": "TestClient/links"})
         assert response.status_code == 200
         link = urlsplit(response.text.strip())
         assert link.port == 51821
@@ -82,7 +82,7 @@ def test_xray_wireguard_lifecycle_preserves_kernel_allocations(access_token, act
         assert query["publickey"] == [public]
         assert query["address"] == ["10.92.0.2/32,fd92::2/128"]
         assert query["mtu"] == ["1380"]
-        response = client.get(f"{subscription['url']}/wireguard")
+        response = client.get(subscription['url'], headers={"X-HWID": "format-test-device", "User-Agent": "TestClient/wireguard"})
         assert response.status_code == 200
         with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
             body = archive.read(archive.namelist()[0]).decode()
