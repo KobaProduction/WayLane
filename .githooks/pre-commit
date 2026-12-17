@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$(git rev-parse --show-toplevel)"
+worktree="$(git rev-parse --show-toplevel)"
+cd "$worktree"
 if ! git diff --cached --quiet -- services/backend; then
   (cd services/backend && uv run --frozen --group dev python scripts/lint.py --staged)
 fi
 if ! git diff --cached --quiet -- services/frontend; then
-  node services/frontend/scripts/lint-quality.mjs --staged
+  GIT_WORK_TREE="$worktree" node services/frontend/scripts/lint-quality.mjs --staged
 fi
