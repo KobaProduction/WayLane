@@ -4,40 +4,39 @@ from .domain import Draft, DraftConflict, check_revision, rename_result, unchang
 from .ports import DraftReader, DraftWriter
 
 
-async def preview(reader: DraftReader, draft: Draft):
-    row = await reader.load(draft.config_id)
-    check_revision(row, draft, "previewing")
-    before = row
+async def preview[Snapshot](reader: DraftReader[Snapshot], draft: Draft) -> dict:
+    document = check_revision(await reader.load(draft.config_id), draft, "previewing")
+    before = document
     if draft.renames_objects:
-        row = await reader.renamed(row, draft.entry_changes)
-    original = reader.entries(row)
+        document = await reader.renamed(document, draft.entry_changes)
+    original = reader.entries(document)
     updated = await reader.updated(original, draft)
-    bindings = await reader.bindings(row, updated, draft.preset_binding_changes or [])
-    base = reader.entries(before) if before is not row else original
-    return await reader.presentation(row, base, updated, bindings, draft)
+    bindings = await reader.bindings(document, updated, draft.preset_binding_changes or [])
+    base = reader.entries(before) if before is not document else original
+    return await reader.presentation(document, base, updated, bindings, draft)
 
 
-async def save(reader: DraftReader, writer: DraftWriter, draft: Draft):
+async def save[Snapshot](reader: DraftReader[Snapshot], writer: DraftWriter[Snapshot], draft: Draft) -> dict:
     if draft.preset_binding_changes or draft.creating:
         await writer.lock()
     created = await writer.create(writer.name(draft.name or "")) if draft.creating else None
-    row = await reader.load(created["id"] if created is not None else draft.config_id)
-    check_revision(row, draft, "saving")
-    original = reader.entries(row)
+    config_id = created["id"] if created is not None else draft.config_id
+    document = check_revision(await reader.load(config_id), draft, "saving")
+    original = reader.entries(document)
     if draft.renames_objects:
-        row = await reader.renamed(row, draft.entry_changes)
-        original = reader.entries(row)
+        document = check_revision(await reader.renamed(document, draft.entry_changes), draft, "saving")
+        original = reader.entries(document)
     updated = await reader.updated(original, draft)
     name = writer.name(draft.name) if draft.name is not None else None
-    bindings_changed = bool(draft.preset_binding_changes) or "renamed_bindings" in row
+    bindings_changed = bool(draft.preset_binding_changes) or document.has_renamed_bindings
     if updated != original or bindings_changed:
-        binding = await reader.bindings(row, updated, draft.preset_binding_changes or []) if bindings_changed else None
-        return await writer.save(row, updated, name, draft.creating, binding)
+        binding = await reader.bindings(document, updated, draft.preset_binding_changes or []) if bindings_changed else None
+        return await writer.save(document, updated, name, draft.creating, binding)
     if created is not None:
         await writer.finish_empty()
         return created
-    if name is not None and name != row["name"]:
-        if not await writer.rename(row, draft.revision, name):
+    if name is not None and name != document.name:
+        if not await writer.rename(document, draft.revision, name):
             raise DraftConflict("Saved configuration changed; reload editor before saving")
-        return rename_result(row, name, draft.revision)
-    return unchanged(row, draft.revision)
+        return rename_result(document, name, draft.revision)
+    return unchanged(document, draft.revision)

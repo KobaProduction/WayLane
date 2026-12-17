@@ -1,14 +1,21 @@
 import os
+import socket
 import sys
 import tempfile
 import warnings
 from collections import Counter
+from ipaddress import ip_address
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
+import pytest_asyncio
 from dotenv import dotenv_values
 from pydantic import PydanticDeprecatedSince20
 from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
+from sqlalchemy.schema import CreateSchema, DropSchema
 
 # Add the project root directory to the Python path
 project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -66,6 +73,10 @@ def pytest_addoption(parser):
     group = parser.getgroup("sharding")
     group.addoption("--shard-index", type=int, help="Zero based CI shard index")
     group.addoption("--shard-count", type=int, help="Number of independent CI shards")
+    parser.addoption(
+        "--require-postgres", action="store_true", help="Fail unless the disposable PostgreSQL fixture is configured"
+    )
+    parser.addoption("--backend-ci", action="store_true", help="Run the isolated, loopback-only backend suite")
 
 
 def pytest_collection_modifyitems(config, items):
@@ -92,7 +103,14 @@ def pytest_collection_modifyitems(config, items):
 
 
 def pytest_configure(config):
-    """Refuse parallel runs that cannot get a per-worker SQLite database (set up at import, above)."""
+    """Register test boundaries and require per-worker SQLite for parallel API tests."""
+    config.addinivalue_line("markers", "postgres: requires a disposable, loopback-only PostgreSQL test database")
+    if config.getoption("--require-postgres"):
+        _disposable_postgres_url(required=True)
+    if config.getoption("--backend-ci") and (
+        _test_from != "local" or _requested_database_url.get_backend_name() != "sqlite"
+    ):
+        raise pytest.UsageError("Backend CI requires the local SQLite app/API fixture")
     if getattr(config, "workerinput", None) is None:
         return
 
@@ -107,6 +125,97 @@ def pytest_unconfigure(config):
         for file in _worker_database_dir.iterdir():
             file.unlink()
         _worker_database_dir.rmdir()
+
+
+def _disposable_postgres_url(*, required=False):
+    value = os.environ.get("WAYLANE_TEST_POSTGRES_DSN")
+    if not value:
+        if required:
+            raise pytest.UsageError("PostgreSQL CI requires WAYLANE_TEST_POSTGRES_DSN")
+        pytest.skip("Disposable PostgreSQL test database was not supplied")
+    url = make_url(value)
+    if (
+        url.drivername != "postgresql+asyncpg"
+        or url.host != "127.0.0.1"
+        or not url.port
+        or url.username != "waylane_ci"
+        or url.database != "waylane_ci"
+        or url.query
+    ):
+        raise pytest.UsageError("Use only the disposable loopback PostgreSQL database and user waylane_ci")
+    return url
+
+
+@pytest_asyncio.fixture
+async def postgres_engine():
+    """Give each test an empty private schema and never use the application's database settings."""
+    url = _disposable_postgres_url()
+    schema = f"waylane_test_{uuid4().hex}"
+    control = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with control.begin() as conn:
+            await conn.execute(CreateSchema(schema))
+        engine = create_async_engine(
+            url, poolclass=NullPool, connect_args={"server_settings": {"search_path": schema}}
+        )
+        try:
+            yield engine
+        finally:
+            await engine.dispose()
+            async with control.begin() as conn:
+                await conn.execute(DropSchema(schema, cascade=True))
+    finally:
+        await control.dispose()
+
+
+@pytest.fixture
+def postgres_sessions(postgres_engine):
+    return async_sessionmaker(postgres_engine, expire_on_commit=False)
+
+
+def _require_loopback(host):
+    if host in (None, "localhost", b"localhost"):
+        return
+    try:
+        loopback = ip_address(host.decode() if isinstance(host, bytes) else host).is_loopback
+    except ValueError:
+        loopback = False
+    if not loopback:
+        raise AssertionError("Backend CI may only connect to a loopback test service")
+
+
+@pytest.fixture(autouse=True)
+def backend_ci_network(request, monkeypatch):
+    if not request.config.getoption("--backend-ci"):
+        return
+    real_getaddrinfo = socket.getaddrinfo
+    real_connect = socket.socket.connect
+    real_connect_ex = socket.socket.connect_ex
+    real_sendto = socket.socket.sendto
+
+    def getaddrinfo(host, *args, **kwargs):
+        _require_loopback(host)
+        return real_getaddrinfo(host, *args, **kwargs)
+
+    def connect(peer, address):
+        if peer.family in (socket.AF_INET, socket.AF_INET6):
+            _require_loopback(address[0])
+        return real_connect(peer, address)
+
+    def connect_ex(peer, address):
+        if peer.family in (socket.AF_INET, socket.AF_INET6):
+            _require_loopback(address[0])
+        return real_connect_ex(peer, address)
+
+    def sendto(peer, data, *args):
+        if peer.family in (socket.AF_INET, socket.AF_INET6) and args:
+            _require_loopback(args[-1][0])
+        return real_sendto(peer, data, *args)
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    monkeypatch.setattr(socket.socket, "connect_ex", connect_ex)
+    monkeypatch.setattr(socket.socket, "sendto", sendto)
 
 
 # Filter out all warnings

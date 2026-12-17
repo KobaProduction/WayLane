@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import datetime
 
@@ -12,10 +12,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.acme import acme_dns_accounts, acme_orders
+from app.db.base import begin_immediate_if_sqlite
 from app.db.tls import tls_presets
-from app.operation.tls_presets import decrypt_private_key, encrypt_private_key, list_bindings, validate_certificate_pair
+from app.operation.tls_presets import decrypt_private_key, encrypt_private_key, validate_certificate_pair
+from app.xray_tls_refresh.adapters import certificate_refresh
 
 from .domain import (
+    AcmeError,
     Claim,
     DnsAccountConflict,
     DnsAccountInput,
@@ -53,9 +56,20 @@ class LegoIssuer:
         return IssuedCertificate(cert, key, new_state, **info)
 
 
+type StageCertificateRefresh = Callable[[AsyncSession, str, datetime], Awaitable[None]]
+
+
+async def stage_certificate_refresh(db: AsyncSession, preset_id: str, at: datetime) -> None:
+    await certificate_refresh(db).stage(preset_id, at)
+
+
 class SqlAcmeIssuanceStore:
-    def __init__(self, sessions: Callable[[], AbstractAsyncContextManager[AsyncSession]]) -> None:
+    def __init__(
+        self, sessions: Callable[[], AbstractAsyncContextManager[AsyncSession]],
+        refresh: StageCertificateRefresh = stage_certificate_refresh,
+    ) -> None:
         self.sessions = sessions
+        self.refresh = refresh
 
     async def claim(self, claim: Claim) -> bool:
         async with self.sessions() as db:
@@ -94,7 +108,7 @@ class SqlAcmeIssuanceStore:
     @asynccontextmanager
     async def publication(self) -> AsyncIterator[SqlAcmePublisher]:
         async with self.sessions() as db:
-            yield SqlAcmePublisher(db)
+            yield SqlAcmePublisher(db, self.refresh)
 
     async def fail_if_claimed(self, claim: Claim, message: str, retry_at: datetime) -> None:
         async with self.sessions() as db:
@@ -138,11 +152,13 @@ def _preset_values(certificate: IssuedCertificate) -> dict[str, object]:
 
 
 class SqlAcmePublisher:
-    def __init__(self, db: AsyncSession) -> None:
+    def __init__(self, db: AsyncSession, refresh: StageCertificateRefresh = stage_certificate_refresh) -> None:
         self.db = db
+        self.refresh = refresh
 
     async def lock_order(self, order_id: str) -> LockedOrder | None:
         # Fence publication before changing the shared TLS preset or the order.
+        await begin_immediate_if_sqlite(self.db)
         current = (await self.db.execute(
             select(acme_orders).where(acme_orders.c.id == order_id).with_for_update()
         )).mappings().first()
@@ -152,7 +168,8 @@ class SqlAcmePublisher:
 
     async def preset_revision(self, preset_id: str) -> PresetRevision:
         previous = (await self.db.execute(
-            select(tls_presets).where(tls_presets.c.id == preset_id)
+            select(tls_presets.c.fingerprint_sha256, tls_presets.c.revision)
+            .where(tls_presets.c.id == preset_id).with_for_update()
         )).mappings().one()
         return PresetRevision(previous["fingerprint_sha256"], previous["revision"])
 
@@ -164,9 +181,11 @@ class SqlAcmePublisher:
     async def rotate_preset(
         self, preset_id: str, revision: int, updated_at: datetime, certificate: IssuedCertificate
     ) -> None:
-        await self.db.execute(update(tls_presets).where(tls_presets.c.id == preset_id).values(
-            revision=revision, updated_at=updated_at, **_preset_values(certificate),
-        ))
+        changed = await self.db.execute(update(tls_presets).where(
+            tls_presets.c.id == preset_id, tls_presets.c.revision == revision - 1,
+        ).values(revision=revision, updated_at=updated_at, **_preset_values(certificate)))
+        if changed.rowcount != 1:
+            raise AcmeError("TLS preset changed during ACME publication; retry issuance")
 
     async def stage_ready(self, order_id: str, preset_id: str, encrypted_state: str, renew_at: datetime) -> None:
         await self.db.execute(
@@ -179,14 +198,8 @@ class SqlAcmePublisher:
     async def commit(self) -> None:
         await self.db.commit()
 
-    async def after_publication(self, preset_id: str) -> None:
-        # Preserve the existing legacy callback and its failure semantics after commit.
-        # Do not silently substitute autonomous Xray deployment here.
-        from app.routers.tls_presets import _apply
-
-        bindings = await list_bindings(self.db, preset_id)
-        if bindings:
-            await _apply(self.db, [binding["node_id"] for binding in bindings])
+    async def stage_refresh(self, preset_id: str, at: datetime) -> None:
+        await self.refresh(self.db, preset_id, at)
 
 
 class SqlAcmeOrderCommands:

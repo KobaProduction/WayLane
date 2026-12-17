@@ -71,7 +71,7 @@ class _PasswordTokenIssue:
         return await create_admin_token(account.id, account.username, account.hashed_password)
 
 
-@router.post("/token", response_model=Token)
+@router.post("/token", response_model=Token, dependencies=[Depends(responses.prevent_credential_caching)])
 async def admin_token(
     request: Request, form_data: OAuth2PasswordRequestForm = Depends(), db: AsyncSession = Depends(get_db)
 ):

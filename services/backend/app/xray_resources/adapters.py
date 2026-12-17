@@ -1,8 +1,11 @@
-"""Local SQL/catalog adapters. Runtime delivery and secret hydration remain independent."""
+"""Local SQL/catalog adapters and authenticated runtime payload readers."""
 
+import json
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 
 from sqlalchemy import delete, insert, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import begin_immediate_if_sqlite
 from app.db.models import (
@@ -12,10 +15,69 @@ from app.db.models import (
     node_agent_xray_managed_inbounds,
 )
 from app.db.tls import agent_tls_bindings, tls_presets
+from app.db.xray_desired import compare_write
 from app.node_subscription_desired import ManagedSubscriptionError, _inbound_map, managed_inbound_tags
-from app.routers.node_xray_resources import queue_xray_refresh, replace_routing, routing_from_editor, xray_tls_inbound
-from app.routers.xray_inbound_users import replace_inbound_users
-from app.xray_resources.domain import InvalidResource, Snapshot, TargetNode
+from app.xray_control.ports import AgentExchange
+from app.xray_resources.application import queue_runtime_refresh
+from app.xray_resources.domain import InvalidResource, Refresh, RefreshCandidate, Snapshot, TargetNode, xray_tls_inbound
+
+
+def sql_agent_exchange(db: AsyncSession) -> AgentExchange:
+    """Bind the existing Agent materialization port to private backend readers."""
+    from app.xray_control.adapters import SQLAgentExchange
+
+    return SQLAgentExchange(db, hydrate_desired=materialize_node_xray_config, read_certificates=agent_tls_material)
+
+
+async def node_facing_editor_core_json(db: AsyncSession, core_id: int, public_config: dict) -> dict:
+    """Hydrate bound secrets only while preparing the authenticated Node payload.
+
+    Desired state persists the public Core Editor projection, never decrypted
+    REALITY or VLESS preset keys. The returned object must not be logged.
+    """
+    from app.operation.core_presets import hydrate_core_preset_config
+
+    hydrated = await hydrate_core_preset_config(db, json.dumps(public_config), core_id)
+    config = json.loads(hydrated)
+    if len(json.dumps(config, ensure_ascii=False).encode()) > 512_000:
+        raise ValueError("Hydrated Xray Core Editor profile exceeds the control limit")
+    return config
+
+
+async def materialize_node_xray_config(db: AsyncSession, node_uuid: str, desired: dict) -> dict | None:
+    """Prepare the transient Xray WSS configuration from public source state.
+
+    Encrypted preset secrets and eligible subscription credentials are
+    materialized only in this request scope, never persisted to desired JSON.
+    """
+    from app.node_subscription_desired import inject_managed_subscriptions
+
+    config = desired["config"]
+    if not config:
+        return None
+    if desired["source_core_id"] is not None:
+        config = await node_facing_editor_core_json(db, desired["source_core_id"], config)
+    return await inject_managed_subscriptions(db, node_uuid, config)
+
+
+async def agent_tls_material(db: AsyncSession, uuid: str) -> list[dict]:
+    """Private certificates go only to a caller that authenticated the Agent."""
+    from app.operation.tls_presets import decrypt_private_key
+
+    rows = (await db.execute(select(
+        agent_tls_bindings.c.inbound_tag,
+        tls_presets.c.revision, tls_presets.c.certificate_pem,
+        tls_presets.c.encrypted_private_key,
+    ).select_from(agent_tls_bindings.join(
+        tls_presets, agent_tls_bindings.c.preset_id == tls_presets.c.id
+    )).where(agent_tls_bindings.c.node_uuid == uuid))).all()
+    # Limit the secret response. A misconfigured large certificate registry
+    # must fail closed rather than overflow the Agent response decoder.
+    if len(rows) > 16 or sum(len(cert) + len(cipher) for _, _, cert, cipher in rows) > 1_000_000:
+        raise ValueError("Too many or oversized TLS certificates for a single Agent")
+    return [{"inbound_tag": tag, "revision": revision,
+             "certificate": certificate, "private_key": decrypt_private_key(ciphertext)}
+            for tag, revision, certificate, ciphertext in rows]
 
 
 class SQLResources:
@@ -55,21 +117,29 @@ class SQLResources:
         result = await self.db.execute(delete(table).where(table.c.node_uuid == node, table.c.inbound_tag == tag))
         return result.rowcount == 1
 
-    async def queue(self, node, generation, config=None):
-        table = node_agent_xray_desired
+    async def queue(self, node, generation, config=None, *, expected_runtime_status):
         options = {} if config is None else {"config": config}
-        await self.db.execute(update(table).where(table.c.node_uuid == node).values(
-            **options, generation=generation, action="reconfigure", runtime_status="pending",
-            last_error=None, updated_at=datetime.now(UTC),
-        ))
+        return await compare_write(self.db, node, generation - 1, {
+            **options, "generation": generation, "action": "reconfigure", "runtime_status": "pending",
+            "last_error": None, "updated_at": datetime.now(UTC),
+        }, expected_runtime_status=expected_runtime_status)
+
+    async def rollback(self):
+        await self.db.rollback()
 
     async def commit(self):
         await self.db.commit()
 
 
 class SQLDocuments:
-    def __init__(self, db):
+    def __init__(
+        self, db: AsyncSession, *,
+        read_routing: Callable[[AsyncSession, int], Awaitable[dict]],
+        apply_routing: Callable[[dict, dict], dict],
+        apply_users: Callable[[dict, str, list[dict]], dict],
+    ):
         self.db = db
+        self.read_routing, self.apply_routing, self.apply_users = read_routing, apply_routing, apply_users
 
     def inbound(self, config, tag):
         try:
@@ -79,14 +149,14 @@ class SQLDocuments:
 
     async def routing(self, config, source):
         try:
-            routing = await routing_from_editor(self.db, source)
-            return replace_routing(config, routing), len(routing["rules"])
+            routing = await self.read_routing(self.db, source)
+            return self.apply_routing(config, routing), len(routing["rules"])
         except ValueError as exc:
             raise InvalidResource(str(exc)) from exc
 
     def users(self, config, tag, users):
         try:
-            return replace_inbound_users(config, tag, users)
+            return self.apply_users(config, tag, users)
         except ValueError as exc:
             raise InvalidResource(str(exc)) from exc
 
@@ -117,7 +187,9 @@ class SQLCertificateBindings:
         return [dict(row) for row in (await self.db.execute(query)).mappings().all()]
 
     async def has_preset(self, preset):
-        return await self.db.scalar(select(tls_presets.c.id).where(tls_presets.c.id == preset)) is not None
+        # Existence survives the binding write. Rotation publication takes an exclusive parent lock.
+        query = select(tls_presets.c.id).where(tls_presets.c.id == preset)
+        return await self.db.scalar(query.with_for_update(read=True, key_share=True)) is not None
 
     async def approved_nodes(self, preset, limit):
         binding, agent = agent_tls_bindings.c, node_agent_registrations.c
@@ -142,5 +214,28 @@ class SQLCertificateBindings:
         removed = await self.db.execute(delete(table).where(table.c.node_uuid == node, table.c.inbound_tag == tag))
         return removed.rowcount == 1
 
-    async def refresh(self, node):
-        return await queue_xray_refresh(self.db, node)
+    async def refresh(self, node, *, expected_generation=None):
+        return await queue_xray_refresh(self.db, node, expected_generation=expected_generation)
+
+
+class _SQLRuntimeRefresh:
+    def __init__(self, db: AsyncSession):
+        self.db = db
+
+    async def refresh_candidate(self, node: str) -> RefreshCandidate | None:
+        fields = node_agent_xray_desired.c
+        row = (await self.db.execute(
+            select(fields.generation, fields.config, fields.runtime_status, fields.action).where(fields.node_uuid == node)
+        )).one_or_none()
+        return RefreshCandidate(row.generation, bool(row.config), row.runtime_status, row.action) if row is not None else None
+
+    async def queue_refresh(self, node: str, current: RefreshCandidate, change: Refresh) -> bool:
+        return await compare_write(self.db, node, current.generation, change.values(),
+                                   expected_runtime_status=current.runtime_status)
+
+
+async def queue_xray_refresh(db: AsyncSession, uuid: str, *, expected_generation: int | None = None) -> bool:
+    """Schedule a new generation without altering user-managed Xray JSON."""
+    return await queue_runtime_refresh(
+        _SQLRuntimeRefresh(db), uuid, lambda: datetime.now(UTC), expected_generation=expected_generation,
+    )

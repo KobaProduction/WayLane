@@ -412,6 +412,20 @@ not verify mobile rendering, actual tunnel connectivity or upstream ingress.
 - `services/backend/tests/test_subscription_delivery_policy.py` —
   response-rule matching, inert payload safety, language fallback, refusal
   reason matrix and prohibited header/status combinations.
+- `services/backend/tests/test_subscription_mutation_order.py` — concurrent VPN
+  reissues preserve their individual link generations; scheduled expiry and
+  quota review recheck current state without undoing a committed renewal.
+  Exercised with synthetic SQLite and PostgreSQL. Existing saved-link
+  migration is independently covered in `tests/api/test_legacy_links.py`.
+- `services/backend/tests/test_node_xray_billing.py`,
+  `test_node_blazecore_access.py`, `test_subscription_reset_admission.py` and
+  `test_subscription_bulk_reset_admission.py` —
+  a quota crossing commits its durable refresh request with accounting;
+  a scoped single or selected bulk traffic reset records one only if Xray
+  admission changes. Its locked selection preserves ownership and usage
+  when a billing report or ownership transfer runs concurrently.
+  Offline tests cover rollback, receipt replay and a bounded refresh of
+  over 256 managed Nodes, not deployment or remote application of a generation.
 - `services/backend/tests/test_subscription_device_events.py` plus
   `test_device_webhook_receiver_integration.py` — durable registration
   events, delivery signing/retry and limit notification behavior.

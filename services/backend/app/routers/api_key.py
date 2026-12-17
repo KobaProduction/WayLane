@@ -33,6 +33,7 @@ api_key_operator = APIKeyOperation(operator_type=OperatorType.API)
     "",
     response_model=APIKeyCreateResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(responses.prevent_credential_caching)],
     responses={409: responses._409},
 )
 async def create_api_key(
@@ -84,12 +85,17 @@ async def get_api_key(
     return await api_key_operator.get_api_key(db, admin=admin, key_id=key_id)
 
 
-@router.post("/{key_id}/revoke", response_model=APIKeyCreateResponse, responses={404: responses._404})
+@router.post(
+    "/{key_id}/revoke", response_model=APIKeyCreateResponse, responses={404: responses._404},
+    dependencies=[Depends(responses.prevent_credential_caching)],
+)
 async def revoke_api_key(
     key_id: int,
     db: AsyncSession = Depends(get_db),
     admin: AdminDetails = Depends(require_permission("api_keys", "delete")),
+    _: AdminDetails = Depends(require_permission("api_keys", "create")),
 ):
+    """Rotate a credential without changing its enabled state."""
     return await api_key_operator.revoke_api_key(db, admin=admin, key_id=key_id)
 
 

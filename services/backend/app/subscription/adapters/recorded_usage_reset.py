@@ -10,6 +10,8 @@ from app.db.crud.subscription import reset_subscription_data_usage, reset_subscr
 from app.db.models import Subscription
 from app.models.admin import AdminDetails
 from app.models.subscription_models import SubscriptionNotificationResponse
+from app.node_subscription_desired import managed_xray_admission
+from app.subscription_delivery import nudge_subscription_reconcile
 from app.utils.logger import get_logger
 from config import usage_settings
 
@@ -21,10 +23,10 @@ class SqlRecordedUsageReset:
         self, db: AsyncSession, row: Subscription, admin: AdminDetails, *,
         clean_chart_data: bool | None,
         require: Callable[..., None],
-        reconcile: Callable[[Subscription], Awaitable[SubscriptionNotificationResponse]],
+        project: Callable[[Subscription], Awaitable[SubscriptionNotificationResponse]],
     ):
         self.db, self.row, self.admin = db, row, admin
-        self.clean_chart_data, self.require, self.sync = clean_chart_data, require, reconcile
+        self.clean_chart_data, self.require, self.project = clean_chart_data, require, project
 
     def require_authority(self, *, core_policy: bool) -> None:
         self.require(self.row, core_policy=core_policy)
@@ -36,13 +38,16 @@ class SqlRecordedUsageReset:
         clean = usage_settings.reset_user_usage_clean_chart_data if self.clean_chart_data is None else self.clean_chart_data
         if operation_uuid is not None:
             return await reset_subscription_data_usage_once(
-                self.db, self.row, operation_uuid, clean_chart_data=clean,
+                self.db, self.row, operation_uuid, clean_chart_data=clean, admission=managed_xray_admission,
             )
-        self.row = await reset_subscription_data_usage(db=self.db, db_user=self.row, clean_chart_data=clean)
+        self.row = await reset_subscription_data_usage(
+            db=self.db, db_user=self.row, clean_chart_data=clean, admission=managed_xray_admission,
+        )
         return True
 
     async def reconcile(self) -> SubscriptionNotificationResponse:
-        return await self.sync(self.row)
+        await nudge_subscription_reconcile()
+        return await self.project(self.row)
 
     def notify(self, view: SubscriptionNotificationResponse, *, status_changed: bool) -> None:
         if status_changed:

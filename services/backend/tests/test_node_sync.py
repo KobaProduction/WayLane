@@ -9,6 +9,7 @@ from app.db.models import Group, ProxyInbound, Subscription, SubscriptionStatus
 from app.models.proxy import ProxyTable
 from app.models.subscription_models import SubscriptionModify
 from app.operation import subscription_management as subscription_operation
+from app.subscription.adapters import modify_account as modify_adapter
 
 
 @pytest.mark.asyncio
@@ -43,12 +44,17 @@ async def _apply(monkeypatch, db_user, mutate, *, core_policy=False):
     operation = subscription_operation.SubscriptionManagementOperation.__new__(
         subscription_operation.SubscriptionManagementOperation
     )
-    synced = AsyncMock()
-    monkeypatch.setattr(subscription_operation, "sync_subscription", synced)
+    intent = AsyncMock()
+    synced = AsyncMock(side_effect=lambda: intent.assert_awaited_once())
+    monkeypatch.setattr(modify_adapter, "commit_with_reconcile_intent", intent)
+    monkeypatch.setattr(modify_adapter, "nudge_subscription_reconcile", synced)
+    monkeypatch.setattr(modify_adapter, "refresh_and_load_subscription", AsyncMock())
+    persistence = SimpleNamespace(commit=AsyncMock())
     monkeypatch.setattr(subscription_operation.notification, "modify_subscription", AsyncMock())
     monkeypatch.setattr(subscription_operation.notification, "subscription_status_change", AsyncMock())
 
-    async def crud(db, user, modified, groups=None):
+    async def crud(db, user, modified, *, groups=None, commit=True):
+        assert not commit  # State cannot be committed before recording the durable intent.
         mutate(user)
         return user
 
@@ -63,7 +69,7 @@ async def _apply(monkeypatch, db_user, mutate, *, core_policy=False):
     )
     before = await subscription_operation.node_payload_signature(db_user)
     await operation._apply_modified_subscription(
-        None,
+        persistence,
         db_user,
         SubscriptionModify(),
         SimpleNamespace(username="admin"),
@@ -71,6 +77,8 @@ async def _apply(monkeypatch, db_user, mutate, *, core_policy=False):
         core_policy=core_policy,
     )
     await asyncio.sleep(0)
+    assert intent.await_count == int(core_policy or bool(synced.await_count))
+    assert persistence.commit.await_count == 1 - intent.await_count
     return synced.await_count
 
 

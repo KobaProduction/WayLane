@@ -1,6 +1,6 @@
 """Revision-fenced draft inputs and results. No node address or runtime command lives here."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 class DraftConflict(ValueError):
@@ -12,16 +12,16 @@ class Draft:
     config_id: str
     revision: int
     name: str | None = None
-    inbound_changes: list[dict] | None = None
-    egress_changes: list[dict] | None = None
-    anti_dpi_changes: list[dict] | None = None
-    preset_binding_changes: list[dict] | None = None
-    routing_links: list[dict] | None = None
-    group_policies: list[dict] | None = None
-    dns_changes: list[dict] | None = None
-    rule_changes: list[dict] | None = None
-    entry_changes: list[dict] | None = None
-    protected_document: dict | None = None
+    inbound_changes: list[dict] | None = field(default=None, repr=False)
+    egress_changes: list[dict] | None = field(default=None, repr=False)
+    anti_dpi_changes: list[dict] | None = field(default=None, repr=False)
+    preset_binding_changes: list[dict] | None = field(default=None, repr=False)
+    routing_links: list[dict] | None = field(default=None, repr=False)
+    group_policies: list[dict] | None = field(default=None, repr=False)
+    dns_changes: list[dict] | None = field(default=None, repr=False)
+    rule_changes: list[dict] | None = field(default=None, repr=False)
+    entry_changes: list[dict] | None = field(default=None, repr=False)
+    protected_document: dict | None = field(default=None, repr=False)
 
     @property
     def creating(self):
@@ -32,14 +32,27 @@ class Draft:
         return any(change["operation"] == "rename_object" for change in self.entry_changes or [])
 
 
-def check_revision(row, draft: Draft, verb: str):
-    if row is None or row["revision"] != draft.revision:
+@dataclass(frozen=True)
+class DraftRevision[Snapshot]:
+    id: str
+    name: str
+    revision: int
+    native_summary: dict
+    snapshot: Snapshot = field(repr=False)
+    has_renamed_bindings: bool = False
+
+
+def check_revision[Snapshot](
+    document: DraftRevision[Snapshot] | None, draft: Draft, verb: str,
+) -> DraftRevision[Snapshot]:
+    if document is None or document.revision != draft.revision:
         raise DraftConflict(f"Saved configuration changed; reload editor before {verb}")
+    return document
 
 
-def rename_result(row, name, revision):
-    return {"id": row["id"], "name": name, "revision": revision + 1, "native_summary": row["native_summary"]}
+def rename_result(document: DraftRevision, name: str, revision: int) -> dict:
+    return {"id": document.id, "name": name, "revision": revision + 1, "native_summary": document.native_summary}
 
 
-def unchanged(row, revision):
-    return {"id": row["id"], "name": row["name"], "revision": revision, "unchanged": True}
+def unchanged(document: DraftRevision, revision: int) -> dict:
+    return {"id": document.id, "name": document.name, "revision": revision, "unchanged": True}

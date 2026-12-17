@@ -7,14 +7,20 @@ import pytest_asyncio
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from sqlalchemy import insert, select
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.acme_issuance.adapters import SqlAcmePublisher
+from app.acme_issuance.domain import AcmeError, IssuedCertificate
+from app.composable_presets.adapters import block_impact
 from app.db.base import Base
+from app.db.composable_presets import composable_preset_blocks
 from app.db.models import node_agent_xray_desired
 from app.db.tls import agent_tls_bindings, tls_presets
 from app.operation.tls_presets import decrypt_private_key, token_digest
 from app.routers import tls_presets as routes
 from app.routers.node_registry import create_classic_node
+from app.tls_preset_management.adapters import SqlPresetStore
 from app.tls_preset_management.application import TlsPresetManagement
 from app.tls_preset_management.domain import (
     CertificateMaterial,
@@ -22,6 +28,8 @@ from app.tls_preset_management.domain import (
     PresetControlState,
     ProtectedCertificate,
 )
+from app.xray_resources.adapters import SQLCertificateBindings
+from app.xray_tls_refresh.domain import Dispatch
 from tests.test_tls_presets import make_pair
 
 NOW = datetime(2030, 1, 1, tzinfo=UTC)
@@ -44,6 +52,10 @@ class FakePorts:
         self.events.append(("read", preset_id))
         return self.state
 
+    async def lock_for_delete(self, preset_id):
+        self.events.append(("lock", preset_id))
+        return self.state is not None
+
     def protect(self, material):
         assert material is MATERIAL
         self.events.append("protect")
@@ -53,16 +65,16 @@ class FakePorts:
         self.events.append(("impact", preset_id))
         return self.blocks
 
-    async def replace_certificate(self, preset_id, revision, certificate, when):
-        self.events.append(("replace", preset_id, revision, certificate, when))
+    async def replace_certificate(self, preset_id, revision, certificate, when, *, authorized_digest=None):
+        self.events.append(("replace", preset_id, revision, certificate, when, authorized_digest))
         return self.cas_succeeds
 
-    async def rotation_agents(self, preset_id):
-        self.events.append(("agents", preset_id))
-        return ["one", "two"]
+    async def lock_rotation(self, preset_id):
+        self.events.append(("lock-rotation", preset_id))
 
-    async def queue(self, node_uuid):
-        self.events.append(("queue", node_uuid))
+    async def stage(self, preset_id, now):
+        self.events.append(("stage", preset_id, now))
+        return Dispatch(bound=3, queued=1, deferred=1)
 
     async def rollback(self):
         self.events.append("rollback")
@@ -105,10 +117,11 @@ async def test_rotation_protects_then_cas_queues_agents_and_commits_once():
     ports = FakePorts()
     ports.blocks = 3
     result = await ports.use_case().rotate(PRESET, MATERIAL)
-    assert (result.revision, result.agent_count, result.dependent_block_count) == (8, 2, 3)
+    assert (result.revision, result.agent_count, result.dependent_block_count) == (8, 1, 3)
+    assert (result.bound_agent_count, result.deferred_agent_count) == (3, 1)
     assert ports.events == [
-        ("read", PRESET), "protect", ("impact", PRESET), ("replace", PRESET, 7, CERTIFICATE, NOW),
-        ("agents", PRESET), ("queue", "one"), ("queue", "two"), "commit",
+        ("read", PRESET), "protect", ("lock-rotation", PRESET), ("impact", PRESET),
+        ("replace", PRESET, 7, CERTIFICATE, NOW, None), ("stage", PRESET, NOW), "commit",
     ]
     assert "synthetic-private" not in repr(MATERIAL)
     assert "synthetic-encrypted" not in repr(CERTIFICATE)
@@ -122,7 +135,8 @@ async def test_rotation_conflict_rolls_back_before_dispatch():
         await ports.use_case().rotate(PRESET, MATERIAL)
     assert error.value.kind == "conflict"
     assert ports.events == [
-        ("read", PRESET), "protect", ("impact", PRESET), ("replace", PRESET, 7, CERTIFICATE, NOW), "rollback",
+        ("read", PRESET), "protect", ("lock-rotation", PRESET), ("impact", PRESET),
+        ("replace", PRESET, 7, CERTIFICATE, NOW, None), "rollback",
     ]
 
 
@@ -137,11 +151,12 @@ async def test_webhook_denial_never_validates_crypto_or_touches_rotation(authori
 
 
 @pytest.mark.asyncio
-async def test_webhook_authorizes_before_fresh_revision_and_token_roll_stores_digest_only():
+async def test_webhook_cas_uses_the_single_authorized_state_and_token_roll_stores_only_digest():
     ports = FakePorts()
     await ports.use_case().webhook_update(PRESET, "Bearer wltls_valid", MATERIAL)
-    assert ports.events[:4] == [
-        ("read", PRESET), ("match", "wltls_valid", "synthetic-digest"), ("read", PRESET), "protect",
+    assert ports.events[:6] == [
+        ("read", PRESET), ("match", "wltls_valid", "synthetic-digest"), "protect", ("lock-rotation", PRESET),
+        ("impact", PRESET), ("replace", PRESET, 7, CERTIFICATE, NOW, "synthetic-digest"),
     ]
     ports.events.clear()
     assert await ports.use_case().roll_webhook_token(PRESET) == "wltls_one_time"
@@ -154,10 +169,10 @@ async def test_webhook_authorizes_before_fresh_revision_and_token_roll_stores_di
 @pytest.mark.parametrize(
     ("dependency", "events", "reason"),
     [
-        ("classic", ["read", "classic"], "Unbind nodes"),
-        ("blocks", ["read", "classic", "impact"], "Remove dependent protected TLS blocks"),
-        ("agents", ["read", "classic", "impact", "agent_binding"], "Unbind autonomous Agents"),
-        ("blazecore", ["read", "classic", "impact", "agent_binding", "blaze"], "Unbind BlazeCore profiles"),
+        ("classic", ["lock", "classic"], "Unbind nodes"),
+        ("blocks", ["lock", "classic", "impact"], "Remove dependent protected TLS blocks"),
+        ("agents", ["lock", "classic", "impact", "agent_binding"], "Unbind autonomous Agents"),
+        ("blazecore", ["lock", "classic", "impact", "agent_binding", "blaze"], "Unbind BlazeCore profiles"),
     ],
 )
 async def test_delete_stops_at_first_live_dependency(dependency, events, reason):
@@ -165,7 +180,7 @@ async def test_delete_stops_at_first_live_dependency(dependency, events, reason)
     setattr(ports, dependency, True)
     with pytest.raises(ManagementError, match=reason):
         await ports.use_case().delete(PRESET)
-    assert [event[0] for event in ports.events] == events
+    assert [event[0] if isinstance(event, tuple) else event for event in ports.events] == [*events, "rollback"]
 
 
 @pytest_asyncio.fixture
@@ -204,7 +219,7 @@ async def test_local_routes_replace_protected_key_and_expire_old_webhook_token(c
 
     rotated = await routes.webhook_certificate_update(preset_id, body, f"Bearer {rolled['token']}", db=db)
     assert rotated == {
-        "revision": 2, "agent_count": 0, "dependent_block_count": 0,
+        "revision": 2, "agent_count": 0, "bound_agent_count": 0, "deferred_agent_count": 0, "dependent_block_count": 0,
         "dependent_blocks_runtime_state": "not_queued",
     }
     stored = (await db.execute(select(tls_presets))).mappings().one()
@@ -269,10 +284,80 @@ async def test_rotation_keeps_stopped_agent_and_existing_config_untouched(certif
     outcome = await routes.rotate_certificate(
         preset["id"], routes.CertificateRotation(certificate=cert, private_key=key), db=db,
     )
-    assert outcome["agent_count"] == 2  # Unique bound Nodes, including the intentionally stopped one.
+    assert (outcome["bound_agent_count"], outcome["agent_count"], outcome["deferred_agent_count"]) == (2, 1, 0)
     rows = (await db.execute(select(node_agent_xray_desired))).mappings()
     states = {row["node_uuid"]: row for row in rows}
     running, stopped = states[agents["running"]], states[agents["stopped"]]
     assert (running["generation"], running["runtime_status"], running["action"]) == (3, "pending", "reconfigure")
     assert (stopped["generation"], stopped["runtime_status"], stopped["action"]) == (2, "stopped", "deploy")
     assert running["config"] == stopped["config"] == config
+
+
+@pytest.mark.asyncio
+async def test_tls_authority_counts_dependencies_beyond_the_public_registry_limit(certificate_db):
+    db = certificate_db
+    pair = CERTIFICATE
+    await SqlPresetStore(db).create_unique(PRESET, "local fixture", pair)
+    dependency = {"kind": "tls", "id": PRESET}
+    parent = {"kind": "block", "id": "direct"}
+    await db.execute(insert(composable_preset_blocks), [
+        {
+            "id": identifier, "name": identifier, "kind": "tls-pair", "engine": "blazecore",
+            "schema_version": 1, "revision": 1, "encrypted_document": "not-needed-for-reference-check",
+            "dependencies": refs, "created_at": NOW, "updated_at": NOW,
+        }
+        for identifier, refs in [
+            *[(f"filler-{i:03}", []) for i in range(501)], ("direct", [dependency]), ("parent", [parent]),
+        ]
+    ])
+    await db.commit()
+
+    with pytest.raises(ValueError, match="Too many reusable blocks"):
+        await block_impact(db, kind="tls", identifier=PRESET)
+    assert await SqlPresetStore(db).dependent_block_count(PRESET) == 2
+
+    with pytest.raises(HTTPException) as attached:
+        await routes.remove_tls_preset(PRESET, db=db)
+    assert attached.value.status_code == 409
+    assert "Remove dependent protected TLS blocks" in attached.value.detail
+    assert await db.scalar(select(tls_presets.c.revision).where(tls_presets.c.id == PRESET)) == 1
+
+
+@pytest.mark.asyncio
+async def test_acme_publication_updates_exact_revision_without_dispatch(certificate_db):
+    db = certificate_db
+    await SqlPresetStore(db).create_unique(PRESET, "local fixture", CERTIFICATE)
+    publisher = SqlAcmePublisher(db)
+    renewal = IssuedCertificate("renewed-public", "ephemeral", "ignored", "new", "CN=fake", NOW)
+
+    await publisher.rotate_preset(PRESET, 2, NOW, renewal)
+    await publisher.commit()
+    assert await db.scalar(select(tls_presets.c.revision).where(tls_presets.c.id == PRESET)) == 2
+    with pytest.raises(AcmeError, match="changed during ACME publication"):
+        await publisher.rotate_preset(PRESET, 2, NOW, renewal)
+    await db.rollback()
+    assert await db.scalar(select(tls_presets.c.revision).where(tls_presets.c.id == PRESET)) == 2
+
+
+class LockTrace:
+    bind = None
+
+    def __init__(self):
+        self.statements = []
+
+    async def execute(self, statement):
+        self.statements.append(str(statement.compile(dialect=postgresql.dialect())))
+
+    async def scalar(self, statement):
+        await self.execute(statement)
+        return PRESET
+
+
+@pytest.mark.asyncio
+async def test_postgresql_locks_acme_reference_before_parent_and_shares_inbound_reference():
+    trace = LockTrace()
+    assert await SqlPresetStore(trace).lock_for_delete(PRESET)
+    assert "acme_orders" in trace.statements[0] and trace.statements[0].endswith("FOR UPDATE")
+    assert "tls_presets" in trace.statements[1] and trace.statements[1].endswith("FOR UPDATE")
+    assert await SQLCertificateBindings(trace).has_preset(PRESET)
+    assert trace.statements[2].endswith("FOR KEY SHARE")

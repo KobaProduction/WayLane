@@ -16,6 +16,8 @@ _SCHEDULED_MODULES = (
     "reset_subscription_data_usage",
     "review_admins",
     "review_subscriptions",
+    "retry_subscription_reconcile",
+    "retry_xray_tls_refresh",
     "send_notifications",
 )
 

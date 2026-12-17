@@ -42,14 +42,14 @@ async def test_entitlement_commit_failure_cannot_dispatch():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("operation", "owned", "peer", "prefix"), [
-    (None, True, False, ["scoped_owner"]),
-    (RECEIPT, True, False, ["serialize_sqlite", "scoped_owner"]),
-    (RECEIPT, False, True, ["serialize_sqlite", "scoped_owner", "has_peer_scope"]),
-    (RECEIPT, False, False, ["serialize_sqlite", "scoped_owner", "has_peer_scope"]),
+    (None, True, False, ["serialize_write", "scoped_owner"]),
+    (RECEIPT, True, False, ["serialize_write", "scoped_owner"]),
+    (RECEIPT, False, True, ["serialize_write", "scoped_owner", "has_peer_scope"]),
+    (RECEIPT, False, False, ["serialize_write", "scoped_owner", "has_peer_scope"]),
 ])
 async def test_scoped_reset_matches_receipt_lock_and_hides_nonowned_subscriptions(operation, owned, peer, prefix):
     port = Mock()
-    port.serialize_sqlite = AsyncMock()
+    port.serialize_write = AsyncMock()
     port.scoped_owner = AsyncMock(return_value=owned)
     port.has_peer_scope.return_value = peer
     port.apply = AsyncMock()
@@ -62,7 +62,7 @@ async def test_scoped_reset_matches_receipt_lock_and_hides_nonowned_subscription
         assert await reset_scoped_usage(port, operation) is port.refresh_projection.return_value
         port.apply.assert_awaited_once_with(operation)
         expected = [*prefix, "apply", "refresh_projection"]
-    port.scoped_owner.assert_awaited_once_with(lock=operation is not None)
+    port.scoped_owner.assert_awaited_once_with(lock=True)
     assert [call[0] for call in port.mock_calls] == expected
 
 

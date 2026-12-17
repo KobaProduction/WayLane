@@ -1,16 +1,17 @@
 """Draft invariants without a database, renderer, native backend or running node."""
 
 import asyncio
+from dataclasses import replace
 
 import pytest
 
 from app.core_editor_draft.application import preview, save
-from app.core_editor_draft.domain import Draft, DraftConflict
+from app.core_editor_draft.domain import Draft, DraftConflict, DraftRevision
 
 
 class Reader:
     def __init__(self):
-        self.row = {"id": "p", "name": "Profile", "revision": 1, "native_summary": {}}
+        self.row = DraftRevision("p", "Profile", 1, {}, {"protected": "hidden-fixture"})
         self.loads = []
         self.projections = []
 
@@ -19,14 +20,14 @@ class Reader:
         return self.row if config_id == "p" else None
 
     def entries(self, row):
-        return row.get("entries", [])
+        return row.snapshot.get("entries", [])
 
     async def updated(self, original, draft):
         self.projections.append(draft.config_id)
         return [*original, *(draft.inbound_changes or [])]
 
     async def renamed(self, row, changes):
-        return {**row, "entries": ["renamed"], "renamed_bindings": []}
+        return replace(row, snapshot={**row.snapshot, "entries": ["renamed"]}, has_renamed_bindings=True)
 
     async def bindings(self, row, updated, changes):
         return {"normalized": list(changes), "retained": []}
@@ -53,12 +54,17 @@ class Writer:
         self.events.append("commit")
 
     async def rename(self, row, revision, name):
-        self.events.append(("rename", row["id"], revision, name))
+        self.events.append(("rename", row.id, revision, name))
         return True
 
     async def save(self, row, entries, name, skip_archive, bindings):
-        self.events.append(("save", row["id"], entries, name, skip_archive, bindings))
-        return {"id": row["id"], "revision": row["revision"] + 1}
+        self.events.append(("save", row.id, entries, name, skip_archive, bindings))
+        return {"id": row.id, "revision": row.revision + 1}
+
+
+def test_mutation_and_storage_inputs_hide_private_values_in_repr():
+    assert "hidden-fixture" not in repr(Reader().row)
+    assert "hidden-fixture" not in repr(Draft("p", 1, inbound_changes=[{"password": "hidden-fixture"}]))
 
 
 def test_read_only_preview_preserves_original_during_object_rename():

@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -28,6 +30,7 @@ func TestNodePrivateAgentUnixUpdateStatusAndWSSReady(t *testing.T) {
 	if err := os.Chmod(agentSocketPath, 0600); err != nil {
 		t.Fatal(err)
 	}
+	var readyPosts atomic.Int32
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /v1/node":
@@ -49,11 +52,13 @@ func TestNodePrivateAgentUnixUpdateStatusAndWSSReady(t *testing.T) {
 			json.NewEncoder(w).Encode(agentReleaseStatus{APIVersion: 1, OperationID: v.OperationID, Image: v.Image, Status: "queued", Phase: "queued", Progress: 0})
 		case "POST /v1/node/release/ready":
 			var v struct {
+				APIVersion  int    `json:"api_version"`
 				OperationID string `json:"operation_id"`
 			}
-			if json.NewDecoder(r.Body).Decode(&v) != nil || v.OperationID != fixtureReleaseID {
+			if json.NewDecoder(r.Body).Decode(&v) != nil || v.APIVersion != 1 || v.OperationID != fixtureReleaseID {
 				t.Error("wrong WSS proof")
 			}
+			readyPosts.Add(1)
 			w.WriteHeader(http.StatusNoContent)
 		default:
 			http.Error(w, "not found", http.StatusNotFound)
@@ -82,9 +87,89 @@ func TestNodePrivateAgentUnixUpdateStatusAndWSSReady(t *testing.T) {
 	if err := confirmAgentReleaseWSS(ctx, status); err != nil {
 		t.Fatal(err)
 	}
+	if got := readyPosts.Load(); got != 2 {
+		t.Fatalf("readiness POSTs: got %d, want one for each phase", got)
+	}
 	if _, err := submitAgentRelease(ctx, fixtureReleaseID, "example:latest"); err == nil {
 		t.Fatal("mutable release accepted")
 	}
+}
+
+func TestNodeReportsAgentRollbackAfterPanelHelloAck(t *testing.T) {
+	original := agentSocketPath
+	agentSocketPath = filepath.Join(t.TempDir(), "agent.sock")
+	t.Cleanup(func() { agentSocketPath = original })
+	listener, err := net.Listen("unix", agentSocketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	if err := os.Chmod(agentSocketPath, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var readyPosts atomic.Int32
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /v1/node":
+			_ = json.NewEncoder(w).Encode(map[string]any{"api_version": 1, "image": "waylane-node-seed:bootstrap"})
+		case "GET /v1/node/release":
+			status := agentReleaseStatus{APIVersion: 1, OperationID: fixtureReleaseID,
+				Image: fixtureReleaseImage, PreviousImage: "waylane-node-seed:bootstrap",
+				Status: "running", Phase: "rollback_verify", Progress: 96}
+			if readyPosts.Load() > 0 {
+				status.Status, status.Phase, status.Progress = "rolled_back", "rollback", 100
+			}
+			_ = json.NewEncoder(w).Encode(status)
+		case "POST /v1/node/release/ready":
+			var proof struct {
+				APIVersion  int    `json:"api_version"`
+				OperationID string `json:"operation_id"`
+			}
+			if json.NewDecoder(r.Body).Decode(&proof) != nil || proof.APIVersion != 1 || proof.OperationID != fixtureReleaseID {
+				t.Error("invalid rollback readiness proof")
+				w.WriteHeader(http.StatusConflict)
+				return
+			}
+			readyPosts.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	})}
+	go func() { _ = server.Serve(listener) }()
+	defer server.Close()
+
+	const uid = "11111111-1111-4111-8111-111111111111"
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	id := identity{UUID: uid, Registered: true}
+	unconfirmed := &mockBinaryStream{}
+	if err := runControlStream(ctx, unconfirmed, id, t.TempDir(), "/run/user/1000/docker.sock"); !errors.Is(err, io.EOF) {
+		t.Fatalf("unconfirmed mock stream: %v", err)
+	}
+	if readyPosts.Load() != 0 {
+		t.Fatal("sent readiness without a Panel hello acknowledgement")
+	}
+	confirmed := &mockBinaryStream{inbox: []*controlEnvelope{
+		{ProtocolVersion: 1, NodeUUID: uid, MessageID: "agent-hello", Kind: "hello_ack"},
+	}}
+	if err := runControlStream(ctx, confirmed, id, t.TempDir(), "/run/user/1000/docker.sock"); !errors.Is(err, io.EOF) {
+		t.Fatalf("confirmed mock stream: %v", err)
+	}
+	if got := readyPosts.Load(); got != 1 {
+		t.Fatalf("want exactly one rollback readiness POST, got %d", got)
+	}
+	for _, message := range confirmed.sent {
+		if message.Kind != "node_action_report" {
+			continue
+		}
+		fields := message.Payload.GetFields()
+		if fields["operation_id"].GetStringValue() == fixtureReleaseID && fields["status"].GetStringValue() == "rolled_back" &&
+			fields["phase"].GetStringValue() == "rollback" {
+			return
+		}
+	}
+	t.Fatal("Node did not report the Agent's acknowledged rollback")
 }
 
 func TestNodeManualReconnectUsesOnlyAuthenticatedBinaryStream(t *testing.T) {

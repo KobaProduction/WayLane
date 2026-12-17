@@ -4,7 +4,7 @@ from cryptography.fernet import Fernet
 from sqlalchemy import delete
 
 from app.db.core_presets import core_preset_bindings, core_presets
-from app.db.models import CoreConfig
+from app.db.models import CoreConfig, core_editor_history
 from app.routers import core_presets as routes
 from tests.api import TestSession, client
 from tests.api.helpers import auth_headers, unique_name
@@ -33,6 +33,7 @@ def test_core_preset_http_create_bind_rename_and_manual_never_returns_private_ke
             await session.execute(delete(core_preset_bindings).where(core_preset_bindings.c.core_id == core_id))
             if preset_id:
                 await session.execute(delete(core_presets).where(core_presets.c.id == preset_id))
+            await session.execute(delete(core_editor_history).where(core_editor_history.c.xray_id == core_id))
             await session.execute(delete(CoreConfig).where(CoreConfig.id == core_id))
             await session.commit()
 

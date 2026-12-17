@@ -9,7 +9,7 @@ from fastapi.routing import APIRoute
 from sqlalchemy.exc import DBAPIError
 
 from app.db.base import database_pool_summary
-from app.lifecycle import on_shutdown, on_startup
+from app.lifecycle import CleanupPhase, Lifecycle
 from app.middlewares import setup_middleware
 from app.nats import is_multi_worker, require_nats_if_multiworker
 from app.nats.message import MessageTopic
@@ -17,6 +17,7 @@ from app.nats.router import router
 from app.settings import handle_settings_message
 from app.subscription.client_templates import handle_client_template_message
 from app.utils.logger import get_logger
+from app.utils.openapi_contracts import document_core_service_keys
 from app.version import __version__
 from config import database_settings, runtime_settings, server_settings, subscription_env_settings
 
@@ -158,9 +159,9 @@ async def _ignore_worker_sync_message(_: dict):
 
 
 async def database_operational_error_handler(request: Request, exc: DBAPIError):
-    orig = getattr(exc, "orig", None)
-    error_summary = f"{type(orig).__name__}: {orig}" if orig else type(exc).__name__
-    logger.warning(f"Database unavailable while handling {request.method} {request.url.path}: {error_summary}")
+    route = request.scope.get("route")
+    template = route.path if isinstance(route, APIRoute) else "<unmatched>"
+    logger.warning("Database unavailable on route %s (%s)", template, type(exc).__name__)
     return JSONResponse(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         content={"detail": "Database temporarily unavailable"},
@@ -190,50 +191,55 @@ def _validate_subscription_path(app: FastAPI) -> None:
 
 
 def _register_nats_handlers(
+    plan: Lifecycle,
     enable_router: bool,
     enable_settings: bool,
     enable_client_templates: bool,
     ignore_host_messages: bool = False,
 ):
-    """Register product messages, never a legacy Node RPC worker."""
+    """Register product messages when this application owns the runtime."""
+    async def start_router():
+        if enable_settings:
+            router.register_handler(MessageTopic.SETTING, handle_settings_message)
+        if enable_client_templates:
+            router.register_handler(MessageTopic.CLIENT_TEMPLATE, handle_client_template_message)
+        if ignore_host_messages:
+            router.register_handler(MessageTopic.HOST, _ignore_worker_sync_message)
+        await router.start()
+
     if enable_router:
-        on_startup(router.start)
-        on_shutdown(router.stop)
-    if enable_settings:
-        router.register_handler(MessageTopic.SETTING, handle_settings_message)
-    if enable_client_templates:
-        router.register_handler(MessageTopic.CLIENT_TEMPLATE, handle_client_template_message)
-    if ignore_host_messages:
-        router.register_handler(MessageTopic.HOST, _ignore_worker_sync_message)
+        plan.resource(start_router, router.stop)
 
 
-def _register_scheduler_hooks():
-    from app.notification.queue_manager import initialize_queues
-
-    on_startup(initialize_queues)
-
+def _register_scheduler_hooks(plan: Lifecycle):
     # APScheduler is owned by the scheduler role; autonomous Nodes use WSS.
     if not runtime_settings.role.runs_scheduler:
         return
 
     import asyncio
-    import contextlib
 
     from apscheduler.schedulers.base import STATE_PAUSED
 
+    from app._scheduler_instance import shutdown_preserving_jobs
+    from app.jobs.send_notifications import send_pending_notifications_before_shutdown
     from app.nats.leader import (
         HEARTBEAT_INTERVAL,
         is_job_leader,
         needs_job_leader,
+        remove_on_leadership_lost,
         set_on_leadership_lost,
         start_job_leader,
         stop_job_leader,
     )
     from app.scheduler import scheduler
+    from app.scheduler_shutdown import cancel_until, drain_owned_webhooks, finish_until
 
     reclaim_task: dict[str, asyncio.Task | None] = {"task": None}
+    shutdown_loss: asyncio.Event | None = None
 
     async def _resume_jobs_on_leadership_gained():
+        if shutdown_loss is not None:
+            return
         if scheduler.state == STATE_PAUSED:
             scheduler.resume()
         elif not scheduler.running:
@@ -250,42 +256,57 @@ def _register_scheduler_hooks():
                 return
 
     def _ensure_reclaim_task():
+        if shutdown_loss is not None:
+            return
         task = reclaim_task["task"]
         if task is not None and not task.done():
             return
         reclaim_task["task"] = asyncio.create_task(_reclaim_leadership_loop())
 
-    async def _cancel_reclaim_task():
+    async def _cancel_reclaim_task(deadline: float):
         task = reclaim_task["task"]
         reclaim_task["task"] = None
-        if task is None or task.done():
-            return
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+        if task is not None:
+            await cancel_until(task, deadline, "Scheduler leadership reclaim")
 
     async def _pause_jobs_on_leadership_lost():
-        if scheduler.running:
+        if scheduler.running and scheduler.state != STATE_PAUSED:
             scheduler.pause()
-        _ensure_reclaim_task()
-
-    set_on_leadership_lost(_pause_jobs_on_leadership_lost)
+        if shutdown_loss is not None:
+            shutdown_loss.set()
+        else:
+            _ensure_reclaim_task()
 
     async def _start_scheduler_if_leader():
+        set_on_leadership_lost(_pause_jobs_on_leadership_lost)
         if await start_job_leader():
             scheduler.start()
         elif needs_job_leader():
             _ensure_reclaim_task()
 
-    on_startup(_start_scheduler_if_leader)
+    async def _stop_scheduler_and_leader(*, lifespan_ready: bool = False):
+        nonlocal shutdown_loss
+        shutdown_loss = asyncio.Event()
+        now = asyncio.get_running_loop().time()
+        deadline = now + 10.0
+        try:
+            if scheduler.running and scheduler.state != STATE_PAUSED:
+                scheduler.pause()
+            await _cancel_reclaim_task(now + 0.5)
+            settled = await shutdown_preserving_jobs(now + 5.0)
+            if settled and lifespan_ready:
+                await drain_owned_webhooks(
+                    send_pending_notifications_before_shutdown, owns_lease=is_job_leader,
+                    leadership_lost=shutdown_loss, deadline=deadline - 1.0,
+                )
+        finally:
+            remove_on_leadership_lost(_pause_jobs_on_leadership_lost)
+            try:
+                await finish_until(stop_job_leader, deadline, "Scheduler leadership release")
+            finally:
+                shutdown_loss = None
 
-    async def _stop_scheduler_and_leader():
-        await _cancel_reclaim_task()
-        if scheduler.running:
-            scheduler.shutdown()
-        await stop_job_leader()
-
-    on_shutdown(_stop_scheduler_and_leader)
+    plan.resource(_start_scheduler_if_leader, _stop_scheduler_and_leader, phase=CleanupPhase.QUIESCE)
 
 
 def _register_jobs():
@@ -306,22 +327,37 @@ def _warn_deprecated_role():
     logger.warning(message)
 
 
-def create_app() -> FastAPI:
-    from app.lifecycle import lifespan
+def _register_local_managers(plan: Lifecycle, *, panel: bool) -> None:
+    from app.core.manager import init_core_manager, shutdown_core_manager
+    from app.subscription.sub_update_buffer import start_sub_update_flusher, stop_sub_update_flusher
 
+    if panel:
+        from app.core.hosts import initialize_hosts, shutdown_hosts
+
+        plan.resource(init_core_manager, shutdown_core_manager)
+        plan.resource(start_sub_update_flusher, stop_sub_update_flusher)
+        plan.resource(initialize_hosts, shutdown_hosts)
+    else:
+        plan.resource(start_sub_update_flusher, stop_sub_update_flusher)
+        plan.resource(init_core_manager, shutdown_core_manager)
+
+
+def create_app() -> FastAPI:
     # Fail fast before NATS handlers / queues register (covers all-in-one + UVICORN_WORKERS>1).
     require_nats_if_multiworker(is_multi_worker())
 
     _warn_deprecated_role()
 
+    plan = Lifecycle(process_exclusive=True)
     app = FastAPI(
         title="WayLane API",
         description="Unified GUI Censorship Resistant Solution",
         version=__version__,
-        lifespan=lifespan,
+        lifespan=plan.lifespan,
         openapi_url="/openapi.json" if runtime_settings.docs else None,
         docs_url=None,
     )
+    app.state.lifecycle = plan
     _setup_swagger_ui(app)
 
     setup_middleware(app)
@@ -331,8 +367,7 @@ def create_app() -> FastAPI:
     # private OTLP credentials never enter the frontend bundle.
     from app.observability.runtime import configure_direct_otlp, flush_and_shutdown_direct_otlp
 
-    on_startup(configure_direct_otlp)
-    on_shutdown(flush_and_shutdown_direct_otlp)
+    plan.resource(configure_direct_otlp, flush_and_shutdown_direct_otlp, phase=CleanupPhase.TELEMETRY)
 
     from opentelemetry import trace
     from opentelemetry.trace.status import Status, StatusCode
@@ -342,7 +377,10 @@ def create_app() -> FastAPI:
         method = request.method if request.method in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD") else "OTHER"
         # Never record request.url, request.path, query or header contents:
         # VPN subscription links may embed bearer-equivalent credentials.
-        with trace.get_tracer("waylane.runtime").start_as_current_span(
+        tracer = trace.get_tracer(
+            "waylane.runtime", tracer_provider=getattr(request.app.state, "direct_otlp_tracer_provider", None),
+        )
+        with tracer.start_as_current_span(
             "http.server.request", record_exception=False, set_status_on_exception=False
         ) as span:
             span.set_attribute("http.request.method", method)
@@ -372,35 +410,39 @@ def create_app() -> FastAPI:
                 del response.headers["set-cookie"]
         return response
 
-    on_startup(_validate_subscription_path)
+    plan.on_startup(_validate_subscription_path)
 
     if runtime_settings.role.runs_panel:
         import dashboard
         from app.routers import api_router
 
-        dashboard.setup_dashboard(app)
+        _register_local_managers(plan, panel=True)
+        dashboard.setup_dashboard(app, register=plan.on_startup, register_shutdown=plan.on_shutdown)
         app.include_router(api_router)
 
     if runtime_settings.role.runs_scheduler:
         from app.nats.scheduler_rpc import start_scheduler_rpc, stop_scheduler_rpc
 
-        on_startup(start_scheduler_rpc)
-        on_shutdown(stop_scheduler_rpc)
+        plan.resource(start_scheduler_rpc, stop_scheduler_rpc)
 
     enable_router = runtime_settings.role.runs_panel or runtime_settings.role.runs_scheduler
-    enable_settings = runtime_settings.role.runs_panel or runtime_settings.role.runs_scheduler
-    enable_client_templates = runtime_settings.role.runs_panel or runtime_settings.role.runs_scheduler
-    ignore_host_messages = not runtime_settings.role.runs_panel
     _register_nats_handlers(
-        enable_router, enable_settings, enable_client_templates, ignore_host_messages
+        plan, enable_router, enable_router, enable_router, not runtime_settings.role.runs_panel,
     )
-    _register_scheduler_hooks()
+    from app.notification.queue_manager import initialize_queues, shutdown_webhook_queue
+
+    plan.on_startup(initialize_queues)
+    _register_scheduler_hooks(plan)
     _register_jobs()
+    if not runtime_settings.role.runs_panel and runtime_settings.role.runs_scheduler:
+        _register_local_managers(plan, panel=False)
+    plan.on_shutdown(shutdown_webhook_queue, requires=initialize_queues)
 
     _use_route_names_as_operation_ids(app)
+    document_core_service_keys(app)
 
-    on_startup(lambda: logger.info(f"WayLane v{__version__} ({runtime_settings.role.value})"))
-    on_startup(_log_database_pool_budget)
+    plan.on_startup(lambda: logger.info(f"WayLane v{__version__} ({runtime_settings.role.value})"))
+    plan.on_startup(_log_database_pool_budget)
 
     @app.exception_handler(RequestValidationError)
     def validation_exception_handler(request: Request, exc: RequestValidationError):

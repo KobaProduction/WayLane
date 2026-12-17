@@ -6,7 +6,7 @@ from pathlib import Path
 
 from fastapi.staticfiles import StaticFiles
 
-from app import on_startup
+from app import on_shutdown, on_startup
 from config import dashboard_settings, runtime_settings, server_settings
 
 base_dir = Path(__file__).parent
@@ -34,7 +34,7 @@ class DashboardStaticFiles(StaticFiles):
 
 
 def build_api_interface():
-    subprocess.Popen(
+    return subprocess.Popen(
         ["bun", "run", "wait-port-gen-api"],
         env={**os.environ, "UVICORN_PORT": str(server_settings.port)},
         cwd=base_dir,
@@ -55,18 +55,42 @@ def build():
         file.write(html)
 
 
-def run_dev():
-    build_api_interface()
-    proc = subprocess.Popen(
-        ["bun", "run", "dev", "--base", os.path.join(dashboard_settings.path, "")],
-        env={**os.environ, "VITE_BASE_API": dashboard_settings.vite_base_api, "DEBUG": "false"},
-        cwd=base_dir,
-    )
+def _stop_child(proc):
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
 
-    atexit.register(proc.terminate)
+
+def run_dev():
+    generator = build_api_interface()
+    try:
+        vite = subprocess.Popen(
+            ["bun", "run", "dev", "--base", os.path.join(dashboard_settings.path, "")],
+            env={**os.environ, "VITE_BASE_API": dashboard_settings.vite_base_api, "DEBUG": "false"},
+            cwd=base_dir,
+        )
+    except BaseException:
+        _stop_child(generator)
+        raise
+
+    def stop_dev():
+        atexit.unregister(stop_dev)
+        try:
+            _stop_child(vite)
+        finally:
+            _stop_child(generator)
+
+    atexit.register(stop_dev)
+    return stop_dev
 
 
 def run_build(app):
+    if getattr(app.state, "waylane_dashboard_mounted", False):
+        return
     # WayLane builds the frontend in its own repository. Do not compile UI at
     # backend startup: runtime images deliberately do not include Bun/Node.
     if not (build_dir / "index.html").is_file() or not statics_dir.is_dir():
@@ -82,12 +106,27 @@ def run_build(app):
 
     app.mount(dashboard_settings.path, DashboardStaticFiles(directory=build_dir, html=True), name="dashboard")
     app.mount("/statics/", DashboardStaticFiles(directory=statics_dir, html=True), name="statics")
+    app.state.waylane_dashboard_mounted = True
 
 
-def setup_dashboard(app):
-    @on_startup
+def setup_dashboard(app, *, register=on_startup, register_shutdown=None):
+    stop_dev = None
+
+    @register
     def run_dashboard():
+        nonlocal stop_dev
         if runtime_settings.debug:
-            run_dev()
+            stop_dev = run_dev()
         else:
             run_build(app)
+
+    def shutdown_dashboard():
+        nonlocal stop_dev
+        if stop_dev is not None:
+            close, stop_dev = stop_dev, None
+            close()
+
+    if register_shutdown is None:
+        on_shutdown(shutdown_dashboard)
+    else:
+        register_shutdown(shutdown_dashboard, requires=run_dashboard)

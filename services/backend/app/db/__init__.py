@@ -24,5 +24,7 @@ from app.db import (
     core_presets as _core_presets_tables,  # noqa: F401
     host_balancer as _host_balancer_tables,  # noqa: F401
     subscription_events as _subscription_events_tables,  # noqa: F401
+    subscription_reconcile as _subscription_reconcile_tables,  # noqa: F401
     tls as _tls_tables,  # noqa: F401
+    xray_tls_refresh as _xray_tls_refresh_tables,  # noqa: F401
 )

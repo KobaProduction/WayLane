@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import threading
+from contextlib import ExitStack
 from urllib.parse import urlparse
 
 from app.observability.operations import _EVENTS, LOGGER_NAME, emit, safe_fields
@@ -111,16 +112,18 @@ def _validate_exporter_destination(endpoint: str, token: str) -> None:
             raise RuntimeError("Plain HTTP OTLP is permitted only on private networks; use HTTPS")
 
 
-def configure_direct_otlp():
-    """Install SDK exporters once in this process.
+def configure_direct_otlp(app=None):
+    """Own the exporters for the active application lifespan, never the global tracer.
 
     An empty endpoint disables export. A configured HTTPS or internal HTTP
     endpoint works with or without Bearer; a token only adds Authorization.
     The browser never receives the token.
     """
     global _telemetry
-    with _lock:
+    with _lock, ExitStack() as partial_start:
         if _telemetry is not None:
+            if app is not None:
+                app.state.direct_otlp_tracer_provider = _telemetry[0]
             return _telemetry
         endpoint = os.getenv("OTLP_ENDPOINT", "").strip()
         token = os.getenv("OTLP_BEARER_TOKEN", "").strip()
@@ -129,7 +132,6 @@ def configure_direct_otlp():
         _validate_exporter_destination(endpoint, token)
 
         # Lazy imports keep the normal local development runtime simple.
-        from opentelemetry import trace
         from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
         from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
         from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
@@ -152,6 +154,7 @@ def configure_direct_otlp():
         base = endpoint.rstrip("/")
         headers = {"Authorization": "Bearer " + token} if token else {}
         traces = TracerProvider(resource=res)
+        partial_start.callback(traces.shutdown)
         traces.add_span_processor(
             BatchSpanProcessor(
                 OTLPSpanExporter(endpoint=base + "/v1/traces", headers=headers, timeout=4),
@@ -162,6 +165,7 @@ def configure_direct_otlp():
 
         def new_log_provider(resource):
             provider = LoggerProvider(resource=resource)
+            partial_start.callback(provider.shutdown)
             provider.add_log_record_processor(
                 BatchLogRecordProcessor(
                     OTLPLogExporter(endpoint=base + "/v1/logs", headers=headers, timeout=4),
@@ -180,7 +184,6 @@ def configure_direct_otlp():
             }
         )
         frontend_logs = new_log_provider(frontend_resource)
-        trace.set_tracer_provider(traces)
 
         # Only the Backend owns OTLP credentials. The authenticated browser
         # relay uses a dedicated SDK resource so SigNoz can distinguish frontend
@@ -195,25 +198,28 @@ def configure_direct_otlp():
         logging.getLogger("uvicorn").addHandler(backend_handler)
         logging.getLogger("waylane.telemetry").addHandler(frontend_handler)
         _telemetry = (traces, backend_logs, frontend_logs, backend_handler, frontend_handler)
+        if app is not None:
+            app.state.direct_otlp_tracer_provider = traces
+        partial_start.pop_all()
         logger.info("otel.started")
         emit("backend.telemetry.ready", schema_version=1)
         return _telemetry
 
 
-def flush_and_shutdown_direct_otlp():
+def flush_and_shutdown_direct_otlp(app=None):
     global _telemetry
-    with _lock:
-        state = _telemetry
-        if not state:
+    with _lock, ExitStack() as shutdown:
+        if app is not None:
+            app.state.direct_otlp_tracer_provider = None
+        state, _telemetry = _telemetry, None
+        if state is None:
             return
         traces, backend_logs, frontend_logs, backend_handler, frontend_handler = state
         logging.getLogger().removeHandler(backend_handler)
         logging.getLogger("uvicorn").removeHandler(backend_handler)
         logging.getLogger("waylane.telemetry").removeHandler(frontend_handler)
-        traces.shutdown()
-        backend_logs.shutdown()
-        frontend_logs.shutdown()
-        _telemetry = None
+        for provider in (frontend_logs, backend_logs, traces):
+            shutdown.callback(provider.shutdown)
 
 
 def emit_operation_record(record: logging.LogRecord) -> None:

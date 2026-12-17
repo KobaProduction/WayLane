@@ -28,11 +28,14 @@ from app.subscription.device_webhook import (
 )
 from app.subscription.presets import BUILTINS
 from app.subscription.response_policy import client_language, render_denial, select_delivery
+from app.utils import responses
 from app.utils.hwid import resolve_effective_hwid_settings
 
 from .authentication import require_permission
 
 router = APIRouter(prefix="/api/subscription-access", tags=["Subscription Access"])
+ACCESS_UNAVAILABLE = {"model": responses.HTTPException, "description": "Subscription settings are not initialized"}
+ACCESS_CHANGED = {"model": responses.HTTPException, "description": "Subscription access changed; reload before saving"}
 
 
 @router.get("/device-events")
@@ -68,7 +71,7 @@ async def requeue_device_event(
     return {"status": "pending", "event_id": str(event_id)}
 
 
-@router.get("", response_model=SubscriptionAccessSnapshot)
+@router.get("", response_model=SubscriptionAccessSnapshot, responses={503: ACCESS_UNAVAILABLE})
 async def get_subscription_access(
     response: Response,
     db: AsyncSession = Depends(get_db),
@@ -78,7 +81,14 @@ async def get_subscription_access(
     return await read_subscription_access(db)
 
 
-@router.put("", response_model=SubscriptionAccessSnapshot)
+@router.put(
+    "", response_model=SubscriptionAccessSnapshot,
+    responses={
+        409: ACCESS_CHANGED,
+        422: {"model": responses.FieldOrMessageValidationError, "description": "Invalid subscription access configuration"},
+        503: ACCESS_UNAVAILABLE,
+    },
+)
 async def save_subscription_access(
     body: SubscriptionAccessSnapshot,
     response: Response,

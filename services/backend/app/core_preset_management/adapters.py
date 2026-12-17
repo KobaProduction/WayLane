@@ -14,14 +14,22 @@ from app.core_preset_management.domain import (
     PresetBinding,
     PresetBindingConflict,
     PresetCore,
+    PresetHasReferences,
     PresetNameConflict,
     PresetReference,
     PresetRevision,
+    PresetRevisionConflict,
     PresetTargetInvalid,
     validate_reality_reference,
     validate_reality_security,
 )
 from app.db.core_presets import core_preset_bindings, core_presets
+from app.db.crud.core import (
+    CoreRevisionConflict,
+    begin_core_projection_command,
+    lock_core_config_for_projection,
+    stage_core_config_revision,
+)
 from app.db.models import CoreConfig, node_agent_xray_desired
 from app.operation.core_presets import CorePresetError, _find_inbound, build_preset, project_public_config
 from app.operation.tls_presets import TlsPresetError
@@ -46,9 +54,22 @@ def prepare_public_binding(
     return projected, validated
 
 
+async def _stage_preset_projection(db: AsyncSession, core: CoreConfig, config: dict) -> None:
+    try:
+        await stage_core_config_revision(db, core, core.revision, {"config": config})
+        await db.refresh(core)
+    except CoreRevisionConflict as exc:
+        raise PresetRevisionConflict("Core configuration changed; reload before applying preset changes") from exc
+    except IntegrityError as exc:
+        raise PresetBindingConflict("Concurrent Core projection change") from exc
+
+
 class SqlPresetAssignmentReader:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
+
+    async def begin(self) -> None:
+        await begin_core_projection_command(self.db)
 
     async def has_persisted_assignment(self, core_ids: list[int]) -> bool:
         result = await self.db.execute(
@@ -76,17 +97,19 @@ class SqlCorePresetBindingStore(SqlPresetAssignmentReader):
         assert self._core is not None
         return self._core
 
-    async def preset_kind(self, preset_id: str) -> str | None:
+    async def lock_preset_kind(self, preset_id: str) -> str | None:
         row = (await self.db.execute(
-            select(core_presets.c.kind, core_presets.c.public_data).where(core_presets.c.id == preset_id)
+            select(core_presets.c.kind, core_presets.c.public_data)
+            .where(core_presets.c.id == preset_id)
+            .with_for_update()
         )).one_or_none()
         if row is None:
             return None
         self._public_data = row.public_data
         return row.kind
 
-    async def core_target(self, core_id: int) -> PresetCore | None:
-        self._core = await self.db.get(CoreConfig, core_id)
+    async def lock_core_target(self, core_id: int) -> PresetCore | None:
+        self._core = await lock_core_config_for_projection(self.db, core_id)
         if self._core is None:
             return None
         return PresetCore(self.core.id, self.core.type)
@@ -127,16 +150,22 @@ class SqlCorePresetBindingStore(SqlPresetAssignmentReader):
         )).one_or_none()
         return PresetBinding(row.id, row.preset_id) if row is not None else None
 
+    async def _binding_write(self, statement) -> None:
+        try:
+            result = await self.db.execute(statement)
+        except IntegrityError as exc:
+            raise PresetBindingConflict("Concurrent binding modification") from exc
+        if result.rowcount != 1:
+            raise PresetBindingConflict("Concurrent binding modification")
+
     async def change_binding(self, binding_id: str, preset_id: str) -> None:
-        await self.db.execute(
-            update(core_preset_bindings)
-            .where(core_preset_bindings.c.id == binding_id)
-            .values(preset_id=preset_id)
+        await self._binding_write(
+            update(core_preset_bindings).where(core_preset_bindings.c.id == binding_id).values(preset_id=preset_id)
         )
 
     async def insert_binding(self, kind: str, target: BindingRequest) -> str:
         binding_id = str(uuid4())
-        await self.db.execute(
+        await self._binding_write(
             insert(core_preset_bindings).values(
                 id=binding_id,
                 core_id=target.core_id,
@@ -148,20 +177,19 @@ class SqlCorePresetBindingStore(SqlPresetAssignmentReader):
         return binding_id
 
     async def remove_binding(self, binding_id: str) -> None:
-        await self.db.execute(delete(core_preset_bindings).where(core_preset_bindings.c.id == binding_id))
+        await self._binding_write(delete(core_preset_bindings).where(core_preset_bindings.c.id == binding_id))
 
-    def stage_core_projection(self) -> None:
-        self.core.config = self._projected
+    async def stage_core_projection(self) -> None:
+        await _stage_preset_projection(self.db, self.core, self._projected)
 
     async def commit_binding(self) -> None:
         try:
             await self.db.commit()
         except IntegrityError as exc:
-            await self.db.rollback()
             raise PresetBindingConflict("Concurrent binding modification") from exc
 
-    async def commit(self) -> None:
-        await self.db.commit()
+    async def rollback(self) -> None:
+        await self.db.rollback()
 
     async def refresh_core(self) -> None:
         await self._refresh(self.core, self._validated)
@@ -218,14 +246,17 @@ class SqlCorePresetCatalogStore(SqlPresetAssignmentReader):
         row = result.one_or_none()
         return PresetRevision(row.kind, row.revision) if row is not None else None
 
-    async def references(self, preset_id: str) -> list[PresetReference]:
-        result = await self.db.execute(
-            select(core_preset_bindings).where(core_preset_bindings.c.preset_id == preset_id)
+    async def references(self, preset_id: str, *, lock: bool = False) -> list[PresetReference]:
+        query = (
+            select(core_preset_bindings)
+            .where(core_preset_bindings.c.preset_id == preset_id)
+            .order_by(core_preset_bindings.c.core_id, core_preset_bindings.c.inbound_tag)
         )
+        result = await self.db.execute(query.with_for_update(read=True) if lock else query)
         return [PresetReference(row.core_id, row.inbound_tag) for row in result.all()]
 
-    async def core_target(self, core_id: int) -> PresetCore | None:
-        core = await self.db.get(CoreConfig, core_id)
+    async def lock_core_target(self, core_id: int) -> PresetCore | None:
+        core = await lock_core_config_for_projection(self.db, core_id)
         if core is None:
             return None
         self._cores[core.id] = core
@@ -252,9 +283,9 @@ class SqlCorePresetCatalogStore(SqlPresetAssignmentReader):
             )
         )
 
-    def stage_replacement_projections(self) -> None:
+    async def stage_replacement_projections(self) -> None:
         for core_id, (config, _) in self._projected.items():
-            self._cores[core_id].config = config
+            await _stage_preset_projection(self.db, self._cores[core_id], config)
 
     async def has_reference(self, preset_id: str) -> bool:
         result = await self.db.execute(
@@ -263,7 +294,10 @@ class SqlCorePresetCatalogStore(SqlPresetAssignmentReader):
         return result.first() is not None
 
     async def remove(self, preset_id: str) -> None:
-        await self.db.execute(delete(core_presets).where(core_presets.c.id == preset_id))
+        try:
+            await self.db.execute(delete(core_presets).where(core_presets.c.id == preset_id))
+        except IntegrityError as exc:
+            raise PresetHasReferences("Preset is attached to a core; remove its managed references first") from exc
 
     async def commit_unique(self) -> None:
         try:
@@ -272,7 +306,10 @@ class SqlCorePresetCatalogStore(SqlPresetAssignmentReader):
             raise PresetNameConflict("Preset name already exists within kind") from exc
 
     async def commit(self) -> None:
-        await self.db.commit()
+        try:
+            await self.db.commit()
+        except IntegrityError as exc:
+            raise PresetHasReferences("Preset is attached to a core; remove its managed references first") from exc
 
     async def rollback(self) -> None:
         await self.db.rollback()

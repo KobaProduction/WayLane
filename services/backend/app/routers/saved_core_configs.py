@@ -13,6 +13,7 @@ from app.core_catalog_records.application import inventory
 from app.core_catalog_records.domain import RecordConflict, RecordNotFound
 from app.core_configs_catalog import application, repository
 from app.core_editor_draft import adapters as draft_editor
+from app.core_editor_draft.domain import Draft
 from app.db.base import get_db
 from app.models.admin import AdminDetails
 from app.routers import core_catalog_fields_http as native_fields
@@ -1614,8 +1615,8 @@ async def _save_editor_document(config_id: str, body: EditorDocumentInput, db: A
     from app.core_configs_catalog.native_json_view import NativeJsonEditError
 
     try:
-        result = await draft_editor.update_saved_editor_document(
-            db, str(config_id), body.expected_revision, name=body.name,
+        result = await draft_editor.save_draft(db, Draft(
+            config_id, body.expected_revision, name=body.name,
             protected_document=body.protected_document,
             inbound_changes=[item.model_dump(mode="python") for item in body.inbound_changes],
             egress_changes=[_editor_egress_change_payload(item) for item in body.egress_changes],
@@ -1626,7 +1627,7 @@ async def _save_editor_document(config_id: str, body: EditorDocumentInput, db: A
             group_policies=[item.model_dump() for item in body.group_policies],
             dns_changes=[item.model_dump() for item in body.dns_changes],
             rule_changes=[item.model_dump() for item in body.rule_changes],
-        )
+        ))
         return {**result, "editor_format": "json-v1"}
     except IntegrityError:
         await db.rollback()

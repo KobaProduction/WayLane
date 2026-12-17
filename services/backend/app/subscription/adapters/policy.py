@@ -5,7 +5,9 @@ from typing import Any
 from uuid import UUID
 
 from app.db import AsyncSession
+from app.db.base import begin_immediate_if_sqlite
 from app.db.models import Subscription, SubscriptionStatus
+from app.db.subscription_reconcile import commit_with_reconcile_intent
 from app.models.admin import AdminDetails
 from app.models.subscription_models import SubscriptionModify
 from app.operation import OperatorType
@@ -29,6 +31,7 @@ class SqlPolicy[View]:
         return self.row
 
     async def lock_and_read(self) -> PolicySnapshot:
+        await begin_immediate_if_sqlite(self.db)
         self.row = row = await self.find(self.db, self.uuid, self.admin, action="update", lock=True)
         return PolicySnapshot(
             row.policy_revision, frozenset(row.group_ids), row.expire, row.data_limit, row.hwid_limit,
@@ -56,13 +59,15 @@ class SqlPolicy[View]:
                 admin=self.admin, core_policy=True,
             )
         else:
-            await self.db.commit()
+            await commit_with_reconcile_intent(self.db)
 
     async def refresh(self) -> None:
         await self.db.refresh(self._row())
         await self.db.refresh(self._row(), ["groups"])
 
     async def reconcile(self) -> None:
+        if self.db.in_transaction():
+            await self.db.commit()  # Release an exact replay's lock, or the post-commit refresh snapshot.
         await sync_subscription_access(self._row())
 
     async def project(self) -> View:

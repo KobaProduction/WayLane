@@ -22,7 +22,7 @@ async def delete_due_subscriptions[Receipt](
 
 async def dispatch_expired_deletions[Receipt](
     delete_due: Callable[[], Awaitable[list[Receipt]]],
-    reconcile: Callable[[], Awaitable[int]],
+    reconcile: Callable[[], Awaitable[None]],
     notify: Callable[[Receipt], None],
 ) -> None:
     receipts = await delete_due()

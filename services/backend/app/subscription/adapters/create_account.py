@@ -9,8 +9,9 @@ from sqlalchemy.exc import IntegrityError
 from app import notification
 from app.db import AsyncSession
 from app.db.crud.admin import get_admin
-from app.db.crud.subscription import create_subscription
+from app.db.crud.subscription import create_subscription, refresh_and_load_subscription
 from app.db.models import Group, Subscription, SubscriptionTemplate
+from app.db.subscription_reconcile import commit_with_reconcile_intent
 from app.models.admin import AdminDetails
 from app.models.proxy import ProxyTable
 from app.models.settings import HWIDSettings
@@ -82,7 +83,9 @@ class SqlCreateAccount:
             self.db, self.groups, self.draft.proxy_settings,
         )
         try:
-            self.created = await create_subscription(self.db, self.draft, self.groups, db_admin)
+            self.created = await create_subscription(self.db, self.draft, self.groups, db_admin, commit=False)
+            await commit_with_reconcile_intent(self.db)
+            await refresh_and_load_subscription(self.db, self.created)
         except IntegrityError:
             await self.hooks.raise_error(message="Subscription already exists", code=409, db=self.db)
         except ValueError as exc:

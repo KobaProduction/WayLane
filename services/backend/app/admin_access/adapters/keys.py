@@ -1,4 +1,6 @@
 """Request-local SQL and notification adapter; only explicit issue/rotate views reveal a secret."""
+from collections.abc import Awaitable, Callable
+
 from sqlalchemy.exc import IntegrityError
 
 from app.admin_access.domain.keys import Actor, Key, KeyFailure, Kind, NewKey
@@ -7,6 +9,9 @@ from app.db.crud.admin import build_admin_details, get_admin_by_id
 from app.models.admin_role import RolePermissions
 from app.models.api_key import APIKeyCreateResponse, APIKeyResponse
 from app.notification import create_api_key, modify_api_key, remove_api_key
+from app.utils.logger import get_logger
+
+logger = get_logger("AdminAPIKeys")
 
 
 def principal(admin) -> Actor:
@@ -60,13 +65,26 @@ class SQLKeys:
                 inherit=command.inherit, permissions=command.permissions, expires=command.expires,
             )
             await self.db.commit()
-            key = self.record(row)
-            await create_api_key(self.view(key.id), self.target_names[target], self.username)
         except IntegrityError as exc:
             await self.db.rollback()
             raise KeyFailure(Kind.CONFLICT, "API key already exists") from exc
+        key = self.record(row)
         self._issued[key.id] = secret
+        await self._notify_secret_change("issuance", create_api_key, key.id, lambda: self.target_names[target])
         return key.id
+
+    async def _notify_secret_change(
+        self,
+        action: str,
+        send: Callable[[APIKeyResponse, str, str], Awaitable[None]],
+        key_id: int,
+        target: Callable[[], str],
+    ) -> None:
+        # The hash is already committed and the caller can see the secret only in this response.
+        try:
+            await send(self.view(key_id), target(), self.username)
+        except Exception:
+            logger.warning("API key %s notification failed after commit", action)
 
     async def _modified(self, row):
         await self.db.commit()
@@ -80,8 +98,12 @@ class SQLKeys:
 
     async def rotate(self, key_id: int) -> None:
         secret, row = await records.revoke_api_key(self.db, self.rows[key_id])
-        await self._modified(row)
+        await self.db.commit()
+        self.record(row)
         self._issued[key_id] = secret
+        await self._notify_secret_change(
+            "rotation", modify_api_key, key_id, lambda: row.admin.username if row.admin else "Unknown",
+        )
 
     async def remove(self, ids: list[int]) -> None:
         notices = []

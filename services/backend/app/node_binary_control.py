@@ -11,14 +11,15 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED, OperationalError as SQLiteOperationalError
 
 from fastapi import HTTPException
 from google.protobuf.json_format import MessageToDict, ParseDict
 from sqlalchemy import case, select, update
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError, TimeoutError as SQLAlchemyTimeoutError
 
 from app.controlpb import control_pb2 as pb
 from app.db.base import SessionLocal
@@ -68,6 +69,8 @@ from app.node_core_results.application import accept_result
 from app.node_core_results.domain import CoreResult
 from app.node_enrollment.domain import classic_hostname_adoption
 from app.observability.operations import emit
+from app.xray_control.domain import AgentDesired
+from app.xray_control.ports import AgentExchange
 
 PROTOCOL_VERSION = 1
 MAX_BINARY_FRAME = 2_000_000
@@ -115,6 +118,22 @@ def decode_frame(frame: bytes) -> pb.Envelope:
     return message
 
 
+def _retryable_xray_preparation_error(error: Exception, dialect: str) -> bool:
+    if isinstance(error, SQLAlchemyTimeoutError):
+        return True
+    if not isinstance(error, DBAPIError):
+        return False
+    if error.connection_invalidated:
+        return True
+    if dialect == "postgresql":
+        state = getattr(error.orig, "sqlstate", None) or getattr(error.orig, "pgcode", None)
+        return state in {"40001", "40P01", "55P03"}
+    if dialect == "sqlite" and isinstance(error.orig, SQLiteOperationalError):
+        code = getattr(error.orig, "sqlite_errorcode", None)
+        return isinstance(code, int) and (code & 0xFF) in {SQLITE_BUSY, SQLITE_LOCKED}
+    return False
+
+
 async def check_agent(node_uuid: str, secret: str) -> None:
     if not secret or len(secret) > 128 or secret.startswith("wl_agent_"):
         raise HTTPException(401, "Invalid node credential")
@@ -147,13 +166,22 @@ class BlazeSyncAttempt:
 
 
 class AgentBinarySession:
-    def __init__(self, node_uuid: str, secret: str):
+    def __init__(
+        self, node_uuid: str, secret: str, *, xray_exchange: Callable[..., AgentExchange] | None = None,
+    ):
+        if xray_exchange is None:
+            # Keep internal direct-session callers working without importing the router package.
+            from app.xray_resources.adapters import sql_agent_exchange
+
+            xray_exchange = sql_agent_exchange
+        self._xray_exchange = xray_exchange
         self.node_uuid = node_uuid
         self._secret = secret
         self._started = False
         self._report_xray_state = True
         self._last_xray_state = None
         self._last_sent_generation = 0
+        self._xray_preparation_retry_generation: int | None = None
         self._last_sent_awg_generation = 0
         self._last_sent_blaze_generation = 0
         self._blaze_report: tuple[int, BlazeAccessReport, float] | None = None
@@ -602,6 +630,19 @@ class AgentBinarySession:
         ))
         self._blaze_sync = BlazeSyncAttempt(key, report.revision, time.monotonic(), sync_id)
 
+    async def _xray_retry_is_current(self, generation: int, action: str) -> bool:
+        # A retry must not reuse the previous poll's transaction or authorization
+        # if a newer generation or revocation landed while preparing this one.
+        fields = node_agent_xray_desired.c
+        async with SessionLocal() as db:
+            current = (await db.execute(select(fields.generation, fields.action).where(
+                fields.node_uuid == self.node_uuid,
+            ))).one_or_none()
+        if current is None or tuple(current) != (generation, action):
+            return False
+        await check_agent(self.node_uuid, self._secret)
+        return True
+
     async def push_desired(self) -> None:
         if not self._started:
             return
@@ -629,15 +670,23 @@ class AgentBinarySession:
                      desired_generation=state[0], applied_generation=state[1], runtime_status=state[2])
                 self._last_xray_state = state
                 self._report_xray_state = False
-            if xray and xray["generation"] > self._last_sent_generation:
-                from app.routers.node_xray_resources import agent_tls_material, materialize_node_xray_config
-
+            generation = int(xray["generation"]) if xray else 0
+            retrying = generation == self._xray_preparation_retry_generation
+            if not retrying:
+                self._xray_preparation_retry_generation = None
+            if xray and generation > self._last_sent_generation:
+                retry_later = False
                 # Decrypt managed presets only into this authenticated WSS frame.
                 # Fail closed and report a sanitized error if a stored binding
                 # becomes inconsistent; never send half-hydrated credentials.
                 prepared = None
                 try:
-                    runtime_config = await materialize_node_xray_config(db, self.node_uuid, xray)
+                    exchange = self._xray_exchange(db)
+                    desired = AgentDesired(
+                        xray["generation"], xray["applied_generation"], xray["action"], xray["image_version"],
+                        xray["region"], xray["source_core_id"], xray["config"],
+                    )
+                    runtime_config = await exchange.compose_config(self.node_uuid, desired)
                     prepared = {
                         "configured": True,
                         "generation": xray["generation"],
@@ -646,7 +695,7 @@ class AgentBinarySession:
                         "image_version": xray["image_version"],
                         "region": xray["region"] or "",
                         "config": runtime_config,
-                        "tls_certificates": await agent_tls_material(db, self.node_uuid),
+                        "tls_certificates": await exchange.certificates(self.node_uuid),
                     }
                 except Exception as exc:
                     logger.warning(
@@ -657,28 +706,41 @@ class AgentBinarySession:
                     # statement. A status update without rollback raises a
                     # second exception and tears down the WSS publisher.
                     await db.rollback()
-                    await db.execute(
-                        update(node_agent_xray_desired)
-                        .where(
-                            node_agent_xray_desired.c.node_uuid == self.node_uuid,
-                            node_agent_xray_desired.c.generation == xray["generation"],
-                        ).values(
-                            runtime_status="error",
-                            last_error="Saved Xray Core preset cannot be prepared; reapply after repair",
-                            reported_at=datetime.now(UTC),
+                    dialect = db.bind.dialect.name if db.bind is not None else ""
+                    retry_later = not retrying and _retryable_xray_preparation_error(exc, dialect)
+                    if retry_later:
+                        # One retry on the next authenticated poll. Keep no private
+                        # payload and do not claim this generation was queued.
+                        self._xray_preparation_retry_generation = generation
+                    else:
+                        changed = await SQLResultStore(db).fail_xray_preparation(
+                            self.node_uuid, generation, xray["runtime_status"],
                         )
-                    )
-                    await db.commit()
-                    emit("node.xray.delivery", node_uuid=self.node_uuid,
-                         generation=xray["generation"], outcome="prepare_failed")
+                        if changed:
+                            await db.commit()
+                            emit("node.xray.delivery", node_uuid=self.node_uuid,
+                                 generation=generation, outcome="prepare_failed")
+                        else:
+                            await db.rollback()
+                frame = None
                 if prepared is not None:
-                    await self.outgoing.put(new_message(
+                    frame = new_message(
                         "desired", self.node_uuid, core_id=CORE_ID,
-                        generation=int(xray["generation"]), operation=xray["action"], payload=prepared,
-                    ))
-                    emit("node.xray.delivery", node_uuid=self.node_uuid,
-                         generation=xray["generation"], outcome="queued")
-                self._last_sent_generation = int(xray["generation"])
+                        generation=generation, operation=xray["action"], payload=prepared,
+                    )
+                    if retrying:
+                        # Materialization above is read-only. Return its connection
+                        # before the fresh fence, including with a one-slot pool.
+                        await db.rollback()
+                        if not await self._xray_retry_is_current(generation, xray["action"]):
+                            frame = None
+                if frame is not None:
+                    await self.outgoing.put(frame)
+                if not retry_later:
+                    self._last_sent_generation = generation
+                    self._xray_preparation_retry_generation = None
+                if frame is not None:
+                    emit("node.xray.delivery", node_uuid=self.node_uuid, generation=generation, outcome="queued")
 
             # Replaceable Node lifecycle is an independent operator-owned lane.
             # Never re-install the outer stable Agent or restart Xray siblings.

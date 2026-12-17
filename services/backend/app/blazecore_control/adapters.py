@@ -92,7 +92,7 @@ class SQLBlazeState:
 
     async def certificate_revision(self, preset_id, host):
         try:
-            cert, _ = await load_certificate(self.db, str(preset_id), host)
+            cert, _ = await load_certificate(self.db, str(preset_id), host, for_binding=True)
         except ValueError as exc:
             raise InvalidSelection("TLS preset does not provide a valid certificate for the hostname") from exc
         return cert["revision"]

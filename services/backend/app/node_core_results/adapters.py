@@ -6,6 +6,7 @@ from sqlalchemy import select, update
 
 from app.db.base import begin_immediate_if_sqlite
 from app.db.models import node_agent_awg_desired, node_agent_blazecore_desired, node_agent_xray_desired
+from app.db.xray_desired import compare_write
 from app.node_core_results.domain import Current
 from app.node_events import append_node_event
 
@@ -28,10 +29,26 @@ class SQLResultStore:
         return Current(row.generation, row.applied_generation, row.action) if row is not None else None
 
     async def write(self, result, applied):
+        values = {"applied_generation": applied.generation, "runtime_status": result.status,
+                  "last_error": applied.last_error, "reported_at": datetime.now(UTC)}
+        if result.core == "xray":
+            if result.status not in {"running", "stopped"}:
+                # A nonterminal report cannot roll back a same-generation success.
+                values.pop("applied_generation")
+            return await compare_write(self.db, result.node, result.generation, values)
         table = TABLES[result.core]
         stmt = update(table).where(table.c.node_uuid == result.node, table.c.generation == result.generation)
-        await self.db.execute(stmt.values(applied_generation=applied.generation, runtime_status=result.status,
-                                          last_error=applied.last_error, reported_at=datetime.now(UTC)))
+        return (await self.db.execute(stmt.values(**values))).rowcount == 1
+
+    async def fail_xray_preparation(self, node: str, generation: int, observed_status: str) -> bool:
+        return await compare_write(self.db, node, generation, {
+            "runtime_status": "error",
+            "last_error": "Saved Xray Core preset cannot be prepared; reapply after repair",
+            "reported_at": datetime.now(UTC),
+        }, expected_runtime_status=observed_status)
+
+    async def rollback(self):
+        await self.db.rollback()
 
     async def publish_event(self, result):
         await append_node_event(self.db, result.node, kind=f"{result.core}_result", core_id=result.core_id,

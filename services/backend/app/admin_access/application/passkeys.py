@@ -1,6 +1,15 @@
-"""Retain ceremony ordering without WebAuthn bytes or cryptographic operations."""
-from app.admin_access.domain.passkeys import PasskeyLoginDenied, require_passkey_account
-from app.admin_access.ports import PasskeyLogin, PasskeyRegistration
+"""Passkey ceremonies and removal without coupling to the vault or HTTP."""
+
+from collections.abc import Callable
+
+from app.admin_access.domain.passkeys import (
+    PasskeyLoginDenied,
+    PasskeyNotFound,
+    PasskeyOwnerNotFound,
+    authorize_target,
+    require_passkey_account,
+)
+from app.admin_access.ports import PasskeyLogin, PasskeyRegistration, PasskeyRemoval
 
 
 async def authenticate_passkey[View](port: PasskeyLogin[View], *, named: bool) -> View:
@@ -21,3 +30,24 @@ async def register_passkey(port: PasskeyRegistration, admin_id: int) -> None:
     await port.consume_challenge(admin_id)
     port.verify()
     await port.commit_credential()
+
+
+async def remove_passkey(
+    port: PasskeyRemoval, *, actor_id: int | None, passkey_id: int,
+    enforce_other: Callable[[], None], target_id: int | None = None,
+) -> None:
+    if target_id is not None:
+        authorize_target(actor_id, target_id, enforce_other=enforce_other)
+        if not await port.admin_exists(target_id):
+            raise PasskeyOwnerNotFound
+    owner_id = target_id if target_id is not None else actor_id
+    if owner_id is None:
+        raise PasskeyNotFound
+
+    try:
+        if not await port.delete_owned(owner_id, passkey_id):
+            raise PasskeyNotFound
+        await port.commit()
+    except Exception:
+        await port.rollback()
+        raise

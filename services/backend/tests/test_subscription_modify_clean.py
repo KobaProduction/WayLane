@@ -17,6 +17,7 @@ def make_port(core_changed):
     port.prepare = AsyncMock()
     port.status.return_value = "active"
     port.write = AsyncMock()
+    port.commit = AsyncMock()
     port.project = AsyncMock(return_value="view")
     return port
 
@@ -31,8 +32,9 @@ async def test_modify_does_not_duplicate_core_dispatch(core_policy, changed, red
     assert [call[0] for call in port.mock_calls] == [
         "require_authority", "require_manual_access", "signature", "prepare",
         "require_authority", "status", "write", *([] if core_policy else ["signature"]),
-        "project", "notify",
+        "commit", "project", "notify",
     ]
+    port.commit.assert_awaited_once_with(redistribute=redistribute, core_policy=core_policy)
     port.project.assert_awaited_once_with(redistribute=redistribute)
     port.notify.assert_called_once_with("view", old_status="active")
 
@@ -44,6 +46,7 @@ async def test_modify_aborted_write_never_projects_or_notifies():
     with pytest.raises(ValueError, match="aborted"):
         await modify_account(port, skip_role_limits=True, core_policy=False)
     port.require_manual_access.assert_not_awaited()
+    port.commit.assert_not_awaited()
     port.project.assert_not_awaited()
     port.notify.assert_not_called()
 

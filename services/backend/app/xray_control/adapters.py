@@ -1,24 +1,22 @@
 """Use the existing Xray SQL state, document validation and secret hydration boundaries."""
 
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 
 from pydantic import ValidationError
-from sqlalchemy import insert, select, update
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import begin_immediate_if_sqlite
-from app.db.models import node_agent_registrations, node_agent_xray_desired
+from app.db.crud.core import lock_core_config_for_projection
+from app.db.models import CoreConfig, node_agent_registrations, node_agent_xray_desired
+from app.db.xray_desired import compare_write, insert_initial
 from app.node_subscription_desired import (
     ManagedSubscriptionError,
     managed_inbound_tags,
     validate_managed_inbound_baseline,
 )
 from app.operation.core_presets import CorePresetError
-from app.routers.node_xray_resources import (
-    agent_tls_material,
-    editor_core_json,
-    materialize_node_xray_config,
-    node_facing_editor_core_json,
-)
 from app.xray_control.domain import AgentDesired, Current, InvalidConfiguration, Node, SavedProfile, StateConflict
 
 
@@ -54,20 +52,32 @@ class SQLControlState:
         row = (await self.db.execute(query)).mappings().one_or_none()
         return dict(row) if row is not None else None
 
-    async def write_and_commit(self, node, queued, *, exists):
-        table = node_agent_xray_desired
-        query = update(table).where(table.c.node_uuid == node) if exists else insert(table).values(node_uuid=node)
-        await self.db.execute(query.values(
-            generation=queued.generation, action=queued.action, image_version=queued.image, config=queued.config,
-            region=queued.region, source_core_id=queued.source, runtime_status="pending", last_error=None,
-            updated_at=datetime.now(UTC),
-        ))
+    async def write_and_commit(self, node, queued, *, expected_generation):
+        values = {
+            "generation": queued.generation, "action": queued.action, "image_version": queued.image,
+            "config": queued.config, "region": queued.region, "source_core_id": queued.source,
+            "runtime_status": "pending", "last_error": None, "updated_at": datetime.now(UTC),
+        }
+        changed = (await insert_initial(self.db, node, values) if expected_generation is None
+                   else await compare_write(self.db, node, expected_generation, values))
+        if not changed:
+            await self.db.rollback()
+            return False
         await self.db.commit()
+        return True
 
 
 class SQLProfileGuard:
-    def __init__(self, db, validate_deploy):
+    def __init__(
+        self,
+        db: AsyncSession,
+        validate_deploy: Callable[[str | None, dict], str | None],
+        *,
+        read_saved: Callable[[AsyncSession, int], Awaitable[tuple[CoreConfig, dict]]],
+        hydrate_saved: Callable[[AsyncSession, int, dict], Awaitable[dict]],
+    ):
         self.db, self.validate_deploy = db, validate_deploy
+        self.read_saved, self.hydrate_saved = read_saved, hydrate_saved
 
     async def raw(self, node, config):
         tags = await managed_inbound_tags(self.db, node)
@@ -78,11 +88,15 @@ class SQLProfileGuard:
 
     async def saved(self, request):
         try:
-            core, public = await editor_core_json(self.db, request.core)
+            # Keep the refreshed ORM row referenced while building the public profile.
+            locked = await lock_core_config_for_projection(self.db, request.core, shared=True)
+            if locked is None:
+                raise ValueError("Saved Xray Core Editor profile not found")
+            core, public = await self.read_saved(self.db, locked.id)
             validate_managed_inbound_baseline(public, await managed_inbound_tags(self.db, request.node))
             image = self.validate_deploy(request.image, public)
             # Validate the protected template, then discard the hydrated private projection.
-            await node_facing_editor_core_json(self.db, core.id, public)
+            await self.hydrate_saved(self.db, core.id, public)
         except ValidationError as exc:
             raise InvalidConfiguration("Saved Xray Core Editor profile failed validation") from exc
         except (ValueError, CorePresetError) as exc:
@@ -91,10 +105,17 @@ class SQLProfileGuard:
 
 
 class SQLAgentExchange:
-    """Direct helper SQL. Never used by the binary session or the public admin query."""
+    """SQL for direct Agent exchange and authenticated binary materialization."""
 
-    def __init__(self, db):
+    def __init__(
+        self,
+        db: AsyncSession,
+        *,
+        hydrate_desired: Callable[[AsyncSession, str, dict], Awaitable[dict | None]],
+        read_certificates: Callable[[AsyncSession, str], Awaitable[list[dict]]],
+    ):
         self.db = db
+        self.hydrate_desired, self.read_certificates = hydrate_desired, read_certificates
 
     async def desired(self, node):
         fields = node_agent_xray_desired.c
@@ -104,12 +125,12 @@ class SQLAgentExchange:
         return AgentDesired(*row) if row is not None else None
 
     async def compose_config(self, node, desired):
-        return await materialize_node_xray_config(self.db, node, {
+        return await self.hydrate_desired(self.db, node, {
             "config": desired.saved_config, "source_core_id": desired.source_core,
         })
 
     async def certificates(self, node):
-        return await agent_tls_material(self.db, node)
+        return await self.read_certificates(self.db, node)
 
     async def lock(self):
         await begin_immediate_if_sqlite(self.db)
@@ -122,8 +143,12 @@ class SQLAgentExchange:
         return (row.generation, row.applied_generation) if row is not None else None
 
     async def record_and_commit(self, report, applied, error):
-        table = node_agent_xray_desired
-        await self.db.execute(update(table).where(table.c.node_uuid == report.node).values(
-            applied_generation=applied, runtime_status=report.status, last_error=error, reported_at=datetime.now(UTC),
-        ))
+        values = {"runtime_status": report.status, "last_error": error, "reported_at": datetime.now(UTC)}
+        if report.status != "error":
+            values["applied_generation"] = applied
+        changed = await compare_write(self.db, report.node, report.generation, values)
+        if not changed:
+            await self.db.rollback()
+            return False
         await self.db.commit()
+        return True

@@ -16,9 +16,10 @@ from app.db.models import Subscription
 from app.models.admin import AdminDetails
 from app.models.proxy import ProxyTable
 from app.models.subscription_models import SubscriptionNotificationResponse
+from app.node_subscription_desired import managed_xray_admission
 from app.subscription.application.selected_accounts import AccountRef, AccountView
 from app.subscription.entitlements import is_core_managed
-from app.subscription_delivery import remove_subscription as remove_from_nodes, sync_subscriptions
+from app.subscription_delivery import nudge_subscription_reconcile
 from app.utils.logger import get_logger
 from config import usage_settings
 
@@ -37,7 +38,10 @@ class SqlSelectedAccounts:
         self.views: dict[UUID, SubscriptionNotificationResponse] = {}
 
     async def select(self, ids: list[UUID], action: str) -> list[AccountRef]:
-        self.rows = await self.select_visible(self.db, ids, self.admin, load_usage_logs=action == "delete", scope_action=action)
+        self.rows = await self.select_visible(
+            self.db, ids, self.admin, load_usage_logs=action == "delete", scope_action=action,
+            lock_status=action in {"revoke_sub", "reset_usage"},
+        )
         return [AccountRef(row.uuid, row.status, action == "reset_usage" and is_core_managed(row)) for row in self.rows]
 
     async def snapshot_before_delete(self) -> None:
@@ -45,16 +49,18 @@ class SqlSelectedAccounts:
 
     async def delete(self) -> None:
         await remove_subscriptions(self.db, self.rows)
+        if self.rows:
+            await nudge_subscription_reconcile()
 
     async def removed(self, uuid: UUID) -> None:
         user = self.views[uuid]
-        await remove_from_nodes(user)
         asyncio.create_task(notification.remove_subscription(user, self.admin))
         logger.info(f'Subscription "{uuid}" with id "{uuid}" deleted by admin "{self.admin.username}"')
 
     async def reset_usage(self) -> None:
         self.rows = await bulk_reset_subscription_data_usage(
-            self.db, self.rows, clean_chart_data=usage_settings.reset_user_usage_clean_chart_data
+            self.db, self.rows, clean_chart_data=usage_settings.reset_user_usage_clean_chart_data,
+            admission=managed_xray_admission,
         )
 
     async def rotate_access(self) -> None:
@@ -62,7 +68,8 @@ class SqlSelectedAccounts:
         self.rows = await bulk_revoke_subscription_sub(self.db, self.rows, proxy_settings_by_subscription_uuid=settings)
 
     async def sync_and_project(self) -> list[AccountView]:
-        await sync_subscriptions(self.rows)
+        if self.rows:
+            await nudge_subscription_reconcile()
         views = [await self.project(row) for row in self.rows]
         self.views = {view.uuid: view for view in views}
         return [AccountView(view.uuid, view.status) for view in views]

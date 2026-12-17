@@ -10,7 +10,7 @@ from app.db.models import Subscription
 from app.models.admin import AdminDetails
 from app.models.proxy import ProxyTable
 from app.models.subscription_models import SubscriptionNotificationResponse
-from app.subscription_delivery import remove_subscription as remove_from_nodes
+from app.subscription_delivery import nudge_subscription_reconcile
 from app.utils.logger import get_logger
 
 logger = get_logger("subscription-operation")
@@ -21,10 +21,9 @@ class SqlSingleLifecycle:
         self, db: AsyncSession, row: Subscription, admin: AdminDetails, *,
         project: Callable[..., Awaitable[SubscriptionNotificationResponse]],
         prepare_revoked: Callable[[AsyncSession, Subscription], Awaitable[ProxyTable]],
-        reconcile: Callable[[Subscription], Awaitable[SubscriptionNotificationResponse]],
     ):
         self.db, self.row, self.admin = db, row, admin
-        self.project, self.prepare_revoked, self.sync = project, prepare_revoked, reconcile
+        self.project, self.prepare_revoked = project, prepare_revoked
         self.proxy_settings: ProxyTable | None = None
 
     async def before_delete(self) -> SubscriptionNotificationResponse:
@@ -33,8 +32,8 @@ class SqlSingleLifecycle:
     async def delete(self) -> None:
         await remove_subscription(self.db, self.row)
 
-    async def withdraw(self, view: SubscriptionNotificationResponse) -> None:
-        await remove_from_nodes(view)
+    async def withdraw(self, _view: SubscriptionNotificationResponse) -> None:
+        await nudge_subscription_reconcile()
 
     def notify_removed(self, view: SubscriptionNotificationResponse) -> None:
         asyncio.create_task(notification.remove_subscription(view, self.admin))
@@ -48,7 +47,8 @@ class SqlSingleLifecycle:
         self.row = await revoke_subscription_sub(db=self.db, db_user=self.row, proxy_settings=self.proxy_settings.dict())
 
     async def reconcile(self) -> SubscriptionNotificationResponse:
-        return await self.sync(self.row)
+        await nudge_subscription_reconcile()
+        return await self.project(self.row)
 
     def notify_reissued(self, view: SubscriptionNotificationResponse) -> None:
         asyncio.create_task(notification.subscription_access_revoked(view, self.admin))

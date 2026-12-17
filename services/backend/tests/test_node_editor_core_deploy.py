@@ -188,9 +188,17 @@ def test_proxy_exposure_fails_closed_without_credentials():
         validate_local_proxy_exposure(public)
 
 
-def test_assigned_profile_cannot_be_deleted_without_reassigning(tmp_path):
-    from app.operation import OperatorType
-    from app.operation.core import CoreOperation
+def test_assigned_profile_cannot_be_deleted_without_reassigning(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.operation import core as core_operation
+    from app.routers import core as core_api
+
+    monkeypatch.setattr(core_operation.core_manager, "remove_core", AsyncMock())
+    monkeypatch.setattr(core_operation.CoreOperation, "_refresh_hosts_from_db", AsyncMock())
+    monkeypatch.setattr(core_operation.notification, "remove_core", AsyncMock())
+    admin = SimpleNamespace(username="local-test")
 
     async def run():
         engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/core-guard.db")
@@ -204,30 +212,40 @@ def test_assigned_profile_cannot_be_deleted_without_reassigning(tmp_path):
                 await db.execute(update(node_agent_registrations).where(
                     node_agent_registrations.c.node_uuid == str(uid)
                 ).values(capabilities=["xray.protobuf.binary"]))
+                db.add(CoreConfig(name="protected default", config=local_socks(), type=CoreType.xray))
+                await db.flush()
                 core = CoreConfig(name="test bind", config=local_socks(), type=CoreType.xray)
                 db.add(core)
                 await db.commit()
                 core_id = core.id
-                operator = CoreOperation(operator_type=OperatorType.API)
-                await operator._ensure_editor_core_not_bound(db, [core_id])
-                await deploy_editor_core(uid, EditorCoreDeployInput(core_id=core_id, expected_generation=0),
-                                         db=db, _=object())
-                with pytest.raises(HTTPException) as blocked:
-                    await operator._ensure_editor_core_not_bound(db, [core_id])
+                await deploy_editor_core(
+                    uid, EditorCoreDeployInput(core_id=core_id, expected_generation=0), db=db, _=object(),
+                )
+                with pytest.raises(HTTPException, match="assigned to an autonomous Node") as blocked:
+                    await core_api.delete_core_config(core_id, db=db, admin=admin)
                 assert blocked.value.status_code == 409
-                await db.rollback()
-                # Replacing the runtime config clears the persisted profile
-                # reference without deleting the editor's stored definition.
-                await set_desired_xray(uid, XrayDesiredInput(action="deploy", config=local_socks()),
-                                       db=db, _=object())
-                await operator._ensure_editor_core_not_bound(db, [core_id])
+                assert await db.get(CoreConfig, core_id) is not None
+                core_operation.core_manager.remove_core.assert_not_awaited()
+
+                # Replacing the runtime clears the persisted source and permits the real delete.
+                await set_desired_xray(uid, XrayDesiredInput(action="deploy", config=local_socks()), db=db, _=object())
+                cleared = await db.scalar(select(node_agent_xray_desired.c.source_core_id).where(
+                    node_agent_xray_desired.c.node_uuid == str(uid),
+                ))
+                assert cleared is None
+                await core_api.delete_core_config(core_id, db=db, admin=admin)
+                assert await db.get(CoreConfig, core_id) is None
+                core_operation.core_manager.remove_core.assert_awaited_once_with(core_id)
         finally:
             await engine.dispose()
+
     asyncio.run(run())
 
 
 def test_saved_core_editor_save_and_restart_use_only_wss_generations(tmp_path):
     """A Core Editor save updates approved running Nodes, not stopped Nodes."""
+    from app.models.admin import AdminDetails, AdminRoleData
+    from app.models.admin_role import RolePermissions
     from app.routers.core import restart_core
     from app.routers.node_xray_resources import queue_assigned_editor_cores
 
@@ -281,7 +299,11 @@ def test_saved_core_editor_save_and_restart_use_only_wss_generations(tmp_path):
                 assert reconfigured["generation"] == 3 and reconfigured["action"] == "reconfigure"
                 await agent_xray_report(XrayReport(node_uuid=UUID(nodes[0]["node_uuid"]),
                     generation=3, status="running"), x_node_secret=nodes[0]["node_token"], db=db)
-                await restart_core(core_id, admin=object(), db=db)
+                admin = AdminDetails(
+                    id=1, username="local-node-operator",
+                    role=AdminRoleData(permissions=RolePermissions.model_validate({"nodes": {"update_core": True}})),
+                )
+                await restart_core(core_id, admin=admin, db=db)
                 restarted = (await db.execute(select(node_agent_xray_desired).where(
                     node_agent_xray_desired.c.node_uuid == nodes[0]["node_uuid"]
                 ))).mappings().one()

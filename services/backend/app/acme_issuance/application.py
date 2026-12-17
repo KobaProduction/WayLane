@@ -60,12 +60,18 @@ class Issuance:
         if previous is None:
             await publisher.create_preset(preset_id, requested.name, certificate)
         elif previous.fingerprint_sha256 != certificate.fingerprint_sha256:
-            await publisher.rotate_preset(preset_id, previous.revision + 1, self.clock(), certificate)
+            await self._rotate(publisher, preset_id, previous.revision + 1, certificate)
         await publisher.stage_ready(
             claim.order_id, preset_id, certificate.encrypted_state, certificate.not_after - ACME_RENEW_BEFORE,
         )
         await publisher.commit()
-        await publisher.after_publication(preset_id)
+
+    async def _rotate(
+        self, publisher: AcmePublisher, preset_id: str, revision: int, certificate: IssuedCertificate,
+    ) -> None:
+        now = self.clock()
+        await publisher.rotate_preset(preset_id, revision, now, certificate)
+        await publisher.stage_refresh(preset_id, now)
 
     async def due(self) -> list[str]:
         now = self.clock()

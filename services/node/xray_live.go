@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"reflect"
 	"sort"
 	"time"
@@ -314,151 +313,26 @@ func applyXrayLive(ctx context.Context, socket, dir string, current xrayLocalSta
 	if len(nextInbound) > 128 || len(nextOutbound) > 128 {
 		return errors.New("too many Xray handler changes")
 	}
-	// All candidate documents live in the same read-only mount as config.json.
-	// No arbitrary CLI commands/ports/paths are accepted from the panel.
-	fileIndex := 0
-	makeFile := func(kind string, value json.RawMessage) (string, error) {
-		fileIndex++
-		path, err := privateXrayFile(dir, fmt.Sprintf("live-%d-%d.json", desired.Generation, fileIndex))
-		if err != nil {
-			return "", err
-		}
-		payload, err := json.Marshal(map[string]json.RawMessage{kind: json.RawMessage("[" + string(value) + "]")})
-		if err != nil {
-			return "", err
-		}
-		if err := writePrivateFile(path, payload); err != nil {
-			return "", err
-		}
-		return "/etc/waylane-xray/" + filepath.Base(path), nil
-	}
-	api := func(args ...string) error {
-		call := append([]string{"exec", xrayChildName, "/usr/local/bin/xray", "api"}, args...)
-		return dockerXray(ctx, socket, 12*time.Second, call...)
-	}
+	// Use only the private child API and the fixed read-only config mount.
 	target := xrayControlTarget(address)
-	base := []string{"-s", target}
-	// Undo is local and bounded. If an API mutation fails, best-effort
-	// reverse actions restore the preceding active router/handlers.
-	var undos []func() error
-	rollback := func(trigger error) error {
-		failed := false
-		for i := len(undos) - 1; i >= 0; i-- {
-			if undos[i]() != nil {
-				failed = true
-			}
-		}
-		if failed {
-			return fmt.Errorf("live Xray change failed and rollback needs operator inspection: %w", trigger)
-		}
-		return fmt.Errorf("live Xray change rolled back: %w", trigger)
+	run := func(callCtx context.Context, args ...string) error {
+		call := append([]string{"exec", xrayChildName, "/usr/local/bin/xray", "api"}, args...)
+		return dockerXray(callCtx, socket, 12*time.Second, call...)
 	}
-	// Pre-stage all files and apply handler changes deterministically.
-	// This changes only the relevant listeners; the Xray process stays alive.
-	for _, kind := range []string{"outbound", "inbound"} {
-		older, newer := oldOutbound, nextOutbound
-		remove, add := "rmo", "ado"
-		if kind == "inbound" {
-			older, newer = oldInbound, nextInbound
-			remove, add = "rmi", "adi"
+	stage := newXrayLiveStager(dir, desired.Generation)
+	return runXrayLiveChange(ctx, func() ([]xrayLiveStep, error) {
+		plan := xrayLivePlan{target: target, stage: stage}
+		if err := plan.handlers("outbounds", "rmo", "ado", oldOutbound, nextOutbound); err != nil {
+			return nil, err
 		}
-		tags := map[string]bool{}
-		for k := range older {
-			tags[k] = true
+		if err := plan.handlers("inbounds", "rmi", "adi", oldInbound, nextInbound); err != nil {
+			return nil, err
 		}
-		for k := range newer {
-			tags[k] = true
-		}
-		ordered := make([]string, 0, len(tags))
-		for k := range tags {
-			ordered = append(ordered, k)
-		}
-		sort.Strings(ordered)
-		for _, tag := range ordered {
-			before, after := older[tag], newer[tag]
-			if sameJSON(before, after) {
-				continue
-			}
-			if kind == "inbound" && len(before) > 0 && len(after) > 0 {
-				protocol, removals, additions, usersOnly := usersOnlyDelta(before, after)
-				if usersOnly && protocol != "" {
-					// Revoke/rotate specific user identities without bringing
-					// down the inbound listener or existing other users.
-					for _, user := range removals {
-						var identity struct {
-							Email string `json:"email"`
-						}
-						_ = json.Unmarshal(user, &identity)
-						if err := api("rmu", "-s", target, "-tag="+tag, identity.Email); err != nil {
-							return rollback(err)
-						}
-						// Re-adding the old account is a private file-backed op.
-						file, err := makeFile("inbounds", makeUserDeltaInbound(before, user))
-						if err != nil {
-							return rollback(err)
-						}
-						undos = append(undos, func() error { return api("adu", "-s", target, file) })
-					}
-					for _, user := range additions {
-						file, err := makeFile("inbounds", makeUserDeltaInbound(after, user))
-						if err != nil {
-							return rollback(err)
-						}
-						if err := api("adu", "-s", target, file); err != nil {
-							return rollback(err)
-						}
-						var identity struct {
-							Email string `json:"email"`
-						}
-						_ = json.Unmarshal(user, &identity)
-						undos = append(undos, func() error { return api("rmu", "-s", target, "-tag="+tag, identity.Email) })
-					}
-					continue
-				}
-			}
-			// Current API commands accept either tag for remove or one
-			// Xray config file for add. Pass the *tag*, not kind.
-			if len(before) > 0 {
-				// Prepare the original handler before changing active state.
-				oldFile, err := makeFile(map[string]string{"inbound": "inbounds", "outbound": "outbounds"}[kind], before)
-				if err != nil {
-					return rollback(err)
-				}
-				if err := api(append(append([]string{remove}, base...), tag)...); err != nil {
-					return rollback(err)
-				}
-				undos = append(undos, func() error { return api(append(append([]string{add}, base...), oldFile)...) })
-			}
-			if len(after) > 0 {
-				newFile, err := makeFile(map[string]string{"inbound": "inbounds", "outbound": "outbounds"}[kind], after)
-				if err != nil {
-					return rollback(err)
-				}
-				if err := api(append(append([]string{add}, base...), newFile)...); err != nil {
-					return rollback(err)
-				}
-				undos = append(undos, func() error { return api(append(append([]string{remove}, base...), tag)...) })
+		if !sameJSON(old["routing"], next["routing"]) {
+			if err := plan.routing(newRuntime); err != nil {
+				return nil, err
 			}
 		}
-	}
-	if !sameJSON(old["routing"], next["routing"]) {
-		path, err := privateXrayFile(dir, fmt.Sprintf("live-route-%d.json", desired.Generation))
-		if err != nil {
-			return rollback(err)
-		}
-		if err := writePrivateFile(path, newRuntime); err != nil {
-			return rollback(err)
-		}
-		if err := api(append(append([]string{"adrules"}, base...), "/etc/waylane-xray/"+filepath.Base(path))...); err != nil {
-			return rollback(err)
-		}
-		// Original config is readable from the original file.
-		undos = append(undos, func() error {
-			return api(append(append([]string{"adrules"}, base...), "/etc/waylane-xray/config.json")...)
-		})
-	}
-	if err := writePrivateFile(configFile, newRuntime); err != nil {
-		return rollback(err)
-	}
-	return nil
+		return plan.steps, nil
+	}, run, func() error { return writePrivateFile(configFile, newRuntime) })
 }

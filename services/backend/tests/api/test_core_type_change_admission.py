@@ -9,7 +9,7 @@ from sqlalchemy import delete, select
 from app.db.core_presets import core_preset_bindings
 from app.db.models import CoreConfig, node_agent_registrations, node_agent_xray_desired
 from app.utils.crypto import generate_wireguard_keypair
-from tests.api import TestSession, client
+from tests.api import IS_SQLITE, TestSession, client
 from tests.api.helpers import auth_headers, create_core, delete_core, unique_name
 from tests.test_core_presets import core_example, sample_private
 
@@ -157,3 +157,62 @@ def test_unbound_profile_can_change_to_a_valid_type(access_token):
         assert not after[4] and not after[5]
     finally:
         delete_core(access_token, core_id)
+
+
+def editor_versions(headers, core_id):
+    response = client.get(f"/api/cores/history/xray/{core_id}", headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def revise_profile(headers, core, label):
+    response = update_core(
+        headers, core["id"], type="xray", config=core_example(),
+        name=unique_name(label), expected_revision=core["revision"],
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["revision"] == core["revision"] + 1
+
+
+@pytest.mark.skipif(not IS_SQLITE, reason="SQLite reuses the highest deleted Core rowid")
+@pytest.mark.parametrize("bulk", [False, True], ids=["single", "bulk"])
+def test_deleted_core_history_cannot_reattach_to_reused_id(access_token, monkeypatch, bulk):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+    headers = auth_headers(access_token)
+    owned_ids = set()
+    try:
+        retained = create_core(access_token, config=core_example(), name=unique_name("retained"))
+        owned_ids.add(retained["id"])
+        revise_profile(headers, retained, "retained_revision")
+        retained_versions = editor_versions(headers, retained["id"])
+        assert [row["revision"] for row in retained_versions] == [1]
+
+        retired = create_core(access_token, config=core_example(), name=unique_name("retired"))
+        retired_id = retired["id"]
+        owned_ids.add(retired_id)
+        revise_profile(headers, retired, "retired_revision")
+        assert [row["revision"] for row in editor_versions(headers, retired_id)] == [1]
+
+        if bulk:
+            response = client.post("/api/cores/bulk/delete", json={"ids": [retired_id]}, headers=headers)
+            assert response.status_code == 200, response.text
+        else:
+            response = client.delete(f"/api/core/{retired_id}", headers=headers)
+            assert response.status_code == 204, response.text
+        owned_ids.remove(retired_id)
+        assert editor_versions(headers, retired_id) == []
+        assert editor_versions(headers, retained["id"]) == retained_versions
+
+        replacement = create_core(access_token, config=core_example(), name=unique_name("replacement"))
+        owned_ids.add(replacement["id"])
+        assert replacement["id"] == retired_id
+        assert editor_versions(headers, replacement["id"]) == []
+        revise_profile(headers, replacement, "replacement_revision")
+        assert [row["revision"] for row in editor_versions(headers, replacement["id"])] == [1]
+        draft = client.get(f"/api/cores/history/xray/{replacement['id']}/1/draft", headers=headers)
+        assert draft.status_code == 200, draft.text
+        assert draft.json()["name"] == replacement["name"]
+        assert editor_versions(headers, retained["id"]) == retained_versions
+    finally:
+        for core_id in sorted(owned_ids, reverse=True):
+            delete_core(access_token, core_id)

@@ -9,7 +9,7 @@ class TrafficScopeHidden(Exception):
 
 
 class ScopedUsageReset[View](Protocol):
-    async def serialize_sqlite(self) -> None: ...
+    async def serialize_write(self) -> None: ...
     async def scoped_owner(self, *, lock: bool) -> bool: ...
     def has_peer_scope(self) -> bool: ...
     async def apply(self, operation_uuid: UUID | None) -> None: ...
@@ -17,9 +17,8 @@ class ScopedUsageReset[View](Protocol):
 
 
 async def reset_scoped_usage[View](port: ScopedUsageReset[View], operation_uuid: UUID | None) -> View:
-    if operation_uuid is not None:
-        await port.serialize_sqlite()
-    owned = await port.scoped_owner(lock=operation_uuid is not None)
+    await port.serialize_write()
+    owned = await port.scoped_owner(lock=True)
     if not owned and not port.has_peer_scope():
         raise TrafficScopeHidden
     await port.apply(operation_uuid)

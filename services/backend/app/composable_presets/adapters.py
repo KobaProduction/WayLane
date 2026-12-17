@@ -13,6 +13,7 @@ from app.composable_presets.domain import (
     CompositionError,
     PresetReference,
     StoredBlock,
+    affected_blocks,
     compose_document,
     dependency_keys,
     inspect_document,
@@ -166,6 +167,17 @@ async def remove_block(db: AsyncSession, block_id: str, revision: int) -> None:
 
 async def block_impact(db: AsyncSession, *, kind: str, identifier: str) -> dict:
     return await _admin(db).impact(kind=kind, identifier=identifier)
+
+
+async def tls_dependency_count(db: AsyncSession, preset_id: str) -> int:
+    affected = affected_blocks(await repository.reference_metadata(db), kind="tls", identifier=preset_id)
+    block_ids = sorted(row["id"] for row in affected)
+    bound_cores: set[str] = set()
+    # Bound SQL parameters independently from the public 500-item registry limit.
+    for offset in range(0, len(block_ids), 400):
+        rows = await saved_cores.cores_using_blocks(db, set(block_ids[offset:offset + 400]))
+        bound_cores.update(row["id"] for row in rows)
+    return len(affected) + len(bound_cores)
 
 
 async def ensure_tls_pair_block(db: AsyncSession, preset_id: str) -> dict:

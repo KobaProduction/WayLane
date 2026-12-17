@@ -6,7 +6,7 @@ from unittest.mock import call, create_autospec
 import pytest
 
 from app.xray_resources.application import XrayCertificates, XrayResources
-from app.xray_resources.domain import Conflict, ResourceMissing, Snapshot, TargetNode
+from app.xray_resources.domain import Conflict, ResourceMissing, Snapshot, TargetNode, TLSBinding
 from app.xray_resources.ports import CertificateBindings, Documents, Resources
 
 
@@ -14,6 +14,7 @@ def fixture(limit=12):
     store = create_autospec(Resources, instance=True)
     documents = create_autospec(Documents, instance=True)
     store.approved.return_value = True
+    store.queue.return_value = True
     store.wss.return_value = True
     store.current.return_value = Snapshot(5, "running", {"inbounds": []})
     store.inbound_registered.return_value = True
@@ -31,7 +32,7 @@ def test_enable_managed_binding_and_queue_share_one_transaction():
         assert store.mock_calls == [
             call.begin(), call.approved("node"), call.current("node"), call.wss("node"),
             call.inbound_registered("group"), call.inbound_tags("node"), call.add_inbound("node", "group"),
-            call.queue("node", 6, None), call.commit(),
+            call.queue("node", 6, None, expected_runtime_status="running"), call.commit(),
         ]
 
     asyncio.run(run())
@@ -119,6 +120,32 @@ def test_tls_registry_bounds_and_projection_are_fail_closed():
              "generation": 5, "runtime_status": "running"},
         ], "bindings": []}
         store.begin.assert_not_awaited()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("operation", ["bind", "unbind"])
+def test_tls_binding_does_not_commit_or_ack_when_its_refresh_loses_the_generation(operation):
+    async def run():
+        store, _, _ = fixture()
+        bindings = create_autospec(CertificateBindings, instance=True)
+        service = XrayCertificates(store, bindings, 1, 2)
+        bindings.has_preset.return_value = True
+        bindings.has_tls_inbound.return_value = True
+        bindings.remove.return_value = True
+        bindings.refresh.return_value = False
+        with pytest.raises(Conflict, match="stale"):
+            if operation == "bind":
+                await service.bind(TLSBinding("node", "group", 5, "preset"))
+            else:
+                await service.unbind("node", "group", 5)
+        if operation == "bind":
+            bindings.bind.assert_awaited_once_with("node", "group", "preset")
+        else:
+            bindings.remove.assert_awaited_once_with("node", "group")
+        bindings.refresh.assert_awaited_once_with("node", expected_generation=5)
+        store.rollback.assert_awaited_once()
+        store.commit.assert_not_awaited()
 
     asyncio.run(run())
 

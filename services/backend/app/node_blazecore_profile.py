@@ -76,9 +76,14 @@ def certificate_covers_host(certificate: str, host: str) -> bool:
     return False
 
 
-async def load_certificate(db: AsyncSession, preset_id: str, host: str) -> tuple[dict, str]:
-    row = (await db.execute(select(tls_presets).where(
-        tls_presets.c.id == preset_id))).mappings().one_or_none()
+async def load_certificate(
+    db: AsyncSession, preset_id: str, host: str, *, for_binding: bool = False,
+) -> tuple[dict, str]:
+    query = select(tls_presets).where(tls_presets.c.id == preset_id)
+    if for_binding:
+        # Keep the parent through the foreign-key write without blocking non-key rotation.
+        query = query.with_for_update(read=True, key_share=True)
+    row = (await db.execute(query)).mappings().one_or_none()
     if not row or not certificate_covers_host(row["certificate_pem"], host):
         raise ValueError("TLS preset is missing, expired or does not cover the hostname")
     key = decrypt_private_key(row["encrypted_private_key"])

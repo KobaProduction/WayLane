@@ -4,7 +4,9 @@ from collections.abc import Awaitable, Callable
 from uuid import UUID
 
 from app.db import AsyncSession
+from app.db.base import begin_immediate_if_sqlite
 from app.db.models import Subscription
+from app.db.subscription_reconcile import commit_with_reconcile_intent
 from app.models.admin import AdminDetails
 from app.subscription.domain.entitlement import EntitlementRevision
 from app.subscription_delivery import sync_subscription_access
@@ -24,6 +26,7 @@ class SqlEntitlement[View]:
         return self.row
 
     async def lock_and_read(self) -> EntitlementRevision:
+        await begin_immediate_if_sqlite(self.db)
         self.row = row = await self.find(self.db, self.uuid, self.admin, action="set_entitlement", lock=True)
         return EntitlementRevision(row.entitlement_revision, row.entitlement)
 
@@ -31,9 +34,12 @@ class SqlEntitlement[View]:
         row = self._row()
         row.entitlement_revision = requested.revision
         row.entitlement = requested.state
-        await self.db.commit()
+        await commit_with_reconcile_intent(self.db)
 
     async def reassert(self) -> None:
+        if self.db.in_transaction():
+            # A replay only locked the current entitlement row; release it before the worker.
+            await self.db.commit()
         await sync_subscription_access(self._row())
 
     async def project(self) -> View:

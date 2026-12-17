@@ -1,5 +1,6 @@
 """SQLAlchemy adapter for encrypted standalone BlazeCore configuration documents."""
 
+import json
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -8,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.blazecore_apply.domain import profile_blocks_modern_replacement
 from app.core_catalog_records.domain import assignment_block_reason
+from app.core_configs_catalog.domain import SavedConfigurationError
 from app.db.composable_presets import blazecore_preset_bindings, composable_preset_blocks
 from app.db.models import (
     blazecore_saved_configs,
@@ -166,6 +168,67 @@ async def replace_saved_entries(db: AsyncSession, config_id: str, revision: int,
             raise ValueError("Unsupported preset binding Draft operation")
     await db.commit()
     return True
+
+
+async def validate_native_document(
+    db: AsyncSession, row: dict, entries: list[dict], *,
+    retained_bindings: list[dict] | None = None, document_v1: bool = False,
+) -> dict:
+    """Validate the complete graph against bindings retained by this Draft."""
+    from app.composable_presets.domain import CompositionError
+    from app.core_configs_catalog.document import modern_entries
+    from app.core_configs_catalog.preset_overlays import assert_preserved_binding_targets
+    from app.node_blazecore_native import decode_native_entries, validate_document_entries, validate_native_entries
+    from app.node_blazecore_xhttp_publication import decode_xhttp_publications, validate_xhttp_publications
+
+    attached = (retained_bindings if retained_bindings is not None
+                else await list_preset_bindings(db, row["id"]))
+    if attached:
+        decode = modern_entries if document_v1 else decode_native_entries
+        previous = decode(row["encrypted_native_config"])
+        try:
+            assert_preserved_binding_targets(previous, entries, attached)
+        except CompositionError as exc:
+            raise SavedConfigurationError(
+                "Protected preset target would change; detach its binding before editing",
+            ) from exc
+    validate = validate_document_entries if document_v1 else validate_native_entries
+    names = validate(entries, {})
+    publications = decode_xhttp_publications(row["encrypted_xhttp_publications"])
+    validate_xhttp_publications(entries, publications)
+    return {"listener_count": len(names), "names": names,
+            "ports": [int(entry["address"].rsplit(":", 1)[-1])
+                      for entry in entries if "name" in entry and "address" in entry],
+            "groups": sorted(entry["client_group"] for entry in entries if "client_group" in entry)}
+
+
+async def write_native_document(
+    db: AsyncSession, row: dict, entries: list[dict], *,
+    name: str | None = None, binding_changes: list[dict] | None = None,
+    retained_bindings: list[dict] | None = None, skip_archive: bool = False, document_v1: bool = False,
+    expected_revision: int | None = None,
+) -> dict:
+    """Encode and archive a draft using the existing SQL revision CAS."""
+    from app.core_configs_catalog.document import encode_source
+    from app.operation.tls_presets import encrypt_private_key
+
+    revision = row["revision"] if expected_revision is None else expected_revision
+    if revision != row["revision"]:
+        raise SavedConfigurationError("Configuration changed; reload editor before saving")
+    summary = await validate_native_document(
+        db, row, entries, retained_bindings=retained_bindings, document_v1=document_v1,
+    )
+    blob = encode_source(entries) if document_v1 else encrypt_private_key(json.dumps(
+        entries, ensure_ascii=False, separators=(",", ":"), sort_keys=True, allow_nan=False,
+    ))
+    if not await replace_saved_entries(
+        db, row["id"], revision, blob, summary,
+        name=name, binding_changes=binding_changes, skip_archive=skip_archive,
+        renamed=row if "renamed_bindings" in row else None,
+    ):
+        raise SavedConfigurationError("Configuration changed; reload editor before saving")
+    return {"id": row["id"], "revision": revision + 1,
+            "name": name if name is not None else row["name"], "native_summary": summary}
 
 
 async def copy_saved(db: AsyncSession, config_id: str, expected_revision: int,

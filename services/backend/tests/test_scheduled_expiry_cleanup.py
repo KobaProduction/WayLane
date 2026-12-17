@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.db.base import Base
 from app.db.crud import subscription as crud
 from app.db.models import Subscription, SubscriptionStatus
+from app.db.subscription_reconcile import subscription_reconcile_state
 from app.jobs import remove_expired_subscriptions as job
 from app.subscription.application.expiry_cleanup import delete_due_subscriptions, dispatch_expired_deletions
 from app.subscription.domain.expiry_cleanup import ExpiryCandidate
@@ -59,7 +60,7 @@ async def test_due_rows_are_snapshotted_before_any_commit(snapshot_fails):
 @pytest.mark.parametrize("fails", ["delete", "reconcile"])
 async def test_failed_delete_or_reconcile_never_notifies(fails):
     delete_due = AsyncMock(return_value=["receipt"])
-    reconcile = AsyncMock(return_value=1)
+    reconcile = AsyncMock(return_value=None)
     notify = Mock()
     culprit = delete_due if fails == "delete" else reconcile
     culprit.side_effect = RuntimeError(f"fixture {fails} failed")
@@ -87,12 +88,15 @@ async def test_scheduled_cleanup_respects_grace_and_notifies_only_after_commit_a
     events = []
     expected_deleted = {ids["zero_boundary"]}
 
-    async def reconcile():
+    reconcile_revisions = []
+
+    async def reconcile(_subscription):
         async with sessions() as session:
             live = set((await session.scalars(select(Subscription.uuid))).all())
+            revision = await session.scalar(select(subscription_reconcile_state.c.requested_revision))
         assert live == set(ids.values()) - expected_deleted
+        reconcile_revisions.append(revision)
         events.append(("reconcile", None))
-        return 1
 
     async def notify(user, by):
         assert by is job.SYSTEM_ADMIN and user.status in (expired, limited)
@@ -102,7 +106,7 @@ async def test_scheduled_cleanup_respects_grace_and_notifies_only_after_commit_a
 
     monkeypatch.setattr(crud, "datetime", FixedClock)
     monkeypatch.setattr(job, "GetDB", sessions)
-    monkeypatch.setattr(job, "reconcile_subscriptions", reconcile)
+    monkeypatch.setattr(job, "sync_subscription_access", reconcile)
     monkeypatch.setattr(job.notification, "remove_subscription", notify)
     monkeypatch.setattr(job.user_cleanup_settings, "autodelete_days", -1)
     monkeypatch.setattr(job.user_cleanup_settings, "include_limited_accounts", False)
@@ -133,5 +137,6 @@ async def test_scheduled_cleanup_respects_grace_and_notifies_only_after_commit_a
         events.clear()
         await job.remove_expired_subscriptions()
         assert events == []
+        assert reconcile_revisions == [1, 2]
     finally:
         await engine.dispose()

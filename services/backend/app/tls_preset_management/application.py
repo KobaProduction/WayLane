@@ -45,7 +45,17 @@ class TlsPresetManagement:
         return {"id": preset_id, "name": name}
 
     async def delete(self, preset_id: str) -> None:
-        await self._require(preset_id)
+        try:
+            if not await self.store.lock_for_delete(preset_id):
+                raise ManagementError("absent", "TLS preset not found")
+            await self._check_delete_references(preset_id)
+            await self.store.delete(preset_id)
+            await self.store.commit()
+        except ManagementError:
+            await self.store.rollback()
+            raise
+
+    async def _check_delete_references(self, preset_id: str) -> None:
         if await self.store.has_classic_bindings(preset_id):
             raise ManagementError("conflict", "Unbind nodes before deleting this TLS preset")
         if await self.store.dependent_block_count(preset_id):
@@ -54,21 +64,29 @@ class TlsPresetManagement:
             raise ManagementError("conflict", "Unbind autonomous Agents before deleting this TLS preset")
         if await self.store.has_blazecore_profiles(preset_id):
             raise ManagementError("conflict", "Unbind BlazeCore profiles before deleting this TLS preset")
-        await self.store.delete(preset_id)
-        await self.store.commit()
 
     async def rotate(self, preset_id: str, material: CertificateMaterial) -> RotationResult:
-        state = await self._require(preset_id)
+        return await self._rotate(preset_id, await self._require(preset_id), material)
+
+    async def _rotate(
+        self, preset_id: str, state: PresetControlState, material: CertificateMaterial,
+        *, authorized_digest: str | None = None,
+    ) -> RotationResult:
         certificate = self.protection.protect(material)
-        block_count = await self.store.dependent_block_count(preset_id)
-        if not await self.store.replace_certificate(preset_id, state.revision, certificate, self.now()):
+        now = self.now()
+        try:
+            await self.store.lock_rotation(preset_id)
+            block_count = await self.store.dependent_block_count(preset_id)
+            if not await self.store.replace_certificate(
+                preset_id, state.revision, certificate, now, authorized_digest=authorized_digest,
+            ):
+                raise ManagementError("conflict", "TLS certificate changed during rotation")
+            result = await self.refresh.stage(preset_id, now)
+            await self.store.commit()
+        except Exception:
             await self.store.rollback()
-            raise ManagementError("conflict", "TLS certificate changed during rotation")
-        agents = await self.store.rotation_agents(preset_id)
-        for node_uuid in agents:
-            await self.refresh.queue(node_uuid)
-        await self.store.commit()
-        return RotationResult(state.revision + 1, len(agents), block_count)
+            raise
+        return RotationResult(state.revision + 1, result.queued, block_count, result.bound, result.deferred)
 
     async def roll_webhook_token(self, preset_id: str) -> str:
         await self._require(preset_id)
@@ -81,6 +99,7 @@ class TlsPresetManagement:
         self, preset_id: str, authorization: str | None, material: CertificateMaterial
     ) -> RotationResult:
         state = await self._require(preset_id)
-        if not self.protection.token_matches(bearer_value(authorization), state.webhook_digest):
+        digest = state.webhook_digest
+        if digest is None or not self.protection.token_matches(bearer_value(authorization), digest):
             raise ManagementError("invalid_token", "Invalid certificate update token")
-        return await self.rotate(preset_id, material)
+        return await self._rotate(preset_id, state, material, authorized_digest=digest)

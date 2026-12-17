@@ -1,6 +1,7 @@
 import base64
 import json
 import secrets
+from binascii import Error as BinaryEncodingError
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
@@ -14,6 +15,22 @@ from webauthn import (
     verify_registration_response,
 )
 from webauthn.helpers import options_to_json
+from webauthn.helpers.exceptions import (
+    InvalidAuthenticationResponse,
+    InvalidBackupFlags,
+    InvalidCBORData,
+    InvalidCertificateChain,
+    InvalidJSONStructure,
+    InvalidPublicKeyStructure,
+    InvalidRegistrationResponse,
+    InvalidTPMCertInfoStructure,
+    InvalidTPMPubAreaStructure,
+    SignatureVerificationException,
+    UnsupportedAlgorithm,
+    UnsupportedEC2Curve,
+    UnsupportedPublicKey,
+    UnsupportedPublicKeyType,
+)
 from webauthn.helpers.structs import (
     AuthenticatorSelectionCriteria,
     PublicKeyCredentialDescriptor,
@@ -21,23 +38,39 @@ from webauthn.helpers.structs import (
     UserVerificationRequirement,
 )
 
-from app.admin_access.application.passkeys import authenticate_passkey, register_passkey
+from app.admin_access.adapters.passkeys import SQLPasskeyRemoval
+from app.admin_access.application.passkeys import authenticate_passkey, register_passkey, remove_passkey
 from app.admin_access.domain.passkeys import (
     PasskeyAccessDenied,
     PasskeyAccount,
     PasskeyLoginDenied,
+    PasskeyNotFound,
+    PasskeyOwnerNotFound,
     authorize_target,
     require_passkey_account,
 )
 from app.db import AsyncSession, get_db
 from app.db.models import Admin, AdminPasskey, AdminStatus, PasskeyChallenge
 from app.models.admin import AdminDetails, Token
-from app.operation.permissions import PermissionDenied, enforce_permission
+from app.operation.permissions import PermissionDenied, enforce_permission, enforce_scope
 from app.utils.jwt import create_admin_token
+from app.utils.responses import prevent_credential_caching
 
 from .authentication import get_current, get_current_session
 
 router = APIRouter(tags=["Passkeys"], prefix="/api/admin/passkey")
+
+# Only failures attributable to a submitted credential belong in the 4xx mapping.
+# Authentication uses a server-stored public key; key decoding faults there are not bad proofs.
+INVALID_AUTHENTICATION_PROOF = (
+    InvalidAuthenticationResponse, InvalidJSONStructure, InvalidBackupFlags, BinaryEncodingError,
+)
+INVALID_REGISTRATION_PROOF = (
+    InvalidRegistrationResponse, InvalidJSONStructure, InvalidBackupFlags, InvalidCBORData,
+    InvalidCertificateChain, InvalidPublicKeyStructure, InvalidTPMCertInfoStructure, InvalidTPMPubAreaStructure,
+    SignatureVerificationException, UnsupportedAlgorithm, UnsupportedEC2Curve, UnsupportedPublicKey,
+    UnsupportedPublicKeyType,
+)
 
 
 class PasskeyOptionsRequest(BaseModel):
@@ -85,17 +118,48 @@ async def _authorize_target_admin(
     return target
 
 
+def _enforce_passkey_delegation(admin: AdminDetails, target_id: int | None) -> None:
+    enforce_permission(admin, "admins", "passkeys")
+    enforce_scope(admin, "admins", "passkeys", target_id)
+
+
 @router.get("/admins/{admin_id}", response_model=list[PasskeyInfo])
 async def list_admin_passkeys(
     admin_id: int,
     current_admin: AdminDetails = Depends(get_current),
     db: AsyncSession = Depends(get_db),
 ):
-    target = await _authorize_target_admin(admin_id, current_admin, db)
+    try:
+        authorize_target(
+            current_admin.id, admin_id,
+            enforce_other=lambda: _enforce_passkey_delegation(current_admin, admin_id),
+        )
+    except PermissionDenied as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    if await db.scalar(select(Admin.id).where(Admin.id == admin_id)) is None:
+        raise HTTPException(status_code=404, detail="Admin not found")
     rows = (
-        await db.execute(select(AdminPasskey).where(AdminPasskey.admin_id == target.id).order_by(AdminPasskey.id))
+        await db.execute(select(AdminPasskey).where(AdminPasskey.admin_id == admin_id).order_by(AdminPasskey.id))
     ).scalars().all()
     return [{"id": row.id, "name": row.name} for row in rows]
+
+
+async def _remove_passkey_http(
+    db: AsyncSession, admin: AdminDetails, passkey_id: int, *, target_id: int | None = None,
+) -> dict[str, bool]:
+    try:
+        await remove_passkey(
+            SQLPasskeyRemoval(db), actor_id=admin.id, passkey_id=passkey_id, target_id=target_id,
+            enforce_other=lambda: _enforce_passkey_delegation(admin, target_id),
+        )
+    except PasskeyOwnerNotFound as exc:
+        raise HTTPException(status_code=404, detail="Admin not found") from exc
+    except PasskeyNotFound as exc:
+        raise HTTPException(status_code=404, detail="Passkey not found") from exc
+    except PermissionDenied as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return {"ok": True}
 
 
 @router.delete("/admins/{admin_id}/{passkey_id}")
@@ -105,27 +169,12 @@ async def delete_admin_passkey(
     current_admin: AdminDetails = Depends(get_current),
     db: AsyncSession = Depends(get_db),
 ):
-    target = await _authorize_target_admin(admin_id, current_admin, db)
-    passkey = (
-        await db.execute(select(AdminPasskey).where(AdminPasskey.id == passkey_id, AdminPasskey.admin_id == target.id))
-    ).scalar_one_or_none()
-    if passkey is None:
-        raise HTTPException(status_code=404, detail="Passkey not found")
-    await db.delete(passkey)
-    await db.commit()
-    return {"ok": True}
+    return await _remove_passkey_http(db, current_admin, passkey_id, target_id=admin_id)
 
 
 @router.delete("/{passkey_id}")
 async def delete_passkey(passkey_id: int, admin: AdminDetails = Depends(get_current), db: AsyncSession = Depends(get_db)):
-    passkey = (
-        await db.execute(select(AdminPasskey).where(AdminPasskey.id == passkey_id, AdminPasskey.admin_id == admin.id))
-    ).scalar_one_or_none()
-    if passkey is None:
-        raise HTTPException(status_code=404, detail="Passkey not found")
-    await db.delete(passkey)
-    await db.commit()
-    return {"ok": True}
+    return await _remove_passkey_http(db, admin, passkey_id)
 
 
 def _rp_config(request: Request) -> tuple[str, str]:
@@ -283,7 +332,7 @@ class _PasskeyLoginProof:
                 credential_public_key=self.passkey.public_key,
                 credential_current_sign_count=self.passkey.sign_count,
             )
-        except Exception as exc:
+        except INVALID_AUTHENTICATION_PROOF as exc:
             raise HTTPException(status_code=401, detail="Passkey verification failed") from exc
 
     async def commit_counter(self) -> None:
@@ -294,7 +343,7 @@ class _PasskeyLoginProof:
         return Token(access_token=await create_admin_token(self.admin.id, self.admin.username, self.admin.hashed_password))
 
 
-@router.post("/login/verify", response_model=Token)
+@router.post("/login/verify", response_model=Token, dependencies=[Depends(prevent_credential_caching)])
 async def passkey_login_verify(body: PasskeyAuthenticationRequest, request: Request, db: AsyncSession = Depends(get_db)):
     username = body.username.strip() if body.username else None
     proof = _PasskeyLoginProof(request, db, username, body.credential)
@@ -318,7 +367,7 @@ async def passkey_register_options(
         rp_id=rp_id,
         rp_name="WayLane",
         user_name=db_admin.username,
-        subscription_uuid=str(db_admin.id).encode(),
+        user_id=str(db_admin.id).encode(),
         user_display_name=db_admin.username,
         challenge=challenge,
         authenticator_selection=AuthenticatorSelectionCriteria(
@@ -348,7 +397,7 @@ class _PasskeyRegistrationProof:
                 expected_rp_id=rp_id,
                 expected_origin=origin,
             )
-        except Exception as exc:
+        except INVALID_REGISTRATION_PROOF as exc:
             raise HTTPException(status_code=400, detail="Passkey registration failed") from exc
 
     async def commit_credential(self) -> None:

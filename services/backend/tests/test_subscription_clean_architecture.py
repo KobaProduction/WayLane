@@ -6,7 +6,7 @@ import pytest
 
 from app.subscription.application.access import AccessService
 from app.subscription.application.templates import MissingTemplate, TemplateState, remove_selected, toggle_selected
-from app.subscription.application.usage_scope import UnknownUsageAdmin, UsageFilterForbidden, usage_admins
+from app.subscription.application.usage_scope import UsageFilterForbidden, usage_admins
 from app.subscription.domain.access import (
     InvalidAccessConfiguration,
     SubscriptionAccessConflict,
@@ -64,19 +64,13 @@ async def test_changed_only_publishes_after_store_success():
     assert calls == ["committed", "refreshed"]
 
 
-@pytest.mark.asyncio
-async def test_usage_filter_preserves_own_scope_and_checks_peer_access_before_lookup():
-    lookup = AsyncMock(return_value=False)
-    def denied():
-        return False
-
-    assert await usage_admins(None, actor="a", all_subscriptions=False, may_read_admins=denied, admin_exists=lookup) == ["a"]
+def test_usage_filter_never_extends_own_subscription_scope():
+    assert usage_admins(None, actor="a", all_subscriptions=False) == ["a"]
+    assert usage_admins(["a", "a"], actor="a", all_subscriptions=False) == ["a"]
+    assert usage_admins(None, actor="a", all_subscriptions=True) is None
+    assert usage_admins(["a", "b", "b"], actor="a", all_subscriptions=True) == ["a", "b"]
     with pytest.raises(UsageFilterForbidden):
-        await usage_admins(["a", "b"], actor="a", all_subscriptions=False, may_read_admins=denied, admin_exists=lookup)
-    lookup.assert_not_awaited()
-    with pytest.raises(UnknownUsageAdmin):
-        await usage_admins(["a", "b", "b"], actor="a", all_subscriptions=False, may_read_admins=lambda: True, admin_exists=lookup)
-    lookup.assert_awaited_once_with("b")
+        usage_admins(["a", "b"], actor="a", all_subscriptions=False)
 
 
 def test_account_reenable_uses_expiry_then_quota_then_hold():

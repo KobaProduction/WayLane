@@ -183,7 +183,7 @@ async def _find_subscription(
         if not is_scope_all(admin, "subscriptions", "read"):
             statement = statement.where(Subscription.admin_id == admin.id)
     if lock:
-        statement = statement.with_for_update(of=Subscription)
+        statement = statement.with_for_update(of=Subscription).execution_options(populate_existing=True)
     subscription = (await db.execute(statement)).scalar_one_or_none()
     if subscription is None:
         raise HTTPException(status_code=404, detail="Subscription not found")
@@ -211,7 +211,7 @@ async def create_subscription(
         admin=admin,
     )
     subscription = await _find_subscription(db, body.uuid, admin)
-    # Creation already dispatched once after the CRUD commit. The model
+    # Creation stages a durable refresh with its commit. The model
     # defaults to payment_required; no request field can bypass admission.
     return await _summary(subscription)
 
@@ -506,11 +506,10 @@ async def reissue_subscription(
     admin: AdminDetails = Depends(require_permission("subscriptions", "revoke_sub")),
 ):
     # Reissue both VPN credentials and the access URL in one provider operation.
-    subscription = await _find_subscription(db, subscription_uuid, admin, action="revoke_sub")
+    await _find_subscription(db, subscription_uuid, admin, action="revoke_sub")
     operation = SubscriptionManagementOperation(operator_type=OperatorType.API)
-    await operation.revoke_subscription_sub_by_uuid(db, subscription_uuid=subscription.uuid, admin=admin)
-    await db.refresh(subscription)
-    return await _subscription_link(subscription)
+    reissued = await operation.revoke_subscription_sub_by_uuid(db, subscription_uuid=subscription_uuid, admin=admin)
+    return SubscriptionLink(subscription_uuid=reissued.uuid, url=reissued.subscription_url)
 
 
 class LinkSettings(SubscriptionLink):

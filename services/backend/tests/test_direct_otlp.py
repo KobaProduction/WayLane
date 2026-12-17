@@ -7,7 +7,6 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
-from opentelemetry import trace
 from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceRequest
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 
@@ -165,7 +164,7 @@ def test_direct_otlp_logs_traces_are_sanitized(monkeypatch):
         emit("node.xray.delivery", node_uuid=node_uuid, generation=15, outcome="synthetic-invalid-status")
         emit("synthetic-secret-unlisted-event", node_uuid=node_uuid)
 
-        with trace.get_tracer("waylane.test").start_as_current_span("safe.browser.error"):
+        with providers[0].get_tracer("waylane.test").start_as_current_span("safe.browser.error"):
             logging.getLogger("waylane.telemetry").warning("http.error")
         traces, backend_logs, frontend_logs, _, _ = providers
         assert traces.force_flush(timeout_millis=3000)

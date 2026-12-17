@@ -13,6 +13,8 @@ from app.host_catalog.domain import (
 )
 from app.host_catalog.ports import HostEditingStore, HostWriteEffects
 
+SYNTHETIC_PERSISTENCE = object()
+
 
 @pytest.mark.asyncio
 async def test_host_creation_validates_template_download_and_inbound_before_save():
@@ -20,13 +22,14 @@ async def test_host_creation_validates_template_download_and_inbound_before_save
     store.xray_template_eligibility.return_value = True
     store.lookup_reference.return_value = HostEntry(2, "download", None)
 
-    await HostEditing(store, Mock(spec=HostWriteEffects)).create(HostDraft(None, "inbound", 5, 2))
+    draft = HostDraft(None, "inbound", 5, 2, SYNTHETIC_PERSISTENCE)
+    await HostEditing(store, Mock(spec=HostWriteEffects)).create(draft)
 
     assert store.mock_calls == [
         call.xray_template_eligibility(5),
         call.lookup_reference(2),
         call.validate_inbounds(["inbound"]),
-        call.create(),
+        call.create(draft),
     ]
 
 
@@ -38,7 +41,7 @@ async def test_host_invalid_template_is_rejected_before_resource_lookup_or_write
     store.xray_template_eligibility.return_value = eligibility
 
     with pytest.raises(error):
-        await HostEditing(store, effects).create(HostDraft(None, "inbound", 5, 2))
+        await HostEditing(store, effects).create(HostDraft(None, "inbound", 5, 2, SYNTHETIC_PERSISTENCE))
 
     assert store.mock_calls == [call.xray_template_eligibility(5)]
     assert effects.mock_calls == []
@@ -50,12 +53,12 @@ async def test_single_host_rejects_self_and_unknown_download_before_mutation():
     editor = HostEditing(store, Mock(spec=HostWriteEffects))
 
     with pytest.raises(HostEditRejected, match="same as the host"):
-        await editor.modify(2, HostDraft(100, "inbound", None, 2))
+        await editor.modify(2, HostDraft(100, "inbound", None, 2, SYNTHETIC_PERSISTENCE))
     assert store.mock_calls == []
 
     store.lookup_reference.return_value = None
     with pytest.raises(DownloadHostMissing, match="download host not found"):
-        await editor.modify(2, HostDraft(100, "inbound", None, 3))
+        await editor.modify(2, HostDraft(100, "inbound", None, 3, SYNTHETIC_PERSISTENCE))
     assert store.mock_calls == [call.lookup_reference(3)]
 
 
@@ -65,7 +68,7 @@ async def test_host_batch_uses_proposed_values_and_protects_unchanged_parent():
     store.prepare_batch.return_value = {1, 2, 3}
     store.batch_reference.return_value = HostEntry(3, "new child", None)
     store.batch_survivors.return_value = [HostEntry(1, "unchanged parent", 2), HostEntry(3, "new child", None)]
-    draft = HostDraft(2, "inbound", None, 3)
+    draft = HostDraft(2, "inbound", None, 3, SYNTHETIC_PERSISTENCE)
 
     with pytest.raises(HostEditRejected, match="cannot have a download host"):
         await HostEditing(store, Mock(spec=HostWriteEffects)).modify_batch([draft])
@@ -79,7 +82,7 @@ async def test_host_batch_accepts_fixing_parent_and_child_in_same_write():
     store.prepare_batch.return_value = {1, 2, 3}
     store.batch_reference.return_value = HostEntry(3, "new child", None)
     store.batch_survivors.return_value = [HostEntry(3, "new child", None)]
-    drafts = [HostDraft(1, "inbound", None, None), HostDraft(2, "inbound", None, 3)]
+    drafts = [HostDraft(1, "inbound", None, None, SYNTHETIC_PERSISTENCE), HostDraft(2, "inbound", None, 3, SYNTHETIC_PERSISTENCE)]
 
     await HostEditing(store, Mock(spec=HostWriteEffects)).modify_batch(drafts)
 
@@ -88,7 +91,7 @@ async def test_host_batch_accepts_fixing_parent_and_child_in_same_write():
         call.batch_reference(3),
         call.batch_survivors({1, 2}),
         call.validate_inbounds(["inbound"]),
-        call.save_batch(),
+        call.save_batch(drafts),
     ]
 
 
@@ -96,7 +99,7 @@ async def test_host_batch_accepts_fixing_parent_and_child_in_same_write():
 async def test_host_batch_duplicates_rejected_before_validating_references():
     store = Mock(spec=HostEditingStore)
     store.prepare_batch.return_value = {2}
-    draft = HostDraft(2, "inbound", None, 3)
+    draft = HostDraft(2, "inbound", None, 3, SYNTHETIC_PERSISTENCE)
 
     with pytest.raises(HostEditRejected, match="Duplicate host IDs"):
         await HostEditing(store, Mock(spec=HostWriteEffects)).modify_batch([draft, draft])
@@ -113,10 +116,11 @@ async def test_host_single_announce_and_cache_follow_durable_write():
     trace.attach_mock(effects, "effects")
     store.create.return_value = 5
 
-    assert await HostEditing(store, effects).create(HostDraft(None, "inbound", None, None)) == 5
+    draft = HostDraft(None, "inbound", None, None, SYNTHETIC_PERSISTENCE)
+    assert await HostEditing(store, effects).create(draft) == 5
     assert trace.mock_calls == [
         call.store.validate_inbounds(["inbound"]),
-        call.store.create(),
+        call.store.create(draft),
         call.effects.announce(HostChange.CREATED, [5]),
         call.effects.refresh_cache(HostChange.CREATED, [5]),
     ]
@@ -136,7 +140,7 @@ async def test_host_batch_rolls_back_storage_failure_but_not_post_commit_cache_f
         store.save_batch.side_effect = RuntimeError("store unavailable")
 
     with pytest.raises(RuntimeError, match="unavailable"):
-        await HostEditing(store, effects).modify_batch([HostDraft(None, "inbound", None, None)])
+        await HostEditing(store, effects).modify_batch([HostDraft(None, "inbound", None, None, SYNTHETIC_PERSISTENCE)])
 
     if runtime_failure:
         store.rollback.assert_not_awaited()

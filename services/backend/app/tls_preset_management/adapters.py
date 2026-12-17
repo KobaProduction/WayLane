@@ -1,6 +1,5 @@
 """SQLAlchemy, TLS cryptography and local Node refresh bindings."""
 
-from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -8,14 +7,15 @@ from sqlalchemy import delete, insert, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.composable_presets.adapters import block_impact
+from app.composable_presets.adapters import tls_dependency_count
+from app.db.acme import acme_orders
+from app.db.base import begin_immediate_if_sqlite
 from app.db.models import node_agent_blazecore_profiles
-from app.db.tls import agent_tls_bindings, tls_presets
+from app.db.tls import agent_tls_bindings, tls_bindings, tls_presets
 from app.operation.tls_presets import (
     TlsPresetError,
     encrypt_private_key,
     generate_service_token,
-    list_bindings,
     service_token_matches,
     token_digest,
     validate_certificate_pair,
@@ -23,6 +23,7 @@ from app.operation.tls_presets import (
 
 from .application import TlsPresetManagement
 from .domain import CertificateMaterial, ManagementError, PresetControlState, ProtectedCertificate, public_summary
+from .ports import AgentRefresh
 
 
 class SqlPresetStore:
@@ -46,6 +47,17 @@ class SqlPresetStore:
         row = (await self.db.execute(query)).mappings().first()
         return PresetControlState(row["revision"], row["webhook_token_hash"]) if row else None
 
+    async def lock_for_delete(self, preset_id: str) -> bool:
+        await begin_immediate_if_sqlite(self.db)
+        # ACME publishes while holding its order before the TLS row. Match that
+        # order, since deleting a TLS preset can SET NULL on that same order.
+        await self.db.execute(
+            select(acme_orders.c.id).where(acme_orders.c.preset_id == preset_id).with_for_update()
+        )
+        return await self.db.scalar(
+            select(tls_presets.c.id).where(tls_presets.c.id == preset_id).with_for_update()
+        ) is not None
+
     async def create_unique(self, preset_id: str, name: str, certificate: ProtectedCertificate) -> None:
         statement = insert(tls_presets).values(
             id=preset_id, name=name, encrypted_private_key=certificate.encrypted_private_key,
@@ -66,11 +78,12 @@ class SqlPresetStore:
             raise ManagementError("conflict", "Certificate preset name already exists") from exc
 
     async def has_classic_bindings(self, preset_id: str) -> bool:
-        return bool(await list_bindings(self.db, preset_id))
+        return await self.db.scalar(
+            select(tls_bindings.c.id).where(tls_bindings.c.preset_id == preset_id).limit(1)
+        ) is not None
 
     async def dependent_block_count(self, preset_id: str) -> int:
-        affected = await block_impact(self.db, kind="tls", identifier=preset_id)
-        return affected["count"]
+        return await tls_dependency_count(self.db, preset_id)
 
     async def has_agent_bindings(self, preset_id: str) -> bool:
         return bool(await self.db.scalar(
@@ -87,11 +100,15 @@ class SqlPresetStore:
         await self.db.execute(delete(tls_presets).where(tls_presets.c.id == preset_id))
 
     async def replace_certificate(
-        self, preset_id: str, revision: int, certificate: ProtectedCertificate, updated_at: datetime
+        self, preset_id: str, revision: int, certificate: ProtectedCertificate, updated_at: datetime,
+        *, authorized_digest: str | None = None,
     ) -> bool:
+        preset = tls_presets.c
+        statement = update(tls_presets).where(preset.id == preset_id, preset.revision == revision)
+        if authorized_digest is not None:
+            statement = statement.where(preset.webhook_token_hash == authorized_digest)
         changed = await self.db.execute(
-            update(tls_presets)
-            .where(tls_presets.c.id == preset_id, tls_presets.c.revision == revision)
+            statement
             .values(
                 encrypted_private_key=certificate.encrypted_private_key,
                 revision=revision + 1,
@@ -101,9 +118,11 @@ class SqlPresetStore:
         )
         return changed.rowcount == 1
 
-    async def rotation_agents(self, preset_id: str) -> list[str]:
-        query = select(agent_tls_bindings.c.node_uuid).where(agent_tls_bindings.c.preset_id == preset_id).distinct()
-        return list((await self.db.execute(query)).scalars().all())
+    async def lock_rotation(self, preset_id: str) -> None:
+        await begin_immediate_if_sqlite(self.db)
+        # Bind holds a key-share lock. Agree on the bound set before publishing
+        # any desired generation for the new certificate.
+        await self.db.scalar(select(tls_presets.c.id).where(tls_presets.c.id == preset_id).with_for_update())
 
     async def store_webhook_digest(self, preset_id: str, digest: str) -> None:
         await self.db.execute(
@@ -134,19 +153,8 @@ class LocalCertificateProtection:
         return service_token_matches(token, expected_digest)
 
 
-class SqlAgentRefresh:
-    def __init__(self, db: AsyncSession, refresh: Callable[[AsyncSession, str], Awaitable[bool]]):
-        self.db = db
-        self.refresh = refresh
-
-    async def queue(self, node_uuid: str) -> None:
-        await self.refresh(self.db, node_uuid)
-
-
-def tls_preset_management(
-    db: AsyncSession, refresh: Callable[[AsyncSession, str], Awaitable[bool]]
-) -> TlsPresetManagement:
+def tls_preset_management(db: AsyncSession, refresh: AgentRefresh) -> TlsPresetManagement:
     return TlsPresetManagement(
-        SqlPresetStore(db), LocalCertificateProtection(), SqlAgentRefresh(db, refresh),
+        SqlPresetStore(db), LocalCertificateProtection(), refresh,
         now=lambda: datetime.now(UTC), new_id=lambda: str(uuid4()),
     )

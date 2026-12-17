@@ -53,18 +53,19 @@ async def test_core_managed_status_change_syncs_once_and_never_activates_next_pl
 
     with (
         patch("app.jobs.review_subscriptions.update_subscriptions_status", new_callable=AsyncMock) as update_status,
-        patch("app.jobs.review_subscriptions.sync_subscriptions", new_callable=AsyncMock) as sync,
+        patch("app.jobs.review_subscriptions.nudge_subscription_reconcile", new_callable=AsyncMock) as sync,
         patch.object(review_subscriptions.user_operator, "validate_subscription", side_effect=validate),
         patch(
             "app.jobs.review_subscriptions.notification.subscription_status_change", new_callable=AsyncMock
         ) as notify,
     ):
+        update_status.return_value = subscriptions
         await review_subscriptions.apply_status_changes(AsyncMock(), subscriptions, status)
         await __import__("asyncio").sleep(0)
 
     update_status.assert_awaited_once()
     assert update_status.await_args.args[1] == subscriptions
-    sync.assert_awaited_once_with(subscriptions)
+    sync.assert_awaited_once_with()
     assert notify.call_count == 2
     assert planned.next_plan.data_limit == 4096
 
@@ -78,14 +79,14 @@ async def test_core_managed_active_projection_does_not_rewrite_status():
 
     with (
         patch("app.jobs.review_subscriptions.update_subscriptions_status", new_callable=AsyncMock) as update_status,
-        patch("app.jobs.review_subscriptions.sync_subscriptions", new_callable=AsyncMock) as sync,
+        patch("app.jobs.review_subscriptions.nudge_subscription_reconcile", new_callable=AsyncMock) as sync,
         patch.object(review_subscriptions.user_operator, "validate_subscription", side_effect=validate),
         patch("app.jobs.review_subscriptions.notification.subscription_status_change", new_callable=AsyncMock),
     ):
         await review_subscriptions.apply_status_changes(AsyncMock(), [subscription], SubscriptionStatus.active)
 
     update_status.assert_not_called()
-    sync.assert_awaited_once_with([subscription])
+    sync.assert_awaited_once_with()
 
 
 @pytest.fixture
@@ -302,6 +303,7 @@ async def test_core_managed_next_plan_never_activates_from_local_limit_job(db_se
     from contextlib import asynccontextmanager
 
     from app.db.models import NextPlan
+    from app.db.subscription_reconcile import subscription_reconcile_state
 
     uuids = []
     for label, expire in (("before", 86_400), ("bad", 10**13), ("after", 86_400)):
@@ -326,15 +328,15 @@ async def test_core_managed_next_plan_never_activates_from_local_limit_job(db_se
 
     with (
         patch.object(review_subscriptions, "GetDB", get_db),
-        patch.object(review_subscriptions, "sync_subscriptions", new_callable=AsyncMock) as sync,
+        patch.object(review_subscriptions, "nudge_subscription_reconcile", new_callable=AsyncMock) as sync,
         patch.object(review_subscriptions.user_operator, "validate_subscription", side_effect=validate),
         patch("app.jobs.review_subscriptions.notification.subscription_status_change", new_callable=AsyncMock),
     ):
         await review_subscriptions.limit_users_job()
         await __import__("asyncio").sleep(0)
 
-    sync.assert_awaited_once()
-    assert {user.uuid for user in sync.await_args.args[0]} == set(uuids)
+    sync.assert_awaited_once_with()
+    assert await db_session.scalar(select(subscription_reconcile_state.c.requested_revision)) == 1
     db_session.expire_all()
     stored = (await db_session.execute(select(Subscription).where(Subscription.uuid.in_(uuids)))).scalars().all()
     assert len(stored) == 3

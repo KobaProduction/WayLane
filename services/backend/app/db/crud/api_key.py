@@ -124,7 +124,6 @@ async def revoke_api_key(db: AsyncSession, db_key: APIKey) -> tuple[str, APIKey]
     db_key.key_hash = hash_api_key(raw_key)
     db_key.api_key_trimmed = trimmed_key
     db_key.revoked_at = dt.now(UTC)
-    db_key.status = APIKeyStatus.active
     await db.flush()
     await db.refresh(db_key)
     return raw_key, db_key

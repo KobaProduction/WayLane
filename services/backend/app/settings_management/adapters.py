@@ -6,7 +6,7 @@ from app.nats.message import MessageTopic
 from app.nats.router import router
 from app.settings import refresh_caches
 
-from .domain import SettingsPatch
+from .domain import SettingsPatch, preserve_webhook_secrets
 
 
 class SqlSettingsRepository:
@@ -15,7 +15,10 @@ class SqlSettingsRepository:
 
     async def commit_patch(self, patch: SettingsPatch) -> dict:
         row = await get_settings_for_update(self.db)
-        saved = await modify_settings(self.db, row, SettingsSchema.model_validate(patch.sections))
+        sections = patch.sections
+        if (webhook := sections.get("webhook")) is not None:
+            sections = {**sections, "webhook": preserve_webhook_secrets(row.webhook, webhook)}
+        saved = await modify_settings(self.db, row, SettingsSchema.model_validate(sections))
         return SettingsSchema.model_validate(saved).model_dump()
 
 

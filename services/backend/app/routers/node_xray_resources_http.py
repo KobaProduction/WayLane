@@ -9,6 +9,9 @@ from app.xray_resources.adapters import SQLCertificateBindings, SQLDocuments, SQ
 from app.xray_resources.application import XrayCertificates, XrayResources
 from app.xray_resources.domain import Conflict, InvalidResource, ResourceMissing, TLSBinding
 
+from .node_xray_resources import replace_routing, routing_from_editor
+from .xray_inbound_users import replace_inbound_users
+
 
 @contextmanager
 def _resource_errors():
@@ -22,10 +25,15 @@ def _resource_errors():
         raise HTTPException(404, str(exc)) from exc
 
 
+def sql_xray_documents(db):
+    return SQLDocuments(db, read_routing=routing_from_editor, apply_routing=replace_routing,
+                        apply_users=replace_inbound_users)
+
+
 @contextmanager
 def xray_resources(db):
     with _resource_errors():
-        yield XrayResources(SQLResources(db), SQLDocuments(db), MAX_MANAGED_INBOUNDS, SUPPORTED_PROTOCOLS)
+        yield XrayResources(SQLResources(db), sql_xray_documents(db), MAX_MANAGED_INBOUNDS, SUPPORTED_PROTOCOLS)
 
 
 @contextmanager

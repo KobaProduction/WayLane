@@ -1,6 +1,13 @@
 from typing import Protocol
 
-from app.host_catalog.domain import HostBalancerDraft, HostChange, HostEnabledState, HostEntry, HostRenderCandidate
+from app.host_catalog.domain import (
+    HostBalancerDraft,
+    HostChange,
+    HostDraft,
+    HostEnabledState,
+    HostEntry,
+    HostRenderCandidate,
+)
 
 
 class HostDeletionStore(Protocol):
@@ -17,7 +24,7 @@ class HostDeletionStore(Protocol):
     async def delete_many(self, ids: list[int]) -> None: ...
 
 
-class HostEditingStore(Protocol):
+class HostEditingStore[Payload](Protocol):
     async def xray_template_eligibility(self, template_id: int) -> bool | None: ...
 
     async def validate_inbounds(self, tags: list[str | None]) -> None: ...
@@ -30,11 +37,11 @@ class HostEditingStore(Protocol):
 
     def batch_survivors(self, changing_ids: set[int]) -> list[HostEntry]: ...
 
-    async def create(self) -> int: ...
+    async def create(self, draft: HostDraft[Payload]) -> int: ...
 
-    async def update(self, host_id: int) -> None: ...
+    async def update(self, host_id: int, draft: HostDraft[Payload]) -> None: ...
 
-    async def save_batch(self) -> None: ...
+    async def save_batch(self, drafts: list[HostDraft[Payload]]) -> None: ...
 
     async def rollback(self) -> None: ...
 

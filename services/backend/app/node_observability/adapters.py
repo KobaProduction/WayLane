@@ -11,7 +11,7 @@ from app.db.models import (
     node_agent_xray_usage_cursors as cursors,
     node_agent_xray_usage_hours as hours,
 )
-from app.routers.node_xray_resources import xray_assignment_control_fields
+from app.db.xray_assignment_view import xray_assignment_control_fields
 
 
 class SQLObservations:

@@ -50,59 +50,50 @@ async def register_subscription_hwid(
 ) -> bool:
     """Commit an HWID insert/refresh, or return False if a new device exceeds the limit."""
     dialect = db.bind.dialect.name
-    if limit is not None and limit > 0:
-        # Subscription validation may have established a read snapshot already.
-        # Start fresh so MySQL's REPEATABLE READ sees registrations committed
-        # before this request acquires the parent lock.
+    limited = limit is not None and limit > 0
+    if limited or dialect == "sqlite":
+        # The public admission path may have read the subscription/devices already.
+        # Release that snapshot before SQLite's writer lock or the limited count.
         await db.commit()
-        if dialect == "sqlite":
-            # Acquire SQLite's write lock before reading the HWID set. A no-op
-            # write serializes even separate workers without upgrading a snapshot.
-            user_table = cast(Table, Subscription.__table__)
-            await db.execute(
-                update(user_table).where(user_table.c.uuid == subscription_uuid).values(hwid_limit=user_table.c.hwid_limit)
-            )
-        else:
-            # Lock the parent: locking HWID rows alone cannot protect an empty set.
-            await db.execute(select(Subscription.uuid).where(Subscription.uuid == subscription_uuid).with_for_update())
-
-        existing_stmt = select(SubscriptionHWID.id).where(
-            SubscriptionHWID.subscription_uuid == subscription_uuid, SubscriptionHWID.hwid == hwid
+    if dialect == "sqlite":
+        user_table = cast(Table, Subscription.__table__)
+        await db.execute(
+            update(user_table).where(user_table.c.uuid == subscription_uuid).values(hwid_limit=user_table.c.hwid_limit)
         )
-        existing_id = (await db.execute(existing_stmt)).scalar_one_or_none()
-        if existing_id is None and await get_subscription_hwid_count(db, subscription_uuid) >= limit:
-            # Emit at most one privacy-safe limit event per subscription over
-            # five minutes. The parent lock prevents concurrent retry storms.
-            from app.subscription.device_webhook import dispatch_after_commit, enqueue_device_event
+    else:
+        await db.execute(select(Subscription.uuid).where(Subscription.uuid == subscription_uuid).with_for_update())
 
-            recent = await db.scalar(
-                select(subscription_device_events.c.id).where(
-                    subscription_device_events.c.subscription_uuid == subscription_uuid,
-                    subscription_device_events.c.event_type == 'device.limit_reached',
-                    subscription_device_events.c.created_at >= datetime.now(UTC) - timedelta(minutes=5),
-                ).limit(1)
-            )
-            event_id = None
-            if recent is None:
-                event_id = await enqueue_device_event(
-                    db, 'device.limit_reached', subscription_uuid, None,
-                    {'limit': limit},
-                )
-            await db.commit()  # Release lock and persist any durable outbox event.
-            if event_id:
-                dispatch_after_commit(event_id)
-            return False
+    # Serialize first-registration detection even for unlimited accounts.
+    # A locking read is also current under MySQL REPEATABLE READ.
+    existing_stmt = (
+        select(SubscriptionHWID)
+        .where(SubscriptionHWID.subscription_uuid == subscription_uuid, SubscriptionHWID.hwid == hwid)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    existing_device = (await db.execute(existing_stmt)).scalar_one_or_none()
+    if limited and existing_device is None and await get_subscription_hwid_count(db, subscription_uuid) >= limit:
+        # Emit at most one privacy-safe limit event per subscription over
+        # five minutes. The parent lock prevents concurrent retry storms.
+        from app.subscription.device_webhook import dispatch_after_commit, enqueue_device_event
 
-    # For unlimited-device accounts the registration path still needs to
-    # detect first registration, not emit "added" on every refresh.
-    if limit is None or limit <= 0:
-        existing_id = (
-            await db.execute(
-                select(SubscriptionHWID.id).where(
-                    SubscriptionHWID.subscription_uuid == subscription_uuid, SubscriptionHWID.hwid == hwid
-                )
+        recent = await db.scalar(
+            select(subscription_device_events.c.id).where(
+                subscription_device_events.c.subscription_uuid == subscription_uuid,
+                subscription_device_events.c.event_type == 'device.limit_reached',
+                subscription_device_events.c.created_at >= datetime.now(UTC) - timedelta(minutes=5),
+            ).limit(1)
+        )
+        event_id = None
+        if recent is None:
+            event_id = await enqueue_device_event(
+                db, 'device.limit_reached', subscription_uuid, None,
+                {'limit': limit},
             )
-        ).scalar_one_or_none()
+        await db.commit()  # Release lock and persist any durable outbox event.
+        if event_id:
+            dispatch_after_commit(event_id)
+        return False
 
     now = datetime.now(UTC)
     params = {
@@ -115,7 +106,6 @@ async def register_subscription_hwid(
         "last_used_at": now,
     }
     table = cast(Table, SubscriptionHWID.__table__)
-    existing_device = await get_subscription_hwid_by_value(db, subscription_uuid, hwid) if existing_id is not None else None
     changed_metadata = {
         field: params[field]
         for field in ("device_os", "os_version", "device_model")
@@ -185,12 +175,12 @@ async def register_subscription_hwid(
             .where(table.c.subscription_uuid == subscription_uuid, table.c.hwid == hwid)
             .values(**changed_metadata)
         )
-    if existing_id is None or changed_metadata:
+    if existing_device is None or changed_metadata:
         from app.subscription.device_webhook import enqueue_device_event
 
         event_id = await enqueue_device_event(
             db,
-            "device.added" if existing_id is None else "device.updated",
+            "device.added" if existing_device is None else "device.updated",
             subscription_uuid,
             hwid,
             {field: params[field] for field in ("device_os", "os_version", "device_model")},

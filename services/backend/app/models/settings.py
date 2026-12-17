@@ -3,6 +3,7 @@ from enum import Enum, StrEnum
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from app.models.proxy import ShadowsocksMethods
 from app.models.subscription_response_policy import ResponsePolicy, ResponseRule
@@ -308,6 +309,11 @@ class General(BaseModel):
         return validate_custom_variables(value)
 
 
+class GeneralSettingsUpdate(General):
+    # Parse legacy clients exactly as before; the use case explicitly returns 410.
+    custom_variables: SkipJsonSchema[list[CustomVariable] | None] = Field(default=None)
+
+
 class TrafficAccountingSettings(BaseModel):
     """Technical quota accounting, independent of commercial tariff ownership."""
 
@@ -323,3 +329,11 @@ class SettingsSchema(BaseModel):
     general: General | None = Field(default=None)
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class SettingsUpdate(SettingsSchema):
+    """General settings write contract; legacy fields are still parsed to report 410."""
+
+    subscription: SkipJsonSchema[Subscription | None] = Field(default=None)
+    hwid: SkipJsonSchema[HWIDSettings | None] = Field(default=None)
+    general: GeneralSettingsUpdate | None = Field(default=None)

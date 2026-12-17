@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core_ordering.application import CoreOrdering
 from app.core_ordering.domain import CoreOrderPosition
 from app.db.base import begin_immediate_if_sqlite
-from app.db.models import CoreConfig, CoreType, Node
+from app.db.models import CoreConfig, CoreType, Node, core_editor_history
 from app.models.core import (
     CoreCreate,
     CoreListQuery,
@@ -38,7 +38,9 @@ async def get_core_config_by_id(db: AsyncSession, core_id: int) -> CoreConfig | 
     return (await db.execute(select(CoreConfig).where(CoreConfig.id == core_id))).unique().scalar_one_or_none()
 
 
-async def create_core_config(db: AsyncSession, core_config: CoreCreate) -> CoreConfig:
+async def create_core_config(
+    db: AsyncSession, core_config: CoreCreate, *, inventory_write_started: bool = False,
+) -> CoreConfig:
     """
     Creates a new core configuration in the database.
 
@@ -49,7 +51,8 @@ async def create_core_config(db: AsyncSession, core_config: CoreCreate) -> CoreC
     Returns:
         CoreConfig: The newly created CoreConfig object.
     """
-    await begin_immediate_if_sqlite(db)
+    if not inventory_write_started:
+        await begin_immediate_if_sqlite(db)
     next_sort_order = (await db.execute(select(func.coalesce(func.max(CoreConfig.sort_order), -1) + 1))).scalar_one()
     db_core_config = CoreConfig(
         name=core_config.name,
@@ -69,41 +72,69 @@ class CoreRevisionConflict(Exception):
     """The saved configuration changed since the editor loaded it."""
 
 
+async def begin_core_projection_command(db: AsyncSession) -> None:
+    """Start a projection command after authentication and before any command writes."""
+    if db.bind is not None and db.bind.dialect.name == "sqlite" and (db.new or db.dirty or db.deleted):
+        raise RuntimeError("Core projection must start before staging writes")
+    await begin_immediate_if_sqlite(db)
+
+
+async def lock_core_config_for_projection(
+    db: AsyncSession, core_id: int, *, shared: bool = False,
+) -> CoreConfig | None:
+    """Lock and reload one Core on the caller's transaction; do not commit."""
+    result = await db.execute(
+        select(CoreConfig)
+        .where(CoreConfig.id == core_id)
+        .with_for_update(read=shared)
+        .execution_options(populate_existing=True)
+    )
+    return result.scalar_one_or_none()
+
+
+async def stage_core_config_revision(db: AsyncSession, core: CoreConfig, expected: int, fields: dict) -> None:
+    """Store the next Core configuration and its prior protected snapshot without committing."""
+    from app.db.editor_history import remember
+
+    if expected != core.revision:
+        raise CoreRevisionConflict
+    previous = {
+        "name": core.name, "config": core.config,
+        "exclude_inbound_tags": sorted(core.exclude_inbound_tags or []),
+        "fallbacks_inbound_tags": sorted(core.fallbacks_inbound_tags or []),
+    }
+    result = await db.execute(
+        update(CoreConfig)
+        .where(CoreConfig.id == core.id, CoreConfig.revision == expected)
+        .values(**fields, revision=expected + 1)
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount != 1:
+        raise CoreRevisionConflict
+    if core.type in (None, CoreType.xray):
+        await remember(db, core.id, expected, previous)
+
+
 async def modify_core_config(
     db: AsyncSession, db_core_config: CoreConfig, modified_core_config: CoreCreate
 ) -> CoreConfig:
-    """
-    Modifies an existing core configuration with new information.
-
-    Args:
-        db (AsyncSession): The database session.
-        db_core_config (CoreConfig): The CoreConfig object to be updated.
-        modified_core_config (CoreCreate): The modification model containing updated core details.
-
-    Returns:
-        CoreConfig: The updated CoreConfig object.
-    """
-    from app.db.editor_history import remember
-
-    previous = {"name": db_core_config.name, "config": db_core_config.config,
-                "exclude_inbound_tags": sorted(db_core_config.exclude_inbound_tags or []),
-                "fallbacks_inbound_tags": sorted(db_core_config.fallbacks_inbound_tags or [])}
-    core_data = modified_core_config.model_dump(exclude_none=True, exclude={"expected_revision"})
+    """Persist an ordinary editor revision as one command."""
+    fields = modified_core_config.model_dump(exclude_none=True, exclude={"expected_revision"})
     expected = modified_core_config.expected_revision or db_core_config.revision
-    if expected != db_core_config.revision:
-        raise CoreRevisionConflict
-    result = await db.execute(update(CoreConfig).where(
-        CoreConfig.id == db_core_config.id, CoreConfig.revision == expected,
-    ).values(**core_data, revision=expected + 1).execution_options(synchronize_session=False))
-    if result.rowcount != 1:
+    try:
+        await stage_core_config_revision(db, db_core_config, expected, fields)
+    except CoreRevisionConflict:
         await db.rollback()
-        raise CoreRevisionConflict
-    if db_core_config.type in (None, CoreType.xray):
-        await remember(db, db_core_config.id, expected, previous)
-
+        raise
     await db.commit()
     await db.refresh(db_core_config)
     return db_core_config
+
+
+async def _stage_sqlite_core_history_cascade(db: AsyncSession, core_ids: list[int]) -> None:
+    # SQLite deployments without FK enforcement still honor the schema's Core-history cascade.
+    if db.bind is not None and db.bind.dialect.name == "sqlite":
+        await db.execute(delete(core_editor_history).where(core_editor_history.c.xray_id.in_(core_ids)))
 
 
 async def remove_core_config(db: AsyncSession, db_core_config: CoreConfig) -> None:
@@ -115,6 +146,7 @@ async def remove_core_config(db: AsyncSession, db_core_config: CoreConfig) -> No
         db_core_config (CoreConfig): The CoreConfig object to be removed.
     """
     await db.execute(update(Node).where(Node.core_config_id == db_core_config.id).values(core_config_id=None))
+    await _stage_sqlite_core_history_cascade(db, [db_core_config.id])
     await db.delete(db_core_config)
     await db.commit()
 
@@ -247,5 +279,6 @@ async def remove_cores(db: AsyncSession, core_ids: list[int]) -> None:
         return
 
     await db.execute(update(Node).where(Node.core_config_id.in_(core_ids)).values(core_config_id=None))
+    await _stage_sqlite_core_history_cascade(db, core_ids)
     await db.execute(delete(CoreConfig).where(CoreConfig.id.in_(core_ids)))
     await db.commit()

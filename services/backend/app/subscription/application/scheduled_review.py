@@ -8,7 +8,9 @@ async def apply_scheduled_review[Subject](
     if not subscriptions:
         return
     if can_persist_automatic_status(status):
-        await effects.persist(subscriptions, status)
+        subscriptions = await effects.persist(subscriptions, status)
+    if not subscriptions:
+        return
     await effects.sync(subscriptions)
     for subscription in subscriptions:
         await effects.notify(subscription, status)

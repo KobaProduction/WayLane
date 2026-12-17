@@ -25,13 +25,17 @@ async def lock_mutable(resources: Resources, node: str, revision: int):
     return checked_mutable(await resources.current(node), revision)
 
 
-async def queue_runtime_refresh(state: RuntimeRefresh, node: str, now: Callable[[], datetime]) -> bool:
-    """Queue Xray only if configured and not stopped; transaction belongs to caller."""
-    generation = refresh_generation(await state.refresh_candidate(node))
-    if generation is None:
+async def queue_runtime_refresh(
+    state: RuntimeRefresh, node: str, now: Callable[[], datetime], *, expected_generation: int | None = None,
+) -> bool:
+    """Queue only the observed eligible state; transaction belongs to caller."""
+    current = await state.refresh_candidate(node)
+    generation = refresh_generation(current)
+    if current is None or generation is None:
         return False
-    await state.queue_refresh(node, Refresh(generation, now()))
-    return True
+    if expected_generation is not None and current.generation != expected_generation:
+        return False
+    return await state.queue_refresh(node, current, Refresh(generation, now()))
 
 
 class XrayResources:
@@ -61,18 +65,18 @@ class XrayResources:
         if len(tags) >= self.managed_limit:
             raise Conflict("Too many managed Xray inbounds")
         await self.resources.add_inbound(node, tag)
-        return {"inbound_tag": tag, **await self._queue(node, current.generation)}
+        return {"inbound_tag": tag, **await self._queue(node, current)}
 
     async def disable(self, node: str, tag: str, revision: int):
         current = await lock_mutable(self.resources, node, revision)
         if not await self.resources.remove_inbound(node, tag):
             raise ResourceMissing("Managed Xray inbound binding not found")
-        return {"inbound_tag": tag, **await self._queue(node, current.generation)}
+        return {"inbound_tag": tag, **await self._queue(node, current)}
 
     async def set_routing(self, node: str, revision: int, source: int):
         current = await lock_mutable(self.resources, node, revision)
         config, count = await self.documents.routing(current.config, source)
-        return {**await self._queue(node, current.generation, config), "core_id": source, "rule_count": count}
+        return {**await self._queue(node, current, config), "core_id": source, "rule_count": count}
 
     async def set_users(self, node: str, tag: str, revision: int, users: list):
         await self.resources.begin()
@@ -82,12 +86,15 @@ class XrayResources:
             raise Conflict("This inbound is owned by automatic subscription synchronization")
         current = checked_users(await self.resources.current(node), revision)
         config = self.documents.users(current.config, tag, users)
-        return {**await self._queue(node, current.generation, config), "inbound_tag": tag, "user_count": len(users)}
+        return {**await self._queue(node, current, config), "inbound_tag": tag, "user_count": len(users)}
 
-    async def _queue(self, node, generation, config=None):
-        await self.resources.queue(node, generation + 1, config)
+    async def _queue(self, node, current, config=None):
+        generation = current.generation + 1
+        if not await self.resources.queue(node, generation, config, expected_runtime_status=current.status):
+            await self.resources.rollback()
+            raise Conflict("Xray state is stale or a change is pending")
         await self.resources.commit()
-        return {"generation": generation + 1, "status": "pending"}
+        return {"generation": generation, "status": "pending"}
 
 
 class XrayCertificates:
@@ -124,7 +131,9 @@ class XrayCertificates:
         if not await self.bindings.has_preset(change.preset):
             raise ResourceMissing("TLS preset not found")
         await self.bindings.bind(change.node, change.tag, change.preset)
-        await self.bindings.refresh(change.node)
+        if not await self.bindings.refresh(change.node, expected_generation=current.generation):
+            await self.resources.rollback()
+            raise Conflict("Xray state is stale or a change is pending")
         await self.resources.commit()
         return {"inbound_tag": change.tag, "preset_id": change.preset, "generation": current.generation + 1,
                 "status": "pending"}
@@ -133,6 +142,8 @@ class XrayCertificates:
         current = await lock_mutable(self.resources, node, revision)
         if not await self.bindings.remove(node, tag):
             raise ResourceMissing("Agent TLS binding not found")
-        await self.bindings.refresh(node)
+        if not await self.bindings.refresh(node, expected_generation=current.generation):
+            await self.resources.rollback()
+            raise Conflict("Xray state is stale or a change is pending")
         await self.resources.commit()
         return {"removed": tag, "generation": current.generation + 1}

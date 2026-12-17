@@ -63,6 +63,7 @@ def test_stale_report_does_not_write_and_keeps_distinct_direct_report_policy():
         assert exchange.mock_calls == [call.lock(), call.previous_report("n")]
         exchange.reset_mock()
         report = AgentReport("n", 2, "requires_restart", "not an error")
+        exchange.record_and_commit.return_value = True
         assert await service.report(report) == {"accepted": True, "generation": 2}
         assert exchange.mock_calls == [
             call.lock(), call.previous_report("n"), call.record_and_commit(report, 2, None),

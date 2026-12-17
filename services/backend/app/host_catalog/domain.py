@@ -1,5 +1,5 @@
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 
 
@@ -11,11 +11,12 @@ class HostEntry:
 
 
 @dataclass(frozen=True, slots=True)
-class HostDraft:
+class HostDraft[Payload]:
     id: int | None
     inbound_tag: str | None
     template_id: int | None
     download_host_id: int | None
+    persistence: Payload = field(repr=False)
 
 
 class HostEditRejected(Exception):

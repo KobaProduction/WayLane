@@ -68,6 +68,11 @@ def set_on_leadership_lost(callback: Callable[[], Awaitable[None] | None] | None
         _on_leadership_lost.append(callback)
 
 
+def remove_on_leadership_lost(callback: Callable[[], Awaitable[None] | None]) -> None:
+    if callback in _on_leadership_lost:
+        _on_leadership_lost.remove(callback)
+
+
 async def _ensure_kv() -> KeyValue | None:
     global _nc, _kv
     if _kv is not None:
@@ -216,26 +221,27 @@ async def start_job_leader() -> bool:
 async def stop_job_leader() -> None:
     global _heartbeat_task, _token, _is_leader, _nc, _kv
     _is_leader = False
-    if _heartbeat_task is not None:
-        _heartbeat_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await _heartbeat_task
-        _heartbeat_task = None
+    heartbeat, _heartbeat_task = _heartbeat_task, None
+    token, _token = _token, None
+    kv, _kv = _kv, None
+    connection, _nc = _nc, None
 
-    if _kv is not None and _token is not None:
-        key = leader_key()
-        try:
-            doc, rev = await kv_get_json(_kv, key)
-            if doc is not None and doc.get("token") == _token:
-                await _kv.delete(key, last=rev)
-        except Exception as exc:
-            logger.debug("Scheduler leader release failed for key=%s: %s", key, exc)
-
-    _token = None
-    if _nc is not None:
-        await _nc.close()
-    _nc = None
-    _kv = None
+    try:
+        if heartbeat is not None:
+            heartbeat.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await heartbeat
+        if kv is not None and token is not None:
+            key = leader_key()
+            try:
+                doc, rev = await kv_get_json(kv, key)
+                if doc is not None and doc.get("token") == token:
+                    await kv.delete(key, last=rev)
+            except Exception as exc:
+                logger.debug("Scheduler leader release failed for key=%s (%s)", key, type(exc).__name__)
+    finally:
+        if connection is not None:
+            await connection.close()
 
 
 def is_job_leader() -> bool:

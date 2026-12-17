@@ -154,13 +154,15 @@ def test_persistent_order_issuance_and_renewal_updates_tls_preset(monkeypatch, t
     import uuid
     from contextlib import asynccontextmanager
 
-    from sqlalchemy import event, insert, select
+    from sqlalchemy import insert, select
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
     from app.db import Base
     from app.db.acme import acme_dns_accounts, acme_orders
-    from app.db.tls import tls_presets
-    from app.routers import tls_presets as tls_http
+    from app.db.models import node_agent_xray_desired
+    from app.db.tls import agent_tls_bindings, tls_presets
+    from app.db.xray_tls_refresh import xray_tls_refresh_pending
+    from app.routers.node_registry import create_classic_node
 
     first_cert, first_key = certificate_pair(["example.org"])
     renewed_cert, renewed_key = certificate_pair(["example.org"])
@@ -173,17 +175,6 @@ def test_persistent_order_issuance_and_renewal_updates_tls_preset(monkeypatch, t
         async with session_factory() as session:
             yield session
 
-    # Reproduce the baseline post-commit callback gap without deploying or using a CA.
-    # A callback import failure must not overwrite an already-ready certificate.
-    monkeypatch.delattr(tls_http, "_apply", raising=False)
-    fenced_no_ops = []
-
-    def observe_failure_fence(_conn, cursor, statement, *_):
-        sql = statement.lower()
-        if sql.startswith("update acme_orders") and "and acme_orders.lease_token =" in sql:
-            fenced_no_ops.append(cursor.rowcount)
-
-    event.listen(engine.sync_engine, "after_cursor_execute", observe_failure_fence)
     call_count = 0
 
     def fake_issuer(**kwargs):
@@ -227,6 +218,16 @@ def test_persistent_order_issuance_and_renewal_updates_tls_preset(monkeypatch, t
             assert preset["certificate_pem"] == first_cert
             assert "BEGIN PRIVATE KEY" not in preset["encrypted_private_key"]
             assert decrypt_private_key(preset["encrypted_private_key"]) == first_key
+            nodes = [(await create_classic_node(db=db))["node_uuid"] for _ in range(2)]
+            for node, status in zip(nodes, ("running", "pending"), strict=True):
+                await db.execute(insert(node_agent_xray_desired).values(
+                    node_uuid=node, generation=4, applied_generation=3, image_version="fixture",
+                    action="deploy", config={"inbounds": []}, runtime_status=status, updated_at=datetime.now(UTC),
+                ))
+                await db.execute(insert(agent_tls_bindings).values(
+                    node_uuid=node, inbound_tag="fixture", preset_id=preset["id"],
+                ))
+            await db.commit()
 
         await acme.issue_order(order_id)
         async with session_factory() as db:
@@ -238,11 +239,15 @@ def test_persistent_order_issuance_and_renewal_updates_tls_preset(monkeypatch, t
             assert renewed["certificate_pem"] == renewed_cert
             assert decrypt_private_key(renewed["encrypted_private_key"]) == renewed_key
             assert await db.scalar(select(acme_orders.c.id)) == order_id
+            rows = {row.node_uuid: row for row in (await db.execute(select(node_agent_xray_desired))).all()}
+            assert (rows[nodes[0]].generation, rows[nodes[0]].action) == (5, "reconfigure")
+            assert (rows[nodes[1]].generation, rows[nodes[1]].action) == (4, "deploy")
+            pending = (await db.execute(select(xray_tls_refresh_pending))).one()
+            assert (pending.node_uuid, pending.preset_id) == (nodes[1], preset["id"])
         await engine.dispose()
 
     asyncio.run(exercise())
     assert call_count == 2
-    assert fenced_no_ops == [0, 0]
 
 
 def test_one_shot_recovery_selects_only_abandoned_and_due_orders(monkeypatch, tmp_path):

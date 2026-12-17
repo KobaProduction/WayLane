@@ -209,14 +209,18 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 	}
 	var releaseReportMu sync.Mutex
 	var lastReleaseReport string
+	var controlHelloAccepted atomic.Bool
 	sendReleaseReport := func() error {
+		if !controlHelloAccepted.Load() {
+			return nil
+		}
 		check, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		status, err := readAgentRelease(check)
 		if err != nil || !releaseOperationUUID.MatchString(status.OperationID) {
 			return nil // Existing manual Core traffic must survive a stale Agent status endpoint.
 		}
-		if status.Status == "running" && (status.Phase == "awaiting_wss" || status.Phase == "rollback_verify") {
+		if status.awaitingWSSProof() {
 			if confirmAgentReleaseWSS(check, status) == nil {
 				// Read the terminal status on the next telemetry tick if Agent
 				// has not yet persisted it. Never claim completion in Node.
@@ -344,6 +348,7 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 		}
 		switch reply.Kind {
 		case "hello_ack":
+			controlHelloAccepted.Store(true)
 			// A downgraded/older Panel has no access lane. Keep lifecycle
 			// and other Core traffic functional, and let leases expire.
 			supported := false

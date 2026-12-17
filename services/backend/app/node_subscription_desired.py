@@ -8,9 +8,11 @@ frame, so an obsolete queued update cannot re-enable a revoked subscription.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, datetime
+from uuid import UUID
 
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import begin_immediate_if_sqlite
@@ -28,6 +30,7 @@ from app.db.models import (
     node_agent_xray_managed_inbounds,
     subscriptions_groups_association,
 )
+from app.db.xray_desired import compare_write
 from app.node_subscription_sync.application import enqueue_changes
 from app.node_subscription_sync.domain import ReconcileConflict, Target
 from app.observability.operations import emit
@@ -93,17 +96,9 @@ def subscription_admission_predicates(now: datetime, *, allow_dev_unpaid: bool =
     )
 
 
-def _managed_subscription_candidates_stmt(tags: list[str], now: datetime):
-    """Deduplicate scalar entitlement identities before loading JSON credentials.
-
-    PostgreSQL JSON has no equality operator; a DISTINCT over proxy_settings
-    fails there even though SQLite accepts the same query. Keep the JSON in
-    the outer projection, and share this query with dialect regression tests.
-    """
-    # Filter against current policy on every WSS generation, never stale
-    # user objects. LEFT JOIN preserves admin-less subscriptions, while a
-    # suspended admin suppresses access when its role requires disconnection.
-    pairs = (
+def _admitted_subscription_pairs(now: datetime):
+    # The same current admission criteria serve WSS materialization and mutation review.
+    return (
         select(ProxyInbound.tag.label("inbound_tag"), Subscription.uuid.label("subscription_uuid"))
         .select_from(Subscription)
         .join(subscriptions_groups_association,
@@ -112,14 +107,38 @@ def _managed_subscription_candidates_stmt(tags: list[str], now: datetime):
                           Group.is_disabled.is_(False)))
         .join(inbounds_groups_association,
               inbounds_groups_association.c.group_id == Group.id)
-        .join(ProxyInbound, and_(ProxyInbound.id == inbounds_groups_association.c.inbound_id,
-                                 ProxyInbound.tag.in_(tags)))
+        .join(ProxyInbound, ProxyInbound.id == inbounds_groups_association.c.inbound_id)
         .outerjoin(Admin, Admin.id == Subscription.admin_id)
         .outerjoin(AdminRole, AdminRole.id == Admin.role_id)
         .where(*subscription_admission_predicates(now, allow_dev_unpaid=dev_unpaid_access_enabled()))
-        .distinct()
-        .subquery()
     )
+
+
+async def managed_xray_admission(db: AsyncSession, subjects: Sequence[UUID], now: datetime) -> set[UUID]:
+    """Project a bounded selection's membership in approved, refreshable managed inbounds."""
+    if not subjects:
+        return set()
+    tags = (
+        select(node_agent_xray_managed_inbounds.c.inbound_tag)
+        .join(node_agent_xray_desired, node_agent_xray_desired.c.node_uuid == node_agent_xray_managed_inbounds.c.node_uuid)
+        .join(node_agent_registrations, node_agent_registrations.c.node_uuid == node_agent_xray_desired.c.node_uuid)
+        .where(node_agent_registrations.c.status == "approved")
+        .where(node_agent_xray_desired.c.runtime_status.not_in(["stopped", "error"]))
+        .where(node_agent_xray_desired.c.action != "stop")
+    )
+    visible = (
+        _admitted_subscription_pairs(now)
+        .with_only_columns(Subscription.uuid)
+        .where(Subscription.uuid.in_(subjects), ProxyInbound.tag.in_(tags))
+        .distinct()
+    )
+    return set((await db.scalars(visible)).all())
+
+
+def _managed_subscription_candidates_stmt(tags: list[str], now: datetime):
+    """Deduplicate scalar entitlement identities before loading JSON credentials."""
+    # PostgreSQL JSON has no equality operator; DISTINCT only the scalar pair.
+    pairs = _admitted_subscription_pairs(now).where(ProxyInbound.tag.in_(tags)).distinct().subquery()
     stmt = (
         select(pairs.c.inbound_tag, pairs.c.subscription_uuid, Subscription.proxy_settings)
         .join(Subscription, Subscription.uuid == pairs.c.subscription_uuid)
@@ -163,37 +182,50 @@ class _SQLSubscriptionReconcile:
         await begin_immediate_if_sqlite(self.db)
 
     async def lock_targets(self, limit: int) -> list[Target]:
-        fields = node_agent_xray_desired.c
-        query = (
-            select(fields.node_uuid, fields.generation, fields.applied_generation, fields.runtime_status, fields.action)
-            .join(node_agent_registrations, node_agent_registrations.c.node_uuid == fields.node_uuid)
-            .where(node_agent_registrations.c.status == "approved")
-            .where(fields.runtime_status.not_in(["stopped", "error"]))
-            .where(fields.action != "stop")
-            .where(select(node_agent_xray_managed_inbounds.c.node_uuid)
-                   .where(node_agent_xray_managed_inbounds.c.node_uuid == fields.node_uuid)
-                   .exists())
-            .order_by(fields.node_uuid)
-            .limit(limit)
-            .with_for_update()
-        )
-        return [Target(*row) for row in (await self.db.execute(query)).all()]
+        return await lock_refreshable_targets(self.db, limit=limit)
 
     async def compare_and_enqueue(self, current: Target, action: str) -> bool:
-        table = node_agent_xray_desired
-        result = await self.db.execute(
-            update(table)
-            .where(table.c.node_uuid == current.node, table.c.generation == current.generation)
-            .values(generation=current.generation + 1, action=action, runtime_status="pending",
-                    last_error=None, updated_at=datetime.now(UTC))
-        )
-        return result.rowcount == 1
+        return await stage_subscription_refresh(self.db, current.node, current.generation, action)
 
     async def rollback(self):
         await self.db.rollback()
 
     async def commit(self):
         await self.db.commit()
+
+
+async def lock_refreshable_targets(
+    db: AsyncSession, *, limit: int, after: str | None = None, node_uuid: str | None = None,
+) -> list[Target]:
+    fields = node_agent_xray_desired.c
+    query = (
+        select(fields.node_uuid, fields.generation, fields.applied_generation, fields.runtime_status, fields.action)
+        # Lock only desired rows on dialects that do not honor FOR UPDATE OF.
+        # Accounting can hold the Node registration while writing the watermark.
+        .where(select(node_agent_registrations.c.node_uuid)
+               .where(node_agent_registrations.c.node_uuid == fields.node_uuid,
+                      node_agent_registrations.c.status == "approved")
+               .exists())
+        .where(fields.runtime_status.not_in(["stopped", "error"]))
+        .where(fields.action != "stop")
+        .where(select(node_agent_xray_managed_inbounds.c.node_uuid)
+               .where(node_agent_xray_managed_inbounds.c.node_uuid == fields.node_uuid)
+               .exists())
+    )
+    if after is not None:
+        query = query.where(fields.node_uuid > after)
+    if node_uuid is not None:
+        query = query.where(fields.node_uuid == node_uuid)
+    query = query.order_by(fields.node_uuid).limit(limit).with_for_update(of=node_agent_xray_desired)
+    return [Target(*row) for row in (await db.execute(query)).all()]
+
+
+async def stage_subscription_refresh(db: AsyncSession, node_uuid: str, generation: int, action: str) -> bool:
+    return await compare_write(
+        db, node_uuid, generation,
+        {"generation": generation + 1, "action": action, "runtime_status": "pending", "last_error": None,
+         "updated_at": datetime.now(UTC)},
+    )
 
 
 async def enqueue_managed_subscription_changes(db: AsyncSession, *, commit: bool = True) -> int:

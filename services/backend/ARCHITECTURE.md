@@ -54,6 +54,57 @@ error responses and authorization, and test transaction failure paths.
 Keep the existing DB-backed HTTP and node-control tests; do not replace
 them with the architecture checks.
 
+## Remediation checks and ownership
+
+Backend CI keeps the existing required regression modules and discovers every
+test module added or changed since the audited backend base. The discovery
+reference, original required set and fingerprints of untouched optional tests
+are in `tests/ci-test-plan.json`; a new or edited test needs no workflow entry,
+and the reference commit need not be present in a shallow checkout. The SQLite job shards the required offline
+suite by file. The PostgreSQL 17 job requires the `postgres` marker and a
+disposable loopback database, creating and disposing a distinct schema for
+each test. It checks real transaction ordering separately from SQLite or
+fake-port coverage; it never uses the application's database settings.
+
+```sh
+uv run --frozen --group dev python scripts/run_backend_tests.py --list
+uv run --frozen --group dev python scripts/run_backend_tests.py
+uv run --frozen --group dev python scripts/check_ruff_regressions.py
+```
+
+Set `TEST_FROM=local` and the same disposable SQLite URL in `DATABASE_URL`
+and `SQLALCHEMY_DATABASE_URL` for local runs. Older untouched modules outside
+the original required set remain available for explicit compatibility audits
+via `run_backend_tests.py --all`. The external network probes and optional
+protobuf compiler case retain their explicit prerequisites; the default CI
+suite's in-process network allows loopback fixtures, not product endpoints.
+With an explicitly provisioned disposable loopback PostgreSQL database and
+user both named `waylane_ci`, set `WAYLANE_TEST_POSTGRES_DSN` and pass
+`--postgres`; without that fixture the required PostgreSQL run fails.
+
+Ruff runs with `--no-fix` and rejects new findings anywhere in the backend.
+The audit snapshot records exact diagnostic keys and source-line fingerprints,
+not a blanket exemption for a rule or file. Existing exception classes whose
+translation is part of an API contract should not be changed just to silence
+lint. Remove retired baseline entries after independent review; don't record
+new findings to make the gate pass.
+
+SQL readers must not import the router package to reuse column selectors.
+Shared Xray assignment columns are owned by the database boundary and consumed
+by both the operator read adapter and the locked write path. Both fresh-process
+import orders are part of the smoke tests.
+
+Each `create_app` now builds its own lifespan plan. The scheduler, NATS and
+runtime managers are still process-owned: multiple app objects may be created
+or run in sequence, but overlapping live lifespans fail before resource
+acquisition. Startup and teardown effects are explicitly paired, partially
+attempted starts are cleaned up, and one teardown failure cannot prevent
+other releases. Registered scheduler jobs retain their trigger, next run and
+limits across actual scheduler teardown. Debug dashboard children are paired
+with their owning lifespan. The factory's instance plan does not mutate the
+standalone compatibility decorator registry. Existing SDK-global telemetry
+providers remain process-scoped, not independent per-app test resources.
+
 ## Debt, not exclusions
 
 `scripts/architecture-debt.json` is a reviewed list of **module names and

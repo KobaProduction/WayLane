@@ -113,6 +113,7 @@ def test_uuid_http_writes_dispatch_one_generation_after_commit(tmp_path, monkeyp
     from httpx import ASGITransport, AsyncClient
 
     from app import node_binary_control as control
+    from app.db import subscription_reconcile
     from app.db.models import Admin, AdminRole, Group
     from app.models.admin import AdminDetails
     from app.operation import subscription_management as operations
@@ -197,7 +198,9 @@ def test_uuid_http_writes_dispatch_one_generation_after_commit(tmp_path, monkeyp
                     assert state["applied_generation"] == expected
                     assert state["runtime_status"] == "running"
 
-            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://local.test") as client:
+            async with AsyncClient(
+                transport=ASGITransport(app=app, raise_app_exceptions=False), base_url="http://local.test",
+            ) as client:
                 created = await client.post("/api/subscriptions", json={"uuid": str(sid), "group_ids": [group_id]})
                 assert created.status_code == 201, created.text
                 assert created.json()["entitlement"] == "payment_required"
@@ -210,20 +213,75 @@ def test_uuid_http_writes_dispatch_one_generation_after_commit(tmp_path, monkeyp
                 assert active.json()["managed"] is True
                 await assert_generation(4, admitted=True)
 
-                policy = {"revision": 1, "enabled": False}
-                disabled = await client.put(f"/api/subscriptions/{sid}/policy", json=policy)
-                assert disabled.status_code == 200, disabled.text
-                assert disabled.json()["technical_status"] == "disabled"
-                await assert_generation(5)
+                async def credential_state():
+                    async with factory() as db:
+                        row = await db.get(Subscription, sid)
+                        requested = await db.scalar(
+                            select(subscription_reconcile.subscription_reconcile_state.c.requested_revision)
+                        )
+                        return row.access_generation, row.proxy_settings, requested
 
-                # Same-revision retry must retain its recovery dispatch.
+                previous_credentials = await credential_state()
+                with monkeypatch.context() as outage:
+                    outage.setattr(
+                        subscription_reconcile, "mark_reconcile_intent",
+                        AsyncMock(side_effect=RuntimeError("fixture cannot persist intent")),
+                    )
+                    aborted = await client.post(f"/api/subscriptions/{sid}/reissue")
+                assert aborted.status_code == 500
+                assert await credential_state() == previous_credentials
+
+                with monkeypatch.context() as outage:
+                    outage.setattr(
+                        subscription_delivery, "process_reconcile_intents",
+                        AsyncMock(side_effect=RuntimeError("fixture worker unavailable")),
+                    )
+                    reissued = await client.post(f"/api/subscriptions/{sid}/reissue")
+                assert reissued.status_code == 200
+                rotated_generation, rotated_proxy_settings, requested = await credential_state()
+                assert rotated_generation == previous_credentials[0] + 1
+                assert rotated_proxy_settings != previous_credentials[1]
+                assert requested == previous_credentials[2] + 1
+                async with factory() as db:
+                    assert await db.scalar(select(node_agent_xray_desired.c.generation)) == 4
+                # A new worker consumes the reissue intent without repeating the HTTP credential rotation.
+                await subscription_delivery.retry_subscription_reconcile()
+                await assert_generation(5, admitted=True)
+
+                policy = {"revision": 1, "enabled": False}
+                # Fault after the mutation's commit, before any desired worker acquired the intent.
+                with monkeypatch.context() as outage:
+                    outage.setattr(
+                        subscription_delivery, "process_reconcile_intents",
+                        AsyncMock(side_effect=RuntimeError("fixture worker unavailable")),
+                    )
+                    failed_dispatch = await client.put(f"/api/subscriptions/{sid}/policy", json=policy)
+                assert failed_dispatch.status_code == 500
+                async with factory() as db:
+                    assert (await db.get(Subscription, sid)).status.value == "disabled"
+                    assert await db.scalar(select(node_agent_xray_desired.c.generation)) == 5
+
+                # A same-revision retry drains the durable intent exactly once.
                 retried = await client.put(f"/api/subscriptions/{sid}/policy", json=policy)
                 assert retried.status_code == 200, retried.text
+                assert retried.json()["technical_status"] == "disabled"
                 await assert_generation(6)
+
+                completed_replay = await client.put(f"/api/subscriptions/{sid}/policy", json=policy)
+                assert completed_replay.status_code == 200, completed_replay.text
+                async with factory() as db:
+                    assert await db.scalar(select(node_agent_xray_desired.c.generation)) == 6
 
                 deleted = await client.delete(f"/api/subscriptions/{sid}")
                 assert deleted.status_code == 204, deleted.text
                 await assert_generation(7, exists=False)
+                missing = await client.delete(f"/api/subscriptions/{sid}")
+                assert missing.status_code == 404
+                async with factory() as db:
+                    assert await db.scalar(select(node_agent_xray_desired.c.generation)) == 7
+                    assert await db.scalar(
+                        select(subscription_reconcile.subscription_reconcile_state.c.requested_revision)
+                    ) == requested + 2
             await session.close()
         finally:
             pending = tuple(subscription_delivery._pending_reconciles)

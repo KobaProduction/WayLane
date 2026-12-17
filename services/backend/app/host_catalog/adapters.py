@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
 
 from sqlalchemy import delete, insert, select, update
 from sqlalchemy.exc import IntegrityError
@@ -25,6 +26,7 @@ from app.host_catalog.domain import (
     HostBalancerDraft,
     HostChange,
     HostDraft,
+    HostEditRejected,
     HostEnabledState,
     HostEntry,
     HostMissing,
@@ -47,9 +49,29 @@ def _reference(host: ProxyHost) -> HostEntry:
     return HostEntry(host.id, host.remark, download_host_id(host))
 
 
-def draft_from_input(host: CreateHost) -> HostDraft:
+@dataclass(frozen=True, slots=True)
+class HostInputSnapshot:
+    _input: CreateHost = field(repr=False)
+
+    def clone(self) -> CreateHost:
+        return self._input.model_copy(deep=True)
+
+
+def _draft_facts(host: CreateHost) -> tuple[int | None, str | None, int | None, int | None]:
     template = host.subscription_templates.xray if host.subscription_templates else None
-    return HostDraft(host.id, host.inbound_tag, template, download_host_id(host))
+    return host.id, host.inbound_tag, template, download_host_id(host)
+
+
+def draft_from_input(host: CreateHost) -> HostDraft[HostInputSnapshot]:
+    saved = host.model_copy(deep=True)
+    return HostDraft(*_draft_facts(saved), HostInputSnapshot(saved))
+
+
+def _checked_input(draft: HostDraft[HostInputSnapshot]) -> CreateHost:
+    saved = draft.persistence.clone()
+    if _draft_facts(saved) != (draft.id, draft.inbound_tag, draft.template_id, draft.download_host_id):
+        raise HostEditRejected("Host draft changed after validation")
+    return saved
 
 
 async def refresh_all_hosts_from_store(db: AsyncSession) -> list[ProxyHost]:
@@ -106,11 +128,9 @@ class SqlHostEditing:
     def __init__(
         self,
         db: AsyncSession,
-        inputs: list[CreateHost],
         check_inbounds: Callable[[list[str | None]], Awaitable[None]],
     ) -> None:
         self.db = db
-        self.inputs = inputs
         self.validate_inbounds = check_inbounds
         self._existing: dict[int, ProxyHost] = {}
         self._saved: ProxyHost | None = None
@@ -140,18 +160,18 @@ class SqlHostEditing:
     def batch_survivors(self, changing_ids: set[int]) -> list[HostEntry]:
         return [_reference(row) for row in self._existing.values() if row.id not in changing_ids]
 
-    async def create(self) -> int:
-        self._saved = await create_host(self.db, self.inputs[0])
+    async def create(self, draft: HostDraft[HostInputSnapshot]) -> int:
+        self._saved = await create_host(self.db, _checked_input(draft))
         return self._saved.id
 
-    async def update(self, host_id: int) -> None:
+    async def update(self, host_id: int, draft: HostDraft[HostInputSnapshot]) -> None:
         host = await get_host_by_id(self.db, host_id)
         if host is None:
             raise HostMissing
-        self._saved = await modify_host(db=self.db, db_host=host, modified_host=self.inputs[0])
+        self._saved = await modify_host(db=self.db, db_host=host, modified_host=_checked_input(draft))
 
-    async def save_batch(self) -> None:
-        await modify_hosts(self.db, self.inputs, list(self._existing.values()))
+    async def save_batch(self, drafts: list[HostDraft[HostInputSnapshot]]) -> None:
+        await modify_hosts(self.db, [_checked_input(draft) for draft in drafts], list(self._existing.values()))
 
     async def rollback(self) -> None:
         await self.db.rollback()

@@ -6,10 +6,13 @@ from typing import Protocol
 
 from app import notification
 from app.db import AsyncSession
+from app.db.crud.subscription import refresh_and_load_subscription
 from app.db.models import Group, Subscription
+from app.db.subscription_reconcile import commit_with_reconcile_intent
 from app.models.admin import AdminDetails
 from app.models.subscription_models import SubscriptionModify, SubscriptionNotificationResponse
 from app.subscription.application.modify_account import NodeSignature
+from app.subscription_delivery import nudge_subscription_reconcile
 from app.utils.logger import get_logger
 
 logger = get_logger("subscription-operation")
@@ -23,7 +26,6 @@ class ModifyHooks(Protocol):
         *, skip_role_limits: bool,
     ) -> list[Group] | None: ...
     def _apply_explicit_null_hwid_limit(self, row: Subscription, draft: SubscriptionModify) -> None: ...
-    async def update_subscription(self, db_user: Subscription) -> SubscriptionNotificationResponse: ...
     async def validate_subscription(self, db_user: Subscription) -> SubscriptionNotificationResponse: ...
     async def raise_error(self, message: str, code: int, db: AsyncSession | None = None): ...
 
@@ -57,13 +59,20 @@ class SqlModifyAccount:
     async def write(self) -> None:
         self.hooks._apply_explicit_null_hwid_limit(self.row, self.draft)
         try:
-            self.row = await self.store(self.db, self.row, self.draft, groups=self.groups)
+            self.row = await self.store(self.db, self.row, self.draft, groups=self.groups, commit=False)
         except ValueError as exc:
             await self.hooks.raise_error(message=str(exc), code=400, db=self.db)
 
+    async def commit(self, *, redistribute: bool, core_policy: bool) -> None:
+        if redistribute or core_policy:
+            await commit_with_reconcile_intent(self.db)
+        else:
+            await self.db.commit()
+        await refresh_and_load_subscription(self.db, self.row)
+
     async def project(self, *, redistribute: bool) -> SubscriptionNotificationResponse:
         if redistribute:
-            return await self.hooks.update_subscription(self.row)
+            await nudge_subscription_reconcile()
         return await self.hooks.validate_subscription(self.row)
 
     def notify(self, view: SubscriptionNotificationResponse, *, old_status: str) -> None:

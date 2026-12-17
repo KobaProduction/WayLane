@@ -11,6 +11,14 @@ class PasskeyLoginDenied(Exception):
     pass
 
 
+class PasskeyOwnerNotFound(Exception):
+    pass
+
+
+class PasskeyNotFound(Exception):
+    pass
+
+
 @dataclass(frozen=True)
 class PasskeyAccount:
     id: int

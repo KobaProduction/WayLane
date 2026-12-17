@@ -18,6 +18,9 @@ class Target:
     action: str
 
     def next_action(self) -> str:
-        if self.status == "pending" and self.action in EXPLICIT_RUNTIME_ACTIONS:
+        if self.explicit_runtime_pending():
             return self.action
         return "reconfigure" if self.applied_generation > 0 else "deploy"
+
+    def explicit_runtime_pending(self) -> bool:
+        return self.status == "pending" and self.action in EXPLICIT_RUNTIME_ACTIONS

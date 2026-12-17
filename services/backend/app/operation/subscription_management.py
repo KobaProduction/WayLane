@@ -35,6 +35,7 @@ from app.db.crud.subscription import (
     get_subscriptions_agent_stats,
     get_subscriptions_by_uuid_batch,
     get_subscriptions_count_by_admin,
+    get_subscriptions_for_status_update,
     get_subscriptions_simple,
     get_subscriptions_sub_update_list,
     lock_admin_quota_row,
@@ -87,6 +88,7 @@ from app.operation.permissions import (
     PermissionDenied,
     apply_template_access,
     enforce_permission,
+    enforce_scope,
     get_effective_limits,
     get_scope_admin_id,
     is_scope_all,
@@ -106,7 +108,7 @@ from app.subscription.application.quotas import enforce_write_limits
 from app.subscription.application.selected_accounts import remove_accounts, reset_accounts, rotate_accounts
 from app.subscription.application.single_lifecycle import reissue_account, remove_account
 from app.subscription.application.usage_reset import reset_recorded_usage
-from app.subscription.application.usage_scope import UnknownUsageAdmin, UsageFilterForbidden, usage_admins
+from app.subscription.application.usage_scope import UsageFilterForbidden, usage_admins
 from app.subscription.domain.device import DeviceBounds, DeviceBoundsViolation, device_limit
 from app.subscription.domain.status_changes import CorePolicyRequired, require_policy_authority
 from app.subscription.domain.write_limits import (
@@ -142,23 +144,16 @@ def _has_permission(admin: AdminDetails, resource: str, action: str) -> bool:
 
 async def _resolve_subscriptions_usage_admins_filter(
     operation: BaseOperation,
-    db: AsyncSession,
     admin: AdminDetails,
     requested_admins: list[str] | None,
 ) -> list[str] | None:
-    """Resolve admin username filters for aggregate user usage endpoints."""
-    async def exists(username: str) -> bool:
-        return bool(await get_admin(db, username, load_users=False, load_usage_logs=False))
-
+    """Resolve owner filters using the selected resource's read scope."""
     try:
-        return await usage_admins(
+        return usage_admins(
             requested_admins, actor=admin.username, all_subscriptions=is_scope_all(admin, "subscriptions", "read"),
-            may_read_admins=lambda: _has_permission(admin, "admins", "read"), admin_exists=exists,
         )
     except UsageFilterForbidden:
         await operation.raise_error(message="You're not allowed", code=403)
-    except UnknownUsageAdmin:
-        await operation.raise_error(message="Admin not found", code=404)
 
 
 logger = get_logger("subscription-operation")
@@ -475,7 +470,7 @@ class SubscriptionManagementOperation(BaseOperation):
         toggle: SubscriptionStatusToggle,
         admin: AdminDetails,
     ) -> SubscriptionResponse:
-        port = SqlSingleAccountStatus(db, db_user, admin, self.update_subscription)
+        port = SqlSingleAccountStatus(db, db_user, admin, self.validate_subscription)
         try:
             return await toggle_account(port, disabled=toggle.disabled, clock=lambda: dt.now(UTC))
         except CorePolicyRequired:
@@ -516,7 +511,7 @@ class SubscriptionManagementOperation(BaseOperation):
     def _single_lifecycle(self, db: AsyncSession, db_user: Subscription, admin: AdminDetails) -> SqlSingleLifecycle:
         return SqlSingleLifecycle(
             db, db_user, admin, project=self.validate_subscription,
-            prepare_revoked=self._prepare_revoked_proxy_settings, reconcile=self.update_subscription,
+            prepare_revoked=self._prepare_revoked_proxy_settings,
         )
 
     async def _remove_subscription(self, db: AsyncSession, db_user: Subscription, admin: AdminDetails) -> dict:
@@ -539,8 +534,9 @@ class SubscriptionManagementOperation(BaseOperation):
         load_groups: bool = True,
         load_admin_role: bool = False,
         scope_action: str = "read",
+        lock_status: bool = False,
     ) -> list[Subscription]:
-        """Validate the entire selection against scope, using aggregates when history is omitted."""
+        """Validate the entire selection against scope, optionally locking status writes."""
         if not subscription_uuids:
             return []
 
@@ -548,18 +544,21 @@ class SubscriptionManagementOperation(BaseOperation):
 
         # Replicate the scope filter that get_validated_subscription_by_uuid applies per-user.
         scope_admin_id = get_scope_admin_id(admin, "subscriptions", scope_action)
-        query = SubscriptionListQuery(
-            uuids=ids_list,
-            admin_ids=[scope_admin_id] if scope_admin_id is not None else None,
-            limit=len(ids_list),
-        )
-        users = await get_subscriptions(
-            db,
-            query=query,
-            load_admin_role=load_admin_role,
-            load_usage_logs=load_usage_logs,
-            load_lifetime_used_traffic=not load_usage_logs,
-        )
+        if lock_status:
+            users = await get_subscriptions_for_status_update(db, ids_list, admin_id=scope_admin_id)
+        else:
+            query = SubscriptionListQuery(
+                uuids=ids_list,
+                admin_ids=[scope_admin_id] if scope_admin_id is not None else None,
+                limit=len(ids_list),
+            )
+            users = await get_subscriptions(
+                db,
+                query=query,
+                load_admin_role=load_admin_role,
+                load_usage_logs=load_usage_logs,
+                load_lifetime_used_traffic=not load_usage_logs,
+            )
 
         # Verify every requested ID was found (mirrors the 404 in get_validated_subscription_by_uuid)
         found_ids = {user.uuid for user in users}
@@ -604,7 +603,7 @@ class SubscriptionManagementOperation(BaseOperation):
     ):
         port = SqlRecordedUsageReset(
             db, db_user, admin, clean_chart_data=clean_chart_data,
-            require=self._require_core_policy_context, reconcile=self.update_subscription,
+            require=self._require_core_policy_context, project=self.validate_subscription,
         )
         return await reset_recorded_usage(
             port, operation_uuid, core_policy=core_policy, emit_status_change=emit_status_change_notification,
@@ -619,11 +618,13 @@ class SubscriptionManagementOperation(BaseOperation):
         core_policy: bool = False,
         operation_uuid: UUID | None = None,
     ):
-        db_user = await self.get_validated_subscription_by_uuid(
-            db, subscription_uuid, admin, scope_action="reset_usage"
+        rows = await get_subscriptions_for_status_update(
+            db, [subscription_uuid], admin_id=get_scope_admin_id(admin, "subscriptions", "reset_usage")
         )
+        if not rows:
+            await self.raise_error(message="Subscription not found", code=404)
         return await self._reset_subscription_data_usage(
-            db, db_user, admin, core_policy=core_policy, operation_uuid=operation_uuid
+            db, rows[0], admin, core_policy=core_policy, operation_uuid=operation_uuid
         )
 
     async def _revoke_subscription_sub(
@@ -634,10 +635,12 @@ class SubscriptionManagementOperation(BaseOperation):
     async def revoke_subscription_sub_by_uuid(
         self, db: AsyncSession, subscription_uuid: UUID, admin: AdminDetails
     ) -> SubscriptionResponse:
-        db_user = await self.get_validated_subscription_by_uuid(
-            db, subscription_uuid, admin, load_usage_logs=False, scope_action="revoke_sub"
+        rows = await get_subscriptions_for_status_update(
+            db, [subscription_uuid], admin_id=get_scope_admin_id(admin, "subscriptions", "revoke_sub")
         )
-        return await self._revoke_subscription_sub(db, db_user, admin)
+        if not rows:
+            await self.raise_error(message="Subscription not found", code=404)
+        return await self._revoke_subscription_sub(db, rows[0], admin)
 
     async def _bulk_set_subscription_status(
         self, db: AsyncSession, db_users: list[Subscription], status: SubscriptionStatus, admin: AdminDetails
@@ -891,7 +894,7 @@ class SubscriptionManagementOperation(BaseOperation):
             core_id = None
             group_by_node = False
 
-        admins_filter = await _resolve_subscriptions_usage_admins_filter(self, db, admin, query.owner)
+        admins_filter = await _resolve_subscriptions_usage_admins_filter(self, admin, query.owner)
 
         return await get_all_subscriptions_usages(
             db=db,
@@ -927,7 +930,7 @@ class SubscriptionManagementOperation(BaseOperation):
         except ValueError as exc:
             await self.raise_error(message=str(exc), code=400)
 
-        admins_filter = await _resolve_subscriptions_usage_admins_filter(self, db, admin, query.owner)
+        admins_filter = await _resolve_subscriptions_usage_admins_filter(self, admin, query.owner)
 
         return await get_subscription_count_metric_stats(
             db=db,
@@ -1334,21 +1337,18 @@ class SubscriptionManagementOperation(BaseOperation):
         if subscription_uuid is not None:
             db_user = await self.get_validated_subscription_by_uuid(db, subscription_uuid, admin)
             resolved_subscription_uuid = db_user.uuid
-        else:
-            if admin_id:
-                can_read_admins = False
+        elif admin_id:
+            if admin_id != admin.id:
                 try:
+                    enforce_scope(admin, "subscriptions", "read", admin_id)
                     enforce_permission(admin, "admins", "read")
-                    can_read_admins = True
+                    enforce_scope(admin, "admins", "read", admin_id)
                 except PermissionDenied:
-                    pass
-                if not can_read_admins and admin_id != admin.id:
                     await self.raise_error(message="You're not allowed", code=403)
-                elif can_read_admins and admin_id != admin.id:
-                    await self.get_validated_admin_by_id(db, admin_id)
-                resolved_admin_id = admin_id
-            else:
-                resolved_admin_id = get_scope_admin_id(admin, "subscriptions", "read")
+                await self.get_validated_admin_by_id(db, admin_id)
+            resolved_admin_id = admin_id
+        else:
+            resolved_admin_id = get_scope_admin_id(admin, "subscriptions", "read")
 
         agent_stats = await get_subscriptions_agent_stats(
             db,

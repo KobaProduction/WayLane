@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
@@ -24,10 +24,12 @@ from sqlalchemy import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, load_only, selectinload, with_expression
+from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.sql import Select
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.functions import coalesce
 
+from app.db.base import begin_immediate_if_sqlite
 from app.db.compiles_types import DateDiff
 from app.db.models import (
     Admin,
@@ -50,6 +52,7 @@ from app.db.models import (
     inbounds_groups_association,
     subscriptions_groups_association,
 )
+from app.db.subscription_reconcile import commit_with_reconcile_intent, mark_reconcile_intent
 from app.models.proxy import ProxyTable
 from app.models.stats import (
     Period,
@@ -88,6 +91,7 @@ from .general import (
 )
 from .group import get_groups_by_ids
 from .wireguard import (
+    ensure_wireguard_subnet_pools,
     release_allocations_by_subscription_uuids,
     release_users_allocations,
     sync_user_allocations,
@@ -1020,6 +1024,36 @@ async def lock_admin_quota_row(db: AsyncSession, admin_id: int) -> None:
     await db.execute(select(Admin.id).where(Admin.id == admin_id).with_for_update())
 
 
+async def begin_subscription_status_write(db: AsyncSession) -> None:
+    """Share the exact SQLite write transaction between authorization and mutation."""
+    if db.get_bind().dialect.name != "sqlite":
+        return
+    key = "locked_subscription_status_transaction"
+    transaction = db.sync_session.get_transaction()
+    if transaction is not None and db.info.get(key) is transaction:
+        return
+    await begin_immediate_if_sqlite(db)
+    db.info[key] = db.sync_session.get_transaction()
+
+
+async def get_subscriptions_for_status_update(
+    db: AsyncSession, uuids: Sequence[UUID], *, admin_id: int | None,
+) -> list[Subscription]:
+    """Lock scoped subscriptions before reading the authority and transition facts."""
+    if not uuids:
+        return []
+    await begin_subscription_status_write(db)
+    stmt = select(Subscription).where(_explicit_uuids(Subscription.uuid, uuids))
+    if admin_id is not None:
+        stmt = stmt.where(Subscription.admin_id == admin_id)
+    stmt = (
+        stmt.order_by(Subscription.uuid)
+        .with_for_update(of=Subscription)
+        .execution_options(populate_existing=True)
+    )
+    return list((await db.scalars(stmt)).all())
+
+
 async def get_subscriptions_by_uuids(db: AsyncSession, uuids: Sequence[UUID], *, load_admin_role: bool = False) -> list[Subscription]:
     """Retrieve subscriptions in the requested UUID order."""
     if not uuids:
@@ -1212,8 +1246,11 @@ async def remove_subscription(db: AsyncSession, db_user: Subscription) -> Subscr
     """
     await release_users_allocations(db, [db_user])
     await _delete_subscription_dependencies(db, [db_user.uuid])
-    await db.execute(delete(Subscription).where(Subscription.uuid == db_user.uuid))
-    await db.commit()
+    removed = await db.execute(delete(Subscription).where(Subscription.uuid == db_user.uuid))
+    if removed.rowcount > 0:
+        await commit_with_reconcile_intent(db)
+    else:
+        await db.commit()
     return db_user
 
 
@@ -1232,8 +1269,11 @@ async def remove_subscriptions(db: AsyncSession, db_users: list[Subscription]):
 
     await release_users_allocations(db, db_users)
     await _delete_subscription_dependencies(db, subscription_uuids)
-    await db.execute(delete(Subscription).where(_explicit_uuids(Subscription.uuid, subscription_uuids)))
-    await db.commit()
+    removed = await db.execute(delete(Subscription).where(_explicit_uuids(Subscription.uuid, subscription_uuids)))
+    if removed.rowcount > 0:
+        await commit_with_reconcile_intent(db)
+    else:
+        await db.commit()
 
 
 async def modify_subscription(
@@ -1400,8 +1440,28 @@ async def clear_subscription_node_usages(db: AsyncSession, subscription_uuid: UU
     await db.execute(stmt)
 
 
+type AdmissionProbe = Callable[[AsyncSession, Sequence[UUID], datetime], Awaitable[set[UUID]]]
+
+
+async def _reset_traffic_and_record_admission(
+    db: AsyncSession, subjects: Sequence[UUID], *, clean_chart_data: bool, admission: AdmissionProbe | None,
+) -> None:
+    if not subjects:
+        return
+    if admission is None:
+        await _reset_subscriptions_traffic_and_log(db, subjects, clean_chart_data=clean_chart_data)
+        return
+    # The scoped caller holds the current rows through both observations and the reset.
+    now = datetime.now(UTC)
+    previously_admitted = await admission(db, subjects, now)
+    await _reset_subscriptions_traffic_and_log(db, subjects, clean_chart_data=clean_chart_data)
+    if (await admission(db, subjects, now)) - previously_admitted:
+        await mark_reconcile_intent(db)
+
+
 async def reset_subscription_data_usage(
-    db: AsyncSession, db_user: Subscription, *, clean_chart_data: bool = False, commit: bool = True
+    db: AsyncSession, db_user: Subscription, *, clean_chart_data: bool = False, commit: bool = True,
+    admission: AdmissionProbe | None = None,
 ) -> Subscription:
     """
     Resets the data usage of a user and logs the reset.
@@ -1413,7 +1473,7 @@ async def reset_subscription_data_usage(
     Returns:
         Subscription: The updated user object.
     """
-    await _reset_subscriptions_traffic_and_log(db, [db_user.uuid], clean_chart_data=clean_chart_data)
+    await _reset_traffic_and_record_admission(db, [db_user.uuid], clean_chart_data=clean_chart_data, admission=admission)
 
     if commit:
         await db.commit()
@@ -1425,7 +1485,8 @@ async def reset_subscription_data_usage(
 
 
 async def reset_subscription_data_usage_once(
-    db: AsyncSession, db_user: Subscription, operation_uuid: UUID, *, clean_chart_data: bool = False
+    db: AsyncSession, db_user: Subscription, operation_uuid: UUID, *, clean_chart_data: bool = False,
+    admission: AdmissionProbe | None = None,
 ) -> bool:
     """Apply usage reset and receipt atomically; return whether this call applied it.
 
@@ -1445,7 +1506,9 @@ async def reset_subscription_data_usage_once(
         )
     ).scalar_one_or_none()
     if existing is None:
-        await _reset_subscriptions_traffic_and_log(db, [subscription_uuid], clean_chart_data=clean_chart_data)
+        await _reset_traffic_and_record_admission(
+            db, [subscription_uuid], clean_chart_data=clean_chart_data, admission=admission,
+        )
         db.add(SubscriptionTrafficResetOperation(subscription_uuid=subscription_uuid, operation_uuid=operation_uuid))
     await db.commit()
     await refresh_and_load_subscription(db, db_user)
@@ -1453,7 +1516,8 @@ async def reset_subscription_data_usage_once(
 
 
 async def bulk_reset_subscription_data_usage(
-    db: AsyncSession, users: list[Subscription], *, clean_chart_data: bool = False, commit: bool = True
+    db: AsyncSession, users: list[Subscription], *, clean_chart_data: bool = False, commit: bool = True,
+    admission: AdmissionProbe | None = None,
 ) -> list[Subscription]:
     """
     Resets the data usage for a list of users and logs the reset.
@@ -1469,7 +1533,9 @@ async def bulk_reset_subscription_data_usage(
         list[Subscription]: The updated list of user objects.
     """
     subscription_uuids = [db_user.uuid for db_user in users]
-    await _reset_subscriptions_traffic_and_log(db, subscription_uuids, clean_chart_data=clean_chart_data)
+    await _reset_traffic_and_record_admission(
+        db, subscription_uuids, clean_chart_data=clean_chart_data, admission=admission,
+    )
     if commit:
         await db.commit()
     # One reload for all users (with the node-sync relations), without materializing their reset history
@@ -1576,8 +1642,9 @@ async def revoke_subscription_sub(
     db_user.clear_legacy_link()
     db_user.access_generation += 1
     db_user.proxy_settings = proxy_settings if proxy_settings is not None else build_revoked_proxy_settings(db_user)
-    await db.commit()
-    await refresh_and_load_subscription(db, db_user)
+    await commit_with_reconcile_intent(db)
+    # Keep the generation this command committed, not a later rotation's link.
+    await load_subscription_attrs(db_user)
     return db_user
 
 
@@ -1605,9 +1672,12 @@ async def bulk_revoke_subscription_sub(
             else build_revoked_proxy_settings(user)
         )
 
-    await db.commit()
+    if users:
+        await commit_with_reconcile_intent(db)
+    else:
+        await db.commit()
     for user in users:
-        await refresh_and_load_subscription(db, user, load_admin_role=True)
+        await load_subscription_attrs(user, load_admin_role=True)
     return users
 
 
@@ -1759,35 +1829,47 @@ class _SqlExpiryDeletionStore:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
         self.rows: dict[UUID, Subscription] = {}
+        self.target_status = [SubscriptionStatus.expired]
+        self.auto_delete = func.coalesce(
+            Subscription.auto_delete_in_days, literal(user_cleanup_settings.autodelete_days)
+        )
+
+    def eligible(self):
+        return self.auto_delete >= 0, Subscription.status.in_(self.target_status)
 
     async def candidates(self, include_limited_users: bool) -> list[ExpiryCandidate]:
-        target_status = (
-            [SubscriptionStatus.expired]
-            if not include_limited_users
-            else [SubscriptionStatus.expired, SubscriptionStatus.limited]
-        )
-        auto_delete = func.coalesce(Subscription.auto_delete_in_days, literal(user_cleanup_settings.autodelete_days))
-        query = (
-            select(Subscription, auto_delete)
-            .where(auto_delete >= 0, Subscription.status.in_(target_status))
-            .options(joinedload(Subscription.admin))
-        )
-        candidates = []
-        for user, days in (await self.db.execute(query)).unique():
-            self.rows[user.uuid] = user
-            candidates.append(ExpiryCandidate(user.uuid, user.last_status_change, days))
-        return candidates
+        if include_limited_users:
+            self.target_status.append(SubscriptionStatus.limited)
+        query = select(Subscription.uuid, Subscription.last_status_change, self.auto_delete).where(*self.eligible())
+        return [ExpiryCandidate(*row) for row in (await self.db.execute(query)).all()]
 
     async def snapshot(self, subscription_ids: list[UUID]) -> list[SubscriptionNotificationResponse]:
+        await begin_subscription_status_write(self.db)
+        # Allocator and configuration changes lock pools before subscriptions.
+        await ensure_wireguard_subnet_pools(self.db)
+        query = (
+            select(Subscription, self.auto_delete)
+            .where(*self.eligible(), _explicit_uuids(Subscription.uuid, subscription_ids))
+            .order_by(Subscription.uuid)
+            .with_for_update(of=Subscription)
+            .execution_options(populate_existing=True)
+        )
         snapshots = []
-        for subscription_uuid in subscription_ids:
-            user = self.rows[subscription_uuid]
+        for user, days in (await self.db.execute(query)).all():
+            deadline = ExpiryCandidate(user.uuid, user.last_status_change, days).deadline()
+            if deadline is None or deadline > datetime.now(UTC):
+                continue
             await load_subscription_attrs(user)
+            self.rows[user.uuid] = user
             snapshots.append(SubscriptionNotificationResponse.model_validate(user))
         return snapshots
 
     async def commit_deletion(self, subscription_ids: list[UUID]) -> None:
-        await remove_subscriptions(self.db, [self.rows[subscription_uuid] for subscription_uuid in subscription_ids])
+        current = [self.rows[key] for key in subscription_ids if key in self.rows]
+        if current:
+            await remove_subscriptions(self.db, current)
+        else:
+            await self.db.rollback()
 
 
 async def autodelete_expired_subscriptions(
@@ -2101,24 +2183,34 @@ async def update_subscriptions_status(
         return []
 
     subscription_uuids = [user.uuid for user in users]
+    await begin_subscription_status_write(db)
+    still_due = Subscription.is_expired if status == SubscriptionStatus.expired else Subscription.is_limited
+    locked = (
+        _review_subscription_select_stmt()
+        .where(_explicit_uuids(Subscription.uuid, subscription_uuids), Subscription.status == SubscriptionStatus.active)
+        .where(still_due)
+        .order_by(Subscription.uuid)
+        .with_for_update(of=Subscription)
+        .execution_options(populate_existing=True)
+    )
+    current = list((await db.execute(locked)).unique().scalars())
+    if not current:
+        await db.rollback()
+        return []
+
     changed_at = datetime.now(UTC)
-    reseted_usage = _snapshot_reseted_usage(users)
     stmt = (
         update(Subscription)
-        .where(Subscription.uuid.in_(subscription_uuids))
+        .where(_explicit_uuids(Subscription.uuid, [user.uuid for user in current]))
         .values(status=status, last_status_change=changed_at)
         .execution_options(synchronize_session=False)
     )
     await db.execute(stmt)
-    await db.commit()
-
-    # These users were eager-loaded by the scheduled status queries. Keep their
-    # relationships intact instead of refreshing every user after the bulk update.
-    for user in users:
-        user.status = status
-        user.last_status_change = changed_at
-    _restore_reseted_usage(users, reseted_usage)
-    return users
+    await commit_with_reconcile_intent(db)
+    for user in current:
+        set_committed_value(user, "status", status)
+        set_committed_value(user, "last_status_change", changed_at)
+    return current
 
 
 async def start_subscriptions_expire(db: AsyncSession, users: list[Subscription]) -> list[Subscription]:

@@ -17,6 +17,10 @@ class SavedConfigSummary:
     native_summary: dict[str, Any]
 
 
+class SavedConfigurationError(ValueError):
+    """An expected snapshot or revision precondition failed."""
+
+
 def configuration_name(value: str) -> str:
     name = value.strip()
     if not name or len(name) > 128 or any(ord(char) < 32 for char in name):

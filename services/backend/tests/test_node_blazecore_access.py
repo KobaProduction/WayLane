@@ -10,24 +10,49 @@ import pytest
 from fastapi import HTTPException
 from google.protobuf.json_format import MessageToDict
 from pydantic import ValidationError
-from sqlalchemy import insert, select, update, inspect, create_engine
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy import create_engine, insert, inspect, select, update
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app import node_binary_control as control
 from app.db.base import Base
+from app.db.crud.settings import write_blazecore_traffic_accounting
 from app.db.models import (
-    Group, Subscription, SubscriptionStatus, node_agent_blazecore_groups,
-    node_agent_blazecore_usage, node_agent_registrations, subscriptions_groups_association,
+    Group,
+    Settings,
+    Subscription,
+    SubscriptionStatus,
+    node_agent_blazecore_desired,
+    node_agent_blazecore_groups,
+    node_agent_blazecore_profiles,
+    node_agent_blazecore_usage,
+    node_agent_registrations,
+    subscriptions_groups_association,
 )
-from app.node_blazecore_access import BLAZE_ACCESS_CAPABILITY, BlazeAccessReport, LEASE_SECONDS
+from app.db.subscription_reconcile import subscription_reconcile_state
+from app.models.settings import TrafficAccountingSettings
+from app.node_blazecore_access import (
+    BLAZE_ACCESS_CAPABILITY,
+    LEASE_SECONDS,
+    BlazeAccessReport,
+    build_blaze_grants,
+    record_blaze_report,
+    remember_issued_grants,
+)
 from app.node_blazecore_contract import (
-    BLAZE_CAPABILITY, BLAZE_CORE_ID, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_STABLE_IMAGE,
+    BLAZE_CAPABILITY,
+    BLAZE_CORE_ID,
+    BLAZE_MANAGEMENT_CAPABILITY,
+    BLAZE_STABLE_IMAGE,
     BlazeDesiredInput,
+    blaze_pilot_config,
 )
 from app.routers.node_registry import (
-    BlazeGroupInput, get_blazecore_access, get_blazecore_usage,
-    set_blazecore_access, set_desired_blazecore,
+    BlazeGroupInput,
+    get_blazecore_access,
+    get_blazecore_usage,
+    set_blazecore_access,
+    set_desired_blazecore,
 )
 
 CAPS = [BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY]
@@ -279,9 +304,71 @@ def test_blaze_group_lease_reconcile_and_epoch_usage(tmp_path, monkeypatch):
 
     asyncio.run(exercise())
 
+@pytest.mark.asyncio
+async def test_blaze_verified_quota_crossing_commits_the_same_durable_intent(tmp_path):
+    engine = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'blaze-billing.db').as_posix()}")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    node = str(uuid4())
+    subject, epoch, sync = uuid4(), uuid4(), uuid4()
+    now = datetime.now(UTC)
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with sessions() as db:
+            group = Group(name="Blaze accounting fixture", inbounds=[])
+            db.add_all([
+                group,
+                Settings(webhook={}, notification_enable={}, subscription={}, hwid={}, general={}),
+                Subscription(uuid=subject, entitlement="active", data_limit=100,
+                             proxy_settings={"vless": {"id": str(uuid4())}}),
+            ])
+            await db.flush()
+            await db.execute(insert(subscriptions_groups_association).values(subscription_uuid=subject, groups_id=group.id))
+            await db.execute(insert(node_agent_registrations).values(
+                node_uuid=node, secret_hash="fixture-only", display_name="fixture", status="approved",
+                agent_version="fixture", capabilities=CAPS, created_at=now,
+            ))
+            await db.execute(insert(node_agent_blazecore_desired).values(
+                node_uuid=node, generation=1, applied_generation=1, action="deploy", runtime_status="running",
+                image=BLAZE_STABLE_IMAGE, config=blaze_pilot_config(BLAZE_STABLE_IMAGE), updated_at=now,
+            ))
+            await db.execute(insert(node_agent_blazecore_groups).values(node_uuid=node, group_id=group.id, generation=1))
+            await db.execute(insert(node_agent_blazecore_profiles).values(
+                node_uuid=node, generation=1, status="applied", revision=2, applied_revision=2,
+                epoch=str(epoch), native_generation="1", ports={"vless": 8443}, updated_at=now,
+            ))
+            grants = await build_blaze_grants(db, node, 1, now, protocols={"vless"})
+            assert len(grants) == 1
+            assert await remember_issued_grants(
+                db, node, 1, epoch, grants, now, access_revision="0", profile_revision="2", sync_id=str(sync),
+            )
+            expiry = grants[0]["expires_at"]
+            await db.commit()
+            await write_blazecore_traffic_accounting(db, TrafficAccountingSettings(enabled=True))
+
+        def report(up, down):
+            payload = access_payload(epoch, "1", [sample(subject, expiry, str(up), str(down))])
+            return BlazeAccessReport.model_validate({**payload, "applied_sync_id": str(sync)})
+
+        async with sessions() as db:
+            assert await record_blaze_report(db, node, 1, report(10, 10))
+            assert await record_blaze_report(db, node, 1, report(40, 35))
+            watermark = select(subscription_reconcile_state.c.requested_revision)
+            assert await db.scalar(watermark) is None
+            assert await db.scalar(select(Subscription.used_traffic).where(Subscription.uuid == subject)) == 55
+            assert await record_blaze_report(db, node, 1, report(95, 55))
+            assert await record_blaze_report(db, node, 1, report(95, 55))
+            assert await db.scalar(watermark) == 1
+            assert await db.scalar(select(Subscription.used_traffic).where(Subscription.uuid == subject)) == 130
+            assert not await build_blaze_grants(db, node, 1, now, protocols={"vless"})
+    finally:
+        await engine.dispose()
+
+
 def test_blaze_access_migration_is_additive(tmp_path):
     import importlib.util
     from pathlib import Path
+
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
 

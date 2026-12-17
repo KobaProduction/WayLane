@@ -9,11 +9,12 @@ from app import notification
 from app.db import AsyncSession
 from app.db.crud.subscription import load_subscription_attrs
 from app.db.models import Subscription, SubscriptionStatus
+from app.db.subscription_reconcile import commit_with_reconcile_intent
 from app.models.admin import AdminDetails
 from app.models.subscription_models import SubscriptionNotificationResponse
 from app.subscription.domain.status_changes import AccountState, StatusChange
 from app.subscription.entitlements import is_core_managed
-from app.subscription_delivery import sync_subscriptions
+from app.subscription_delivery import nudge_subscription_reconcile
 from app.utils.logger import get_logger
 
 logger = get_logger("subscription-operation")
@@ -44,16 +45,20 @@ class SqlSingleAccountStatus:
         update: Callable[[Subscription], Awaitable[SubscriptionNotificationResponse]],
     ):
         self.db, self.row, self.admin, self.update = db, row, admin, update
+        self.changed = False
 
     def current(self) -> AccountState:
         return _state(self.row)
 
     async def persist(self, change: StatusChange, changed_at: datetime) -> None:
         _stage(self.row, change, changed_at)
-        await self.db.commit()
+        await commit_with_reconcile_intent(self.db)
+        self.changed = True
         await load_subscription_attrs(self.row, load_admin_role=True)
 
     async def synchronize(self) -> SubscriptionNotificationResponse:
+        if self.changed:
+            await nudge_subscription_reconcile()
         return await self.update(self.row)
 
     def notify(self, view: SubscriptionNotificationResponse, previous: str) -> None:
@@ -72,7 +77,7 @@ class SqlAccountStatus:
         self.views: dict[UUID, SubscriptionNotificationResponse] = {}
 
     async def visible_for_update(self, ids: Sequence[UUID]) -> list[AccountState]:
-        rows = await self.select_visible(self.db, ids, self.admin, load_usage_logs=False, scope_action="update")
+        rows = await self.select_visible(self.db, ids, self.admin, scope_action="update", lock_status=True)
         self.rows = {row.uuid: row for row in rows}
         return [_state(row) for row in rows]
 
@@ -80,14 +85,17 @@ class SqlAccountStatus:
         try:
             for change in changes:
                 _stage(self.rows[change.uuid], change, changed_at)
-            await self.db.commit()
+            if changes:
+                await commit_with_reconcile_intent(self.db)
+            else:
+                await self.db.commit()
         except Exception:
             await self.db.rollback()
             raise
 
     async def synchronize(self, ids: list[UUID]) -> list[tuple[UUID, str]]:
         rows = await self.reload(self.db, ids)
-        await sync_subscriptions(rows)
+        await nudge_subscription_reconcile()
         views = [await self.project(row) for row in rows]
         self.views = {view.uuid: view for view in views}
         return [(view.uuid, view.status) for view in views]

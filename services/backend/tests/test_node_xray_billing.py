@@ -1,25 +1,38 @@
 """Persisted traffic accounting, cursor deduplication and quota transitions."""
 import asyncio
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
+from uuid import UUID
 
+import pytest
 from sqlalchemy import select, update
 
+from app.db import subscription_reconcile
+from app.db.crud.settings import (
+    get_settings_for_update,
+    modify_settings,
+    read_traffic_accounting,
+    write_traffic_accounting,
+)
 from app.db.models import (
     Admin,
     AdminRole,
     Settings,
     Subscription,
+    node_agent_registrations,
     node_agent_xray_desired,
+    node_agent_xray_managed_inbounds,
     node_agent_xray_usage_cursors,
     node_agent_xray_usage_hours,
 )
+from app.models.settings import General, SettingsSchema, TrafficAccountingSettings
 from app.node_traffic_reporting import (
     XrayTrafficSample,
     XrayTrafficSnapshot,
     record_xray_traffic,
 )
-from app.db.crud.settings import get_settings_for_update, modify_settings, read_traffic_accounting, write_traffic_accounting
-from app.models.settings import General, SettingsSchema, TrafficAccountingSettings
+from app.subscription.adapters.reconcile_intents import SqlReconcileIntents
+from app.subscription.application.reconcile_intents import process_reconcile_intents
 from tests.test_node_managed_subscription_wss import setup_db
 
 
@@ -115,7 +128,7 @@ def test_commercial_cursors_are_opt_in_idempotent_and_reset_safe(tmp_path):
     asyncio.run(run())
 
 
-def test_quota_transition_queues_new_wss_generation_atomically(tmp_path):
+def test_quota_transition_commits_and_retries_durable_refresh_at_scale(tmp_path, monkeypatch):
     async def run():
         engine, factory, _agent, node_uuid, paid_uuid, _ = await setup_db(tmp_path)
         try:
@@ -134,17 +147,58 @@ def test_quota_transition_queues_new_wss_generation_atomically(tmp_path):
                 )
                 await db.commit()
                 old = datetime.now(UTC) - timedelta(hours=1)
+                extra = [str(UUID(int=n)) for n in range(1, 258)]
+                await db.execute(node_agent_registrations.insert(), [
+                    {"node_uuid": key, "secret_hash": "fixture-only", "display_name": "fixture",
+                     "status": "approved", "agent_version": "fixture", "capabilities": {}, "created_at": old}
+                    for key in extra
+                ])
+                await db.execute(node_agent_xray_desired.insert(), [
+                    {"node_uuid": key, "generation": 10, "applied_generation": 10, "action": "reconfigure",
+                     "image_version": "fixture", "runtime_status": "running", "updated_at": old}
+                    for key in extra
+                ])
+                await db.execute(node_agent_xray_managed_inbounds.insert(), [
+                    {"node_uuid": key, "inbound_tag": "fixture", "created_at": old} for key in extra
+                ])
+                await db.commit()
+                desired_query = select(node_agent_xray_desired.c.generation).where(
+                    node_agent_xray_desired.c.node_uuid == str(node_uuid)
+                )
+                watermark = select(subscription_reconcile.subscription_reconcile_state.c.requested_revision)
                 await record_xray_traffic(db, str(node_uuid), sample(old, paid_uuid, 10, 10))
-                desired_before = (await db.execute(select(node_agent_xray_desired))).mappings().one()
+                desired_before = await db.scalar(desired_query)
                 await record_xray_traffic(db, str(node_uuid), sample(old, paid_uuid, 50, 60))
-                desired_after = (await db.execute(select(node_agent_xray_desired))).mappings().one()
                 assert (await db.get(Subscription, paid_uuid)).used_traffic == 90
-                assert desired_after["generation"] == desired_before["generation"]
-                await record_xray_traffic(db, str(node_uuid), sample(old, paid_uuid, 70, 90))
-                desired_quota = (await db.execute(select(node_agent_xray_desired))).mappings().one()
+                assert await db.scalar(watermark) is None
+
+                with monkeypatch.context() as failed:
+                    failed.setattr(subscription_reconcile, "mark_reconcile_intent",
+                                   AsyncMock(side_effect=RuntimeError("fixture storage failure")))
+                    with pytest.raises(RuntimeError, match="fixture storage failure"):
+                        await record_xray_traffic(db, str(node_uuid), sample(old, paid_uuid, 70, 90))
+                    await db.rollback()
+                assert (await db.get(Subscription, paid_uuid)).used_traffic == 90
+
+                result = await record_xray_traffic(db, str(node_uuid), sample(old, paid_uuid, 70, 90))
+                assert result["billed_bytes"] == 50
                 assert (await db.get(Subscription, paid_uuid)).used_traffic == 140
-                assert desired_quota["generation"] == desired_before["generation"] + 1
-                assert desired_quota["runtime_status"] == "pending"
+                assert await db.scalar(watermark) == 1
+                assert await db.scalar(desired_query) == desired_before
+                assert (await record_xray_traffic(db, str(node_uuid), sample(old, paid_uuid, 70, 90)))["billed_bytes"] == 0
+                assert await db.scalar(watermark) == 1
+
+            counts = []
+            for _ in range(6):
+                async with factory() as worker:
+                    counts.append(await process_reconcile_intents(SqlReconcileIntents(worker), old))
+            assert counts == [64, 64, 64, 64, 2, 0]
+            async with factory() as db:
+                assert await db.scalar(desired_query) == desired_before + 1
+                refreshed = (await db.scalars(select(node_agent_xray_desired.c.generation).where(
+                    node_agent_xray_desired.c.node_uuid.in_(extra)
+                ))).all()
+                assert refreshed == [11] * 257
         finally:
             await engine.dispose()
     asyncio.run(run())

@@ -4,9 +4,12 @@ from uuid import uuid4
 import pytest
 from fastapi import status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
+from app.admin_access.adapters import keys as key_adapter
 from app.db.models import Admin, APIKey
 from app.models.admin import hash_password
+from app.utils.crypto import verify_api_key
 from tests.api import TestSession, client
 from tests.api.helpers import (
     auth_headers,
@@ -203,6 +206,74 @@ def test_revoke_api_key_rotates_secret_and_blocks_old_key(access_token):
         new_auth_response = client.get("/api/admin", headers={"X-Api-Key": new_api_key})
         assert new_auth_response.status_code == status.HTTP_200_OK
         assert new_auth_response.json()["username"] == admin["username"]
+    finally:
+        delete_admin(access_token, admin["username"])
+
+
+@pytest.mark.parametrize("operation", ["issue", "rotate"])
+@pytest.mark.parametrize("integrity_error", [False, True])
+def test_one_time_secret_survives_post_commit_notification_failure(
+    access_token, caplog, monkeypatch, operation, integrity_error,
+):
+    admin = create_admin(access_token, role_id=2)
+    headers = auth_headers(_login(admin["username"], admin["password"]))
+    notices = []
+    failure = "private notification provider diagnostic"
+    caplog.set_level("WARNING", logger="AdminAPIKeys")
+
+    async def unavailable(view, *_):
+        notices.append(view.model_dump())
+        if integrity_error:
+            raise IntegrityError("notification write failed", {}, RuntimeError(failure))
+        raise RuntimeError(failure)
+
+    async def stored_hash(key_id):
+        async with TestSession() as session:
+            return await session.scalar(select(APIKey.key_hash).where(APIKey.id == key_id))
+
+    try:
+        old_secret = None
+        name = unique_name("one_time_key_notify")
+        if operation == "issue":
+            monkeypatch.setattr(key_adapter, "create_api_key", unavailable)
+            response = client.post("/api/api_key", headers=headers, json={"name": name})
+            assert response.status_code == status.HTTP_201_CREATED
+        else:
+            created = client.post("/api/api_key", headers=headers, json={"name": name})
+            assert created.status_code == status.HTTP_201_CREATED
+            old_secret = created.json()["api_key"]
+            monkeypatch.setattr(key_adapter, "modify_api_key", unavailable)
+            response = client.post(f"/api/api_key/{created.json()['id']}/revoke", headers=headers)
+            assert response.status_code == status.HTTP_200_OK
+
+        result = response.json()
+        secret = result["api_key"]
+        key_id = result["id"]
+        digest = asyncio.run(stored_hash(key_id))
+        assert digest is not None and secret not in digest and verify_api_key(secret, digest)
+        assert len(notices) == 1 and notices[0]["id"] == key_id
+        assert "api_key" not in notices[0] and "key_hash" not in notices[0]
+        warnings = [record for record in caplog.records if record.name == "AdminAPIKeys"]
+        assert len(warnings) == 1 and warnings[0].exc_info is None
+        assert "notification failed after commit" in warnings[0].getMessage()
+        assert secret not in caplog.text and digest not in caplog.text and failure not in caplog.text
+        assert failure not in response.text
+
+        current = client.get("/api/admin", headers={"X-Api-Key": secret})
+        assert current.status_code == status.HTTP_200_OK
+        assert current.json()["username"] == admin["username"]
+        if old_secret is not None:
+            assert old_secret != secret and not verify_api_key(old_secret, digest)
+            revoked = client.get("/api/admin", headers={"X-Api-Key": old_secret})
+            assert revoked.status_code == status.HTTP_401_UNAUTHORIZED
+
+        detail = client.get(f"/api/api_key/{key_id}", headers=headers)
+        assert detail.status_code == status.HTTP_200_OK
+        assert "api_key" not in detail.json() and "key_hash" not in detail.json()
+        listing = client.get("/api/api_keys", headers=headers)
+        assert listing.status_code == status.HTTP_200_OK
+        keys = [row for row in listing.json()["api_keys"] if row["id"] == key_id]
+        assert len(keys) == 1 and "api_key" not in keys[0] and "key_hash" not in keys[0]
     finally:
         delete_admin(access_token, admin["username"])
 

@@ -28,56 +28,75 @@ jobs:
           python-version: "3.14"
       - uses: astral-sh/setup-uv@v6
       - run: ./scripts/verify.sh
-      - name: Run original regression suite plus direct OTLP acceptance
+      - name: Reject new Ruff findings without fixing files
+        run: uv run --frozen --group dev python scripts/check_ruff_regressions.py
+  offline-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    defaults:
+      run:
+        working-directory: services/backend
+    env:
+      TEST_FROM: local
+      NATS_ENABLED: "false"
+      OTLP_ENDPOINT: ""
+      OTLP_BEARER_TOKEN: ""
+      REALITY_SCAN_NETWORK_TEST: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - uses: astral-sh/setup-uv@v6
+      - name: Run required offline tests
+        env:
+          DATABASE_URL: sqlite+aiosqlite:///${{ runner.temp }}/waylane-backend-${{ matrix.shard }}.sqlite
+          SQLALCHEMY_DATABASE_URL: sqlite+aiosqlite:///${{ runner.temp }}/waylane-backend-${{ matrix.shard }}.sqlite
         run: >-
-          uv run --frozen --group dev python -m pytest -q
-          tests/test_init_owner_cli.py
-          tests/test_tls_presets.py
-          tests/test_acme.py
-          tests/test_acme_dns_accounts.py
-          tests/test_migration_lineage.py
-          tests/test_migration_reconciliation.py
-          tests/test_xray_loopback_migration.py
-          tests/test_host_balancers.py
-          tests/test_core_presets.py
-          tests/test_business_analytics_readonly.py
-          tests/api/test_subscription_access.py
-          tests/api/test_subscription_client_formats.py
-          tests/api/test_subscription_uuid_access.py
-          tests/api/test_subscription_update_snapshot.py
-          tests/test_subscription_access_policy.py
-          tests/test_subscription_access_state.py
-          tests/test_subscription_delivery_policy.py
-          tests/test_subscription_device_events.py
-          tests/test_device_webhook_receiver_integration.py
-          tests/test_device_webhook_auto_retry.py
-          tests/test_dashboard_api_only.py
-          tests/test_direct_otlp.py
-          tests/test_compose_contract.py
-          tests/test_independent_resources_contract.py
-          tests/test_node_deployment_layout.py
-          tests/test_external_compose_contract.py
-          tests/test_access_log_redaction.py
-          tests/test_amneziawg_core.py
-          tests/test_node_registry.py
-          tests/test_controlpb_import.py
-          tests/test_node_binary_control.py
-          tests/test_node_managed_subscription_wss.py
-          tests/test_node_xray_billing.py
-          tests/test_node_xray_traffic_wss.py
-          tests/test_subscription_uuid_traffic_pipeline.py
-          tests/test_subscription_delivery.py
-          tests/test_node_awg_desired.py
-          tests/test_node_blazecore_desired.py
-          tests/test_dev_standalone_subscriptions.py
-          tests/test_node_blazecore_access.py
-          tests/test_node_blazecore_profile.py
-          tests/test_blazecore_native_editor.py
-          tests/test_saved_blazecore_configs.py
-          tests/test_node_resource_routing.py
-          tests/test_pgbouncer_bootstrap.py
+          uv run --frozen --group dev python scripts/run_backend_tests.py
+          --shard-index ${{ matrix.shard }} --shard-count 4
+  postgres-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: services/backend
+    services:
+      postgres:
+        image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
+        env:
+          POSTGRES_USER: waylane_ci
+          POSTGRES_PASSWORD: disposable-ci-only
+          POSTGRES_DB: waylane_ci
+        ports:
+          - "127.0.0.1::5432"
+        options: >-
+          --health-cmd "pg_isready -U waylane_ci -d waylane_ci"
+          --health-interval 2s --health-timeout 2s --health-retries 30
+    env:
+      TEST_FROM: local
+      NATS_ENABLED: "false"
+      OTLP_ENDPOINT: ""
+      OTLP_BEARER_TOKEN: ""
+      REALITY_SCAN_NETWORK_TEST: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - uses: astral-sh/setup-uv@v6
+      - name: Run required two-session PostgreSQL tests
+        env:
+          DATABASE_URL: sqlite+aiosqlite:///${{ runner.temp }}/waylane-backend-pg.sqlite
+          SQLALCHEMY_DATABASE_URL: sqlite+aiosqlite:///${{ runner.temp }}/waylane-backend-pg.sqlite
+          WAYLANE_TEST_POSTGRES_DSN: postgresql+asyncpg://waylane_ci:disposable-ci-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/waylane_ci
+        run: uv run --frozen --group dev python scripts/run_backend_tests.py --postgres
   image:
-    needs: verify
+    needs: [verify, offline-tests, postgres-tests]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

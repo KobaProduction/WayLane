@@ -67,8 +67,8 @@ class Lifecycle:
     async def commit(self):
         self.events.append("commit")
 
-    async def after_publication(self, identifier):
-        self.events.append(("after-commit", identifier))
+    async def stage_refresh(self, identifier, now):
+        self.events.append(("stage-refresh", identifier, now))
         if self.publication_error:
             raise self.publication_error
 
@@ -104,9 +104,10 @@ async def test_real_issuance_use_case_keeps_lease_and_publication_order(case):
         port.preset = PresetRevision("new", 2)
         writes.append(("preset", "preset"))
     else:
-        writes.extend((("preset", "preset"), ("rotate", "preset", 3, _NOW, _CERT)))
+        writes.extend((("preset", "preset"), ("rotate", "preset", 3, _NOW, _CERT),
+                       ("stage-refresh", "preset", _NOW)))
         if case == "callback-failed":
-            port.publication_error = ImportError("private diagnostic")
+            port.publication_error = RuntimeError("private diagnostic")
 
     await _service(port).issue("order")
     prefix = [("claim", claim)]
@@ -118,11 +119,11 @@ async def test_real_issuance_use_case_keeps_lease_and_publication_order(case):
     if case == "superseded":
         assert port.events == prefix
         return
-    suffix = [("ready", "order", final_preset, "test-state", _NOW + timedelta(days=68)),
-              "commit", ("after-commit", final_preset)]
     if case == "callback-failed":
-        suffix.append(("fail-only-if-claimed", claim,
-                       "ACME issue or deployment failed; check server diagnostics", _NOW + timedelta(hours=1)))
+        suffix = [("fail-only-if-claimed", claim, "ACME issue or deployment failed; check server diagnostics",
+                   _NOW + timedelta(hours=1))]
+    else:
+        suffix = [("ready", "order", final_preset, "test-state", _NOW + timedelta(days=68)), "commit"]
     assert port.events == [*prefix, *writes, *suffix]
 
 

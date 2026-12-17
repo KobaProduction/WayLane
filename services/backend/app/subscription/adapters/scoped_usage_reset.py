@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable
 from uuid import UUID
 
 from app.db import AsyncSession
-from app.db.base import begin_immediate_if_sqlite
+from app.db.crud.subscription import begin_subscription_status_write
 from app.db.models import Subscription
 from app.models.admin import AdminDetails
 from app.operation import OperatorType
@@ -26,8 +26,11 @@ class SqlScopedUsageReset[View]:
         assert self.row is not None
         return self.row
 
-    async def serialize_sqlite(self) -> None:
-        await begin_immediate_if_sqlite(self.db)
+    async def serialize_write(self) -> None:
+        if self.db.get_bind().dialect.name in {"mysql", "mariadb"} and self.db.in_transaction():
+            # Start the write-side snapshot after the authentication-only transaction.
+            await self.db.rollback()
+        await begin_subscription_status_write(self.db)
 
     async def scoped_owner(self, *, lock: bool) -> bool:
         self.row = row = await self.find(self.db, self.uuid, self.admin, action="reset_usage", lock=lock)

@@ -4,15 +4,22 @@ from contextlib import contextmanager
 
 from fastapi import HTTPException
 
-from app.xray_control.adapters import SQLAgentExchange, SQLControlState, SQLProfileGuard
+from app.xray_control.adapters import SQLControlState, SQLProfileGuard
 from app.xray_control.application import XrayAgent, XrayControl
 from app.xray_control.domain import AgentReport, Change, Deploy, InvalidConfiguration, StateConflict
+from app.xray_resources.adapters import sql_agent_exchange
+
+from .node_xray_resources import editor_core_json, node_facing_editor_core_json
+
+
+def sql_profile_guard(db, validate_deploy):
+    return SQLProfileGuard(db, validate_deploy, read_saved=editor_core_json, hydrate_saved=node_facing_editor_core_json)
 
 
 @contextmanager
 def xray_control(db, validate_deploy):
     try:
-        yield XrayControl(SQLControlState(db), SQLProfileGuard(db, validate_deploy), "26.10.21")
+        yield XrayControl(SQLControlState(db), sql_profile_guard(db, validate_deploy), "26.10.21")
     except StateConflict as exc:
         raise HTTPException(409, str(exc)) from exc
     except InvalidConfiguration as exc:
@@ -30,7 +37,7 @@ def editor_deploy(node, body):
 @contextmanager
 def xray_agent(db):
     try:
-        yield XrayAgent(SQLAgentExchange(db))
+        yield XrayAgent(sql_agent_exchange(db))
     except StateConflict as exc:
         raise HTTPException(409, str(exc)) from exc
 

@@ -6,7 +6,7 @@ from app.db.crud.subscription import autodelete_expired_subscriptions
 from app.jobs.dependencies import SYSTEM_ADMIN
 from app.models.subscription_models import SubscriptionNotificationResponse
 from app.subscription.application.expiry_cleanup import dispatch_expired_deletions
-from app.subscription_delivery import reconcile_subscriptions
+from app.subscription_delivery import sync_subscription_access
 from app.utils.logger import get_logger
 from config import job_settings, runtime_settings, user_cleanup_settings
 
@@ -22,7 +22,7 @@ async def remove_expired_subscriptions():
     async with GetDB() as db:
         await dispatch_expired_deletions(
             lambda: autodelete_expired_subscriptions(db, user_cleanup_settings.include_limited_accounts),
-            reconcile_subscriptions,
+            lambda: sync_subscription_access(None),
             _notify_expired_deletion,
         )
 

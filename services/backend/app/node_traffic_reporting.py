@@ -83,7 +83,7 @@ async def record_xray_traffic(db: AsyncSession, node_uuid: str, snapshot: XrayTr
         node_agent_xray_usage_hours,
         subscriptions_groups_association,
     )
-    from app.node_subscription_desired import enqueue_managed_subscription_changes
+    from app.db.subscription_reconcile import mark_reconcile_intent
 
     uuids = [UUID(str(item.subscription_uuid)) for item in snapshot.samples]
     # Keep the same lock order as commercial writes: subscription rows first,
@@ -240,7 +240,7 @@ async def record_xray_traffic(db: AsyncSession, node_uuid: str, snapshot: XrayTr
                 if updated_admin.rowcount != 1:
                     raise ValueError("Xray commercial admin counter overflow or missing administrator")
             # Quota admission is reevaluated at the next WSS desired update.
-            # Keep the counter+generation in one DB transaction.
+            # Keep the counter and durable refresh request in one transaction.
             must_reconcile = must_reconcile or quota_reached
             billed += charge
 
@@ -306,7 +306,7 @@ async def record_xray_traffic(db: AsyncSession, node_uuid: str, snapshot: XrayTr
         observed_down += delta_down
 
     if must_reconcile:
-        await enqueue_managed_subscription_changes(db, commit=False)
+        await mark_reconcile_intent(db)
     await db.commit()
     emit("node.xray.usage", node_uuid=node_uuid, updated=updated, ignored=ignored,
          billing=billing_enabled, billed_bytes=billed,

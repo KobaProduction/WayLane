@@ -13,6 +13,7 @@ from app.xray_control.ports import ControlState, ProfileGuard
 def fixture():
     state = create_autospec(ControlState, instance=True)
     state.node.return_value = Node(True, True)
+    state.write_and_commit.return_value = True
     guard = create_autospec(ProfileGuard, instance=True)
     return state, guard, XrayControl(state, guard, "default")
 
@@ -56,7 +57,7 @@ def test_deploy_saves_only_validated_public_document_and_keeps_region_and_pin():
         }
         guard.saved.assert_awaited_once_with(request)
         state.write_and_commit.assert_awaited_once_with(
-            "n", Queued(4, "deploy", "old", public, "region", 7), exists=True,
+            "n", Queued(4, "deploy", "old", public, "region", 7), expected_generation=3,
         )
 
     asyncio.run(run())
@@ -69,14 +70,14 @@ def test_raw_config_detaches_saved_profile_while_restart_reuses_it():
         state.current.return_value = Current(3, "running", "old", config, "region", 2)
         await service.change(Change("n", "restart", None, None, None))
         state.write_and_commit.assert_awaited_once_with(
-            "n", Queued(4, "restart", "old", config, "region", 2), exists=True,
+            "n", Queued(4, "restart", "old", config, "region", 2), expected_generation=3,
         )
         guard.raw.assert_not_awaited()
         state.write_and_commit.reset_mock()
         await service.change(Change("n", "update", None, "new", config, ""))
         guard.raw.assert_awaited_once_with("n", config)
         state.write_and_commit.assert_awaited_once_with(
-            "n", Queued(4, "update", "new", config, "", None), exists=True,
+            "n", Queued(4, "update", "new", config, "", None), expected_generation=3,
         )
 
     asyncio.run(run())

@@ -30,13 +30,21 @@ from app.node_image_repositories import valid_pinned_image
 from app.node_operations import NodeOperationInput
 from app.node_registry_settings import RegistryDefault, RegistryDelete, RegistryUpdate
 from app.node_shared_ghcr import SharedGHCRWrite, clear_shared_ghcr, save_shared_ghcr, shared_ghcr_metadata
+from app.utils import responses
 from app.utils.crypto import validate_wireguard_key
 
 from .authentication import require_permission
 from .node_awg_http import awg_change, awg_control
 from .node_blazecore_http import blaze_control, desired_change, profile_change
 from .node_enrollment_http import registry
-from .node_lifecycle_http import queue_node_operation
+from .node_lifecycle_http import (
+    NodeOperationAccepted,
+    NodeOperationIdle,
+    NodeOperationInvalid,
+    NodeOperationInvalidFields,
+    NodeOperationView,
+    queue_node_operation,
+)
 from .node_observability_http import reports
 from .node_oci_settings_http import (
     delete_node_registry,
@@ -83,7 +91,7 @@ class InvitationRotate(BaseModel):
     lifetime_hours: int | None = Field(default=None, ge=0, le=8760)
 
 
-@node_registry_router.post("/classic", status_code=201)
+@node_registry_router.post("/classic", status_code=201, dependencies=[Depends(responses.prevent_credential_caching)])
 async def create_classic_node(
     db: AsyncSession = Depends(get_db), _: AdminDetails = Depends(require_permission("nodes", "create"))
 ):
@@ -167,7 +175,9 @@ class Heartbeat(BaseModel):
         return names
 
 
-@node_registry_router.post("/discovery-tokens", status_code=201)
+@node_registry_router.post(
+    "/discovery-tokens", status_code=201, dependencies=[Depends(responses.prevent_credential_caching)],
+)
 async def create_invitation(
     body: InvitationInput,
     db: AsyncSession = Depends(get_db),
@@ -196,7 +206,9 @@ async def update_invitation(
         return await route.patch_invite(invitation_id, body.label, body.auto_approve, body.enabled, body.lifetime_hours)
 
 
-@node_registry_router.post("/discovery-tokens/{invitation_id}/rotate")
+@node_registry_router.post(
+    "/discovery-tokens/{invitation_id}/rotate", dependencies=[Depends(responses.prevent_credential_caching)],
+)
 async def rotate_invitation(
     invitation_id: int, body: InvitationRotate,
     db: AsyncSession = Depends(get_db),
@@ -283,7 +295,13 @@ async def remove_node_registry(
     return await delete_node_registry(db, node_uuid, body)
 
 
-@node_registry_router.get("/nodes/{node_uuid}/operation")
+@node_registry_router.get(
+    "/nodes/{node_uuid}/operation", response_model=NodeOperationIdle | NodeOperationView,
+    responses={
+        404: {"model": responses.HTTPException, "description": "Node not registered"},
+        422: {"model": NodeOperationInvalidFields, "description": "Invalid request data"},
+    },
+)
 async def get_node_lifecycle_operation(
     node_uuid: UUID,
     db: AsyncSession = Depends(get_db),
@@ -300,7 +318,13 @@ async def get_node_lifecycle_operation(
     return {"node_uuid": str(node_uuid), **as_dict(row)}
 
 
-@node_registry_router.post("/nodes/{node_uuid}/operation", status_code=202)
+@node_registry_router.post(
+    "/nodes/{node_uuid}/operation", status_code=202, response_model=NodeOperationAccepted,
+    responses={
+        409: {"model": responses.HTTPException, "description": "Node state or generation does not allow the operation"},
+        422: {"model": NodeOperationInvalid, "description": "Invalid operation or request data"},
+    },
+)
 async def trigger_node_lifecycle_operation(
     node_uuid: UUID,
     body: NodeOperationInput,

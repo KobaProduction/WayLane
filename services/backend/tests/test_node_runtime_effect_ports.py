@@ -93,10 +93,12 @@ class Xray:
         self.events.append(("read", node))
         return self.candidate
 
-    async def queue_refresh(self, node, change):
+    async def queue_refresh(self, node, current, change):
+        assert current == self.candidate
         self.events.append(("queue", node, change.values()))
         if self.failure:
             raise self.failure
+        return True
 
 
 @pytest.mark.asyncio

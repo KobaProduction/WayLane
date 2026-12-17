@@ -21,6 +21,20 @@ def test_stale_generation_cannot_write_state_or_event():
     asyncio.run(run())
 
 
+def test_result_losing_final_row_compare_does_not_publish_or_commit():
+    async def run():
+        store = create_autospec(ResultStore, instance=True)
+        store.current.return_value = Current(3, 1, "deploy")
+        store.write.return_value = False
+        report = CoreResult("n", "xray", "xray/default", 3, "running", "")
+        assert not await accept_result(store, report)
+        assert store.mock_calls == [
+            call.lock(), call.current(report), call.write(report, Applied(3, None)), call.rollback(),
+        ]
+
+    asyncio.run(run())
+
+
 def test_mismatched_negotiated_blaze_result_leaves_state_unchanged():
     async def run():
         store = create_autospec(ResultStore, instance=True)
@@ -41,6 +55,7 @@ def test_successful_report_keeps_status_write_and_event_atomic(status, error, ap
     async def run():
         store = create_autospec(ResultStore, instance=True)
         store.current.return_value = Current(4, 3, "reconfigure")
+        store.write.return_value = True
         report = CoreResult("n", "xray", "xray/default", 4, status, error)
         assert await accept_result(store, report)
         assert store.mock_calls == [

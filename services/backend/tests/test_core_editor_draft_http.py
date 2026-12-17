@@ -2,8 +2,21 @@
 
 import asyncio
 
+import pytest
 from cryptography.fernet import Fernet
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.core_configs_catalog import application as catalog, repository
+from app.core_configs_catalog.document import modern_entries
+from app.db import editor_history
+from app.db.base import Base, get_db
+from app.db.models import node_agent_blazecore_desired, node_agent_blazecore_profiles
+from app.models.admin import AdminDetails, AdminRoleData
+from app.operation.tls_presets import encrypt_private_key
+from app.routers.authentication import get_current
 from app.routers.saved_core_configs import router
 from tests.node_registry_fixture import node_http
 
@@ -30,5 +43,105 @@ def test_preview_is_not_a_write_and_stale_draft_is_rejected_over_http(tmp_path, 
             for method, suffix in [(http.post, "/editor-document/preview"), (http.put, "/editor-document")]:
                 stale = await method(path + suffix, json={"expected_revision": 1})
                 assert stale.status_code == 409 and "reload editor" in stale.json()["detail"]
+
+    asyncio.run(exercise())
+
+
+def test_modern_draft_http_keeps_archive_acl_and_cas_without_applying(tmp_path, monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+
+    async def exercise():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'modern-draft.db').as_posix()}")
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        app = FastAPI()
+        app.include_router(router)
+        owner = AdminDetails(username="owner", role=AdminRoleData(is_owner=True))
+        actor = owner
+
+        async def db_override():
+            async with sessions() as db:
+                yield db
+
+        def apply_is_forbidden(*args, **kwargs):
+            pytest.fail("A saved Draft must not apply to a Node")
+
+        app.dependency_overrides[get_db] = db_override
+        app.dependency_overrides[get_current] = lambda: actor
+        monkeypatch.setattr(catalog, "set_native_editor", apply_is_forbidden)
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            prefix = "/api/core-configurations/blazecore"
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://fixture") as http:
+                created = await http.post(prefix + "/new/editor-document", json={
+                    "expected_revision": 1, "name": "Modern draft", "inbound_changes": [{
+                        "operation": "local_proxy_create", "name": "fixture-local", "kind": "socks",
+                        "port": 32082, "username": "fixture-user", "password": "old-fixture-password",
+                    }],
+                })
+                assert created.status_code == 201 and created.json()["revision"] == 2, created.text
+                config_id = created.json()["id"]
+                document = f"blazecore:{config_id}"
+                path = f"{prefix}/{config_id}/editor-document"
+                async with sessions() as db:
+                    before = await repository.saved_row(db, config_id)
+                    assert await editor_history.versions(db, document) == []
+
+                revision = 2
+                patch = {"operation": "local_proxy_update", "name": "fixture-local",
+                         "port": 32083, "password": "new-fixture-password"}
+                actor = AdminDetails(username="reader", role=AdminRoleData(permissions={"cores": {"read": True}}))
+                denied = await http.put(path, json={"expected_revision": revision, "inbound_changes": [patch]})
+                assert denied.status_code == 403
+                actor = owner
+                stale = await http.put(path, json={"expected_revision": 1, "inbound_changes": [patch]})
+                assert stale.status_code == 409 and "reload editor" in stale.json()["detail"]
+                async with sessions() as db:
+                    assert (await repository.saved_row(db, config_id))["encrypted_native_config"] == before[
+                        "encrypted_native_config"
+                    ]
+                    assert await editor_history.versions(db, document) == []
+
+                saved = await http.put(path, json={"expected_revision": revision, "inbound_changes": [patch]})
+                assert saved.status_code == 200 and saved.json()["revision"] == 3, saved.text
+                assert saved.json()["editor_format"] == "json-v1"
+                assert all(secret not in saved.text for secret in ("fixture-user", "old-fixture-password", "new-fixture-password"))
+                unchanged = await http.put(path, json={"expected_revision": 3, "inbound_changes": [patch]})
+                assert unchanged.status_code == 200 and unchanged.json()["unchanged"] is True
+
+                async with sessions() as db:
+                    current = await repository.saved_row(db, config_id)
+                    assert current["revision"] == 3
+                    listener, = modern_entries(current["encrypted_native_config"])
+                    assert listener["address"] == "127.0.0.1:32083"
+                    assert listener["protocol"]["password"] == "new-fixture-password"
+                    assert await editor_history.snapshot(db, document, 2) == {
+                        "name": before["name"], "graph": before["encrypted_native_config"],
+                    }
+                    pilot = await repository.create_empty_saved(db, "Pilot content", encrypt_private_key("[]"))
+
+                legacy = await http.put(f"{prefix}/{pilot['id']}/editor-document", json={"expected_revision": 1})
+                assert legacy.status_code == 409
+                assert legacy.json()["detail"] == "This profile is not a modern BlazeCore JSON v1 document"
+
+                replace_entries = repository.replace_saved_entries
+
+                async def another_writer_wins(db, source_id, expected_revision, *args, **kwargs):
+                    async with sessions() as competing:
+                        assert await repository.rename_saved(competing, source_id, expected_revision, "Other editor")
+                    return await replace_entries(db, source_id, expected_revision, *args, **kwargs)
+
+                monkeypatch.setattr(repository, "replace_saved_entries", another_writer_wins)
+                lost = await http.put(path, json={"expected_revision": 3, "inbound_changes": [{**patch, "port": 32084}]})
+                assert lost.status_code == 409 and "reload editor" in lost.json()["detail"]
+                async with sessions() as db:
+                    winner = await repository.saved_row(db, config_id)
+                    assert winner["revision"] == 4 and winner["name"] == "Other editor"
+                    assert winner["encrypted_native_config"] == current["encrypted_native_config"]
+                    assert [row["revision"] for row in await editor_history.versions(db, document)] == [3, 2]
+                    assert (await db.execute(select(node_agent_blazecore_profiles))).first() is None
+                    assert (await db.execute(select(node_agent_blazecore_desired))).first() is None
+        finally:
+            await engine.dispose()
 
     asyncio.run(exercise())

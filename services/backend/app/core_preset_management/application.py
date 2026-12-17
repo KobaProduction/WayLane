@@ -1,7 +1,10 @@
+from contextlib import asynccontextmanager
+
 from app.core_preset_management.domain import (
     BindingRequest,
     CreatedPreset,
     ManualBinding,
+    PresetBindingConflict,
     PresetBindingNotFound,
     PresetCoreNotFound,
     PresetHasReferences,
@@ -27,45 +30,56 @@ async def ensure_preset_change_is_unassigned(assignments: PresetAssignmentReader
         )
 
 
+@asynccontextmanager
+async def _publish_binding(store: CorePresetBindingStore):
+    try:
+        yield
+        await store.stage_core_projection()
+        await store.commit_binding()
+    except (PresetBindingConflict, PresetRevisionConflict):
+        await store.rollback()
+        raise
+
+
 class CorePresetBindings:
     def __init__(self, store: CorePresetBindingStore) -> None:
         self.store = store
 
     async def bind(self, request: BindingRequest) -> PublicBinding:
-        kind = await self.store.preset_kind(request.preset_id)
+        await self.store.begin()
+        kind = await self.store.lock_preset_kind(request.preset_id)
         if kind is None:
             raise PresetNotFound("Core preset not found")
+        core = await self.store.lock_core_target(request.core_id)
         await ensure_preset_change_is_unassigned(self.store, [request.core_id])
         validate_binding_tag(kind, request.inbound_tag)
-        core = await self.store.core_target(request.core_id)
         if core is None:
             raise PresetCoreNotFound("Core not found")
         if not supports_managed_presets(core):
             raise PresetTargetInvalid("Managed presets only support Xray cores")
         self.store.prepare_binding(kind, request)
         existing = await self.store.lookup_binding(request.core_id, kind, request.inbound_tag)
-        if existing is None:
-            binding_id = await self.store.insert_binding(kind, request)
-        else:
-            binding_id = existing.id
-            await self.store.change_binding(binding_id, request.preset_id)
-        self.store.stage_core_projection()
-        await self.store.commit_binding()
+        async with _publish_binding(self.store):
+            if existing is None:
+                binding_id = await self.store.insert_binding(kind, request)
+            else:
+                binding_id = existing.id
+                await self.store.change_binding(binding_id, request.preset_id)
         await self.store.refresh_core()
         return PublicBinding(binding_id, core.id, request.preset_id, request.inbound_tag, kind)
 
     async def make_reality_manual(self, core_id: int, inbound_tag: str) -> ManualBinding:
+        await self.store.begin()
+        core = await self.store.lock_core_target(core_id)
         await ensure_preset_change_is_unassigned(self.store, [core_id])
         binding = await self.store.lookup_binding(core_id, "reality", inbound_tag)
         if binding is None:
             raise PresetBindingNotFound("REALITY preset binding not found")
-        core = await self.store.core_target(core_id)
         if core is None or not supports_managed_presets(core):
             raise PresetTargetInvalid("REALITY binding requires an Xray core")
         self.store.prepare_manual_reality(inbound_tag, binding)
-        await self.store.remove_binding(binding.id)
-        self.store.stage_core_projection()
-        await self.store.commit()
+        async with _publish_binding(self.store):
+            await self.store.remove_binding(binding.id)
         await self.store.refresh_core()
         return ManualBinding(core.id, inbound_tag)
 
@@ -100,6 +114,7 @@ class CorePresetCatalog:
         return RenamedPreset(preset_id, name, expected_revision + 1)
 
     async def replace(self, preset_id: str, name: str, kind: str, expected_revision: int | None) -> ReplacedPreset:
+        await self.store.begin()
         current = await self.store.lock_revision(preset_id)
         if current is None:
             raise PresetNotFound("Core preset not found")
@@ -112,20 +127,26 @@ class CorePresetCatalog:
         affected = await self._prepare_references(preset_id, kind)
         try:
             await self.store.replace(preset_id, name)
-            self.store.stage_replacement_projections()
+            await self.store.stage_replacement_projections()
             await self.store.commit_unique()
-        except PresetNameConflict:
+        except (PresetBindingConflict, PresetNameConflict, PresetRevisionConflict):
             await self.store.rollback()
             raise
         await self.store.refresh_replaced_cores()
         return ReplacedPreset(preset_id, name, kind, public_data, affected, bool(affected))
 
     async def _prepare_references(self, preset_id: str, kind: str) -> list[int]:
-        references = await self.store.references(preset_id)
+        initial = await self.store.references(preset_id)
+        ordered = sorted({reference.core_id for reference in initial})
+        locked = {core_id: await self.store.lock_core_target(core_id) for core_id in ordered}
+        # A manual detach or rebind may have finished while waiting for a Core lock.
+        references = await self.store.references(preset_id, lock=True)
         affected = sorted({reference.core_id for reference in references})
+        if any(core_id not in locked for core_id in affected):
+            raise PresetBindingConflict("Core preset bindings changed; reload before replacing")
         await ensure_preset_change_is_unassigned(self.store, affected)
         for reference in references:
-            core = await self.store.core_target(reference.core_id)
+            core = locked[reference.core_id]
             if core is None:
                 raise PresetCoreNotFound("Core not found")
             if not supports_managed_presets(core):
@@ -134,9 +155,14 @@ class CorePresetCatalog:
         return affected
 
     async def delete(self, preset_id: str) -> None:
-        if not await self.store.exists(preset_id):
+        await self.store.begin()
+        if await self.store.lock_revision(preset_id) is None:
             raise PresetNotFound("Core preset not found")
         if await self.store.has_reference(preset_id):
             raise PresetHasReferences("Preset is attached to a core; replace or remove its managed references first")
-        await self.store.remove(preset_id)
-        await self.store.commit()
+        try:
+            await self.store.remove(preset_id)
+            await self.store.commit()
+        except PresetHasReferences:
+            await self.store.rollback()
+            raise

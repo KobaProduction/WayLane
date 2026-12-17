@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import Select
 
 from app.db import AsyncSession
+from app.db.crud.subscription import begin_subscription_status_write
 from app.db.models import Subscription
 from app.models.admin import AdminDetails
 from app.models.subscription_models import BulkSubscriptionsSelection
@@ -33,6 +34,18 @@ class SqlPublicBatch:
 
     async def visible(self, ids: set[UUID], permission: str) -> list[VisibleAccount]:
         query = self.scoped(self.admin, action=permission).where(Subscription.uuid.in_(ids))
+        if permission in {"update", "reset_usage"}:
+            # Authorization depends on mutable ownership and Core facts, so
+            # retain the same locks through the selected accounts' mutation.
+            if (
+                permission == "reset_usage"
+                and self.db.get_bind().dialect.name in {"mysql", "mariadb"}
+                and self.db.in_transaction()
+            ):
+                await self.db.rollback()
+            await begin_subscription_status_write(self.db)
+            query = query.order_by(Subscription.uuid).with_for_update(of=Subscription)
+            query = query.execution_options(populate_existing=True)
         rows = (await self.db.execute(query)).scalars().all()
         return [VisibleAccount(r.uuid, is_core_managed(r), r.admin_id == self.admin.id) for r in rows]
 

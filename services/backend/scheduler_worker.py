@@ -7,7 +7,6 @@ from role import Role
 runtime_settings.role = Role.SCHEDULER
 
 from app import create_app
-from app.lifecycle import lifespan
 from app.nats import is_nats_enabled
 from app.utils.logger import get_logger
 
@@ -30,7 +29,8 @@ async def main():
     loop.add_signal_handler(signal.SIGINT, handle_signal)
     loop.add_signal_handler(signal.SIGTERM, handle_signal)
 
-    async with lifespan(app):
+    # Run the same role-specific resources as ASGI, without a listener.
+    async with app.router.lifespan_context(app):
         try:
             logger.info("Scheduler worker started...")
             await stop_event.wait()

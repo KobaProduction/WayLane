@@ -48,6 +48,8 @@ class RotationResult:
     revision: int
     agent_count: int
     dependent_block_count: int
+    bound_agent_count: int
+    deferred_agent_count: int
 
 
 def public_summary(row: Mapping[str, object]) -> dict[str, object]:

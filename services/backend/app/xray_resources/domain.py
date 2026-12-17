@@ -9,6 +9,7 @@ class RefreshCandidate:
     generation: int
     has_configuration: bool
     runtime_status: str
+    action: str = ""
 
 
 @dataclass(frozen=True)
@@ -24,8 +25,12 @@ class Refresh:
 
 
 def refresh_generation(candidate: RefreshCandidate | None) -> int | None:
-    # Certificate updates must not reactivate an intentionally stopped process.
-    if candidate is None or not candidate.has_configuration or candidate.runtime_status == "stopped":
+    # Do not let a background refresh replace an explicit operation in flight.
+    if candidate is None or not candidate.has_configuration:
+        return None
+    if candidate.runtime_status == "stopped" or candidate.action == "stop":
+        return None
+    if candidate.runtime_status == "pending" and candidate.action in {"deploy", "update", "restart"}:
         return None
     return candidate.generation + 1
 
@@ -126,6 +131,12 @@ class TargetNode:
             for inbound in self.config.get("inbounds", [])
             if (tag := tls_tag(inbound))
         ]
+
+
+def xray_tls_inbound(config: dict, tag: str) -> bool:
+    return any(isinstance(item, dict) and item.get("tag") == tag
+               and (item.get("streamSettings") or {}).get("security") == "tls"
+               for item in config.get("inbounds", []))
 
 
 def tls_tag(inbound) -> str | None:

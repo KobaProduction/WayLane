@@ -1,15 +1,14 @@
 """Save and apply named BlazeCore documents without exposing their credentials."""
 
-import json
 from collections.abc import Callable
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.composable_presets.domain import CompositionError
 from app.core_configs_catalog import anti_dpi, repository
 from app.core_configs_catalog.dns import edit_dns_scope, public_dns_scopes, public_listener_dns, update_listener_dns
-from app.core_configs_catalog.document import encode_source, project_record, read_source
+from app.core_configs_catalog.document import modern_entries as _modern_entries
 from app.core_configs_catalog.domain import (
+    SavedConfigurationError,
     append_native_operator_entries,
     change_native_group_policy,
     configuration_name,
@@ -39,7 +38,6 @@ from app.core_configs_catalog.native_json_view import (
     apply_document_v1,
     protected_document_v1,
 )
-from app.core_configs_catalog.preset_overlays import assert_preserved_binding_targets
 from app.core_configs_catalog.preset_targets import public_native_preset_targets, public_native_tls_listener_targets
 from app.core_configs_catalog.reality import (
     change_reality_listener,
@@ -55,28 +53,12 @@ from app.core_configs_catalog.wireguard import (
     remove_wg_peer,
     update_wg_listener,
 )
-from app.node_blazecore_native import (
-    decode_native_entries,
-    set_native_editor,
-    validate_document_entries,
-    validate_native_entries,
-)
-from app.node_blazecore_xhttp_publication import decode_xhttp_publications, validate_xhttp_publications
+from app.node_blazecore_native import decode_native_entries, set_native_editor
+from app.node_blazecore_xhttp_publication import decode_xhttp_publications
 from app.operation.tls_presets import encrypt_private_key
 
-
-class SavedConfigurationError(ValueError):
-    """An expected snapshot or revision precondition failed."""
-
-
-def _modern_entries(ciphertext: str | None) -> list[dict]:
-    """A named editor document is explicit; old stored pilot arrays are not converted."""
-    if ciphertext is None:
-        raise SavedConfigurationError("This profile is not a modern BlazeCore JSON v1 document")
-    try:
-        return project_record(read_source(ciphertext))
-    except (TypeError, ValueError, KeyError):
-        raise SavedConfigurationError("This profile is not a modern BlazeCore JSON v1 document") from None
+_validate_native_document = repository.validate_native_document
+_write_native_document = repository.write_native_document
 
 
 async def apply_saved_configuration(
@@ -106,53 +88,6 @@ async def list_local_proxy_editor(db: AsyncSession, config_id: str) -> dict:
     entries = decode_native_entries(row["encrypted_native_config"])
     return {"id": row["id"], "name": row["name"], "revision": row["revision"],
             "items": public_local_proxies(entries)}
-
-
-async def _validate_native_document(
-    db: AsyncSession, row: dict, entries: list[dict], *,
-    retained_bindings: list[dict] | None = None, document_v1: bool = False,
-) -> dict:
-    """Validate the complete graph against bindings retained by this Draft."""
-    attached = (retained_bindings if retained_bindings is not None
-                else await repository.list_preset_bindings(db, row["id"]))
-    if attached:
-        decode = _modern_entries if document_v1 else decode_native_entries
-        previous = decode(row["encrypted_native_config"])
-        try:
-            assert_preserved_binding_targets(previous, entries, attached)
-        except CompositionError as exc:
-            raise SavedConfigurationError(
-                "Protected preset target would change; detach its binding before editing",
-            ) from exc
-    validate = validate_document_entries if document_v1 else validate_native_entries
-    names = validate(entries, {})
-    publications = decode_xhttp_publications(row["encrypted_xhttp_publications"])
-    validate_xhttp_publications(entries, publications)
-    return {"listener_count": len(names), "names": names,
-            "ports": [int(entry["address"].rsplit(":", 1)[-1])
-                      for entry in entries if "name" in entry and "address" in entry],
-            "groups": sorted(entry["client_group"] for entry in entries if "client_group" in entry)}
-
-
-async def _write_native_document(
-    db: AsyncSession, row: dict, entries: list[dict], *,
-    name: str | None = None, binding_changes: list[dict] | None = None,
-    retained_bindings: list[dict] | None = None, skip_archive: bool = False, document_v1: bool = False,
-) -> dict:
-    summary = await _validate_native_document(
-        db, row, entries, retained_bindings=retained_bindings, document_v1=document_v1,
-    )
-    blob = encode_source(entries) if document_v1 else encrypt_private_key(json.dumps(
-        entries, ensure_ascii=False, separators=(",", ":"), sort_keys=True, allow_nan=False,
-    ))
-    if not await repository.replace_saved_entries(
-        db, row["id"], row["revision"], blob, summary,
-        name=name, binding_changes=binding_changes, skip_archive=skip_archive,
-        renamed=row if "renamed_bindings" in row else None,
-    ):
-        raise SavedConfigurationError("Configuration changed; reload editor before saving")
-    return {"id": row["id"], "revision": row["revision"] + 1,
-            "name": name if name is not None else row["name"], "native_summary": summary}
 
 
 async def list_saved_protected_json(db: AsyncSession, config_id: str) -> dict:

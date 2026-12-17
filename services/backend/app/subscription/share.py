@@ -13,6 +13,7 @@ from app.models.status_emojis import STATUS_EMOJIS
 from app.models.subscription import SubscriptionInboundData
 from app.models.subscription_models import SubscriptionWithInbounds
 from app.settings import subscription_settings
+from app.subscription.application.xray_balancers import XrayBalancer, select_xray_balancers
 from app.subscription.client_templates import subscription_client_templates, subscription_xray_templates
 from app.subscription.config_cache import (
     get_or_create_sub_config,
@@ -432,6 +433,63 @@ async def _prepare_download_settings(
     return download_copy
 
 
+type XrayMember = tuple[str, SubscriptionInboundData, dict]
+
+
+async def _render_xray_balancers(
+    user: SubscriptionWithInbounds,
+    host_entries: list[tuple[int, SubscriptionInboundData]],
+    format_variables: dict,
+    proxy_settings: dict,
+    client_templates: dict[str, str],
+    custom_variables: list | tuple | None,
+    conf: XrayConfiguration,
+) -> set[int]:
+    from sqlalchemy import select
+
+    from app.db import GetDB
+    from app.db.host_balancer import host_balancers
+
+    async with GetDB() as db:
+        rows = (await db.execute(
+            select(host_balancers).where(host_balancers.c.is_disabled.is_(False)).order_by(host_balancers.c.id)
+        )).mappings().all()
+    balancers = [
+        XrayBalancer(row["id"], row["name"], tuple(row["host_ids"]), row["strategy"],
+                     row["probe_interval"], row["hide_members"])
+        for row in rows
+    ]
+
+    async def prepare(host: SubscriptionInboundData) -> XrayMember | None:
+        processed = await process_host(host, format_variables.copy(), user.inbounds, proxy_settings, custom_variables)
+        if not processed:
+            return None
+        inbound, settings = processed
+        address = _format_dynamic_value(inbound.address, format_variables)
+        if has_markup_unsafe_chars(address):
+            return None
+        return address, inbound, settings
+
+    async def emit(balancer: XrayBalancer, members: list[XrayMember]) -> bool:
+        # Keep XHTTP download processing in the output adapter and only run it for complete groups.
+        for _, inbound, _ in members:
+            download = getattr(inbound.transport_config, "download_settings", None)
+            if isinstance(download, SubscriptionInboundData):
+                inbound.transport_config.download_settings = await _prepare_download_settings(
+                    download, format_variables.copy(), user.inbounds, proxy_settings,
+                    client_templates, custom_variables, conf,
+                )
+        return conf.add_balancer(
+            balancer_id=balancer.id,
+            name=_format_dynamic_value(balancer.name, format_variables),
+            members=members,
+            strategy=balancer.strategy,
+            probe_interval=balancer.probe_interval,
+        )
+
+    return await select_xray_balancers(balancers, dict(host_entries), prepare, emit)
+
+
 async def process_inbounds_and_tags(
     user: SubscriptionWithInbounds,
     format_variables: dict,
@@ -467,83 +525,13 @@ async def process_inbounds_and_tags(
             return None
         return xray_template_overrides.get(template_id)
 
-    balancers = []
-    suppressed_host_ids: set[int] = set()
-    if isinstance(conf, XrayConfiguration):
-        from sqlalchemy import select
-
-        from app.db import GetDB
-        from app.db.host_balancer import host_balancers
-
-        async with GetDB() as db:
-            balancers = (
-                (
-                    await db.execute(
-                        select(host_balancers)
-                        .where(host_balancers.c.is_disabled.is_(False))
-                        .order_by(host_balancers.c.id)
-                    )
-                )
-                .mappings()
-                .all()
-            )
-
-        # Only hide normal entries after all group members are authorized,
-        # active and convertible for the requesting user.
-        eligible_by_id = dict(host_entries)
-        for balancer in balancers:
-            members = []
-            for host_id in balancer["host_ids"]:
-                host_data = eligible_by_id.get(host_id)
-                if host_data is None:
-                    continue
-                processed = await process_host(
-                    host_data,
-                    format_variables.copy(),
-                    user.inbounds,
-                    proxy_settings,
-                    custom_variables,
-                )
-                if not processed:
-                    continue
-                inbound_copy, settings = processed
-                address = _format_dynamic_value(inbound_copy.address, format_variables)
-                if has_markup_unsafe_chars(address):
-                    continue
-                members.append((address, inbound_copy, settings))
-            if len(members) < 2:
-                continue
-            # Keep XHTTP download configuration processing identical to
-            # standalone hosts before passing members to the Xray builder.
-            ready_members = []
-            for address, inbound_copy, settings in members:
-                download_settings = getattr(inbound_copy.transport_config, "download_settings", None)
-                if isinstance(download_settings, SubscriptionInboundData):
-                    processed_download = await _prepare_download_settings(
-                        download_settings,
-                        format_variables.copy(),
-                        user.inbounds,
-                        proxy_settings,
-                        client_templates,
-                        custom_variables,
-                        conf,
-                    )
-                    inbound_copy.transport_config.download_settings = processed_download
-                ready_members.append((address, inbound_copy, settings))
-
-            # Hide individual entries only when their combined profile was
-            # actually emitted. Unsupported protocols must not disappear.
-            if (
-                conf.add_balancer(
-                    balancer_id=balancer["id"],
-                    name=_format_dynamic_value(balancer["name"], format_variables),
-                    members=ready_members,
-                    strategy=balancer["strategy"],
-                    probe_interval=balancer["probe_interval"],
-                )
-                and balancer["hide_members"]
-            ):
-                suppressed_host_ids.update(balancer["host_ids"])
+    suppressed_host_ids = (
+        await _render_xray_balancers(
+            user, host_entries, format_variables, proxy_settings, client_templates, custom_variables, conf,
+        )
+        if isinstance(conf, XrayConfiguration)
+        else set()
+    )
 
     for host_id, host_data in host_entries:
         if isinstance(conf, XrayConfiguration) and host_id in suppressed_host_ids:

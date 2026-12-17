@@ -8,6 +8,7 @@ from uuid import UUID
 from sqlalchemy.exc import IntegrityError
 
 from app.db import AsyncSession
+from app.db.crud.subscription import begin_subscription_status_write
 from app.db.models import Subscription
 from app.models.admin import AdminDetails
 from app.subscription.application.link_edits import LinkCollision
@@ -37,6 +38,7 @@ class SqlLinkEdits[Settings, Link: IssuedLink]:
         return self.row
 
     async def lock(self) -> None:
+        await begin_subscription_status_write(self.db)
         self.row = await self.find(self.db, self.uuid, self.admin, action="update", lock=True)
 
     def version(self) -> LinkVersion:

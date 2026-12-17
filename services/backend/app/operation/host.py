@@ -1,5 +1,6 @@
 from app.db import AsyncSession
 from app.host_catalog.adapters import (
+    HostInputSnapshot,
     RuntimeHostWrites,
     SqlHostDeletion,
     SqlHostEditing,
@@ -41,9 +42,9 @@ class HostOperation(BaseOperation):
         return await read_hosts(db, query)
 
     def _editing(
-        self, db: AsyncSession, inputs: list[CreateHost], admin: AdminDetails
-    ) -> tuple[HostEditing, RuntimeHostWrites]:
-        store = SqlHostEditing(db, inputs, self.check_host_inbound_tags)
+        self, db: AsyncSession, admin: AdminDetails
+    ) -> tuple[HostEditing[HostInputSnapshot], RuntimeHostWrites]:
+        store = SqlHostEditing(db, self.check_host_inbound_tags)
         effects = RuntimeHostWrites(db, admin.username, store.row_for_effects)
         return HostEditing(store, effects), effects
 
@@ -58,7 +59,7 @@ class HostOperation(BaseOperation):
         await self.raise_error(str(exc), code, db=db)
 
     async def create_host(self, db: AsyncSession, new_host: CreateHost, admin: AdminDetails) -> BaseHost:
-        editor, effects = self._editing(db, [new_host], admin)
+        editor, effects = self._editing(db, admin)
         try:
             host_id = await editor.create(draft_from_input(new_host))
         except (HostEditRejected, DownloadHostMissing, HostMissing, HostTemplateMissing) as exc:
@@ -69,7 +70,7 @@ class HostOperation(BaseOperation):
     async def modify_host(
         self, db: AsyncSession, host_id: int, modified_host: CreateHost, admin: AdminDetails
     ) -> BaseHost:
-        editor, effects = self._editing(db, [modified_host], admin)
+        editor, effects = self._editing(db, admin)
         try:
             await editor.modify(host_id, draft_from_input(modified_host))
         except (HostEditRejected, DownloadHostMissing, HostMissing, HostTemplateMissing) as exc:
@@ -80,7 +81,7 @@ class HostOperation(BaseOperation):
     async def modify_hosts(
         self, db: AsyncSession, modified_hosts: list[CreateHost], admin: AdminDetails
     ) -> list[BaseHost]:
-        editor, effects = self._editing(db, modified_hosts, admin)
+        editor, effects = self._editing(db, admin)
         try:
             drafts = [draft_from_input(host) for host in modified_hosts]
         except Exception:

@@ -75,8 +75,8 @@ class HostDeletion:
             )
 
 
-class HostEditing:
-    def __init__(self, store: HostEditingStore, effects: HostWriteEffects) -> None:
+class HostEditing[Payload]:
+    def __init__(self, store: HostEditingStore[Payload], effects: HostWriteEffects) -> None:
         self.store = store
         self.effects = effects
 
@@ -84,7 +84,7 @@ class HostEditing:
         self,
         child_id: int | None,
         host_id: int | None,
-        effective: dict[int, HostDraft] | None = None,
+        effective: dict[int, HostDraft[Payload]] | None = None,
     ) -> None:
         if not child_id:
             return
@@ -100,7 +100,7 @@ class HostEditing:
             raise HostEditRejected("download host cannot have a download host")
 
     async def _validate_draft(
-        self, draft: HostDraft, host_id: int | None, effective: dict[int, HostDraft] | None = None
+        self, draft: HostDraft[Payload], host_id: int | None, effective: dict[int, HostDraft[Payload]] | None = None
     ) -> None:
         if draft.template_id is not None:
             eligible = await self.store.xray_template_eligibility(draft.template_id)
@@ -110,25 +110,25 @@ class HostEditing:
                 raise HostEditRejected("Selected template must be an Xray subscription template")
         await self._validate_reference(draft.download_host_id, host_id, effective)
 
-    async def create(self, draft: HostDraft) -> int:
+    async def create(self, draft: HostDraft[Payload]) -> int:
         await self._validate_draft(draft, None)
         await self.store.validate_inbounds([draft.inbound_tag])
-        host_id = await self.store.create()
+        host_id = await self.store.create(draft)
         await self._after_single_write(HostChange.CREATED, host_id)
         return host_id
 
-    async def modify(self, host_id: int, draft: HostDraft) -> None:
+    async def modify(self, host_id: int, draft: HostDraft[Payload]) -> None:
         await self._validate_draft(draft, host_id)
         if draft.inbound_tag:
             await self.store.validate_inbounds([draft.inbound_tag])
-        await self.store.update(host_id)
+        await self.store.update(host_id, draft)
         await self._after_single_write(HostChange.MODIFIED, host_id)
 
     async def _after_single_write(self, change: HostChange, host_id: int) -> None:
         self.effects.announce(change, [host_id])
         await self.effects.refresh_cache(change, [host_id])
 
-    async def modify_batch(self, drafts: list[HostDraft]) -> None:
+    async def modify_batch(self, drafts: list[HostDraft[Payload]]) -> None:
         try:
             await self._save_batch(drafts)
         except Exception:
@@ -138,7 +138,7 @@ class HostEditing:
         await self.effects.refresh_cache(HostChange.BATCH_MODIFIED, [])
         self.effects.announce(HostChange.BATCH_MODIFIED, [])
 
-    async def _save_batch(self, drafts: list[HostDraft]) -> None:
+    async def _save_batch(self, drafts: list[HostDraft[Payload]]) -> None:
         ids = [draft.id for draft in drafts if draft.id is not None]
         changing = set(ids)
         existing = await self.store.prepare_batch()
@@ -151,7 +151,7 @@ class HostEditing:
             if host.download_host_id in changing:
                 await self._validate_reference(host.download_host_id, host.id, effective)
         await self.store.validate_inbounds(list({draft.inbound_tag for draft in drafts if draft.inbound_tag}))
-        await self.store.save_batch()
+        await self.store.save_batch(drafts)
 
 class HostConfigPreparation[ConfigT]:
     def __init__(self, source: HostConfigSource[ConfigT]) -> None:

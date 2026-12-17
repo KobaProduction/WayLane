@@ -11,6 +11,7 @@ from app.node_binary_control import MAX_BINARY_FRAME, AgentBinarySession, check_
 from app.node_events import append_node_event
 from app.observability.operations import emit
 from app.utils.logger import get_logger
+from app.xray_resources.adapters import sql_agent_exchange
 
 router = APIRouter(prefix="/api/node-control", tags=["Node agent binary control"])
 logger = get_logger("node-control-wss")
@@ -50,7 +51,7 @@ async def control_websocket(ws: WebSocket):
         return
     await ws.accept(subprotocol="waylane.pb.v1")
     await record_connection_event(uuid, "connected")
-    session = AgentBinarySession(uuid, secret)
+    session = AgentBinarySession(uuid, secret, xray_exchange=sql_agent_exchange)
 
     async def read_frames():
         try:

@@ -9,7 +9,9 @@ async def accept_result(store: ResultStore, result: CoreResult) -> bool:
     update = reconcile(result, await store.current(result))
     if update is None:
         return False
-    await store.write(result, update)
+    if not await store.write(result, update):
+        await store.rollback()
+        return False
     await store.publish_event(result)
     await store.commit()
     return True

@@ -10,7 +10,7 @@ from app.db.crud.subscription import get_admin_subscriptions_for_node_sync, get_
 from app.db.models import Admin, Subscription
 from app.models.admin import AdminDetails
 from app.models.subscription_models import SubscriptionListQuery, SubscriptionNotificationResponse
-from app.subscription_delivery import remove_subscription
+from app.subscription_delivery import nudge_subscription_reconcile
 from app.utils.logger import get_logger
 
 logger = get_logger("admin-operation")
@@ -59,8 +59,8 @@ class SQLManagedSubscriptions:
         await remove_subscriptions(self.db, self.rows)
 
     async def sync_removed(self) -> None:
-        for user in self.removed:
-            await remove_subscription(user)
+        if self.removed:
+            await nudge_subscription_reconcile()
 
     def notify_removed(self) -> None:
         for user in self.removed:

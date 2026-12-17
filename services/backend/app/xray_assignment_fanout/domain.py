@@ -21,6 +21,7 @@ class AssignedRuntime:
     generation: int
     status: str
     applied_generation: int | None
+    action: str = ""
 
 
 @dataclass(frozen=True)
@@ -33,7 +34,7 @@ class QueuedAssignment:
 def runnable(runtimes: list[AssignedRuntime]) -> list[AssignedRuntime]:
     if len(runtimes) > MAX_ASSIGNMENTS:
         raise ValueError("Too many Nodes are assigned to the same saved Core profile")
-    return [row for row in runtimes if row.status != "stopped"]
+    return [row for row in runtimes if row.status != "stopped" and row.action != "stop"]
 
 
 def next_assignment(

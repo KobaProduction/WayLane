@@ -34,13 +34,14 @@ from app.db.models import (
     node_agent_registrations,
     subscriptions_groups_association,
 )
+from app.db.subscription_reconcile import mark_reconcile_intent
 from app.node_blazecore_contract import (
     BLAZE_CAPABILITY,
     BLAZE_MANAGEMENT_CAPABILITY,
     blaze_pilot_config,
     valid_blaze_image,
 )
-from app.node_subscription_desired import enqueue_managed_subscription_changes, subscription_admission_predicates
+from app.node_subscription_desired import subscription_admission_predicates
 from app.subscription.entitlements import dev_unpaid_access_enabled
 
 blaze_credentials = grant_policy.blaze_credentials
@@ -295,6 +296,6 @@ async def record_blaze_report(db: AsyncSession, node_uuid: str, generation: int,
         ).values(uplink=sample.uplink, downlink=sample.downlink, observed_at=now,
                  billing_ready=decision.eligible, **decision.lease))
     if quota_reached:
-        await enqueue_managed_subscription_changes(db, commit=False)
+        await mark_reconcile_intent(db)
     await db.commit()
     return True

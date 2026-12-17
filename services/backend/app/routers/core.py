@@ -31,9 +31,13 @@ from .xray_assignment_receipts import read_receipt, receipt_key
 
 core_operator = CoreOperation(operator_type=OperatorType.API)
 router = APIRouter(tags=["Core"], prefix="/api/core", responses={401: responses._401, 403: responses._403})
+_require_node_runtime_update = require_permission("nodes", "update_core")
 
 
-@router.post("", response_model=CoreResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "", response_model=CoreResponse, status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(responses.prevent_credential_caching)],
+)
 async def create_core_config(
     new_core: CoreCreate,
     admin: AdminDetails = Depends(require_permission("cores", "create")),
@@ -61,7 +65,7 @@ async def reorder_core_configs(
     await core_operator.reorder_cores(db, payload.ordered_ids, admin)
 
 
-@router.get("/{core_id}", response_model=CoreResponse)
+@router.get("/{core_id}", response_model=CoreResponse, dependencies=[Depends(responses.prevent_credential_caching)])
 async def get_core_config(
     core_id: int, _: AdminDetails = Depends(require_permission("cores", "read")), db: AsyncSession = Depends(get_db)
 ) -> dict:
@@ -69,7 +73,7 @@ async def get_core_config(
     return await core_operator.get_validated_core_config(db, core_id)
 
 
-@router.put("/{core_id}", response_model=CoreResponse)
+@router.put("/{core_id}", response_model=CoreResponse, dependencies=[Depends(responses.prevent_credential_caching)])
 async def modify_core_config(
     core_id: int,
     restart_nodes: bool,
@@ -78,6 +82,8 @@ async def modify_core_config(
     db: AsyncSession = Depends(get_db),
 ):
     """Update an existing core configuration."""
+    if restart_nodes:
+        await _require_node_runtime_update(admin)
     result = await core_operator.modify_core(db, core_id, modified_core, admin)
 
     if restart_nodes:
@@ -104,7 +110,7 @@ async def delete_core_config(
     return {}
 
 
-@router.get("s", response_model=CoreResponseList)
+@router.get("s", response_model=CoreResponseList, dependencies=[Depends(responses.prevent_credential_caching)])
 async def get_all_cores(
     query=Depends(get_core_list_query),
     _: AdminDetails = Depends(require_permission("cores", "read")),
@@ -139,7 +145,10 @@ async def editor_versions(
     return await history_service.version_list(SQLVersionHistory(db), HistoryDocument(engine, identifier))
 
 
-@router.get("s/history/{engine}/{identifier}/{revision}/draft")
+@router.get(
+    "s/history/{engine}/{identifier}/{revision}/draft",
+    dependencies=[Depends(responses.prevent_credential_caching)],
+)
 async def editor_version_draft(
     engine: Literal["xray", "blazecore"], identifier: str, revision: int,
     db: AsyncSession = Depends(get_db),
@@ -201,7 +210,7 @@ async def apply_assigned_revision(
     expected_generation: int = Query(ge=1), expected_revision: int = Query(ge=1),
     operation_id: UUID | None = None,
     db: AsyncSession = Depends(get_db),
-    actor: AdminDetails = Depends(require_permission("nodes", "update_core")),
+    actor: AdminDetails = Depends(_require_node_runtime_update),
     __: AdminDetails = Depends(require_permission("cores", "read")),
     ___: AdminDetails = Depends(require_permission("nodes", "read")),
 ):
@@ -225,7 +234,7 @@ async def targeted_xray_receipt(
     core_id: int, node_uuid: UUID, operation_id: UUID,
     expected_generation: int = Query(ge=1), expected_revision: int = Query(ge=1),
     db: AsyncSession = Depends(get_db),
-    actor: AdminDetails = Depends(require_permission("nodes", "update_core")),
+    actor: AdminDetails = Depends(_require_node_runtime_update),
     _: AdminDetails = Depends(require_permission("cores", "read")),
     __: AdminDetails = Depends(require_permission("nodes", "read")),
 ):
@@ -239,6 +248,7 @@ async def apply_saved_core_to_assigned_nodes(
     db: AsyncSession = Depends(get_db),
 ):
     """Queue a saved public Core snapshot; a restart-only command reuses the old one."""
+    await _require_node_runtime_update(admin)
     queued = await queue_assigned_editor_cores(db, core_id, restart_only=False)
     return {"queued_nodes": queued, "status": "queued" if queued else "no_assigned_nodes"}
 
@@ -250,6 +260,7 @@ async def restart_core(
     db: AsyncSession = Depends(get_db),
 ):
     """Restart the Xray Core on approved autonomous Nodes using this profile."""
+    await _require_node_runtime_update(admin)
     await queue_assigned_editor_cores(db, core_id, restart_only=True)
     return {}
 

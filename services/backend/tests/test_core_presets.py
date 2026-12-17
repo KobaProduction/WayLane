@@ -337,7 +337,14 @@ async def test_rename_only_preserves_encrypted_secret_and_rejects_stale_revision
 
 @pytest.mark.asyncio
 async def test_apply_saved_core_queues_new_snapshot_not_old_restart(monkeypatch):
+    from app.models.admin import AdminDetails, AdminRoleData
+    from app.models.admin_role import RolePermissions
     from app.routers import core as core_api
+
+    admin = AdminDetails(
+        id=1, username="local-node-operator",
+        role=AdminRoleData(permissions=RolePermissions.model_validate({"nodes": {"update_core": True}})),
+    )
     accepted = []
 
     async def queue(db, core_id, *, restart_only=False, live_update=False):
@@ -345,10 +352,10 @@ async def test_apply_saved_core_queues_new_snapshot_not_old_restart(monkeypatch)
         return 2 if core_id == 42 else 0
 
     monkeypatch.setattr(core_api, "queue_assigned_editor_cores", queue)
-    assert await core_api.apply_saved_core_to_assigned_nodes(42, None, None) == {
+    assert await core_api.apply_saved_core_to_assigned_nodes(42, admin=admin, db=None) == {
         "queued_nodes": 2, "status": "queued",
     }
-    assert await core_api.apply_saved_core_to_assigned_nodes(43, None, None) == {
+    assert await core_api.apply_saved_core_to_assigned_nodes(43, admin=admin, db=None) == {
         "queued_nodes": 0, "status": "no_assigned_nodes",
     }
     assert accepted == [(42, False, False), (43, False, False)]

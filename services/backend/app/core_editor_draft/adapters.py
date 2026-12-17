@@ -5,14 +5,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core_catalog_bindings import adapters as preset_bindings
 from app.core_configs_catalog import anti_dpi, application as catalog, repository
 from app.core_configs_catalog.dns import public_dns_scopes, public_listener_dns
-from app.core_configs_catalog.document import encode_source
-from app.core_configs_catalog.domain import configuration_name, dependency_index, public_native_routes
+from app.core_configs_catalog.document import encode_source, modern_entries
+from app.core_configs_catalog.domain import (
+    SavedConfigurationError,
+    configuration_name,
+    dependency_index,
+    public_native_routes,
+)
 from app.core_configs_catalog.editor_controls import edit_reload_grace, editor_controls
 from app.core_configs_catalog.native_json_view import protected_document_v1
 from app.core_configs_catalog.rename import renamed_row
 from app.core_configs_catalog.routing_rules import public_native_rule_summaries
 from app.core_editor_draft import application
-from app.core_editor_draft.domain import Draft, DraftConflict
+from app.core_editor_draft.domain import Draft, DraftConflict, DraftRevision
 from app.core_editor_history.adapters import SQLVersionHistory
 from app.core_editor_history.application import select_blaze_draft_source
 from app.core_editor_history.domain import RevisionUnavailable
@@ -20,24 +25,31 @@ from app.db.base import begin_immediate_if_sqlite
 from app.node_blazecore_xhttp_publication import decode_xhttp_publications
 
 
+def _draft_revision(row: dict) -> DraftRevision[dict]:
+    return DraftRevision(row["id"], row["name"], row["revision"], row["native_summary"], row,
+                         has_renamed_bindings="renamed_bindings" in row)
+
+
 class CatalogDraftReader:
-    def __init__(self, db):
+    def __init__(self, db: AsyncSession):
         self.db = db
 
-    async def load(self, config_id):
-        return await repository.saved_row(self.db, config_id)
+    async def load(self, config_id: str) -> DraftRevision[dict] | None:
+        row = await repository.saved_row(self.db, config_id)
+        return _draft_revision(row) if row is not None else None
 
-    async def renamed(self, row, changes):
-        return renamed_row(row, await repository.list_preset_bindings(self.db, row["id"]), changes)
+    async def renamed(self, document: DraftRevision[dict], changes: list) -> DraftRevision[dict]:
+        bindings = await repository.list_preset_bindings(self.db, document.id)
+        return _draft_revision(renamed_row(document.snapshot, bindings, changes))
 
-    def entries(self, row):
-        return catalog._modern_entries(row["encrypted_native_config"])
+    def entries(self, document: DraftRevision[dict]) -> list:
+        return modern_entries(document.snapshot["encrypted_native_config"])
 
     async def updated(self, original, draft):
         try:
             base = await select_blaze_draft_source(SQLVersionHistory(self.db), draft.config_id, original, draft.entry_changes)
         except RevisionUnavailable as exc:
-            raise catalog.SavedConfigurationError(str(exc)) from exc
+            raise SavedConfigurationError(str(exc)) from exc
         return catalog._apply_editor_document_changes(
             base, draft.config_id, draft.revision, inbound_changes=draft.inbound_changes,
             egress_changes=draft.egress_changes, anti_dpi_changes=draft.anti_dpi_changes,
@@ -46,16 +58,18 @@ class CatalogDraftReader:
             reload_grace_edit=edit_reload_grace,
         )
 
-    async def bindings(self, row, updated, changes):
+    async def bindings(self, document: DraftRevision[dict], updated, changes):
         try:
-            return await preset_bindings.preview_document_binding_changes(self.db, row, updated, changes)
+            return await preset_bindings.preview_document_binding_changes(self.db, document.snapshot, updated, changes)
         except preset_bindings.BindingConflict as exc:
-            raise catalog.SavedConfigurationError(str(exc)) from exc
+            raise SavedConfigurationError(str(exc)) from exc
 
-    async def presentation(self, row, original, updated, bindings, draft):
+    async def presentation(self, document: DraftRevision[dict], original, updated, bindings, draft):
+        row = document.snapshot
         revision = draft.revision
-        summary = await catalog._validate_native_document(self.db, row, updated, retained_bindings=bindings["retained"],
-                                                          document_v1=True)
+        summary = await repository.validate_native_document(
+            self.db, row, updated, retained_bindings=bindings["retained"], document_v1=True,
+        )
         dependencies = dependency_index(updated, bindings["workspace"]["bindings"],
                                         decode_xhttp_publications(row["encrypted_xhttp_publications"]))
         return {
@@ -74,7 +88,7 @@ class CatalogDraftReader:
 
 
 class CatalogDraftWriter:
-    def __init__(self, db):
+    def __init__(self, db: AsyncSession):
         self.db = db
 
     async def lock(self):
@@ -89,14 +103,16 @@ class CatalogDraftWriter:
     async def finish_empty(self):
         await self.db.commit()
 
-    async def rename(self, row, revision, name):
-        return await repository.rename_saved(self.db, row["id"], revision, name)
+    async def rename(self, document: DraftRevision[dict], revision: int, name: str) -> bool:
+        return await repository.rename_saved(self.db, document.id, revision, name)
 
-    async def save(self, row, entries, name, skip_archive, bindings):
+    async def save(self, document: DraftRevision[dict], entries, name, skip_archive, bindings):
         options = {} if bindings is None else {"binding_changes": bindings["normalized"],
                                                "retained_bindings": bindings["retained"]}
-        return await catalog._write_native_document(self.db, row, entries, name=name, skip_archive=skip_archive,
-                                                    document_v1=True, **options)
+        return await repository.write_native_document(
+            self.db, document.snapshot, entries, name=name, skip_archive=skip_archive, document_v1=True,
+            expected_revision=document.revision, **options,
+        )
 
 
 async def update_saved_protected_json(db: AsyncSession, config_id: str, revision: int, edited: dict) -> dict:
@@ -125,7 +141,7 @@ async def preview_saved_editor_document(
             rule_changes=rule_changes, entry_changes=entry_changes, protected_document=protected_document,
         ))
     except DraftConflict as exc:
-        raise catalog.SavedConfigurationError(str(exc)) from exc
+        raise SavedConfigurationError(str(exc)) from exc
 
 
 async def update_saved_editor_document(
@@ -149,12 +165,16 @@ async def update_saved_editor_document(
     projection; plaintext and unknown native fields stay behind the Backend.
     No Node apply occurs.
     """
+    return await save_draft(db, Draft(
+        config_id, revision, name=name, inbound_changes=inbound_changes, egress_changes=egress_changes,
+        anti_dpi_changes=anti_dpi_changes, preset_binding_changes=preset_binding_changes,
+        routing_links=routing_links, group_policies=group_policies, dns_changes=dns_changes,
+        rule_changes=rule_changes, entry_changes=entry_changes, protected_document=protected_document,
+    ))
+
+
+async def save_draft(db: AsyncSession, draft: Draft) -> dict:
     try:
-        return await application.save(CatalogDraftReader(db), CatalogDraftWriter(db), Draft(
-            config_id, revision, name=name, inbound_changes=inbound_changes, egress_changes=egress_changes,
-            anti_dpi_changes=anti_dpi_changes, preset_binding_changes=preset_binding_changes,
-            routing_links=routing_links, group_policies=group_policies, dns_changes=dns_changes,
-            rule_changes=rule_changes, entry_changes=entry_changes, protected_document=protected_document,
-        ))
+        return await application.save(CatalogDraftReader(db), CatalogDraftWriter(db), draft)
     except DraftConflict as exc:
-        raise catalog.SavedConfigurationError(str(exc)) from exc
+        raise SavedConfigurationError(str(exc)) from exc

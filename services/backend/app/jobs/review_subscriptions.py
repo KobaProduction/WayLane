@@ -22,7 +22,7 @@ from app.operation import OperatorType
 from app.operation.subscription_management import SubscriptionManagementOperation
 from app.settings import webhook_settings
 from app.subscription.application.scheduled_review import apply_scheduled_review
-from app.subscription_delivery import sync_subscriptions
+from app.subscription_delivery import nudge_subscription_reconcile
 from app.utils.logger import get_logger
 from config import job_settings, runtime_settings
 
@@ -40,11 +40,12 @@ class _ScheduledReviewEffects:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
 
-    async def persist(self, subscriptions: list[Subscription], status: str) -> None:
-        await update_subscriptions_status(self.db, subscriptions, SubscriptionStatus(status))
+    async def persist(self, subscriptions: list[Subscription], status: str) -> list[Subscription]:
+        return await update_subscriptions_status(self.db, subscriptions, SubscriptionStatus(status))
 
     async def sync(self, subscriptions: list[Subscription]) -> None:
-        await sync_subscriptions(subscriptions)
+        if subscriptions:
+            await nudge_subscription_reconcile()
 
     async def notify(self, subscription: Subscription, status: str) -> None:
         await _notify_status_change(subscription, SubscriptionStatus(status))

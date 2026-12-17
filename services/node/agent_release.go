@@ -109,8 +109,13 @@ func submitAgentRelease(ctx context.Context, id, image string, options ...regist
 	})
 	return response, err
 }
+func (status agentReleaseStatus) awaitingWSSProof() bool {
+	return status.Status == "running" && releaseOperationUUID.MatchString(status.OperationID) &&
+		(status.Phase == "awaiting_wss" || status.Phase == "rollback_verify")
+}
+
 func confirmAgentReleaseWSS(ctx context.Context, status agentReleaseStatus) error {
-	if status.Status != "running" || status.Phase != "awaiting_wss" || !releaseOperationUUID.MatchString(status.OperationID) {
+	if !status.awaitingWSSProof() {
 		return nil
 	}
 	_, _, err := agentReleaseRequest(ctx, http.MethodPost, "/v1/node/release/ready", map[string]any{

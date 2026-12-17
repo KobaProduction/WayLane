@@ -6,13 +6,11 @@ from uuid import UUID
 
 import pytest
 from google.protobuf import descriptor_pb2
-import grpc_tools
-from grpc_tools import protoc
 
+from app.controlpb import control_pb2
 from app.db.crud.api_key import API_KEY_PREFIX, _generate_api_key
 from app.routers import authentication
 from app.utils.crypto import hash_api_key, verify_api_key
-from app.controlpb import control_pb2
 
 
 def test_new_keys_use_one_waylane_prefix_and_fit_existing_mask_column():
@@ -38,6 +36,8 @@ async def test_authentication_accepts_only_waylane_key_format(monkeypatch):
 
 
 def test_control_protobuf_is_one_binary_websocket_envelope(tmp_path):
+    grpc_tools = pytest.importorskip("grpc_tools", reason="optional protocol compiler toolchain")
+    protoc = pytest.importorskip("grpc_tools.protoc", reason="optional protocol compiler toolchain")
     backend = Path(__file__).resolve().parents[1]
     project = backend.parent.parent
     proto = project / "shared/contracts/proto/waylane/control/v1/control.proto"

@@ -41,13 +41,13 @@ async def test_stale_rename_rolls_back_without_accessing_or_replacing_material()
 @pytest.mark.asyncio
 async def test_attached_preset_delete_checks_reference_and_never_mutates():
     store = Mock(spec=CorePresetCatalogStore)
-    store.exists.return_value = True
+    store.lock_revision.return_value = PresetRevision("reality", 1)
     store.has_reference.return_value = True
 
     with pytest.raises(PresetHasReferences, match="attached to a core"):
         await CorePresetCatalog(store).delete("preset")
 
-    assert store.mock_calls == [call.exists("preset"), call.has_reference("preset")]
+    assert store.mock_calls == [call.begin(), call.lock_revision("preset"), call.has_reference("preset")]
 
 
 @pytest.mark.asyncio
@@ -61,9 +61,13 @@ async def test_replace_fences_assigned_core_before_planning_or_saving():
         await CorePresetCatalog(store).replace("preset", "new", "reality", 2)
 
     assert store.mock_calls == [
+        call.begin(),
         call.lock_revision("preset"),
         call.compile_material("reality"),
         call.references("preset"),
+        call.lock_core_target(2),
+        call.lock_core_target(3),
+        call.references("preset", lock=True),
         call.has_persisted_assignment([2, 3]),
     ]
 
@@ -75,7 +79,7 @@ async def test_replace_prepares_each_reference_then_publishes_only_after_commit(
     store.lock_revision.return_value = PresetRevision("vless", 2)
     references = [PresetReference(7, "one"), PresetReference(7, "two")]
     store.references.return_value = references
-    store.core_target.return_value = PresetCore(7, "xray")
+    store.lock_core_target.return_value = PresetCore(7, "xray")
     store.has_persisted_assignment.return_value = False
     store.compile_material.return_value = {"encryption": "public"}
     service = CorePresetCatalog(store)
@@ -91,13 +95,14 @@ async def test_replace_prepares_each_reference_then_publishes_only_after_commit(
         assert result.data == {"encryption": "public"}
 
     expected = [
+        call.begin(),
         call.lock_revision("preset"),
         call.compile_material("vless"),
         call.references("preset"),
+        call.lock_core_target(7),
+        call.references("preset", lock=True),
         call.has_persisted_assignment([7]),
-        call.core_target(7),
         call.prepare_replacement("preset", "vless", references[0]),
-        call.core_target(7),
         call.prepare_replacement("preset", "vless", references[1]),
         call.replace("preset", "new"),
         call.stage_replacement_projections(),

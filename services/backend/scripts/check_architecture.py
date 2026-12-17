@@ -23,10 +23,17 @@ OUTER_PACKAGES = {
 }
 COMPOSITION = {
     "app", "app.app_factory", "app.lifecycle", "app.scheduler", "app.version", "app._scheduler_instance",
+    "app.scheduler_shutdown",
 }
+# Framework headers, error envelopes and schema-only declarations are HTTP adapter concerns.
+HTTP_ADAPTERS = {"app.utils.openapi_contracts", "app.utils.responses"}
 # Thin compatibility entry points may assemble a *specific* adapter without
 # becoming blanket exclusions for ORM/framework imports.
 WIRING_EDGES = {
+    ("app.node_blazecore_access", "app.db.subscription_reconcile"),
+    ("app.node_traffic_reporting", "app.db.subscription_reconcile"),
+    ("app.node_subscription_desired", "app.db.xray_desired"),
+    ("app.subscription_delivery", "app.subscription.adapters.reconcile_intents"),
     ("app.operation.core", "app.core_mutation.adapters"),
     ("app.subscription.device_webhook", "app.device_webhook_delivery.adapters"),
     ("app.operation.client_template", "app.client_template_management.adapters"),
@@ -50,6 +57,7 @@ WIRING_EDGES = {
     ("app.operation.host", "app.host_catalog.adapters"),
     ("app.operation.group", "app.group_catalog.adapters"),
     ("app.node_binary_control", "app.node_core_results.adapters"),
+    ("app.node_binary_control", "app.xray_resources.adapters"),
     ("app.operation.subscription_management", "app.subscription.adapters.modify_account"),
     ("app.operation.settings", "app.settings_management.adapters"),
     ("app.operation.admin", "app.admin_access.adapters.managed_subscriptions"),
@@ -95,7 +103,9 @@ def layer(module: str) -> str:
     pieces = module.split(".")
     if len(pieces) >= 3 and pieces[2] in LAYERS:
         return pieces[2]
-    if module in COMPOSITION or (len(pieces) > 1 and pieces[1] in OUTER_PACKAGES):
+    if module in COMPOSITION or module in HTTP_ADAPTERS:
+        return "outer"
+    if len(pieces) > 1 and pieces[1] in OUTER_PACKAGES:
         return "outer"
     return "unmigrated"
 

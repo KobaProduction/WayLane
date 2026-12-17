@@ -63,6 +63,7 @@ async def test_generic_fanout_reconfigures_established_runtime_and_never_implici
         AssignedRuntime("second", 9, "error", 8),
         AssignedRuntime("third", 2, "stopped", 1),
         AssignedRuntime("fourth", 8, "running", 0),
+        AssignedRuntime("stopping", 10, "pending", 9, "stop"),
     ])
     assert await _dispatch(store, live=True, receipt=RECEIPT) == 3
     assert store.calls == [

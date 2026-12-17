@@ -11,8 +11,10 @@ from app.subscription.ports.scheduled_review import ScheduledReviewEffects
 async def test_scheduled_status_review_does_not_activate_a_commercial_plan(status):
     effects = AsyncMock(spec=ScheduledReviewEffects)
     rows = ["first", "second"]
+    applied = ["second"] if status != "active" else rows
+    effects.persist.return_value = applied
     expected = [call.persist(rows, status)] if status != "active" else []
-    expected += [call.sync(rows), call.notify("first", status), call.notify("second", status)]
+    expected += [call.sync(applied), *(call.notify(row, status) for row in applied)]
 
     await apply_scheduled_review(rows, status, effects)
 

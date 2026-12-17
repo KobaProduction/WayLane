@@ -13,11 +13,12 @@ from app.core_mutation.application import CoreEditAdmission
 from app.core_mutation.domain import CoreEditConflict, CorePresetProjectionRejected
 from app.core_wireguard_deployment.adapters import (
     SqlWireGuardSubnetInventory,
+    is_wireguard_write_conflict,
     reconcile_wireguard_core_change,
     wireguard_layout,
 )
 from app.core_wireguard_deployment.application import WireGuardDeployment
-from app.core_wireguard_deployment.domain import WireGuardSubnetRejected
+from app.core_wireguard_deployment.domain import InterfaceLayout, WireGuardSubnetRejected
 from app.db import AsyncSession
 from app.db.crud.core import (
     create_core_config,
@@ -51,6 +52,7 @@ from app.utils.logger import get_logger
 from app.utils.reality_scan import RealityScanError, scan_reality_target
 
 logger = get_logger("core-operation")
+_WIREGUARD_RETRY = "WireGuard range inventory is busy or unavailable; retry the Core change"
 
 
 class CoreModification(NamedTuple):
@@ -70,14 +72,16 @@ class CoreOperation(BaseOperation):
         await refresh_all_hosts_from_store(db)
 
     async def _validate_wireguard_subnet(
-        self, db: AsyncSession, core: CoreCreate, *, exclude_core_id: int | None
+        self, db: AsyncSession, layout: InterfaceLayout, *, exclude_core_id: int | None,
     ) -> None:
         try:
-            await WireGuardDeployment(SqlWireGuardSubnetInventory(db)).validate(
-                wireguard_layout(core), exclude_core_id=exclude_core_id
-            )
+            await WireGuardDeployment(SqlWireGuardSubnetInventory(db)).validate(layout, exclude_core_id=exclude_core_id)
         except WireGuardSubnetRejected as exc:
             await self.raise_error(message=str(exc), code=400, db=db)
+        except Exception as exc:
+            if not is_wireguard_write_conflict(exc):
+                raise
+            await self.raise_error(message=_WIREGUARD_RETRY, code=409, db=db)
 
     async def _ensure_wireguard_pools(self, db: AsyncSession) -> None:
         """Create pool rows for WG namespaces without scanning users (O(subnets))."""
@@ -108,11 +112,18 @@ class CoreOperation(BaseOperation):
             )
         except Exception as e:
             await self.raise_error(message=e, code=400, db=db)
-        await self._validate_wireguard_subnet(db, new_core, exclude_core_id=None)
+        layout = wireguard_layout(new_core)
+        await self._validate_wireguard_subnet(db, layout, exclude_core_id=None)
         try:
-            db_core = await create_core_config(db, new_core)
-        except Exception as e:
-            await self.raise_error(message=e, code=400, db=db)
+            if layout:
+                db_core = await create_core_config(db, new_core, inventory_write_started=True)
+            else:
+                db_core = await create_core_config(db, new_core)
+        except Exception as exc:
+            if layout and is_wireguard_write_conflict(exc):
+                await self.raise_error(message=_WIREGUARD_RETRY, code=409, db=db)
+            logger.warning("Core configuration persistence failed (%s)", type(exc).__name__)
+            await self.raise_error(message="Core configuration could not be saved", code=400, db=db)
 
         await core_manager.update_core(db_core, validated_core)
         logger.info(f'Core config "{db_core.id}" created by admin "{admin.username}"')
@@ -164,15 +175,19 @@ class CoreOperation(BaseOperation):
             )
         except Exception as e:
             await self.raise_error(message=e, code=400, db=db)
-        await self._validate_wireguard_subnet(db, modified_core, exclude_core_id=db_core.id)
+        layout = wireguard_layout(modified_core, stored=db_core)
+        await self._validate_wireguard_subnet(db, layout, exclude_core_id=db_core.id)
         from app.db.crud.core import CoreRevisionConflict
 
         try:
             db_core = await modify_core_config(db, db_core, modified_core)
         except CoreRevisionConflict:
             await self.raise_error(message="Core configuration changed; reload before saving", code=409, db=db)
-        except Exception as e:
-            await self.raise_error(message=e, code=400, db=db)
+        except Exception as exc:
+            if layout and is_wireguard_write_conflict(exc):
+                await self.raise_error(message=_WIREGUARD_RETRY, code=409, db=db)
+            logger.warning("Core configuration persistence failed (%s)", type(exc).__name__)
+            await self.raise_error(message="Core configuration could not be saved", code=400, db=db)
 
         await core_manager.update_core(db_core, validated_core)
 

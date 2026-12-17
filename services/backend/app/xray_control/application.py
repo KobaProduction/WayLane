@@ -25,13 +25,18 @@ class XrayControl:
         await self.state.begin()
         if not (await self.state.node(command.node)).approved:
             raise StateConflict("Only approved Nodes accept Xray changes")
-        previous = await self.state.current(command.node, row_lock=False)
+        previous = await self.state.current(command.node, row_lock=True)
         check_desired_change(command, previous)
         if command.config is not None:
             await self.profiles.raw(command.node, command.config)
         queued = desired_queue(command, previous, self.default_image)
-        await self.state.write_and_commit(command.node, queued, exists=previous is not None)
+        await self._write(command.node, queued, previous)
         return queued.acknowledgement()
+
+    async def _write(self, node, queued, previous):
+        generation = previous.generation if previous else None
+        if not await self.state.write_and_commit(node, queued, expected_generation=generation):
+            raise StateConflict("Xray generation changed; reload Node status before applying")
 
     async def deploy(self, command: Deploy):
         await self.state.begin()
@@ -44,7 +49,7 @@ class XrayControl:
         check_deploy(command, previous)
         saved = await self.profiles.saved(command)
         queued = deploy_queue(saved, previous, self.default_image)
-        await self.state.write_and_commit(command.node, queued, exists=previous is not None)
+        await self._write(command.node, queued, previous)
         return {"status": "pending", "action": "deploy", "generation": queued.generation,
                 "source_core_id": saved.key, "source_core_name": saved.name}
 
@@ -66,5 +71,6 @@ class XrayAgent:
     async def report(self, report: AgentReport):
         await self.exchange.lock()
         applied, error = report.reconcile(await self.exchange.previous_report(report.node))
-        await self.exchange.record_and_commit(report, applied, error)
+        if not await self.exchange.record_and_commit(report, applied, error):
+            raise StateConflict("Stale Xray desired generation")
         return {"accepted": True, "generation": report.generation}

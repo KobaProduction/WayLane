@@ -24,6 +24,13 @@ async def list_blocks(db: AsyncSession) -> list[dict]:
     return [dict(row) for row in rows]
 
 
+async def reference_metadata(db: AsyncSession) -> list[dict]:
+    """Uncapped authority for dependency checks; never read sealed documents."""
+    block = composable_preset_blocks.c
+    result = await db.execute(select(block.id, block.name, block.engine, block.revision, block.dependencies))
+    return [dict(row) for row in result.mappings()]
+
+
 async def read_block(db: AsyncSession, block_id: str, *, lock: bool = False) -> dict | None:
     query = select(composable_preset_blocks).where(composable_preset_blocks.c.id == block_id)
     row = (await db.execute(query.with_for_update() if lock else query)).mappings().one_or_none()

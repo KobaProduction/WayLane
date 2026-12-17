@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from collections.abc import Sequence
+from datetime import UTC, datetime
 
 from app.subscription.adapters.node_delivery import (
     DeliveryMetrics,
@@ -10,7 +11,9 @@ from app.subscription.adapters.node_delivery import (
     default_session,
     node_payload_signature as _node_payload_signature,
 )
+from app.subscription.adapters.reconcile_intents import SqlReconcileIntents, backoff_failed_page
 from app.subscription.application.node_delivery import dispatch_committed_batch, reconcile_current
+from app.subscription.application.reconcile_intents import process_deferred_intents, process_reconcile_intents
 
 logger = logging.getLogger(__name__)
 
@@ -26,8 +29,38 @@ async def reconcile_subscriptions() -> int:
 
 
 async def sync_subscription_access(_: object) -> None:
-    """Synchronous API boundary after the commercial transaction commits."""
-    await reconcile_subscriptions()
+    """Attempt a bounded pass over the already-committed commercial refresh intent."""
+    async with GetDB() as db:
+        store = SqlReconcileIntents(db)
+        try:
+            await process_reconcile_intents(store, datetime.now(UTC))
+        except Exception:
+            await db.rollback()
+            if store.claimed is not None:
+                try:
+                    await backoff_failed_page(db, store.claimed, datetime.now(UTC))
+                except Exception as exc:
+                    logger.warning("Subscription reconcile backoff persistence failed: %s", type(exc).__name__)
+            raise
+
+
+async def nudge_subscription_reconcile() -> None:
+    # A bounded, awaited attempt owns its SQL transaction through cleanup. A request
+    # loop may end immediately after the response; do not detach a SQLite writer.
+    try:
+        await sync_subscription_access(None)
+    except Exception as exc:
+        # The durable intent remains pending. Never emit target payloads or credentials here.
+        logger.warning("Subscription reconcile retry failed: %s", type(exc).__name__)
+
+
+async def retry_subscription_reconcile() -> None:
+    await nudge_subscription_reconcile()
+    try:
+        async with GetDB() as db:
+            await process_deferred_intents(SqlReconcileIntents(db), datetime.now(UTC))
+    except Exception as exc:
+        logger.warning("Deferred subscription reconcile failed: %s", type(exc).__name__)
 
 
 async def _notify_after_commit() -> None:

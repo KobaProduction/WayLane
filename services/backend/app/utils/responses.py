@@ -1,10 +1,22 @@
 """Documented Error responses for API routes"""
 
+from fastapi import Response
 from pydantic import BaseModel
+
+
+async def prevent_credential_caching(response: Response) -> None:
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
 
 
 class HTTPException(BaseModel):
     detail: str
+
+
+class FieldOrMessageValidationError(BaseModel):
+    """The application's field errors or a single business validation message."""
+
+    detail: dict[str, str] | str
 
 
 class Unauthorized(HTTPException):

@@ -72,9 +72,13 @@ def test_revision_map_cli_keeps_product_user_unavailable():
 
     backend_dir = Path(__file__).resolve().parents[1]
     history = ScriptDirectory.from_config(Config("alembic.ini"))
-    merged_head = history.get_current_head()
-    assert merged_head == "b84d1e6ac209"
-    assert set(history.get_revision(merged_head).down_revision) == {
+    current_head = "e4ab9fc21d76"
+    reconcile_revision = "d67e4cbf903a"
+    merge_revision = "b84d1e6ac209"
+    assert history.get_heads() == [current_head]
+    assert history.get_revision(current_head).down_revision == reconcile_revision
+    assert history.get_revision(reconcile_revision).down_revision == merge_revision
+    assert set(history.get_revision(merge_revision).down_revision) == {
         "ef64a9c175ab", "2ec2b4683d91"
     }, "The editor and unified-access histories must join without rewriting either"
     assert history.get_revision("ef64a9c175ab").down_revision == "c8d762aa9031"
@@ -117,8 +121,9 @@ def test_revision_map_cli_keeps_product_user_unavailable():
             check=False,
         )
         assert result.returncode == 0, result.stdout + result.stderr
-        assert merged_head in result.stdout
+        assert current_head in result.stdout
         if args[0] == "history":
+            assert merge_revision in result.stdout
             assert "d9f2e8714c33" in result.stdout
             assert "a7e36d1b4f90" in result.stdout
 

@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -137,7 +139,7 @@ func TestAgentFailsClosedOnTamperedReleaseJob(t *testing.T) {
 }
 
 func TestRollbackRequiresAuthenticatedOldNodeWSS(t *testing.T) {
-	fake := &fakeDocker{exists: true, owned: true, running: true, image: nodeSeed}
+	fake := &fakeDocker{exists: true, owned: true, running: true, image: testDigest}
 	m := &manager{run: fake.Run, stateDir: t.TempDir(), image: nodeSeed,
 		operation: &nodeReleaseOperation{APIVersion: 1, OperationID: opTestID, Image: testDigest,
 			PreviousImage: nodeSeed, Status: "running", Phase: "rollback", Progress: 92,
@@ -150,8 +152,24 @@ func TestRollbackRequiresAuthenticatedOldNodeWSS(t *testing.T) {
 	if state.Status != "running" || state.Progress != 96 {
 		t.Fatalf("old image was prematurely accepted as healthy: %+v", state)
 	}
-	if err := m.completeReleaseReady(ctx, opTestID); err != nil {
-		t.Fatal(err)
+	mux := http.NewServeMux()
+	m.registerReleaseRoutes(mux, ctx)
+	postReady := func(operationID string) int {
+		req := httptest.NewRequest(http.MethodPost, "/v1/node/release/ready",
+			strings.NewReader(`{"api_version":1,"operation_id":"`+operationID+`"}`))
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, req)
+		return response.Code
+	}
+	if got := postReady(opTestID); got != http.StatusConflict {
+		t.Fatalf("readiness for the failed replacement image: got %d, want 409", got)
+	}
+	fake.image = nodeSeed
+	if got := postReady("0192b532-184f-41bc-9952-78e15b14cc56"); got != http.StatusConflict {
+		t.Fatalf("readiness for another operation: got %d, want 409", got)
+	}
+	if got := postReady(opTestID); got != http.StatusNoContent {
+		t.Fatalf("readiness for the selected previous image: got %d, want 204", got)
 	}
 	select {
 	case <-done:

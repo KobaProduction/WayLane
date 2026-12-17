@@ -10,9 +10,9 @@ from app.db import get_db
 from app.models.admin import AdminDetails
 from app.tls_preset_management.adapters import tls_preset_management
 from app.tls_preset_management.domain import CertificateMaterial, ManagementError, RotationResult
+from app.xray_tls_refresh.adapters import certificate_refresh
 
 from .authentication import require_permission
-from .node_xray_resources import queue_xray_refresh
 
 router = APIRouter(tags=["TLS Presets"], prefix="/api/tls-presets")
 ERROR_STATUS = {"absent": 404, "invalid_pair": 422, "conflict": 409, "invalid_token": 401}
@@ -43,8 +43,13 @@ async def _http[T](operation: Awaitable[T]) -> T:
 def _rotation_response(result: RotationResult) -> dict:
     return {
         "revision": result.revision, "agent_count": result.agent_count,
+        "bound_agent_count": result.bound_agent_count, "deferred_agent_count": result.deferred_agent_count,
         "dependent_block_count": result.dependent_block_count, "dependent_blocks_runtime_state": "not_queued",
     }
+
+
+def _management(db: AsyncSession):
+    return tls_preset_management(db, certificate_refresh(db))
 
 
 @router.get("")
@@ -52,7 +57,7 @@ async def get_tls_presets(
     db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_permission("cores", "read")),
 ):
-    return await tls_preset_management(db, queue_xray_refresh).summaries()
+    return await _management(db).summaries()
 
 
 @router.get("/metadata")
@@ -61,7 +66,7 @@ async def list_tls_preset_metadata(
     _: AdminDetails = Depends(require_permission("cores", "read")),
 ):
     """Credential- and certificate-body-free TLS resource choices for editors."""
-    return await tls_preset_management(db, queue_xray_refresh).metadata()
+    return await _management(db).metadata()
 
 
 @router.post("", status_code=201)
@@ -70,7 +75,7 @@ async def create_tls_preset(
     db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_permission("cores", "create")),
 ):
-    use_case = tls_preset_management(db, queue_xray_refresh)
+    use_case = _management(db)
     return await _http(use_case.create(body.name, CertificateMaterial(body.certificate, body.private_key)))
 
 
@@ -81,7 +86,7 @@ async def rename_tls_preset(
     db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
-    use_case = tls_preset_management(db, queue_xray_refresh)
+    use_case = _management(db)
     return await _http(use_case.rename(preset_id, body.name))
 
 
@@ -91,13 +96,13 @@ async def remove_tls_preset(
     db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_permission("cores", "delete")),
 ):
-    use_case = tls_preset_management(db, queue_xray_refresh)
+    use_case = _management(db)
     await _http(use_case.delete(preset_id))
 
 
 async def _rotate(db: AsyncSession, preset_id: str, body: CertificateRotation) -> dict:
     """Rotate secrets and queue only UUID-first autonomous Node bindings."""
-    use_case = tls_preset_management(db, queue_xray_refresh)
+    use_case = _management(db)
     result = await _http(use_case.rotate(preset_id, CertificateMaterial(body.certificate, body.private_key)))
     return _rotation_response(result)
 
@@ -118,7 +123,7 @@ async def rotate_webhook_token(
     db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
-    use_case = tls_preset_management(db, queue_xray_refresh)
+    use_case = _management(db)
     token = await _http(use_case.roll_webhook_token(preset_id))
     return {"token": token, "webhook_path": f"/api/tls-presets/{preset_id}/webhook"}
 
@@ -130,6 +135,6 @@ async def webhook_certificate_update(
     authorization: str | None = Header(default=None),
     db: AsyncSession = Depends(get_db),
 ):
-    use_case = tls_preset_management(db, queue_xray_refresh)
+    use_case = _management(db)
     material = CertificateMaterial(body.certificate, body.private_key)
     return _rotation_response(await _http(use_case.webhook_update(preset_id, authorization, material)))

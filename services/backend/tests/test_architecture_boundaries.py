@@ -36,6 +36,21 @@ class ArchitectureTests(unittest.TestCase):
                            "demo/adapters.py": "import fastapi; from .application import Service"})
         self.assertEqual(debt, {})
 
+    def test_http_adapters_do_not_exempt_other_utils_or_allow_inner_imports(self):
+        debt = self.audit({
+            "utils/responses.py": "from fastapi import Response",
+            "utils/openapi_contracts.py": "from fastapi import FastAPI",
+            "utils/unrelated.py": "from fastapi import Response",
+            "demo/application.py": (
+                "from app.utils.responses import prevent_credential_caching\n"
+                "from app.utils.openapi_contracts import document_core_service_keys"
+            ),
+        })
+        self.assertEqual(debt, {
+            "app.demo.application": ["app.utils.openapi_contracts", "app.utils.responses"],
+            "app.utils.unrelated": ["fastapi"],
+        })
+
     def test_real_migrated_modules_import_without_any_site_packages(self):
         modules = check.discover(BACKEND / "app")
         import json
