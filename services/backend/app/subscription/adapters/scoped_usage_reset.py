@@ -1,0 +1,64 @@
+"""Use the current UUID lookup, Core-scoped reset and SQLite write serialization."""
+
+from collections.abc import Awaitable, Callable
+from uuid import UUID
+
+from app.db import AsyncSession
+from app.db.base import begin_immediate_if_sqlite
+from app.db.models import Subscription
+from app.models.admin import AdminDetails
+from app.operation import OperatorType
+from app.operation.permissions import is_scope_all
+from app.operation.subscription_management import SubscriptionManagementOperation
+from app.subscription_delivery import reconcile_subscriptions
+
+
+class SqlScopedUsageReset[View]:
+    def __init__(
+        self, db: AsyncSession, admin: AdminDetails, uuid: UUID, *,
+        find: Callable[..., Awaitable[Subscription]], project: Callable[[Subscription], Awaitable[View]],
+    ):
+        self.db, self.admin, self.uuid = db, admin, uuid
+        self.find, self.to_view = find, project
+        self.row: Subscription | None = None
+
+    def _row(self) -> Subscription:
+        assert self.row is not None
+        return self.row
+
+    async def serialize_sqlite(self) -> None:
+        await begin_immediate_if_sqlite(self.db)
+
+    async def scoped_owner(self, *, lock: bool) -> bool:
+        self.row = row = await self.find(self.db, self.uuid, self.admin, action="reset_usage", lock=lock)
+        return row.admin_id == self.admin.id
+
+    def has_peer_scope(self) -> bool:
+        return all(is_scope_all(self.admin, "subscriptions", action) for action in ("set_entitlement", "update"))
+
+    async def apply(self, operation_uuid: UUID | None) -> None:
+        operation = SubscriptionManagementOperation(operator_type=OperatorType.API)
+        await operation.reset_subscription_data_usage_by_uuid(
+            self.db, subscription_uuid=self._row().uuid, admin=self.admin, core_policy=True, operation_uuid=operation_uuid,
+        )
+
+    async def refresh_projection(self) -> View:
+        row = self._row()
+        await self.db.refresh(row)
+        return await self.to_view(row)
+
+
+class SqlGlobalUsageReset:
+    def __init__(self, db: AsyncSession, admin: AdminDetails):
+        self.db, self.admin = db, admin
+
+    def can_reset_globally(self) -> bool:
+        return all(is_scope_all(self.admin, "subscriptions", action)
+                   for action in ("set_entitlement", "update", "reset_usage"))
+
+    async def reset(self) -> None:
+        operation = SubscriptionManagementOperation(operator_type=OperatorType.API)
+        await operation.reset_subscriptions_data_usage(self.db, self.admin)
+
+    async def reconcile(self) -> None:
+        await reconcile_subscriptions()

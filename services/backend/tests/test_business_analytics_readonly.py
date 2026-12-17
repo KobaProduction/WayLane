@@ -4,12 +4,16 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.db import Base
+from app.business_analytics.domain import InvalidReport, report_node_ids, report_subscription_ids, report_window
+from app.db import Base, get_db
 from app.db.models import Node, NodeSubscriptionUsage, NodeUsage, Subscription, SubscriptionHWID, SubscriptionUpdate
+from app.models.admin import AdminDetails, AdminRoleData
 from app.routers import business_analytics as analytics
+from app.routers.authentication import get_current
 
 
 @pytest.mark.asyncio
@@ -143,7 +147,7 @@ async def test_bidirectional_matrix_and_node_directional_history(tmp_path):
                 db=db,
                 _=None,
             )
-            assert history["direction_available"] is True
+            assert history["direction_available"] is True and history["source"] == "node_usages"
             assert {(r["node_name"], r["upload"], r["download"]) for r in history["rows"]} == {
                 ("DE", 100, 300),
                 ("NL", 80, 120),
@@ -158,7 +162,7 @@ async def test_bidirectional_matrix_and_node_directional_history(tmp_path):
                 db=db,
                 _=None,
             )
-            assert adjusted["direction_available"] is False
+            assert adjusted["direction_available"] is False and adjusted["source"] == "node_subscription_usages"
             assert {(r["node_name"], r["total_bytes"]) for r in adjusted["rows"]} == {("DE", 120), ("NL", 90)}
             assert all(r["upload"] is None and r["download"] is None for r in adjusted["rows"])
 
@@ -204,21 +208,69 @@ async def test_bidirectional_matrix_and_node_directional_history(tmp_path):
 
 def test_range_and_ids_validation():
     now = datetime.now(UTC)
-    with pytest.raises(HTTPException) as exc:
-        analytics._range(now - timedelta(days=367), now)
-    assert exc.value.status_code == 422
-    with pytest.raises(HTTPException):
-        analytics._range(now, now - timedelta(seconds=1))
-    with pytest.raises(HTTPException):
-        analytics._ids("0,123")
-    with pytest.raises(HTTPException):
-        analytics._ids("1;DROP TABLE")
-    assert analytics._ids("1,2,2") == {1, 2}
+
+    def clock():
+        return now
+    with pytest.raises(InvalidReport) as exc:
+        report_window(now - timedelta(days=367), now, clock)
+    assert str(exc.value) == "Choose an increasing interval of up to 366 days"
+    with pytest.raises(InvalidReport):
+        report_window(now, now - timedelta(seconds=1), clock)
+    with pytest.raises(InvalidReport):
+        report_node_ids("0,123")
+    with pytest.raises(InvalidReport):
+        report_node_ids("1;DROP TABLE")
+    assert report_node_ids("1,2,2") == {1, 2}
     good = uuid4()
-    assert analytics._subscription_uuids(str(good)) == {good}
-    with pytest.raises(HTTPException) as exc:
-        analytics._subscription_uuids("123,456")
-    assert exc.value.status_code == 422
+    assert report_subscription_ids(str(good)) == {good}
+    with pytest.raises(InvalidReport) as exc:
+        report_subscription_ids("123,456")
+    assert str(exc.value) == "Subscription UUID list is invalid"
+
+
+@pytest.mark.asyncio
+async def test_registered_reports_keep_owner_auth_and_window_error_priority(tmp_path):
+    engine = create_async_engine("sqlite+aiosqlite:///" + str(tmp_path / "report-http.db"))
+    sessions = async_sessionmaker(engine)
+    app = FastAPI()
+    app.include_router(analytics.router)
+
+    async def session():
+        async with sessions() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = session
+    url = "/api/business-analytics"
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://fixture") as http:
+            app.dependency_overrides[get_current] = lambda: AdminDetails(username="report-fixture")
+            for path in ("/catalog", "/matrix", "/nodes", "/devices", "/traffic-series"):
+                reply = await http.get(url + path)
+                assert reply.status_code == 403
+                assert reply.json() == {"detail": "Only the owner can perform this action"}
+
+            owner = AdminDetails(username="report-fixture", role=AdminRoleData(is_owner=True))
+            app.dependency_overrides[get_current] = lambda: owner
+            invalid_window = {"start": "2026-01-03T00:00:00", "end": "2026-01-02T00:00:00"}
+            invalid = await http.get(url + "/matrix", params=invalid_window)
+            assert invalid.status_code == 422 and invalid.json() == {"detail": "End date must include timezone"}
+
+            all_time = {**invalid_window, "all_time": "true"}
+            allowed = await http.get(url + "/matrix", params=all_time)
+            assert allowed.status_code == 200 and allowed.json()["all_time"] is True
+            invalid_status = await http.get(url + "/matrix", params={**all_time, "status": "unknown"})
+            assert invalid_status.status_code == 422 and invalid_status.json() == {"detail": "Unknown subscription status"}
+
+            no_subject = await http.get(url + "/traffic-series", params=invalid_window)
+            assert no_subject.status_code == 422
+            assert no_subject.json() == {"detail": "Select a subscription or node to see detailed history"}
+            empty = await http.get(url + "/traffic-series", params={"node_id": 1})
+            assert empty.status_code == 200
+            assert empty.json() == {"series": [], "rows": [], "truncated": False, "direction_available": False}
+    finally:
+        await engine.dispose()
 
 
 def test_business_analytics_routes_registered_and_owner_protected():

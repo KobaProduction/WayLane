@@ -11,8 +11,10 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core_configs_catalog import anti_dpi, application as cores, repository as saved_repository
 from app.core_configs_catalog.domain import linked_native_route, local_proxy_entry, public_native_routes
+from app.core_editor_draft import adapters as draft_editor
 from app.db.base import Base
 from app.node_blazecore_native import validate_native_entries
+from app.routers import core_catalog_fields_http as native_fields
 from app.routers.saved_core_configs import (
     AntiDpiAutomaticInput,
     AntiDpiManualInput,
@@ -231,12 +233,12 @@ def test_anti_dpi_saved_core_cas_ciphertext_and_node_separation(tmp_path, monkey
             async with sessions() as db:
                 saved = await modern_draft(db, "Anti-DPI profile Core")
                 identifier = saved["id"]
-                await cores.append_saved_native_entries(db, identifier, 1, [listener("socks-a", 32311)])
-                added = await cores.modify_saved_anti_dpi(db, identifier, 2, "create_profile",
+                await native_fields.append_saved_native_entries(db, identifier, 1, [listener("socks-a", 32311)])
+                added = await native_fields.modify_saved_anti_dpi(db, identifier, 2, "create_profile",
                                                            name="tls-small", strategy="tls_record_split",
                                                            options={"record_split_offsets": [4]})
                 assert added["revision"] == 3
-                manual = await cores.modify_saved_anti_dpi(db, identifier, 3, "create_direct",
+                manual = await native_fields.modify_saved_anti_dpi(db, identifier, 3, "create_direct",
                                                             name="protected-direct", binding="tls-small")
                 assert manual["revision"] == 4
                 row = await saved_repository.saved_row(db, identifier)
@@ -247,32 +249,32 @@ def test_anti_dpi_saved_core_cas_ciphertext_and_node_separation(tmp_path, monkey
                 assert listing["revision"] == 4
                 assert listing["profiles"][0]["options"] == {"record_split_offsets": [4]}
                 with pytest.raises(cores.SavedConfigurationError, match="changed"):
-                    await cores.modify_saved_anti_dpi(db, identifier, 3, "remove_profile", name="tls-small")
+                    await native_fields.modify_saved_anti_dpi(db, identifier, 3, "remove_profile", name="tls-small")
                 with pytest.raises(anti_dpi.AntiDpiError, match="still used"):
-                    await cores.modify_saved_anti_dpi(db, identifier, 4, "remove_profile", name="tls-small")
+                    await native_fields.modify_saved_anti_dpi(db, identifier, 4, "remove_profile", name="tls-small")
                 await db.rollback()
-                assigned = await cores.modify_saved_anti_dpi(db, identifier, 4, "set_automatic",
+                assigned = await native_fields.modify_saved_anti_dpi(db, identifier, 4, "set_automatic",
                                                              inbound="socks-a", target="https://owned.example/health",
                                                              profiles=["tls-small"])
                 assert assigned["revision"] == 5
                 assert "owned.example" not in json.dumps(await cores.list_saved_anti_dpi(db, identifier))
                 assert not await saved_repository.list_assignments(db, identifier)
                 await db.rollback()
-                restored = await cores.modify_saved_anti_dpi(db, identifier, 5, "set_automatic",
+                restored = await native_fields.modify_saved_anti_dpi(db, identifier, 5, "set_automatic",
                                                              inbound="socks-a", target="", profiles=[], clear=True)
                 assert restored["revision"] == 6
                 assert read_modern_entries((await saved_repository.saved_row(db, identifier))["encrypted_native_config"])[1]["rules"] == listener("socks-a", 32311)["rules"]
-                more = await cores.modify_saved_anti_dpi(db, identifier, 6, "create_profile",
+                more = await native_fields.modify_saved_anti_dpi(db, identifier, 6, "create_profile",
                                                        name="tls-alternate", strategy="tls_record_split",
                                                        options={"record_split_offsets": [12]})
                 assert more["revision"] == 7
-                rebound = await cores.modify_saved_anti_dpi(db, identifier, 7, "update_direct",
+                rebound = await native_fields.modify_saved_anti_dpi(db, identifier, 7, "update_direct",
                                                           name="protected-direct", binding="tls-alternate")
                 assert rebound["revision"] == 8
                 assert (await cores.list_saved_anti_dpi(db, identifier))["manual"][0]["binding"] == "tls-alternate"
                 assert read_modern_entries((await saved_repository.saved_row(db, identifier))["encrypted_native_config"])[-1]["anti_dpi"] == "tls-alternate"
                 with pytest.raises(cores.SavedConfigurationError, match="changed"):
-                    await cores.modify_saved_anti_dpi(db, identifier, 7, "update_direct",
+                    await native_fields.modify_saved_anti_dpi(db, identifier, 7, "update_direct",
                                                      name="protected-direct", binding="tls-small")
                 assert not await saved_repository.list_assignments(db, identifier)
         finally:
@@ -432,7 +434,7 @@ def test_editor_document_anti_dpi_commands_are_typed_and_order_dependencies(tmp_
             async with sessions() as db:
                 saved = await modern_draft(db, "Anti-DPI unified Draft")
                 identifier = saved["id"]
-                await cores.append_saved_native_entries(db, identifier, 1, [listener("socks-a", 32311)])
+                await native_fields.append_saved_native_entries(db, identifier, 1, [listener("socks-a", 32311)])
                 create = [
                     {"operation": "anti_dpi_profile_create", "name": "tcp-small",
                      "strategy": "tls_record_split", "options": {"record_split_offsets": [4, 12]}},
@@ -444,7 +446,7 @@ def test_editor_document_anti_dpi_commands_are_typed_and_order_dependencies(tmp_
                      "target": "https://owned.example/health?nonce=secret",
                      "profiles": ["tcp-small"], "transport": "https", "fallback": "tcp-small"},
                 ]
-                preview = await cores.preview_saved_editor_document(
+                preview = await draft_editor.preview_saved_editor_document(
                     db, identifier, 2, anti_dpi_changes=create,
                 )
                 assert preview["revision"] == 2
@@ -457,12 +459,12 @@ def test_editor_document_anti_dpi_commands_are_typed_and_order_dependencies(tmp_
                 assert "nonce=secret" not in str(preview)
                 assert (await saved_repository.saved_row(db, identifier))["revision"] == 2
 
-                created = await cores.update_saved_editor_document(
+                created = await draft_editor.update_saved_editor_document(
                     db, identifier, 2, anti_dpi_changes=create,
                 )
                 assert created["revision"] == 3
                 with pytest.raises(anti_dpi.AntiDpiError, match="Detach active"):
-                    await cores.preview_saved_editor_document(db, identifier, 3, anti_dpi_changes=[{
+                    await draft_editor.preview_saved_editor_document(db, identifier, 3, anti_dpi_changes=[{
                         "operation": "anti_dpi_profile_update", "name": "tcp-small",
                         "strategy": "quic_initial_repeat", "options": {"repeat_copies": 2},
                     }])
@@ -472,7 +474,7 @@ def test_editor_document_anti_dpi_commands_are_typed_and_order_dependencies(tmp_
                     {"operation": "anti_dpi_automatic_remove", "inbound": "socks-a"},
                     {"operation": "anti_dpi_profile_remove", "name": "tcp-small"},
                 ]
-                preview = await cores.preview_saved_editor_document(
+                preview = await draft_editor.preview_saved_editor_document(
                     db, identifier, 3, anti_dpi_changes=cleanup,
                 )
                 assert [item["name"] for item in preview["anti_dpi"]["profiles"]] == ["udp-repeat"]
@@ -480,7 +482,7 @@ def test_editor_document_anti_dpi_commands_are_typed_and_order_dependencies(tmp_
                 assert preview["anti_dpi"]["automatic"] == []
                 assert (await saved_repository.saved_row(db, identifier))["revision"] == 3
 
-                changed = await cores.update_saved_editor_document(
+                changed = await draft_editor.update_saved_editor_document(
                     db, identifier, 3, anti_dpi_changes=cleanup,
                 )
                 assert changed["revision"] == 4

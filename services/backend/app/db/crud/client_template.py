@@ -4,6 +4,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.client_template_management.domain import initial_flags
 from app.db.models import ClientTemplate, ProxyHost
 from app.models.client_template import (
     ClientTemplateCreate,
@@ -208,8 +209,7 @@ async def clear_host_subscription_template_overrides(db: AsyncSession, template_
 
 async def create_client_template(db: AsyncSession, client_template: ClientTemplateCreate) -> ClientTemplate:
     type_count = await count_client_templates_by_type(db, client_template.template_type)
-    is_first_for_type = type_count == 0
-    should_be_default = client_template.is_default or is_first_for_type
+    should_be_default, is_first_for_type = initial_flags(type_count, client_template.is_default)
 
     if should_be_default:
         await db.execute(

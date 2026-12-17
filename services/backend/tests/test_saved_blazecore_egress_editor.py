@@ -24,8 +24,10 @@ from app.core_configs_catalog.egress import (
     remove_native_egress_path,
     reorder_native_egress_hop,
 )
+from app.core_editor_draft import adapters as draft_editor
 from app.db.base import Base
 from app.node_blazecore_native import BlazeNativeEditorInput
+from app.routers import core_catalog_fields_http as native_fields
 from app.routers.saved_core_configs import (
     EditorDocumentInput,
     NativeEgressEndpointInput,
@@ -144,21 +146,21 @@ def test_saved_egress_forms_revisioned_and_ciphertext_protected(tmp_path, monkey
                 saved = await modern_draft(db, "Native outbound catalog")
                 identifier = saved["id"]
                 initial = wg_hop()
-                first = await application.add_saved_native_egress(
+                first = await native_fields.add_saved_native_egress(
                     db, identifier, 1, name="vpn-egress", path_name="wg-edge", hops=[initial])
                 assert first["revision"] == 2
                 with pytest.raises(application.SavedConfigurationError, match="changed"):
-                    await application.add_saved_native_egress_path(db, identifier, 1,
+                    await native_fields.add_saved_native_egress_path(db, identifier, 1,
                         group_name="vpn-egress", path_name="reality-edge", hops=[reality_hop()])
                 second = reality_hop()
-                changed = await application.add_saved_native_egress_path(db, identifier, 2,
+                changed = await native_fields.add_saved_native_egress_path(db, identifier, 2,
                     group_name="vpn-egress", path_name="reality-edge", hops=[second])
                 assert changed["revision"] == 3
                 info = await application.list_saved_native_routes(db, identifier, document_v1=True)
                 assert info["groups"][0]["paths"][0]["hops"] == [["wireguard"]]
                 assert info["groups"][0]["paths"][1]["hops"] == [["reality", "vless"]]
                 assert initial["private_key"] not in str(info)
-                last = await application.delete_saved_native_egress_path(db, identifier, 3,
+                last = await native_fields.delete_saved_native_egress_path(db, identifier, 3,
                     group_name="vpn-egress", path_name="reality-edge")
                 assert last["revision"] == 4
                 row = await repository.saved_row(db, identifier)
@@ -248,17 +250,17 @@ def test_saved_native_egress_endpoint_revision_protected_and_sealed(tmp_path, mo
                 saved = await modern_draft(db, "Endpoint patch test")
                 identifier = saved["id"]
                 secret = wg_hop()
-                first = await application.add_saved_native_egress(
+                first = await native_fields.add_saved_native_egress(
                     db, identifier, 1, name="private-egress", path_name="edge-a", hops=[secret],
                 )
                 assert first["revision"] == 2
-                changed = await application.patch_saved_native_egress_endpoint(
+                changed = await native_fields.patch_saved_native_egress_endpoint(
                     db, identifier, 2, group_name="private-egress", path_name="edge-a",
                     hop_index=0, endpoint="new.example.org:51820",
                 )
                 assert changed["revision"] == 3
                 with pytest.raises(application.SavedConfigurationError, match="changed"):
-                    await application.patch_saved_native_egress_endpoint(
+                    await native_fields.patch_saved_native_egress_endpoint(
                         db, identifier, 2, group_name="private-egress", path_name="edge-a",
                         hop_index=0, endpoint="old.example.org:51820",
                     )
@@ -396,15 +398,15 @@ def test_saved_egress_hop_patch_keeps_ciphertext_and_detects_conflicts(tmp_path,
                 saved = await modern_draft(db, "Write-only hop patches")
                 identifier = saved["id"]
                 first_secret = wg_hop()
-                first = await application.add_saved_native_egress(db, identifier, 1,
+                first = await native_fields.add_saved_native_egress(db, identifier, 1,
                     name="private-egress", path_name="path", hops=[first_secret, reality_hop()])
                 assert first["revision"] == 2
-                changed = await application.patch_saved_native_egress_hop(db, identifier, 2,
+                changed = await native_fields.patch_saved_native_egress_hop(db, identifier, 2,
                     group_name="private-egress", path_name="path", hop_index=0,
                     changes={"mtu": 1280, "endpoint": "proxy.example.org:8443"})
                 assert changed["revision"] == 3
                 with pytest.raises(application.SavedConfigurationError, match="changed"):
-                    await application.patch_saved_native_egress_hop(db, identifier, 2,
+                    await native_fields.patch_saved_native_egress_hop(db, identifier, 2,
                         group_name="private-egress", path_name="path", hop_index=0,
                         changes={"mtu": 1408})
                 row = await repository.saved_row(db, identifier)
@@ -470,15 +472,15 @@ def test_saved_native_hop_topology_changes_revision_and_keep_ciphertext(tmp_path
                 saved = await modern_draft(db, "Ordered native hops")
                 identifier = saved["id"]
                 first, second = wg_hop(), reality_hop()
-                await application.add_saved_native_egress(db, identifier, 1,
+                await native_fields.add_saved_native_egress(db, identifier, 1,
                     name="vpn-egress", path_name="edge", hops=[first, second])
-                moved = await application.reorder_saved_native_egress_hop(db, identifier, 2,
+                moved = await native_fields.reorder_saved_native_egress_hop(db, identifier, 2,
                     group_name="vpn-egress", path_name="edge", from_index=1, to_index=0)
                 assert moved["revision"] == 3
                 with pytest.raises(application.SavedConfigurationError, match="changed"):
-                    await application.remove_saved_native_egress_hop(db, identifier, 2,
+                    await native_fields.remove_saved_native_egress_hop(db, identifier, 2,
                         group_name="vpn-egress", path_name="edge", hop_index=1)
-                removed = await application.remove_saved_native_egress_hop(db, identifier, 3,
+                removed = await native_fields.remove_saved_native_egress_hop(db, identifier, 3,
                     group_name="vpn-egress", path_name="edge", hop_index=0)
                 assert removed["revision"] == 4
                 row = await repository.saved_row(db, identifier)
@@ -572,15 +574,15 @@ def test_saved_native_insert_hop_revision_protects_secrets_and_avoids_node_apply
                 saved = await modern_draft(db, "Insert protected hop")
                 identifier = saved["id"]
                 first, second = wg_hop(), reality_hop()
-                created = await application.add_saved_native_egress(db, identifier, 1,
+                created = await native_fields.add_saved_native_egress(db, identifier, 1,
                     name="vpn-egress", path_name="edge", hops=[first, second])
                 assert created["revision"] == 2
                 added = wg_hop(awg=True)
-                changed = await application.insert_saved_native_egress_hop(db, identifier, 2,
+                changed = await native_fields.insert_saved_native_egress_hop(db, identifier, 2,
                     group_name="vpn-egress", path_name="edge", position=0, hop=added)
                 assert changed["revision"] == 3
                 with pytest.raises(application.SavedConfigurationError, match="changed"):
-                    await application.insert_saved_native_egress_hop(db, identifier, 2,
+                    await native_fields.insert_saved_native_egress_hop(db, identifier, 2,
                         group_name="vpn-egress", path_name="edge", position=1, hop=added)
                 row = await repository.saved_row(db, identifier)
                 for secret in (first["private_key"], added["private_key"], second["user_id"]):
@@ -666,7 +668,7 @@ def test_editor_document_previews_and_saves_ordered_egress_operations_once(tmp_p
                     {"operation": "egress_path_remove", "group_name": "vpn-egress", "path_name": "edge-a"},
                 ]
                 policies = [{"name": "vpn-egress", "strategy": "selector", "default": "edge-b"}]
-                preview = await application.preview_saved_editor_document(
+                preview = await draft_editor.preview_saved_editor_document(
                     db, identifier, 1, egress_changes=changes, group_policies=policies,
                 )
                 assert preview["revision"] == 1
@@ -683,12 +685,12 @@ def test_editor_document_previews_and_saves_ordered_egress_operations_once(tmp_p
                     assert secret not in str(preview)
                 assert (await repository.saved_row(db, identifier))["revision"] == 1
 
-                changed = await application.update_saved_editor_document(
+                changed = await draft_editor.update_saved_editor_document(
                     db, identifier, 1, egress_changes=changes, group_policies=policies,
                 )
                 assert changed["revision"] == 2
                 with pytest.raises(application.SavedConfigurationError, match="changed"):
-                    await application.preview_saved_editor_document(db, identifier, 1, egress_changes=changes)
+                    await draft_editor.preview_saved_editor_document(db, identifier, 1, egress_changes=changes)
                 row = await repository.saved_row(db, identifier)
                 assert row["revision"] == 2
                 entries = read_modern_entries(row["encrypted_native_config"])

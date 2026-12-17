@@ -1,0 +1,13 @@
+from typing import Protocol
+
+
+class ReconcileGateway(Protocol):
+    async def enqueue_current(self) -> int: ...
+
+
+class ReconcileMetrics(Protocol):
+    def elapsed_clock(self) -> float: ...
+
+    def failed(self, duration_ms: int) -> None: ...
+
+    def completed(self, targets: int, duration_ms: int) -> None: ...

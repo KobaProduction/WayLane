@@ -19,6 +19,7 @@ from app.core_configs_catalog.wireguard import (
     remove_wg_peer,
 )
 from app.db.base import Base
+from app.routers import core_catalog_fields_http as native_fields
 from app.routers.saved_core_configs import WireguardPeerAddInput, WireguardPeerEditInput
 from tests.core_editor_fixtures import modern_draft, read_modern_entries
 
@@ -121,16 +122,16 @@ def test_peer_catalog_persists_encrypted_revisioned_drafts_without_node_changes(
                 saved = await modern_draft(db, "Multi-peer WG")
                 listener = sample()
                 document_id = saved["id"]
-                added = await application.append_saved_native_entries(db, document_id, 1, [listener])
+                added = await native_fields.append_saved_native_entries(db, document_id, 1, [listener])
                 assert added["revision"] == 2
                 peer2 = key()
-                revised = await application.save_saved_wireguard_peer(
+                revised = await native_fields.save_saved_wireguard_peer(
                     db, document_id, 2, "wg-native", index=None,
                     allowed_ip="10.77.0.3/32", public_key=peer2,
                 )
                 assert revised["revision"] == 3
                 with pytest.raises(application.SavedConfigurationError, match="changed"):
-                    await application.save_saved_wireguard_peer(db, document_id, 2, "wg-native",
+                    await native_fields.save_saved_wireguard_peer(db, document_id, 2, "wg-native",
                         index=0, allowed_ip="10.77.0.8/32")
                 metadata = await application.list_saved_wireguard_peers(db, document_id, "wg-native")
                 assert metadata["revision"] == 3 and metadata["peer_count"] == 2
@@ -138,11 +139,11 @@ def test_peer_catalog_persists_encrypted_revisioned_drafts_without_node_changes(
                     ["wg.peer_public_key"], ["wg.peer_public_key"],
                 ]
                 assert peer2 not in str(metadata)
-                changed = await application.save_saved_wireguard_peer(
+                changed = await native_fields.save_saved_wireguard_peer(
                     db, document_id, 3, "wg-native", index=1, allowed_ip="10.77.0.9/32",
                 )
                 assert changed["revision"] == 4
-                removed = await application.delete_saved_wireguard_peer(db, document_id, 4, "wg-native", 0)
+                removed = await native_fields.delete_saved_wireguard_peer(db, document_id, 4, "wg-native", 0)
                 assert removed["revision"] == 5
                 row = await repository.saved_row(db, document_id)
                 assert peer2 not in row["encrypted_native_config"]
@@ -213,15 +214,15 @@ def test_peer_psk_persists_encrypted_and_is_absent_from_public_inventory(tmp_pat
             async with sessions() as db:
                 saved = await modern_draft(db, "PSK rotation test")
                 identifier = saved["id"]
-                await application.append_saved_native_entries(db, identifier, 1, [sample()])
+                await native_fields.append_saved_native_entries(db, identifier, 1, [sample()])
                 original_psk, rotated_psk, peer_key = key(), key(), key()
-                await application.save_saved_wireguard_peer(db, identifier, 2, "wg-native", index=None,
+                await native_fields.save_saved_wireguard_peer(db, identifier, 2, "wg-native", index=None,
                     allowed_ip="10.77.0.3/32", public_key=peer_key, pre_shared_key=original_psk)
-                changed = await application.save_saved_wireguard_peer(db, identifier, 3,
+                changed = await native_fields.save_saved_wireguard_peer(db, identifier, 3,
                     "wg-native", index=1, allowed_ip="10.77.0.3/32", pre_shared_key=rotated_psk)
                 assert changed["revision"] == 4
                 with pytest.raises(application.SavedConfigurationError, match="changed"):
-                    await application.save_saved_wireguard_peer(db, identifier, 3,
+                    await native_fields.save_saved_wireguard_peer(db, identifier, 3,
                         "wg-native", index=1, allowed_ip="10.77.0.3/32", clear_pre_shared_key=True)
                 public = await application.list_saved_wireguard_peers(db, identifier, "wg-native")
                 assert public["peers"][1]["has_pre_shared_key"] is True
@@ -233,7 +234,7 @@ def test_peer_psk_persists_encrypted_and_is_absent_from_public_inventory(tmp_pat
                 assert rotated_psk not in row["encrypted_native_config"]
                 entries = read_modern_entries(row["encrypted_native_config"])
                 assert entries[0]["protocol"]["peers"][1]["pre_shared_key"] == rotated_psk
-                cleared = await application.save_saved_wireguard_peer(db, identifier, 4,
+                cleared = await native_fields.save_saved_wireguard_peer(db, identifier, 4,
                     "wg-native", index=1, allowed_ip="10.77.0.3/32", clear_pre_shared_key=True)
                 assert cleared["revision"] == 5
                 row = await repository.saved_row(db, identifier)

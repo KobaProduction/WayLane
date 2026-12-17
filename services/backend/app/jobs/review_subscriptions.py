@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime as dt, timedelta as td
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,10 +16,12 @@ from app.db.crud.subscription import (
 )
 from app.db.models import ReminderType, Subscription, SubscriptionStatus
 from app.jobs.dependencies import SYSTEM_ADMIN
-from app.models.settings import Webhook
+from app.notification_delivery.application import queue_threshold_reminders
+from app.notification_delivery.domain import ThresholdCandidate, ThresholdKind
 from app.operation import OperatorType
 from app.operation.subscription_management import SubscriptionManagementOperation
 from app.settings import webhook_settings
+from app.subscription.application.scheduled_review import apply_scheduled_review
 from app.subscription_delivery import sync_subscriptions
 from app.utils.logger import get_logger
 from config import job_settings, runtime_settings
@@ -33,19 +36,27 @@ async def _notify_status_change(db_user: Subscription, status: SubscriptionStatu
     logger.info(f'Subscription "{user.uuid}" status changed to {status.value}')
 
 
+class _ScheduledReviewEffects:
+    def __init__(self, db: AsyncSession) -> None:
+        self.db = db
+
+    async def persist(self, subscriptions: list[Subscription], status: str) -> None:
+        await update_subscriptions_status(self.db, subscriptions, SubscriptionStatus(status))
+
+    async def sync(self, subscriptions: list[Subscription]) -> None:
+        await sync_subscriptions(subscriptions)
+
+    async def notify(self, subscription: Subscription, status: str) -> None:
+        await _notify_status_change(subscription, SubscriptionStatus(status))
+
+
 async def apply_status_changes(db: AsyncSession, subscriptions: list[Subscription], status: SubscriptionStatus) -> None:
     """Revoke expired/limited node access; commercial renewal belongs exclusively to VPN Core.
 
     The panel never activates a next plan on its own. A renewal must arrive
     through the scoped Core entitlement/policy API with its revision.
     """
-    if not subscriptions:
-        return
-    if status in (SubscriptionStatus.expired, SubscriptionStatus.limited):
-        await update_subscriptions_status(db, subscriptions, status)
-    await sync_subscriptions(subscriptions)
-    for subscription in subscriptions:
-        await _notify_status_change(subscription, status)
+    await apply_scheduled_review(subscriptions, status, _ScheduledReviewEffects(db))
 
 
 async def expire_users_job():
@@ -60,86 +71,59 @@ async def limit_users_job():
             await apply_status_changes(db, limited_users, SubscriptionStatus.limited)
 
 
+class _ThresholdReminders:
+    def __init__(self, db: AsyncSession) -> None:
+        self.db = db
+
+    async def find_due(self, kind: ThresholdKind, threshold: int) -> list[ThresholdCandidate]:
+        if kind is ThresholdKind.usage:
+            users = await get_usage_percentage_reached_subscriptions(self.db, threshold)
+            return [ThresholdCandidate(user.uuid, user.usage_percentage, user.expire) for user in users]
+        users = await get_days_left_reached_subscriptions(self.db, threshold)
+        return [ThresholdCandidate(user.uuid, user.days_left, user.expire) for user in users]
+
+    async def record(self, kind: ThresholdKind, threshold: int, candidates: list[ThresholdCandidate]) -> None:
+        reminder = ReminderType.data_usage if kind is ThresholdKind.usage else ReminderType.expiration_date
+        await bulk_create_notification_reminders(self.db, [
+            {"subscription_uuid": item.subscription_uuid, "type": reminder,
+             "threshold": threshold, "expires_at": item.expires_at}
+            for item in candidates
+        ])
+
+    def prepare(self, kind: ThresholdKind, candidates: list[ThresholdCandidate]) -> Callable[[], Awaitable[None]]:
+        action, key = (
+            ("usage_threshold", "used_percent") if kind is ThresholdKind.usage else ("expiry_threshold", "days_left")
+        )
+        events = [
+            notification.wh.PanelEvent(
+                action="subscription." + action,
+                resource="subscription",
+                subscription_uuid=item.subscription_uuid,
+                details={key: item.observed},
+            )
+            for item in candidates
+        ]
+
+        async def enqueue() -> None:
+            await notification.wh.bulk_notify(events)
+
+        return enqueue
+
+
 async def usage_percent_notification_job():
-    settings: Webhook = await webhook_settings()
+    settings = await webhook_settings()
     if not settings.enable:
         return
     async with GetDB() as db:
-        for percent in settings.usage_percent:
-            users = await get_usage_percentage_reached_subscriptions(db, percent)
-
-            # Prepare webhook notifications first
-            webhook_data = []
-            reminder_data = []
-
-            for user in users:
-                usage_percentage = user.usage_percentage
-                # Queue an isolated product event: no numeric ID, username or contact data.
-                webhook_data.append(
-                    notification.wh.PanelEvent(
-                        action="subscription.usage_threshold",
-                        resource="subscription",
-                        subscription_uuid=user.uuid,
-                        details={"used_percent": usage_percentage},
-                    )
-                )
-
-                # Prepare reminder data for bulk insert
-                reminder_data.append(
-                    {
-                        "subscription_uuid": user.uuid,
-                        "type": ReminderType.data_usage,
-                        "threshold": percent,
-                        "expires_at": user.expire if user.expire else None,
-                    }
-                )
-
-            # Bulk create notification reminders
-            if reminder_data:
-                await bulk_create_notification_reminders(db, reminder_data)
-
-            if webhook_data:
-                await notification.wh.bulk_notify(webhook_data)
+        await queue_threshold_reminders(ThresholdKind.usage, settings.usage_percent, _ThresholdReminders(db))
 
 
 async def days_left_notification_job():
-    settings: Webhook = await webhook_settings()
+    settings = await webhook_settings()
     if not settings.enable:
         return
     async with GetDB() as db:
-        for days in settings.days_left:
-            users = await get_days_left_reached_subscriptions(db, days)
-
-            # Prepare webhook notifications first
-            webhook_data = []
-            reminder_data = []
-
-            for user in users:
-                days_left = user.days_left
-                webhook_data.append(
-                    notification.wh.PanelEvent(
-                        action="subscription.expiry_threshold",
-                        resource="subscription",
-                        subscription_uuid=user.uuid,
-                        details={"days_left": days_left},
-                    )
-                )
-
-                # Prepare reminder data for bulk insert
-                reminder_data.append(
-                    {
-                        "subscription_uuid": user.uuid,
-                        "type": ReminderType.expiration_date,
-                        "threshold": days,
-                        "expires_at": user.expire,
-                    }
-                )
-            # Bulk create notification reminders
-            if reminder_data:
-                await bulk_create_notification_reminders(db, reminder_data)
-
-            if webhook_data:
-                await notification.wh.bulk_notify(webhook_data)
+        await queue_threshold_reminders(ThresholdKind.expiry, settings.days_left, _ThresholdReminders(db))
 
 
 if runtime_settings.role.runs_scheduler:

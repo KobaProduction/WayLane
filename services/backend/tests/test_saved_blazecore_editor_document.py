@@ -13,7 +13,7 @@ from pydantic import ValidationError
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.composable_presets import application as presets
+from app.composable_presets import adapters as presets
 from app.core_configs_catalog import application, repository
 from app.core_configs_catalog.domain import local_proxy_entry, managed_xhttp_entry
 from app.core_configs_catalog.native_json_view import (
@@ -24,8 +24,10 @@ from app.core_configs_catalog.native_json_view import (
 from app.core_configs_catalog.preset_bindings import compiled_saved_entries
 from app.core_configs_catalog.reality import native_reality_entry
 from app.core_configs_catalog.wireguard import new_wg_listener
+from app.core_editor_draft import adapters as draft_editor
 from app.db.base import Base
 from app.db.models import node_agent_blazecore_profiles
+from app.routers import core_catalog_fields_http as native_fields
 from app.routers.saved_core_configs import (
     EditorDocumentInput,
     create_blazecore_editor_document,
@@ -64,7 +66,7 @@ def test_legacy_draft_is_not_silently_converted_by_modern_editor(tmp_path, monke
                     )
                 assert rejected.value.status_code == 409
                 with pytest.raises(application.SavedConfigurationError, match="not a modern"):
-                    await application.append_saved_native_entries(db, legacy["id"], 2, [listener()])
+                    await native_fields.append_saved_native_entries(db, legacy["id"], 2, [listener()])
                 assert await repository.saved_row(db, legacy["id"]) == before
                 seed = await get_blazecore_config("new", db, None)
                 assert seed["editor_format"] == "json-v1"
@@ -280,7 +282,7 @@ def test_editor_document_atomic_mixed_save_and_conflicts(tmp_path, monkeypatch):
                 identifier = saved["id"]
                 await append_modern_entries(db, identifier, 1, [listener(), group()])
                 revision = 2
-                preview = await application.preview_saved_editor_document(
+                preview = await draft_editor.preview_saved_editor_document(
                     db, identifier, revision,
                     group_policies=[{"name": "vpn-egress", "strategy": "selector", "default": "wg-path"}],
                     routing_links=[{"name": "office-socks", "mode": "group", "group_name": "vpn-egress"}],
@@ -292,7 +294,7 @@ def test_editor_document_atomic_mixed_save_and_conflicts(tmp_path, monkeypatch):
                 assert before_save["revision"] == revision and before_save["name"] == "Native editor"
                 edited = deepcopy(preview["document"])
                 edited["inbounds"]["office-socks"]["protocol"]["password"] = "rotated-synthetic-password"
-                outcome = await application.update_saved_editor_document(
+                outcome = await draft_editor.update_saved_editor_document(
                     db, identifier, revision, name="Unified editor document",
                     protected_document=edited,
                     group_policies=[{"name": "vpn-egress", "strategy": "selector", "default": "wg-path"}],
@@ -311,16 +313,16 @@ def test_editor_document_atomic_mixed_save_and_conflicts(tmp_path, monkeypatch):
                 assert actual[1]["client_chains"] == group()["client_chains"]
                 assert await repository.list_assignments(db, identifier) == []
                 with pytest.raises(application.SavedConfigurationError, match="changed"):
-                    await application.update_saved_editor_document(
+                    await draft_editor.update_saved_editor_document(
                         db, identifier, revision, name="stale name", routing_links=[{
                             "name": "office-socks", "mode": "direct", "group_name": None,
                         }],
                     )
-                unchanged = await application.update_saved_editor_document(db, identifier, 3)
+                unchanged = await draft_editor.update_saved_editor_document(db, identifier, 3)
                 assert unchanged["unchanged"] and unchanged["revision"] == 3
                 # Invalid second operation must not commit the first or rename.
                 with pytest.raises(ValueError):
-                    await application.update_saved_editor_document(
+                    await draft_editor.update_saved_editor_document(
                         db, identifier, 3, name="should-not-commit",
                         group_policies=[{"name": "vpn-egress", "strategy": "round-robin", "default": None}],
                         routing_links=[{"name": "office-socks", "mode": "group", "group_name": "missing"}],
@@ -329,7 +331,7 @@ def test_editor_document_atomic_mixed_save_and_conflicts(tmp_path, monkeypatch):
                 assert after["revision"] == 3 and after["name"] == "Unified editor document"
                 assert json.dumps(read_modern_entries(after["encrypted_native_config"])) == json.dumps(actual)
                 # Name-only edits retain native schema and advance once, not as multiple API saves.
-                renamed = await application.update_saved_editor_document(db, identifier, 3, name="Renamed")
+                renamed = await draft_editor.update_saved_editor_document(db, identifier, 3, name="Renamed")
                 assert renamed["revision"] == 4 and renamed["name"] == "Renamed"
         finally:
             await engine.dispose()
@@ -392,7 +394,7 @@ def test_editor_document_previews_and_saves_all_typed_inbound_adapters_once(tmp_
                 identifier = saved["id"]
                 await append_modern_entries(db, identifier, 1, entries[:3])
                 await append_modern_entries(db, identifier, 2, entries[3:])
-                preview = await application.preview_saved_editor_document(db, identifier, 3, inbound_changes=changes)
+                preview = await draft_editor.preview_saved_editor_document(db, identifier, 3, inbound_changes=changes)
                 assert preview["revision"] == 3
                 assert len(preview["inbounds"]["proxies"]) == 2
                 assert len(preview["inbounds"]["xhttp"]) == 2
@@ -415,7 +417,7 @@ def test_editor_document_previews_and_saves_all_typed_inbound_adapters_once(tmp_
                     assert secret not in public
                 before = await repository.saved_row(db, identifier)
                 assert before["revision"] == 3
-                saved_result = await application.update_saved_editor_document(
+                saved_result = await draft_editor.update_saved_editor_document(
                     db, identifier, 3, inbound_changes=changes,
                     protected_document=preview["document"],
                 )
@@ -459,15 +461,15 @@ def test_editor_document_reassigns_routes_before_staging_native_group_removal(tm
                 saved = await modern_draft(db, "Remove native group")
                 identifier = saved["id"]
                 await append_modern_entries(db, identifier, 1, [listener(), group()])
-                linked = await application.update_saved_editor_document(
+                linked = await draft_editor.update_saved_editor_document(
                     db, identifier, 2,
                     routing_links=[{"name": "office-socks", "mode": "group", "group_name": "vpn-egress"}],
                 )
                 assert linked["revision"] == 3
                 changes = [{"operation": "native_entry_remove", "kind": "group", "name": "vpn-egress"}]
                 with pytest.raises(ValueError, match="Reassign inbound routing references"):
-                    await application.preview_saved_editor_document(db, identifier, 3, entry_changes=changes)
-                preview = await application.preview_saved_editor_document(
+                    await draft_editor.preview_saved_editor_document(db, identifier, 3, entry_changes=changes)
+                preview = await draft_editor.preview_saved_editor_document(
                     db, identifier, 3,
                     routing_links=[{"name": "office-socks", "mode": "direct", "group_name": None}],
                     entry_changes=changes,
@@ -479,7 +481,7 @@ def test_editor_document_reassigns_routes_before_staging_native_group_removal(tm
                 assert not preview["document"].get("groups")
                 before = await repository.saved_row(db, identifier)
                 assert before["revision"] == 3
-                outcome = await application.update_saved_editor_document(
+                outcome = await draft_editor.update_saved_editor_document(
                     db, identifier, 3,
                     routing_links=[{"name": "office-socks", "mode": "direct", "group_name": None}],
                     entry_changes=changes,
@@ -510,14 +512,14 @@ def test_editor_document_stages_native_listener_removal_in_the_same_save(tmp_pat
                 identifier = saved["id"]
                 await append_modern_entries(db, identifier, 1, [listener(), group()])
                 changes = [{"operation": "native_entry_remove", "kind": "listener", "name": "office-socks"}]
-                preview = await application.preview_saved_editor_document(db, identifier, 2, entry_changes=changes)
+                preview = await draft_editor.preview_saved_editor_document(db, identifier, 2, entry_changes=changes)
                 assert preview["inbounds"]["proxies"] == []
                 assert preview["routing_graph"]["inbounds"] == []
                 assert set(preview["document"]["groups"]) == {"vpn-egress"}
                 assert not preview["document"]["inbounds"]
                 before = await repository.saved_row(db, identifier)
                 assert before["revision"] == 2
-                outcome = await application.update_saved_editor_document(
+                outcome = await draft_editor.update_saved_editor_document(
                     db, identifier, 2, entry_changes=changes,
                     protected_document=preview["document"],
                 )
@@ -554,7 +556,7 @@ def test_editor_document_native_append_and_replace_are_ordered_in_one_draft(tmp_
                      "name": "new-native", "entry": replacement},
                 ]
                 with pytest.raises(ValueError, match="preserve its native identity"):
-                    await application.preview_saved_editor_document(
+                    await draft_editor.preview_saved_editor_document(
                         db, identifier, 1, entry_changes=[{
                             "operation": "native_entry_replace", "kind": "listener",
                             "name": "new-native",
@@ -562,7 +564,7 @@ def test_editor_document_native_append_and_replace_are_ordered_in_one_draft(tmp_
                                                        "test-user", "synthetic-password"),
                         }],
                     )
-                preview = await application.preview_saved_editor_document(
+                preview = await draft_editor.preview_saved_editor_document(
                     db, identifier, 1, entry_changes=changes,
                 )
                 assert preview["revision"] == 1
@@ -572,7 +574,7 @@ def test_editor_document_native_append_and_replace_are_ordered_in_one_draft(tmp_
                 }]
                 assert "synthetic-password" not in str(preview)
                 assert (await repository.saved_row(db, identifier))["revision"] == 1
-                updated = await application.update_saved_editor_document(
+                updated = await draft_editor.update_saved_editor_document(
                     db, identifier, 1, entry_changes=changes,
                 )
                 assert updated["revision"] == 2

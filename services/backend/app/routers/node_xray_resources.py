@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import select, update
+from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import begin_immediate_if_sqlite
@@ -21,6 +22,10 @@ from app.node_events import append_node_event
 from app.node_operations import ACTIVE_STATUSES
 from app.operation.core_presets import hydrate_core_preset_config
 from app.operation.tls_presets import decrypt_private_key
+from app.xray_assignment_fanout.application import queue_assigned_xray
+from app.xray_assignment_fanout.domain import MAX_ASSIGNMENTS, AssignedRuntime, AssignmentFence, QueuedAssignment
+from app.xray_resources.application import queue_runtime_refresh
+from app.xray_resources.domain import Refresh, RefreshCandidate
 
 
 def xray_tls_inbound(config: dict, tag: str) -> bool:
@@ -173,76 +178,82 @@ async def _targeted_assignment_available(db: AsyncSession, row) -> bool:
     return control is not None and xray_assignment_available({**row, **control}, datetime.now(UTC))
 
 
+class _SqlAssignedXray:
+    def __init__(self, db: AsyncSession, core_id: int) -> None:
+        self.db = db
+        self.core_id = core_id
+        self._rows: dict[str, RowMapping] = {}
+
+    async def lock_assignments(self, target: str | None) -> list[AssignedRuntime]:
+        await begin_immediate_if_sqlite(self.db)
+        rows = (await self.db.execute(
+            select(node_agent_xray_desired)
+            .join(node_agent_registrations,
+                  node_agent_xray_desired.c.node_uuid == node_agent_registrations.c.node_uuid)
+            .where(node_agent_xray_desired.c.source_core_id == self.core_id,
+                   node_agent_registrations.c.status == "approved",
+                   *([node_agent_xray_desired.c.node_uuid == target] if target is not None else []))
+            .order_by(node_agent_xray_desired.c.node_uuid)
+            .limit(MAX_ASSIGNMENTS + 1)
+            .with_for_update()
+        )).mappings().all()
+        self._rows = {row["node_uuid"]: row for row in rows}
+        return [AssignedRuntime(row["node_uuid"], row["generation"], row["runtime_status"],
+                                row["applied_generation"]) for row in rows]
+
+    async def target_available(self, node: str) -> bool:
+        return await _targeted_assignment_available(self.db, self._rows[node])
+
+    async def lock_revision(self) -> int | None:
+        return await self.db.scalar(select(CoreConfig.revision).where(CoreConfig.id == self.core_id).with_for_update())
+
+    async def validated_public_config(self) -> dict:
+        _, public_config = await editor_core_json(self.db, self.core_id)
+        # Reject any invalid managed reference before accepting a new generation.
+        await node_facing_editor_core_json(self.db, self.core_id, public_config)
+        return public_config
+
+    async def queue(
+        self, runtime: AssignedRuntime, next_state: QueuedAssignment,
+        *, public_config: dict | None, write_config: bool,
+    ) -> bool:
+        values = {
+            "generation": next_state.generation,
+            "action": next_state.action,
+            "runtime_status": "pending",
+            "last_error": None,
+            "updated_at": next_state.updated_at,
+        }
+        if write_config:
+            values["config"] = copy.deepcopy(public_config)
+        result = await self.db.execute(
+            update(node_agent_xray_desired)
+            .where(node_agent_xray_desired.c.node_uuid == runtime.node,
+                   node_agent_xray_desired.c.generation == runtime.generation)
+            .values(**values)
+        )
+        return result.rowcount == 1
+
+    async def record_receipt(self, node: str, generation: int, identifier: UUID) -> None:
+        await append_node_event(self.db, node, kind="desired_queued", status="pending", core_id="xray/default",
+                                generation=generation, event_uuid=identifier)
+
+    async def rollback(self) -> None:
+        await self.db.rollback()
+
+    async def commit(self) -> None:
+        await self.db.commit()
+
+
 async def queue_assigned_editor_cores(
     db: AsyncSession, core_id: int, *, restart_only: bool = False, live_update: bool = False,
     target: tuple[str, int, int] | None = None, receipt_id: UUID | None = None,
 ) -> int:
-    """Dispatch a saved Xray profile to its explicitly assigned autonomous Nodes.
-
-    A Core Editor save with restart_nodes=true queues the new public snapshot;
-    an explicit Core restart reuses the already-applied snapshot instead.
-    Routing/outbound-only edits use live reconfigure, not a disruptive deploy.
-    Deliberately stopped Nodes are never implicitly started by an edit.
-    """
-    await begin_immediate_if_sqlite(db)
-    rows = (
-        (await db.execute(
-            select(node_agent_xray_desired)
-            .join(node_agent_registrations,
-                  node_agent_xray_desired.c.node_uuid == node_agent_registrations.c.node_uuid)
-            .where(node_agent_xray_desired.c.source_core_id == core_id,
-                   node_agent_registrations.c.status == "approved",
-                   *([node_agent_xray_desired.c.node_uuid == target[0]] if target else []))
-            .order_by(node_agent_xray_desired.c.node_uuid)
-            .limit(257)
-            .with_for_update()
-        )).mappings().all()
+    """Dispatch a saved Xray profile to its explicitly assigned autonomous Nodes."""
+    return await queue_assigned_xray(
+        _SqlAssignedXray(db, core_id), lambda: datetime.now(UTC), restart_only=restart_only, live_update=live_update,
+        target=AssignmentFence(*target) if target is not None else None, receipt_id=receipt_id,
     )
-    if target is not None:
-        node_uuid, generation, revision = target
-        rows = [row for row in rows if row["node_uuid"] == node_uuid]
-        if (len(rows) != 1 or rows[0]["generation"] != generation
-                or not await _targeted_assignment_available(db, rows[0])
-                or await db.scalar(select(CoreConfig.revision).where(CoreConfig.id == core_id)
-                                   .with_for_update()) != revision):
-            raise ValueError("The assigned server or saved configuration has changed")
-    if len(rows) > 256:
-        raise ValueError("Too many Nodes are assigned to the same saved Core profile")
-    applicable = [row for row in rows if row["runtime_status"] != "stopped"]
-    if not applicable:
-        return 0
-    public_config = None
-    if not restart_only:
-        _, public_config = await editor_core_json(db, core_id)
-        # Validate all managed references before accepting the new generation.
-        await node_facing_editor_core_json(db, core_id, public_config)
-    for row in applicable:
-        live_reconfigure = (live_update and row["runtime_status"] == "running"
-                            and int(row["applied_generation"] or 0) > 0)
-        values = {
-            "generation": int(row["generation"]) + 1,
-            "action": "restart" if restart_only else "reconfigure" if live_reconfigure else "deploy",
-            "runtime_status": "pending",
-            "last_error": None,
-            "updated_at": datetime.now(UTC),
-        }
-        if not restart_only:
-            values["config"] = copy.deepcopy(public_config)
-        result = await db.execute(
-            update(node_agent_xray_desired)
-            .where(node_agent_xray_desired.c.node_uuid == row["node_uuid"],
-                   node_agent_xray_desired.c.generation == row["generation"])
-            .values(**values)
-        )
-        if result.rowcount != 1:
-            await db.rollback()
-            raise ValueError("Node generation changed while saving the Core profile")
-        if target is not None and receipt_id is not None:
-            await append_node_event(db, row["node_uuid"], kind="desired_queued", status="pending",
-                                    core_id="xray/default", generation=values["generation"], event_uuid=receipt_id)
-    await db.commit()
-    return len(applicable)
-
 
 async def agent_tls_material(db: AsyncSession, uuid: str) -> list[dict]:
     """Private certificates go ONLY to the authenticated Agent endpoint."""
@@ -262,18 +273,23 @@ async def agent_tls_material(db: AsyncSession, uuid: str) -> list[dict]:
             for tag, revision, certificate, ciphertext in rows]
 
 
+class _SQLRuntimeRefresh:
+    def __init__(self, db: AsyncSession):
+        self.db = db
+
+    async def refresh_candidate(self, node: str) -> RefreshCandidate | None:
+        fields = node_agent_xray_desired.c
+        row = (await self.db.execute(
+            select(fields.generation, fields.config, fields.runtime_status).where(fields.node_uuid == node)
+        )).one_or_none()
+        return RefreshCandidate(row.generation, bool(row.config), row.runtime_status) if row is not None else None
+
+    async def queue_refresh(self, node: str, change: Refresh) -> None:
+        await self.db.execute(
+            update(node_agent_xray_desired).where(node_agent_xray_desired.c.node_uuid == node).values(**change.values())
+        )
+
+
 async def queue_xray_refresh(db: AsyncSession, uuid: str) -> bool:
     """Schedule a new generation without altering user-managed Xray JSON."""
-    entry = (await db.execute(select(node_agent_xray_desired).where(
-        node_agent_xray_desired.c.node_uuid == uuid))).mappings().one_or_none()
-    if not entry or not entry["config"] or entry["runtime_status"] == "stopped":
-        # Never reactivate an intentionally stopped Xray during TLS rotation.
-        # The next explicit deploy/update will reconcile its active bindings.
-        return False
-    from datetime import UTC, datetime
-    await db.execute(update(node_agent_xray_desired).where(
-        node_agent_xray_desired.c.node_uuid == uuid).values(
-            generation=entry["generation"] + 1,
-            action="reconfigure", runtime_status="pending",
-            last_error=None, updated_at=datetime.now(UTC)))
-    return True
+    return await queue_runtime_refresh(_SQLRuntimeRefresh(db), uuid, lambda: datetime.now(UTC))

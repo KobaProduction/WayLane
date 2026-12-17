@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.orm.exc import DetachedInstanceError
 
+from app.admin_access.domain.account_limits import change_limit, reset_usage
 from app.db.crud.general import (
     _build_trunc_expression,
     attach_timezone_to_period_start,
@@ -190,21 +191,15 @@ async def update_admin(db: AsyncSession, db_admin: Admin, modified_admin: AdminM
         db_admin.status = modified_admin.status
         db_admin.last_status_change = datetime.now(UTC)
     if modified_admin.data_limit is not None:
-        db_admin.data_limit = modified_admin.data_limit if modified_admin.data_limit > 0 else None
-        # Recompute limited/active based on new data_limit — never touch disabled
-        if db_admin.status != AdminStatus.disabled:
-            should_be_limited = (
-                db_admin.data_limit is not None
-                and db_admin.data_limit > 0
-                and db_admin.used_traffic >= db_admin.data_limit
-            )
-            new_status = AdminStatus.limited if should_be_limited else AdminStatus.active
-            if db_admin.status != new_status:
-                db_admin.status = new_status
-                db_admin.last_status_change = datetime.now(UTC)
-        # Re-arm the usage warnings that are above the usage under the new limit.
-        usage_percentage = db_admin.used_traffic * 100 / db_admin.data_limit if db_admin.data_limit else 0
-        await delete_admin_notification_reminders(db, db_admin.id, ReminderType.data_usage, usage_percentage)
+        change = change_limit(
+            requested=modified_admin.data_limit, used=db_admin.used_traffic, status=db_admin.status
+        )
+        db_admin.data_limit = change.data_limit
+        if db_admin.status != change.status:
+            db_admin.status = AdminStatus(change.status)
+            db_admin.last_status_change = datetime.now(UTC)
+        # Re-arm warnings above current usage under the new ceiling.
+        await delete_admin_notification_reminders(db, db_admin.id, ReminderType.data_usage, change.used_percent)
     if modified_admin.password is not None:
         db_admin.hashed_password = await hash_password(modified_admin.password)
         db_admin.password_reset_at = datetime.now(UTC)
@@ -633,17 +628,16 @@ async def reset_admin_usage(db: AsyncSession, db_admin: Admin) -> Admin:
     """
     await delete_admin_notification_reminders(db, db_admin.id, ReminderType.data_usage)
 
-    if db_admin.used_traffic == 0:
+    plan = reset_usage(used=db_admin.used_traffic, status=db_admin.status)
+    if plan is None:
         await db.commit()
         return db_admin
 
-    usage_log = AdminUsageLogs(admin_id=db_admin.id, used_traffic_at_reset=db_admin.used_traffic)
-    db.add(usage_log)
+    db.add(AdminUsageLogs(admin_id=db_admin.id, used_traffic_at_reset=plan.archived_bytes))
     db_admin.used_traffic = 0
 
-    # After reset, used_traffic = 0 so the admin is no longer limited
-    if db_admin.status == AdminStatus.limited:
-        db_admin.status = AdminStatus.active
+    if db_admin.status != plan.status:
+        db_admin.status = AdminStatus(plan.status)
         db_admin.last_status_change = datetime.now(UTC)
 
     await db.commit()

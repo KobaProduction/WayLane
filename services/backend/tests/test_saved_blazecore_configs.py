@@ -11,6 +11,8 @@ from cryptography.fernet import Fernet
 from sqlalchemy import insert, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.core_catalog_records.adapters import saved_catalog
+from app.core_catalog_records.domain import RecordConflict
 from app.core_configs_catalog import application, repository
 from app.db.base import Base
 from app.db.models import (
@@ -74,7 +76,7 @@ def test_saved_config_preserves_secrets_and_requires_explicit_assignment(tmp_pat
                     host=None, ports={}, status="applied", updated_at=now,
                 ))
                 await db.commit()
-                document = await application.capture_node_configuration(db, node, "  Blazecore baseline  ")
+                document = await saved_catalog(db).capture(node, "  Blazecore baseline  ")
                 assert document["name"] == "Blazecore baseline"
                 assert document["revision"] == 1
                 assert "encrypted_native_config" not in document
@@ -182,10 +184,9 @@ def test_saved_config_copy_assignment_usage_and_safe_delete(tmp_path, monkeypatc
                 await application.add_local_proxy(db, identifier, 1, "private-socks", "socks",
                                                   32081, "qa-user", "do-not-disclose")
                 original = await repository.saved_row(db, identifier)
-                with pytest.raises(application.SavedConfigurationError, match="changed"):
-                    await application.duplicate_saved_configuration(db, identifier, 1, "Wrong version")
-                copied = await application.duplicate_saved_configuration(
-                    db, identifier, 2, "  Independent copy  ",
+                with pytest.raises(RecordConflict, match="changed"):
+                    await saved_catalog(db).copy(identifier, 1, "Wrong version")
+                copied = await saved_catalog(db).copy(identifier, 2, "  Independent copy  ",
                 )
                 assert copied["name"] == "Independent copy" and copied["revision"] == 1
                 assert copied["id"] != identifier
@@ -219,12 +220,12 @@ def test_saved_config_copy_assignment_usage_and_safe_delete(tmp_path, monkeypatc
                     "applied_revision": 6, "status": "applied",
                 }]
                 assert "do-not-disclose" not in str(assigned)
-                with pytest.raises(application.SavedConfigurationError, match="assigned"):
-                    await application.remove_saved_configuration(db, copied["id"], 1)
+                with pytest.raises(RecordConflict, match="assigned"):
+                    await saved_catalog(db).delete(copied["id"], 1)
                 assert await repository.saved_row(db, copied["id"]) is not None
-                with pytest.raises(application.SavedConfigurationError, match="changed"):
-                    await application.remove_saved_configuration(db, identifier, 1)
-                await application.remove_saved_configuration(db, identifier, 2)
+                with pytest.raises(RecordConflict, match="changed"):
+                    await saved_catalog(db).delete(identifier, 1)
+                await saved_catalog(db).delete(identifier, 2)
                 assert await repository.saved_row(db, identifier) is None
                 assert await repository.saved_row(db, copied["id"]) is not None
                 remaining = (await db.execute(select(node_agent_blazecore_profiles))).mappings().one()

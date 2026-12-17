@@ -5,68 +5,43 @@ DNS tokens, ACME account state and certificate private keys are encrypted.
 The CA is restricted to Let's Encrypt staging and production.
 """
 
-import asyncio
 import io
 import os
-import re
 import shutil
 import subprocess
 import tarfile
 import tempfile
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
 from cryptography import x509
-from sqlalchemy import and_, insert, or_, select, update
 
-from app.db import GetDB
-from app.db.acme import acme_dns_accounts, acme_orders
-from app.db.tls import tls_presets
-from app.operation.tls_presets import (
-    _vault,
-    decrypt_private_key,
-    encrypt_private_key,
-    list_bindings,
-    validate_certificate_pair,
+from app.acme_issuance.adapters import LegoIssuer, SqlAcmeIssuanceStore
+from app.acme_issuance.application import Issuance, issue_due
+from app.acme_issuance.domain import (
+    ACME_RENEW_BEFORE,
+    ACME_TIMEOUT_SECONDS,
+    AcmeError,
+    is_renewal_due,
+    normalize_domains,
+    validate_email,
 )
+from app.db import GetDB
+from app.operation.tls_presets import _vault, encrypt_private_key, validate_certificate_pair
 
-ACME_RENEW_BEFORE = timedelta(days=7)  # OpenFlare's established renewal lead time.
-ACME_TIMEOUT_SECONDS = 420
-DOMAIN_PATTERN = re.compile(r"^(?:\*\.)?(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
-EMAIL_PATTERN = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
-
-
-class AcmeError(ValueError):
-    """An ACME request or local runner failed safely."""
-
-
-def normalize_domains(domains: list[str]) -> list[str]:
-    if not 1 <= len(domains) <= 20:
-        raise AcmeError("Specify between 1 and 20 DNS domain names")
-    result = []
-    for domain in domains:
-        domain = domain.strip().lower().rstrip(".")
-        if not DOMAIN_PATTERN.fullmatch(domain):
-            raise AcmeError(f"Invalid public DNS domain: {domain[:100]}")
-        if domain not in result:
-            result.append(domain)
-    return result
-
-
-def validate_email(email: str) -> str:
-    email = email.strip()
-    if len(email) > 254 or not EMAIL_PATTERN.fullmatch(email):
-        raise AcmeError("A valid ACME contact email is required")
-    return email
-
-
-def is_renewal_due(not_after: datetime | None, now: datetime | None = None) -> bool:
-    if not not_after:
-        return True
-    if not_after.tzinfo is None:
-        not_after = not_after.replace(tzinfo=UTC)
-    return not_after <= (now or datetime.now(UTC)) + ACME_RENEW_BEFORE
+__all__ = [
+    "ACME_RENEW_BEFORE",
+    "ACME_TIMEOUT_SECONDS",
+    "AcmeError",
+    "due_orders",
+    "encrypt_private_key",
+    "is_renewal_due",
+    "issue_order",
+    "normalize_domains",
+    "run_due_once",
+    "validate_email",
+]
 
 
 def _secure_dir() -> Path:
@@ -197,136 +172,19 @@ def _run_lego(
         return cert_text, key_text, _archive(home)
 
 
+def _issuance() -> Issuance:
+    return Issuance(SqlAcmeIssuanceStore(GetDB), LegoIssuer(_run_lego), lambda: datetime.now(UTC), lambda: str(uuid4()))
+
+
 async def issue_order(order_id: str) -> None:
     """One issued order at a time; status is persistent for the frontend."""
-    async with GetDB() as db:
-        now = datetime.now(UTC)
-        lease = now + timedelta(seconds=ACME_TIMEOUT_SECONDS + 30)
-        lease_token = str(uuid4())
-        claimed = await db.execute(
-            update(acme_orders)
-            .where(
-                acme_orders.c.id == order_id,
-                or_(
-                    acme_orders.c.status != "running",
-                    acme_orders.c.lease_until.is_(None),
-                    acme_orders.c.lease_until < now,
-                ),
-            )
-            .values(status="running", last_error=None, last_attempt_at=now, lease_until=lease, lease_token=lease_token)
-            .returning(acme_orders.c.id)
-        )
-        if claimed.first() is None:
-            return
-        await db.commit()
-
-    try:
-        async with GetDB() as db:
-            order = (await db.execute(select(acme_orders).where(acme_orders.c.id == order_id))).mappings().one()
-            dns = (await db.execute(
-                select(acme_dns_accounts).where(acme_dns_accounts.c.id == order["dns_account_id"])
-            )).mappings().one()
-        credentials = decrypt_private_key(dns["encrypted_dns_token"])
-        zone_token = decrypt_private_key(dns["encrypted_zone_token"]) if dns["encrypted_zone_token"] else None
-        cert, key, new_state = await asyncio.to_thread(
-            _run_lego,
-            order_id=order_id,
-            email=order["email"],
-            domains=normalize_domains(order["domains"]),
-            environment=order["environment"],
-            dns_token=credentials,
-            zone_token=zone_token,
-            encrypted_state=order["encrypted_lego_state"],
-        )
-        info = validate_certificate_pair(cert, key)
-        async with GetDB() as db:
-            # Fencing: take the order row lock and reread ownership *before*
-            # modifying either the preset or the order. A superseded worker
-            # must not publish its stale certificate or clear the newer lease.
-            current = (await db.execute(
-                select(acme_orders).where(acme_orders.c.id == order_id).with_for_update()
-            )).mappings().first()
-            if not current or current["status"] != "running" or current["lease_token"] != lease_token:
-                return
-            preset_id = current["preset_id"] or str(uuid4())
-            previous = None
-            if current["preset_id"]:
-                previous = (await db.execute(
-                    select(tls_presets).where(tls_presets.c.id == preset_id)
-                )).mappings().one()
-            if previous is None:
-                await db.execute(insert(tls_presets).values(
-                    id=preset_id, name=order["name"], certificate_pem=cert,
-                    encrypted_private_key=encrypt_private_key(key), **info,
-                ))
-            elif previous["fingerprint_sha256"] != info["fingerprint_sha256"]:
-                await db.execute(update(tls_presets).where(tls_presets.c.id == preset_id).values(
-                    certificate_pem=cert, encrypted_private_key=encrypt_private_key(key),
-                    revision=previous["revision"] + 1, updated_at=datetime.now(UTC), **info,
-                ))
-            await db.execute(
-                update(acme_orders).where(acme_orders.c.id == order_id).values(
-                    status="ready",
-                    preset_id=preset_id,
-                    encrypted_lego_state=new_state,
-                    last_error=None,
-                    lease_until=None,
-                    lease_token=None,
-                    next_renewal_at=info["not_after"] - ACME_RENEW_BEFORE,
-                )
-            )
-            await db.commit()
-            from app.routers.tls_presets import _apply
-            bindings = await list_bindings(db, preset_id)
-            if bindings:
-                await _apply(db, [binding["node_id"] for binding in bindings])
-    except Exception as exc:
-        # Never persist DNS/ACME credentials or subprocess output as errors.
-        if isinstance(exc, AcmeError):
-            msg = str(exc)[:256]
-        else:
-            msg = "ACME issue or deployment failed; check server diagnostics"
-        async with GetDB() as db:
-            await db.execute(update(acme_orders).where(
-                acme_orders.c.id == order_id,
-                acme_orders.c.status == "running",
-                acme_orders.c.lease_token == lease_token,
-            ).values(
-                status="error", last_error=msg,
-                lease_until=None, lease_token=None,
-                next_renewal_at=datetime.now(UTC) + timedelta(hours=1),
-            ))
-            await db.commit()
+    await _issuance().issue(order_id)
 
 
 async def due_orders() -> list[str]:
-    """Select due renewals, abandoned first issues and expired leases.
-
-    This is a one-shot recovery scan, not an internal scheduler. Pending
-    initial orders are recovered even when subsequent auto-renew is disabled.
-    """
-    now = datetime.now(UTC)
-    pending_grace = now - timedelta(minutes=1)
-    async with GetDB() as db:
-        stmt = (
-            select(acme_orders.c.id)
-            .where(or_(
-                and_(acme_orders.c.status == "pending", acme_orders.c.created_at <= pending_grace),
-                and_(acme_orders.c.status == "running", acme_orders.c.lease_until < now),
-                and_(
-                    acme_orders.c.auto_renew.is_(True),
-                    acme_orders.c.status.in_(("ready", "error")),
-                    acme_orders.c.next_renewal_at <= now,
-                ),
-            ))
-            .order_by(acme_orders.c.created_at, acme_orders.c.id)
-            .limit(100)
-        )
-        return list((await db.scalars(stmt)).all())
+    """Select due renewals, abandoned first issues and expired leases."""
+    return await _issuance().due()
 
 
 async def run_due_once() -> int:
-    jobs = await due_orders()
-    for order_id in jobs:
-        await issue_order(order_id)
-    return len(jobs)
+    return await issue_due(due_orders, issue_order)

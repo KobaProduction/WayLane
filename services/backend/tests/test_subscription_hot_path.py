@@ -49,7 +49,12 @@ async def db_session():
 
 
 @pytest.mark.asyncio
-async def test_slim_user_fetch_skips_heavy_relations(db_session):
+async def test_slim_user_fetch_skips_heavy_relations(db_session, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.subscription.public_url import issue_public_subscription_url
+
+    monkeypatch.setattr("app.subscription.identity.get_secret_key", AsyncMock(return_value="local-fixture"))
     session, subscription_uuid, _engine = db_session
     user = await get_subscription_by_uuid(
         session,
@@ -66,7 +71,8 @@ async def test_slim_user_fetch_skips_heavy_relations(db_session):
     assert "usage_logs" in unloaded
     assert "next_plan" in unloaded
     assert "groups" in unloaded
-    assert user.subscription_url.startswith(f"https://subscriptions.example.org/sub/{subscription_uuid}.")
+    url = await issue_public_subscription_url(user, url_prefix="https://subscriptions.example.org")
+    assert url.startswith(f"https://subscriptions.example.org/sub/{subscription_uuid}.")
     assert user.lifetime_used_traffic == 1234
     assert "vless-tcp" in await user.inbounds()
     assert "groups" in sa_inspect(user).unloaded

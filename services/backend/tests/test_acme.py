@@ -154,12 +154,13 @@ def test_persistent_order_issuance_and_renewal_updates_tls_preset(monkeypatch, t
     import uuid
     from contextlib import asynccontextmanager
 
-    from sqlalchemy import insert, select
+    from sqlalchemy import event, insert, select
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
     from app.db import Base
     from app.db.acme import acme_dns_accounts, acme_orders
     from app.db.tls import tls_presets
+    from app.routers import tls_presets as tls_http
 
     first_cert, first_key = certificate_pair(["example.org"])
     renewed_cert, renewed_key = certificate_pair(["example.org"])
@@ -172,6 +173,17 @@ def test_persistent_order_issuance_and_renewal_updates_tls_preset(monkeypatch, t
         async with session_factory() as session:
             yield session
 
+    # Reproduce the baseline post-commit callback gap without deploying or using a CA.
+    # A callback import failure must not overwrite an already-ready certificate.
+    monkeypatch.delattr(tls_http, "_apply", raising=False)
+    fenced_no_ops = []
+
+    def observe_failure_fence(_conn, cursor, statement, *_):
+        sql = statement.lower()
+        if sql.startswith("update acme_orders") and "and acme_orders.lease_token =" in sql:
+            fenced_no_ops.append(cursor.rowcount)
+
+    event.listen(engine.sync_engine, "after_cursor_execute", observe_failure_fence)
     call_count = 0
 
     def fake_issuer(**kwargs):
@@ -206,6 +218,7 @@ def test_persistent_order_issuance_and_renewal_updates_tls_preset(monkeypatch, t
         async with session_factory() as db:
             order = (await db.execute(select(acme_orders))).mappings().one()
             assert order["status"] == "ready", order["last_error"]
+            assert order["last_error"] is None and order["lease_token"] is None
             assert order["next_renewal_at"] is not None
             assert order["encrypted_lego_state"] == "encrypted-lego-account-state"
             preset = (await db.execute(select(tls_presets))).mappings().one()
@@ -229,6 +242,7 @@ def test_persistent_order_issuance_and_renewal_updates_tls_preset(monkeypatch, t
 
     asyncio.run(exercise())
     assert call_count == 2
+    assert fenced_no_ops == [0, 0]
 
 
 def test_one_shot_recovery_selects_only_abandoned_and_due_orders(monkeypatch, tmp_path):
@@ -259,15 +273,15 @@ def test_one_shot_recovery_selects_only_abandoned_and_due_orders(monkeypatch, tm
             await db.run_sync(Base.metadata.create_all)
         dns_id = str(uuid4())
         rows = {
-            "abandoned_pending": dict(status="pending", auto_renew=False, created_at=now - timedelta(minutes=5)),
-            "fresh_pending": dict(status="pending", auto_renew=False, created_at=now),
-            "expired_running": dict(status="running", auto_renew=False, lease_until=now - timedelta(minutes=1)),
-            "active_running": dict(status="running", auto_renew=True, lease_until=now + timedelta(minutes=5)),
-            "ready_due": dict(status="ready", auto_renew=True, next_renewal_at=now - timedelta(minutes=1)),
-            "ready_later": dict(status="ready", auto_renew=True, next_renewal_at=now + timedelta(days=10)),
-            "ready_disabled": dict(status="ready", auto_renew=False, next_renewal_at=now - timedelta(days=1)),
-            "retry_due": dict(status="error", auto_renew=True, next_renewal_at=now - timedelta(minutes=1)),
-            "retry_later": dict(status="error", auto_renew=True, next_renewal_at=now + timedelta(minutes=50)),
+            "abandoned_pending": {"status": "pending", "auto_renew": False, "created_at": now - timedelta(minutes=5)},
+            "fresh_pending": {"status": "pending", "auto_renew": False, "created_at": now},
+            "expired_running": {"status": "running", "auto_renew": False, "lease_until": now - timedelta(minutes=1)},
+            "active_running": {"status": "running", "auto_renew": True, "lease_until": now + timedelta(minutes=5)},
+            "ready_due": {"status": "ready", "auto_renew": True, "next_renewal_at": now - timedelta(minutes=1)},
+            "ready_later": {"status": "ready", "auto_renew": True, "next_renewal_at": now + timedelta(days=10)},
+            "ready_disabled": {"status": "ready", "auto_renew": False, "next_renewal_at": now - timedelta(days=1)},
+            "retry_due": {"status": "error", "auto_renew": True, "next_renewal_at": now - timedelta(minutes=1)},
+            "retry_later": {"status": "error", "auto_renew": True, "next_renewal_at": now + timedelta(minutes=50)},
         }
         async with sessions() as db:
             await db.execute(insert(acme_dns_accounts).values(

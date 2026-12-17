@@ -1,26 +1,34 @@
 """Admin-managed DNS-01 ACME accounts, issuance and renewal jobs."""
 
 import uuid
+from contextlib import contextmanager
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import delete, func, insert, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.acme_issuance import application
+from app.acme_issuance.adapters import SqlAcmeDnsAccounts, SqlAcmeOrderCommands, account_metadata_query
+from app.acme_issuance.domain import (
+    AcmeError,
+    DnsAccountConflict,
+    DnsAccountInput,
+    DnsAccountLinked,
+    DnsAccountMissing,
+    DnsAccountPatch,
+    OrderActive,
+    OrderConflict,
+    OrderMissing,
+    OrderRequest,
+    TlsPresetMissing,
+)
 from app.db import get_db
 from app.db.acme import acme_dns_accounts, acme_orders
-from app.db.tls import tls_presets
 from app.models.admin import AdminDetails
-from app.operation.acme import (
-    AcmeError,
-    due_orders,
-    issue_order,
-    normalize_domains,
-    validate_email,
-)
+from app.operation.acme import due_orders, issue_order
 from app.operation.acme_dns import verify_cloudflare_account
-from app.operation.tls_presets import TlsPresetError, decrypt_private_key, encrypt_private_key
+from app.operation.tls_presets import TlsPresetError, decrypt_private_key
 
 from .authentication import require_owner
 
@@ -74,29 +82,34 @@ class ACMEOrderSettings(BaseModel):
     auto_renew: bool
 
 
-def _account_metadata_query():
-    # Select only metadata: encrypted secrets do not enter the list response.
-    linked_orders = select(func.count(acme_orders.c.id)).where(
-        acme_orders.c.dns_account_id == acme_dns_accounts.c.id
-    ).correlate(acme_dns_accounts).scalar_subquery()
-    return select(
-        acme_dns_accounts.c.id,
-        acme_dns_accounts.c.name,
-        acme_dns_accounts.c.provider,
-        acme_dns_accounts.c.created_at,
-        acme_dns_accounts.c.encrypted_dns_token.is_not(None).label("dns_token_configured"),
-        acme_dns_accounts.c.encrypted_zone_token.is_not(None).label("zone_token_configured"),
-        linked_orders.label("order_count"),
-    )
+@contextmanager
+def _order_http():
+    try:
+        yield
+    except AcmeError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except DnsAccountMissing as exc:
+        raise HTTPException(404, "Cloudflare DNS account not found") from exc
+    except TlsPresetMissing as exc:
+        raise HTTPException(404, "TLS preset not found") from exc
+    except OrderConflict as exc:
+        raise HTTPException(409, "ACME order name or preset is already managed") from exc
+    except OrderActive as exc:
+        raise HTTPException(409, "Cannot remove an ACME order during issuance") from exc
+    except OrderMissing as exc:
+        raise HTTPException(404, "ACME order not found") from exc
 
 
-async def _account_metadata(db: AsyncSession, account_id: str) -> dict:
-    row = (await db.execute(_account_metadata_query().where(
-        acme_dns_accounts.c.id == account_id
-    ))).mappings().one_or_none()
-    if row is None:
-        raise HTTPException(404, "DNS account not found")
-    return dict(row)
+@contextmanager
+def _dns_http():
+    try:
+        yield
+    except DnsAccountMissing as exc:
+        raise HTTPException(404, "DNS account not found") from exc
+    except DnsAccountConflict as exc:
+        raise HTTPException(409, "DNS account name already exists") from exc
+    except DnsAccountLinked as exc:
+        raise HTTPException(409, "DNS account is used by an ACME order") from exc
 
 
 def _safe_order(row) -> dict:
@@ -115,7 +128,7 @@ async def list_dns_accounts(
     db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_owner),
 ):
-    rows = (await db.execute(_account_metadata_query().order_by(
+    rows = (await db.execute(account_metadata_query().order_by(
         acme_dns_accounts.c.name, acme_dns_accounts.c.id
     ))).mappings().all()
     return [dict(row) for row in rows]
@@ -127,19 +140,10 @@ async def create_dns_account(
     db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_owner),
 ):
-    try:
-        entry = {
-            "id": str(uuid.uuid4()), "name": body.name.strip(),
-            "provider": "cloudflare",
-            "encrypted_dns_token": encrypt_private_key(body.dns_token.strip()),
-            "encrypted_zone_token": encrypt_private_key(body.zone_token.strip()) if body.zone_token else None,
-        }
-        await db.execute(insert(acme_dns_accounts).values(**entry))
-        await db.commit()
-        return await _account_metadata(db, entry["id"])
-    except IntegrityError as exc:
-        await db.rollback()
-        raise HTTPException(409, "DNS account name already exists") from exc
+    with _dns_http():
+        return await application.create_dns_account(
+            SqlAcmeDnsAccounts(db), str(uuid.uuid4()), DnsAccountInput(body.name, body.dns_token, body.zone_token),
+        )
 
 
 @router.patch("/dns-accounts/{account_id}")
@@ -149,26 +153,10 @@ async def update_dns_account(
     db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_owner),
 ):
-    # Omitted fields preserve the current value; null explicitly clears only
-    # the optional Zone Read token. Never return the previous credential.
-    changes = {}
-    if "name" in body.model_fields_set:
-        changes["name"] = body.name
-    if "dns_token" in body.model_fields_set:
-        changes["encrypted_dns_token"] = encrypt_private_key(body.dns_token)
-    if "zone_token" in body.model_fields_set:
-        changes["encrypted_zone_token"] = encrypt_private_key(body.zone_token) if body.zone_token else None
-    try:
-        result = await db.execute(update(acme_dns_accounts).where(
-            acme_dns_accounts.c.id == account_id
-        ).values(**changes))
-        if result.rowcount == 0:
-            raise HTTPException(404, "DNS account not found")
-        await db.commit()
-    except IntegrityError as exc:
-        await db.rollback()
-        raise HTTPException(409, "DNS account name already exists") from exc
-    return await _account_metadata(db, account_id)
+    # Null clears only the optional Zone Read credential; omitted values are retained.
+    patch = DnsAccountPatch(body.name, body.dns_token, body.zone_token, "zone_token" in body.model_fields_set)
+    with _dns_http():
+        return await application.edit_dns_account(SqlAcmeDnsAccounts(db), account_id, patch)
 
 
 @router.post("/dns-accounts/{account_id}/verify")
@@ -199,19 +187,8 @@ async def remove_dns_account(
     db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_owner),
 ):
-    try:
-        # The foreign key also protects against a concurrently created order.
-        result = await db.execute(delete(acme_dns_accounts).where(
-            acme_dns_accounts.c.id == account_id,
-            ~select(acme_orders.c.id).where(acme_orders.c.dns_account_id == account_id).exists(),
-        ))
-        if result.rowcount == 0:
-            await _account_metadata(db, account_id)
-            raise HTTPException(409, "DNS account is used by an ACME order")
-        await db.commit()
-    except IntegrityError as exc:
-        await db.rollback()
-        raise HTTPException(409, "DNS account is used by an ACME order") from exc
+    with _dns_http():
+        await application.remove_dns_account(SqlAcmeDnsAccounts(db), account_id)
 
 
 @router.get("/orders")
@@ -230,38 +207,15 @@ async def request_acme_certificate(
     db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_owner),
 ):
-    if body.environment not in ("staging", "production"):
-        raise HTTPException(422, "Choose staging or production")
-    try:
-        domains = normalize_domains(body.domains)
-        email = validate_email(body.email)
-    except AcmeError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    account = (await db.execute(
-        select(acme_dns_accounts.c.id).where(acme_dns_accounts.c.id == body.dns_account_id)
-    )).scalar_one_or_none()
-    if not account:
-        raise HTTPException(404, "Cloudflare DNS account not found")
-    if body.preset_id:
-        preset = (await db.execute(
-            select(tls_presets.c.id).where(tls_presets.c.id == body.preset_id)
-        )).scalar_one_or_none()
-        if not preset:
-            raise HTTPException(404, "TLS preset not found")
-    entry = {
-        "id": str(uuid.uuid4()), "name": body.name.strip(), "dns_account_id": body.dns_account_id,
-        "email": email, "domains": domains, "environment": body.environment,
-        "auto_renew": body.auto_renew, "preset_id": body.preset_id,
-        "status": "pending",
-    }
-    try:
-        await db.execute(insert(acme_orders).values(**entry))
-        await db.commit()
-    except IntegrityError as exc:
-        await db.rollback()
-        raise HTTPException(409, "ACME order name or preset is already managed") from exc
-    background.add_task(issue_order, entry["id"])
-    return {"id": entry["id"], "status": "pending"}
+    request = OrderRequest(
+        body.name, body.dns_account_id, body.email, body.domains, body.environment, body.auto_renew, body.preset_id,
+    )
+    with _order_http():
+        order_id = await application.request_certificate(
+            SqlAcmeOrderCommands(db), request, lambda: str(uuid.uuid4()),
+            lambda identifier: background.add_task(issue_order, identifier),
+        )
+    return {"id": order_id, "status": "pending"}
 
 
 @router.get("/orders/{order_id}")
@@ -283,11 +237,8 @@ async def update_acme_settings(
     db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_owner),
 ):
-    row = (await db.execute(select(acme_orders.c.id).where(acme_orders.c.id == order_id))).first()
-    if not row:
-        raise HTTPException(404, "ACME order not found")
-    await db.execute(update(acme_orders).where(acme_orders.c.id == order_id).values(auto_renew=body.auto_renew))
-    await db.commit()
+    with _order_http():
+        await application.change_auto_renew(SqlAcmeOrderCommands(db), order_id, body.auto_renew)
     return {"id": order_id, "auto_renew": body.auto_renew}
 
 
@@ -298,10 +249,10 @@ async def renew_acme_certificate(
     db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_owner),
 ):
-    row = (await db.execute(select(acme_orders.c.id).where(acme_orders.c.id == order_id))).first()
-    if not row:
-        raise HTTPException(404, "ACME order not found")
-    background.add_task(issue_order, order_id)
+    with _order_http():
+        await application.renew_certificate(
+            SqlAcmeOrderCommands(db), order_id, lambda identifier: background.add_task(issue_order, identifier),
+        )
     return {"id": order_id, "status": "queued"}
 
 
@@ -310,10 +261,8 @@ async def renew_due_certificates(
     background: BackgroundTasks,
     _: AdminDetails = Depends(require_owner),
 ):
-    ids = await due_orders()
-    for order_id in ids:
-        background.add_task(issue_order, order_id)
-    return {"queued": len(ids)}
+    count = await application.enqueue_due(due_orders, lambda identifier: background.add_task(issue_order, identifier))
+    return {"queued": count}
 
 
 @router.delete("/orders/{order_id}", status_code=204)
@@ -322,15 +271,6 @@ async def remove_acme_order(
     db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_owner),
 ):
-    # Conditional deletion cannot race a worker claiming the order.
-    result = await db.execute(delete(acme_orders).where(
-        acme_orders.c.id == order_id,
-        acme_orders.c.status != "running",
-    ))
-    if result.rowcount == 0:
-        row = await db.scalar(select(acme_orders.c.id).where(acme_orders.c.id == order_id))
-        if row is not None:
-            raise HTTPException(409, "Cannot remove an ACME order during issuance")
-        raise HTTPException(404, "ACME order not found")
-    await db.commit()
     # Issued TLS presets and node bindings stay intact when unlinking automation.
+    with _order_http():
+        await application.unlink_order(SqlAcmeOrderCommands(db), order_id)

@@ -1,7 +1,5 @@
 """TLS certificates must remain scoped, validated, and encrypted in storage."""
 
-import asyncio
-import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -16,9 +14,7 @@ from app.operation.tls_presets import (
     decrypt_private_key,
     encrypt_private_key,
     generate_service_token,
-    hydrate_tls_config,
     service_token_matches,
-    tls_inbounds,
     token_digest,
     validate_certificate_pair,
 )
@@ -75,55 +71,3 @@ def test_webhook_scope_and_token_hash():
     assert not service_token_matches(token + "x", token_digest(token))
     assert not service_token_matches(token, None)
     assert len(token) > 40
-
-
-def test_node_specific_materialization_does_not_modify_persistent_config(monkeypatch):
-    cert, private_key = make_pair()
-    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
-    ciphertext = encrypt_private_key(private_key)
-    base = {
-        "inbounds": [
-            {
-                "tag": "managed",
-                "protocol": "trojan",
-                "streamSettings": {"security": "tls", "tlsSettings": {"serverName": "test.example"}},
-            },
-            {"tag": "unmanaged", "protocol": "vless", "streamSettings": {"security": "none"}},
-        ]
-    }
-    original = json.dumps(base)
-
-    class Results:
-        def all(self):
-            return [("managed", cert, ciphertext)]
-
-    class Session:
-        async def execute(self, _query):
-            return Results()
-
-    effective = asyncio.run(hydrate_tls_config(Session(), original, 12, 5))
-    assert original == json.dumps(base)
-    assert private_key not in original
-    resolved = json.loads(effective)
-    cert_cfg = resolved["inbounds"][0]["streamSettings"]["tlsSettings"]["certificates"][0]
-    assert cert_cfg["certificate"] == cert.splitlines()
-    assert cert_cfg["key"] == private_key.splitlines()
-    assert resolved["inbounds"][1] == base["inbounds"][1]
-    assert tls_inbounds(original) == ["managed"]
-
-
-def test_binding_to_non_tls_inbound_fails_closed(monkeypatch):
-    cert, key = make_pair()
-    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
-
-    class Rows:
-        def all(self):
-            return [("missing", cert, encrypt_private_key(key))]
-
-    class Session:
-        async def execute(self, _):
-            return Rows()
-
-    raw = json.dumps({"inbounds": [{"tag": "existing", "streamSettings": {"security": "none"}}]})
-    with pytest.raises(TlsPresetError, match="missing"):
-        asyncio.run(hydrate_tls_config(Session(), raw, 1, 1))

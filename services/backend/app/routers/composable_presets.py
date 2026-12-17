@@ -8,8 +8,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.composable_presets import application, repository
-from app.composable_presets.domain import CompositionError
+from app.composable_presets import adapters as application, repository
+from app.composable_presets.domain import CompositionError, PresetConflict
 from app.db import get_db
 from app.models.admin import AdminDetails
 from app.routers.authentication import require_permission
@@ -84,7 +84,7 @@ async def prepare_blazecore_tls_pair(
     """Reusable TLS-to-native adapter with no certificate/private-key readback."""
     try:
         return await application.ensure_tls_pair_block(db, str(preset_id))
-    except application.PresetConflict as exc:
+    except PresetConflict as exc:
         raise HTTPException(422, str(exc)) from exc
     except IntegrityError:
         await db.rollback()
@@ -134,7 +134,7 @@ async def update_reusable_block(
         return await application.replace_block(db, str(block_id), body.expected_revision,
                                                name=body.name.strip(), engine=body.engine,
                                                kind=body.kind, document=body.document)
-    except application.PresetConflict as exc:
+    except PresetConflict as exc:
         raise HTTPException(409, str(exc)) from exc
     except CompositionError as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -151,5 +151,5 @@ async def delete_reusable_block(
 ):
     try:
         await application.remove_block(db, str(block_id), expected_revision)
-    except application.PresetConflict as exc:
+    except PresetConflict as exc:
         raise HTTPException(409, str(exc)) from exc

@@ -1,0 +1,162 @@
+from collections.abc import Awaitable, Callable, Sequence
+from uuid import UUID
+
+from sqlalchemy import select
+
+from app.db import AsyncSession
+from app.db.crud.group import (
+    create_group,
+    get_group,
+    get_group_by_id,
+    get_group_subscription_uuids,
+    get_groups_by_ids,
+    get_groups_simple,
+    load_group_attrs,
+    modify_group,
+    remove_groups,
+)
+from app.db.crud.subscription import get_subscriptions
+from app.db.crud.wireguard import sync_users_allocations
+from app.db.models import Group, Subscription, subscriptions_groups_association
+from app.group_catalog.domain import GroupAllocationError, GroupDetails, GroupDraft, GroupEntry
+from app.models.group import (
+    GroupCreate,
+    GroupListQuery,
+    GroupModify,
+    GroupSimple,
+    GroupSimpleListQuery,
+    GroupsResponse,
+    GroupsSimpleResponse,
+)
+from app.models.subscription_models import SubscriptionListQuery
+
+
+async def read_groups(db: AsyncSession, query: GroupListQuery) -> GroupsResponse:
+    groups, count = await get_group(db, query)
+    return GroupsResponse(groups=groups, total=count)
+
+
+async def read_groups_simple(db: AsyncSession, query: GroupSimpleListQuery) -> GroupsSimpleResponse:
+    rows, count = await get_groups_simple(db, query)
+    return GroupsSimpleResponse(groups=[GroupSimple(id=row[0], name=row[1]) for row in rows], total=count)
+
+
+
+class SqlGroupReconciliation:
+    def __init__(
+        self,
+        db: AsyncSession,
+        members: list[Subscription],
+        publish: Callable[[list[Subscription]], Awaitable[None]],
+    ) -> None:
+        self.db = db
+        self.members = members
+        self._publish = publish
+
+    async def allocate(self) -> None:
+        try:
+            await sync_users_allocations(self.db, self.members)
+        except ValueError as exc:
+            raise GroupAllocationError(str(exc)) from exc
+
+    async def publish(self) -> None:
+        await self._publish(self.members)
+
+
+async def _load_members(db: AsyncSession, query: SubscriptionListQuery) -> list[Subscription]:
+    return await get_subscriptions(
+        db,
+        query=query,
+        load_admin_role=True,
+        load_usage_logs=False,
+        load_group_inbounds=True,
+    )
+
+
+async def load_selected_members(db: AsyncSession, ids: Sequence[UUID]) -> list[Subscription]:
+    members: list[Subscription] = []
+    # Keep batches below asyncpg's 32767 bind limit without loading memberships twice.
+    for start in range(0, len(ids), 10_000):
+        members.extend(await _load_members(db, SubscriptionListQuery(uuids=ids[start : start + 10_000])))
+    return members
+
+
+class SqlGroupCommands:
+    def __init__(
+        self, db: AsyncSession, publish: Callable[[list[Subscription]], Awaitable[None]]
+    ) -> None:
+        self.db = db
+        self.publish = publish
+        self.rows: dict[int, Group] = {}
+
+    @staticmethod
+    def _entry(group: Group) -> GroupEntry:
+        return GroupEntry(group.id, group.name, group.is_disabled)
+
+    async def one(self, group_id: int) -> GroupEntry | None:
+        row = await get_group_by_id(self.db, group_id)
+        if row is None:
+            return None
+        self.rows[row.id] = row
+        return self._entry(row)
+
+    def details(self, group_id: int) -> GroupDetails:
+        row = self.rows[group_id]
+        return GroupDetails(row.id, row.name, row.inbound_tags, row.is_disabled, row.total_users)
+
+    async def create(self, draft: GroupDraft) -> int:
+        values = GroupCreate(name=draft.name, inbound_tags=draft.inbound_tags, is_disabled=draft.is_disabled)
+        row = await create_group(self.db, values)
+        self.rows[row.id] = row
+        return row.id
+
+    async def update(self, group_id: int, draft: GroupDraft) -> None:
+        values = GroupModify(name=draft.name, inbound_tags=draft.inbound_tags, is_disabled=draft.is_disabled)
+        self.rows[group_id] = await modify_group(self.db, self.rows[group_id], values)
+
+    async def selected(self, ids: list[int]) -> list[GroupEntry]:
+        rows = await get_groups_by_ids(self.db, ids, load_users=False, load_inbounds=False)
+        self.rows = {row.id: row for row in rows}
+        return [self._entry(row) for row in rows]
+
+    async def lock_and_check_assignments(self, ids: list[int]) -> bool:
+        # Keep deterministic locking before inspecting the same protected membership relation.
+        await self.db.execute(
+            select(Group.id).where(Group.id.in_(sorted(set(ids)))).order_by(Group.id).with_for_update(of=Group)
+        )
+        result = await self.db.execute(
+            select(Subscription.uuid)
+            .join(
+                subscriptions_groups_association,
+                subscriptions_groups_association.c.subscription_uuid == Subscription.uuid,
+            )
+            .where(subscriptions_groups_association.c.groups_id.in_(ids))
+            .limit(1)
+        )
+        return result.scalar_one_or_none() is not None
+
+    async def member_ids(self, ids: list[int]) -> Sequence[UUID]:
+        return await get_group_subscription_uuids(self.db, ids)
+
+    async def delete(self, ids: list[int]) -> None:
+        # Existing CRUD owns the deletion commit, including the ACL cleanup.
+        await remove_groups(self.db, ids)
+
+    async def stage_disabled(self, ids: list[int], is_disabled: bool) -> None:
+        rows = [self.rows[group_id] for group_id in ids]
+        for row in rows:
+            row.is_disabled = is_disabled
+        await self.db.flush()
+        for row in rows:
+            await self.db.refresh(row)
+            await load_group_attrs(self.db, row)
+
+    async def reconcile_members(self, ids: Sequence[UUID]) -> SqlGroupReconciliation:
+        return SqlGroupReconciliation(self.db, await load_selected_members(self.db, ids), self.publish)
+
+    async def reconcile_groups(self, ids: list[int]) -> SqlGroupReconciliation:
+        members = await _load_members(self.db, SubscriptionListQuery(group_ids=ids))
+        return SqlGroupReconciliation(self.db, members, self.publish)
+
+    async def commit(self) -> None:
+        await self.db.commit()

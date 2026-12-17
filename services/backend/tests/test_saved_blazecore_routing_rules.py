@@ -16,6 +16,7 @@ from app.core_configs_catalog.routing_rules import (
     public_native_rule_summaries,
 )
 from app.db.base import Base
+from app.routers import core_catalog_fields_http as native_fields
 from app.routers.saved_core_configs import (
     EditorDocumentInput,
     get_blazecore_native_rules,
@@ -247,7 +248,7 @@ def test_complex_native_rule_document_save_preview_and_revisions(tmp_path, monke
                 saved = await modern_draft(db, "Native rule document")
                 identifier = saved["id"]
                 start = source()
-                appended = await application.append_saved_native_entries(db, identifier, 1, start)
+                appended = await native_fields.append_saved_native_entries(db, identifier, 1, start)
                 assert appended["revision"] == 2
                 changes = [
                     {"operation": "native_rule_add", "name": "my-socks",

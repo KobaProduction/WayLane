@@ -1,0 +1,582 @@
+{
+  "app.composable_presets.repository": [
+    "app.db.composable_presets",
+    "app.db.tls",
+    "sqlalchemy",
+    "sqlalchemy.ext.asyncio"
+  ],
+  "app.core.abstract_core": [
+    "app.models.protocol"
+  ],
+  "app.core.amneziawg": [
+    "pydantic"
+  ],
+  "app.core.hosts": [
+    "aiocache",
+    "app.db",
+    "app.db.crud.host",
+    "app.db.models",
+    "app.models.host",
+    "app.models.subscription",
+    "app.nats",
+    "app.nats.client",
+    "app.nats.kv_cas",
+    "app.nats.message",
+    "app.nats.router",
+    "app.utils.logger",
+    "nats",
+    "nats.js.client",
+    "nats.js.kv",
+    "sqlalchemy.ext.asyncio"
+  ],
+  "app.core.live_update": [
+    "app.models.core"
+  ],
+  "app.core.manager": [
+    "aiocache",
+    "app.db",
+    "app.db.crud.core",
+    "app.db.models",
+    "app.models.core",
+    "app.nats",
+    "app.nats.client",
+    "app.nats.kv_cas",
+    "app.nats.message",
+    "app.nats.router",
+    "app.utils.logger",
+    "nats",
+    "nats.js.client",
+    "nats.js.kv"
+  ],
+  "app.core.wireguard": [
+    "app.models.core",
+    "app.models.protocol",
+    "app.utils.crypto",
+    "commentjson"
+  ],
+  "app.core.xray": [
+    "app.models.core",
+    "app.models.protocol",
+    "app.utils.crypto",
+    "commentjson"
+  ],
+  "app.core_configs_catalog.anti_dpi": [],
+  "app.core_configs_catalog.application": [
+    "app.composable_presets.domain",
+    "app.core_configs_catalog.anti_dpi",
+    "app.core_configs_catalog.apply_plan",
+    "app.core_configs_catalog.dns",
+    "app.core_configs_catalog.document",
+    "app.core_configs_catalog.egress",
+    "app.core_configs_catalog.endpoints",
+    "app.core_configs_catalog.native_json_view",
+    "app.core_configs_catalog.paths",
+    "app.core_configs_catalog.policies",
+    "app.core_configs_catalog.preset_overlays",
+    "app.core_configs_catalog.preset_targets",
+    "app.core_configs_catalog.quic",
+    "app.core_configs_catalog.reality",
+    "app.core_configs_catalog.repository",
+    "app.core_configs_catalog.routing_rules",
+    "app.core_configs_catalog.wireguard",
+    "app.node_blazecore_native",
+    "app.node_blazecore_xhttp_publication",
+    "app.operation.tls_presets",
+    "sqlalchemy.ext.asyncio"
+  ],
+  "app.core_configs_catalog.apply_plan": [
+    "fastapi"
+  ],
+  "app.core_configs_catalog.dns": [],
+  "app.core_configs_catalog.document": [],
+  "app.core_configs_catalog.domain": [
+    "app.core_configs_catalog.anti_dpi",
+    "app.core_configs_catalog.endpoints",
+    "app.core_configs_catalog.paths",
+    "app.core_configs_catalog.policies",
+    "app.core_configs_catalog.preset_overlays"
+  ],
+  "app.core_configs_catalog.egress": [],
+  "app.core_configs_catalog.endpoints": [],
+  "app.core_configs_catalog.native_json_view": [],
+  "app.core_configs_catalog.paths": [],
+  "app.core_configs_catalog.policies": [],
+  "app.core_configs_catalog.preset_bindings": [
+    "sqlalchemy.ext.asyncio"
+  ],
+  "app.core_configs_catalog.preset_composition": [],
+  "app.core_configs_catalog.preset_overlays": [],
+  "app.core_configs_catalog.preset_targets": [],
+  "app.core_configs_catalog.quic": [],
+  "app.core_configs_catalog.reality": [],
+  "app.core_configs_catalog.rename": [],
+  "app.core_configs_catalog.repository": [
+    "app.db.composable_presets",
+    "app.db.editor_history",
+    "app.db.models",
+    "sqlalchemy",
+    "sqlalchemy.ext.asyncio"
+  ],
+  "app.core_configs_catalog.routing_rules": [],
+  "app.core_configs_catalog.wireguard": [],
+  "app.node_awg_contract": [],
+  "app.node_binary_control": [
+    "app.controlpb.control_pb2",
+    "app.db.base",
+    "app.db.models",
+    "app.db.tls",
+    "app.observability.operations",
+    "app.routers.node_registry",
+    "app.routers.node_xray_resources",
+    "fastapi",
+    "google.protobuf.json_format",
+    "pydantic",
+    "sqlalchemy",
+    "sqlalchemy.exc"
+  ],
+  "app.node_blazecore_access": [
+    "app.db.base",
+    "app.db.crud.settings",
+    "app.db.models",
+    "pydantic",
+    "sqlalchemy",
+    "sqlalchemy.ext.asyncio"
+  ],
+  "app.node_blazecore_contract": [
+    "pydantic"
+  ],
+  "app.node_blazecore_export": [
+    "app.db.models",
+    "app.db.tls",
+    "app.models.subscription",
+    "pydantic",
+    "sqlalchemy",
+    "sqlalchemy.ext.asyncio"
+  ],
+  "app.node_blazecore_native": [
+    "app.db.models",
+    "fastapi",
+    "pydantic",
+    "sqlalchemy",
+    "sqlalchemy.ext.asyncio"
+  ],
+  "app.node_blazecore_profile": [
+    "app.db.models",
+    "app.db.tls",
+    "cryptography",
+    "pydantic",
+    "sqlalchemy",
+    "sqlalchemy.ext.asyncio"
+  ],
+  "app.node_blazecore_xhttp_publication": [
+    "app.models.subscription",
+    "pydantic"
+  ],
+  "app.node_events": [
+    "app.db.models",
+    "sqlalchemy",
+    "sqlalchemy.ext.asyncio"
+  ],
+  "app.node_image_repositories": [],
+  "app.node_operations": [
+    "app.db.base",
+    "app.db.models",
+    "pydantic",
+    "sqlalchemy",
+    "sqlalchemy.ext.asyncio"
+  ],
+  "app.node_registry_settings": [
+    "app.db.models",
+    "pydantic",
+    "sqlalchemy",
+    "sqlalchemy.ext.asyncio"
+  ],
+  "app.node_shared_ghcr": [
+    "app.db.base",
+    "app.db.models",
+    "fastapi",
+    "pydantic",
+    "sqlalchemy",
+    "sqlalchemy.ext.asyncio"
+  ],
+  "app.node_subscription_desired": [
+    "app.db.base",
+    "app.db.models",
+    "app.observability.operations",
+    "sqlalchemy",
+    "sqlalchemy.ext.asyncio"
+  ],
+  "app.node_traffic_reporting": [
+    "app.db.base",
+    "app.db.crud.settings",
+    "app.db.models",
+    "app.observability.operations",
+    "pydantic",
+    "sqlalchemy",
+    "sqlalchemy.ext.asyncio"
+  ],
+  "app.notification": [
+    "app.models.admin",
+    "app.models.subscription_models",
+    "app.settings",
+    "app.utils.logger"
+  ],
+  "app.notification.dedup": [
+    "app.nats",
+    "app.nats.client",
+    "app.nats.kv_cas",
+    "app.utils.logger",
+    "config"
+  ],
+  "app.notification.nats_queue": [
+    "app.nats",
+    "app.nats.client",
+    "app.utils.logger",
+    "nats",
+    "nats.js.api",
+    "nats.js.client",
+    "nats.js.errors"
+  ],
+  "app.notification.queue_manager": [
+    "app.nats",
+    "app.utils.logger",
+    "config",
+    "pydantic"
+  ],
+  "app.notification.webhook": [
+    "app.models.subscription_models",
+    "app.settings",
+    "fastapi.encoders",
+    "pydantic"
+  ],
+  "app.operation": [
+    "app.db",
+    "app.db.crud",
+    "app.db.crud.admin",
+    "app.db.crud.group",
+    "app.db.crud.subscription",
+    "app.db.models",
+    "app.models.admin",
+    "app.models.subscription_models",
+    "app.models.subscription_template",
+    "app.utils.helpers",
+    "fastapi"
+  ],
+  "app.operation.acme": [
+    "app.db",
+    "cryptography",
+    "cryptography.fernet"
+  ],
+  "app.operation.acme_dns": [
+    "httpx",
+    "pydantic"
+  ],
+  "app.operation.admin": [
+    "app.db",
+    "app.db.models",
+    "app.models.admin",
+    "app.models.stats"
+  ],
+  "app.operation.admin_role": [
+    "app.db",
+    "app.db.models",
+    "app.models.admin",
+    "app.models.admin_role",
+    "app.utils.logger"
+  ],
+  "app.operation.admin_sync": [
+    "app.db",
+    "app.db.crud.admin_role",
+    "app.db.models",
+    "app.utils.logger"
+  ],
+  "app.operation.api_key": [
+    "app.db",
+    "app.models.admin",
+    "app.models.api_key"
+  ],
+  "app.operation.client_template": [
+    "app.db",
+    "app.db.crud.client_template",
+    "app.models.admin",
+    "app.models.client_template"
+  ],
+  "app.operation.core": [
+    "app.db",
+    "app.db.crud.core",
+    "app.db.crud.wireguard",
+    "app.models.admin",
+    "app.models.core",
+    "app.models.reality_scan",
+    "app.utils.logger",
+    "app.utils.reality_scan"
+  ],
+  "app.operation.core_presets": [
+    "app.db.core_presets",
+    "app.utils.crypto",
+    "sqlalchemy",
+    "sqlalchemy.ext.asyncio"
+  ],
+  "app.operation.group": [
+    "app.db",
+    "app.db.models",
+    "app.models.group",
+    "app.utils.logger"
+  ],
+  "app.operation.host": [
+    "app.db",
+    "app.models.admin",
+    "app.models.host"
+  ],
+  "app.operation.hwid": [
+    "app.db",
+    "app.models.admin",
+    "app.models.subscription_models"
+  ],
+  "app.operation.permissions": [
+    "app.models.admin",
+    "app.models.admin_role"
+  ],
+  "app.operation.settings": [
+    "app.db.crud.settings",
+    "app.db.models",
+    "app.models.settings",
+    "sqlalchemy.ext.asyncio"
+  ],
+  "app.operation.subscription": [
+    "app.db",
+    "app.db.crud.subscription",
+    "app.db.models",
+    "app.models.settings",
+    "app.models.stats",
+    "app.models.subscription",
+    "app.models.subscription_models",
+    "app.settings",
+    "app.templates",
+    "app.utils.hwid",
+    "app.utils.performance",
+    "config",
+    "fastapi",
+    "fastapi.responses"
+  ],
+  "app.operation.subscription_access": [
+    "app.db.crud.subscription_access",
+    "app.models.subscription_access",
+    "app.nats.message",
+    "app.nats.router",
+    "app.settings",
+    "fastapi",
+    "sqlalchemy.ext.asyncio"
+  ],
+  "app.operation.subscription_management": [
+    "app.db",
+    "app.db.crud.admin",
+    "app.db.crud.bulk",
+    "app.db.crud.hwid",
+    "app.db.crud.subscription",
+    "app.db.crud.wireguard",
+    "app.db.models",
+    "app.models.admin",
+    "app.models.proxy",
+    "app.models.settings",
+    "app.models.stats",
+    "app.models.subscription_models",
+    "app.settings",
+    "app.utils.helpers",
+    "app.utils.hwid",
+    "app.utils.logger",
+    "app.utils.wireguard",
+    "config",
+    "fastapi",
+    "pydantic"
+  ],
+  "app.operation.subscription_template": [
+    "app.db",
+    "app.db.crud.subscription_template",
+    "app.db.models",
+    "app.models.subscription_template"
+  ],
+  "app.operation.system": [
+    "app.db",
+    "app.models.admin",
+    "app.models.system",
+    "app.utils.system",
+    "fastapi"
+  ],
+  "app.operation.tls_presets": [
+    "app.db.tls",
+    "cryptography",
+    "cryptography.fernet",
+    "cryptography.hazmat.primitives",
+    "sqlalchemy",
+    "sqlalchemy.ext.asyncio"
+  ],
+  "app.settings": [
+    "aiocache",
+    "app.db",
+    "app.db.crud.settings",
+    "app.models.settings"
+  ],
+  "app.subscription": [],
+  "app.subscription.access_response": [
+    "app.models.subscription_response_policy",
+    "app.settings",
+    "fastapi",
+    "fastapi.exceptions",
+    "fastapi.routing",
+    "opentelemetry"
+  ],
+  "app.subscription.base": [
+    "app.models.subscription"
+  ],
+  "app.subscription.clash": [
+    "app.models.subscription",
+    "app.templates",
+    "pydantic"
+  ],
+  "app.subscription.client_templates": [
+    "aiocache",
+    "app.db",
+    "app.db.crud.client_template",
+    "app.models.client_template"
+  ],
+  "app.subscription.config_cache": [],
+  "app.subscription.device_webhook": [
+    "app.db",
+    "app.settings",
+    "httpx",
+    "sqlalchemy.ext.asyncio"
+  ],
+  "app.subscription.entitlements": [
+    "config"
+  ],
+  "app.subscription.external_access": [
+    "app.settings",
+    "fastapi",
+    "httpx"
+  ],
+  "app.subscription.identity": [
+    "app.db.models",
+    "app.utils.jwt",
+    "sqlalchemy",
+    "sqlalchemy.ext.asyncio"
+  ],
+  "app.subscription.legacy": [
+    "app.db.models",
+    "config",
+    "cryptography.fernet",
+    "fastapi",
+    "sqlalchemy",
+    "sqlalchemy.ext.asyncio"
+  ],
+  "app.subscription.links": [
+    "app.models.subscription",
+    "config"
+  ],
+  "app.subscription.outline": [
+    "app.models.subscription"
+  ],
+  "app.subscription.presets": [
+    "app.models.subscription_response_policy"
+  ],
+  "app.subscription.public_url": [
+    "app.db.models",
+    "config",
+    "fastapi"
+  ],
+  "app.subscription.response_policy": [
+    "app.models.settings",
+    "app.models.subscription_response_policy",
+    "fastapi",
+    "fastapi.responses"
+  ],
+  "app.subscription.share": [
+    "app.db",
+    "app.db.crud.wireguard",
+    "app.db.host_balancer",
+    "app.db.models",
+    "app.models.status_emojis",
+    "app.models.subscription",
+    "app.models.subscription_models",
+    "app.settings",
+    "app.utils.helpers",
+    "app.utils.system",
+    "jdatetime",
+    "sqlalchemy"
+  ],
+  "app.subscription.singbox": [
+    "app.models.subscription"
+  ],
+  "app.subscription.sub_update_buffer": [
+    "app.db",
+    "app.lifecycle",
+    "app.utils.logger",
+    "config"
+  ],
+  "app.subscription.wireguard": [
+    "app.models.subscription"
+  ],
+  "app.subscription.xray": [
+    "app.models.host",
+    "app.models.subscription",
+    "pydantic"
+  ],
+  "app.subscription_delivery": [],
+  "app.utils.crypto": [
+    "cryptography",
+    "cryptography.hazmat.backends",
+    "cryptography.hazmat.primitives",
+    "cryptography.hazmat.primitives.asymmetric"
+  ],
+  "app.utils.helpers": [
+    "pydantic"
+  ],
+  "app.utils.http_client": [
+    "aiohttp",
+    "app.utils.ssl_context"
+  ],
+  "app.utils.hwid": [
+    "app.models.admin_role",
+    "app.models.settings"
+  ],
+  "app.utils.jwt": [
+    "aiocache",
+    "app.db",
+    "app.db.crud.general",
+    "config",
+    "jwt"
+  ],
+  "app.utils.logger": [
+    "click",
+    "config",
+    "uvicorn.config",
+    "uvicorn.logging"
+  ],
+  "app.utils.performance": [],
+  "app.utils.reality_scan": [
+    "app.utils.logger",
+    "cryptography",
+    "cryptography.hazmat.primitives.asymmetric",
+    "cryptography.x509.oid"
+  ],
+  "app.utils.request": [
+    "fastapi"
+  ],
+  "app.utils.responses": [
+    "pydantic"
+  ],
+  "app.utils.ssl_context": [
+    "certifi"
+  ],
+  "app.utils.system": [
+    "psutil"
+  ],
+  "app.utils.wireguard": [
+    "app.db.crud.wireguard",
+    "app.db.models",
+    "app.models.proxy",
+    "app.utils.crypto",
+    "sqlalchemy",
+    "sqlalchemy.ext.asyncio"
+  ]
+}

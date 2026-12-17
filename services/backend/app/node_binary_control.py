@@ -21,7 +21,7 @@ from sqlalchemy import case, select, update
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.controlpb import control_pb2 as pb
-from app.db.base import SessionLocal, begin_immediate_if_sqlite
+from app.db.base import SessionLocal
 from app.db.models import (
     node_agent_awg_desired,
     node_agent_blazecore_desired,
@@ -30,25 +30,43 @@ from app.db.models import (
     node_agent_registrations,
     node_agent_xray_desired,
 )
+from app.db.tls import tls_presets
 from app.node_awg_contract import AWG_ENDPOINT_CAPABILITY, requires_peer_endpoint
 from app.node_blazecore_access import (
-    BLAZE_ACCESS_CAPABILITY, RENEW_SECONDS, BlazeAccessReport, BlazeAccountingError,
-    build_blaze_grants, invalidate_blaze_billing,
-    lock_running_blaze, record_blaze_report, remember_issued_grants,
+    BLAZE_ACCESS_CAPABILITY,
+    RENEW_SECONDS,
+    BlazeAccessReport,
+    BlazeAccountingError,
+    build_blaze_grants,
+    invalidate_blaze_billing,
+    lock_running_blaze,
+    record_blaze_report,
+    remember_issued_grants,
 )
 from app.node_blazecore_contract import (
-    BLAZE_CAPABILITY, BLAZE_CORE_ID, BLAZE_ERROR_CODES, BLAZE_MAX_GENERATION,
-    BLAZE_MANAGEMENT_CAPABILITY, BLAZE_RELEASE_SELECTION_CAPABILITY,
+    BLAZE_CAPABILITY,
+    BLAZE_CORE_ID,
+    BLAZE_ERROR_CODES,
+    BLAZE_MANAGEMENT_CAPABILITY,
+    BLAZE_MAX_GENERATION,
+    BLAZE_RELEASE_SELECTION_CAPABILITY,
     BLAZE_STABLE_IMAGE,
-    blaze_pilot_config, valid_blaze_image,
+    blaze_pilot_config,
+    valid_blaze_image,
 )
 from app.node_blazecore_native import BLAZE_DOCUMENT_CAPABILITY, BLAZE_NATIVE_CAPABILITY
 from app.node_blazecore_profile import (
-    BLAZE_PROFILE_CAPABILITY, BLAZE_SWAP_CAPABILITY, BlazeProfileResult,
-    document_profile_payload, mark_profile_error, profile_payload,
+    BLAZE_PROFILE_CAPABILITY,
+    BLAZE_SWAP_CAPABILITY,
+    BlazeProfileResult,
+    document_profile_payload,
+    mark_profile_error,
+    profile_payload,
 )
-from app.db.tls import tls_presets
-from app.node_events import append_node_event
+from app.node_core_results.adapters import SQLResultStore
+from app.node_core_results.application import accept_result
+from app.node_core_results.domain import CoreResult
+from app.node_enrollment.domain import classic_hostname_adoption
 from app.observability.operations import emit
 
 PROTOCOL_VERSION = 1
@@ -198,12 +216,11 @@ class AgentBinarySession:
             }
             if body.machine_metrics:
                 changes["machine_metrics"] = body.machine_metrics.model_dump()
-                # Adopt the host-machine hostname only for unnamed Classic Nodes.
-                # Never override an administrator-provided display name.
-                hostname = body.machine_metrics.hostname
-                if hostname != "unknown-host":
+                adoption = classic_hostname_adoption(self.node_uuid, body.machine_metrics.hostname)
+                if adoption is not None:
+                    # Test the expected name in the write so a concurrent operator rename wins.
                     changes["display_name"] = case(
-                        (node_agent_registrations.c.display_name == f"node-{self.node_uuid}", hostname),
+                        (node_agent_registrations.c.display_name == adoption.expected_name, adoption.replacement),
                         else_=node_agent_registrations.c.display_name,
                     )
             if body.reported_ipv4:
@@ -298,10 +315,10 @@ class AgentBinarySession:
             prior = self._blaze_report
             if str(report.epoch) in self._blaze_retired_epochs:
                 return
-            if prior and prior[0] == message.generation and prior[1].epoch == report.epoch:
-                if (int(report.revision) < int(prior[1].revision)
-                        or int(report.runtime_generation) < int(prior[1].runtime_generation)):
-                    return
+            if (prior and prior[0] == message.generation and prior[1].epoch == report.epoch
+                    and (int(report.revision) < int(prior[1].revision)
+                         or int(report.runtime_generation) < int(prior[1].runtime_generation))):
+                return
             try:
                 async with SessionLocal() as db:
                     accepted = await record_blaze_report(db, self.node_uuid, message.generation, report)
@@ -357,26 +374,20 @@ class AgentBinarySession:
                 raise ValueError("unknown core result")
             if message.status not in {"running", "stopped", "error", "requires_restart"}:
                 raise ValueError("invalid core status")
-            if message.core_id == BLAZE_CORE_ID:
-                if (BLAZE_CAPABILITY not in self._session_capabilities
-                        or message.generation > BLAZE_MAX_GENERATION
-                        or message.generation > self._last_sent_blaze_generation
-                        or message.status not in {"running", "stopped", "error"}
-                        or (message.status == "error" and message.error_code not in BLAZE_ERROR_CODES)
-                        or (message.status != "error" and message.error_code)):
-                    raise ValueError("BlazeCore result was not negotiated or is invalid")
-            desired_table, core_name = {
-                CORE_ID: (node_agent_xray_desired, "xray"),
-                "awg/default": (node_agent_awg_desired, "awg"),
-                BLAZE_CORE_ID: (node_agent_blazecore_desired, "blazecore"),
-            }[message.core_id]
+            if message.core_id == BLAZE_CORE_ID and (
+                BLAZE_CAPABILITY not in self._session_capabilities
+                or message.generation > BLAZE_MAX_GENERATION
+                or message.generation > self._last_sent_blaze_generation
+                or message.status not in {"running", "stopped", "error"}
+                or (message.status == "error" and message.error_code not in BLAZE_ERROR_CODES)
+                or (message.status != "error" and message.error_code)
+            ):
+                raise ValueError("BlazeCore result was not negotiated or is invalid")
+            core_name = {CORE_ID: "xray", "awg/default": "awg", BLAZE_CORE_ID: "blazecore"}[message.core_id]
+            result = CoreResult(self.node_uuid, core_name, message.core_id, message.generation,
+                                message.status, message.error_code)
             async with SessionLocal() as db:
-                await begin_immediate_if_sqlite(db)
-                query = select(desired_table).where(desired_table.c.node_uuid == self.node_uuid)
-                if message.core_id == BLAZE_CORE_ID:
-                    query = query.with_for_update()
-                row = (await db.execute(query)).mappings().one_or_none()
-                if not row or row["generation"] != message.generation:
+                if not await accept_result(SQLResultStore(db), result):
                     emit("node.core.result", node_uuid=self.node_uuid,
                          core=core_name,
                          generation=message.generation, outcome="stale")
@@ -385,32 +396,6 @@ class AgentBinarySession:
                                     core_id=message.core_id, status="stale")
                     )
                     return
-                if message.core_id == BLAZE_CORE_ID and message.status != "error":
-                    expected = {"deploy": "running", "stop": "stopped"}.get(row["action"])
-                    if message.status != expected:
-                        raise ValueError("BlazeCore result/action mismatch")
-                await db.execute(
-                    update(desired_table)
-                    .where(
-                        desired_table.c.node_uuid == self.node_uuid,
-                        desired_table.c.generation == message.generation,
-                    )
-                    .values(
-                        applied_generation=message.generation
-                        if message.status in ("running", "stopped")
-                        else row["applied_generation"],
-                        runtime_status=message.status,
-                        last_error=message.error_code[:240] if message.error_code else None,
-                        reported_at=datetime.now(UTC),
-                    )
-                )
-                await append_node_event(
-                    db, self.node_uuid,
-                    kind=f"{core_name}_result",
-                    core_id=message.core_id, generation=message.generation,
-                    status=message.status,
-                )
-                await db.commit()
             emit("node.core.result", node_uuid=self.node_uuid,
                  core=core_name,
                  generation=message.generation, outcome=message.status)

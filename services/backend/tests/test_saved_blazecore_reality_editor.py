@@ -22,6 +22,7 @@ from app.core_configs_catalog.reality import (
 from app.db.base import Base
 from app.db.models import node_agent_blazecore_profiles
 from app.node_blazecore_native import BlazeNativeEditorInput
+from app.routers import core_catalog_fields_http as native_fields
 from app.routers.saved_core_configs import (
     NativeRealityCreateInput,
     NativeRealityUpdateInput,
@@ -122,7 +123,7 @@ def test_saved_reality_creation_cas_and_redacted_projection(tmp_path, monkeypatc
             async with sessions() as db:
                 saved = await modern_draft(db, "Native REALITY Editor")
                 fields = reality_fields()
-                created = await application.add_saved_reality_listener(db, saved["id"], 1, **fields)
+                created = await native_fields.add_saved_reality_listener(db, saved["id"], 1, **fields)
                 assert created["revision"] == 2
                 projection = await list_saved_reality_listeners(UUID(saved["id"]), db)
                 assert projection["revision"] == 2
@@ -130,8 +131,8 @@ def test_saved_reality_creation_cas_and_redacted_projection(tmp_path, monkeypatc
                 assert fields["private_key"] not in str(projection)
                 assert fields["vless_user_id"] not in str(projection)
                 with pytest.raises(application.SavedConfigurationError, match="changed"):
-                    await application.patch_saved_reality_listener(db,saved["id"],1,fields["name"],"0.0.0.0",29445)
-                updated=await application.patch_saved_reality_listener(db,saved["id"],2,fields["name"],"0.0.0.0",29445)
+                    await native_fields.patch_saved_reality_listener(db,saved["id"],1,fields["name"],"0.0.0.0",29445)
+                updated=await native_fields.patch_saved_reality_listener(db,saved["id"],2,fields["name"],"0.0.0.0",29445)
                 assert updated["revision"] == 3
                 row=await repository.saved_row(db,saved["id"])
                 assert fields["private_key"] not in row["encrypted_native_config"]

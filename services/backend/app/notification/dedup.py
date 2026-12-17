@@ -3,77 +3,56 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import time
 from typing import Any
 
 from app.nats import is_nats_enabled
 from app.nats.kv_cas import kv_cas_json, kv_get_json
+from app.notification_delivery.application import should_emit
+from app.notification_delivery.domain import DEDUP_WINDOW_SECONDS, notification_fingerprint as _notification_fingerprint
 from app.utils.logger import get_logger
 from config import server_settings
 
 logger = get_logger("Notification")
+notification_fingerprint = _notification_fingerprint
 
-DEDUP_WINDOW_SECONDS = 15.0
 _local_claims: dict[str, float] = {}
 _local_lock = asyncio.Lock()
 _kv = None
 _kv_lock = asyncio.Lock()
 
 
-def notification_fingerprint(event_name: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> str:
-    parts = [event_name]
-    for value in (*args, *kwargs.values()):
-        if value is None or isinstance(value, bool):
-            continue
-        ident = _identity(value)
-        if ident:
-            parts.append(ident)
-            break
-    raw = "|".join(parts)
-    digest = hashlib.sha256(raw.encode("utf-8", errors="replace")).hexdigest()[:24]
-    return f"nd.{digest}"
+class _ClaimSlots:
+    async def local(self, key: str, now: float) -> bool:
+        async with _local_lock:
+            _prune_local(now)
+            if _local_claims.get(key, 0) > now:
+                return False
+            _local_claims[key] = now + DEDUP_WINDOW_SECONDS
+            return True
+
+    def shared_enabled(self) -> bool:
+        return is_nats_enabled()
+
+    async def shared(self, key: str, now: float) -> bool:
+        return await _claim_shared(key, now)
 
 
-def _identity(value: Any) -> str:
-    if hasattr(value, "uuid") and getattr(value, "uuid", None) is not None:
-        return f"subscription:{value.uuid}"
-    if hasattr(value, "id") and getattr(value, "id", None) is not None:
-        return f"id:{value.id}"
-    if hasattr(value, "username") and getattr(value, "username", None):
-        return f"user:{value.username}"
-    if hasattr(value, "name") and getattr(value, "name", None):
-        return f"name:{value.name}"
-    if isinstance(value, (str, int)):
-        return str(value)[:80]
-    return ""
+class _ClaimAudit:
+    def duplicate(self, event_name: str, key: str, *, shared: bool) -> None:
+        if shared:
+            logger.debug("Skipping duplicate notification %s claimed by another worker (%s)", event_name, key)
+        else:
+            logger.debug("Skipping duplicate notification %s (%s)", event_name, key)
+
+    def store_unavailable(self, event_name: str, error: Exception) -> None:
+        logger.debug("Notification dedup store unavailable for %s: %s", event_name, error)
 
 
 async def claim_notification_slot(event_name: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> bool:
-    """Return True if this worker should emit the notification."""
-    if server_settings.workers <= 1:
-        return True
-
-    key = notification_fingerprint(event_name, args, kwargs)
-    now = time.time()
-    async with _local_lock:
-        _prune_local(now)
-        expires_at = _local_claims.get(key, 0)
-        if expires_at > now:
-            logger.debug("Skipping duplicate notification %s (%s)", event_name, key)
-            return False
-        _local_claims[key] = now + DEDUP_WINDOW_SECONDS
-
-    if not is_nats_enabled():
-        return True
-
-    try:
-        if not await _claim_shared(key, now):
-            logger.debug("Skipping duplicate notification %s claimed by another worker (%s)", event_name, key)
-            return False
-    except Exception as exc:
-        logger.debug("Notification dedup store unavailable for %s: %s", event_name, exc)
-    return True
+    return await should_emit(
+        event_name, args, kwargs, workers=server_settings.workers, clock=time.time, slots=_ClaimSlots(), audit=_ClaimAudit()
+    )
 
 
 def _prune_local(now: float) -> None:

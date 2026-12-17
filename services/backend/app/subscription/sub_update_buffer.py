@@ -1,21 +1,18 @@
 """Buffer public subscription-update writes so GET /sub stays read-mostly.
 
 Each process keeps an in-memory queue and flushes on size, a short interval
-(every worker — APScheduler is leader-only), shutdown, and before admin reads.
+(every worker, not just the scheduler), shutdown, and before admin reads.
 """
-
-from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime as dt
-from typing import Any
 from uuid import UUID
 
-from sqlalchemy import insert, select
-
 from app.db import GetDB
-from app.db.models import Subscription, SubscriptionUpdate
 from app.lifecycle import on_shutdown, on_startup
+from app.subscription_update_history.adapters import LockedUpdateBuffer, SqlSubscriptionHistory, storage_field_bounds
+from app.subscription_update_history.application import drain_updates
+from app.subscription_update_history.domain import bounded_update
 from app.utils.logger import get_logger
 from config import runtime_settings
 
@@ -25,96 +22,42 @@ FLUSH_INTERVAL_SECONDS = 2.0
 FLUSH_BATCH_SIZE = 100
 _MAX_BUFFER = 50_000
 
-_USER_AGENT_MAX_LEN = SubscriptionUpdate.__table__.columns.user_agent.type.length or 512
-_IP_MAX_LEN = SubscriptionUpdate.__table__.columns.ip.type.length or 64
-_HWID_MAX_LEN = SubscriptionUpdate.__table__.columns.hwid.type.length or 256
-
-_pending: list[dict[str, Any]] = []
-_lock = asyncio.Lock()
-_drain_lock = asyncio.Lock()
+_bounds = storage_field_bounds()
+_buffer = LockedUpdateBuffer()
 _flush_task: asyncio.Task | None = None
 
 
-def _sanitize_record(subscription_uuid: UUID, user_agent: str, ip: str | None, hwid: str | None) -> dict[str, Any]:
-    sanitized_ip = (ip or "")[:_IP_MAX_LEN] or None
-    sanitized_hwid = (hwid or "")[:_HWID_MAX_LEN] or None
-    return {
-        "subscription_uuid": subscription_uuid,
-        "user_agent": (user_agent or "")[:_USER_AGENT_MAX_LEN],
-        "ip": sanitized_ip,
-        "hwid": sanitized_hwid,
-        "created_at": dt.now(UTC),
-    }
-
-
 def pending_count() -> int:
-    return len(_pending)
+    return _buffer.pending_count()
 
 
 async def reset_user_sub_update_buffer() -> None:
     """Drop queued rows without writing. Tests only."""
-    async with _lock:
-        _pending.clear()
+    await _buffer.clear()
 
 
 async def queue_user_sub_update(
     subscription_uuid: UUID, user_agent: str, ip: str | None = None, hwid: str | None = None
 ) -> None:
     """Enqueue a subscription-update row; may kick a background flush."""
-    record = _sanitize_record(subscription_uuid, user_agent, ip, hwid)
-    should_flush = False
-    dropped = 0
-    async with _lock:
-        prev = len(_pending)
-        _pending.append(record)
-        overflow = len(_pending) - _MAX_BUFFER
-        if overflow > 0:
-            del _pending[:overflow]
-            dropped = overflow
-        should_flush = prev < FLUSH_BATCH_SIZE <= len(_pending)
-    if dropped:
-        logger.warning("Dropped %s buffered subscription updates; buffer full", dropped)
-    if should_flush:
+    record = bounded_update(subscription_uuid, user_agent, ip, hwid, dt.now(UTC), _bounds)
+    admission = await _buffer.admit(record, threshold=FLUSH_BATCH_SIZE, capacity=_MAX_BUFFER)
+    if admission.dropped:
+        logger.warning("Dropped %s buffered subscription updates; buffer full", admission.dropped)
+    if admission.should_flush:
         asyncio.create_task(flush_user_sub_updates(), name="sub_update_flush")
+
+
+def _report_flush_failure(count: int) -> None:
+    logger.exception("Failed to flush %s buffered subscription updates", count)
 
 
 async def flush_user_sub_updates() -> int:
     """Persist queued rows. Concurrent callers wait, then drain anything left."""
-    async with _drain_lock:
-        written = 0
-        while True:
-            async with _lock:
-                if not _pending:
-                    return written
-                batch = _pending[:FLUSH_BATCH_SIZE]
-                del _pending[:FLUSH_BATCH_SIZE]
-            try:
-                async with GetDB() as db:
-                    # Users can be deleted after their subscription request was queued.
-                    # Lock surviving parents until commit so concurrent deletes cannot
-                    # invalidate the foreign keys between this read and the insert.
-                    subscription_uuids = sorted({record["subscription_uuid"] for record in batch})
-                    existing_subscription_uuids = set(
-                        await db.scalars(
-                            select(Subscription.uuid)
-                            .where(Subscription.uuid.in_(subscription_uuids))
-                            .order_by(Subscription.uuid)
-                            .with_for_update(read=True, key_share=True)
-                        )
-                    )
-                    live_records = [record for record in batch if record["subscription_uuid"] in existing_subscription_uuids]
-                    if live_records:
-                        await db.execute(insert(SubscriptionUpdate.__table__), live_records)
-                    await db.commit()
-                written += len(live_records)
-            except Exception:
-                async with _lock:
-                    _pending[0:0] = batch
-                    overflow = len(_pending) - _MAX_BUFFER
-                    if overflow > 0:
-                        del _pending[:overflow]
-                logger.exception("Failed to flush %s buffered subscription updates", len(batch))
-                raise
+    return await drain_updates(
+        _buffer, SqlSubscriptionHistory(GetDB), batch_size=lambda: FLUSH_BATCH_SIZE, capacity=lambda: _MAX_BUFFER,
+        report_failure=_report_flush_failure,
+    )
 
 
 async def _flush_loop() -> None:

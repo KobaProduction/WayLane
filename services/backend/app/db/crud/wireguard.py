@@ -12,6 +12,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.xray import xray_wireguard_allocatable_addresses
+from app.core_wireguard_deployment.domain import project_pool_usage, usable_pool_capacity, usable_pool_offset
 from app.db.models import (
     CoreConfig,
     CoreType,
@@ -208,7 +209,7 @@ def wg_core_tags(cores: Iterable[CoreConfig]) -> set[str]:
 
 
 def offset_valid(ns: WgNamespace, offset: int) -> bool:
-    return 0 < offset < ns.subnet.num_addresses - 1 and offset not in ns.reserved
+    return usable_pool_offset(ns.subnet, ns.reserved, offset)
 
 
 def match_namespace(namespaces: dict[str, WgNamespace], version: int, host_int: int) -> WgNamespace | None:
@@ -236,9 +237,7 @@ def pick_peer_ip_for_inbound(inbound_addresses: Iterable[str], peer_ips: Iterabl
 
 
 def _usable_capacity(ns: WgNamespace) -> int:
-    last_host = ns.subnet.num_addresses - 1
-    in_range_reserved = sum(1 for offset in ns.reserved if 0 < offset < last_host)
-    return max(0, last_host - 1 - in_range_reserved)
+    return usable_pool_capacity(ns.subnet, ns.reserved)
 
 
 def _take_offset(ns: WgNamespace, row: WireGuardSubnet) -> int:
@@ -752,31 +751,21 @@ async def get_subnet_usage(db: AsyncSession, *, free_limit: int = FREE_IPS_LIMIT
     for key in sorted(namespaces):
         ns = namespaces[key]
         row = rows_by_key.get(key)
-        next_offset = row.next_offset if row else 1
-        free_list = sorted(offset for offset in (row.free_offsets if row else []) or [] if offset_valid(ns, offset))
-        reserved_below = sum(1 for offset in ns.reserved if 0 < offset < next_offset)
-        used = max(0, (next_offset - 1) - reserved_below - len(free_list))
-        capacity = _usable_capacity(ns)
-
-        free_ips = [
-            str(_host_address(ns.subnet.version, int(ns.subnet.network_address) + offset))
-            for offset in free_list[:free_limit]
-        ]
-        offset = next_offset
-        last_host = ns.subnet.num_addresses - 1
-        while len(free_ips) < free_limit and offset < last_host:
-            if offset not in ns.reserved:
-                free_ips.append(str(_host_address(ns.subnet.version, int(ns.subnet.network_address) + offset)))
-            offset += 1
-
+        view = project_pool_usage(
+            ns.subnet,
+            ns.reserved,
+            row.next_offset if row else 1,
+            (row.free_offsets or []) if row else [],
+            free_limit=free_limit,
+        )
         usage.append(
             {
                 "subnet": key,
                 "interface_tags": sorted(ns.tags),
-                "capacity": capacity,
-                "used": used,
-                "free": max(0, capacity - used),
-                "free_ips": free_ips,
+                "capacity": view.capacity,
+                "used": view.used,
+                "free": view.free,
+                "free_ips": view.free_ips,
             }
         )
     return usage

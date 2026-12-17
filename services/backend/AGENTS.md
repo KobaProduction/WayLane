@@ -19,6 +19,7 @@ any implemented or tested behavior; backend OpenAPI remains schema authority.
 - `app/templates/subscription/`: current subscription HTML.
 - `dashboard/__init__.py`: adapter for the separately built frontend.
 - `scripts/verify.sh`: backend checks, also used by GitHub Actions.
+- `ARCHITECTURE.md`: clean architecture layers, dependency gate and migration ledger.
 - `UPSTREAM.md` and `LICENSING.md`: source provenance and license scope.
 - KobaProduction owns the WayLane panel, its standalone subscriptions and deployment. The Koba runtime topology is maintained in `ArthurKoba/infrastructure`.
 - A separately configured external commercial Core may own specific subscription policies; this optional integration is not a WayLane product owner or a default Koba dependency.

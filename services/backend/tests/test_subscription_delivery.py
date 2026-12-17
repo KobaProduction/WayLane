@@ -1,17 +1,42 @@
 """No bridge Protobuf/NATS delivery remains in subscription admission."""
 import asyncio
+from secrets import token_hex
 
 from sqlalchemy import select
 
-from app import subscription_delivery
-from app.db.models import Subscription, node_agent_xray_desired
+from app import settings as panel_settings, subscription_delivery
+from app.db.models import JWT, Settings, Subscription, node_agent_xray_desired
 from app.routers.node_registry import (
     ManagedInboundInput,
     XrayReport,
     agent_xray_report,
     enable_managed_xray_inbound,
 )
+from app.utils import jwt as jwt_utils
 from tests.test_node_managed_subscription_wss import setup_db
+
+
+async def _clear_fixture_caches():
+    for reader in (
+        panel_settings.hwid_settings, panel_settings.subscription_settings, panel_settings.notification_enable,
+        panel_settings.webhook_settings, panel_settings.general_settings, jwt_utils.get_secret_key,
+    ):
+        cache = getattr(reader, "cache", None)
+        if cache is not None:
+            await cache.clear()
+
+
+async def _bind_seeded_settings(factory, monkeypatch):
+    async with factory() as db:
+        db.add(Settings(
+            webhook={"enable": False, "timeout": 1, "recurrent": 1}, notification_enable={},
+            subscription={"rules": [], "url_prefix": "http://127.0.0.1"}, hwid={}, general={},
+        ))
+        db.add(JWT(secret_key=token_hex(32)))
+        await db.commit()
+    monkeypatch.setattr(panel_settings, "GetDB", factory)
+    monkeypatch.setattr(jwt_utils, "GetDB", factory)
+    await _clear_fixture_caches()
 
 
 def test_commercial_signature_and_reconcile_without_node_rpc(tmp_path, monkeypatch):
@@ -80,7 +105,6 @@ def test_empty_subscription_batch_never_queues_node_generations(tmp_path, monkey
 
 def test_uuid_http_writes_dispatch_one_generation_after_commit(tmp_path, monkeypatch):
     """Regression: a product write must not schedule both background and awaited delivery."""
-    from types import SimpleNamespace
     from unittest.mock import AsyncMock
     from uuid import uuid4
 
@@ -91,11 +115,9 @@ def test_uuid_http_writes_dispatch_one_generation_after_commit(tmp_path, monkeyp
     from app import node_binary_control as control
     from app.db.models import Admin, AdminRole, Group
     from app.models.admin import AdminDetails
-    from app.models.settings import HWIDSettings
     from app.operation import subscription_management as operations
     from app.routers import subscriptions
     from app.routers.authentication import get_current
-    from app.subscription import identity
 
     async def run():
         engine, factory, agent, node_uuid, _, _ = await setup_db(tmp_path)
@@ -110,15 +132,12 @@ def test_uuid_http_writes_dispatch_one_generation_after_commit(tmp_path, monkeyp
 
         monkeypatch.setattr(subscription_delivery, "GetDB", DB)
         monkeypatch.setattr(control, "SessionLocal", factory)
-        monkeypatch.setattr(operations, "hwid_settings", AsyncMock(return_value=HWIDSettings()))
-        monkeypatch.setattr(operations, "subscription_settings", AsyncMock(
-            return_value=SimpleNamespace(url_prefix="http://127.0.0.1")))
-        monkeypatch.setattr(identity, "get_secret_key", AsyncMock(return_value="local-only-synthetic-test"))
         for name in ("create_subscription", "modify_subscription", "subscription_status_change",
                      "remove_subscription"):
             monkeypatch.setattr(operations.notification, name, AsyncMock())
 
         try:
+            await _bind_seeded_settings(factory, monkeypatch)
             async with factory() as db:
                 role = AdminRole(name="test-owner", is_owner=True)
                 db.add(role)
@@ -210,6 +229,7 @@ def test_uuid_http_writes_dispatch_one_generation_after_commit(tmp_path, monkeyp
             pending = tuple(subscription_delivery._pending_reconciles)
             if pending:
                 await asyncio.gather(*pending)
+            await _clear_fixture_caches()
             await engine.dispose()
 
     asyncio.run(run())
@@ -228,6 +248,7 @@ def test_core_owned_writes_intersect_subscription_scopes(tmp_path, monkeypatch):
     async def run():
         engine, factory, _, _, managed_uuid, standalone_uuid = await setup_db(tmp_path)
         try:
+            await _bind_seeded_settings(factory, monkeypatch)
             async with factory() as db:
                 await db.execute(update(Subscription).where(Subscription.uuid == managed_uuid).values(
                     entitlement_revision=1, policy_revision=1))
@@ -274,6 +295,7 @@ def test_core_owned_writes_intersect_subscription_scopes(tmp_path, monkeypatch):
                 assert row.entitlement == "active"
                 assert row.entitlement_revision == row.policy_revision == 1
         finally:
+            await _clear_fixture_caches()
             await engine.dispose()
 
     asyncio.run(run())

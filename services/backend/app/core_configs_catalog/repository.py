@@ -6,6 +6,8 @@ from uuid import uuid4
 from sqlalchemy import delete, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.blazecore_apply.domain import profile_blocks_modern_replacement
+from app.core_catalog_records.domain import assignment_block_reason
 from app.db.composable_presets import blazecore_preset_bindings, composable_preset_blocks
 from app.db.models import (
     blazecore_saved_configs,
@@ -199,18 +201,9 @@ async def copy_saved(db: AsyncSession, config_id: str, expected_revision: int,
 
 def legacy_profile_blocks_document_swap(profile) -> bool:
     """A checked v1 replacement must never discard an unarchivable legacy profile."""
-    if not profile:
-        return False
-    if not any(profile.get(field) is not None for field in (
-        "encrypted_native_config", "encrypted_xhttp_publications", "source_config_id", "source_config_revision",
-    )):
-        return False
     from app.core_configs_catalog.document import is_document_source
 
-    try:
-        return not is_document_source(profile.get("encrypted_native_config"))
-    except (TypeError, ValueError, KeyError):
-        return True
+    return profile_blocks_modern_replacement(profile, is_document_source)
 
 
 async def assignment_targets(db: AsyncSession, *, blocked: list | None = None) -> list[dict]:
@@ -243,21 +236,13 @@ async def assignment_targets(db: AsyncSession, *, blocked: list | None = None) -
         .order_by(node.c.display_name, node.c.node_uuid))).mappings()
     available = []
     for row in rows:
-        reason = None
-        if row["last_error"] == "profile_recovery_required":
-            reason = "runtimeRecovery"
-        elif row["last_error"] == "profile_uncertain":
-            reason = "uncertain"
-        elif legacy_profile_blocks_document_swap(row):
-            reason = "legacyProfile"
-        elif not required <= set(row["capabilities"] or []):
-            reason = "updateNode"
-        elif row["profile_generation"] not in (None, row["generation"]):
-            reason = "staleNode"
-        elif not valid_blaze_image(row["image"]) or row["config"] != blaze_pilot_config(row["image"]):
-            reason = "unsupportedRuntime"
-        elif row["status"] == "pending":
-            reason = "applyRevisionQueued"
+        reason = assignment_block_reason(
+            last_error=row["last_error"],
+            profile_generation=row["profile_generation"], generation=row["generation"], profile_status=row["status"],
+            has_legacy_profile=lambda row=row: legacy_profile_blocks_document_swap(row),
+            supports_native_editor=lambda row=row: required <= set(row["capabilities"] or []),
+            supports_runtime=lambda row=row: valid_blaze_image(row["image"]) and row["config"] == blaze_pilot_config(row["image"]),
+        )
         target = {"node_uuid": row["node_uuid"], "display_name": row["display_name"],
                   "generation": row["generation"], "profile_revision": row["revision"] or 0}
         if not reason:

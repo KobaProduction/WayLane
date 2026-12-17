@@ -1,0 +1,37 @@
+"""Disposable HTTP fixture for node catalog tests; no network sockets or production services."""
+
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+
+import httpx
+from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.db.base import Base, get_db
+from app.routers.authentication import get_current
+from app.routers.node_registry import node_control_router, node_registry_router
+
+
+@asynccontextmanager
+async def node_http(tmp_path, *, extra_routers=()):
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'node-http.db'}")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    app = FastAPI()
+    app.include_router(node_registry_router)
+    app.include_router(node_control_router)
+    for router in extra_routers:
+        app.include_router(router)
+
+    async def db():
+        async with sessions() as session:
+            yield session
+
+    app.dependency_overrides[get_db] = db
+    app.dependency_overrides[get_current] = lambda: SimpleNamespace(is_owner=True)
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture") as client:
+            yield client
+    finally:
+        await engine.dispose()

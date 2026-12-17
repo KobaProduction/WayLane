@@ -2,12 +2,15 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.db import AsyncSession, get_db
 from app.db.crud.settings import (
-    read_traffic_accounting, write_traffic_accounting,
-    read_blazecore_traffic_accounting, write_blazecore_traffic_accounting,
+    read_blazecore_traffic_accounting,
+    read_traffic_accounting,
+    write_blazecore_traffic_accounting,
+    write_traffic_accounting,
 )
 from app.models.settings import General, SettingsSchema, TrafficAccountingSettings
 from app.operation import OperatorType
 from app.operation.settings import SettingsOperation
+from app.settings_management.domain import SubscriptionSettingsOwnedElsewhere
 from app.utils import responses
 
 from .authentication import require_permission
@@ -32,7 +35,10 @@ async def get_general_settings(
 async def modify_settings(
     modify: SettingsSchema, db: AsyncSession = Depends(get_db), _=Depends(require_permission("settings", "update"))
 ):
-    return await settings_operator.modify_settings(db, modify)
+    try:
+        return await settings_operator.modify_settings(db, modify)
+    except SubscriptionSettingsOwnedElsewhere as exc:
+        raise HTTPException(410, "Use PUT /api/subscription-access for subscription configuration") from exc
 
 
 @router.get("/traffic-accounting", response_model=TrafficAccountingSettings)

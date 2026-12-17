@@ -9,17 +9,14 @@ from cryptography.fernet import Fernet
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.composable_presets import application as presets
+from app.composable_presets import adapters as presets
+from app.composable_presets.domain import PresetConflict
+from app.core_catalog_bindings.adapters import attach, detach, list_saved_bindings, preview_attach
+from app.core_catalog_records.adapters import saved_catalog
 from app.core_configs_catalog import application as cores, repository as saved_repository
-from app.core_configs_catalog.preset_bindings import (
-    BindingConflict,
-    attach,
-    compiled_saved_entries,
-    detach,
-    list_saved_bindings,
-    preview_attach,
-)
+from app.core_configs_catalog.preset_bindings import BindingConflict, compiled_saved_entries
 from app.db.base import Base
+from app.routers import core_catalog_fields_http as native_fields
 from app.routers.saved_core_configs import PresetBindingAttachInput
 from tests.core_editor_fixtures import modern_draft, read_modern_entries
 
@@ -111,7 +108,7 @@ def test_bindings_do_not_expose_secret_and_can_compile_only_during_explicit_assi
                 assert impact["dependent_cores"] == [{"id": identifier, "name": saved["name"], "revision": 2}]
                 assert "assigned_node_count" not in impact  # nodes.read is not granted by cores.read
                 assert impact["runtime_state"] == "not_queued"
-                with pytest.raises(presets.PresetConflict, match="used"):
+                with pytest.raises(PresetConflict, match="used"):
                     await presets.remove_block(db, block["id"], 1)
                 await db.rollback()
                 detached = await detach(db, identifier, 2, block["id"])
@@ -138,7 +135,7 @@ def test_pinned_revision_rejects_replaced_block_and_copy_keeps_reference(tmp_pat
                                                    engine="blazecore", document=listener())
                 attached = await attach(db, core["id"], 1, block["id"], 1, pin=True)
                 assert attached["pinned_revision"] == 1
-                copied = await cores.duplicate_saved_configuration(db, core["id"], 2, "Copied Core")
+                copied = await saved_catalog(db).copy(core["id"], 2, "Copied Core")
                 bindings = await list_saved_bindings(db, copied["id"])
                 assert bindings["bindings"][0]["pinned_revision"] == 1
                 assert read_modern_entries((await saved_repository.saved_row(db, copied["id"]))["encrypted_native_config"]) == []
@@ -206,7 +203,7 @@ def test_floating_nested_block_tracks_latest_and_returns_no_secret_in_impact(tmp
                 assert "synthetic-rotated" not in str(impact)
                 assert "assigned_node_count" not in impact
                 assert impact["runtime_state"] == "not_queued"
-                with pytest.raises(presets.PresetConflict):
+                with pytest.raises(PresetConflict):
                     await presets.remove_block(db, account["id"], 2)
         finally:
             await engine.dispose()
@@ -226,7 +223,7 @@ def test_duplicate_native_entries_fail_preview_and_keep_saved_document_unchanged
             async with sessions() as db:
                 saved = await modern_draft(db, "Collision Core")
                 existing = listener()
-                await cores.append_saved_native_entries(db, saved["id"], 1, [existing])
+                await native_fields.append_saved_native_entries(db, saved["id"], 1, [existing])
                 block = await presets.create_block(db, name="Duplicate Socks", engine="blazecore",
                                                    kind="native.listener", document=existing)
                 with pytest.raises(ValueError, match="duplicated"):

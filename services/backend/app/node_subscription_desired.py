@@ -8,9 +8,6 @@ frame, so an obsolete queued update cannot re-enable a revoked subscription.
 
 from __future__ import annotations
 
-import copy
-import json
-import uuid
 from datetime import UTC, datetime
 
 from sqlalchemy import and_, or_, select, update
@@ -31,70 +28,23 @@ from app.db.models import (
     node_agent_xray_managed_inbounds,
     subscriptions_groups_association,
 )
+from app.node_subscription_sync.application import enqueue_changes
+from app.node_subscription_sync.domain import ReconcileConflict, Target
 from app.observability.operations import emit
 from app.subscription.entitlements import dev_unpaid_access_enabled
+from app.xray_admission_projection import domain as projection
+from app.xray_admission_projection.application import materialize
 
-SUPPORTED_PROTOCOLS = frozenset({"vless", "vmess", "trojan"})
-MAX_MANAGED_INBOUNDS = 16
-MAX_USERS_PER_INBOUND = 1024
+SUPPORTED_PROTOCOLS = projection.SUPPORTED_PROTOCOLS
+MAX_MANAGED_INBOUNDS = projection.MAX_MANAGED_INBOUNDS
+MAX_USERS_PER_INBOUND = projection.MAX_USERS_PER_INBOUND
 MAX_TARGET_NODES = 256
-MAX_XRAY_PAYLOAD_BYTES = 512_000
+MAX_XRAY_PAYLOAD_BYTES = projection.MAX_XRAY_PAYLOAD_BYTES
 
-
-class ManagedSubscriptionError(ValueError):
-    """Invalid or unsafe autonomous Node subscription admission."""
-
-
-def _inbound_map(config: dict) -> dict[str, dict]:
-    if not isinstance(config, dict) or not isinstance(config.get("inbounds"), list):
-        raise ManagedSubscriptionError("Xray configuration must contain an inbound list")
-    found: dict[str, dict] = {}
-    for inbound in config["inbounds"]:
-        if not isinstance(inbound, dict):
-            continue
-        tag = inbound.get("tag")
-        if not isinstance(tag, str) or not tag:
-            continue
-        if tag in found:
-            raise ManagedSubscriptionError("Duplicate Xray inbound tag")
-        found[tag] = inbound
-    return found
-
-
-def validate_managed_inbound_baseline(config: dict, tags: list[str]) -> None:
-    """Never replace manually managed or unsupported Xray inbound clients."""
-    inbounds = _inbound_map(config)
-    for tag in tags:
-        inbound = inbounds.get(tag)
-        if inbound is None or inbound.get("protocol") not in SUPPORTED_PROTOCOLS:
-            raise ManagedSubscriptionError("Managed Xray inbound changed or was removed")
-        settings = inbound.get("settings")
-        if not isinstance(settings, dict) or settings.get("clients") not in (None, []):
-            raise ManagedSubscriptionError("Managed Xray inbound must have an empty public client list")
-
-
-def _subscription_client(protocol: str, subscription_uuid: uuid.UUID, settings: dict) -> dict | None:
-    """Map stored credential to Xray's third-party client schema.
-
-    Account.email is strictly a technical subscription UUID, not a user's
-    contact email or an alternative WayLane identity.
-    """
-    field = settings.get(protocol)
-    if not isinstance(field, dict):
-        return None
-    identity = str(subscription_uuid)
-    if protocol in {"vless", "vmess"}:
-        try:
-            raw = field["id"]
-            credential = str(uuid.UUID(str(raw)))
-        except (ValueError, KeyError, TypeError, AttributeError):
-            return None
-        return {"id": credential, "email": identity, **({"alterId": 0} if protocol == "vmess" else {})}
-    if protocol == "trojan":
-        password = field.get("password")
-        if isinstance(password, str) and 1 <= len(password) <= 256:
-            return {"password": password, "email": identity}
-    return None
+ManagedSubscriptionError = projection.ManagedSubscriptionError
+_inbound_map = projection._inbound_map
+_subscription_client = projection._subscription_client
+validate_managed_inbound_baseline = projection.validate_managed_inbound_baseline
 
 
 async def ensure_assigned_editor_core_compatible(db: AsyncSession, core_id: int, config: dict) -> None:
@@ -179,105 +129,76 @@ def _managed_subscription_candidates_stmt(tags: list[str], now: datetime):
     return stmt
 
 
+class _SQLAdmissionProjection:
+    def __init__(self, db: AsyncSession):
+        self.db = db
+
+    async def tags(self, node: str):
+        return await managed_inbound_tags(self.db, node)
+
+    async def eligible(self, tags: list[str]):
+        stmt = _managed_subscription_candidates_stmt(tags, datetime.now(UTC))
+        return [projection.Candidate(*row) for row in (await self.db.execute(stmt)).all()]
+
+    def observe(self, node: str, managed_inbounds: int, client_bindings: int, candidate_bindings: int) -> None:
+        # Projected bindings, not a claim that the Node has applied this state.
+        emit("node.xray.admission", node_uuid=node, managed_inbounds=managed_inbounds,
+             client_bindings=client_bindings, candidate_bindings=candidate_bindings)
+
+
 async def inject_managed_subscriptions(db: AsyncSession, node_uuid: str, config: dict) -> dict:
     """Build an in-memory WSS payload. Never write the result into desired state."""
-    tags = await managed_inbound_tags(db, node_uuid)
-    if not tags:
-        emit("node.xray.admission", node_uuid=node_uuid, managed_inbounds=0,
-             client_bindings=0, candidate_bindings=0)
-        return config
-    if len(tags) > MAX_MANAGED_INBOUNDS:
-        raise ManagedSubscriptionError("Too many managed Xray inbounds")
-    validate_managed_inbound_baseline(config, tags)
-    result = copy.deepcopy(config)
-    inbounds = _inbound_map(result)
+    return await materialize(_SQLAdmissionProjection(db), node_uuid, config)
 
-    stmt = _managed_subscription_candidates_stmt(tags, datetime.now(UTC))
-    rows = (await db.execute(stmt)).all()
-    if len(rows) > MAX_MANAGED_INBOUNDS * MAX_USERS_PER_INBOUND:
-        raise ManagedSubscriptionError("Too many eligible subscription bindings")
 
-    clients_by_tag: dict[str, list[dict]] = {tag: [] for tag in tags}
-    credentials_by_tag: dict[str, set[str]] = {tag: set() for tag in tags}
-    for tag, subscription_uuid, credentials in rows:
-        protocol = inbounds[tag]["protocol"]
-        if not isinstance(credentials, dict):
-            continue
-        client = _subscription_client(protocol, subscription_uuid, credentials)
-        if client is None:
-            continue  # Missing credentials never grant admission.
-        credential_key = client.get("id") or client.get("password")
-        if credential_key in credentials_by_tag[tag]:
-            raise ManagedSubscriptionError("Duplicate Xray credential in managed inbound")
-        credentials_by_tag[tag].add(credential_key)
-        clients_by_tag[tag].append(client)
-        if len(clients_by_tag[tag]) > MAX_USERS_PER_INBOUND:
-            raise ManagedSubscriptionError("Too many subscriptions on one Xray inbound")
+class _SQLSubscriptionReconcile:
+    def __init__(self, db: AsyncSession):
+        self.db = db
 
-    for tag, clients in clients_by_tag.items():
-        inbounds[tag]["settings"]["clients"] = clients
-    if len(json.dumps(result, separators=(",", ":")).encode()) > MAX_XRAY_PAYLOAD_BYTES:
-        raise ManagedSubscriptionError("Managed Xray payload exceeds the size limit")
-    # Prepared bindings, not a claim that the Node has applied this payload.
-    emit("node.xray.admission", node_uuid=node_uuid, managed_inbounds=len(tags),
-         client_bindings=sum(len(clients) for clients in clients_by_tag.values()),
-         candidate_bindings=len(rows))
-    return result
+    async def has_bindings(self) -> bool:
+        query = select(node_agent_xray_managed_inbounds.c.node_uuid).limit(1)
+        return await self.db.scalar(query) is not None
+
+    async def begin(self):
+        await begin_immediate_if_sqlite(self.db)
+
+    async def lock_targets(self, limit: int) -> list[Target]:
+        fields = node_agent_xray_desired.c
+        query = (
+            select(fields.node_uuid, fields.generation, fields.applied_generation, fields.runtime_status, fields.action)
+            .join(node_agent_registrations, node_agent_registrations.c.node_uuid == fields.node_uuid)
+            .where(node_agent_registrations.c.status == "approved")
+            .where(fields.runtime_status.not_in(["stopped", "error"]))
+            .where(fields.action != "stop")
+            .where(select(node_agent_xray_managed_inbounds.c.node_uuid)
+                   .where(node_agent_xray_managed_inbounds.c.node_uuid == fields.node_uuid)
+                   .exists())
+            .order_by(fields.node_uuid)
+            .limit(limit)
+            .with_for_update()
+        )
+        return [Target(*row) for row in (await self.db.execute(query)).all()]
+
+    async def compare_and_enqueue(self, current: Target, action: str) -> bool:
+        table = node_agent_xray_desired
+        result = await self.db.execute(
+            update(table)
+            .where(table.c.node_uuid == current.node, table.c.generation == current.generation)
+            .values(generation=current.generation + 1, action=action, runtime_status="pending",
+                    last_error=None, updated_at=datetime.now(UTC))
+        )
+        return result.rowcount == 1
+
+    async def rollback(self):
+        await self.db.rollback()
+
+    async def commit(self):
+        await self.db.commit()
 
 
 async def enqueue_managed_subscription_changes(db: AsyncSession, *, commit: bool = True) -> int:
-    """Queue fresh Xray generations for opted-in Nodes after subscription writes.
-
-    This is event-driven, not polling. It never restarts intentionally stopped
-    Cores. The WSS publisher rereads the *latest* entitlement before delivery.
-    """
-    # Most installations have no opt-in bindings yet. Avoid acquiring a write
-    # transaction for every ordinary subscription update in that case.
-    if await db.scalar(select(node_agent_xray_managed_inbounds.c.node_uuid).limit(1)) is None:
-        return 0
-    if commit:
-        await begin_immediate_if_sqlite(db)
-    rows = (await db.execute(
-        select(node_agent_xray_desired)
-        .join(node_agent_registrations,
-              node_agent_xray_desired.c.node_uuid == node_agent_registrations.c.node_uuid)
-        .where(node_agent_registrations.c.status == "approved")
-        .where(node_agent_xray_desired.c.runtime_status.not_in(["stopped", "error"]))
-        .where(node_agent_xray_desired.c.action != "stop")
-        .where(select(node_agent_xray_managed_inbounds.c.node_uuid)
-               .where(node_agent_xray_managed_inbounds.c.node_uuid == node_agent_xray_desired.c.node_uuid)
-               .exists())
-        .order_by(node_agent_xray_desired.c.node_uuid)
-        .limit(MAX_TARGET_NODES + 1)
-        .with_for_update()
-    )).mappings().all()
-    if len(rows) > MAX_TARGET_NODES:
-        raise ManagedSubscriptionError("Too many Nodes for one subscription reconcile")
-    for row in rows:
-        # A still-pending deploy/update/restart is an explicit operator action.
-        # Preserve it rather than replacing an image update with reconfigure.
-        # Once any Xray generation has been applied, admission changes use
-        # reconfigure even when a previous reconfigure is still pending.
-        action = (
-            row["action"]
-            if row["runtime_status"] == "pending" and row["action"] in {"deploy", "update", "restart"}
-            else "reconfigure" if row["applied_generation"] > 0 else "deploy"
-        )
-        result = await db.execute(
-            update(node_agent_xray_desired)
-            .where(node_agent_xray_desired.c.node_uuid == row["node_uuid"],
-                   node_agent_xray_desired.c.generation == row["generation"])
-            .values(
-                generation=row["generation"] + 1,
-                action=action,
-                runtime_status="pending",
-                last_error=None,
-                updated_at=datetime.now(UTC),
-            )
-        )
-        if result.rowcount != 1:
-            await db.rollback()
-            raise ManagedSubscriptionError("Concurrent subscription reconcile; retry with current state")
-    if rows and commit:
-        await db.commit()
-    return len(rows)
+    """Schedule an opted-in refresh, preserving explicit runtime actions and caller ownership."""
+    try:
+        return await enqueue_changes(_SQLSubscriptionReconcile(db), commit=commit, max_targets=MAX_TARGET_NODES)
+    except ReconcileConflict as exc:
+        raise ManagedSubscriptionError(str(exc)) from exc

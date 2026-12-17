@@ -73,6 +73,9 @@ from app.models.subscription_models import (
     SubscriptionSortOption,
 )
 from app.models.validators import MAX_ON_HOLD_EXPIRE_DURATION_SECONDS
+from app.subscription.application.expiry_cleanup import delete_due_subscriptions
+from app.subscription.domain.account import enabled_status
+from app.subscription.domain.expiry_cleanup import ExpiryCandidate
 from app.subscription.sub_update_buffer import flush_user_sub_updates, queue_user_sub_update
 from config import user_cleanup_settings
 
@@ -133,14 +136,10 @@ def _safe_on_hold_expire_duration(duration: int | None) -> int | None:
 
 
 def _resolve_enabled_subscription_status(user: Subscription) -> SubscriptionStatus:
-    now = datetime.now(UTC)
-    if user.expire is not None and user.expire.replace(tzinfo=UTC) <= now:
-        return SubscriptionStatus.expired
-    if user.data_limit is not None and user.data_limit > 0 and user.used_traffic >= user.data_limit:
-        return SubscriptionStatus.limited
-    if user.on_hold_expire_duration is not None:
-        return SubscriptionStatus.on_hold
-    return SubscriptionStatus.active
+    return SubscriptionStatus(enabled_status(
+        now=datetime.now(UTC), expires=user.expire, quota=user.data_limit, used=user.used_traffic,
+        hold_seconds=user.on_hold_expire_duration,
+    ))
 
 
 def _explicit_uuids(column, uuids: Sequence[UUID]):
@@ -1756,55 +1755,47 @@ async def get_subscriptions_agent_stats(
     return rows
 
 
+class _SqlExpiryDeletionStore:
+    def __init__(self, db: AsyncSession) -> None:
+        self.db = db
+        self.rows: dict[UUID, Subscription] = {}
+
+    async def candidates(self, include_limited_users: bool) -> list[ExpiryCandidate]:
+        target_status = (
+            [SubscriptionStatus.expired]
+            if not include_limited_users
+            else [SubscriptionStatus.expired, SubscriptionStatus.limited]
+        )
+        auto_delete = func.coalesce(Subscription.auto_delete_in_days, literal(user_cleanup_settings.autodelete_days))
+        query = (
+            select(Subscription, auto_delete)
+            .where(auto_delete >= 0, Subscription.status.in_(target_status))
+            .options(joinedload(Subscription.admin))
+        )
+        candidates = []
+        for user, days in (await self.db.execute(query)).unique():
+            self.rows[user.uuid] = user
+            candidates.append(ExpiryCandidate(user.uuid, user.last_status_change, days))
+        return candidates
+
+    async def snapshot(self, subscription_ids: list[UUID]) -> list[SubscriptionNotificationResponse]:
+        snapshots = []
+        for subscription_uuid in subscription_ids:
+            user = self.rows[subscription_uuid]
+            await load_subscription_attrs(user)
+            snapshots.append(SubscriptionNotificationResponse.model_validate(user))
+        return snapshots
+
+    async def commit_deletion(self, subscription_ids: list[UUID]) -> None:
+        await remove_subscriptions(self.db, [self.rows[subscription_uuid] for subscription_uuid in subscription_ids])
+
+
 async def autodelete_expired_subscriptions(
     db: AsyncSession, include_limited_users: bool = False
 ) -> list[SubscriptionNotificationResponse]:
-    """
-    Deletes expired (optionally also limited) users whose auto-delete time has passed.
-
-    Args:
-        db (AsyncSession): Database session
-        include_limited_users (bool, optional): Whether to delete limited users as well.
-            Defaults to False.
-
-    Returns:
-        list[SubscriptionNotificationResponse]: List of deleted users.
-    """
-    target_status = (
-        [SubscriptionStatus.expired]
-        if not include_limited_users
-        else [SubscriptionStatus.expired, SubscriptionStatus.limited]
+    return await delete_due_subscriptions(
+        _SqlExpiryDeletionStore(db), include_limited_users, clock=lambda: datetime.now(UTC)
     )
-
-    auto_delete = func.coalesce(Subscription.auto_delete_in_days, literal(user_cleanup_settings.autodelete_days))
-
-    query = (
-        select(
-            Subscription,
-            auto_delete,  # Use global auto-delete days as fallback
-        )
-        .where(
-            auto_delete >= 0,  # Negative values prevent auto-deletion
-            Subscription.status.in_(target_status),
-        )
-        .options(joinedload(Subscription.admin))
-    )
-
-    expired_users = [
-        user
-        for (user, auto_delete) in (await db.execute(query)).unique()
-        if user.last_status_change.replace(tzinfo=UTC) + timedelta(days=auto_delete) <= datetime.now(UTC)
-    ]
-
-    result: list[SubscriptionNotificationResponse] = []
-    if expired_users:
-        for user in expired_users:
-            await load_subscription_attrs(user)
-            result.append(SubscriptionNotificationResponse.model_validate(user))
-
-        await remove_subscriptions(db, expired_users)
-
-    return result
 
 
 async def get_all_subscriptions_usages(
@@ -2127,75 +2118,6 @@ async def update_subscriptions_status(
         user.status = status
         user.last_status_change = changed_at
     _restore_reseted_usage(users, reseted_usage)
-    return users
-
-
-async def set_owner(db: AsyncSession, db_user: Subscription, admin: Admin) -> Subscription:
-    """
-    Sets the owner (admin) of a user.
-
-    Args:
-        db (AsyncSession): Database session.
-        db_user (Subscription): The user object whose owner is to be set.
-        admin (Admin): The admin to set as owner.
-
-    Returns:
-        Subscription: The updated user object.
-    """
-    old_admin = db_user.admin
-    db_user.admin = admin
-
-    # Update admin traffic counters
-    if old_admin and old_admin.id != admin.id:
-        old_admin.used_traffic -= db_user.used_traffic
-        admin.used_traffic += db_user.used_traffic
-
-    await db.commit()
-    await refresh_and_load_subscription(db, db_user)
-    return db_user
-
-
-async def bulk_set_owner(db: AsyncSession, users: list[Subscription], admin: Admin) -> list[Subscription]:
-    """
-    Set the same owner for multiple users in a single transaction.
-
-    Args:
-        db (AsyncSession): Database session.
-        users (list[Subscription]): Users to update.
-        admin (Admin): Admin that should become the owner.
-
-    Returns:
-        list[Subscription]: The refreshed users.
-    """
-    # Group users by old admin to update traffic counters
-    admin_traffic_changes = {}
-    total_traffic_to_add = 0
-
-    for user in users:
-        old_admin = user.admin
-        # Only traffic that moves from another admin counts, like set_owner.
-        if old_admin and old_admin.id != admin.id:
-            if old_admin.id not in admin_traffic_changes:
-                admin_traffic_changes[old_admin.id] = 0
-            admin_traffic_changes[old_admin.id] -= user.used_traffic
-            total_traffic_to_add += user.used_traffic
-        user.admin = admin
-
-    # Update old admins' traffic
-    for admin_id, traffic_change in admin_traffic_changes.items():
-        await db.execute(
-            update(Admin).where(Admin.id == admin_id).values(used_traffic=Admin.used_traffic + traffic_change)
-        )
-
-    # Update new admin's traffic
-    if total_traffic_to_add > 0:
-        await db.execute(
-            update(Admin).where(Admin.id == admin.id).values(used_traffic=Admin.used_traffic + total_traffic_to_add)
-        )
-
-    await db.commit()
-    for user in users:
-        await refresh_and_load_subscription(db, user)
     return users
 
 

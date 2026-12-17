@@ -1,13 +1,14 @@
 """Save and apply named BlazeCore documents without exposing their credentials."""
 
 import json
+from collections.abc import Callable
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.composable_presets.domain import CompositionError
-from app.core_configs_catalog import anti_dpi, preset_bindings, repository
+from app.core_configs_catalog import anti_dpi, repository
 from app.core_configs_catalog.dns import edit_dns_scope, public_dns_scopes, public_listener_dns, update_listener_dns
-from app.core_configs_catalog.document import encode_source, is_document_source, project_record, read_source
+from app.core_configs_catalog.document import encode_source, project_record, read_source
 from app.core_configs_catalog.domain import (
     append_native_operator_entries,
     change_native_group_policy,
@@ -26,7 +27,6 @@ from app.core_configs_catalog.domain import (
 )
 from app.core_configs_catalog.egress import (
     append_native_egress_path,
-    change_native_egress_hop_endpoint,
     create_native_egress_group,
     insert_native_egress_hop,
     patch_native_egress_hop,
@@ -46,7 +46,6 @@ from app.core_configs_catalog.reality import (
     native_reality_entry,
     public_reality_listeners,
 )
-from app.core_configs_catalog.rename import renamed_row
 from app.core_configs_catalog.routing_rules import change_native_routing_rule, public_native_rule_summaries
 from app.core_configs_catalog.wireguard import (
     change_wg_peer,
@@ -56,10 +55,7 @@ from app.core_configs_catalog.wireguard import (
     remove_wg_peer,
     update_wg_listener,
 )
-from app.db.base import begin_immediate_if_sqlite
 from app.node_blazecore_native import (
-    BlazeDocumentEditorInput,
-    BlazeNativeEditorInput,
     decode_native_entries,
     set_native_editor,
     validate_document_entries,
@@ -83,52 +79,19 @@ def _modern_entries(ciphertext: str | None) -> list[dict]:
         raise SavedConfigurationError("This profile is not a modern BlazeCore JSON v1 document") from None
 
 
-async def capture_node_configuration(db: AsyncSession, node_uuid: str, name: str) -> dict:
-    name = configuration_name(name)
-    current = await repository.node_snapshot(db, node_uuid)
-    if (not current or current["status"] != "applied"
-            or current["revision"] != current["applied_revision"]
-            or not current["encrypted_native_config"]):
-        raise SavedConfigurationError("Node must have an applied native BlazeCore profile")
-    # Copy protected ciphertext, not decrypted source/peer credentials.
-    return await repository.save_snapshot(db, name, current)
-
-
 async def apply_saved_configuration(
     db: AsyncSession, node_uuid: str, config_id: str, *,
     expected_generation: int, expected_profile_revision: int,
     expected_config_revision: int, operation_id: str | None = None,
 ) -> dict:
-    row = await repository.saved_row(db, config_id)
-    if row is None:
-        raise SavedConfigurationError("Saved BlazeCore configuration was not found")
-    if row["revision"] != expected_config_revision:
-        raise SavedConfigurationError("Saved configuration changed; reload before applying")
-    from app.core_configs_catalog.preset_bindings import compiled_saved_entries
+    from app.core_configs_catalog import apply_plan
 
-    if operation_id:
-        _modern_entries(row["encrypted_native_config"])
-    elif is_document_source(row["encrypted_native_config"]):
-        raise SavedConfigurationError("Use a confirmed apply plan for a BlazeCore JSON v1 document")
-    rollback = None
-    if operation_id:
-        from app.core_configs_catalog.apply_plan import lookup, previous_profile
-
-        plan = await lookup(db, config_id, operation_id)
-        if plan.get("rollback_revision"):
-            rollback = await previous_profile(db, node_uuid, config_id, expected_generation, plan["rollback_revision"])
-    entries = (_modern_entries(rollback["encrypted_native_config"]) if rollback
-               else await compiled_saved_entries(db, row, document_v1=operation_id is not None))
-    publications = decode_xhttp_publications((rollback or row)["encrypted_xhttp_publications"])
-    input_type = BlazeDocumentEditorInput if operation_id else BlazeNativeEditorInput
-    body = input_type(
-        expected_generation=expected_generation, expected_revision=expected_profile_revision,
-        entries=entries, publications=publications,
-    )
-    # Existing owner CAS + Node preflight pipeline is reused unchanged.
-    return await set_native_editor(db, node_uuid, body,
-                                   source_config_id=config_id,
-                                   source_config_revision=row["revision"], operation_id=operation_id)
+    try:
+        return await apply_plan.assign(db, node_uuid, config_id, expected_generation, expected_profile_revision,
+                                       expected_config_revision, operation_id, writer=set_native_editor,
+                                       modern_entries=_modern_entries)
+    except apply_plan.AssignmentPrecondition as exc:
+        raise SavedConfigurationError(str(exc)) from exc
 
 
 async def create_saved_configuration(db: AsyncSession, name: str) -> dict:
@@ -192,15 +155,6 @@ async def _write_native_document(
             "name": name if name is not None else row["name"], "native_summary": summary}
 
 
-async def list_editor_controls(db: AsyncSession, config_id: str) -> dict:
-    from app.core_configs_catalog.editor_controls import editor_controls
-
-    row = await repository.saved_row(db, config_id)
-    if row is None:
-        raise SavedConfigurationError("Saved BlazeCore configuration does not exist")
-    return {"revision": row["revision"], "controls": editor_controls(_modern_entries(row["encrypted_native_config"]))}
-
-
 async def list_saved_protected_json(db: AsyncSession, config_id: str) -> dict:
     row = await repository.saved_row(db, config_id)
     if row is None:
@@ -208,10 +162,6 @@ async def list_saved_protected_json(db: AsyncSession, config_id: str) -> dict:
     entries = _modern_entries(row["encrypted_native_config"])
     return {"id": row["id"], "revision": row["revision"], "mode": "protected-json",
             "document": protected_document_v1(entries, config_id, row["revision"])}
-
-
-async def update_saved_protected_json(db: AsyncSession, config_id: str, revision: int, edited: dict) -> dict:
-    return await update_saved_editor_document(db, config_id, revision, protected_document=edited)
 
 
 def _apply_editor_inbound_changes(entries: list[dict], changes: list[dict]) -> list[dict]:
@@ -384,6 +334,7 @@ def _apply_editor_document_changes(
     rule_changes: list[dict] | None = None,
     entry_changes: list[dict] | None = None,
     protected_document: dict | None = None,
+    reload_grace_edit: Callable[[list[dict], dict], list[dict]] | None = None,
 ) -> list[dict]:
     updated = _apply_editor_inbound_changes(original, inbound_changes or [])
     for change in entry_changes or []:
@@ -392,9 +343,9 @@ def _apply_editor_document_changes(
 
             updated = edit_policy(updated, change)
         elif change["operation"] == "reload_grace":
-            from app.core_configs_catalog.editor_controls import edit_reload_grace
-
-            updated = edit_reload_grace(updated, change)
+            if reload_grace_edit is None:
+                raise ValueError("Modern editor controls are unavailable")
+            updated = reload_grace_edit(updated, change)
         elif change["operation"] in ("path_set", "path_remove"):
             from app.core_configs_catalog.paths import edit_path
 
@@ -457,158 +408,6 @@ def _apply_editor_document_changes(
     if protected_document is not None:
         updated = apply_document_v1(updated, protected_document, config_id, revision)
     return updated
-
-
-async def _draft_source(db: AsyncSession, config_id: str, original: list[dict],
-                        changes: list[dict] | None) -> list[dict]:
-    from app.core_configs_catalog.document import import_document
-    from app.db import editor_history
-
-    sources = [change for change in changes or [] if change["operation"] in {"restore_document", "import_document"}]
-    if not sources:
-        return original
-    if len(sources) != 1 or not changes or changes[0] is not sources[0]:
-        raise ValueError("Choose one initial draft source")
-    source = sources[0]
-    if source["operation"] == "import_document":
-        if config_id != "new" or original:
-            raise ValueError("Import requires a new configuration")
-        result = import_document(source["document"])
-        validate_document_entries(result, {})
-        return result
-    snapshot = await editor_history.snapshot(db, f"blazecore:{config_id}", source["revision"])
-    if not snapshot:
-        raise SavedConfigurationError("Archived version unavailable")
-    return _modern_entries(snapshot["graph"])
-
-
-async def preview_saved_editor_document(
-    db: AsyncSession, config_id: str, revision: int, *,
-    inbound_changes: list[dict] | None = None,
-    egress_changes: list[dict] | None = None,
-    anti_dpi_changes: list[dict] | None = None,
-    preset_binding_changes: list[dict] | None = None,
-    routing_links: list[dict] | None = None,
-    group_policies: list[dict] | None = None,
-    dns_changes: list[dict] | None = None,
-    rule_changes: list[dict] | None = None,
-    entry_changes: list[dict] | None = None,
-    protected_document: dict | None = None,
-) -> dict:
-    """Return the same native document after staged adapter operations, without writing it."""
-    row = await repository.saved_row(db, config_id)
-    if row is None or row["revision"] != revision:
-        raise SavedConfigurationError("Saved configuration changed; reload editor before previewing")
-    before_changes = row
-    if any(change["operation"] == "rename_object" for change in entry_changes or []):
-        row = renamed_row(row, await repository.list_preset_bindings(db, config_id), entry_changes)
-    original = _modern_entries(row["encrypted_native_config"])
-    updated = _apply_editor_document_changes(
-        await _draft_source(db, config_id, original, entry_changes), config_id, revision, inbound_changes=inbound_changes,
-        egress_changes=egress_changes, anti_dpi_changes=anti_dpi_changes,
-        routing_links=routing_links, group_policies=group_policies, dns_changes=dns_changes,
-        rule_changes=rule_changes, entry_changes=entry_changes, protected_document=protected_document,
-    )
-    try:
-        binding_preview = await preset_bindings.preview_document_binding_changes(
-            db, row, updated, preset_binding_changes or [],
-        )
-    except preset_bindings.BindingConflict as exc:
-        raise SavedConfigurationError(str(exc)) from exc
-    retained = binding_preview["retained"]
-    before = _modern_entries(before_changes["encrypted_native_config"]) if before_changes is not row else original
-    summary = await _validate_native_document(db, row, updated, retained_bindings=retained, document_v1=True)
-    from app.core_configs_catalog.editor_controls import editor_controls
-
-    dependencies = dependency_index(updated, binding_preview["workspace"]["bindings"],
-                                    decode_xhttp_publications(row["encrypted_xhttp_publications"]))
-    return {
-        "id": row["id"], "name": row["name"], "revision": revision,
-        "native_summary": summary,
-        "preset_bindings": binding_preview["workspace"],
-        "preset_preview": binding_preview["preview"],
-        "controls": editor_controls(updated),
-        "base_document": protected_document_v1(before, config_id, revision),
-        "document": protected_document_v1(updated, config_id, revision),
-        "inbounds": {**_public_native_inbounds(updated, revision), "dependencies": dependencies},
-        "dns": {"revision": revision, "listeners": public_listener_dns(updated), "scopes": public_dns_scopes(updated)},
-        "routing_rules": {"revision": revision, "listeners": public_native_rule_summaries(updated)},
-        "routing_graph": {"id": row["id"], "revision": revision, **public_native_routes(updated),
-                          "dependencies": dependencies},
-        "anti_dpi": {"revision": revision, **anti_dpi.public_overview(updated)},
-    }
-
-
-async def update_saved_editor_document(
-    db: AsyncSession, config_id: str, revision: int, *,
-    name: str | None = None,
-    inbound_changes: list[dict] | None = None,
-    egress_changes: list[dict] | None = None,
-    anti_dpi_changes: list[dict] | None = None,
-    preset_binding_changes: list[dict] | None = None,
-    routing_links: list[dict] | None = None,
-    group_policies: list[dict] | None = None,
-    dns_changes: list[dict] | None = None,
-    rule_changes: list[dict] | None = None,
-    entry_changes: list[dict] | None = None,
-    protected_document: dict | None = None,
-) -> dict:
-    """Apply one editor Draft under a single CAS and revision increment.
-
-    Only typed native operations and guarded JSON replacements are accepted.
-    Protected fields are resolved against the post-adapter revision-bound
-    projection; plaintext and unknown native fields stay behind the Backend.
-    No Node apply occurs.
-    """
-    creating = config_id == "new"
-    projection_id = config_id
-    if preset_binding_changes or creating:
-        await begin_immediate_if_sqlite(db)
-    if creating:
-        created = await repository.create_empty_saved(
-            db, configuration_name(name or ""), encode_source([]), commit=False,
-        )
-        config_id = created["id"]
-    row = await repository.saved_row(db, config_id)
-    if row is None or row["revision"] != revision:
-        raise SavedConfigurationError("Saved configuration changed; reload editor before saving")
-    _modern_entries(row["encrypted_native_config"])
-    if any(change["operation"] == "rename_object" for change in entry_changes or []):
-        row = renamed_row(row, await repository.list_preset_bindings(db, config_id), entry_changes)
-    original = _modern_entries(row["encrypted_native_config"])
-    updated = _apply_editor_document_changes(
-        await _draft_source(db, projection_id, original, entry_changes), projection_id, revision, inbound_changes=inbound_changes,
-        egress_changes=egress_changes, anti_dpi_changes=anti_dpi_changes, routing_links=routing_links,
-        group_policies=group_policies, dns_changes=dns_changes,
-        rule_changes=rule_changes, entry_changes=entry_changes, protected_document=protected_document,
-    )
-    if name is not None:
-        name = configuration_name(name)
-    if updated == original and not preset_binding_changes and "renamed_bindings" not in row:
-        if creating:
-            await db.commit()
-            return created
-        if name is not None and name != row["name"]:
-            if not await repository.rename_saved(db, config_id, revision, name):
-                raise SavedConfigurationError("Saved configuration changed; reload editor before saving")
-            return {"id": row["id"], "name": name, "revision": revision + 1,
-                    "native_summary": row["native_summary"]}
-        return {"id": row["id"], "name": row["name"], "revision": revision, "unchanged": True}
-    if not preset_binding_changes and "renamed_bindings" not in row:
-        return await _write_native_document(db, row, updated, name=name, skip_archive=creating, document_v1=True)
-
-    try:
-        binding_preview = await preset_bindings.preview_document_binding_changes(
-            db, row, updated, preset_binding_changes or [],
-        )
-    except preset_bindings.BindingConflict as exc:
-        raise SavedConfigurationError(str(exc)) from exc
-    retained = binding_preview["retained"]
-    return await _write_native_document(
-        db, row, updated, name=name,
-        binding_changes=binding_preview["normalized"],
-        retained_bindings=retained, skip_archive=creating, document_v1=True,
-    )
 
 
 async def restore_editor_snapshot(db: AsyncSession, row: dict, archived: dict) -> dict:
@@ -681,53 +480,12 @@ async def update_managed_xhttp(db: AsyncSession, config_id: str, revision: int,
     return await _write_native_document(db, row, changed)
 
 
-async def duplicate_saved_configuration(db: AsyncSession, config_id: str,
-                                        expected_revision: int, name: str) -> dict:
-    copied = await repository.copy_saved(db, config_id, expected_revision, configuration_name(name))
-    if copied is None:
-        raise SavedConfigurationError("Saved configuration changed or was removed")
-    return copied
-
-
-async def remove_saved_configuration(db: AsyncSession, config_id: str,
-                                     expected_revision: int) -> None:
-    result = await repository.delete_unassigned(db, config_id, expected_revision)
-    if result == "changed":
-        raise SavedConfigurationError("Saved configuration changed or was removed")
-    if result == "assigned":
-        raise SavedConfigurationError("Configuration is assigned to a Node; unassign it before deleting")
-
-
 async def list_saved_anti_dpi(db: AsyncSession, config_id: str) -> dict:
     row = await repository.saved_row(db, config_id)
     if row is None:
         raise SavedConfigurationError("Saved BlazeCore configuration does not exist")
     entries = _modern_entries(row["encrypted_native_config"])
     return {"revision": row["revision"], **anti_dpi.public_overview(entries)}
-
-
-async def modify_saved_anti_dpi(db: AsyncSession, config_id: str, revision: int,
-                                operation: str, **fields) -> dict:
-    row = await repository.saved_row(db, config_id)
-    if row is None or row["revision"] != revision:
-        raise SavedConfigurationError("Saved BlazeCore configuration changed or does not exist")
-    entries = _modern_entries(row["encrypted_native_config"])
-    edits = {
-        "create_profile": anti_dpi.upsert_profile,
-        "replace_profile": anti_dpi.upsert_profile,
-        "remove_profile": anti_dpi.remove_profile,
-        "create_direct": anti_dpi.create_direct_outbound,
-        "update_direct": anti_dpi.update_direct_outbound,
-        "set_automatic": anti_dpi.configure_automatic,
-    }
-    if operation not in edits:
-        raise ValueError("Unsupported Anti-DPI operation")
-    if operation == "replace_profile":
-        fields["replace"] = True
-    updated = edits[operation](entries, **fields)
-    if updated == entries:
-        return {"id": row["id"], "revision": revision, "unchanged": True}
-    return await _write_native_document(db, row, updated, document_v1=True)
 
 
 async def list_saved_native_routes(db: AsyncSession, config_id: str, *, document_v1: bool = False) -> dict:
@@ -768,50 +526,6 @@ async def update_saved_native_route(db: AsyncSession, config_id: str, revision: 
     entries = decode_native_entries(row["encrypted_native_config"])
     changed = linked_native_route(entries, inbound_name, mode, group_name)
     return await _write_native_document(db, row, changed)
-
-
-async def append_saved_native_entries(db: AsyncSession, config_id: str,
-                                      revision: int, additions: list[dict]) -> dict:
-    row = await repository.saved_row(db, config_id)
-    if row is None or row["revision"] != revision:
-        raise SavedConfigurationError("Saved configuration changed or does not exist")
-    current = _modern_entries(row["encrypted_native_config"])
-    entries = append_native_operator_entries(current, additions)
-    return await _write_native_document(db, row, entries, document_v1=True)
-
-
-async def update_saved_native_group_policy(db: AsyncSession, config_id: str,
-                                           revision: int, name: str,
-                                           strategy: str, default: str | None) -> dict:
-    row = await repository.saved_row(db, config_id)
-    if row is None or row["revision"] != revision:
-        raise SavedConfigurationError("Saved configuration changed or does not exist")
-    entries = _modern_entries(row["encrypted_native_config"])
-    changed = change_native_group_policy(entries, name, strategy, default)
-    return await _write_native_document(db, row, changed, document_v1=True)
-
-
-async def remove_saved_native_entry(db: AsyncSession, config_id: str,
-                                    revision: int, kind: str, name: str) -> dict:
-    row = await repository.saved_row(db, config_id)
-    if row is None or row["revision"] != revision:
-        raise SavedConfigurationError("Saved BlazeCore configuration changed or does not exist")
-    entries = _modern_entries(row["encrypted_native_config"])
-    updated = remove_native_operator_entry(entries, kind=kind, name=name)
-    return await _write_native_document(db, row, updated, document_v1=True)
-
-
-async def replace_saved_native_entry(db: AsyncSession, config_id: str,
-                                     revision: int, kind: str, name: str,
-                                     replacement: dict) -> dict:
-    row = await repository.saved_row(db, config_id)
-    if row is None or row["revision"] != revision:
-        raise SavedConfigurationError("Saved configuration changed or does not exist")
-    entries = _modern_entries(row["encrypted_native_config"])
-    changed = replace_native_operator_entry(
-        entries, kind=kind, name=name, replacement=replacement,
-    )
-    return await _write_native_document(db, row, changed, document_v1=True)
 
 
 def _public_wireguard_peer_inventory(entries: list[dict], name: str, revision: int) -> dict:
@@ -880,28 +594,6 @@ async def list_saved_wireguard_editor(db: AsyncSession, config_id: str) -> dict:
             "items": public_wg_listeners(entries)}
 
 
-async def add_saved_wireguard_listener(
-    db: AsyncSession, config_id: str, revision: int, **fields,
-) -> dict:
-    row = await repository.saved_row(db, config_id)
-    if row is None or row["revision"] != revision:
-        raise SavedConfigurationError("Configuration changed or does not exist")
-    entries = _modern_entries(row["encrypted_native_config"])
-    entries.append(new_wg_listener(**fields))
-    return await _write_native_document(db, row, entries, document_v1=True)
-
-
-async def patch_saved_wireguard_listener(
-    db: AsyncSession, config_id: str, revision: int, name: str, **fields,
-) -> dict:
-    row = await repository.saved_row(db, config_id)
-    if row is None or row["revision"] != revision:
-        raise SavedConfigurationError("Configuration changed or does not exist")
-    entries = _modern_entries(row["encrypted_native_config"])
-    changed = update_wg_listener(entries, name=name, **fields)
-    return await _write_native_document(db, row, changed, document_v1=True)
-
-
 async def list_saved_reality_editor(db: AsyncSession, config_id: str) -> dict:
     row = await repository.saved_row(db, config_id)
     if row is None:
@@ -911,160 +603,9 @@ async def list_saved_reality_editor(db: AsyncSession, config_id: str) -> dict:
             "items": public_reality_listeners(entries)}
 
 
-async def add_saved_reality_listener(db: AsyncSession, config_id: str,
-                                    revision: int, **fields) -> dict:
-    row = await repository.saved_row(db, config_id)
-    if row is None or row["revision"] != revision:
-        raise SavedConfigurationError("Configuration changed or does not exist")
-    entries = _modern_entries(row["encrypted_native_config"])
-    entries.append(native_reality_entry(**fields))
-    return await _write_native_document(db, row, entries, document_v1=True)
-
-
-async def patch_saved_reality_listener(db: AsyncSession, config_id: str,
-                                      revision: int, name: str,
-                                      bind_host: str, port: int) -> dict:
-    row = await repository.saved_row(db, config_id)
-    if row is None or row["revision"] != revision:
-        raise SavedConfigurationError("Configuration changed or does not exist")
-    entries = _modern_entries(row["encrypted_native_config"])
-    changed = change_reality_listener(entries, name=name, bind_host=bind_host, port=port)
-    return await _write_native_document(db, row, changed, document_v1=True)
-
-
 async def list_saved_wireguard_peers(db: AsyncSession, config_id: str, name: str) -> dict:
     row = await repository.saved_row(db, config_id)
     if row is None:
         raise SavedConfigurationError("Saved BlazeCore configuration does not exist")
     entries = _modern_entries(row["encrypted_native_config"])
     return _public_wireguard_peer_inventory(entries, name, row["revision"])
-
-
-async def save_saved_wireguard_peer(db: AsyncSession, config_id: str, revision: int,
-                                   name: str, *, index: int | None, allowed_ip: str,
-                                   public_key: str | None = None,
-                                   pre_shared_key: str | None = None,
-                                   clear_pre_shared_key: bool = False) -> dict:
-    row = await repository.saved_row(db, config_id)
-    if row is None or row["revision"] != revision:
-        raise SavedConfigurationError("Saved configuration changed or does not exist")
-    entries = _modern_entries(row["encrypted_native_config"])
-    updated = change_wg_peer(entries, name=name, index=index,
-                             allowed_ip=allowed_ip, public_key=public_key,
-                             pre_shared_key=pre_shared_key,
-                             clear_pre_shared_key=clear_pre_shared_key)
-    return await _write_native_document(db, row, updated, document_v1=True)
-
-
-async def delete_saved_wireguard_peer(db: AsyncSession, config_id: str, revision: int,
-                                     name: str, index: int) -> dict:
-    row = await repository.saved_row(db, config_id)
-    if row is None or row["revision"] != revision:
-        raise SavedConfigurationError("Saved configuration changed or does not exist")
-    entries = _modern_entries(row["encrypted_native_config"])
-    updated = remove_wg_peer(entries, name=name, index=index)
-    return await _write_native_document(db, row, updated, document_v1=True)
-
-
-async def add_saved_native_egress(db: AsyncSession, config_id: str, revision: int,
-                                  *, name: str, path_name: str, hops: list[dict]) -> dict:
-    row = await repository.saved_row(db, config_id)
-    if row is None or row["revision"] != revision:
-        raise SavedConfigurationError("Saved configuration changed or does not exist")
-    entries = _modern_entries(row["encrypted_native_config"])
-    updated = create_native_egress_group(entries, name=name, path_name=path_name, hops=hops)
-    return await _write_native_document(db, row, updated, document_v1=True)
-
-
-async def add_saved_native_egress_path(db: AsyncSession, config_id: str, revision: int,
-                                       *, group_name: str, path_name: str,
-                                       hops: list[dict]) -> dict:
-    row = await repository.saved_row(db, config_id)
-    if row is None or row["revision"] != revision:
-        raise SavedConfigurationError("Saved configuration changed or does not exist")
-    entries = _modern_entries(row["encrypted_native_config"])
-    updated = append_native_egress_path(entries, group_name=group_name,
-                                        path_name=path_name, hops=hops)
-    return await _write_native_document(db, row, updated, document_v1=True)
-
-
-async def delete_saved_native_egress_path(db: AsyncSession, config_id: str,
-                                          revision: int, *, group_name: str,
-                                          path_name: str) -> dict:
-    row = await repository.saved_row(db, config_id)
-    if row is None or row["revision"] != revision:
-        raise SavedConfigurationError("Saved configuration changed or does not exist")
-    entries = _modern_entries(row["encrypted_native_config"])
-    updated = remove_native_egress_path(entries, group_name=group_name, path_name=path_name)
-    return await _write_native_document(db, row, updated, document_v1=True)
-
-
-async def patch_saved_native_egress_endpoint(
-    db: AsyncSession, config_id: str, revision: int, *, group_name: str,
-    path_name: str, hop_index: int, endpoint: str,
-) -> dict:
-    row = await repository.saved_row(db, config_id)
-    if row is None or row["revision"] != revision:
-        raise SavedConfigurationError("Saved configuration changed or does not exist")
-    entries = _modern_entries(row["encrypted_native_config"])
-    updated = change_native_egress_hop_endpoint(
-        entries, group_name=group_name, path_name=path_name,
-        hop_index=hop_index, endpoint=endpoint,
-    )
-    return await _write_native_document(db, row, updated, document_v1=True)
-
-
-async def patch_saved_native_egress_hop(
-    db: AsyncSession, config_id: str, revision: int, *, group_name: str,
-    path_name: str, hop_index: int, changes: dict,
-) -> dict:
-    row = await repository.saved_row(db, config_id)
-    if row is None or row["revision"] != revision:
-        raise SavedConfigurationError("Saved configuration changed or does not exist")
-    entries = _modern_entries(row["encrypted_native_config"])
-    updated = patch_native_egress_hop(
-        entries, group_name=group_name, path_name=path_name,
-        hop_index=hop_index, changes=changes,
-    )
-    return await _write_native_document(db, row, updated, document_v1=True)
-
-
-async def insert_saved_native_egress_hop(
-    db: AsyncSession, config_id: str, revision: int, *, group_name: str,
-    path_name: str, position: int, hop: dict,
-) -> dict:
-    row = await repository.saved_row(db, config_id)
-    if row is None or row["revision"] != revision:
-        raise SavedConfigurationError("Saved configuration changed or does not exist")
-    entries = _modern_entries(row["encrypted_native_config"])
-    updated = insert_native_egress_hop(
-        entries, group_name=group_name, path_name=path_name,
-        position=position, hop=hop,
-    )
-    return await _write_native_document(db, row, updated, document_v1=True)
-
-
-async def reorder_saved_native_egress_hop(
-    db: AsyncSession, config_id: str, revision: int, *, group_name: str,
-    path_name: str, from_index: int, to_index: int,
-) -> dict:
-    row = await repository.saved_row(db, config_id)
-    if row is None or row["revision"] != revision:
-        raise SavedConfigurationError("Saved configuration changed or does not exist")
-    entries = _modern_entries(row["encrypted_native_config"])
-    updated = reorder_native_egress_hop(entries, group_name=group_name, path_name=path_name,
-                                        from_index=from_index, to_index=to_index)
-    return await _write_native_document(db, row, updated, document_v1=True)
-
-
-async def remove_saved_native_egress_hop(
-    db: AsyncSession, config_id: str, revision: int, *, group_name: str,
-    path_name: str, hop_index: int,
-) -> dict:
-    row = await repository.saved_row(db, config_id)
-    if row is None or row["revision"] != revision:
-        raise SavedConfigurationError("Saved configuration changed or does not exist")
-    entries = _modern_entries(row["encrypted_native_config"])
-    updated = remove_native_egress_hop(entries, group_name=group_name,
-                                       path_name=path_name, hop_index=hop_index)
-    return await _write_native_document(db, row, updated, document_v1=True)

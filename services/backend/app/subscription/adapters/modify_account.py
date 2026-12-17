@@ -1,0 +1,76 @@
+"""Bind single-subscription updates to the existing session and outbound effects."""
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from typing import Protocol
+
+from app import notification
+from app.db import AsyncSession
+from app.db.models import Group, Subscription
+from app.models.admin import AdminDetails
+from app.models.subscription_models import SubscriptionModify, SubscriptionNotificationResponse
+from app.subscription.application.modify_account import NodeSignature
+from app.utils.logger import get_logger
+
+logger = get_logger("subscription-operation")
+
+
+class ModifyHooks(Protocol):
+    def _require_core_policy_context(self, row: Subscription, *, core_policy: bool) -> None: ...
+    async def _enforce_manual_subscription_write_access(self, admin: AdminDetails, db: AsyncSession) -> None: ...
+    async def _prepare_modified_subscription(
+        self, db: AsyncSession, db_user: Subscription, modified_user: SubscriptionModify, admin: AdminDetails,
+        *, skip_role_limits: bool,
+    ) -> list[Group] | None: ...
+    def _apply_explicit_null_hwid_limit(self, row: Subscription, draft: SubscriptionModify) -> None: ...
+    async def update_subscription(self, db_user: Subscription) -> SubscriptionNotificationResponse: ...
+    async def validate_subscription(self, db_user: Subscription) -> SubscriptionNotificationResponse: ...
+    async def raise_error(self, message: str, code: int, db: AsyncSession | None = None): ...
+
+
+class SqlModifyAccount:
+    def __init__(
+        self, db: AsyncSession, row: Subscription, draft: SubscriptionModify, admin: AdminDetails,
+        hooks: ModifyHooks, *, write: Callable[..., Awaitable[Subscription]],
+        signature: Callable[[Subscription], Awaitable[NodeSignature]], groups: list[Group] | None = None,
+    ):
+        self.db, self.row, self.draft, self.admin = db, row, draft, admin
+        self.hooks, self.store, self.sign, self.groups = hooks, write, signature, groups
+
+    def require_authority(self, *, core_policy: bool) -> None:
+        self.hooks._require_core_policy_context(self.row, core_policy=core_policy)
+
+    async def require_manual_access(self) -> None:
+        await self.hooks._enforce_manual_subscription_write_access(self.admin, self.db)
+
+    async def signature(self) -> NodeSignature:
+        return await self.sign(self.row)
+
+    async def prepare(self, *, skip_role_limits: bool) -> None:
+        self.groups = await self.hooks._prepare_modified_subscription(
+            self.db, self.row, self.draft, self.admin, skip_role_limits=skip_role_limits,
+        )
+
+    def status(self) -> str:
+        return self.row.status
+
+    async def write(self) -> None:
+        self.hooks._apply_explicit_null_hwid_limit(self.row, self.draft)
+        try:
+            self.row = await self.store(self.db, self.row, self.draft, groups=self.groups)
+        except ValueError as exc:
+            await self.hooks.raise_error(message=str(exc), code=400, db=self.db)
+
+    async def project(self, *, redistribute: bool) -> SubscriptionNotificationResponse:
+        if redistribute:
+            return await self.hooks.update_subscription(self.row)
+        return await self.hooks.validate_subscription(self.row)
+
+    def notify(self, view: SubscriptionNotificationResponse, *, old_status: str) -> None:
+        logger.info(f'Subscription "{view.uuid}" with id "{self.row.uuid}" modified by admin "{self.admin.username}"')
+        asyncio.create_task(notification.modify_subscription(view, self.admin))
+        if view.status != old_status:
+            asyncio.create_task(notification.subscription_status_change(view, self.admin))
+            old = getattr(old_status, "value", old_status)
+            new = getattr(view.status, "value", view.status)
+            logger.info(f'Subscription "{self.row.uuid}" status changed from "{old}" to "{new}"')

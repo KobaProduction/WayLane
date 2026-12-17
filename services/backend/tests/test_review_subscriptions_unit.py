@@ -243,9 +243,9 @@ async def test_existing_hwid_skips_register_when_recently_used():
     with (
         patch("app.operation.subscription.hwid_settings", new_callable=AsyncMock, return_value=settings),
         patch(
-            "app.operation.subscription.get_subscription_hwid_by_value", new_callable=AsyncMock, return_value=existing
+            "app.subscription.adapters.device_admission.get_subscription_hwid_by_value", new_callable=AsyncMock, return_value=existing
         ),
-        patch("app.operation.subscription.register_subscription_hwid", new_callable=AsyncMock) as register,
+        patch("app.subscription.adapters.device_admission.register_subscription_hwid", new_callable=AsyncMock) as register,
     ):
         await op.validate_and_register_hwid(AsyncMock(), 1, None, None, "device-1", None, None, None)
 
@@ -261,9 +261,9 @@ async def test_existing_hwid_registers_when_stale():
     with (
         patch("app.operation.subscription.hwid_settings", new_callable=AsyncMock, return_value=settings),
         patch(
-            "app.operation.subscription.get_subscription_hwid_by_value", new_callable=AsyncMock, return_value=existing
+            "app.subscription.adapters.device_admission.get_subscription_hwid_by_value", new_callable=AsyncMock, return_value=existing
         ),
-        patch("app.operation.subscription.register_subscription_hwid", new_callable=AsyncMock) as register,
+        patch("app.subscription.adapters.device_admission.register_subscription_hwid", new_callable=AsyncMock) as register,
     ):
         await op.validate_and_register_hwid(AsyncMock(), 1, None, None, "device-1", "iOS", "16", "iPhone")
 

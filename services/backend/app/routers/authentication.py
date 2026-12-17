@@ -1,23 +1,28 @@
 import hmac
 from datetime import UTC
-from uuid import UUID
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import func, select
-from sqlalchemy.orm import selectinload
 
-from app.db import AsyncSession, get_db
-from app.db.crud.admin import (
-    build_admin_details,
-    get_admin as get_admin_by_username,
-    get_admin_by_id as get_admin_by_id_crud,
+from app.admin_access.adapters.credentials import SQLKeyAdmission, SQLLoginAdmission
+from app.admin_access.adapters.sessions import SQLSessionDirectory
+from app.admin_access.application.sessions import resolve_api_key, resolve_credentials, resolve_session, validate_login
+from app.admin_access.domain.sessions import (
+    CredentialsMissing,
+    DisabledAccount,
+    EnvironmentLoginDenied,
+    SessionClaims,
+    require_active,
+    reset_allows_session,
+    session_matches_name,
 )
+from app.db import AsyncSession, get_db
 from app.db.crud.api_key import API_KEY_PREFIX, get_api_key_by_raw_key
 from app.db.models import Admin, AdminUsageLogs, Subscription
-from app.models.admin import AdminDetails, AdminRoleData, AdminStatus, AdminValidationResult, verify_password
+from app.models.admin import AdminDetails, AdminRoleData, AdminValidationResult
 from app.models.admin_role import RoleAccess, RoleFeatures, RoleLimits, RolePermissions
-from app.operation.permissions import PermissionDenied, enforce_permission, intersect_permissions, is_scope_all
+from app.operation.permissions import PermissionDenied, enforce_permission, is_scope_all
 from app.utils.jwt import get_admin_payload, get_admin_token_binding, get_secret_key
 from config import auth_settings, runtime_settings
 
@@ -33,17 +38,22 @@ _ENV_ADMIN_ROLE = AdminRoleData(
 )
 
 
+def _session_claims(payload: dict) -> SessionClaims:
+    return SessionClaims(
+        payload.get("admin_id"), payload["username"], payload.get("created_at"), bool(payload.get("binding"))
+    )
+
+
 def _is_token_valid_for_admin(db_admin: Admin, payload: dict, secret_key: str) -> bool:
     """Match a signed token to the current database admin credentials."""
-    if db_admin.username != payload["username"] or not payload.get("binding"):
+    claims = _session_claims(payload)
+    if not session_matches_name(claims, username=db_admin.username):
         return False
     if not hmac.compare_digest(payload["binding"], get_admin_token_binding(db_admin.hashed_password, secret_key)):
         return False
-    if not db_admin.password_reset_at:
-        return True
-    if not payload.get("created_at"):
-        return False
-    return db_admin.password_reset_at.astimezone(UTC) <= payload.get("created_at")
+    reset_at = db_admin.password_reset_at
+    issued_after_reset = reset_allows_session(claims, reset_at=reset_at.astimezone(UTC) if reset_at else None)
+    return issued_after_reset
 
 
 def _extract_api_key(request: Request) -> str | None:
@@ -89,110 +99,43 @@ async def _get_admin_from_api_key_internal(
     db: AsyncSession, raw_key: str, *, with_metrics: bool = False
 ) -> AdminDetails | None:
     """Authenticate a usable key and cap custom grants by the admin's current role."""
-    if not raw_key:
-        return
+    admission = SQLKeyAdmission(
+        db,
+        raw_key,
+        prefix=API_KEY_PREFIX,
+        key_lookup=get_api_key_by_raw_key,
+        metrics=_build_admin_metrics if with_metrics else None,
+    )
+    return await resolve_api_key(admission)
 
-    if not raw_key.startswith(API_KEY_PREFIX):
-        return
 
-    uuid_str = raw_key[len(API_KEY_PREFIX) :]
-    try:
-        parsed_key = UUID(uuid_str)
-    except ValueError:
-        return
-    if parsed_key.version != 4:
-        return
+def _environment_identity(username: str) -> AdminDetails | None:
+    if username in auth_settings.sudoers:
+        return AdminDetails(username=username, role=_ENV_ADMIN_ROLE)
+    return None
 
-    db_key = await get_api_key_by_raw_key(db, raw_key)
-    if db_key is None:
-        return
 
-    db_admin = db_key.admin
-    if db_admin is None:
-        return
+async def _get_session_admin(db: AsyncSession, token: str, *, with_metrics: bool) -> AdminDetails | None:
+    secret_key = await get_secret_key()
+    payload = await get_admin_payload(token, secret_key=secret_key)
+    if not payload:
+        return None
 
-    if not db_key.is_usable:
-        return
-
-    if with_metrics:
-        total_users, reseted_usage = await _build_admin_metrics(db, db_admin.id)
-        admin = build_admin_details(db_admin, total_users=total_users, reseted_usage=reseted_usage)
-    else:
-        admin = build_admin_details(db_admin)
-
-    if not db_key.inherit_permissions:
-        permissions = RolePermissions.model_validate(db_key.permissions)
-        if not admin.is_owner:
-            permissions = intersect_permissions(
-                permissions, admin.role.permissions if admin.role else RolePermissions()
-            )
-        role_data = dict(admin.role.model_dump() if admin.role else {})
-        role_data["permissions"] = permissions.model_dump()
-        role_data["is_owner"] = False  # API keys are never owner-level
-        admin.role = AdminRoleData.model_validate(role_data)
-        admin._custom_api_key_id = db_key.id
-    return admin
+    directory = SQLSessionDirectory(
+        db,
+        with_metrics=with_metrics,
+        accepts=lambda row: _is_token_valid_for_admin(row, payload, secret_key),
+        environment=_environment_identity,
+    )
+    return await resolve_session(directory, _session_claims(payload))
 
 
 async def get_admin(db: AsyncSession, token: str) -> AdminDetails | None:
-    secret_key = await get_secret_key()
-    payload = await get_admin_payload(token, secret_key=secret_key)
-    if not payload:
-        return None
-
-    db_admin = None
-    if payload.get("admin_id") is not None:
-        db_admin = await get_admin_by_id_crud(db, payload["admin_id"], load_users=False, load_usage_logs=False)
-
-    else:
-        db_admin = await get_admin_by_username(db, payload["username"], load_users=False, load_usage_logs=False)
-
-    if db_admin:
-        if not _is_token_valid_for_admin(db_admin, payload, secret_key):
-            return None
-        return build_admin_details(db_admin)
-
-    # Env admin fallback — no DB record, but username is a known env admin
-    if payload["admin_id"] is None and payload["username"] in auth_settings.sudoers:
-        return AdminDetails(username=payload["username"], role=_ENV_ADMIN_ROLE)
-
-    return None
+    return await _get_session_admin(db, token, with_metrics=False)
 
 
 async def get_admin_with_metrics(db: AsyncSession, token: str) -> AdminDetails | None:
-    secret_key = await get_secret_key()
-    payload = await get_admin_payload(token, secret_key=secret_key)
-    if not payload:
-        return None
-
-    total_users_subquery = (
-        select(func.count(Subscription.uuid)).where(Subscription.admin_id == Admin.id).correlate(Admin).scalar_subquery()
-    )
-    reseted_usage_subquery = (
-        select(func.coalesce(func.sum(AdminUsageLogs.used_traffic_at_reset), 0))
-        .where(AdminUsageLogs.admin_id == Admin.id)
-        .correlate(Admin)
-        .scalar_subquery()
-    )
-
-    base_stmt = select(Admin, total_users_subquery, reseted_usage_subquery).options(selectinload(Admin.role))
-
-    if payload.get("admin_id") is not None:
-        admin_row = (await db.execute(base_stmt.where(Admin.id == payload["admin_id"]))).one_or_none()
-    else:
-        admin_row = (await db.execute(base_stmt.where(Admin.username == payload["username"]))).one_or_none()
-
-    if admin_row:
-        db_admin, total_users, reseted_usage = admin_row
-        if not _is_token_valid_for_admin(db_admin, payload, secret_key):
-            return None
-        return build_admin_details(db_admin, total_users=total_users, reseted_usage=reseted_usage)
-
-    # Env admin fallback — no DB record, but username is a known env admin
-    if payload["admin_id"] is None and payload["username"] in auth_settings.sudoers:
-        return AdminDetails(username=payload["username"], role=_ENV_ADMIN_ROLE)
-
-    return None
+    return await _get_session_admin(db, token, with_metrics=True)
 
 
 async def _get_admin_from_request_credentials(
@@ -203,25 +146,20 @@ async def _get_admin_from_request_credentials(
     with_metrics: bool = False,
     allow_api_key: bool = True,
 ) -> AdminDetails | None:
-    admin: AdminDetails | None = None
-
-    if token:
+    async def read_session() -> AdminDetails | None:
         try:
-            if with_metrics:
-                admin = await get_admin_with_metrics(db, token)
-            else:
-                admin = await get_admin(db, token)
+            lookup = get_admin_with_metrics if with_metrics else get_admin
+            return await lookup(db, token)
         except HTTPException as exc:
             if exc.status_code not in (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN):
                 raise
-            admin = None
+            return None
 
-    if not admin and allow_api_key:
+    async def read_key() -> AdminDetails | None:
         api_key = _extract_api_key(request)
-        if api_key:
-            admin = await get_admin_from_api_key(db, api_key, with_metrics=with_metrics)
+        return await get_admin_from_api_key(db, api_key, with_metrics=with_metrics) if api_key else None
 
-    return admin
+    return await resolve_credentials(read_session, read_key, has_session=bool(token), allow_api_key=allow_api_key)
 
 
 async def get_current(request: Request, db: AsyncSession = Depends(get_db), token: str | None = Depends(oauth2_scheme)):
@@ -247,18 +185,20 @@ async def get_current_for_request(
         request, db, token, with_metrics=with_metrics, allow_api_key=allow_api_key
     )
 
-    if not admin:
+    try:
+        require_active(admin.status if admin else None)
+    except CredentialsMissing as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Could not validate credentials",
+            detail=str(exc),
             headers={"WWW-Authenticate": "Bearer"},
-        )
-    if admin.status == AdminStatus.disabled:
+        ) from exc
+    except DisabledAccount as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="your account has been disabled",
+            detail=str(exc),
             headers={"WWW-Authenticate": "Bearer"},
-        )
+        ) from exc
     return admin
 
 
@@ -267,21 +207,7 @@ async def get_current_with_metrics(
     db: AsyncSession = Depends(get_db),
     token: str | None = Depends(oauth2_scheme),
 ):
-    admin = await _get_admin_from_request_credentials(request, db, token, with_metrics=True)
-
-    if not admin:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Could not validate credentials",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    if admin.status == AdminStatus.disabled:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="your account has been disabled",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    return admin
+    return await get_current_for_request(request, db, token, with_metrics=True)
 
 
 async def require_permission_for_request(
@@ -344,19 +270,10 @@ async def require_owner(admin: AdminDetails = Depends(get_current)):
 
 async def validate_admin(db: AsyncSession, username: str, password: str) -> AdminValidationResult | None:
     """Validate admin credentials against the database, with env admin fallback."""
-    db_admin = await get_admin_by_username(db, username, load_users=False, load_usage_logs=False)
-    if db_admin and await verify_password(password, db_admin.hashed_password):
-        return AdminValidationResult(
-            id=db_admin.id,
-            username=db_admin.username,
-            status=db_admin.status,
-            hashed_password=db_admin.hashed_password,
-        )
-
-    # Env admin fallback — only allowed in debug/testing
-    if not db_admin and auth_settings.sudoers.get(username) == password:
-        if not runtime_settings.debug:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="env admin not allowed in production")
-        return AdminValidationResult(username=username, status=AdminStatus.active)
-
-    return None
+    admission = SQLLoginAdmission(
+        db, username, password, environment=lambda: auth_settings.sudoers, debug=lambda: runtime_settings.debug
+    )
+    try:
+        return await validate_login(admission)
+    except EnvironmentLoginDenied as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc

@@ -1,7 +1,6 @@
 """Append-only authoring for saved BlazeCore documents never leaks or overwrites secrets."""
 
 import asyncio
-import json
 from uuid import uuid4
 
 import pytest
@@ -13,9 +12,9 @@ from app.core_configs_catalog import application, repository
 from app.core_configs_catalog.domain import append_native_operator_entries, public_native_routes
 from app.db.base import Base
 from app.node_blazecore_native import validate_native_entries
-from app.operation.tls_presets import decrypt_private_key
+from app.routers import core_catalog_fields_http as native_fields
 from app.routers.saved_core_configs import NativeEntriesAppendInput
-from tests.core_editor_fixtures import modern_draft, read_modern_entries, read_modern_entries
+from tests.core_editor_fixtures import modern_draft, read_modern_entries
 
 
 def test_append_exact_native_entry_preserves_existing_credentials_and_groups():
@@ -76,13 +75,13 @@ def test_native_egress_group_append_is_encrypted_and_node_inert(tmp_path, monkey
                          "client_chains": [{"chain": [{"name": "edge-a", "address": "edge.example.org:443",
                            "protocol": {"type": "reality", "public_key": "synthetic-public", "sni_hostname": "edge.example.org",
                            "protocol": {"type": "vless", "user_id": str(uuid4())}}}]}]}
-                first = await application.append_saved_native_entries(db, identifier, 1, [listener])
+                first = await native_fields.append_saved_native_entries(db, identifier, 1, [listener])
                 assert first["revision"] == 2
-                result = await application.append_saved_native_entries(db, identifier, 2, [group])
+                result = await native_fields.append_saved_native_entries(db, identifier, 2, [group])
                 assert result["revision"] == 3
                 assert result["native_summary"]["groups"] == ["reality-egress"]
                 with pytest.raises(application.SavedConfigurationError, match="changed"):
-                    await application.append_saved_native_entries(db, identifier, 2, [group])
+                    await native_fields.append_saved_native_entries(db, identifier, 2, [group])
                 row = await repository.saved_row(db, identifier)
                 protected = row["encrypted_native_config"]
                 assert "edge.example.org" not in protected and "synthetic-public" not in protected

@@ -8,7 +8,7 @@ import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.composable_presets import application as presets
+from app.composable_presets import adapters as presets
 from app.core_configs_catalog import application as cores, repository as saved_repository
 from app.core_configs_catalog.domain import (
     linked_native_route,
@@ -16,7 +16,9 @@ from app.core_configs_catalog.domain import (
     remove_native_operator_entry,
 )
 from app.core_configs_catalog.egress import create_native_egress_group
+from app.core_editor_draft import adapters as draft_editor
 from app.db.base import Base
+from app.routers import core_catalog_fields_http as native_fields
 from tests.core_editor_fixtures import modern_draft, read_modern_entries
 
 
@@ -76,29 +78,29 @@ def test_saved_native_deletion_handles_revision_refs_encryption_and_node_separat
             async with sessions() as db:
                 saved = await modern_draft(db, "Native lifecycle")
                 identifier = saved["id"]
-                written = await cores.append_saved_native_entries(db, identifier, 1, source_entries())
+                written = await native_fields.append_saved_native_entries(db, identifier, 1, source_entries())
                 assert written["revision"] == 2
-                routed = await cores.update_saved_editor_document(db, identifier, 2, routing_links=[
+                routed = await draft_editor.update_saved_editor_document(db, identifier, 2, routing_links=[
                     {"name": "office", "mode": "group", "group_name": "vpn-egress"},
                 ])
                 assert routed["revision"] == 3
                 with pytest.raises(ValueError, match="Reassign"):
-                    await cores.remove_saved_native_entry(db, identifier, 3, "group", "vpn-egress")
+                    await native_fields.remove_saved_native_entry(db, identifier, 3, "group", "vpn-egress")
                 with pytest.raises(cores.SavedConfigurationError, match="changed"):
-                    await cores.remove_saved_native_entry(db, identifier, 2, "listener", "office")
-                removed = await cores.remove_saved_native_entry(db, identifier, 3, "listener", "office")
+                    await native_fields.remove_saved_native_entry(db, identifier, 2, "listener", "office")
+                removed = await native_fields.remove_saved_native_entry(db, identifier, 3, "listener", "office")
                 assert removed["revision"] == 4
                 assert removed["native_summary"]["listener_count"] == 0
                 row = await saved_repository.saved_row(db, identifier)
                 assert "synthetic-password" not in row["encrypted_native_config"]
                 assert len(read_modern_entries(row["encrypted_native_config"])) == 1
                 assert (await saved_repository.list_assignments(db, identifier)) == []
-                empty = await cores.remove_saved_native_entry(db, identifier, 4, "group", "vpn-egress")
+                empty = await native_fields.remove_saved_native_entry(db, identifier, 4, "group", "vpn-egress")
                 assert empty["revision"] == 5
                 assert empty["native_summary"]["groups"] == []
                 assert read_modern_entries((await saved_repository.saved_row(db, identifier))["encrypted_native_config"]) == []
                 with pytest.raises(cores.SavedConfigurationError, match="changed"):
-                    await cores.remove_saved_native_entry(db, identifier, 4, "group", "vpn-egress")
+                    await native_fields.remove_saved_native_entry(db, identifier, 4, "group", "vpn-egress")
         finally:
             await engine.dispose()
 
@@ -117,23 +119,23 @@ def test_bound_native_listener_cannot_be_removed_without_detaching_block(tmp_pat
             async with sessions() as db:
                 saved = await modern_draft(db, "Protected entry lifecycle")
                 identifier = saved["id"]
-                await cores.append_saved_native_entries(db, identifier, 1, [source_entries()[0]])
+                await native_fields.append_saved_native_entries(db, identifier, 1, [source_entries()[0]])
                 block = await presets.create_block(db, engine="blazecore", kind="secret-field",
                                                    name="One shared credential", document="new-password")
-                from app.core_configs_catalog.preset_bindings import attach, detach
+                from app.core_catalog_bindings.adapters import attach, detach
                 bound = await attach(db, identifier, 2, block["id"], 1, pin=False,
                                      insertion_mode="replace", target_pointer="/0/protocol/password")
                 assert bound["core_revision"] == 3
                 with pytest.raises(cores.SavedConfigurationError, match="Protected preset target"):
-                    await cores.preview_saved_editor_document(db, identifier, 3, entry_changes=[{
+                    await draft_editor.preview_saved_editor_document(db, identifier, 3, entry_changes=[{
                         "operation": "native_entry_remove", "kind": "listener", "name": "office",
                     }])
                 with pytest.raises(cores.SavedConfigurationError, match="Protected preset target"):
-                    await cores.remove_saved_native_entry(db, identifier, 3, "listener", "office")
+                    await native_fields.remove_saved_native_entry(db, identifier, 3, "listener", "office")
                 await db.rollback()
                 changed = await detach(db, identifier, 3, block["id"])
                 assert changed["revision"] == 4
-                result = await cores.remove_saved_native_entry(db, identifier, 4, "listener", "office")
+                result = await native_fields.remove_saved_native_entry(db, identifier, 4, "listener", "office")
                 assert result["revision"] == 5
                 assert read_modern_entries((await saved_repository.saved_row(db, identifier))["encrypted_native_config"]) == []
         finally:

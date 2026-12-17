@@ -1,0 +1,160 @@
+"""Adapt the existing catalog codecs, protected renderer, preset compiler and SQL session."""
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core_catalog_bindings import adapters as preset_bindings
+from app.core_configs_catalog import anti_dpi, application as catalog, repository
+from app.core_configs_catalog.dns import public_dns_scopes, public_listener_dns
+from app.core_configs_catalog.document import encode_source
+from app.core_configs_catalog.domain import configuration_name, dependency_index, public_native_routes
+from app.core_configs_catalog.editor_controls import edit_reload_grace, editor_controls
+from app.core_configs_catalog.native_json_view import protected_document_v1
+from app.core_configs_catalog.rename import renamed_row
+from app.core_configs_catalog.routing_rules import public_native_rule_summaries
+from app.core_editor_draft import application
+from app.core_editor_draft.domain import Draft, DraftConflict
+from app.core_editor_history.adapters import SQLVersionHistory
+from app.core_editor_history.application import select_blaze_draft_source
+from app.core_editor_history.domain import RevisionUnavailable
+from app.db.base import begin_immediate_if_sqlite
+from app.node_blazecore_xhttp_publication import decode_xhttp_publications
+
+
+class CatalogDraftReader:
+    def __init__(self, db):
+        self.db = db
+
+    async def load(self, config_id):
+        return await repository.saved_row(self.db, config_id)
+
+    async def renamed(self, row, changes):
+        return renamed_row(row, await repository.list_preset_bindings(self.db, row["id"]), changes)
+
+    def entries(self, row):
+        return catalog._modern_entries(row["encrypted_native_config"])
+
+    async def updated(self, original, draft):
+        try:
+            base = await select_blaze_draft_source(SQLVersionHistory(self.db), draft.config_id, original, draft.entry_changes)
+        except RevisionUnavailable as exc:
+            raise catalog.SavedConfigurationError(str(exc)) from exc
+        return catalog._apply_editor_document_changes(
+            base, draft.config_id, draft.revision, inbound_changes=draft.inbound_changes,
+            egress_changes=draft.egress_changes, anti_dpi_changes=draft.anti_dpi_changes,
+            routing_links=draft.routing_links, group_policies=draft.group_policies, dns_changes=draft.dns_changes,
+            rule_changes=draft.rule_changes, entry_changes=draft.entry_changes, protected_document=draft.protected_document,
+            reload_grace_edit=edit_reload_grace,
+        )
+
+    async def bindings(self, row, updated, changes):
+        try:
+            return await preset_bindings.preview_document_binding_changes(self.db, row, updated, changes)
+        except preset_bindings.BindingConflict as exc:
+            raise catalog.SavedConfigurationError(str(exc)) from exc
+
+    async def presentation(self, row, original, updated, bindings, draft):
+        revision = draft.revision
+        summary = await catalog._validate_native_document(self.db, row, updated, retained_bindings=bindings["retained"],
+                                                          document_v1=True)
+        dependencies = dependency_index(updated, bindings["workspace"]["bindings"],
+                                        decode_xhttp_publications(row["encrypted_xhttp_publications"]))
+        return {
+            "id": row["id"], "name": row["name"], "revision": revision, "native_summary": summary,
+            "preset_bindings": bindings["workspace"], "preset_preview": bindings["preview"],
+            "controls": editor_controls(updated),
+            "base_document": protected_document_v1(original, draft.config_id, revision),
+            "document": protected_document_v1(updated, draft.config_id, revision),
+            "inbounds": {**catalog._public_native_inbounds(updated, revision), "dependencies": dependencies},
+            "dns": {"revision": revision, "listeners": public_listener_dns(updated), "scopes": public_dns_scopes(updated)},
+            "routing_rules": {"revision": revision, "listeners": public_native_rule_summaries(updated)},
+            "routing_graph": {"id": row["id"], "revision": revision, **public_native_routes(updated),
+                              "dependencies": dependencies},
+            "anti_dpi": {"revision": revision, **anti_dpi.public_overview(updated)},
+        }
+
+
+class CatalogDraftWriter:
+    def __init__(self, db):
+        self.db = db
+
+    async def lock(self):
+        await begin_immediate_if_sqlite(self.db)
+
+    def name(self, value):
+        return configuration_name(value)
+
+    async def create(self, name):
+        return await repository.create_empty_saved(self.db, name, encode_source([]), commit=False)
+
+    async def finish_empty(self):
+        await self.db.commit()
+
+    async def rename(self, row, revision, name):
+        return await repository.rename_saved(self.db, row["id"], revision, name)
+
+    async def save(self, row, entries, name, skip_archive, bindings):
+        options = {} if bindings is None else {"binding_changes": bindings["normalized"],
+                                               "retained_bindings": bindings["retained"]}
+        return await catalog._write_native_document(self.db, row, entries, name=name, skip_archive=skip_archive,
+                                                    document_v1=True, **options)
+
+
+async def update_saved_protected_json(db: AsyncSession, config_id: str, revision: int, edited: dict) -> dict:
+    return await update_saved_editor_document(db, config_id, revision, protected_document=edited)
+
+
+async def preview_saved_editor_document(
+    db: AsyncSession, config_id: str, revision: int, *,
+    inbound_changes: list[dict] | None = None,
+    egress_changes: list[dict] | None = None,
+    anti_dpi_changes: list[dict] | None = None,
+    preset_binding_changes: list[dict] | None = None,
+    routing_links: list[dict] | None = None,
+    group_policies: list[dict] | None = None,
+    dns_changes: list[dict] | None = None,
+    rule_changes: list[dict] | None = None,
+    entry_changes: list[dict] | None = None,
+    protected_document: dict | None = None,
+) -> dict:
+    """Return the same native document after staged adapter operations, without writing it."""
+    try:
+        return await application.preview(CatalogDraftReader(db), Draft(
+            config_id, revision, inbound_changes=inbound_changes, egress_changes=egress_changes,
+            anti_dpi_changes=anti_dpi_changes, preset_binding_changes=preset_binding_changes,
+            routing_links=routing_links, group_policies=group_policies, dns_changes=dns_changes,
+            rule_changes=rule_changes, entry_changes=entry_changes, protected_document=protected_document,
+        ))
+    except DraftConflict as exc:
+        raise catalog.SavedConfigurationError(str(exc)) from exc
+
+
+async def update_saved_editor_document(
+    db: AsyncSession, config_id: str, revision: int, *,
+    name: str | None = None,
+    inbound_changes: list[dict] | None = None,
+    egress_changes: list[dict] | None = None,
+    anti_dpi_changes: list[dict] | None = None,
+    preset_binding_changes: list[dict] | None = None,
+    routing_links: list[dict] | None = None,
+    group_policies: list[dict] | None = None,
+    dns_changes: list[dict] | None = None,
+    rule_changes: list[dict] | None = None,
+    entry_changes: list[dict] | None = None,
+    protected_document: dict | None = None,
+) -> dict:
+    """Apply one editor Draft under a single CAS and revision increment.
+
+    Only typed native operations and guarded JSON replacements are accepted.
+    Protected fields are resolved against the post-adapter revision-bound
+    projection; plaintext and unknown native fields stay behind the Backend.
+    No Node apply occurs.
+    """
+    try:
+        return await application.save(CatalogDraftReader(db), CatalogDraftWriter(db), Draft(
+            config_id, revision, name=name, inbound_changes=inbound_changes, egress_changes=egress_changes,
+            anti_dpi_changes=anti_dpi_changes, preset_binding_changes=preset_binding_changes,
+            routing_links=routing_links, group_policies=group_policies, dns_changes=dns_changes,
+            rule_changes=rule_changes, entry_changes=entry_changes, protected_document=protected_document,
+        ))
+    except DraftConflict as exc:
+        raise catalog.SavedConfigurationError(str(exc)) from exc

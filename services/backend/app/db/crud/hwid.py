@@ -1,5 +1,5 @@
 from datetime import UTC, datetime, timedelta
-from typing import cast
+from typing import Literal, cast
 from uuid import UUID
 
 from sqlalchemy import bindparam, delete, func, insert, select, update
@@ -10,6 +10,7 @@ from sqlalchemy.sql.schema import Table
 
 from app.db.models import Subscription, SubscriptionHWID
 from app.db.subscription_events import subscription_device_events
+from app.subscription.application.device_removal import remove_device, reset_devices
 
 
 async def get_subscription_hwids(db: AsyncSession, subscription_uuid: UUID) -> list[SubscriptionHWID]:
@@ -202,39 +203,44 @@ async def register_subscription_hwid(
     return True
 
 
-async def delete_subscription_hwid(db: AsyncSession, subscription_uuid: UUID, hwid: str) -> bool:
-    """Delete a specific HWID for a user by its value. Returns True if deleted."""
-    stmt = delete(SubscriptionHWID).where(
-        SubscriptionHWID.subscription_uuid == subscription_uuid, SubscriptionHWID.hwid == hwid
-    )
-    result = await db.execute(stmt)
-    event_id = None
-    if result.rowcount > 0:
+class _SqlDeviceRemoval:
+    def __init__(self, db: AsyncSession, subscription_uuid: UUID):
+        self.db, self.uuid = db, subscription_uuid
+
+    async def delete_one(self, hwid: str) -> int:
+        stmt = delete(SubscriptionHWID).where(
+            SubscriptionHWID.subscription_uuid == self.uuid, SubscriptionHWID.hwid == hwid,
+        )
+        return (await self.db.execute(stmt)).rowcount
+
+    async def delete_all(self) -> int:
+        stmt = delete(SubscriptionHWID).where(SubscriptionHWID.subscription_uuid == self.uuid)
+        return (await self.db.execute(stmt)).rowcount
+
+    async def enqueue(
+        self, event: Literal["device.removed", "device.reset"], hwid: str | None,
+        details: dict[str, int] | None = None,
+    ) -> str | None:
         from app.subscription.device_webhook import enqueue_device_event
 
-        event_id = await enqueue_device_event(db, "device.removed", subscription_uuid, hwid)
-    await db.commit()
-    if event_id:
+        if details is None:
+            return await enqueue_device_event(self.db, event, self.uuid, hwid)
+        return await enqueue_device_event(self.db, event, self.uuid, hwid, details)
+
+    async def commit(self) -> None:
+        await self.db.commit()
+
+    def dispatch(self, event_id: str) -> None:
         from app.subscription.device_webhook import dispatch_after_commit
 
         dispatch_after_commit(event_id)
-    return result.rowcount > 0
+
+
+async def delete_subscription_hwid(db: AsyncSession, subscription_uuid: UUID, hwid: str) -> bool:
+    """Delete a specific HWID for a user by its value. Returns True if deleted."""
+    return await remove_device(_SqlDeviceRemoval(db, subscription_uuid), hwid)
 
 
 async def reset_subscription_hwids(db: AsyncSession, subscription_uuid: UUID) -> int:
     """Delete all HWIDs for a user. Returns the number of HWIDs deleted."""
-    stmt = delete(SubscriptionHWID).where(SubscriptionHWID.subscription_uuid == subscription_uuid)
-    result = await db.execute(stmt)
-    event_id = None
-    if result.rowcount > 0:
-        from app.subscription.device_webhook import enqueue_device_event
-
-        event_id = await enqueue_device_event(
-            db, "device.reset", subscription_uuid, None, {"removed_count": result.rowcount}
-        )
-    await db.commit()
-    if event_id:
-        from app.subscription.device_webhook import dispatch_after_commit
-
-        dispatch_after_commit(event_id)
-    return result.rowcount
+    return await reset_devices(_SqlDeviceRemoval(db, subscription_uuid))

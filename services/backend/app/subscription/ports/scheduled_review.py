@@ -1,0 +1,9 @@
+from typing import Protocol
+
+
+class ScheduledReviewEffects[Subject](Protocol):
+    async def persist(self, subscriptions: list[Subject], status: str) -> None: ...
+
+    async def sync(self, subscriptions: list[Subject]) -> None: ...
+
+    async def notify(self, subscription: Subject, status: str) -> None: ...

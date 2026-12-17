@@ -10,21 +10,18 @@ import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.composable_presets import application as presets
+from app.composable_presets import adapters as presets
 from app.composable_presets.domain import CompositionError
+from app.core_catalog_bindings.adapters import attach, detach, list_saved_bindings, preview_attach
 from app.core_configs_catalog import application as cores, repository as saved_repository
 from app.core_configs_catalog.egress import create_native_egress_group
-from app.core_configs_catalog.preset_bindings import (
-    attach,
-    compiled_saved_entries,
-    detach,
-    list_saved_bindings,
-    preview_attach,
-)
+from app.core_configs_catalog.preset_bindings import compiled_saved_entries
 from app.core_configs_catalog.preset_overlays import assert_preserved_binding_targets
 from app.core_configs_catalog.preset_targets import public_native_preset_targets
 from app.core_configs_catalog.wireguard import change_wg_peer, new_wg_listener
+from app.core_editor_draft import adapters as draft_editor
 from app.db.base import Base
+from app.routers import core_catalog_fields_http as native_fields
 from tests.core_editor_fixtures import modern_draft, read_modern_entries
 
 
@@ -115,7 +112,7 @@ def test_wg_library_block_binds_only_to_its_saved_peer_without_leaking_keys(tmp_
                 entries = change_wg_peer([first], name="wg-native", index=None,
                                          allowed_ip="10.77.0.3/32", public_key=key(4),
                                          pre_shared_key=key(5))
-                created = await cores.append_saved_native_entries(db, identifier, 1, [*entries, local_proxy()])
+                created = await native_fields.append_saved_native_entries(db, identifier, 1, [*entries, local_proxy()])
                 assert created["revision"] == 2
                 secret = key(9)
                 block = await presets.create_block(db, engine="wg", kind="wg.psk",
@@ -149,21 +146,21 @@ def test_wg_library_block_binds_only_to_its_saved_peer_without_leaking_keys(tmp_
                 assert compiled[0]["protocol"]["peers"][0]["pre_shared_key"] == key(3)
                 assert compiled[0]["protocol"]["peers"][1]["pre_shared_key"] == secret
                 # Changing an unrelated peer subnet preserves the binding and native routing.
-                changed = await cores.save_saved_wireguard_peer(db, identifier, 3, "wg-native",
+                changed = await native_fields.save_saved_wireguard_peer(db, identifier, 3, "wg-native",
                       index=1, allowed_ip="10.77.0.4/32")
                 assert changed["revision"] == 4
                 assert (await compiled_saved_entries(db, await saved_repository.saved_row(db, identifier), document_v1=True))[0][
                     "protocol"]["peers"][1]["pre_shared_key"] == secret
                 # Removing peer 0 would reindex the protected peer; reject in the shared preview too.
                 with pytest.raises(cores.SavedConfigurationError, match="Protected preset target"):
-                    await cores.preview_saved_editor_document(
+                    await draft_editor.preview_saved_editor_document(
                         db, identifier, 4, inbound_changes=[{
                             "operation": "wireguard_peer_remove", "name": "wg-native", "index": 0,
                         }],
                     )
                 # The old peer mutation path enforces the same binding invariant.
                 with pytest.raises(cores.SavedConfigurationError, match="Protected preset target"):
-                    await cores.delete_saved_wireguard_peer(db, identifier, 4, "wg-native", 0)
+                    await native_fields.delete_saved_wireguard_peer(db, identifier, 4, "wg-native", 0)
                 await db.rollback()
                 assert (await saved_repository.saved_row(db, identifier))["revision"] == 4
                 assert await saved_repository.list_assignments(db, identifier) == []
@@ -185,7 +182,7 @@ def test_saved_native_hop_presets_compile_only_privately_and_survive_unrelated_e
             async with sessions() as db:
                 saved = await modern_draft(db, "Protected hops")
                 identifier = saved["id"]
-                created = await cores.add_saved_native_egress(
+                created = await native_fields.add_saved_native_egress(
                     db, identifier, 1, name="vpn-egress", path_name="edge",
                     hops=[wg_hop(), reality_hop()],
                 )
@@ -211,7 +208,7 @@ def test_saved_native_hop_presets_compile_only_privately_and_survive_unrelated_e
                 assert secret not in row["encrypted_native_config"]
 
                 # Independent local parameter patches may proceed without moving a binding.
-                updated = await cores.patch_saved_native_egress_hop(
+                updated = await native_fields.patch_saved_native_egress_hop(
                     db, identifier, 3, group_name="vpn-egress", path_name="edge", hop_index=0,
                     changes={"mtu": 1300},
                 )
@@ -220,7 +217,7 @@ def test_saved_native_hop_presets_compile_only_privately_and_survive_unrelated_e
 
                 # The shared Draft preview enforces the same protected-hop identity invariant.
                 with pytest.raises(cores.SavedConfigurationError, match="Protected preset target"):
-                    await cores.preview_saved_editor_document(
+                    await draft_editor.preview_saved_editor_document(
                         db, identifier, 4, egress_changes=[{
                             "operation": "egress_hop_reorder", "group_name": "vpn-egress",
                             "path_name": "edge", "from_index": 0, "to_index": 1,
@@ -228,13 +225,13 @@ def test_saved_native_hop_presets_compile_only_privately_and_survive_unrelated_e
                     )
                 # The preset would otherwise be retargeted to a different hop.
                 for operation in (
-                    cores.reorder_saved_native_egress_hop(db, identifier, 4,
+                    native_fields.reorder_saved_native_egress_hop(db, identifier, 4,
                         group_name="vpn-egress", path_name="edge", from_index=0, to_index=1),
-                    cores.remove_saved_native_egress_hop(db, identifier, 4,
+                    native_fields.remove_saved_native_egress_hop(db, identifier, 4,
                         group_name="vpn-egress", path_name="edge", hop_index=0),
-                    cores.insert_saved_native_egress_hop(db, identifier, 4,
+                    native_fields.insert_saved_native_egress_hop(db, identifier, 4,
                         group_name="vpn-egress", path_name="edge", position=0, hop=wg_hop(9)),
-                    cores.patch_saved_native_egress_hop(db, identifier, 4,
+                    native_fields.patch_saved_native_egress_hop(db, identifier, 4,
                         group_name="vpn-egress", path_name="edge", hop_index=0,
                         changes={"private_key": key(9)}),
                 ):
@@ -242,7 +239,7 @@ def test_saved_native_hop_presets_compile_only_privately_and_survive_unrelated_e
                         await operation
                     await db.rollback()
                 # Adding a new hop after the bound one preserves its identity.
-                extended = await cores.insert_saved_native_egress_hop(
+                extended = await native_fields.insert_saved_native_egress_hop(
                     db, identifier, 4, group_name="vpn-egress", path_name="edge",
                     position=2, hop=wg_hop(8),
                 )
@@ -252,7 +249,7 @@ def test_saved_native_hop_presets_compile_only_privately_and_survive_unrelated_e
                 assert len(compiled[0]["client_chains"][0]["chain"]) == 3
                 detached = await detach(db, identifier, 5, block["id"])
                 assert detached["revision"] == 6
-                reordered = await cores.reorder_saved_native_egress_hop(
+                reordered = await native_fields.reorder_saved_native_egress_hop(
                     db, identifier, 6, group_name="vpn-egress", path_name="edge",
                     from_index=0, to_index=1,
                 )

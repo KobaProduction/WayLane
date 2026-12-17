@@ -23,6 +23,7 @@ from app.core_configs_catalog.wireguard import (
 from app.db.base import Base
 from app.db.models import node_agent_blazecore_profiles
 from app.node_blazecore_native import BlazeNativeEditorInput
+from app.routers import core_catalog_fields_http as native_fields
 from app.routers.saved_core_configs import (
     AmneziaWGInput,
     WireguardCreateInput,
@@ -128,7 +129,7 @@ def test_saved_wg_editor_is_revisioned_encrypted_and_never_mutates_node(tmp_path
                 saved = await modern_draft(db, "Native WireGuard visual editor")
                 identifier = saved["id"]
                 entry = sample(awg=True)
-                new = await application.add_saved_wireguard_listener(
+                new = await native_fields.add_saved_wireguard_listener(
                     db, identifier, 1, name=entry["name"], bind_host="0.0.0.0", port=51821,
                     private_key=entry["protocol"]["private_key"], address="10.77.0.1/24",
                     peer_public_key=entry["protocol"]["peers"][0]["public_key"],
@@ -142,11 +143,11 @@ def test_saved_wg_editor_is_revisioned_encrypted_and_never_mutates_node(tmp_path
                 assert '"private_key":' not in json.dumps(first)
                 assert entry["protocol"]["private_key"] not in json.dumps(first)
                 with pytest.raises(application.SavedConfigurationError, match="changed"):
-                    await application.patch_saved_wireguard_listener(
+                    await native_fields.patch_saved_wireguard_listener(
                         db, identifier, 1, "wg-native", bind_host="0.0.0.0", port=51822,
                         mtu=1408, amnezia=None,
                     )
-                patched = await application.patch_saved_wireguard_listener(
+                patched = await native_fields.patch_saved_wireguard_listener(
                     db, identifier, 2, "wg-native", bind_host="0.0.0.0", port=51822,
                     mtu=1412, amnezia=None,
                 )

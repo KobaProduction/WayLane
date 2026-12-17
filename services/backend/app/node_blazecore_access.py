@@ -9,8 +9,7 @@ read-only observations remain the default.
 import hashlib
 import json
 import math
-import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -18,6 +17,9 @@ from pydantic import UUID4, BaseModel, ConfigDict, Field, field_validator, model
 from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.blazecore_grants import domain as grant_policy
+from app.blazecore_grants.application import build_grants
+from app.blazecore_usage.domain import Observation, decide_sample, observed_lease
 from app.db.base import begin_immediate_if_sqlite
 from app.db.crud.settings import read_blazecore_traffic_accounting
 from app.db.models import (
@@ -41,10 +43,11 @@ from app.node_blazecore_contract import (
 from app.node_subscription_desired import enqueue_managed_subscription_changes, subscription_admission_predicates
 from app.subscription.entitlements import dev_unpaid_access_enabled
 
+blaze_credentials = grant_policy.blaze_credentials
 BLAZE_ACCESS_CAPABILITY = "blazecore.access.v1"
-MAX_GRANTS = 1024
+MAX_GRANTS = grant_policy.MAX_GRANTS
+LEASE_SECONDS = grant_policy.LEASE_SECONDS
 MAX_EPOCH_SUBJECTS = 4096
-LEASE_SECONDS = 90
 RENEW_SECONDS = 30
 MAX_UINT64 = 2**64 - 1
 MAX_TOTAL_BYTES = 2**63 - 1
@@ -127,33 +130,6 @@ async def lock_running_blaze(db: AsyncSession, node_uuid: str, generation: int, 
     return row
 
 
-def blaze_credentials(subject: UUID, settings: dict, protocols: set[str]) -> dict | None:
-    """The same normalized credential set is used for admission and export."""
-    try:
-        key = UUID(str(settings["vless"]["id"]))
-    except (ValueError, KeyError, TypeError, AttributeError):
-        return None
-    if key.version != 4 or subject.version != 4 or key == subject:
-        return None
-    grant = {"subscription_uuid": str(subject), "credential_uuid": str(key)}
-    extras = []
-    if "vmess" in protocols:
-        try:
-            vmess = UUID(str(settings["vmess"]["id"]))
-        except (ValueError, KeyError, TypeError, AttributeError):
-            vmess = None
-        if vmess is not None and vmess.version == 4 and vmess != subject:
-            extras.append({"protocol": "vmess", "uuid": str(vmess)})
-    if "trojan" in protocols:
-        trojan = settings.get("trojan")
-        password = trojan.get("password") if isinstance(trojan, dict) else None
-        if isinstance(password, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", password) and password != str(subject):
-            extras.append({"protocol": "trojan", "password": password})
-    if extras:
-        grant["credentials"] = extras
-    return grant
-
-
 def blaze_credential_digest(grant: dict) -> str:
     # Includes the high-entropy UUID credential; never expose this digest in
     # the operator API. Expiry is separately correlated to the CAS receipt.
@@ -163,62 +139,35 @@ def blaze_credential_digest(grant: dict) -> str:
     ).encode()).hexdigest()
 
 
+class _SQLGrantCandidates:
+    def __init__(self, db: AsyncSession):
+        self.db = db
+
+    async def bound_group(self, node_uuid: str, generation: int):
+        return await self.db.scalar(select(node_agent_blazecore_groups.c.group_id).where(
+            node_agent_blazecore_groups.c.node_uuid == node_uuid,
+            node_agent_blazecore_groups.c.generation == generation,
+        ))
+
+    async def eligible(self, group_id: int, now: datetime, limit: int):
+        rows = (await self.db.execute(
+            select(Subscription.uuid, Subscription.proxy_settings, Subscription._expire)
+            .select_from(Subscription)
+            .join(subscriptions_groups_association,
+                  subscriptions_groups_association.c.subscription_uuid == Subscription.uuid)
+            .join(Group, Group.id == subscriptions_groups_association.c.groups_id)
+            .outerjoin(Admin, Admin.id == Subscription.admin_id)
+            .outerjoin(AdminRole, AdminRole.id == Admin.role_id)
+            .where(Group.id == group_id, Group.is_disabled.is_(False))
+            .where(*subscription_admission_predicates(now, allow_dev_unpaid=dev_unpaid_access_enabled()))
+            .order_by(Subscription.uuid).limit(limit)
+        )).all()
+        return [grant_policy.GrantCandidate(*row) for row in rows]
+
+
 async def build_blaze_grants(db: AsyncSession, node_uuid: str, generation: int, now: datetime,
                              *, protocols: set[str] | None = None) -> list[dict]:
-    group_id = await db.scalar(select(node_agent_blazecore_groups.c.group_id).where(
-        node_agent_blazecore_groups.c.node_uuid == node_uuid,
-        node_agent_blazecore_groups.c.generation == generation,
-    ))
-    if group_id is None:
-        return []
-    rows = (await db.execute(
-        select(Subscription.uuid, Subscription.proxy_settings, Subscription._expire)
-        .select_from(Subscription)
-        .join(subscriptions_groups_association,
-              subscriptions_groups_association.c.subscription_uuid == Subscription.uuid)
-        .join(Group, Group.id == subscriptions_groups_association.c.groups_id)
-        .outerjoin(Admin, Admin.id == Subscription.admin_id)
-        .outerjoin(AdminRole, AdminRole.id == Admin.role_id)
-        .where(Group.id == group_id, Group.is_disabled.is_(False))
-        .where(*subscription_admission_predicates(now, allow_dev_unpaid=dev_unpaid_access_enabled()))
-        .order_by(Subscription.uuid).limit(MAX_GRANTS + 1)
-    )).all()
-    # Do not silently truncate an eligible set or choose one of two colliding
-    # credentials. A bad group is denied until its configuration is corrected.
-    if len(rows) > MAX_GRANTS:
-        return []
-    grants, seen = [], set()
-    extra_seen: set[tuple[str, str]] = set()
-    vmess_count = 0
-    protocols = protocols or set()
-    for subject, settings, expire in rows:
-        grant = blaze_credentials(subject, settings, protocols)
-        if grant is None:
-            continue
-        key = grant["credential_uuid"]
-        if key in seen:
-            return []
-        seen.add(key)
-        end = now + timedelta(seconds=LEASE_SECONDS)
-        if expire is not None:
-            if expire.tzinfo is None:
-                expire = expire.replace(tzinfo=UTC)
-            end = min(end, expire)
-        if int(end.timestamp()) <= int(now.timestamp()):
-            continue
-        grant["expires_at"] = str(int(end.timestamp()))
-        for credential in grant.get("credentials", []):
-            protocol = credential["protocol"]
-            identity = (protocol, credential.get("uuid") or credential.get("password"))
-            if identity in extra_seen:
-                return []
-            extra_seen.add(identity)
-            if protocol == "vmess":
-                vmess_count += 1
-                if vmess_count > 256:
-                    return []
-        grants.append(grant)
-    return grants
+    return await build_grants(_SQLGrantCandidates(db), node_uuid, generation, now, protocols)
 
 
 async def remember_issued_grants(db: AsyncSession, node_uuid: str, generation: int,
@@ -234,8 +183,8 @@ async def remember_issued_grants(db: AsyncSession, node_uuid: str, generation: i
         table.c.node_uuid == node_uuid, table.c.epoch == str(epoch),
     ))).scalars())
     new = [
-        dict(node_uuid=node_uuid, epoch=str(epoch), subscription_uuid=UUID(g["subscription_uuid"]),
-             generation=generation, uplink="0", downlink="0", issued_at=now)
+        {"node_uuid": node_uuid, "epoch": str(epoch), "subscription_uuid": UUID(g["subscription_uuid"]),
+         "generation": generation, "uplink": "0", "downlink": "0", "issued_at": now}
         for g in grants if UUID(g["subscription_uuid"]) not in existing
     ]
     if len(existing) + len(new) > MAX_EPOCH_SUBJECTS:
@@ -267,22 +216,9 @@ async def invalidate_blaze_billing(db: AsyncSession, node_uuid: str) -> None:
 
 
 def lease_evidence(previous: dict, report: BlazeAccessReport, sample: BlazeAccessSample, now: datetime) -> dict:
-    if sample.expires_at is None:
-        return {"lease_expires_at": None, "confirmed_profile_revision": None, "lease_observed_at": None,
-                "confirmed_credential_digest": None}
-    expected = previous["issued_revision"]
-    if expected is not None and int(report.revision) < int(expected):
-        return {}  # Earlier report cannot acknowledge a still-in-flight lease.
-    if (expected is not None and int(report.revision) == int(expected)
-            and (previous["issued_profile_revision"] is None or
-                 (report.applied_sync_id is not None and str(report.applied_sync_id) == previous["issued_sync_id"]))
-            and sample.expires_at == previous["issued_expiry"]
-            and int(sample.expires_at) > int(now.timestamp())):
-        return {"lease_expires_at": sample.expires_at,
-                "confirmed_profile_revision": previous["issued_profile_revision"], "lease_observed_at": now,
-                "confirmed_credential_digest": previous["issued_credential_digest"]}
-    return {"lease_expires_at": None, "confirmed_profile_revision": None, "lease_observed_at": None,
-                "confirmed_credential_digest": None}
+    receipt = Observation(report.revision, str(report.applied_sync_id) if report.applied_sync_id is not None else None,
+                          sample.expires_at)
+    return observed_lease(previous, receipt, now)
 
 
 async def charge_blaze_delta(db: AsyncSession, subscription_uuid: UUID, charge: int, now: datetime) -> bool:
@@ -326,6 +262,7 @@ async def record_blaze_report(db: AsyncSession, node_uuid: str, generation: int,
     ).with_for_update())).mappings()}
     now = datetime.now(UTC)
     owned: dict[UUID, str] = {}
+    active_profile_revision = None
     if billing_enabled:
         p = node_agent_blazecore_profiles
         profile = (await db.execute(select(p).where(
@@ -334,33 +271,29 @@ async def record_blaze_report(db: AsyncSession, node_uuid: str, generation: int,
             p.c.epoch == str(report.epoch), p.c.native_generation == report.runtime_generation,
         ))).mappings().one_or_none()
         if profile and profile["ports"]:
+            active_profile_revision = profile["revision"]
             grants = await build_blaze_grants(db, node_uuid, generation, now, protocols=set(profile["ports"]))
             owned = {UUID(g["subscription_uuid"]): blaze_credential_digest(g) for g in grants}
     quota_reached = False
+    sync_id = str(report.applied_sync_id) if report.applied_sync_id is not None else None
     for sample in report.subjects:
         previous = rows.get(sample.subscription_uuid)
         if previous is None:
             continue
-        if (int(sample.uplink) < int(previous["uplink"])
-                or int(sample.downlink) < int(previous["downlink"])):
+        decision = decide_sample(
+            previous, Observation(report.revision, sync_id, sample.expires_at), now, sample.uplink, sample.downlink,
+            billing_enabled=billing_enabled, active_profile_revision=active_profile_revision,
+            admitted_credential_digest=owned.get(sample.subscription_uuid),
+        )
+        if decision is None:
             continue
-        evidence = lease_evidence(previous, report, sample, now)
-        lease = evidence.get("lease_expires_at", previous["lease_expires_at"])
-        confirmed = evidence.get("confirmed_profile_revision", previous["confirmed_profile_revision"])
-        eligible = (billing_enabled and sample.subscription_uuid in owned and bool(lease)
-                    and int(lease) > int(now.timestamp())
-                    and confirmed == profile["revision"]
-                    and evidence.get("confirmed_credential_digest", previous["confirmed_credential_digest"])
-                    == owned.get(sample.subscription_uuid))
-        if eligible and previous["billing_ready"]:
-            charge = int(sample.uplink) - int(previous["uplink"]) + int(sample.downlink) - int(previous["downlink"])
-            if charge:
-                quota_reached = await charge_blaze_delta(db, sample.subscription_uuid, charge, now) or quota_reached
+        if decision.charge:
+            quota_reached = await charge_blaze_delta(db, sample.subscription_uuid, decision.charge, now) or quota_reached
         await db.execute(update(table).where(
             table.c.node_uuid == node_uuid, table.c.epoch == str(report.epoch),
             table.c.subscription_uuid == sample.subscription_uuid,
         ).values(uplink=sample.uplink, downlink=sample.downlink, observed_at=now,
-                 billing_ready=eligible, **evidence))
+                 billing_ready=decision.eligible, **decision.lease))
     if quota_reached:
         await enqueue_managed_subscription_changes(db, commit=False)
     await db.commit()

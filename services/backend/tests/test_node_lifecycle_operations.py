@@ -12,18 +12,17 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app import node_binary_control as control
 from app.db.base import Base
 from app.db.models import node_agent_operations, node_agent_registrations, node_agent_registry_settings
-from app.node_image_repositories import GHCR_NODE_REPOSITORY, valid_repository, valid_pinned_image
-from app.node_registry_settings import (
-    RegistryUpdate, RegistryDelete, save_node_registry, delete_node_registry,
-    public_registry_list, transport_registry,
-)
-from app.node_operations import (
-    NodeOperationInput,
-    NodeOperationReport,
-    queue_node_operation,
+from app.node_image_repositories import GHCR_NODE_REPOSITORY, valid_pinned_image, valid_repository
+from app.node_operations import NodeOperationInput, NodeOperationReport
+from app.node_registry_settings import RegistryDefault, RegistryDelete, RegistryUpdate, transport_registry
+from app.routers.node_lifecycle_http import queue_node_operation
+from app.routers.node_oci_settings_http import (
+    delete_node_registry,
+    public_registry_list,
+    save_node_registry,
+    select_default_registry,
 )
 from app.routers.node_registry import (
-    Heartbeat,
     create_classic_node,
     get_node_lifecycle_operation,
     trigger_node_lifecycle_operation,
@@ -233,7 +232,6 @@ def test_node_scoped_registry_crud_and_encrypted_credentials(tmp_path, monkeypat
                     await transport_registry(db, str(second), CUSTOM_IMAGE)
                 updated = await save_node_registry(db, first, RegistryUpdate(repository=CUSTOM_REPO, username="reader"))
                 assert next(r for r in updated["registries"] if r["repository"] == CUSTOM_REPO)["has_credentials"]
-                from app.node_registry_settings import RegistryDefault, select_default_registry
                 set_result = await select_default_registry(db, first, RegistryDefault(repository=CUSTOM_REPO))
                 assert set_result["default_repository"] == CUSTOM_REPO
                 assert (await public_registry_list(db, second))["default_repository"] == GHCR_NODE_REPOSITORY

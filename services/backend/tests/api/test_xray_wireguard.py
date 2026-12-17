@@ -171,3 +171,31 @@ def test_wireguard_overlap_validation_across_backends(access_token, first_type, 
         delete_core(access_token, shared["id"])
     finally:
         delete_core(access_token, first["id"])
+
+
+def test_wireguard_edit_excludes_its_own_previous_pool(access_token):
+    secret, _ = generate_wireguard_keypair()
+    tag = unique_name("xray_wg_edit")
+    core = create_core(
+        access_token, type="xray", config=wireguard_config("xray", tag, secret, ["10.99.0.1/24"])
+    )
+    try:
+        # This overlaps the old pool of the same core, but not any other core.
+        config = wireguard_config("xray", tag, secret, ["10.99.0.1/25"])
+        response = client.put(
+            f"/api/core/{core['id']}",
+            headers=auth_headers(access_token),
+            json={
+                "name": core["name"],
+                "type": "xray",
+                "config": config,
+                "exclude_inbound_tags": [],
+                "fallbacks_inbound_tags": [],
+            },
+            params={"restart_nodes": False},
+        )
+        assert response.status_code == 200, response.text
+        inbound = response.json()["config"]["inbounds"][0]
+        assert inbound["settings"]["address"] == ["10.99.0.1/25"]
+    finally:
+        delete_core(access_token, core["id"])

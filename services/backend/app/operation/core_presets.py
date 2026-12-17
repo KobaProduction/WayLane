@@ -6,17 +6,24 @@ from copy import deepcopy
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core_preset_management.domain import (
+    ROUTING_TAG,
+    CorePresetError,
+    VlessMaterialShape,
+    validate_preset_routing,
+    validate_reality_material,
+    validate_vless_pair,
+)
 from app.db.core_presets import core_preset_bindings, core_presets
 from app.operation.tls_presets import TlsPresetError, decrypt_private_key, encrypt_private_key
 from app.utils.crypto import get_x25519_public_key, validate_mldsa65_seed, validate_mldsa65_verify
 
 
-class CorePresetError(ValueError):
-    """A managed core preset, binding or materialization is invalid."""
-
-
-KINDS = ("reality", "vless", "routing")
-ROUTING_TAG = "__routing__"
+def _vless_material_shape(value: str) -> VlessMaterialShape:
+    handshake = value.startswith("mlkem768x25519plus.")
+    return VlessMaterialShape(
+        bool(value) and value != "none", handshake, value.split(".", 2)[1] if handshake else "", len(value)
+    )
 
 
 def build_preset(kind: str, payload: dict) -> tuple[dict, str | None]:
@@ -29,22 +36,12 @@ def build_preset(kind: str, payload: dict) -> tuple[dict, str | None]:
             public_key = get_x25519_public_key(private_key)
         except Exception as exc:
             raise CorePresetError("Invalid REALITY private key") from exc
-        if not public_key:
-            raise CorePresetError("Cannot derive REALITY public key")
-        if provided := payload.get("public_key"):
-            if provided != public_key:
-                raise CorePresetError("REALITY public key does not match private key")
         short_ids = payload.get("short_ids", [])
-        if not isinstance(short_ids, list) or not short_ids or not all(
-            isinstance(sid, str) and len(sid) <= 16 and len(sid) % 2 == 0
-            and all(c in "0123456789abcdefABCDEF" for c in sid)
-            for sid in short_ids
-        ):
-            raise CorePresetError("REALITY requires valid hexadecimal short IDs")
         seed = payload.get("mldsa65_seed") or ""
         verify = payload.get("mldsa65_verify") or ""
-        if verify and not seed:
-            raise CorePresetError("ML-DSA65 verify requires matching seed")
+        validate_reality_material(
+            public_key, payload.get("public_key"), short_ids, has_seed=bool(seed), has_verify=bool(verify)
+        )
         if seed:
             validate_mldsa65_seed(seed)
         if verify:
@@ -58,25 +55,11 @@ def build_preset(kind: str, payload: dict) -> tuple[dict, str | None]:
     elif kind == "vless":
         decrypt = str(payload.get("decryption") or "").strip()
         encrypt = str(payload.get("encryption") or "").strip()
-        if not decrypt or decrypt == "none" or not encrypt or encrypt == "none":
-            raise CorePresetError("VLESS preset requires matching server decryption and client encryption")
-        if not (decrypt.startswith("mlkem768x25519plus.") and encrypt.startswith("mlkem768x25519plus.")):
-            raise CorePresetError("Unsupported VLESS Encryption handshake")
-        if decrypt.split(".")[1] != encrypt.split(".")[1]:
-            raise CorePresetError("VLESS encryption and decryption traffic modes must match")
-        if len(decrypt) > 8192 or len(encrypt) > 8192:
-            raise CorePresetError("VLESS encryption values exceed the limit")
+        validate_vless_pair(_vless_material_shape(decrypt), _vless_material_shape(encrypt))
         secret = {"decryption": decrypt}
         public = {"encryption": encrypt}
     elif kind == "routing":
-        routing = payload.get("routing")
-        if not isinstance(routing, dict) or not isinstance(routing.get("rules"), list):
-            raise CorePresetError("Routing preset requires a JSON object with routing.rules array")
-        # Only routing is managed: existing outbound definitions stay in core.
-        if len(json.dumps(routing).encode()) > 100000:
-            raise CorePresetError("Routing preset exceeds the size limit")
-        if any(key in routing for key in ("waylanePresetId",)):
-            raise CorePresetError("Routing preset cannot contain another preset reference")
+        routing = validate_preset_routing(payload.get("routing"))
         public = {"routing": routing}
         secret = None
     else:

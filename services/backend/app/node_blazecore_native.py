@@ -14,6 +14,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.blazecore_native_gate.application import NativeProfileEdit
+from app.blazecore_native_gate.domain import Compiled, Conflict, Current, Edit, InvalidDocument, Replacement
 from app.db.models import node_agent_blazecore_profiles, node_agent_registrations
 from app.node_blazecore_access import invalidate_blaze_billing, lock_running_blaze
 from app.node_blazecore_contract import BLAZE_MAX_GENERATION
@@ -436,73 +438,95 @@ async def read_native_editor(db: AsyncSession, node_uuid: str) -> dict:
             "publications": [item.model_dump() for item in publications]}
 
 
+class _NativeProfileStore:
+    def __init__(self, db: AsyncSession):
+        self.db = db
+        self.old = None
+
+    async def lock_running(self, node: str, generation: int):
+        return await lock_running_blaze(self.db, node, generation) is not None
+
+    async def capabilities(self, node: str):
+        return await self.db.scalar(select(node_agent_registrations.c.capabilities).where(
+            node_agent_registrations.c.node_uuid == node,
+        ))
+
+    async def lock_profile(self, node: str):
+        table = node_agent_blazecore_profiles
+        self.old = (await self.db.execute(select(table).where(table.c.node_uuid == node).with_for_update())
+                    ).mappings().one_or_none()
+        return Current(self.old["revision"], self.old["last_error"]) if self.old else None
+
+    async def reject_queued(self, node: str, generation: int):
+        from app.core_configs_catalog.apply_plan import reject_queued
+
+        await reject_queued(self.db, node, generation)
+
+    def has_document(self):
+        from app.core_configs_catalog.document import is_document_source
+
+        return bool(self.old and is_document_source(self.old.get("encrypted_native_config")))
+
+    def compile(self, edit: Edit):
+        ports = self.old["ports"] if self.old else {}
+        if edit.checked:
+            from app.core_configs_catalog.document import encode_source
+
+            names = validate_document_entries(edit.entries, ports)
+            return Compiled(names, encode_source(edit.entries))
+        names = validate_native_entries(edit.entries, ports)
+        protected = encrypt_private_key(json.dumps(
+            edit.entries, ensure_ascii=False, separators=(",", ":"), sort_keys=True, allow_nan=False,
+        )) if edit.entries else None
+        return Compiled(names, protected)
+
+    async def consume(self, edit: Edit, revision: int):
+        from app.core_configs_catalog.apply_plan import consume
+
+        return await consume(
+            self.db, edit.node, edit.operation_id, self.old, edit.entries, edit.source_config,
+            edit.source_revision, edit.generation, revision,
+        )
+
+    def compile_publications(self, edit: Edit):
+        validate_xhttp_publications(edit.entries, edit.publications)
+        return encode_xhttp_publications(edit.publications)
+
+    async def save(self, edit: Edit, replacement: Replacement, *, exists: bool):
+        table = node_agent_blazecore_profiles
+        fields = {"source_config_id": edit.source_config, "source_config_revision": replacement.source_revision,
+                  "revision": replacement.revision, "encrypted_native_config": replacement.native,
+                  "encrypted_xhttp_publications": replacement.publications,
+                  "xhttp_publications_revision": replacement.revision if replacement.publications else None,
+                  "native_summary": replacement.summary, "status": "pending", "last_error": None,
+                  "epoch": None, "native_generation": None, "reported_at": None, "updated_at": datetime.now(UTC)}
+        if exists:
+            await self.db.execute(update(table).where(table.c.node_uuid == edit.node).values(**fields))
+        else:
+            await self.db.execute(insert(table).values(node_uuid=edit.node, generation=edit.generation,
+                                                      host=None, ports={}, preset_id=None,
+                                                      certificate_revision=None, **fields))
+
+    async def invalidate_billing(self, node: str):
+        await invalidate_blaze_billing(self.db, node)
+
+    async def commit(self):
+        await self.db.commit()
+
+
 async def set_native_editor(
     db: AsyncSession, node_uuid: str, body: BlazeNativeEditorInput, *,
     source_config_id: str | None = None, source_config_revision: int | None = None,
     operation_id: str | None = None,
 ) -> dict:
-    if await lock_running_blaze(db, node_uuid, body.expected_generation) is None:
-        raise HTTPException(409, "Running managed BlazeCore required")
-    capabilities = await db.scalar(select(node_agent_registrations.c.capabilities).where(
-        node_agent_registrations.c.node_uuid == node_uuid
-    ))
-    required_capability = BLAZE_DOCUMENT_CAPABILITY if operation_id else BLAZE_NATIVE_CAPABILITY
-    if required_capability not in (capabilities or []):
-        raise HTTPException(409, "Node must support the requested native BlazeCore editor format")
-    table = node_agent_blazecore_profiles
-    old = (
-        (await db.execute(select(table).where(table.c.node_uuid == node_uuid).with_for_update()))
-        .mappings().one_or_none()
+    service = NativeProfileEdit(
+        _NativeProfileStore(db), BLAZE_MAX_GENERATION, BLAZE_DOCUMENT_CAPABILITY, BLAZE_NATIVE_CAPABILITY,
     )
-    revision = old["revision"] if old else 0
-    if revision != body.expected_revision or revision >= BLAZE_MAX_GENERATION:
-        raise HTTPException(409, "Reload the current BlazeCore profile revision")
-    from app.core_configs_catalog.apply_plan import consume, reject_queued
-    from app.core_configs_catalog.document import encode_source, is_document_source
-
-    await reject_queued(db, node_uuid, body.expected_generation)
-    if old and old["last_error"] in ("profile_uncertain", "profile_recovery_required"):
-        raise HTTPException(409, "Reconcile the current runtime before applying")
+    edit = Edit(node_uuid, body.expected_generation, body.expected_revision, body.entries, body.publications,
+                source_config_id, source_config_revision, operation_id)
     try:
-        if operation_id:
-            if source_config_id is None or source_config_revision is None:
-                raise HTTPException(409, "Configuration plan is incomplete")
-            names = validate_document_entries(body.entries, old["ports"] if old else {})
-            protected = encode_source(body.entries)
-            source_config_revision = await consume(
-                db, node_uuid, operation_id, old, body.entries, source_config_id,
-                source_config_revision, body.expected_generation, revision,
-            )
-        else:
-            if old and is_document_source(old.get("encrypted_native_config")):
-                raise HTTPException(409, "A document profile requires a checked configuration operation")
-            names = validate_native_entries(body.entries, old["ports"] if old else {})
-            protected = encrypt_private_key(json.dumps(
-                body.entries, ensure_ascii=False, separators=(",", ":"), sort_keys=True, allow_nan=False
-            )) if body.entries else None
-        validate_xhttp_publications(body.entries, body.publications)
-        protected_public = encode_xhttp_publications(body.publications)
-    except ValueError:
-        raise HTTPException(422, "Invalid or unavailable native BlazeCore configuration") from None
-    summary = {"listener_count": len(names), "names": names,
-               "ports": [int(entry["address"].rsplit(":", 1)[-1])
-                         for entry in body.entries if "name" in entry and "address" in entry]} if names else None
-    groups = sorted(entry["client_group"] for entry in body.entries if "client_group" in entry)
-    if groups:
-        summary = (summary or {"listener_count": 0, "names": [], "ports": []}) | {"groups": groups}
-    fields = dict(source_config_id=source_config_id, source_config_revision=source_config_revision,
-                  revision=revision + 1, encrypted_native_config=protected,
-                  encrypted_xhttp_publications=protected_public,
-                  xhttp_publications_revision=revision + 1 if protected_public else None,
-                  native_summary=summary, status="pending", last_error=None,
-                  epoch=None, native_generation=None, reported_at=None, updated_at=datetime.now(UTC))
-    if old:
-        await db.execute(update(table).where(table.c.node_uuid == node_uuid).values(**fields))
-    else:
-        await db.execute(insert(table).values(node_uuid=node_uuid, generation=body.expected_generation,
-                                              host=None, ports={}, preset_id=None,
-                                              certificate_revision=None, **fields))
-    await invalidate_blaze_billing(db, node_uuid)
-    await db.commit()
-    return {"generation": body.expected_generation, "revision": revision + 1,
-            "status": "pending", "native_summary": summary}
+        return await service.run(edit)
+    except Conflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except InvalidDocument as exc:
+        raise HTTPException(422, str(exc)) from None

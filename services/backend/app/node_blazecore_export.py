@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.blazecore_grants.domain import confirmed_grant
 from app.db.models import (
     Admin,
     AdminRole,
@@ -24,7 +25,6 @@ from app.models.subscription import SubscriptionInboundData, TCPTransportConfig,
 from app.node_blazecore_access import (
     BLAZE_ACCESS_CAPABILITY,
     blaze_credential_digest,
-    blaze_credentials,
     exact_uint64,
 )
 from app.node_blazecore_contract import blaze_image_prefix
@@ -51,18 +51,10 @@ def _credential(protocol: str, grant: dict) -> dict | None:
 
 
 def _confirmed_grant(row: dict, subject: UUID, now: datetime) -> dict | None:
-    capabilities = set(row["capabilities"] or [])
-    if not {BLAZE_ACCESS_CAPABILITY, BLAZE_PROFILE_CAPABILITY} <= capabilities:
-        return None
-    try:
-        if int(exact_uint64(row["lease_expires_at"])) <= int(now.timestamp()):
-            return None
-    except ValueError, TypeError:
-        return None
-    grant = blaze_credentials(subject, row["proxy_settings"], set(row["ports"] or {}))
-    if grant is None or blaze_credential_digest(grant) != row["confirmed_credential_digest"]:
-        return None
-    return grant
+    return confirmed_grant(
+        row, subject, now, required=frozenset({BLAZE_ACCESS_CAPABILITY, BLAZE_PROFILE_CAPABILITY}),
+        exact_counter=exact_uint64, digest=blaze_credential_digest,
+    )
 
 
 def _managed_tls_inbound(row: dict, node_uuid: str, protocol: str, port: int) -> SubscriptionInboundData:

@@ -2,7 +2,6 @@
 
 import hashlib
 import hmac
-import json
 import os
 from datetime import UTC, datetime
 
@@ -12,7 +11,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.tls import tls_bindings, tls_presets
+from app.db.tls import tls_bindings
 
 
 class TlsPresetError(ValueError):
@@ -77,54 +76,6 @@ def token_digest(token: str) -> str:
 
 def service_token_matches(token: str, expected_hash: str | None) -> bool:
     return bool(expected_hash and token.startswith("wltls_") and hmac.compare_digest(token_digest(token), expected_hash))
-
-
-def tls_inbounds(config: dict | str) -> list[str]:
-    if isinstance(config, str):
-        config = json.loads(config)
-    return [
-        inbound["tag"]
-        for inbound in config.get("inbounds", [])
-        if isinstance(inbound, dict)
-        and isinstance(inbound.get("tag"), str)
-        and (inbound.get("streamSettings") or {}).get("security") == "tls"
-    ]
-
-
-async def hydrate_tls_config(db: AsyncSession, raw_config: str, node_id: int, core_id: int) -> str:
-    """Expand only this node's bound TLS certificates immediately before its Start RPC.
-
-    The persistent core JSON and public API never contain decrypted private keys.
-    No bind means the original core is returned without any changes.
-    """
-    query = (
-        select(tls_bindings.c.inbound_tag, tls_presets.c.certificate_pem, tls_presets.c.encrypted_private_key)
-        .select_from(tls_bindings.join(tls_presets, tls_bindings.c.preset_id == tls_presets.c.id))
-        .where(tls_bindings.c.node_id == node_id, tls_bindings.c.core_id == core_id)
-    )
-    rows = (await db.execute(query)).all()
-    if not rows:
-        return raw_config
-    config = json.loads(raw_config)
-    indexed = {inbound.get("tag"): inbound for inbound in config.get("inbounds", []) if isinstance(inbound, dict)}
-    for tag, cert, encrypted_key in rows:
-        inbound = indexed.get(tag)
-        if not inbound:
-            raise TlsPresetError(f"Bound TLS inbound {tag!r} is missing")
-        stream = inbound.get("streamSettings") or {}
-        if stream.get("security") != "tls":
-            raise TlsPresetError(f"Bound TLS inbound {tag!r} is not configured for TLS")
-        tls_settings = stream.setdefault("tlsSettings", {})
-        # Explicit managed certificate replaces ad-hoc inline/file certificates
-        # only in this ephemeral, node-facing payload.
-        tls_settings["certificates"] = [
-            {
-                "certificate": cert.splitlines(),
-                "key": decrypt_private_key(encrypted_key).splitlines(),
-                "usage": "encipherment",
-            }
-        ]
-    return json.dumps(config, separators=(",", ":"))
 
 
 async def list_bindings(db: AsyncSession, preset_id: str) -> list[dict]:

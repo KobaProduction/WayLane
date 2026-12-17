@@ -143,7 +143,6 @@ def test_balancer_crud_and_member_existence_validation(tmp_path):
 
     from app.db.models import ProxyHost
     from app.routers.host_balancer import (
-        _check_members,
         create_balancer,
         delete_balancer,
         list_balancers,
@@ -165,7 +164,7 @@ def test_balancer_crud_and_member_existence_validation(tmp_path):
             ids = (await session.scalars(select(ProxyHost.id).order_by(ProxyHost.id))).all()
             assert len(ids) == 2
             with pytest.raises(HTTPException) as error:
-                await _check_members(session, [ids[0], max(ids) + 100])
+                await create_balancer(BalancerInput(name="missing member", host_ids=[ids[0], max(ids) + 100]), session, None)
             assert error.value.status_code == 422
             created = await create_balancer(
                 BalancerInput(name="Xray group", host_ids=ids), session, None,

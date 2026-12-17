@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.core_configs_catalog import application, repository
 from app.core_configs_catalog.domain import replace_native_operator_entry
 from app.db.base import Base
+from app.routers import core_catalog_fields_http as native_fields
 from app.routers.saved_core_configs import NativeEntryReplaceInput
 from tests.core_editor_fixtures import modern_draft, read_modern_entries
 
@@ -60,16 +61,16 @@ def test_saved_native_replacement_cas_preserves_group_refs_and_no_node_side_effe
             async with sessions() as db:
                 saved=await modern_draft(db,'Native protected replacement')
                 entries=fixture()
-                first=await application.append_saved_native_entries(db,saved['id'],1,entries)
+                first=await native_fields.append_saved_native_entries(db,saved['id'],1,entries)
                 assert first['revision']==2
                 patch={**entries[1], 'client_chains': [{"chain": [{"name": "edge-b", "address": "replacement.example.org:443",
                     "protocol": {"type":"reality","public_key":"replacement-public",
                       "sni_hostname":"replacement.example.org", "protocol":{"type":"vless","user_id":str(uuid4())}}}]}],
                        'default':'edge-b'}
-                rewritten=await application.replace_saved_native_entry(db,saved['id'],2,'group','reality-egress',patch)
+                rewritten=await native_fields.replace_saved_native_entry(db,saved['id'],2,'group','reality-egress',patch)
                 assert rewritten['revision']==3
                 with pytest.raises(application.SavedConfigurationError):
-                    await application.replace_saved_native_entry(db,saved['id'],2,'group','reality-egress',patch)
+                    await native_fields.replace_saved_native_entry(db,saved['id'],2,'group','reality-egress',patch)
                 row=await repository.saved_row(db,saved['id'])
                 assert 'replacement-public' not in row['encrypted_native_config']
                 actual=read_modern_entries(row['encrypted_native_config'])

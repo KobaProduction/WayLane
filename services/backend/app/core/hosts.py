@@ -13,6 +13,8 @@ from app.core.manager import core_manager
 from app.db import GetDB
 from app.db.crud.host import get_host_by_id, get_hosts, upsert_inbounds
 from app.db.models import ProxyHostSecurity
+from app.host_catalog.application import HostConfigPreparation
+from app.host_catalog.domain import HostConfigPreparationFailed, HostRenderCandidate
 from app.models.host import (
     BaseHost,
     FinalMask,
@@ -544,6 +546,50 @@ async def _prepare_subscription_inbound_data(
     )
 
 
+class _HostSubscriptionPreparation:
+    def __init__(self, db: AsyncSession, host: BaseHost, logger) -> None:
+        self.db = db
+        self.host = host
+        self.logger = logger
+        self._download = None
+
+    def download_reference(self) -> int | None:
+        transport = self.host.transport_settings
+        return transport.xhttp_settings.download_settings if transport and transport.xhttp_settings else None
+
+    async def lookup_download(self, reference: int) -> HostRenderCandidate | None:
+        self._download = await get_host_by_id(self.db, reference)
+        if self._download is None:
+            return None
+        return HostRenderCandidate(self._download.inbound_tag, self._download.is_disabled)
+
+    def warn_unavailable_download(self, reference: int) -> None:
+        self.logger.warning(
+            f'Download host "{reference}" of host "{self.host.id}" is missing or its inbound is gone, '
+            "serving the host without it"
+        )
+
+    async def prepare_download(self, reference: int) -> SubscriptionInboundData | None:
+        try:
+            return await _prepare_subscription_inbound_data(BaseHost.model_validate(self._download))
+        except Exception as exc:
+            self.logger.warning(
+                f'Download host "{reference}" of host "{self.host.id}" is invalid, serving the host without it: {exc!r}'
+            )
+            return None
+
+    async def prepare_host(
+        self, downstream: SubscriptionInboundData | None, *, omit_download_settings: bool
+    ) -> SubscriptionInboundData:
+        try:
+            return await _prepare_subscription_inbound_data(
+                self.host, downstream, omit_download_settings=omit_download_settings
+            )
+        except Exception as exc:
+            self.logger.error(f'Skipping host "{self.host.id}", its subscription settings cannot be prepared: {exc!r}')
+            raise HostConfigPreparationFailed from exc
+
+
 class HostManager:
     # setup() trusts a stored snapshot of prepared hosts over the DB. Bump the key when a release changes
     # what unchanged hosts prepare to, so NATS installs rebuild instead of serving the old data.
@@ -680,45 +726,11 @@ class HostManager:
     async def _prepare_host_entry(
         self, db: AsyncSession, host: BaseHost, inbounds_list: list[str]
     ) -> tuple[int, SubscriptionInboundData] | None:
-        if host.is_disabled or (host.inbound_tag not in inbounds_list):
-            return None
-
-        # Handle downstream for xhttp. Without a usable (existing, enabled, served) download host,
-        # clients use this host both ways: the inbound's own downloadSettings only apply to hosts without one.
-        downstream_data = None
-        has_download_host = False
-        if (
-            host.transport_settings
-            and host.transport_settings.xhttp_settings
-            and (ds_host := host.transport_settings.xhttp_settings.download_settings)
-        ):
-            has_download_host = True
-            downstream = await get_host_by_id(db, ds_host)
-            if downstream is None or downstream.inbound_tag not in inbounds_list:
-                self._logger.warning(
-                    f'Download host "{ds_host}" of host "{host.id}" is missing or its inbound is gone, '
-                    "serving the host without it"
-                )
-            elif not downstream.is_disabled:
-                try:
-                    downstream_base = BaseHost.model_validate(downstream)
-                    downstream_data = await _prepare_subscription_inbound_data(downstream_base)
-                except Exception as exc:
-                    self._logger.warning(
-                        f'Download host "{ds_host}" of host "{host.id}" is invalid, serving the host without it: {exc!r}'
-                    )
-
-        try:
-            subscription_data = await _prepare_subscription_inbound_data(
-                host, downstream_data, omit_download_settings=has_download_host and downstream_data is None
-            )
-        except Exception as exc:
-            # One broken host must not abort a full refresh or the startup rebuild
-            self._logger.error(f'Skipping host "{host.id}", its subscription settings cannot be prepared: {exc!r}')
-            return None
-
-        # Return subscription data directly
-        return host.id, subscription_data
+        source = _HostSubscriptionPreparation(db, host, self._logger)
+        prepared = await HostConfigPreparation(source).prepare(
+            HostRenderCandidate(host.inbound_tag, host.is_disabled), inbounds_list
+        )
+        return (host.id, prepared.config) if prepared is not None else None
 
     async def add_host(self, db: AsyncSession, host: BaseHost):
         await self.add_hosts(db, [host])

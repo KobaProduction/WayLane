@@ -12,9 +12,11 @@ from app import node_binary_control as control
 from app.db.base import Base
 from app.db.models import node_agent_registrations, node_shared_registry_credentials
 from app.node_image_repositories import GHCR_NODE_REPOSITORY
-from app.node_operations import NodeOperationInput, queue_node_operation
-from app.node_registry_settings import RegistryUpdate, public_registry_list, save_node_registry, transport_registry
+from app.node_operations import NodeOperationInput
+from app.node_registry_settings import RegistryUpdate, transport_registry
 from app.node_shared_ghcr import SharedGHCRWrite, clear_shared_ghcr, save_shared_ghcr, shared_ghcr_metadata
+from app.routers.node_lifecycle_http import queue_node_operation
+from app.routers.node_oci_settings_http import public_registry_list, save_node_registry
 from app.routers.node_registry import create_classic_node
 
 IMAGE = GHCR_NODE_REPOSITORY + "@sha256:" + "a" * 64
@@ -82,11 +84,20 @@ def test_ghcr_token_write_only_and_node_wss_fallback(tmp_path, monkeypatch):
 def test_discovery_rotation_and_settings_are_one_way(tmp_path):
     import secrets
     from uuid import uuid4
+
     from fastapi import HTTPException
     from starlette.requests import Request
+
     from app.routers.node_registry import (
-        InvitationInput, InvitationSettings, InvitationRotate, Enrollment,
-        create_invitation, update_invitation, rotate_invitation, list_invitations, enroll,
+        Enrollment,
+        InvitationInput,
+        InvitationRotate,
+        InvitationSettings,
+        create_invitation,
+        enroll,
+        list_invitations,
+        rotate_invitation,
+        update_invitation,
     )
     async def run():
         engine=create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/discovery.db")

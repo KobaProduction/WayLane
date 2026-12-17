@@ -411,15 +411,6 @@ class BulkSubscriptionsSelection(BaseModel):
         return ListValidator.not_null_list(v, "subscription")
 
 
-class BulkSubscriptionsSetOwner(BulkSubscriptionsSelection):
-    admin_username: str
-
-    @field_validator("admin_username", check_fields=False)
-    @classmethod
-    def validate_admin_username(cls, v):
-        return SubscriptionValidator.validate_username(v)
-
-
 class ModifySubscriptionByTemplate(BaseModel):
     subscription_template_id: int
     note: str | None = Field(max_length=500, default=None)

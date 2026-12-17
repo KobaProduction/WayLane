@@ -10,12 +10,14 @@ from app import on_shutdown, scheduler
 from app.db import GetDB
 from app.db.models import NotificationReminder
 from app.models.settings import Webhook, WebhookInfo
-from app.notification.nats_queue import NotificationDelivery
+from app.notification.nats_queue import NotificationDelivery, NotificationQueue
 from app.notification.queue_manager import (
     WebhookNotification,
     get_webhook_queue,
     shutdown_webhook_queue,
 )
+from app.notification_delivery.application import collect_due_webhooks, dispatch_webhooks
+from app.notification_delivery.domain import WebhookEnvelope, WebhookRetryPolicy
 from app.settings import webhook_settings
 from app.utils.http_client import create_outbound_http_session
 from app.utils.logger import get_logger
@@ -42,52 +44,86 @@ async def _send_webhook(client: aiohttp.ClientSession, webhook: WebhookInfo, pay
     return False
 
 
+def _queue_payload(envelope: WebhookEnvelope) -> dict:
+    return {"type": "webhook", "payload": envelope.payload, "send_at": envelope.send_at,
+            "tries": envelope.tries, "pending_webhooks": envelope.pending_webhooks}
+
+
+class _WebhookReservation:
+    def __init__(self, delivery: NotificationDelivery):
+        self.delivery = delivery
+
+    async def prepare(self, envelope: WebhookEnvelope) -> bool:
+        try:
+            await self.delivery.prepare(_queue_payload(envelope))
+        except asyncio.QueueFull:
+            return False
+        return True
+
+    async def release(self, delay: float) -> None:
+        await self.delivery.release(delay=delay)
+
+    async def retry(self, envelope: WebhookEnvelope, delay: float) -> None:
+        await self.delivery.retry(_queue_payload(envelope), delay=delay)
+
+    async def ack(self) -> None:
+        await self.delivery.ack()
+
+
+class _WebhookDispatch:
+    def __init__(self, client: aiohttp.ClientSession, destinations: dict[str, WebhookInfo]):
+        self.client = client
+        self.destinations = destinations
+
+    async def send(self, destination: str, payloads: list[dict]) -> bool:
+        return await _send_webhook(self.client, self.destinations[destination], payloads)
+
+    def now(self) -> float:
+        return dt.now(UTC).timestamp()
+
+    def capacity_deferred(self) -> None:
+        logger.warning("Deferring webhook notification until retry capacity is available")
+
+    def attempts_exhausted(self, count: int) -> None:
+        logger.warning("Webhook notification exhausted its delivery attempts for %s destinations", count)
+
+
+class _WebhookIntake:
+    def __init__(self, queue: NotificationQueue, reservations: AsyncExitStack) -> None:
+        self.queue = queue
+        self.reservations = reservations
+
+    async def reserve(self) -> NotificationDelivery | None:
+        delivery = await self.queue.dequeue(timeout=1)
+        if delivery is not None:
+            await self.reservations.enter_async_context(delivery)
+        return delivery
+
+    def decode(self, delivery: NotificationDelivery) -> WebhookEnvelope | None:
+        try:
+            item = WebhookNotification.model_validate(delivery.data)
+        except ValidationError:
+            return None
+        return WebhookEnvelope(item.payload, item.send_at, item.tries, item.pending_webhooks)
+
+    async def ack(self, delivery: NotificationDelivery, *, malformed: bool = False) -> None:
+        if malformed:
+            logger.error("Discarding malformed webhook notification")
+        await delivery.ack()
+
+    async def release(self, delivery: NotificationDelivery, delay: float) -> None:
+        await delivery.release(delay=delay)
+
+
 async def _send_batch(
-    client: aiohttp.ClientSession, settings: Webhook, batch: list[tuple[NotificationDelivery, WebhookNotification]]
+    client: aiohttp.ClientSession, settings: Webhook, batch: list[tuple[NotificationDelivery, WebhookEnvelope]]
 ):
     webhooks = {webhook.url: webhook for webhook in settings.webhooks}
-    pending = {}
-    prepared = []
-    for delivery, notification in batch:
-        targets = notification.pending_webhooks
-        pending[delivery] = set(webhooks if targets is None else targets).intersection(webhooks)
-        if pending[delivery]:
-            notification = notification.model_copy(update={"pending_webhooks": sorted(pending[delivery])})
-            try:
-                await delivery.prepare(notification.model_dump())
-            except asyncio.QueueFull:
-                logger.warning("Deferring webhook notification until retry capacity is available")
-                await delivery.release(delay=max(settings.timeout, 1))
-                continue
-        prepared.append((delivery, notification))
-    batch = prepared
-
-    async def send_one(url):
-        payloads = [notification.payload for delivery, notification in batch if url in pending[delivery]]
-        if payloads and await _send_webhook(client, webhooks[url], payloads):
-            for delivery, _ in batch:
-                pending[delivery].discard(url)
-
-    # Limit both live requests and tasks even with many configured destinations.
-    urls = list(webhooks)
-    for start in range(0, len(urls), WEBHOOK_CONCURRENCY):
-        async with asyncio.TaskGroup() as tasks:
-            for url in urls[start : start + WEBHOOK_CONCURRENCY]:
-                tasks.create_task(send_one(url))
-
-    retry_at = dt.now(UTC).timestamp() + settings.timeout
-    for delivery, notification in batch:
-        failed = pending[delivery]
-        if failed and notification.tries + 1 < settings.recurrent:
-            retry = notification.model_copy(
-                update={"pending_webhooks": sorted(failed), "tries": notification.tries + 1, "send_at": retry_at}
-            )
-            # Persist failed destinations before acknowledging the original.
-            await delivery.retry(retry.model_dump(), delay=settings.timeout)
-        else:
-            if failed:
-                logger.warning("Webhook notification exhausted its delivery attempts for %s destinations", len(failed))
-            await delivery.ack()
+    reservations = [(_WebhookReservation(delivery), envelope) for delivery, envelope in batch]
+    await dispatch_webhooks(
+        reservations, list(webhooks), WebhookRetryPolicy(settings.timeout, settings.recurrent),
+        _WebhookDispatch(client, webhooks), concurrency=WEBHOOK_CONCURRENCY,
+    )
 
 
 async def send_notifications():
@@ -100,31 +136,13 @@ async def send_notifications():
     async with create_outbound_http_session(proxy=settings.proxy_url or None) as client:
         for _ in range(MAX_BATCHES_PER_RUN):
             async with AsyncExitStack() as reservations:
-                batch = []
-                exhausted = False
-                for _ in range(BATCH_SIZE):
-                    delivery = await queue.dequeue(timeout=1)
-                    if delivery is None:
-                        exhausted = True
-                        break
-                    await reservations.enter_async_context(delivery)
-                    try:
-                        notification = WebhookNotification.model_validate(delivery.data)
-                    except ValidationError:
-                        logger.error("Discarding malformed webhook notification")
-                        await delivery.ack()
-                        continue
-                    if notification.tries >= settings.recurrent:
-                        await delivery.ack()
-                        continue
-                    delay = notification.send_at - dt.now(UTC).timestamp()
-                    if delay > 0:
-                        await delivery.release(delay=delay)
-                        continue
-                    batch.append((delivery, notification))
-                if batch:
-                    await _send_batch(client, settings, batch)
-                if exhausted:
+                batch = await collect_due_webhooks(
+                    _WebhookIntake(queue, reservations), max_reads=BATCH_SIZE,
+                    attempts=settings.recurrent, clock=lambda: dt.now(UTC).timestamp(),
+                )
+                if batch.ready:
+                    await _send_batch(client, settings, batch.ready)
+                if batch.exhausted:
                     break
 
 

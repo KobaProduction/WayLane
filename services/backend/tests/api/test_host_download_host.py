@@ -214,6 +214,60 @@ def test_bulk_disable_download_host_drops_it_from_parent(download_pair):
     assert _download_addresses(pair.user["url"]) == ["download.example.com"]
 
 
+def test_bulk_download_host_toggle_is_idempotent_and_rejects_missing_selection(download_pair):
+    pair = download_pair
+    host_id = pair.download["id"]
+    endpoint = "/api/hosts/bulk/disable"
+
+    response = client.post(endpoint, headers=pair.headers, json={"ids": [host_id, 2_147_483_647]})
+    assert response.status_code == status.HTTP_404_NOT_FOUND, response.text
+    assert _download_addresses(pair.user["url"]) == ["download.example.com"]
+
+    response = client.post(endpoint, headers=pair.headers, json={"ids": [host_id]})
+    assert response.status_code == status.HTTP_200_OK, response.text
+    assert response.json() == {"hosts": [str(host_id)], "count": 1}
+    assert _download_addresses(pair.user["url"]) == []
+
+    response = client.post(endpoint, headers=pair.headers, json={"ids": [host_id]})
+    assert response.status_code == status.HTTP_200_OK, response.text
+    assert response.json() == {"hosts": [], "count": 0}
+    assert _download_addresses(pair.user["url"]) == []
+
+
+def test_host_balancer_crud_preserves_membership_checks_and_prevents_orphaning(download_pair):
+    pair = download_pair
+    base = "/api/host-balancers"
+    parent_id, download_id = pair.parent["id"], pair.download["id"]
+    payload = {"name": f"  Balancer {parent_id}  ", "host_ids": [download_id, parent_id], "strategy": "leastPing"}
+    invalid = client.post(base, headers=pair.headers, json={**payload, "host_ids": [parent_id, 2_147_483_647]})
+    assert invalid.status_code == 422, invalid.text
+
+    created = client.post(base, headers=pair.headers, json=payload)
+    assert created.status_code == status.HTTP_201_CREATED, created.text
+    result = created.json()
+    item = f"{base}/{result['id']}"
+    try:
+        assert result["name"] == payload["name"].strip()
+        assert result["host_ids"] == payload["host_ids"]
+        conflict = client.post(base, headers=pair.headers, json=payload)
+        assert conflict.status_code == status.HTTP_409_CONFLICT, conflict.text
+        protected = client.delete(f"/api/host/{parent_id}", headers=pair.headers)
+        assert protected.status_code == status.HTTP_409_CONFLICT, protected.text
+        assert "Xray balancer" in protected.json()["detail"]
+
+        updated = client.put(item, headers=pair.headers, json={**payload, "probe_interval": 90, "hide_members": True})
+        assert updated.status_code == status.HTTP_200_OK, updated.text
+        assert updated.json()["probe_interval"] == 90
+        listed = client.get(base, headers=pair.headers)
+        assert listed.status_code == status.HTTP_200_OK, listed.text
+        assert any(row["id"] == result["id"] and row["hide_members"] for row in listed.json())
+    finally:
+        deleted = client.delete(item, headers=pair.headers)
+        assert deleted.status_code == status.HTTP_204_NO_CONTENT, deleted.text
+    missing = client.delete(item, headers=pair.headers)
+    assert missing.status_code == status.HTTP_404_NOT_FOUND, missing.text
+
+
 def test_disable_download_host_by_edit_drops_it_from_parent(download_pair):
     pair = download_pair
     download = {key: value for key, value in pair.download.items() if key != "id"}

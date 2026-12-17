@@ -1,12 +1,23 @@
 import asyncio
+from collections.abc import Awaitable
 from typing import NamedTuple
 
-from sqlalchemy import select
-
 from app import notification
-from app.core.hosts import host_manager
 from app.core.live_update import node_facing, only_live_parts_changed
 from app.core.manager import core_manager
+from app.core_deletion.adapters import SqlCoreAssignmentReader
+from app.core_deletion.application import CoreDeletionGuard
+from app.core_deletion.domain import CoreDeletionProtected, CoreDeletionSelectionIncomplete, CoreStillAssigned
+from app.core_mutation.adapters import SqlCoreEditConstraints
+from app.core_mutation.application import CoreEditAdmission
+from app.core_mutation.domain import CoreEditConflict, CorePresetProjectionRejected
+from app.core_wireguard_deployment.adapters import (
+    SqlWireGuardSubnetInventory,
+    reconcile_wireguard_core_change,
+    wireguard_layout,
+)
+from app.core_wireguard_deployment.application import WireGuardDeployment
+from app.core_wireguard_deployment.domain import WireGuardSubnetRejected
 from app.db import AsyncSession
 from app.db.crud.core import (
     create_core_config,
@@ -17,16 +28,11 @@ from app.db.crud.core import (
     remove_cores,
     reorder_core_configs,
 )
-from app.db.crud.host import get_hosts
-from app.db.crud.subscription import get_subscriptions_by_uuid_batch
 from app.db.crud.wireguard import (
     ensure_wireguard_subnet_pools,
-    get_wg_cores,
-    reconcile_wireguard_subnets,
     wg_core_interfaces,
-    wg_core_subnets,
 )
-from app.db.models import CoreType, node_agent_xray_desired
+from app.host_catalog.adapters import refresh_all_hosts_from_store
 from app.models.admin import AdminDetails
 from app.models.core import (
     BulkCoreSelection,
@@ -41,7 +47,6 @@ from app.models.core import (
 )
 from app.models.reality_scan import RealityScanRequest, RealityScanResult
 from app.operation import BaseOperation
-from app.subscription_delivery import sync_subscriptions
 from app.utils.logger import get_logger
 from app.utils.reality_scan import RealityScanError, scan_reality_target
 
@@ -62,47 +67,17 @@ class CoreOperation(BaseOperation):
         logger.info('Core configs reordered by admin "%s"', admin.username)
 
     async def _refresh_hosts_from_db(self, db: AsyncSession) -> None:
-        db_hosts = await get_hosts(db=db)
-        await host_manager.add_hosts(db, db_hosts)
+        await refresh_all_hosts_from_store(db)
 
     async def _validate_wireguard_subnet(
         self, db: AsyncSession, core: CoreCreate, *, exclude_core_id: int | None
     ) -> None:
-        """WG cores need at least one client subnet (v4 and/or v6). Overlapping subnets
-        are rejected; identical CIDRs may be shared across cores (one allocation namespace)."""
-        interfaces = wg_core_interfaces(core)
-        subnets = [subnet for config in interfaces for subnet in wg_core_subnets(config)]
-        if interfaces and not subnets:
-            await self.raise_error(message="WireGuard core needs an IPv4 or IPv6 interface address", code=400, db=db)
-        previous_subnets = []
-        for config in interfaces:
-            for subnet in wg_core_subnets(config):
-                for other_subnet in previous_subnets:
-                    if subnet != other_subnet and subnet.overlaps(other_subnet):
-                        await self.raise_error(
-                            message=f"WireGuard subnet {subnet} overlaps {other_subnet} in the same core",
-                            code=400,
-                            db=db,
-                        )
-            previous_subnets.extend(wg_core_subnets(config))
-        if not subnets:
-            return
-        for other in await get_wg_cores(db):
-            if other.id == exclude_core_id:
-                continue
-            for subnet in subnets:
-                for other_subnet in (net for config in wg_core_interfaces(other) for net in wg_core_subnets(config)):
-                    if other_subnet == subnet:
-                        continue
-                    if subnet.overlaps(other_subnet):
-                        await self.raise_error(
-                            message=(
-                                f"WireGuard subnet {subnet} overlaps {other_subnet} "
-                                f"of core '{other.name}' — use the identical CIDR or a disjoint subnet"
-                            ),
-                            code=400,
-                            db=db,
-                        )
+        try:
+            await WireGuardDeployment(SqlWireGuardSubnetInventory(db)).validate(
+                wireguard_layout(core), exclude_core_id=exclude_core_id
+            )
+        except WireGuardSubnetRejected as exc:
+            await self.raise_error(message=str(exc), code=400, db=db)
 
     async def _ensure_wireguard_pools(self, db: AsyncSession) -> None:
         """Create pool rows for WG namespaces without scanning users (O(subnets))."""
@@ -111,11 +86,7 @@ class CoreOperation(BaseOperation):
 
     async def _reconcile_wireguard(self, db: AsyncSession) -> None:
         """Fix pool rows and user peer IPs after a WG core change, then resync changed users."""
-        changed_ids = await reconcile_wireguard_subnets(db)
-        await db.commit()
-        if changed_ids:
-            users = await get_subscriptions_by_uuid_batch(db, changed_ids, load_admin_role=True)
-            await sync_subscriptions(users)
+        await reconcile_wireguard_core_change(db)
 
     async def scan_reality_target(self, request: RealityScanRequest) -> RealityScanResult:
         try:
@@ -172,47 +143,16 @@ class CoreOperation(BaseOperation):
     ) -> CoreModification:
         db_core = await self.get_validated_core_config(db, core_id)
         was_wg = bool(wg_core_interfaces(db_core))
-        if modified_core.type not in (None, db_core.type):
-            # An active autonomous Node references this saved Xray profile.
-            # Editing its contents is allowed, but converting it into a
-            # different Core type would invalidate the WSS desired binding.
-            await self._ensure_editor_core_not_bound(db, [core_id])
-            from app.db.core_presets import core_preset_bindings
-
-            bound = (
-                await db.execute(
-                    select(core_preset_bindings.c.id).where(core_preset_bindings.c.core_id == core_id).limit(1)
-                )
-            ).first()
-            if bound:
-                await self.raise_error(
-                    "Cannot change core backend type while managed Xray presets are attached",
-                    409,
-                    db=db,
-                )
-        # Managed core presets always own their target fields. Admin edits
-        # cannot accidentally put REALITY/VLESS secrets back into core JSON.
-        if modified_core.type in (None, db_core.type) and db_core.type in (None, CoreType.xray):
-            from app.operation.core_presets import project_bound_core_config
-
-            try:
-                modified_core = modified_core.model_copy(
-                    update={"config": await project_bound_core_config(db, core_id, modified_core.config)}
-                )
-            except ValueError as exc:
-                await self.raise_error(message=str(exc), code=422, db=db)
-        # A saved profile may be assigned to multiple autonomous Nodes, each
-        # owning explicit managed subscription inbounds. Never persist an edit
-        # that would replace those generated clients with manual credentials.
-        from app.node_subscription_desired import (
-            ManagedSubscriptionError,
-            ensure_assigned_editor_core_compatible,
-        )
-
         try:
-            await ensure_assigned_editor_core_compatible(db, core_id, modified_core.config)
-        except ManagedSubscriptionError as exc:
+            config = await CoreEditAdmission(SqlCoreEditConstraints(db)).prepare(
+                core_id, db_core.type, modified_core.type, modified_core.config
+            )
+        except CorePresetProjectionRejected as exc:
+            await self.raise_error(message=str(exc), code=422, db=db)
+        except CoreEditConflict as exc:
             await self.raise_error(message=str(exc), code=409, db=db)
+        if config is not modified_core.config:
+            modified_core = modified_core.model_copy(update={"config": config})
         # What nodes run now, read before update_core replaces it.
         before = node_facing(await core_manager.get_core(db_core.id))
         try:
@@ -247,18 +187,19 @@ class CoreOperation(BaseOperation):
 
         return CoreModification(core, only_live_parts_changed(before, node_facing(validated_core)))
 
-    async def _ensure_editor_core_not_bound(self, db: AsyncSession, core_ids: list[int]) -> None:
-        """Never delete a profile referenced by an autonomous Node desired state."""
-        if core_ids and (await db.execute(select(node_agent_xray_desired.c.node_uuid).where(
-            node_agent_xray_desired.c.source_core_id.in_(core_ids)).limit(1))).first():
-            await self.raise_error(
-                "Core is assigned to an autonomous Node; apply another profile first", 409, db=db)
+    async def _check_delete_admission(self, db: AsyncSession, admission: Awaitable[None]) -> None:
+        try:
+            await admission
+        except CoreDeletionSelectionIncomplete as exc:
+            await self.raise_error(str(exc), 404)
+        except CoreDeletionProtected as exc:
+            await self.raise_error(str(exc), 403)
+        except CoreStillAssigned as exc:
+            await self.raise_error(str(exc), 409, db=db)
 
     async def delete_core(self, db: AsyncSession, core_id: int, admin: AdminDetails) -> None:
-        if core_id == 1:
-            return await self.raise_error(message="Cannot delete default core config", code=403)
-
-        await self._ensure_editor_core_not_bound(db, [core_id])
+        guard = CoreDeletionGuard(SqlCoreAssignmentReader(db))
+        await self._check_delete_admission(db, guard.admit_single(core_id))
         db_core = await self.get_validated_core_config(db, core_id)
         was_wg = bool(wg_core_interfaces(db_core))
 
@@ -280,17 +221,9 @@ class CoreOperation(BaseOperation):
         ids_list = list(bulk_cores.ids)
         db_cores_list, _ = await get_core_configs(db, CoreListQuery(ids=ids_list, limit=len(ids_list)))
 
-        found_ids = {c.id for c in db_cores_list}
-        missing = set(ids_list) - found_ids
-        if missing:
-            await self.raise_error(message="Core not found", code=404)
-
-        for db_core in db_cores_list:
-            if db_core.id == 1:
-                await self.raise_error(message="Cannot delete default core config", code=403)
-
         core_ids = [c.id for c in db_cores_list]
-        await self._ensure_editor_core_not_bound(db, core_ids)
+        guard = CoreDeletionGuard(SqlCoreAssignmentReader(db))
+        await self._check_delete_admission(db, guard.admit_bulk(ids_list, core_ids))
         core_names = [c.name for c in db_cores_list]
         any_wg = any(wg_core_interfaces(c) for c in db_cores_list)
 

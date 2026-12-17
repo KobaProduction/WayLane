@@ -1,9 +1,10 @@
 from datetime import datetime as dt
-from enum import Enum, IntEnum, StrEnum
+from enum import Enum, StrEnum
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.admin_access.domain.grants import PermissionScope
 from app.models.settings import HWIDSettings
 from app.models.validators import ListValidator
 
@@ -16,14 +17,6 @@ class HWIDMode(StrEnum):
 
 class RoleHWIDSettings(HWIDSettings):
     mode: HWIDMode = Field(default=HWIDMode.USE_GLOBAL)
-
-
-class PermissionScope(IntEnum):
-    """Scope for user-resource permissions. Stored as int in JSON for efficiency."""
-
-    NONE = 0  # explicitly denied
-    OWN = 1  # only own users (user.admin_id == admin.id)
-    ALL = 2  # all users regardless of owner
 
 
 # Action value: True = allowed (no scope), {"scope": N} = scoped, None/missing = denied

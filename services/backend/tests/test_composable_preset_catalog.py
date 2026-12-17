@@ -14,8 +14,8 @@ from fastapi import HTTPException
 from sqlalchemy import insert, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.composable_presets import application, repository
-from app.composable_presets.domain import CompositionError
+from app.composable_presets import adapters as application, repository
+from app.composable_presets.domain import CompositionError, PresetConflict
 from app.db.base import Base
 from app.db.composable_presets import composable_preset_blocks
 from app.db.tls import tls_presets
@@ -122,12 +122,12 @@ def test_catalog_preserves_nested_secrets_while_reporting_transitive_tls_rotatio
                 renamed = await application.replace_block(db, user["id"], 1, name="Proxy account",
                     kind="proxy-user", engine="any", document={"user": "local-qa", "pass": "rotated-private-password"})
                 assert renamed["revision"] == 2
-                with pytest.raises(application.PresetConflict):
+                with pytest.raises(PresetConflict):
                     await application.replace_block(db, user["id"], 1, name="Proxy account",
                         kind="proxy-user", engine="any", document={"pass": "stale"})
                 assert (await application.resolve_for_node(db, f"%preset:block:{layered['id']}%", "xray"))["accounts"] == [
                     {"user": "local-qa", "pass": "rotated-private-password"}]
-                with pytest.raises(application.PresetConflict, match="used"):
+                with pytest.raises(PresetConflict, match="used"):
                     await application.remove_block(db, user["id"], 2)
                 with pytest.raises(CompositionError, match="support"):
                     await application.create_block(db, name="Cross-engine misuse", kind="invalid",

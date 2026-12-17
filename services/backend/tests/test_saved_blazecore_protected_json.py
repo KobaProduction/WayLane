@@ -11,7 +11,8 @@ from cryptography.fernet import Fernet
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.composable_presets import application as presets
+from app.composable_presets import adapters as presets
+from app.core_catalog_bindings.adapters import attach
 from app.core_configs_catalog import application as cores, repository as saved_repository
 from app.core_configs_catalog.native_json_view import (
     MARKER,
@@ -19,7 +20,8 @@ from app.core_configs_catalog.native_json_view import (
     apply_protected_json_document,
     protected_json_document,
 )
-from app.core_configs_catalog.preset_bindings import attach, compiled_saved_entries
+from app.core_configs_catalog.preset_bindings import compiled_saved_entries
+from app.core_editor_draft import adapters as draft_editor
 from app.db.base import Base
 from app.routers.saved_core_configs import ProtectedNativeJsonInput
 from tests.core_editor_fixtures import append_modern_entries, modern_draft, read_modern_entries
@@ -202,14 +204,14 @@ def test_guarded_saved_core_json_revisioned_and_bound_preset_is_not_overwritten(
                 assert view["revision"] == 2
                 assert view["mode"] == "protected-json"
                 assert "synthetic-private-password" not in json.dumps(view)
-                unchanged = await cores.update_saved_protected_json(db, identifier, 2, view["document"])
+                unchanged = await draft_editor.update_saved_protected_json(db, identifier, 2, view["document"])
                 assert unchanged == {"id": identifier, "name": "Native guarded JSON", "revision": 2, "unchanged": True}
                 edited = deepcopy(view["document"])
                 edited["inbounds"]["office-socks"]["protocol"]["password"] = "new-synthetic-password"
-                updated = await cores.update_saved_protected_json(db, identifier, 2, edited)
+                updated = await draft_editor.update_saved_protected_json(db, identifier, 2, edited)
                 assert updated["revision"] == 3
                 with pytest.raises(cores.SavedConfigurationError, match="changed"):
-                    await cores.update_saved_protected_json(db, identifier, 2, edited)
+                    await draft_editor.update_saved_protected_json(db, identifier, 2, edited)
                 row = await saved_repository.saved_row(db, identifier)
                 assert "new-synthetic-password" not in row["encrypted_native_config"]
                 assert "unknown-future-secret" not in row["encrypted_native_config"]
@@ -224,7 +226,7 @@ def test_guarded_saved_core_json_revisioned_and_bound_preset_is_not_overwritten(
                 edited = deepcopy(snapshot["document"])
                 edited["inbounds"]["office-socks"]["protocol"]["password"] = "illegal-direct-overwrite"
                 with pytest.raises(cores.SavedConfigurationError, match="Protected preset target"):
-                    await cores.update_saved_protected_json(db, identifier, 4, edited)
+                    await draft_editor.update_saved_protected_json(db, identifier, 4, edited)
                 await db.rollback()
                 row = await saved_repository.saved_row(db, identifier)
                 private = await compiled_saved_entries(db, row, document_v1=True)

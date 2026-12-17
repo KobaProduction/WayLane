@@ -5,6 +5,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 
 from app import notification
+from app.admin_access.application.sessions import issue_password_token
+from app.admin_access.domain.sessions import DisabledAccount, PasswordRejected
 from app.db import AsyncSession, get_db
 from app.models.admin import (
     AdminCreate,
@@ -16,6 +18,7 @@ from app.models.admin import (
     AdminsSimpleResponse,
     AdminStatus,
     AdminUsageQuery,
+    AdminValidationResult,
     BulkAdminsActionResponse,
     BulkAdminSelection,
     RemoveAdminsResponse,
@@ -40,25 +43,46 @@ router = APIRouter(tags=["Admin"], prefix="/api/admin", responses={401: response
 admin_operator = AdminOperation(operator_type=OperatorType.API)
 
 
+class _PasswordTokenIssue:
+    def __init__(self, request: Request, credentials: OAuth2PasswordRequestForm, db: AsyncSession):
+        self._credentials = credentials
+        self._db = db
+        self._client_ip = get_client_ip(request)
+
+    async def verify_credentials(self) -> AdminValidationResult | None:
+        return await validate_admin(self._db, self._credentials.username, self._credentials.password)
+
+    @staticmethod
+    def disabled(account: AdminValidationResult) -> bool:
+        return account.status == AdminStatus.disabled
+
+    def audit_failure(self) -> None:
+        asyncio.create_task(
+            notification.admin_login(
+                self._credentials.username, self._credentials.password, self._client_ip, False
+            )
+        )
+
+    def audit_success(self, account: AdminValidationResult) -> None:
+        asyncio.create_task(notification.admin_login(account.username, "", self._client_ip, True))
+
+    @staticmethod
+    async def issue(account: AdminValidationResult) -> str:
+        return await create_admin_token(account.id, account.username, account.hashed_password)
+
+
 @router.post("/token", response_model=Token)
 async def admin_token(
     request: Request, form_data: OAuth2PasswordRequestForm = Depends(), db: AsyncSession = Depends(get_db)
 ):
     """Authenticate an admin and issue a token."""
-    client_ip = get_client_ip(request)
-    db_admin = await validate_admin(db, form_data.username, form_data.password)
-    if not db_admin:
-        asyncio.create_task(notification.admin_login(form_data.username, form_data.password, client_ip, False))
-        raise HTTPException(
-            status_code=401, detail="Incorrect username or password", headers={"WWW-Authenticate": "Bearer"}
-        )
-    if db_admin.status == AdminStatus.disabled:
-        asyncio.create_task(notification.admin_login(form_data.username, form_data.password, client_ip, False))
-        raise HTTPException(
-            status_code=403, detail="your account has been disabled", headers={"WWW-Authenticate": "Bearer"}
-        )
-    asyncio.create_task(notification.admin_login(db_admin.username, "", client_ip, True))
-    return Token(access_token=await create_admin_token(db_admin.id, db_admin.username, db_admin.hashed_password))
+    try:
+        token = await issue_password_token(_PasswordTokenIssue(request, form_data, db))
+    except PasswordRejected as error:
+        raise HTTPException(401, str(error), headers={"WWW-Authenticate": "Bearer"}) from error
+    except DisabledAccount as error:
+        raise HTTPException(403, str(error), headers={"WWW-Authenticate": "Bearer"}) from error
+    return Token(access_token=token)
 
 
 @router.post(

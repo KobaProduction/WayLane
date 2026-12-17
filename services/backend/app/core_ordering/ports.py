@@ -1,0 +1,13 @@
+from typing import Protocol
+
+from app.core_ordering.domain import CoreOrderPosition
+
+
+class CoreOrderStore(Protocol):
+    async def lock(self, ordered_ids: list[int]) -> list[int]: ...
+
+    async def current_positions(self, ordered_ids: list[int]) -> list[CoreOrderPosition]: ...
+
+    async def set_positions(self, positions: dict[int, int]) -> None: ...
+
+    async def commit(self) -> None: ...

@@ -39,7 +39,7 @@ def _user(
     return user
 
 
-async def _apply(monkeypatch, db_user, mutate):
+async def _apply(monkeypatch, db_user, mutate, *, core_policy=False):
     operation = subscription_operation.SubscriptionManagementOperation.__new__(
         subscription_operation.SubscriptionManagementOperation
     )
@@ -68,7 +68,7 @@ async def _apply(monkeypatch, db_user, mutate):
         SubscriptionModify(),
         SimpleNamespace(username="admin"),
         before=before,
-        core_policy=True,  # simulated authorized VPN Core policy projection
+        core_policy=core_policy,
     )
     await asyncio.sleep(0)
     return synced.await_count
@@ -133,3 +133,16 @@ async def test_subscription_group_projection_order_is_idempotent_but_membership_
     assert await _apply(monkeypatch, user, lambda u: setattr(u, "groups", [group_b, group_a])) == 0
     # Membership actually changes: nodes must receive the update.
     assert await _apply(monkeypatch, user, lambda u: setattr(u, "groups", [group_a, group_c])) == 1
+
+
+
+@pytest.mark.asyncio
+async def test_core_policy_change_does_not_dispatch_twice(monkeypatch):
+    """The Core PUT /policy handler dispatches its own projection after revision commit."""
+    user = _user()
+    user.policy_revision = 1
+
+    def change_payload(row):
+        row.groups[0].inbounds.append(_inbound("in-core"))
+
+    assert await _apply(monkeypatch, user, change_payload, core_policy=True) == 0

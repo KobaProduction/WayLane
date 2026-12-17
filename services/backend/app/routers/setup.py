@@ -1,19 +1,14 @@
+from contextlib import asynccontextmanager
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response
 
+from app.admin_access.adapters.owner_setup import SQLOwnerSetup
+from app.admin_access.application import owner_setup
+from app.admin_access.domain.owner_setup import SetupFailure, SetupOutcome
 from app.db import AsyncSession, get_db
-from app.db.crud.admin import (
-    OwnerUpgradeError,
-    build_admin_details,
-    create_admin,
-    get_owner,
-    owner_exists,
-    remove_admin,
-    update_owner_password,
-    upgrade_admin_to_owner,
-)
 from app.db.crud.temp_key import TempKeyConsumeError, consume_temp_key
-from app.models.admin import AdminCreate, AdminDetails
+from app.models.admin import AdminDetails
 from app.models.setup import OwnerCreateRequest, OwnerResetRequest, OwnerUpgradeRequest
 from app.utils import responses
 from app.utils.request import get_client_ip
@@ -27,6 +22,19 @@ async def _consume_key_or_raise(db: AsyncSession, key_str: str, action: str, req
     except TempKeyConsumeError as exc:
         status_code = status.HTTP_400_BAD_REQUEST if exc.detail == "invalid key" else status.HTTP_410_GONE
         raise HTTPException(status_code=status_code, detail=exc.detail) from exc
+
+
+@asynccontextmanager
+async def _setup_http():
+    try:
+        yield
+    except SetupFailure as exc:
+        statuses = {
+            SetupOutcome.CONFLICT: status.HTTP_409_CONFLICT,
+            SetupOutcome.NOT_FOUND: status.HTTP_404_NOT_FOUND,
+            SetupOutcome.INVALID: status.HTTP_400_BAD_REQUEST,
+        }
+        raise HTTPException(status_code=statuses[exc.outcome], detail=str(exc)) from exc
 
 
 @router.post(
@@ -45,16 +53,12 @@ async def create_owner(
     db: AsyncSession = Depends(get_db),
 ):
     """Create the owner admin using a one-time temp key."""
-    if await get_owner(db) is not None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="owner already exists")
-
-    await _consume_key_or_raise(db, body.key, action="create_owner", request=request)
-
-    db_admin = await create_admin(
-        db,
-        AdminCreate(username=body.username, password=body.password, role_id=1),
+    port = SQLOwnerSetup(
+        db, lambda action: _consume_key_or_raise(db, body.key, action, request),
+        username=body.username, password=body.password,
     )
-    return build_admin_details(db_admin, include_loaded_metrics=True)
+    async with _setup_http():
+        return await owner_setup.create_owner(port)
 
 
 @router.patch(
@@ -72,14 +76,9 @@ async def reset_owner_password(
     db: AsyncSession = Depends(get_db),
 ):
     """Reset the owner admin's password using a one-time temp key."""
-    await _consume_key_or_raise(db, body.key, action="reset_owner", request=request)
-
-    owner = await get_owner(db)
-    if owner is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="owner not found")
-
-    owner = await update_owner_password(db, owner, body.password)
-    return build_admin_details(owner, include_loaded_metrics=True)
+    port = SQLOwnerSetup(db, lambda action: _consume_key_or_raise(db, body.key, action, request), password=body.password)
+    async with _setup_http():
+        return await owner_setup.reset_owner(port)
 
 
 @router.delete(
@@ -97,13 +96,9 @@ async def delete_owner(
     key: str = Query(..., description="One-time temp key for deleting the owner admin"),
 ):
     """Delete the owner admin using a one-time temp key."""
-    await _consume_key_or_raise(db, key, action="delete_owner", request=request)
-
-    owner = await get_owner(db)
-    if owner is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="owner not found")
-
-    await remove_admin(db, owner)
+    port = SQLOwnerSetup(db, lambda action: _consume_key_or_raise(db, key, action, request))
+    async with _setup_http():
+        await owner_setup.delete_owner(port)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -123,16 +118,6 @@ async def upgrade_owner(
     db: AsyncSession = Depends(get_db),
 ):
     """Upgrade an existing admin to owner using a one-time temp key."""
-    if await owner_exists(db):
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="owner already exists")
-
-    await _consume_key_or_raise(db, body.key, action="upgrade_owner", request=request)
-
-    try:
-        upgraded_owner = await upgrade_admin_to_owner(db, body.username)
-    except OwnerUpgradeError as exc:
-        if exc.detail == "admin not found":
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=exc.detail) from exc
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=exc.detail) from exc
-
-    return build_admin_details(upgraded_owner, include_loaded_metrics=True)
+    port = SQLOwnerSetup(db, lambda action: _consume_key_or_raise(db, body.key, action, request), username=body.username)
+    async with _setup_http():
+        return await owner_setup.upgrade_owner(port)

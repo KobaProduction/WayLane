@@ -4,7 +4,7 @@ import json
 import re
 from collections.abc import Callable
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
@@ -22,6 +22,32 @@ _REF = re.compile(
 
 class CompositionError(ValueError):
     """The composable document is malformed, incompatible or unsafe to expand."""
+
+
+class PresetConflict(CompositionError):
+    """Saved preset revision changed or a dependency is still referenced."""
+
+
+@dataclass(frozen=True)
+class BlockDraft:
+    name: str
+    engine: str
+    kind: str
+    document: object = field(repr=False)
+
+
+@dataclass(frozen=True)
+class StoredBlock:
+    metadata: dict
+    sealed: str = field(repr=False)
+
+
+def tls_pair_document(preset_id: str) -> dict[str, str]:
+    """Reference existing typed TLS data without copying it."""
+    return {
+        "cert": f"%preset:tls:{preset_id}:certificate%",
+        "key": f"%preset:tls:{preset_id}:private_key%",
+    }
 
 
 @dataclass(frozen=True)

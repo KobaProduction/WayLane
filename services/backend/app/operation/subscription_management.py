@@ -7,7 +7,6 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy.exc import IntegrityError
 
 from app import notification
 from app.db import AsyncSession
@@ -28,9 +27,6 @@ from app.db.crud.hwid import get_subscription_hwid_count
 from app.db.crud.subscription import (
     build_revoked_proxy_settings,
     bulk_reset_subscription_data_usage,
-    bulk_revoke_subscription_sub,
-    bulk_set_owner,
-    create_subscription,
     get_all_subscriptions_usages,
     get_expired_subscriptions,
     get_subscription_count_metric_stats,
@@ -41,17 +37,9 @@ from app.db.crud.subscription import (
     get_subscriptions_count_by_admin,
     get_subscriptions_simple,
     get_subscriptions_sub_update_list,
-    load_subscription_attrs,
     lock_admin_quota_row,
     modify_subscription as crud_modify_user,
     remove_expired_subscriptions,
-    remove_subscription,
-    remove_subscriptions,
-    reset_subscription_by_next,
-    reset_subscription_data_usage,
-    reset_subscription_data_usage_once,
-    revoke_subscription_sub,
-    set_owner,
 )
 from app.db.crud.wireguard import ensure_wireguard_subnet_pools
 from app.db.models import Subscription, SubscriptionStatus, SubscriptionTemplate
@@ -72,7 +60,6 @@ from app.models.subscription_models import (
     BulkSubscriptionsApplyTemplate,
     BulkSubscriptionsProxy,
     BulkSubscriptionsSelection,
-    BulkSubscriptionsSetOwner,
     ExpiredSubscriptionsQuery,
     ModifySubscriptionByTemplate,
     RemoveSubscriptionsResponse,
@@ -105,20 +92,41 @@ from app.operation.permissions import (
     is_scope_all,
 )
 from app.settings import hwid_settings, subscription_settings
+from app.subscription.adapters.bulk_status import SqlAccountStatus, SqlSingleAccountStatus
+from app.subscription.adapters.create_account import SqlCreateAccount
+from app.subscription.adapters.limit_messages import limit_message
+from app.subscription.adapters.modify_account import SqlModifyAccount
+from app.subscription.adapters.recorded_usage_reset import SqlRecordedUsageReset
+from app.subscription.adapters.selected_accounts import SqlSelectedAccounts
+from app.subscription.adapters.single_lifecycle import SqlSingleLifecycle
+from app.subscription.application.bulk_status import toggle_account, toggle_accounts
+from app.subscription.application.create_account import create_account
+from app.subscription.application.modify_account import NodeSignature, apply_prepared, modify_account
+from app.subscription.application.quotas import enforce_write_limits
+from app.subscription.application.selected_accounts import remove_accounts, reset_accounts, rotate_accounts
+from app.subscription.application.single_lifecycle import reissue_account, remove_account
+from app.subscription.application.usage_reset import reset_recorded_usage
+from app.subscription.application.usage_scope import UnknownUsageAdmin, UsageFilterForbidden, usage_admins
+from app.subscription.domain.device import DeviceBounds, DeviceBoundsViolation, device_limit
+from app.subscription.domain.status_changes import CorePolicyRequired, require_policy_authority
+from app.subscription.domain.write_limits import (
+    FeatureForbidden,
+    LimitViolation,
+    PatchLimitFacts,
+    WriteDraft,
+    plan_patch_limits,
+)
 from app.subscription.entitlements import is_core_managed
 from app.subscription.public_url import issue_public_subscription_url
 from app.subscription_delivery import (
     node_payload_signature,
-    remove_subscription as sync_remove_subscription,
     remove_subscriptions as sync_remove_subscriptions,
     sync_subscription,
-    sync_subscription_access,
     sync_subscriptions,
 )
 from app.utils.helpers import fix_datetime_timezone
 from app.utils.hwid import resolve_effective_hwid_settings
 from app.utils.logger import get_logger
-from app.utils.system import readable_duration, readable_size
 from app.utils.wireguard import prepare_wireguard_keys
 from config import usage_settings
 
@@ -139,43 +147,24 @@ async def _resolve_subscriptions_usage_admins_filter(
     requested_admins: list[str] | None,
 ) -> list[str] | None:
     """Resolve admin username filters for aggregate user usage endpoints."""
-    can_read_all_users = is_scope_all(admin, "subscriptions", "read")
-    if not requested_admins:
-        return None if can_read_all_users else [admin.username]
+    async def exists(username: str) -> bool:
+        return bool(await get_admin(db, username, load_users=False, load_usage_logs=False))
 
-    admins_filter = list(dict.fromkeys(requested_admins))
-    if can_read_all_users or all(username == admin.username for username in admins_filter):
-        return admins_filter
-
-    if not _has_permission(admin, "admins", "read"):
+    try:
+        return await usage_admins(
+            requested_admins, actor=admin.username, all_subscriptions=is_scope_all(admin, "subscriptions", "read"),
+            may_read_admins=lambda: _has_permission(admin, "admins", "read"), admin_exists=exists,
+        )
+    except UsageFilterForbidden:
         await operation.raise_error(message="You're not allowed", code=403)
-
-    for username in admins_filter:
-        if username == admin.username:
-            continue
-        db_admin = await get_admin(db, username, load_users=False, load_usage_logs=False)
-        if not db_admin:
-            await operation.raise_error(message="Admin not found", code=404)
-
-    return admins_filter
+    except UnknownUsageAdmin:
+        await operation.raise_error(message="Admin not found", code=404)
 
 
 logger = get_logger("subscription-operation")
 
 _USER_AGENT_SPLIT_RE = re.compile(r"[;/\s\(\)]+")
 _VERSION_TOKEN_RE = re.compile(r"v?\d+(?:\.\d+)*", re.IGNORECASE)
-
-
-def _resolve_enabled_subscription_status(user: Subscription) -> SubscriptionStatus:
-    now = dt.now(UTC)
-    expire = user.expire
-    if expire is not None and expire.replace(tzinfo=UTC) <= now:
-        return SubscriptionStatus.expired
-    if user.data_limit is not None and user.data_limit > 0 and user.used_traffic >= user.data_limit:
-        return SubscriptionStatus.limited
-    if user.on_hold_expire_duration is not None:
-        return SubscriptionStatus.on_hold
-    return SubscriptionStatus.active
 
 
 class SubscriptionManagementOperation(BaseOperation):
@@ -187,7 +176,9 @@ class SubscriptionManagementOperation(BaseOperation):
         scoped service-key authentication. Old numeric/username APIs cannot
         grant themselves Core policy authority via a request body.
         """
-        if is_core_managed(db_user) and not core_policy:
+        try:
+            require_policy_authority(managed=is_core_managed(db_user), core_policy=core_policy)
+        except CorePolicyRequired:
             raise HTTPException(
                 status_code=403,
                 detail="Core-managed subscription policy must be updated through VPN Core",
@@ -202,11 +193,7 @@ class SubscriptionManagementOperation(BaseOperation):
         hwid_limit: int | None,
         effective_hwid_conf: HWIDSettings | None,
     ) -> int | None:
-        if hwid_limit is not None:
-            return hwid_limit
-        if effective_hwid_conf is None or not effective_hwid_conf.enabled:
-            return None
-        return effective_hwid_conf.fallback_limit
+        return device_limit(hwid_limit, effective_hwid_conf)
 
     @staticmethod
     def _apply_explicit_null_hwid_limit(db_user: Subscription, modified_user: SubscriptionModify) -> None:
@@ -321,137 +308,31 @@ class SubscriptionManagementOperation(BaseOperation):
             return
 
         limits = get_effective_limits(admin)
-
-        if check_max_users and limits.max_users is not None:
-            await lock_admin_quota_row(db, admin.id)
-            current_count = await get_subscriptions_count_by_admin(db, admin.id)
-            if current_count >= limits.max_users:
-                await self.raise_error(message=f"Subscription limit reached ({limits.max_users})", code=400, db=db)
-
-        if limits.data_limit_max is not None and require_finite_data_limit and (data_limit is None or data_limit <= 0):
-            await self.raise_error(
-                message=f"Data limit cannot be unlimited; maximum is {readable_size(limits.data_limit_max)}",
-                code=400,
-                db=db,
-            )
-
-        if data_limit is not None and data_limit > 0:
-            if limits.data_limit_min is not None and data_limit < limits.data_limit_min:
-                await self.raise_error(
-                    message=f"Data limit must be at least {readable_size(limits.data_limit_min)}", code=400, db=db
-                )
-            if limits.data_limit_max is not None and data_limit > limits.data_limit_max:
-                await self.raise_error(
-                    message=f"Data limit cannot exceed {readable_size(limits.data_limit_max)}", code=400, db=db
-                )
-
-        status_value = getattr(status, "value", status)
-        uses_on_hold_duration = status_value == SubscriptionStatus.on_hold.value
-
-        if limits.expire_max is not None and require_finite_expire:
-            if uses_on_hold_duration:
-                if on_hold_expire_duration is None or on_hold_expire_duration <= 0:
-                    await self.raise_error(
-                        message=(
-                            f"On-hold duration cannot be unlimited; maximum is {readable_duration(limits.expire_max)}"
-                        ),
-                        code=400,
-                        db=db,
-                    )
-            elif expire is None or expire == 0:
-                await self.raise_error(
-                    message=f"Expire cannot be unlimited; maximum is {readable_duration(limits.expire_max)} from now",
-                    code=400,
-                    db=db,
-                )
-
-        if expire is not None and expire != 0:
-            expire_dt = fix_datetime_timezone(expire)
-            seconds = (expire_dt - (reference_time or datetime.now(UTC))).total_seconds()
-            if limits.expire_min is not None and seconds < limits.expire_min:
-                await self.raise_error(
-                    message=f"Expire must be at least {readable_duration(limits.expire_min)} from now",
-                    code=400,
-                    db=db,
-                )
-            if limits.expire_max is not None and seconds > limits.expire_max:
-                await self.raise_error(
-                    message=f"Expire cannot exceed {readable_duration(limits.expire_max)} from now",
-                    code=400,
-                    db=db,
-                )
-
-        if on_hold_expire_duration is not None and on_hold_expire_duration != 0:
-            if limits.expire_min is not None and on_hold_expire_duration < limits.expire_min:
-                await self.raise_error(
-                    message=f"On-hold duration must be at least {readable_duration(limits.expire_min)}",
-                    code=400,
-                    db=db,
-                )
-            if limits.expire_max is not None and on_hold_expire_duration > limits.expire_max:
-                await self.raise_error(
-                    message=f"On-hold duration cannot exceed {readable_duration(limits.expire_max)}",
-                    code=400,
-                    db=db,
-                )
-
-        if (
-            limits.on_hold_timeout_max is not None
-            and require_finite_on_hold_timeout
-            and (on_hold_timeout is None or on_hold_timeout == 0)
-        ):
-            await self.raise_error(
-                message=f"On-hold timeout cannot be unlimited; maximum is {readable_duration(limits.on_hold_timeout_max)} from now",
-                code=400,
-                db=db,
-            )
-
-        if on_hold_timeout is not None and on_hold_timeout != 0:
-            if isinstance(on_hold_timeout, dt):
-                timeout_seconds = (fix_datetime_timezone(on_hold_timeout) - datetime.now(UTC)).total_seconds()
-            else:
-                timeout_seconds = on_hold_timeout
-
-            if limits.on_hold_timeout_min is not None and timeout_seconds < limits.on_hold_timeout_min:
-                await self.raise_error(
-                    message=f"On-hold timeout must be at least {readable_duration(limits.on_hold_timeout_min)}",
-                    code=400,
-                    db=db,
-                )
-            if limits.on_hold_timeout_max is not None and timeout_seconds > limits.on_hold_timeout_max:
-                await self.raise_error(
-                    message=f"On-hold timeout cannot exceed {readable_duration(limits.on_hold_timeout_max)}",
-                    code=400,
-                    db=db,
-                )
-
-        if (
-            limits.max_hwid_per_user is not None
-            and require_finite_hwid_limit
-            and (hwid_limit is None or hwid_limit <= 0)
-        ):
-            await self.raise_error(
-                message=f"HWID limit cannot be unlimited; maximum is {limits.max_hwid_per_user}",
-                code=400,
-                db=db,
-            )
-
-        if hwid_limit is not None:
-            if limits.min_hwid_per_user is not None and hwid_limit < limits.min_hwid_per_user:
-                await self.raise_error(
-                    message=f"HWID limit must be at least {limits.min_hwid_per_user}", code=400, db=db
-                )
-            if limits.max_hwid_per_user is not None and hwid_limit > limits.max_hwid_per_user:
-                await self.raise_error(message=f"HWID limit cannot exceed {limits.max_hwid_per_user}", code=400, db=db)
-
         features = admin.role.features if admin.role else None
-        if features is not None:
-            if data_limit_reset_strategy is not None and not features.can_use_reset_strategy:
-                strategy_val = getattr(data_limit_reset_strategy, "value", str(data_limit_reset_strategy))
-                if strategy_val != "no_reset":
-                    await self.raise_error(message="Reset strategy is not allowed for your role", code=403, db=db)
-            if next_plan is not None and not features.can_use_next_plan:
-                await self.raise_error(message="Next plan is not allowed for your role", code=403, db=db)
+        draft = WriteDraft(
+            data=data_limit, expire=expire, on_hold=getattr(status, "value", status) == SubscriptionStatus.on_hold.value,
+            hold_duration=on_hold_expire_duration, hold_timeout=on_hold_timeout, devices=hwid_limit,
+            finite_data=require_finite_data_limit, finite_expire=require_finite_expire,
+            finite_timeout=require_finite_on_hold_timeout, finite_devices=require_finite_hwid_limit,
+            forbidden_reset=(features is not None and not features.can_use_reset_strategy
+                             and data_limit_reset_strategy is not None
+                             and getattr(data_limit_reset_strategy, "value", str(data_limit_reset_strategy)) != "no_reset"),
+            forbidden_plan=features is not None and not features.can_use_next_plan and next_plan is not None,
+        )
+
+        async def locked_count() -> int:
+            await lock_admin_quota_row(db, admin.id)
+            return await get_subscriptions_count_by_admin(db, admin.id)
+
+        try:
+            await enforce_write_limits(
+                draft, limits, check_count=check_max_users, locked_count=locked_count,
+                to_time=fix_datetime_timezone, clock=lambda: datetime.now(UTC), reference=reference_time,
+            )
+        except LimitViolation as error:
+            await self.raise_error(message=limit_message(error), code=400, db=db)
+        except FeatureForbidden as error:
+            await self.raise_error(message=f"{error} is not allowed for your role", code=403, db=db)
 
     async def _enforce_manual_subscription_write_access(self, admin: AdminDetails, db: AsyncSession) -> None:
         if admin.is_owner or admin.role is None:
@@ -462,74 +343,12 @@ class SubscriptionManagementOperation(BaseOperation):
     async def create_subscription(
         self, db: AsyncSession, new_user: SubscriptionCreate, admin: AdminDetails, *, skip_role_limits: bool = False
     ) -> SubscriptionResponse:
-        if not skip_role_limits:
-            await self._enforce_manual_subscription_write_access(admin, db)
-
-        global_hwid_conf = await hwid_settings()
-        effective_hwid_conf = resolve_effective_hwid_settings(
-            global_hwid_conf,
-            admin.role.hwid if admin.role is not None else None,
-        )
-
-        effective_hwid_limit = self._resolve_effective_hwid_limit(new_user.hwid_limit, effective_hwid_conf)
-
-        if not skip_role_limits:
-            await self._enforce_subscription_limits(
-                db,
-                admin,
-                data_limit=new_user.data_limit,
-                expire=new_user.expire,
-                status=new_user.status,
-                on_hold_expire_duration=new_user.on_hold_expire_duration,
-                on_hold_timeout=new_user.on_hold_timeout,
-                hwid_limit=effective_hwid_limit,
-                data_limit_reset_strategy=new_user.data_limit_reset_strategy,
-                next_plan=new_user.next_plan,
-                check_max_users=True,
-            )
-
-        if effective_hwid_limit is not None and not admin.is_owner and effective_hwid_conf is not None:
-            if effective_hwid_conf.min_limit is not None and effective_hwid_limit < effective_hwid_conf.min_limit:
-                await self.raise_error(
-                    message=f"HWID limit cannot be less than {effective_hwid_conf.min_limit}", code=400, db=db
-                )
-            if (
-                effective_hwid_conf.max_limit is not None
-                and effective_hwid_conf.max_limit > 0
-                and (effective_hwid_limit > effective_hwid_conf.max_limit or effective_hwid_limit == 0)
-            ):
-                await self.raise_error(
-                    message=f"HWID limit cannot exceed {effective_hwid_conf.max_limit}", code=400, db=db
-                )
-
-        if new_user.next_plan is not None and new_user.next_plan.subscription_template_id is not None:
-            await self._get_validated_template_with_access(db, new_user.next_plan.subscription_template_id, admin)
-
-        all_groups = await self.validate_all_groups(db, new_user, admin)
-        db_admin = await get_admin(db, admin.username, load_users=False, load_usage_logs=False)
-        # peer IPs are never taken from input; the subnet pool assigns them at creation
-        new_user.proxy_settings.wireguard.peer_ips = []
-        new_user.proxy_settings = await self._prepare_subscription_proxy_settings(
-            db, all_groups, new_user.proxy_settings
-        )
-
+        port = SqlCreateAccount(db, new_user, admin, self, read_hwid=hwid_settings)
         try:
-            db_user = await create_subscription(db, new_user, all_groups, db_admin)
-        except IntegrityError:
-            await self.raise_error(message="Subscription already exists", code=409, db=db)
-        except ValueError as exc:  # WireGuard subnet exhausted
+            return await create_account(port, skip_role_limits=skip_role_limits)
+        except DeviceBoundsViolation as exc:
             await self.raise_error(message=str(exc), code=400, db=db)
 
-        # Creation owns synchronous dispatch after the CRUD commit. The API
-        # must not queue a second generation for the same operation.
-        await sync_subscription_access(db_user)
-        user = await self.validate_subscription(db_user)
-
-        logger.info(f'New subscription "{db_user.uuid}" added by admin "{admin.username}"')
-
-        asyncio.create_task(notification.create_subscription(user, admin))
-
-        return user
 
     async def _prepare_modified_subscription(
         self,
@@ -562,73 +381,40 @@ class SubscriptionManagementOperation(BaseOperation):
                 )
 
         if not skip_role_limits:
-            data_limit_was_changed = "data_limit" in modified_fields and modified_user.data_limit is not None
-            expire_was_changed = "expire" in modified_fields and modified_user.expire is not None
-            status_was_changed = modified_user.status is not None
-            modified_status_value = getattr(modified_user.status, "value", modified_user.status)
-            status_requires_finite_expire = modified_status_value in {
-                SubscriptionStatus.active.value,
-                SubscriptionStatus.on_hold.value,
-            }
-            on_hold_duration_was_changed = (
-                "on_hold_expire_duration" in modified_fields and modified_user.on_hold_expire_duration is not None
-            )
-            expire_requires_finite_limit = (
-                expire_was_changed
-                or (status_was_changed and status_requires_finite_expire)
-                or on_hold_duration_was_changed
-            )
-            on_hold_timeout_was_changed = "on_hold_timeout" in modified_fields
-            on_hold_timeout_requires_finite_limit = on_hold_timeout_was_changed or (
-                status_was_changed and modified_status_value == SubscriptionStatus.on_hold.value
-            )
-
-            effective_status = modified_user.status if modified_user.status is not None else db_user.status
-            effective_expire = modified_user.expire
-            effective_on_hold_expire_duration = modified_user.on_hold_expire_duration
-            if status_was_changed and status_requires_finite_expire:
-                if modified_status_value == SubscriptionStatus.on_hold.value:
-                    effective_expire = None
-                    if effective_on_hold_expire_duration is None:
-                        effective_on_hold_expire_duration = db_user.on_hold_expire_duration
-                elif effective_expire is None:
-                    effective_expire = db_user.expire
-
+            status = getattr(modified_user.status, "value", modified_user.status)
+            limits = plan_patch_limits(PatchLimitFacts(
+                fields=frozenset(modified_fields), data=modified_user.data_limit, status=status,
+                expiry=modified_user.expire, hold_duration=modified_user.on_hold_expire_duration,
+                current_expiry=db_user.expire if status == "active" and modified_user.expire is None else None,
+                current_hold_duration=(
+                    db_user.on_hold_expire_duration
+                    if status == "on_hold" and modified_user.on_hold_expire_duration is None else None
+                ),
+            ))
             await self._enforce_subscription_limits(
                 db,
                 admin,
                 data_limit=modified_user.data_limit,
-                expire=effective_expire,
-                status=effective_status,
-                on_hold_expire_duration=effective_on_hold_expire_duration,
+                expire=limits.expiry,
+                status=modified_user.status if modified_user.status is not None else db_user.status,
+                on_hold_expire_duration=limits.hold_duration,
                 on_hold_timeout=modified_user.on_hold_timeout,
                 hwid_limit=effective_hwid_limit,
                 data_limit_reset_strategy=modified_user.data_limit_reset_strategy,
                 next_plan=modified_user.next_plan,
-                require_finite_data_limit=data_limit_was_changed,
-                require_finite_expire=expire_requires_finite_limit,
-                require_finite_on_hold_timeout=on_hold_timeout_requires_finite_limit,
-                require_finite_hwid_limit=hwid_limit_was_changed,
+                require_finite_data_limit=limits.require_data,
+                require_finite_expire=limits.require_expiry,
+                require_finite_on_hold_timeout=limits.require_timeout,
+                require_finite_hwid_limit=limits.require_devices,
             )
 
-        if (
-            hwid_limit_was_changed
-            and effective_hwid_limit is not None
-            and not admin.is_owner
-            and effective_hwid_conf is not None
-        ):
-            if effective_hwid_conf.min_limit is not None and effective_hwid_limit < effective_hwid_conf.min_limit:
-                await self.raise_error(
-                    message=f"HWID limit cannot be less than {effective_hwid_conf.min_limit}", code=400, db=db
-                )
-            if (
-                effective_hwid_conf.max_limit is not None
-                and effective_hwid_conf.max_limit > 0
-                and (effective_hwid_limit > effective_hwid_conf.max_limit or effective_hwid_limit == 0)
-            ):
-                await self.raise_error(
-                    message=f"HWID limit cannot exceed {effective_hwid_conf.max_limit}", code=400, db=db
-                )
+        if hwid_limit_was_changed and effective_hwid_conf is not None:
+            try:
+                DeviceBounds(
+                    effective_hwid_limit, effective_hwid_conf.min_limit, effective_hwid_conf.max_limit, admin.is_owner,
+                ).check()
+            except DeviceBoundsViolation as exc:
+                await self.raise_error(message=str(exc), code=400, db=db)
 
         validated_groups = None
         if modified_user.group_ids is not None:
@@ -673,41 +459,14 @@ class SubscriptionManagementOperation(BaseOperation):
         admin: AdminDetails,
         *,
         validated_groups=None,
-        before: tuple | None = None,
+        before: NodeSignature | None = None,
         core_policy: bool = False,
     ) -> SubscriptionNotificationResponse:
-        self._require_core_policy_context(db_user, core_policy=core_policy)
-        old_status = db_user.status
-        if before is None:
-            before = await node_payload_signature(db_user)
-
-        self._apply_explicit_null_hwid_limit(db_user, modified_user)
-        try:
-            db_user = await crud_modify_user(db, db_user, modified_user, groups=validated_groups)
-        except ValueError as exc:  # WireGuard subnet exhausted
-            await self.raise_error(message=str(exc), code=400, db=db)
-        if core_policy or await node_payload_signature(db_user) == before:
-            # The Core policy route owns synchronous dispatch after committing
-            # the policy revision, including recovery on same-revision retries.
-            # Other unchanged payloads need no fan-out.
-            user = await self.validate_subscription(db_user)
-        else:
-            user = await self.update_subscription(db_user)
-
-        logger.info(f'Subscription "{user.uuid}" with id "{db_user.uuid}" modified by admin "{admin.username}"')
-
-        asyncio.create_task(notification.modify_subscription(user, admin))
-
-        if user.status != old_status:
-            asyncio.create_task(notification.subscription_status_change(user, admin))
-
-            old_status_value = getattr(old_status, "value", old_status)
-            new_status_value = getattr(user.status, "value", user.status)
-            logger.info(
-                f'Subscription "{db_user.uuid}" status changed from "{old_status_value}" to "{new_status_value}"'
-            )
-
-        return user
+        port = SqlModifyAccount(
+            db, db_user, modified_user, admin, self, write=crud_modify_user,
+            signature=node_payload_signature, groups=validated_groups,
+        )
+        return await apply_prepared(port, before=before, core_policy=core_policy)
 
     async def _set_subscription_disabled(
         self,
@@ -716,29 +475,11 @@ class SubscriptionManagementOperation(BaseOperation):
         toggle: SubscriptionStatusToggle,
         admin: AdminDetails,
     ) -> SubscriptionResponse:
-        self._require_core_policy_context(db_user)
-        old_status = db_user.status
-        new_status = SubscriptionStatus.disabled if toggle.disabled else _resolve_enabled_subscription_status(db_user)
-
-        if db_user.status != new_status:
-            changed_at = dt.now(UTC)
-            if new_status == SubscriptionStatus.on_hold:
-                # Back on hold: like an edit, it makes earlier traffic not count as coming online.
-                db_user.edit_at = changed_at
-            db_user.status = new_status
-            db_user.last_status_change = changed_at
-            await db.commit()
-            await load_subscription_attrs(db_user, load_admin_role=True)
-
-        user = await self.update_subscription(db_user)
-
-        if user.status != old_status:
-            asyncio.create_task(notification.subscription_status_change(user, admin))
-            old_status_value = getattr(old_status, "value", old_status)
-            new_status_value = getattr(user.status, "value", user.status)
-            logger.info(f'Subscription "{user.uuid}" status changed from "{old_status_value}" to "{new_status_value}"')
-
-        return user
+        port = SqlSingleAccountStatus(db, db_user, admin, self.update_subscription)
+        try:
+            return await toggle_account(port, disabled=toggle.disabled, clock=lambda: dt.now(UTC))
+        except CorePolicyRequired:
+            raise HTTPException(403, "Core-managed subscription policy must be updated through VPN Core") from None
 
     async def _modify_subscription(
         self,
@@ -750,24 +491,9 @@ class SubscriptionManagementOperation(BaseOperation):
         skip_role_limits: bool = False,
         core_policy: bool = False,
     ) -> SubscriptionNotificationResponse:
-        self._require_core_policy_context(db_user, core_policy=core_policy)
-        if not skip_role_limits:
-            await self._enforce_manual_subscription_write_access(admin, db)
+        port = SqlModifyAccount(db, db_user, modified_user, admin, self, write=crud_modify_user, signature=node_payload_signature)
+        return await modify_account(port, skip_role_limits=skip_role_limits, core_policy=core_policy)
 
-        # Canonical node payload before anything is prepared or written.
-        before = await node_payload_signature(db_user)
-        validated_groups = await self._prepare_modified_subscription(
-            db, db_user, modified_user, admin, skip_role_limits=skip_role_limits
-        )
-        return await self._apply_modified_subscription(
-            db,
-            db_user,
-            modified_user,
-            admin,
-            validated_groups=validated_groups,
-            before=before,
-            core_policy=core_policy,
-        )
 
     async def modify_subscription_by_uuid(
         self,
@@ -787,13 +513,14 @@ class SubscriptionManagementOperation(BaseOperation):
         db_user = await self.get_validated_subscription_by_uuid(db, subscription_uuid, admin, scope_action="update")
         return await self._set_subscription_disabled(db, db_user, toggle, admin)
 
-    async def _remove_subscription(self, db: AsyncSession, db_user: Subscription, admin: AdminDetails) -> dict:
-        user = await self.validate_subscription(db_user, include_subscription_url=False)
-        await remove_subscription(db, db_user)
-        await sync_remove_subscription(user)
+    def _single_lifecycle(self, db: AsyncSession, db_user: Subscription, admin: AdminDetails) -> SqlSingleLifecycle:
+        return SqlSingleLifecycle(
+            db, db_user, admin, project=self.validate_subscription,
+            prepare_revoked=self._prepare_revoked_proxy_settings, reconcile=self.update_subscription,
+        )
 
-        asyncio.create_task(notification.remove_subscription(user, admin))
-        logger.info(f'Subscription "{db_user.uuid}" with id "{db_user.uuid}" deleted by admin "{admin.username}"')
+    async def _remove_subscription(self, db: AsyncSession, db_user: Subscription, admin: AdminDetails) -> dict:
+        await remove_account(self._single_lifecycle(db, db_user, admin))
         return {}
 
     async def remove_subscription_by_uuid(self, db: AsyncSession, subscription_uuid: UUID, admin: AdminDetails):
@@ -864,21 +591,6 @@ class SubscriptionManagementOperation(BaseOperation):
             populate_existing=True,
         )
 
-    async def bulk_remove_subscriptions(
-        self, db: AsyncSession, bulk_users: BulkSubscriptionsSelection, admin: AdminDetails
-    ) -> RemoveSubscriptionsResponse:
-        db_users = await self._get_validated_subscriptions_by_uuids(db, bulk_users.uuids, admin, scope_action="delete")
-        users = [await self.validate_subscription(db_user, include_subscription_url=False) for db_user in db_users]
-
-        await remove_subscriptions(db, db_users)
-
-        for user in users:
-            await sync_remove_subscription(user)
-            asyncio.create_task(notification.remove_subscription(user, admin))
-            logger.info(f'Subscription "{user.uuid}" with id "{user.uuid}" deleted by admin "{admin.username}"')
-
-        return RemoveSubscriptionsResponse(uuids=[user.uuid for user in users], count=len(users))
-
     async def _reset_subscription_data_usage(
         self,
         db: AsyncSession,
@@ -890,31 +602,13 @@ class SubscriptionManagementOperation(BaseOperation):
         core_policy: bool = False,
         operation_uuid: UUID | None = None,
     ):
-        self._require_core_policy_context(db_user, core_policy=core_policy)
-        old_status = db_user.status
-
-        if clean_chart_data is None:
-            clean_chart_data = usage_settings.reset_user_usage_clean_chart_data
-
-        if operation_uuid is None:
-            db_user = await reset_subscription_data_usage(db=db, db_user=db_user, clean_chart_data=clean_chart_data)
-            applied = True
-        else:
-            applied = await reset_subscription_data_usage_once(
-                db, db_user, operation_uuid, clean_chart_data=clean_chart_data
-            )
-        user = await self.update_subscription(db_user)
-        if not applied:
-            return user
-
-        if emit_status_change_notification and user.status != old_status:
-            asyncio.create_task(notification.subscription_status_change(user, admin))
-
-        asyncio.create_task(notification.reset_subscription_data_usage(user, admin))
-
-        logger.info(f'Subscription "{db_user.uuid}" usage was reset by admin "{admin.username}"')
-
-        return user
+        port = SqlRecordedUsageReset(
+            db, db_user, admin, clean_chart_data=clean_chart_data,
+            require=self._require_core_policy_context, reconcile=self.update_subscription,
+        )
+        return await reset_recorded_usage(
+            port, operation_uuid, core_policy=core_policy, emit_status_change=emit_status_change_notification,
+        )
 
     async def reset_subscription_data_usage_by_uuid(
         self,
@@ -932,48 +626,10 @@ class SubscriptionManagementOperation(BaseOperation):
             db, db_user, admin, core_policy=core_policy, operation_uuid=operation_uuid
         )
 
-    async def bulk_reset_subscription_data_usage(
-        self,
-        db: AsyncSession,
-        bulk_users: BulkSubscriptionsSelection,
-        admin: AdminDetails,
-        *,
-        core_policy: bool = False,
-    ) -> BulkSubscriptionsActionResponse:
-        db_users = await self._get_validated_subscriptions_by_uuids(
-            db, bulk_users.uuids, admin, load_usage_logs=False, scope_action="reset_usage"
-        )
-        for db_user in db_users:
-            self._require_core_policy_context(db_user, core_policy=core_policy)
-        old_statuses = {user.uuid: user.status for user in db_users}
-
-        db_users = await bulk_reset_subscription_data_usage(
-            db,
-            db_users,
-            clean_chart_data=usage_settings.reset_user_usage_clean_chart_data,
-        )
-        await sync_subscriptions(db_users)
-
-        users = [await self.validate_subscription(db_user) for db_user in db_users]
-        for user in users:
-            if user.status != old_statuses[user.uuid]:
-                asyncio.create_task(notification.subscription_status_change(user, admin))
-            asyncio.create_task(notification.reset_subscription_data_usage(user, admin))
-            logger.info(f'Subscription "{user.uuid}" usage was reset by admin "{admin.username}"')
-
-        return self._build_bulk_action_response(users)
-
     async def _revoke_subscription_sub(
         self, db: AsyncSession, db_user: Subscription, admin: AdminDetails
     ) -> SubscriptionResponse:
-        proxy_settings = await self._prepare_revoked_proxy_settings(db, db_user)
-        db_user = await revoke_subscription_sub(db=db, db_user=db_user, proxy_settings=proxy_settings.dict())
-        user = await self.update_subscription(db_user)
-
-        asyncio.create_task(notification.subscription_access_revoked(user, admin))
-        logger.info(f'Subscription "{db_user.uuid}" subscription was revoked by admin "{admin.username}"')
-
-        return user
+        return await reissue_account(self._single_lifecycle(db, db_user, admin))
 
     async def revoke_subscription_sub_by_uuid(
         self, db: AsyncSession, subscription_uuid: UUID, admin: AdminDetails
@@ -982,28 +638,6 @@ class SubscriptionManagementOperation(BaseOperation):
             db, subscription_uuid, admin, load_usage_logs=False, scope_action="revoke_sub"
         )
         return await self._revoke_subscription_sub(db, db_user, admin)
-
-    async def bulk_revoke_subscription_sub(
-        self, db: AsyncSession, bulk_users: BulkSubscriptionsSelection, admin: AdminDetails
-    ) -> BulkSubscriptionsActionResponse:
-        db_users = await self._get_validated_subscriptions_by_uuids(
-            db, bulk_users.uuids, admin, load_usage_logs=False, scope_action="revoke_sub"
-        )
-
-        proxy_settings_by_subscription_uuid = {
-            db_user.uuid: (await self._prepare_revoked_proxy_settings(db, db_user)).dict() for db_user in db_users
-        }
-        db_users = await bulk_revoke_subscription_sub(
-            db, db_users, proxy_settings_by_subscription_uuid=proxy_settings_by_subscription_uuid
-        )
-        await sync_subscriptions(db_users)
-
-        users = [await self.validate_subscription(db_user) for db_user in db_users]
-        for user in users:
-            asyncio.create_task(notification.subscription_access_revoked(user, admin))
-            logger.info(f'Subscription "{user.uuid}" subscription was revoked by admin "{admin.username}"')
-
-        return self._build_bulk_action_response(users)
 
     async def _bulk_set_subscription_status(
         self, db: AsyncSession, db_users: list[Subscription], status: SubscriptionStatus, admin: AdminDetails
@@ -1057,99 +691,53 @@ class SubscriptionManagementOperation(BaseOperation):
 
         return users
 
-    async def _bulk_set_subscriptions_disabled(
-        self,
-        db: AsyncSession,
-        db_users: list[Subscription],
-        disabled: bool,
-        admin: AdminDetails,
-        *,
-        core_policy: bool = False,
-    ) -> list[SubscriptionNotificationResponse]:
-        if not db_users:
-            return []
-        for db_user in db_users:
-            self._require_core_policy_context(db_user, core_policy=core_policy)
+    def _selected_accounts(self, db: AsyncSession, admin: AdminDetails) -> SqlSelectedAccounts:
+        return SqlSelectedAccounts(db, admin, select_visible=self._get_validated_subscriptions_by_uuids,
+                                   project=self.validate_subscription, rotated_settings=self._prepare_revoked_proxy_settings)
 
-        changed_subscription_uuids: list[UUID] = []
-        original_statuses: dict[UUID, SubscriptionStatus] = {}
-        changed_at = dt.now(UTC)
+    async def bulk_remove_subscriptions(
+        self, db: AsyncSession, bulk_users: BulkSubscriptionsSelection, admin: AdminDetails
+    ) -> RemoveSubscriptionsResponse:
+        ids = await remove_accounts(self._selected_accounts(db, admin), bulk_users.uuids)
+        return RemoveSubscriptionsResponse(uuids=ids, count=len(ids))
 
+    async def bulk_reset_subscription_data_usage(
+        self, db: AsyncSession, bulk_users: BulkSubscriptionsSelection, admin: AdminDetails, *, core_policy: bool = False,
+    ) -> BulkSubscriptionsActionResponse:
         try:
-            for db_user in db_users:
-                new_status = SubscriptionStatus.disabled if disabled else _resolve_enabled_subscription_status(db_user)
-                if db_user.status == new_status:
-                    continue
-                if db_user.uuid is None:
-                    continue
-                original_statuses[db_user.uuid] = db_user.status
-                if new_status == SubscriptionStatus.on_hold:
-                    # Back on hold: like an edit, it makes earlier traffic not count as coming online.
-                    db_user.edit_at = changed_at
-                db_user.status = new_status
-                db_user.last_status_change = changed_at
-                changed_subscription_uuids.append(db_user.uuid)
+            ids = await reset_accounts(self._selected_accounts(db, admin), bulk_users.uuids, core_policy=core_policy)
+        except CorePolicyRequired:
+            raise HTTPException(403, "Core-managed subscription policy must be updated through VPN Core") from None
+        return BulkSubscriptionsActionResponse(uuids=ids, count=len(ids))
 
-            await db.commit()
-        except Exception:
-            await db.rollback()
-            raise
+    async def bulk_revoke_subscription_sub(
+        self, db: AsyncSession, bulk_users: BulkSubscriptionsSelection, admin: AdminDetails,
+    ) -> BulkSubscriptionsActionResponse:
+        ids = await rotate_accounts(self._selected_accounts(db, admin), bulk_users.uuids)
+        return BulkSubscriptionsActionResponse(uuids=ids, count=len(ids))
 
-        if changed_subscription_uuids:
-            changed_db_users = await self._load_subscriptions_by_uuids(db, changed_subscription_uuids)
-            await sync_subscriptions(changed_db_users)
-            users = [await self.validate_subscription(db_user) for db_user in changed_db_users]
-        else:
-            users = []
-
-        for user in users:
-            original_status = original_statuses.get(user.uuid)
-            if original_status is None or user.status == original_status:
-                continue
-            asyncio.create_task(notification.subscription_status_change(user, admin))
-            old_status_value = getattr(original_status, "value", original_status)
-            new_status_value = getattr(user.status, "value", user.status)
-            logger.info(f'Subscription "{user.uuid}" status changed from "{old_status_value}" to "{new_status_value}"')
-
-        return users
+    async def _toggle_selected_accounts(
+        self, db: AsyncSession, bulk: BulkSubscriptionsSelection, admin: AdminDetails, *, disabled: bool, core_policy: bool,
+    ) -> BulkSubscriptionsActionResponse:
+        store = SqlAccountStatus(
+            db, admin, select_visible=self._get_validated_subscriptions_by_uuids,
+            reload=self._load_subscriptions_by_uuids, project=self.validate_subscription,
+        )
+        try:
+            ids = await toggle_accounts(store, bulk.uuids, disabled=disabled, core_policy=core_policy, clock=lambda: dt.now(UTC))
+        except CorePolicyRequired:
+            raise HTTPException(403, "Core-managed subscription policy must be updated through VPN Core") from None
+        return BulkSubscriptionsActionResponse(uuids=ids, count=len(ids))
 
     async def bulk_disable_subscriptions(
-        self,
-        db: AsyncSession,
-        bulk_users: BulkSubscriptionsSelection,
-        admin: AdminDetails,
-        *,
-        core_policy: bool = False,
+        self, db: AsyncSession, bulk_users: BulkSubscriptionsSelection, admin: AdminDetails, *, core_policy: bool = False,
     ) -> BulkSubscriptionsActionResponse:
-        db_users = await self._get_validated_subscriptions_by_uuids(
-            db, bulk_users.uuids, admin, load_usage_logs=False, scope_action="update"
-        )
-        for db_user in db_users:
-            self._require_core_policy_context(db_user, core_policy=core_policy)
-        users_to_disable = [db_user for db_user in db_users if db_user.status != SubscriptionStatus.disabled]
-
-        users = await self._bulk_set_subscriptions_disabled(db, users_to_disable, True, admin, core_policy=core_policy)
-
-        return self._build_bulk_action_response(users)
+        return await self._toggle_selected_accounts(db, bulk_users, admin, disabled=True, core_policy=core_policy)
 
     async def bulk_enable_subscriptions(
-        self,
-        db: AsyncSession,
-        bulk_users: BulkSubscriptionsSelection,
-        admin: AdminDetails,
-        *,
-        core_policy: bool = False,
+        self, db: AsyncSession, bulk_users: BulkSubscriptionsSelection, admin: AdminDetails, *, core_policy: bool = False,
     ) -> BulkSubscriptionsActionResponse:
-        db_users = await self._get_validated_subscriptions_by_uuids(
-            db, bulk_users.uuids, admin, load_usage_logs=False, scope_action="update"
-        )
-        for db_user in db_users:
-            self._require_core_policy_context(db_user, core_policy=core_policy)
-        users_to_enable = [db_user for db_user in db_users if db_user.status == SubscriptionStatus.disabled]
-
-        users = await self._bulk_set_subscriptions_disabled(db, users_to_enable, False, admin, core_policy=core_policy)
-
-        return self._build_bulk_action_response(users)
+        return await self._toggle_selected_accounts(db, bulk_users, admin, disabled=False, core_policy=core_policy)
 
     async def reset_subscriptions_data_usage(self, db: AsyncSession, admin: AdminDetails):
         """Reset all users data usage — requires scope=all, resets every user."""
@@ -1158,73 +746,6 @@ class SubscriptionManagementOperation(BaseOperation):
             admin=None,  # None = all admins, not filtered by owner
             clean_chart_data=usage_settings.reset_user_usage_clean_chart_data,
         )
-
-    async def _active_next_plan(
-        self, db: AsyncSession, db_user: Subscription, admin: AdminDetails
-    ) -> SubscriptionResponse:
-        self._require_core_policy_context(db_user)
-        if db_user is None or db_user.next_plan is None:
-            await self.raise_error(message="Subscription doesn't have next plan", code=404)
-
-        old_status = db_user.status
-        db_user = await reset_subscription_by_next(
-            db=db,
-            db_user=db_user,
-            clean_chart_data=usage_settings.reset_user_usage_clean_chart_data,
-        )
-        user = await self.update_subscription(db_user)
-
-        if user.status != old_status:
-            asyncio.create_task(notification.subscription_status_change(user, admin))
-
-        asyncio.create_task(notification.subscription_data_reset_by_next(user, admin))
-        logger.info(f'Subscription "{db_user.uuid}"\'s usage was reset by next plan by admin "{admin.username}"')
-        return user
-
-    async def active_next_plan_by_uuid(
-        self, db: AsyncSession, subscription_uuid: UUID, admin: AdminDetails
-    ) -> SubscriptionResponse:
-        db_user = await self.get_validated_subscription_by_uuid(
-            db, subscription_uuid, admin, scope_action="activate_next_plan"
-        )
-        return await self._active_next_plan(db, db_user, admin)
-
-    async def _set_owner(
-        self, db: AsyncSession, db_user: Subscription, new_admin, admin: AdminDetails
-    ) -> SubscriptionResponse:
-        self._require_core_policy_context(db_user)
-        db_user = await set_owner(db, db_user, new_admin)
-        user = await self.validate_subscription(db_user)
-        logger.info(
-            f'Subscription "{user.uuid}" owner successfully set to "{new_admin.username}" by admin "{admin.username}"'
-        )
-        return user
-
-    async def set_owner_by_uuid(
-        self, db: AsyncSession, subscription_uuid: UUID, admin_username: str, admin: AdminDetails
-    ) -> SubscriptionResponse:
-        new_admin = await self.get_validated_admin(db, username=admin_username)
-        db_user = await self.get_validated_subscription_by_uuid(db, subscription_uuid, admin, scope_action="set_owner")
-        return await self._set_owner(db, db_user, new_admin, admin)
-
-    async def bulk_set_owner(
-        self, db: AsyncSession, bulk_users: BulkSubscriptionsSetOwner, admin: AdminDetails
-    ) -> BulkSubscriptionsActionResponse:
-        new_admin = await self.get_validated_admin(db, username=bulk_users.admin_username)
-        db_users = await self._get_validated_subscriptions_by_uuids(
-            db, bulk_users.uuids, admin, load_usage_logs=False, scope_action="set_owner"
-        )
-        for db_user in db_users:
-            self._require_core_policy_context(db_user)
-
-        db_users = await bulk_set_owner(db, db_users, new_admin)
-        users = [await self.validate_subscription(db_user) for db_user in db_users]
-        for user in users:
-            logger.info(
-                f'Subscription "{user.uuid}" owner successfully set to "{new_admin.username}" by admin "{admin.username}"'
-            )
-
-        return self._build_bulk_action_response(users)
 
     async def _get_subscription_usage(
         self,

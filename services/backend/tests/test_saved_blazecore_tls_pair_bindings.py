@@ -16,16 +16,11 @@ from fastapi import HTTPException
 from sqlalchemy import insert, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.composable_presets import application as presets, repository as blocks
+from app.composable_presets import adapters as presets, repository as blocks
 from app.composable_presets.domain import CompositionError
+from app.core_catalog_bindings.adapters import attach, list_saved_bindings, preview_attach
 from app.core_configs_catalog import application as cores, repository as saved_repository
-from app.core_configs_catalog.preset_bindings import (
-    BindingConflict,
-    attach,
-    compiled_saved_entries,
-    list_saved_bindings,
-    preview_attach,
-)
+from app.core_configs_catalog.preset_bindings import BindingConflict, compiled_saved_entries
 from app.core_configs_catalog.preset_overlays import (
     apply_overlay,
     assert_preserved_binding_targets,
@@ -35,6 +30,7 @@ from app.core_configs_catalog.preset_targets import public_native_preset_targets
 from app.db.base import Base
 from app.db.tls import tls_presets
 from app.operation.tls_presets import encrypt_private_key, validate_certificate_pair
+from app.routers import core_catalog_fields_http as native_fields
 from app.routers.tls_presets import list_tls_preset_metadata, remove_tls_preset
 from tests.core_editor_fixtures import modern_draft, read_modern_entries
 
@@ -160,7 +156,7 @@ def test_tls_pair_block_reuse_compiles_live_resource_after_explicit_saved_core_a
                 await db.rollback()
                 created = await modern_draft(db, "TLS node Core")
                 core_id = created["id"]
-                await cores.append_saved_native_entries(db, core_id, 1, [tls_listener()])
+                await native_fields.append_saved_native_entries(db, core_id, 1, [tls_listener()])
                 inbounds = await cores.list_saved_tls_listener_targets(db, core_id)
                 assert inbounds == {"revision": 2, "items": [{
                     "name": "private-tls-listener", "target_count": 2, "bindable_count": 2,

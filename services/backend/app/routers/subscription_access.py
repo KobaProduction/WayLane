@@ -5,25 +5,29 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_db
-from app.db.subscription_events import subscription_device_events
 from app.models.admin import AdminDetails
 from app.models.admin_role import RoleHWIDSettings
 from app.models.settings import HWIDSettings, Subscription
 from app.models.subscription_access import SubscriptionAccessSnapshot
 from app.models.subscription_response_policy import KNOWN_REASONS, ResponsePolicy
-from app.operation.subscription import SubscriptionOperation
 from app.operation.subscription_access import read_subscription_access, update_subscription_access
 from app.settings import subscription_settings
+from app.subscription.adapters.device_events import device_event_summary, recent_device_events
+from app.subscription.application.preview_response import (
+    PreviewContext,
+    PreviewInput,
+    plan_preview,
+    select_preview_settings,
+)
 from app.subscription.device_webhook import (
     requeue_exhausted_event,
     retry_pending_events,
 )
 from app.subscription.presets import BUILTINS
-from app.subscription.response_policy import client_language, is_happ, render_denial, select_delivery
+from app.subscription.response_policy import client_language, render_denial, select_delivery
 from app.utils.hwid import resolve_effective_hwid_settings
 
 from .authentication import require_permission
@@ -36,27 +40,7 @@ async def get_device_events(
     db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_permission("settings", "read")),
 ):
-    rows = (
-        (
-            await db.execute(
-                select(
-                    subscription_device_events.c.id,
-                    subscription_device_events.c.event_type,
-                    subscription_device_events.c.status,
-                    subscription_device_events.c.attempts,
-                    subscription_device_events.c.last_error,
-                    subscription_device_events.c.created_at,
-                    subscription_device_events.c.delivered_at,
-                    subscription_device_events.c.next_attempt_at,
-                )
-                .order_by(subscription_device_events.c.created_at.desc())
-                .limit(100)
-            )
-        )
-        .mappings()
-        .all()
-    )
-    return [dict(row) for row in rows]
+    return await recent_device_events(db)
 
 
 @router.get("/device-events/summary")
@@ -64,12 +48,7 @@ async def get_device_event_summary(
     db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_permission("settings", "read")),
 ):
-    rows = (
-        await db.execute(
-            select(subscription_device_events.c.status, func.count()).group_by(subscription_device_events.c.status)
-        )
-    ).all()
-    return {status: count for status, count in rows}
+    return await device_event_summary(db)
 
 
 @router.post("/device-events/retry")
@@ -159,41 +138,27 @@ async def preview_response_policy(
 ):
     if body.reason not in KNOWN_REASONS and body.reason != "allowed":
         raise HTTPException(422, "Unknown scenario")
-    settings = body.draft or await subscription_settings()
-    if body.config is not None and body.draft is None:
-        settings = settings.model_copy(update={"response_policy": body.config})
+    settings = await select_preview_settings(
+        body.draft, body.config, read=subscription_settings,
+        with_policy=lambda persisted, policy: persisted.model_copy(update={"response_policy": policy}),
+    )
     policy = settings.response_policy
     delivery = select_delivery(settings, body.user_agent, body.accept)
     effective = resolve_effective_hwid_settings(body.hwid, body.role)
-    reason = body.reason
-    if reason in ("commercial_denied", "payment_required") and settings.commercial_access_webhook.enabled:
-        reason = {"allow": "allowed", "timeout": "webhook_timeout", "unavailable": "service_unavailable"}.get(
-            body.webhook, reason
-        )
-    if reason in ("allowed", "hwid_required", "device_limit", "client_blocked", "unsupported_client"):
-        if delivery.rejection:
-            reason = delivery.rejection.reason
-        elif reason in ("client_blocked", "allowed"):
-            reason = None
-            check_device = not delivery.browser or (
-                settings.allow_browser_config and settings.browser_display.config_links and body.device != "missing"
-            )
-            if check_device and effective and effective.enabled and body.device_limit != 0:
-                limit = SubscriptionOperation.resolve_subscription_hwid_limit(body.device_limit, effective)
-                if body.device == "missing" and SubscriptionOperation.is_hwid_enabled(
-                    body.hwid, effective, body.device_limit
-                ):
-                    reason = "hwid_required"
-                elif body.device == "new" and limit and body.device_count >= limit:
-                    reason = "device_limit"
-    status = {
-        "invalid_link": 404,
-        "unsupported_client": 406,
-        "rate_limited": 429,
-        "service_unavailable": 503,
-        "webhook_timeout": 503,
-        None: 200,
-    }.get(reason, 403)
+    draft = PreviewInput(
+        reason=body.reason, webhook=body.webhook, device=body.device, explicit_limit=body.device_limit,
+        device_count=body.device_count, user_agent=body.user_agent,
+    )
+    context = PreviewContext(
+        commercial_enabled=settings.commercial_access_webhook.enabled,
+        delivery_rejection=delivery.rejection.reason if delivery.rejection else None,
+        browser=delivery.browser, allow_browser_config=settings.allow_browser_config,
+        show_config_links=settings.browser_display.config_links,
+        response_headers=settings.response_headers,
+        client_headers=delivery.client.response_headers if delivery.client else None,
+    )
+    plan = plan_preview(draft, context, effective)
+    reason, status = plan.reason, plan.status
     result = (
         render_denial(
             policy,
@@ -211,12 +176,6 @@ async def preview_response_policy(
     response = result.response if result else None
     message = result.message if result else None
     decision = "normal_subscription" if not reason else "notice_200" if result.wire_format else "http_error"
-    headers = {"sub-info-text": "0"} if not reason and is_happ(body.user_agent) else {}
-    if not reason and delivery.client and not delivery.browser:
-        for group in (settings.response_headers, delivery.client.response_headers):
-            for name, value in group.items():
-                if name.strip().lower() == "providerid" and value:
-                    headers["providerid"] = str(value).strip()
     return PolicyPreviewResult(
         decision=decision,
         status=response.status_code if response else status,
@@ -230,7 +189,7 @@ async def preview_response_policy(
         preview_lines=message.notice.lines if message else [],
         preset=message.preset if message else None,
         sources=message.sources if message else {},
-        response_headers=dict(response.headers) if response else headers,
+        response_headers=dict(response.headers) if response else plan.success_headers,
         body=bytes(response.body).decode() if response else "",
         effective_client_format="html" if delivery.browser else delivery.target,
         format_source="native_rule" if delivery.client else "unmatched",

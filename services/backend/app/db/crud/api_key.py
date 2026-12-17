@@ -23,16 +23,23 @@ async def create_api_key(
     admin_id: int,
     model: APIKeyCreate,
 ) -> tuple[str, APIKey]:
+    return await insert_key_record(db, admin_id=admin_id, name=model.name, note=model.note,
+                                   inherit=model.inherit_permissions, permissions=model.permissions.model_dump(exclude_none=True),
+                                   expires=model.expire_date)
+
+
+async def insert_key_record(db: AsyncSession, *, admin_id: int, name: str, note: str | None,
+                            inherit: bool, permissions: dict, expires: dt | None) -> tuple[str, APIKey]:
     raw_key, trimmed_key = _generate_api_key()
     db_key = APIKey(
         admin_id=admin_id,
-        permissions={} if model.inherit_permissions else model.permissions.model_dump(exclude_none=True),
-        inherit_permissions=model.inherit_permissions,
-        name=model.name,
-        note=model.note,
+        permissions={} if inherit else permissions,
+        inherit_permissions=inherit,
+        name=name,
+        note=note,
         key_hash=hash_api_key(raw_key),
         api_key_trimmed=trimmed_key,
-        expire_date=model.expire_date,
+        expire_date=expires,
     )
     db.add(db_key)
     await db.flush()

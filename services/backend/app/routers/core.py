@@ -5,8 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from app.db import AsyncSession, editor_history, get_db
-from app.db.models import CoreConfig, CoreType
+from app.core_editor_history import application as history_service
+from app.core_editor_history.adapters import SQLRestoreTarget, SQLVersionHistory
+from app.core_editor_history.domain import HistoryDocument, RestoreConflict, RevisionUnavailable
+from app.db import AsyncSession, get_db
 from app.models.admin import AdminDetails
 from app.models.core import (
     BulkCoreSelection,
@@ -134,7 +136,7 @@ async def editor_versions(
     _: AdminDetails = Depends(require_permission("cores", "read")),
     __: AdminDetails = Depends(require_permission("cores", "update")),
 ):
-    return await editor_history.versions(db, f"{engine}:{identifier}")
+    return await history_service.version_list(SQLVersionHistory(db), HistoryDocument(engine, identifier))
 
 
 @router.get("s/history/{engine}/{identifier}/{revision}/draft")
@@ -144,13 +146,10 @@ async def editor_version_draft(
     _: AdminDetails = Depends(require_permission("cores", "read")),
     __: AdminDetails = Depends(require_permission("cores", "update")),
 ):
-    archived = await editor_history.snapshot(db, f"{engine}:{identifier}", revision)
-    if not archived:
-        raise HTTPException(404, "Revision unavailable")
-    if engine == "blazecore":
-        # The encrypted graph never leaves the server. Preview resolves the selected revision.
-        return {"name": archived["name"]}
-    return archived
+    try:
+        return await history_service.version_draft(SQLVersionHistory(db), HistoryDocument(engine, identifier), revision)
+    except RevisionUnavailable as exc:
+        raise HTTPException(404, str(exc)) from exc
 
 
 @router.post("s/history/{engine}/{identifier}/{revision}/restore")
@@ -162,26 +161,17 @@ async def restore_editor_version(
     _: AdminDetails = Depends(require_permission("cores", "read")),
 ):
     """Restore document content only. Keep current bindings and never deploy implicitly."""
-    from app.core_configs_catalog import application, repository
-
     try:
-        archived = await editor_history.snapshot(db, f"{engine}:{identifier}", revision)
-        if not archived:
-            raise HTTPException(404, "Revision unavailable")
-        if engine == "xray":
-            current = await db.get(CoreConfig, int(identifier))
-            if current is None or current.type != CoreType.xray:
-                raise HTTPException(409, "Only existing Xray documents can be restored here")
-            result = await core_operator.modify_core(
-                db, int(identifier), CoreCreate(**archived, type="xray", expected_revision=expected_revision), admin,
-            )
-            return {"revision": result.core.revision}
-        row = await repository.saved_row(db, str(UUID(identifier)))
-        if not row or row["revision"] != expected_revision:
-            raise HTTPException(409, "Configuration changed")
-        restored = await application.restore_editor_snapshot(db, row, archived)
-        return {"revision": restored["revision"]}
-    except (ValueError, IntegrityError, application.SavedConfigurationError) as exc:
+        result = await history_service.restore_version(
+            SQLRestoreTarget(db, core_operator.modify_core, admin), HistoryDocument(engine, identifier),
+            revision, expected_revision,
+        )
+        return {"revision": result}
+    except RevisionUnavailable as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except RestoreConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (ValueError, IntegrityError) as exc:
         await db.rollback()
         raise HTTPException(409, "Revision incompatible with current configuration") from exc
 
@@ -195,11 +185,11 @@ async def core_assignment_summary(
     from app.db.models import node_agent_blazecore_profiles as blaze, node_agent_xray_desired as xray
 
     counts: dict[str, dict[str, int]] = {}
-    for engine, source, status in (
+    for engine, source, runtime_status in (
         ("xray", xray.c.source_core_id, xray.c.runtime_status),
         ("blazecore", blaze.c.source_config_id, blaze.c.status),
     ):
-        for identifier, state in await db.execute(select(source, status).where(source.is_not(None))):
+        for identifier, state in await db.execute(select(source, runtime_status).where(source.is_not(None))):
             entry = counts.setdefault(f"{engine}:{identifier}", {})
             entry[state] = entry.get(state, 0) + 1
     return counts

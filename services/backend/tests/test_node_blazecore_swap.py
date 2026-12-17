@@ -17,10 +17,15 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app import node_binary_control as control
 from app.core_configs_catalog import application, apply_plan, repository
 from app.core_configs_catalog.document import is_document_source
+from app.core_editor_draft import adapters as draft_editor
 from app.db.base import Base
 from app.db.models import (
-    blazecore_apply_plans, blazecore_saved_configs, core_editor_history, node_agent_blazecore_desired,
-    node_agent_blazecore_profiles, node_agent_registrations,
+    blazecore_apply_plans,
+    blazecore_saved_configs,
+    core_editor_history,
+    node_agent_blazecore_desired,
+    node_agent_blazecore_profiles,
+    node_agent_registrations,
 )
 from app.node_blazecore_access import BLAZE_ACCESS_CAPABILITY, lock_running_blaze
 from app.node_blazecore_contract import (
@@ -31,7 +36,10 @@ from app.node_blazecore_contract import (
     blaze_pilot_config,
 )
 from app.node_blazecore_native import (
-    BLAZE_DOCUMENT_CAPABILITY, BLAZE_NATIVE_CAPABILITY, BlazeNativeEditorInput, set_native_editor,
+    BLAZE_DOCUMENT_CAPABILITY,
+    BLAZE_NATIVE_CAPABILITY,
+    BlazeNativeEditorInput,
+    set_native_editor,
 )
 from app.node_blazecore_profile import BLAZE_PROFILE_CAPABILITY, BLAZE_SWAP_CAPABILITY, BlazeProfileInput
 from app.routers.node_registry import set_blazecore_profile
@@ -88,7 +96,7 @@ def test_swap_plan_is_bound_to_runtime_and_current_session(tmp_path, monkeypatch
                 old_ciphertext = await db.scalar(select(blazecore_saved_configs.c.encrypted_native_config).where(
                     blazecore_saved_configs.c.id == legacy["id"],
                 ))
-                document = await application.update_saved_editor_document(
+                document = await draft_editor.update_saved_editor_document(
                     db, "new", 1, name="Swap", inbound_changes=[{
                         "operation": "local_proxy_create", "name": "local-qa", "kind": "socks",
                         "port": 32081, "username": "fixture", "password": "private-credential",

@@ -36,6 +36,43 @@ or replaced by the modern editor. A listed Node is only eligible for a check;
 confirming a change requires a successful preview from its running Core.
 Rollback is offered only for a recorded modern applied profile.
 
+## Application boundaries
+
+- `app.core_catalog_records` owns saved-record reads, rename/copy/delete fences,
+  applied-profile capture, and assignment inventory. SQL owns the transaction
+  and passes protected snapshots without decrypting them for capture.
+- `app.core_catalog_fields` owns revision-fenced native form writes and the
+  canonical JSON v1 codec. Encryption, whole-graph validation and writes remain
+  at the adapter boundary.
+- `app.core_catalog_bindings` owns the public workspace, standalone preview,
+  attach/detach and ordered multi-change draft planning. The workspace exposes
+  only safe metadata and coarse candidate shapes; it does not resolve a
+  protected block. Planning does not write. The existing final save retains
+  its transaction and revision CAS for the document and all normalized
+  binding changes, in their original order.
+- Under `/api/core-configurations/blazecore/{config_id}`,
+  `GET /preset-bindings` reads the workspace. `POST /preset-bindings/preview`
+  plans one attachment; the `POST /preset-bindings` and
+  `DELETE /preset-bindings/{block_id}` actions update only the catalog.
+  `POST /editor-document/preview` and `PUT /editor-document` use the
+  multi-change planner for previews and saves, respectively, including
+  renamed targets. None of these operations applies a configuration to a Node.
+- Private compilation keeps the same `compiled_saved_entries` entry. Its
+  `_compose` adapter now injects protected resolution and validation into
+  `app.core_catalog_bindings`: exact target identity precedes resolution,
+  whole-entry appends precede ordered overlays, and TLS placement is enforced
+  before final native/publication validation. Protected resolution checks the
+  locked revision, engine/kind, exact WireGuard slot and TLS field shape in
+  the pure catalog policy. SQL locking, material resolution and certificate
+  verification remain in the private adapter. The protected payload,
+  checked-apply receipt and Node wire contracts are unchanged.
+- The ordered reasons for assignment inventory and checked preview belong
+  to the pure saved-record policy. `repository.assignment_targets` selects
+  approved, running, settled Nodes and evaluates legacy, capabilities and
+  runtime facts lazily when that policy requests them. This is not the
+  locked write-time admission or compare-and-set. The remaining typed
+  readers, pilot compatibility forms and native validation are unchanged.
+
 Migration `c8d762aa9031` adds placement metadata to existing bindings;
 `ef64a9c175ab` adds editor revisions and encrypted history. Merge head
 `b84d1e6ac209` joins the unchanged Subscription Access ancestry and adds the

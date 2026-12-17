@@ -1,6 +1,7 @@
 import re
 from datetime import UTC, datetime as dt, timedelta as td
 from enum import IntEnum
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -26,19 +27,28 @@ from app.db.models import (
     Group,
     ProxyHost,
     Subscription,
-    SubscriptionStatus,
     SubscriptionTemplate,
 )
 from app.models.admin import AdminDetails
 from app.models.subscription_models import SubscriptionCreate, SubscriptionModify
 from app.models.subscription_template import SubscriptionTemplateCreate, SubscriptionTemplateModify
 from app.operation.permissions import apply_group_access, get_scope_admin_id
-from app.subscription.entitlements import SubscriptionEntitlement, entitlement_allows_access
-from app.subscription.external_access import external_commercial_access_granted
+from app.subscription.adapters.public_access import SqlPublicAccess, SubscriptionRead
+from app.subscription.application.group_selection import GroupSelectionHidden, select_subscription_groups
+from app.subscription.application.public_access import PublicAccountMissing, require_public_access
+from app.subscription.domain.public_access import DenialReason, PublicAccessDenied
 from app.subscription.identity import subscription_from_token
 from app.subscription.legacy import FeedLookup
 from app.subscription.response_policy import Denial
 from app.utils.helpers import ensure_datetime_timezone
+
+_PUBLIC_DENIAL_DETAILS = {
+    DenialReason.technical: "Subscription access denied",
+    DenialReason.expiry: "Subscription expired",
+    DenialReason.quota: "Subscription traffic limit reached",
+    DenialReason.payment: "Subscription payment required",
+    DenialReason.commercial: "Subscription access denied",
+}
 
 
 class OperatorType(IntEnum):
@@ -162,58 +172,21 @@ class BaseOperation:
         wireguard_fast: bool = False,
         feed: FeedLookup | None = None,
     ) -> Subscription:
-        subscription = await feed.resolve(db, token) if feed else await subscription_from_token(db, token)
-        if subscription is None:
-            await self.raise_error(message="Subscription not found", code=404)
-
-        if wireguard_fast:
-            db_user = await get_wireguard_subscription_node_identity(
-                db, subscription.uuid, load_admin_role=load_admin_role
-            )
-        else:
-            db_user = await get_subscription_by_uuid(
-                db,
-                subscription.uuid,
-                load_admin=load_admin,
-                load_admin_role=load_admin_role,
-                load_next_plan=load_next_plan,
-                load_usage_logs=load_usage_logs,
-                load_groups=load_groups,
+        port = SqlPublicAccess(
+            db, token, verify=feed.resolve if feed else subscription_from_token,
+            read=get_subscription_by_uuid, read_wireguard=get_wireguard_subscription_node_identity,
+            options=SubscriptionRead(
+                load_admin=load_admin, load_admin_role=load_admin_role,
+                load_next_plan=load_next_plan, load_usage_logs=load_usage_logs, load_groups=load_groups,
                 load_lifetime_used_traffic=load_lifetime_used_traffic,
-            )
-
-        if not db_user:
-            await self.raise_error(message="Not Found", code=404)
-
-        # WayLane's provider-owned technical state is final and is checked
-        # before any external commercial fallback can be considered.
-        if (
-            db_user.status not in (SubscriptionStatus.active, SubscriptionStatus.on_hold)
-            or db_user.is_expired
-            or db_user.is_limited
-        ):
-            if db_user.is_expired or db_user.status == SubscriptionStatus.expired:
-                raise Denial("subscription_expired", "Subscription expired")
-            if db_user.is_limited or db_user.status == SubscriptionStatus.limited:
-                raise Denial("traffic_limit", "Subscription traffic limit reached")
-            raise Denial("access_denied", "Subscription access denied")
-
-        # WayLane evaluates its committed commercial state first. Only a
-        # remaining local commercial denial triggers the optional UI-configured
-        # webhook. A signed external allow applies to this request only; it
-        # cannot override provider status, expiry, traffic or device admission.
-        if not entitlement_allows_access(
-            subscription.entitlement,
-            entitlement_revision=getattr(subscription, "entitlement_revision", 0),
-            policy_revision=getattr(subscription, "policy_revision", 0),
-        ) and not await external_commercial_access_granted(subscription.uuid):
-            if subscription.entitlement == SubscriptionEntitlement.PAYMENT_REQUIRED:
-                raise Denial("payment_required", "Subscription payment required")
-            if subscription.entitlement == SubscriptionEntitlement.EXPIRED:
-                raise Denial("subscription_expired", "Subscription expired")
-            raise Denial("commercial_denied", "Subscription access denied")
-
-        return db_user
+            ), wireguard_fast=wireguard_fast,
+        )
+        try:
+            return await require_public_access(port)
+        except PublicAccountMissing as exc:
+            await self.raise_error(message=str(exc), code=404)
+        except PublicAccessDenied as exc:
+            raise Denial(exc.reason.value, _PUBLIC_DENIAL_DETAILS[exc.reason]) from None
 
     async def get_validated_subscription_by_uuid(
         self,
@@ -275,33 +248,15 @@ class BaseOperation:
         *,
         existing_group_ids: set[int] | list[int] | None = None,
     ) -> list[Group]:
-        requested_group_ids: list[int] = []
-        if model.group_ids:
-            requested_group_ids.extend(model.group_ids)
-
-        if not requested_group_ids:
-            return []
-
-        unique_ids = list(dict.fromkeys(requested_group_ids))
-
-        if admin is not None:
-            allowed_ids = apply_group_access(admin, unique_ids)
-            if allowed_ids is not None:
-                allowed_set = set(allowed_ids)
-                grandfathered = set(existing_group_ids or ())
-                for group_id in unique_ids:
-                    if group_id not in allowed_set and group_id not in grandfathered:
-                        await self.raise_error("Group not found", 404)
-
-        groups = await get_groups_by_ids(db, unique_ids, load_users=False, load_inbounds=True)
-        groups_by_id = {group.id: group for group in groups}
-
-        missing_ids = [group_id for group_id in unique_ids if group_id not in groups_by_id]
-        if missing_ids:
+        try:
+            return await select_subscription_groups(
+                list(model.group_ids or ()),
+                allowed=lambda ids: apply_group_access(admin, ids) if admin is not None else None,
+                existing=existing_group_ids,
+                load=partial(get_groups_by_ids, db, load_users=False, load_inbounds=True),
+            )
+        except GroupSelectionHidden:
             await self.raise_error("Group not found", 404)
-
-        # Preserve the requested order and duplicate semantics.
-        return [groups_by_id[group_id] for group_id in requested_group_ids]
 
     async def get_validated_subscription_template(self, db: AsyncSession, template_id: int) -> SubscriptionTemplate:
         dbuser_template = await get_subscription_template(db, template_id)

@@ -9,9 +9,11 @@ record_usages increments used_traffic without loading admin objects, so this job
 handles the active to limited transition and removes affected users from nodes.
 """
 
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime as dt
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import notification, scheduler
 from app.db import GetDB
@@ -23,6 +25,8 @@ from app.db.models import Admin, AdminNotificationReminder, ReminderType
 from app.models.admin import AdminDetails, AdminRoleData
 from app.models.admin_role import RoleLimits
 from app.models.validators import ListValidator
+from app.notification_delivery.application import send_admin_usage_warnings
+from app.notification_delivery.domain import AdminUsageCandidate
 from app.operation.admin_sync import limit_exceeded_admins
 from app.settings import notification_enable
 from app.utils.logger import get_logger
@@ -51,63 +55,54 @@ def _admin_usage_warning_details(admin: Admin) -> AdminDetails:
     )
 
 
-async def _send_usage_limit_warning_notifications(db):
-    notify_settings = await notification_enable()
-    admin_notify = notify_settings.admin
+class _AdminUsageWarnings:
+    def __init__(self, db: AsyncSession) -> None:
+        self.db = db
+        self.rows: dict[int, Admin] = {}
 
-    if not admin_notify.usage_limit_warning:
-        return
+    async def find_due(self, threshold: int) -> list[AdminUsageCandidate]:
+        rows = await get_usage_percentage_reached_admins(self.db, threshold)
+        self.rows = {admin.id: admin for admin in rows}
+        return [AdminUsageCandidate(admin.id, admin.used_traffic, admin.data_limit) for admin in rows]
 
-    default_thresholds = ListValidator.normalize_percentage_list_input(
-        admin_notify.usage_limit_warning_percentages,
-        strict=False,
-    )
-    default_thresholds = default_thresholds or []
-    if not default_thresholds:
-        return
-
-    for threshold in default_thresholds:
-        threshold_admins = await get_usage_percentage_reached_admins(db, threshold)
-
-        candidate_admins = [admin for admin in threshold_admins if admin.data_limit and admin.data_limit > 0]
-        if not candidate_admins:
-            continue
-
-        candidate_ids = [admin.id for admin in candidate_admins]
-
-        # Lock the Admin rows to serialize reminder checks/creation for these admins
-        await db.execute(select(Admin.id).where(Admin.id.in_(candidate_ids)).with_for_update())
-
-        # Fetch existing reminders for this threshold to avoid duplicate notifications
-        result = await db.execute(
+    async def lock_and_find_recorded(self, admin_ids: list[int], threshold: int) -> set[int]:
+        # Serialize the second reminder check with reminder writers and other workers.
+        await self.db.execute(select(Admin.id).where(Admin.id.in_(admin_ids)).with_for_update())
+        result = await self.db.execute(
             select(AdminNotificationReminder.admin_id).where(
-                AdminNotificationReminder.admin_id.in_(candidate_ids),
+                AdminNotificationReminder.admin_id.in_(admin_ids),
                 AdminNotificationReminder.type == ReminderType.data_usage,
                 AdminNotificationReminder.threshold == threshold,
             )
         )
-        existing_ids = set(result.scalars().all())
+        return set(result.scalars().all())
 
-        successfully_sent = []
-        for admin in candidate_admins:
-            if admin.id in existing_ids:
-                continue
+    def prepare(self, admin_id: int, usage_percentage: int, threshold: int) -> Callable[[], Awaitable[None]]:
+        details = _admin_usage_warning_details(self.rows[admin_id])
 
-            usage_percentage = int((admin.used_traffic * 100) / admin.data_limit)
-            admin_model = _admin_usage_warning_details(admin)
+        async def dispatch() -> None:
+            await notification.admin_usage_limit_reached(details, usage_percentage, threshold)
 
-            try:
-                # Send the notification first
-                await notification.admin_usage_limit_reached(admin_model, usage_percentage, threshold)
-                successfully_sent.append(
-                    {"admin_id": admin.id, "type": ReminderType.data_usage, "threshold": threshold}
-                )
-            except Exception as e:
-                logger.error(f"Failed to send usage limit warning to admin {admin.id}: {e}")
+        return dispatch
 
-        # Bulk-insert only successfully sent reminders after sending
-        if successfully_sent:
-            await bulk_create_admin_notification_reminders(db, successfully_sent)
+    def send_failed(self, admin_id: int, error: Exception) -> None:
+        logger.error(f"Failed to send usage limit warning to admin {admin_id}: {error}")
+
+    async def record(self, admin_ids: list[int], threshold: int) -> None:
+        await bulk_create_admin_notification_reminders(self.db, [
+            {"admin_id": admin_id, "type": ReminderType.data_usage, "threshold": threshold} for admin_id in admin_ids
+        ])
+
+
+async def _send_usage_limit_warning_notifications(db: AsyncSession) -> None:
+    admin_notify = (await notification_enable()).admin
+    if not admin_notify.usage_limit_warning:
+        return
+    thresholds = ListValidator.normalize_percentage_list_input(
+        admin_notify.usage_limit_warning_percentages,
+        strict=False,
+    )
+    await send_admin_usage_warnings(thresholds or [], _AdminUsageWarnings(db))
 
 
 async def limit_admins_job():

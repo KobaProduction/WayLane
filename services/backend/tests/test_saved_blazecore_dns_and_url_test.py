@@ -9,10 +9,11 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.core_configs_catalog import application, repository
+from app.core_configs_catalog import repository
 from app.core_configs_catalog.dns import public_listener_dns, update_listener_dns
 from app.core_configs_catalog.domain import change_native_group_policy, local_proxy_entry, public_native_routes
 from app.db.base import Base
+from app.routers import core_catalog_fields_http as native_fields
 from app.routers.saved_core_configs import (
     EditorDocumentInput,
     get_blazecore_listener_dns,
@@ -162,7 +163,7 @@ def test_dns_url_test_and_native_group_save_atomically_under_single_cas(tmp_path
                 saved = await modern_draft(db, "DNS and URL-test")
                 identifier = saved["id"]
                 original = [local_proxy_entry("my-socks", "socks", 31043, "user", "raw-password"), group()]
-                appended = await application.append_saved_native_entries(db, identifier, 1, original)
+                appended = await native_fields.append_saved_native_entries(db, identifier, 1, original)
                 assert appended["revision"] == 2
 
                 dns = {"operation": "listener_dns_set", "name": "my-socks",

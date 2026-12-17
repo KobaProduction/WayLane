@@ -1,7 +1,6 @@
 """Outbounds strategy changes preserve native credentials and reject missing selector members."""
 
 import asyncio
-import json
 from uuid import uuid4
 
 import pytest
@@ -11,8 +10,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.core_configs_catalog import application, repository
 from app.core_configs_catalog.domain import change_native_group_policy, public_native_routes
 from app.db.base import Base
-from app.operation.tls_presets import decrypt_private_key
-from tests.core_editor_fixtures import modern_draft, read_modern_entries, read_modern_entries
+from app.routers import core_catalog_fields_http as native_fields
+from tests.core_editor_fixtures import modern_draft, read_modern_entries
 
 
 def native_group_fixture():
@@ -74,12 +73,12 @@ def test_saved_policy_cas_is_encrypted_and_does_not_assign_nodes(tmp_path, monke
             async with sessions() as db:
                 saved = await modern_draft(db, 'Native egress policy')
                 entries = native_group_fixture()
-                first = await application.append_saved_native_entries(db,saved['id'],1,entries)
+                first = await native_fields.append_saved_native_entries(db,saved['id'],1,entries)
                 assert first['revision'] == 2
-                changed = await application.update_saved_native_group_policy(db,saved['id'],2,'reality-egress','selector','first-edge')
+                changed = await native_fields.update_saved_native_group_policy(db,saved['id'],2,'reality-egress','selector','first-edge')
                 assert changed['revision'] == 3
                 with pytest.raises(application.SavedConfigurationError):
-                    await application.update_saved_native_group_policy(db,saved['id'],2,'reality-egress','round-robin',None)
+                    await native_fields.update_saved_native_group_policy(db,saved['id'],2,'reality-egress','round-robin',None)
                 row = await repository.saved_row(db,saved['id'])
                 assert 'synthetic-reality-public' not in row['encrypted_native_config']
                 parsed = read_modern_entries(row['encrypted_native_config'])

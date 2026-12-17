@@ -1,9 +1,10 @@
-from sqlalchemy import select, update
+from sqlalchemy import Table, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import begin_immediate_if_sqlite
-from app.db.models import Settings, node_agent_xray_usage_cursors, node_agent_blazecore_usage
+from app.db.models import Settings, node_agent_blazecore_usage, node_agent_xray_usage_cursors
 from app.models.settings import SettingsSchema, TrafficAccountingSettings
+from app.settings_management.application import set_accounting_opt_in
 
 
 async def get_settings(db: AsyncSession) -> Settings:
@@ -42,22 +43,42 @@ async def read_traffic_accounting(db: AsyncSession, *, lock: bool = False) -> Tr
     return TrafficAccountingSettings(enabled=(general or {}).get(_TRAFFIC_ACCOUNTING_KEY) is True)
 
 
-async def write_traffic_accounting(db: AsyncSession, settings: TrafficAccountingSettings) -> TrafficAccountingSettings | None:
-    row = await get_settings_for_update(db)
-    if row is None:
-        return None
-    general = dict(row.general or {})
-    old_enabled = general.get(_TRAFFIC_ACCOUNTING_KEY) is True
-    if old_enabled != settings.enabled:
-        # Even an offline Node that misses the entire disabled interval must
-        # start from a fresh baseline. Preserve observations and billed usage.
-        await db.execute(update(node_agent_xray_usage_cursors).where(
-            node_agent_xray_usage_cursors.c.billing_ready.is_(True)
+class _SqlAccountingOptIn:
+    def __init__(self, db: AsyncSession, key: str, cursors: Table) -> None:
+        self.db = db
+        self.key = key
+        self.cursors = cursors
+        self.row: Settings | None = None
+        self.general: dict = {}
+
+    async def lock_enabled(self) -> bool | None:
+        self.row = await get_settings_for_update(self.db)
+        if self.row is None:
+            return None
+        self.general = dict(self.row.general or {})
+        return self.general.get(self.key) is True
+
+    async def clear_runtime_baselines(self) -> None:
+        # Preserve observed/billed counters, even for an offline Node missing
+        # an entire disabled interval. Only its first sample must be re-based.
+        await self.db.execute(update(self.cursors).where(
+            self.cursors.c.billing_ready.is_(True)
         ).values(billing_ready=False))
-    general[_TRAFFIC_ACCOUNTING_KEY] = settings.enabled
-    row.general = general
-    await db.commit()
-    return settings
+
+    def stage_enabled(self, enabled: bool) -> None:
+        assert self.row is not None
+        self.general[self.key] = enabled
+        self.row.general = self.general
+
+    async def commit(self) -> None:
+        await self.db.commit()
+
+
+async def write_traffic_accounting(db: AsyncSession, settings: TrafficAccountingSettings) -> TrafficAccountingSettings | None:
+    result = await set_accounting_opt_in(
+        settings.enabled, _SqlAccountingOptIn(db, _TRAFFIC_ACCOUNTING_KEY, node_agent_xray_usage_cursors)
+    )
+    return settings if result is not None else None
 
 
 async def read_blazecore_traffic_accounting(db: AsyncSession, *, lock: bool = False) -> TrafficAccountingSettings:
@@ -69,18 +90,10 @@ async def read_blazecore_traffic_accounting(db: AsyncSession, *, lock: bool = Fa
 
 
 async def write_blazecore_traffic_accounting(db: AsyncSession, settings: TrafficAccountingSettings) -> TrafficAccountingSettings | None:
-    row = await get_settings_for_update(db)
-    if row is None:
-        return None
-    general = dict(row.general or {})
-    if (general.get(_BLAZE_ACCOUNTING_KEY) is True) != settings.enabled:
-        # A first sample after either transition establishes a new baseline.
-        await db.execute(update(node_agent_blazecore_usage).where(
-            node_agent_blazecore_usage.c.billing_ready.is_(True)).values(billing_ready=False))
-    general[_BLAZE_ACCOUNTING_KEY] = settings.enabled
-    row.general = general
-    await db.commit()
-    return settings
+    result = await set_accounting_opt_in(
+        settings.enabled, _SqlAccountingOptIn(db, _BLAZE_ACCOUNTING_KEY, node_agent_blazecore_usage)
+    )
+    return settings if result is not None else None
 
 
 async def modify_settings(db: AsyncSession, db_setting: Settings, modify: SettingsSchema) -> Settings:

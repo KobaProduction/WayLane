@@ -1,27 +1,39 @@
-import asyncio
 import warnings
+from contextlib import asynccontextmanager
 from datetime import datetime as dt
 
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
-
-from app import notification
-from app.db import AsyncSession
-from app.db.crud.admin import (
-    build_admin_details,
-    create_admin,
-    get_admin_usages,
-    get_admins,
-    get_admins_count,
-    get_admins_simple,
-    remove_admin,
-    remove_admins,
-    reset_admin_usage,
-    update_admin,
+from app.admin_access.adapters.account_queries import SQLAccountBatch, SQLAccountDirectory, SQLAccountUsageReset
+from app.admin_access.adapters.accounts import (
+    SQLAccountCreation,
+    SQLAccountModification,
+    SQLAccountRemoval,
+    actor,
+    identity,
 )
-from app.db.crud.bulk import activate_all_disabled_users, disable_all_active_users
-from app.db.crud.subscription import get_admin_subscriptions_for_node_sync, get_subscriptions, remove_subscriptions
-from app.db.models import Admin, AdminStatus, Subscription
+from app.admin_access.adapters.managed_subscriptions import SQLManagedSubscriptions
+from app.admin_access.application.account_queries import (
+    delete_selected,
+    directory_page,
+    directory_simple,
+    read_usage,
+    remove_admin_subscriptions,
+    reset_selected,
+    reset_usage,
+    run_subscription_action,
+    set_enabled,
+    toggle_admin_subscriptions,
+)
+from app.admin_access.application.accounts import create_account, edit_account, remove_account
+from app.admin_access.domain.account_queries import AccountsMissing, UsageRange
+from app.admin_access.domain.accounts import (
+    AccountDenied,
+    AccountEdit,
+    CoreOwnedSubscriptions,
+    DuplicateAccount,
+    require_visible,
+)
+from app.db import AsyncSession
+from app.db.models import Admin
 from app.models.admin import (
     AdminCreate,
     AdminDetails,
@@ -37,66 +49,48 @@ from app.models.admin import (
     RemoveAdminsResponse,
 )
 from app.models.stats import Period, SubscriptionUsageStatsList
-from app.models.subscription_models import SubscriptionListQuery
 from app.operation import BaseOperation
-from app.operation.admin_sync import admin_users_sync_blocked, sync_admin_users_for_block_transition
-from app.operation.permissions import PermissionDenied, enforce_permission
 from app.operation.subscription_management import SubscriptionManagementOperation
-from app.subscription_delivery import remove_subscription as sync_remove_subscription, sync_subscriptions
-from app.utils.logger import get_logger
-
-logger = get_logger("admin-operation")
+from app.subscription_delivery import sync_subscriptions
 
 
 class AdminOperation(BaseOperation):
-    async def _reject_core_subscription_lifecycle(self, db: AsyncSession, admin_ids: list[int]) -> None:
-        """Legacy admin bulk actions cannot rewrite or delete Core-owned subscriptions."""
-        if not admin_ids:
-            return
-        # Serialize provider-owned subscription creation (which references the
-        # owning Admin) with destructive admin-wide operations on PostgreSQL.
-        # SQLite ignores FOR UPDATE and still benefits from the subsequent guard.
-        await db.execute(
-            select(Admin.id).where(Admin.id.in_(sorted(set(admin_ids)))).order_by(Admin.id).with_for_update(of=Admin)
-        )
-        found = (
-            await db.execute(
-                select(Subscription.uuid)
-                .where(
-                    Subscription.admin_id.in_(admin_ids),
-                )
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-        if found is not None:
-            await self.raise_error(
-                message="Core-managed subscription lifecycle must be changed through VPN Core", code=409
-            )
+    @asynccontextmanager
+    async def _account_errors(self):
+        try:
+            yield
+        except AccountsMissing as exc:
+            await self.raise_error(message=str(exc), code=404)
+        except AccountDenied as exc:
+            await self.raise_error(message=str(exc), code=403)
+        except (DuplicateAccount, CoreOwnedSubscriptions) as exc:
+            await self.raise_error(message=str(exc), code=409)
 
-    @staticmethod
-    def _is_owner_admin(db_admin: Admin) -> bool:
-        return db_admin.role_id == 1
+    def _managed_subscriptions(self, db: AsyncSession, db_admin: Admin, current_admin: AdminDetails):
+        validator = None
+
+        async def serialize(user):
+            nonlocal validator
+            if validator is None:
+                validator = SubscriptionManagementOperation(self.operator_type)
+            return await validator.validate_subscription(user)
+
+        return SQLManagedSubscriptions(db, db_admin, current_admin, sync=sync_subscriptions, serialize=serialize)
+
+    async def _toggle_managed_subscriptions(self, db, db_admin, admin, *, activate: bool) -> None:
+        async with self._account_errors():
+            await toggle_admin_subscriptions(self._managed_subscriptions(db, db_admin, admin), activate=activate)
 
     async def _ensure_owner_target_access(self, db_admin: Admin, current_admin: AdminDetails) -> None:
-        if not current_admin.is_owner and self._is_owner_admin(db_admin):
-            await self.raise_error(message="Owner account is not accessible.", code=403)
+        async with self._account_errors():
+            require_visible(actor(current_admin), identity(db_admin))
 
     async def create_admin(self, db: AsyncSession, new_admin: AdminCreate, admin: AdminDetails) -> AdminDetails:
         """Create a new admin."""
-        if new_admin.role_id == 1:
-            await self.raise_error(
-                message="Owner role cannot be assigned via this endpoint. Use the setup flow.", code=403
-            )
-
-        try:
-            db_admin = await create_admin(db, new_admin)
-        except IntegrityError:
-            await self.raise_error(message="Admin already exists", code=409, db=db)
-
-        logger.info(f'New admin "{db_admin.username}" with id "{db_admin.id}" added by admin "{admin.username}"')
-        new_admin_details = build_admin_details(db_admin, include_loaded_metrics=True)
-        asyncio.create_task(notification.create_admin(new_admin_details, admin.username))
-        return db_admin
+        store = SQLAccountCreation(db, new_admin, admin.username)
+        async with self._account_errors():
+            await create_account(new_admin.role_id, store)
+        return store.record
 
     async def modify_admin(
         self, db: AsyncSession, username: str, modified_admin: AdminModify, current_admin: AdminDetails
@@ -114,50 +108,11 @@ class AdminOperation(BaseOperation):
         self, db: AsyncSession, db_admin: Admin, modified_admin: AdminModify, current_admin: AdminDetails
     ) -> AdminDetails:
         """Modify an existing admin's details."""
-        # Owner can only be modified by themselves via normal routes.
-        is_owner_target = self._is_owner_admin(db_admin)
-        is_self = current_admin.id is not None and db_admin.id == current_admin.id
-
-        if is_owner_target and not is_self:
-            await self.raise_error(message="Owner cannot be modified via this endpoint. Use the setup flow.", code=403)
-
-        if modified_admin.role_id == 1 and not (is_owner_target and is_self and db_admin.role_id == 1):
-            await self.raise_error(
-                message="Owner role cannot be assigned via this endpoint. Use the setup flow.", code=403
-            )
-
-        if is_owner_target and modified_admin.role_id is not None and modified_admin.role_id != db_admin.role_id:
-            await self.raise_error(
-                message="Owner role cannot be changed via this endpoint. Use the setup flow.", code=403
-            )
-
-        if (
-            not current_admin.is_owner
-            and is_self
-            and modified_admin.role_id is not None
-            and modified_admin.role_id != db_admin.role_id
-        ):
-            await self.raise_error(message="You're not allowed to change your own role.", code=403)
-
-        if (
-            not current_admin.is_owner
-            and is_self
-            and modified_admin.status is not None
-            and modified_admin.status == AdminStatus.disabled
-        ):
-            await self.raise_error(message="You're not allowed to disable your own account.", code=403)
-
-        old_users_sync_blocked = await admin_users_sync_blocked(db_admin)
-        db_admin = await update_admin(db, db_admin, modified_admin)
-
-        # Sync users to nodes if this admin's role/status starts or stops blocking user sync.
-        await sync_admin_users_for_block_transition(db, db_admin, old_users_sync_blocked)
-
-        logger.info(f'Admin "{db_admin.username}" with id "{db_admin.id}" modified by admin "{current_admin.username}"')
-
-        modified_admin_details = build_admin_details(db_admin, include_loaded_metrics=True)
-        asyncio.create_task(notification.modify_admin(modified_admin_details, current_admin.username))
-        return modified_admin_details
+        store = SQLAccountModification(db, db_admin, modified_admin, current_admin.username)
+        change = AccountEdit(modified_admin.role_id, modified_admin.status)
+        async with self._account_errors():
+            await edit_account(actor(current_admin), identity(db_admin), change, store)
+        return store.view
 
     async def modify_admin_by_id(
         self, db: AsyncSession, admin_id: int, modified_admin: AdminModify, current_admin: AdminDetails
@@ -179,16 +134,9 @@ class AdminOperation(BaseOperation):
 
     async def _remove_admin(self, db: AsyncSession, db_admin: Admin, current_admin: AdminDetails | None = None):
         """Remove an admin from the database."""
-        if db_admin.role_id == 1:
-            await self.raise_error(message="Owner cannot be deleted via this endpoint. Use the setup flow.", code=403)
-        await self._reject_core_subscription_lifecycle(db, [db_admin.id])
-
-        await remove_admin(db, db_admin)
-        if current_admin:
-            logger.info(
-                f'Admin "{db_admin.username}" with id "{db_admin.id}" deleted by admin "{current_admin.username}"'
-            )
-            asyncio.create_task(notification.remove_admin(db_admin.username, current_admin.username))
+        store = SQLAccountRemoval(db, db_admin, current_admin.username if current_admin is not None else None)
+        async with self._account_errors():
+            await remove_account(identity(db_admin), store)
 
     async def remove_admin_by_id(self, db: AsyncSession, admin_id: int, current_admin: AdminDetails | None = None):
         db_admin = await self.get_validated_admin_by_id(db, admin_id)
@@ -198,12 +146,8 @@ class AdminOperation(BaseOperation):
 
     async def get_admins(self, db: AsyncSession, query: AdminListQuery, admin: AdminDetails) -> AdminsResponse:
         """Retrieve a list of admins with optional filters and pagination."""
-        admins, total, active, disabled, limited = await get_admins(
-            db,
-            query,
-            return_with_count=True,
-            compact=True,
-            include_owner=admin.is_owner,
+        admins, total, active, disabled, limited = await directory_page(
+            SQLAccountDirectory(db), query.model_dump(), actor(admin)
         )
         return AdminsResponse(admins=admins, total=total, active=active, disabled=disabled, limited=limited)
 
@@ -211,12 +155,12 @@ class AdminOperation(BaseOperation):
         self, db: AsyncSession, query: AdminSimpleListQuery, admin: AdminDetails
     ) -> AdminsSimpleResponse:
         """Get lightweight admin list with only id and username."""
-        rows, total = await get_admins_simple(db=db, query=query, include_owner=admin.is_owner)
+        rows, total = await directory_simple(SQLAccountDirectory(db), query.model_dump(), actor(admin))
         admins = [AdminSimple(id=row[0], username=row[1]) for row in rows]
         return AdminsSimpleResponse(admins=admins, total=total)
 
     async def get_admins_count(self, db: AsyncSession) -> int:
-        return await get_admins_count(db)
+        return await SQLAccountDirectory(db).count()
 
     async def disable_all_active_users(self, db: AsyncSession, username: str, admin: AdminDetails):
         warnings.warn(
@@ -229,12 +173,7 @@ class AdminOperation(BaseOperation):
         await self._disable_all_active_users_for_admin(db, db_admin, admin)
 
     async def _disable_all_active_users_for_admin(self, db: AsyncSession, db_admin: Admin, admin: AdminDetails):
-        """Disable all active users under a specific admin."""
-        await self._reject_core_subscription_lifecycle(db, [db_admin.id])
-        await disable_all_active_users(db=db, admin=db_admin)
-        users = await get_admin_subscriptions_for_node_sync(db, db_admin.id)
-        await sync_subscriptions(users)
-        logger.info(f'Admin "{db_admin.username}" users has been disabled by admin "{admin.username}"')
+        await self._toggle_managed_subscriptions(db, db_admin, admin, activate=False)
 
     async def disable_all_active_users_by_id(self, db: AsyncSession, admin_id: int, admin: AdminDetails):
         db_admin = await self.get_validated_admin_by_id(db, admin_id)
@@ -252,12 +191,7 @@ class AdminOperation(BaseOperation):
         await self._activate_all_disabled_users_for_admin(db, db_admin, admin)
 
     async def _activate_all_disabled_users_for_admin(self, db: AsyncSession, db_admin: Admin, admin: AdminDetails):
-        """Activate all disabled users under a specific admin."""
-        await self._reject_core_subscription_lifecycle(db, [db_admin.id])
-        await activate_all_disabled_users(db=db, admin=db_admin)
-        users = await get_admin_subscriptions_for_node_sync(db, db_admin.id)
-        await sync_subscriptions(users)
-        logger.info(f'Admin "{db_admin.username}" users has been activated by admin "{admin.username}"')
+        await self._toggle_managed_subscriptions(db, db_admin, admin, activate=True)
 
     async def activate_all_disabled_users_by_id(self, db: AsyncSession, admin_id: int, admin: AdminDetails):
         db_admin = await self.get_validated_admin_by_id(db, admin_id)
@@ -276,24 +210,8 @@ class AdminOperation(BaseOperation):
 
     async def _remove_all_users_for_admin(self, db: AsyncSession, db_admin: Admin, admin: AdminDetails) -> int:
         """Delete all users that belong to the specified admin."""
-        await self._reject_core_subscription_lifecycle(db, [db_admin.id])
-        users = await get_subscriptions(db, query=SubscriptionListQuery(), admin=db_admin, load_admin_role=True)
-        if not users:
-            return 0
-
-        user_operation = SubscriptionManagementOperation(self.operator_type)
-        serialized_users = [await user_operation.validate_subscription(user) for user in users]
-
-        await remove_subscriptions(db, users)
-        for user in serialized_users:
-            await sync_remove_subscription(user)
-        for user in serialized_users:
-            asyncio.create_task(notification.remove_subscription(user, admin))
-
-        logger.info(
-            f'Admin "{admin.username}" deleted {len(serialized_users)} users belonging to admin "{db_admin.username}"'
-        )
-        return len(serialized_users)
+        async with self._account_errors():
+            return await remove_admin_subscriptions(self._managed_subscriptions(db, db_admin, admin))
 
     async def remove_all_users_by_id(self, db: AsyncSession, admin_id: int, admin: AdminDetails) -> int:
         db_admin = await self.get_validated_admin_by_id(db, admin_id)
@@ -312,17 +230,7 @@ class AdminOperation(BaseOperation):
 
     async def _reset_admin_usage(self, db: AsyncSession, db_admin: Admin, admin: AdminDetails) -> AdminDetails:
         """Reset an admin's traffic usage and log the action."""
-        old_status = db_admin.status
-        db_admin = await reset_admin_usage(db, db_admin=db_admin)
-
-        # If admin was limited and is now active, re-sync all users to nodes
-        if old_status == AdminStatus.limited and db_admin.status == AdminStatus.active:
-            await sync_admin_users_for_block_transition(db, db_admin, was_blocked=True)
-
-        logger.info(f'Admin "{db_admin.username}" usage has been reset by admin "{admin.username}"')
-        reseted_admin_details = build_admin_details(db_admin, include_loaded_metrics=True)
-        asyncio.create_task(notification.admin_usage_reset(reseted_admin_details, admin.username))
-        return reseted_admin_details
+        return await reset_usage(SQLAccountUsageReset(db, db_admin, admin.username))
 
     async def reset_admin_usage_by_id(self, db: AsyncSession, admin_id: int, admin: AdminDetails) -> AdminDetails:
         db_admin = await self.get_validated_admin_by_id(db, admin_id)
@@ -364,27 +272,13 @@ class AdminOperation(BaseOperation):
         """Get aggregated usage for an admin's users."""
         start, end = await self.validate_dates(start, end, True)
 
-        is_self = db_admin.username == admin.username
-        if not is_self:
-            # Non-self access requires admins.read permission
-            try:
-                enforce_permission(admin, "admins", "read")
-            except PermissionDenied:
-                await self.raise_error(message="You're not allowed", code=403)
-        else:
-            # Self-access: restrict to own data only (no cross-node filtering)
-            node_id = None
-            group_by_node = False
-
-        return await get_admin_usages(
-            db=db,
-            admin_id=db_admin.id,
-            start=start,
-            end=end,
-            period=period,
-            node_id=node_id,
-            group_by_node=group_by_node,
-        )
+        async with self._account_errors():
+            return await read_usage(
+                SQLAccountDirectory(db, admin),
+                db_admin.id,
+                is_self=db_admin.username == admin.username,
+                query=UsageRange(start, end, period, node_id, group_by_node),
+            )
 
     async def get_admin_usage_by_id(
         self, db: AsyncSession, admin_id: int, admin: AdminDetails, query: AdminUsageQuery
@@ -406,120 +300,59 @@ class AdminOperation(BaseOperation):
         self, db: AsyncSession, bulk_admins: BulkAdminSelection, admin: AdminDetails
     ) -> RemoveAdminsResponse:
         """Remove multiple admins by ID."""
-        db_admins = await self._get_validated_bulk_admins(db, bulk_admins.ids, admin)
-        if any(self._is_owner_admin(db_admin) for db_admin in db_admins):
-            await self.raise_error(message="Owner cannot be deleted via this endpoint. Use the setup flow.", code=403)
-
-        usernames = [a.username for a in db_admins]
-        admin_ids = [a.id for a in db_admins]
-        await self._reject_core_subscription_lifecycle(db, admin_ids)
-        await remove_admins(db, admin_ids)
-
-        for username in usernames:
-            logger.info(f'Admin "{username}" deleted by admin "{admin.username}"')
-            asyncio.create_task(notification.remove_admin(username, admin.username))
-
-        return RemoveAdminsResponse(admins=usernames, count=len(db_admins))
-
-    @staticmethod
-    def _build_bulk_action_response(admins: list) -> BulkAdminsActionResponse:
-        usernames = [a.username for a in admins]
-        return BulkAdminsActionResponse(admins=usernames, count=len(usernames))
-
-    async def _get_validated_bulk_admins(
-        self, db: AsyncSession, ids: list[int] | set[int], current_admin: AdminDetails
-    ) -> list[Admin]:
-        if not ids:
-            return []
-
-        ids_list = list(ids)
-
-        admins = await get_admins(db, AdminListQuery(ids=ids_list, limit=len(ids_list)))
-
-        # Verify every requested ID was found (mirrors the 404 in get_validated_admin_by_id)
-        found_ids = {a.id for a in admins}
-        missing = set(ids_list) - found_ids
-        if missing:
-            await self.raise_error(message="Admin not found", code=404)
-
-        for db_admin in admins:
-            await self._ensure_owner_target_access(db_admin, current_admin)
-
-        return admins
+        port = SQLAccountBatch(db, admin.username)
+        async with self._account_errors():
+            usernames = await delete_selected(port, list(bulk_admins.ids), actor(admin))
+        return RemoveAdminsResponse(admins=usernames, count=len(usernames))
 
     async def bulk_set_admins_disabled(
         self, db: AsyncSession, bulk_admins: BulkAdminSelection, current_admin: AdminDetails, *, is_disabled: bool
     ) -> BulkAdminsActionResponse:
         """Enable or disable selected admins in bulk."""
-        db_admins = await self._get_validated_bulk_admins(db, bulk_admins.ids, current_admin)
-        target_status = AdminStatus.disabled if is_disabled else AdminStatus.active
-
-        for db_admin in db_admins:
-            if is_disabled and db_admin.username == current_admin.username:
-                await self.raise_error(message="You're not allowed to disable your own account.", code=403)
-
-        admins_to_update = [a for a in db_admins if a.status != target_status]
-        old_sync_blocked = {a.id: await admin_users_sync_blocked(a) for a in admins_to_update}
-        for db_admin in admins_to_update:
-            db_admin.status = target_status
-        await db.commit()
-
-        for db_admin in admins_to_update:
-            await sync_admin_users_for_block_transition(db, db_admin, old_sync_blocked[db_admin.id])
-            modified_admin = build_admin_details(db_admin, include_loaded_metrics=True)
-            asyncio.create_task(notification.modify_admin(modified_admin, current_admin.username))
-            logger.info(
-                f'Admin "{db_admin.username}" bulk {"disabled" if is_disabled else "enabled"} by admin "{current_admin.username}"'
+        port = SQLAccountBatch(db, current_admin.username)
+        async with self._account_errors():
+            usernames = await set_enabled(
+                port, list(bulk_admins.ids), actor(current_admin), current_admin.username, is_disabled=is_disabled
             )
-
-        return self._build_bulk_action_response(admins_to_update)
+        return BulkAdminsActionResponse(admins=usernames, count=len(usernames))
 
     async def bulk_reset_admins_usage(
         self, db: AsyncSession, bulk_admins: BulkAdminSelection, admin: AdminDetails
     ) -> BulkAdminsActionResponse:
         """Reset usage for selected admins by ID."""
-        db_admins = await self._get_validated_bulk_admins(db, bulk_admins.ids, admin)
-        for db_admin in db_admins:
-            old_users_sync_blocked = await admin_users_sync_blocked(db_admin)
-            db_admin = await reset_admin_usage(db, db_admin=db_admin)
-            await sync_admin_users_for_block_transition(db, db_admin, old_users_sync_blocked)
-            reseted_admin = build_admin_details(db_admin, include_loaded_metrics=True)
-            asyncio.create_task(notification.admin_usage_reset(reseted_admin, admin.username))
-            logger.info(f'Admin "{db_admin.username}" usage has been reset by admin "{admin.username}"')
-        return self._build_bulk_action_response(db_admins)
+        port = SQLAccountBatch(db, admin.username)
+        async with self._account_errors():
+            usernames = await reset_selected(port, list(bulk_admins.ids), actor(admin))
+        return BulkAdminsActionResponse(admins=usernames, count=len(usernames))
+
+    async def _bulk_subscription_action(self, db, ids, admin, action) -> BulkAdminsActionResponse:
+        port = SQLAccountBatch(db, admin.username)
+
+        async def apply(account_id: int) -> None:
+            await action(db, port.record(account_id), admin)
+
+        async with self._account_errors():
+            usernames = await run_subscription_action(port, list(ids), actor(admin), apply)
+        return BulkAdminsActionResponse(admins=usernames, count=len(usernames))
 
     async def bulk_disable_all_active_users_for_admins(
         self, db: AsyncSession, bulk_admins: BulkAdminSelection, admin: AdminDetails
     ) -> BulkAdminsActionResponse:
         """Disable all active users under selected admins."""
-        db_admins = await self._get_validated_bulk_admins(db, bulk_admins.ids, admin)
-        # Preflight the ENTIRE selection: no earlier admin may be modified if a
-        # later admin owns a Core-managed subscription.
-        await self._reject_core_subscription_lifecycle(db, [item.id for item in db_admins])
-        for db_admin in db_admins:
-            await self._disable_all_active_users_for_admin(db, db_admin, admin)
-        return self._build_bulk_action_response(db_admins)
+        return await self._bulk_subscription_action(
+            db, bulk_admins.ids, admin, self._disable_all_active_users_for_admin
+        )
 
     async def bulk_activate_all_disabled_users_for_admins(
         self, db: AsyncSession, bulk_admins: BulkAdminSelection, admin: AdminDetails
     ) -> BulkAdminsActionResponse:
         """Activate all disabled users under selected admins."""
-        db_admins = await self._get_validated_bulk_admins(db, bulk_admins.ids, admin)
-        # Preflight the ENTIRE selection: no earlier admin may be modified if a
-        # later admin owns a Core-managed subscription.
-        await self._reject_core_subscription_lifecycle(db, [item.id for item in db_admins])
-        for db_admin in db_admins:
-            await self._activate_all_disabled_users_for_admin(db, db_admin, admin)
-        return self._build_bulk_action_response(db_admins)
+        return await self._bulk_subscription_action(
+            db, bulk_admins.ids, admin, self._activate_all_disabled_users_for_admin
+        )
 
     async def bulk_remove_all_users_for_admins(
         self, db: AsyncSession, bulk_admins: BulkAdminSelection, admin: AdminDetails
     ) -> BulkAdminsActionResponse:
         """Remove all users under selected admins."""
-        db_admins = await self._get_validated_bulk_admins(db, bulk_admins.ids, admin)
-        # Preflight the ENTIRE selection: no earlier admin may be modified if a
-        # later admin owns a Core-managed subscription.
-        await self._reject_core_subscription_lifecycle(db, [item.id for item in db_admins])
-        for db_admin in db_admins:
-            await self._remove_all_users_for_admin(db, db_admin, admin)
-        return self._build_bulk_action_response(db_admins)
+        return await self._bulk_subscription_action(db, bulk_admins.ids, admin, self._remove_all_users_for_admin)

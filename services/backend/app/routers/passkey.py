@@ -1,3 +1,4 @@
+import base64
 import json
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -20,6 +21,14 @@ from webauthn.helpers.structs import (
     UserVerificationRequirement,
 )
 
+from app.admin_access.application.passkeys import authenticate_passkey, register_passkey
+from app.admin_access.domain.passkeys import (
+    PasskeyAccessDenied,
+    PasskeyAccount,
+    PasskeyLoginDenied,
+    authorize_target,
+    require_passkey_account,
+)
 from app.db import AsyncSession, get_db
 from app.db.models import Admin, AdminPasskey, AdminStatus, PasskeyChallenge
 from app.models.admin import AdminDetails, Token
@@ -58,18 +67,21 @@ async def list_passkeys(admin: AdminDetails = Depends(get_current), db: AsyncSes
     return [{"id": row.id, "name": row.name} for row in rows]
 
 
-async def _authorize_target_admin(target_id: int, current_admin: AdminDetails, db: AsyncSession) -> Admin:
+async def _authorize_target_admin(
+    target_id: int, current_admin: AdminDetails, db: AsyncSession, *, self_only: bool = False
+) -> Admin:
     target = (await db.execute(select(Admin).where(Admin.id == target_id))).scalar_one_or_none()
     if target is None:
         raise HTTPException(status_code=404, detail="Admin not found")
 
-    # Every admin may manage their own passkeys. Managing another admin's
-    # credentials requires the dedicated admins.passkeys permission.
-    if current_admin.id != target_id:
-        try:
-            enforce_permission(current_admin, "admins", "passkeys")
-        except PermissionDenied as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
+    try:
+        authorize_target(
+            current_admin.id, target.id,
+            enforce_other=lambda: enforce_permission(current_admin, "admins", "passkeys"),
+            self_only=self_only,
+        )
+    except (PermissionDenied, PasskeyAccessDenied) as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     return target
 
 
@@ -198,8 +210,11 @@ async def passkey_login_options(body: PasskeyOptionsRequest, request: Request, d
     passkeys = []
     if username:
         admin = (await db.execute(select(Admin).where(Admin.username == username))).scalar_one_or_none()
-        if admin is None or admin.status == AdminStatus.disabled:
-            raise HTTPException(status_code=401, detail="Incorrect username or passkey")
+        try:
+            require_passkey_account(_account_fact(admin))
+        except PasskeyLoginDenied as exc:
+            raise HTTPException(status_code=401, detail=str(exc)) from exc
+
         passkeys = (await db.execute(select(AdminPasskey).where(AdminPasskey.admin_id == admin.id))).scalars().all()
         if not passkeys:
             raise HTTPException(status_code=404, detail="No passkey is registered for this account")
@@ -219,44 +234,74 @@ async def passkey_login_options(body: PasskeyOptionsRequest, request: Request, d
     return json.loads(options_to_json(options))
 
 
+def _account_fact(admin: Admin | None) -> PasskeyAccount | None:
+    if admin is None:
+        return None
+    return PasskeyAccount(admin.id, admin.status != AdminStatus.disabled)
+
+
+def _signed_challenge(credential: dict) -> bytes:
+    client_data = json.loads(base64.urlsafe_b64decode(credential["response"]["clientDataJSON"] + "=="))
+    return base64.urlsafe_b64decode(client_data["challenge"] + "==")
+
+
+class _PasskeyLoginProof:
+    def __init__(self, request: Request, db: AsyncSession, username: str | None, credential: dict):
+        self.request, self.db, self.username, self.credential = request, db, username, credential
+        self.admin = None
+        self.passkey = None
+
+    async def named_account(self) -> PasskeyAccount | None:
+        self.admin = (await self.db.execute(select(Admin).where(Admin.username == self.username))).scalar_one_or_none()
+        return _account_fact(self.admin)
+
+    async def select_credential(self, account_id: int | None) -> bool:
+        query = select(AdminPasskey).where(AdminPasskey.credential_id == _credential_id(self.credential))
+        if account_id is not None:
+            query = query.where(AdminPasskey.admin_id == account_id)
+        self.passkey = (await self.db.execute(query)).scalar_one_or_none()
+        return self.passkey is not None
+
+    async def credential_account(self) -> PasskeyAccount | None:
+        self.admin = (
+            await self.db.execute(select(Admin).where(Admin.id == self.passkey.admin_id))
+        ).scalar_one_or_none()
+        return _account_fact(self.admin)
+
+    async def consume_challenge(self, account_id: int | None) -> None:
+        self.challenge = _signed_challenge(self.credential)
+        await _consume_challenge(self.db, self.challenge, "login", account_id)
+
+    def verify(self) -> None:
+        rp_id, origin = _rp_config(self.request)
+        try:
+            self.verified = verify_authentication_response(
+                credential=self.credential,
+                expected_challenge=self.challenge,
+                expected_rp_id=rp_id,
+                expected_origin=origin,
+                credential_public_key=self.passkey.public_key,
+                credential_current_sign_count=self.passkey.sign_count,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=401, detail="Passkey verification failed") from exc
+
+    async def commit_counter(self) -> None:
+        self.passkey.sign_count = self.verified.new_sign_count
+        await self.db.commit()
+
+    async def issue_session(self) -> Token:
+        return Token(access_token=await create_admin_token(self.admin.id, self.admin.username, self.admin.hashed_password))
+
+
 @router.post("/login/verify", response_model=Token)
 async def passkey_login_verify(body: PasskeyAuthenticationRequest, request: Request, db: AsyncSession = Depends(get_db)):
     username = body.username.strip() if body.username else None
-    admin = None
-    if username:
-        admin = (await db.execute(select(Admin).where(Admin.username == username))).scalar_one_or_none()
-        if admin is None or admin.status == AdminStatus.disabled:
-            raise HTTPException(status_code=401, detail="Incorrect username or passkey")
-    credential_id = _credential_id(body.credential)
-    passkey_query = select(AdminPasskey).where(AdminPasskey.credential_id == credential_id)
-    if admin is not None:
-        passkey_query = passkey_query.where(AdminPasskey.admin_id == admin.id)
-    passkey = (await db.execute(passkey_query)).scalar_one_or_none()
-    if passkey is None:
-        raise HTTPException(status_code=401, detail="Passkey is not registered for this account")
-    if admin is None:
-        admin = (await db.execute(select(Admin).where(Admin.id == passkey.admin_id))).scalar_one_or_none()
-        if admin is None or admin.status == AdminStatus.disabled:
-            raise HTTPException(status_code=401, detail="Incorrect username or passkey")
-    import base64
-    client_data = json.loads(base64.urlsafe_b64decode(body.credential["response"]["clientDataJSON"] + "=="))
-    challenge_bytes = base64.urlsafe_b64decode(client_data["challenge"] + "==")
-    await _consume_challenge(db, challenge_bytes, "login", admin.id if username else None)
-    rp_id, origin = _rp_config(request)
+    proof = _PasskeyLoginProof(request, db, username, body.credential)
     try:
-        verified = verify_authentication_response(
-            credential=body.credential,
-            expected_challenge=challenge_bytes,
-            expected_rp_id=rp_id,
-            expected_origin=origin,
-            credential_public_key=passkey.public_key,
-            credential_current_sign_count=passkey.sign_count,
-        )
-    except Exception as exc:
-        raise HTTPException(status_code=401, detail="Passkey verification failed") from exc
-    passkey.sign_count = verified.new_sign_count
-    await db.commit()
-    return Token(access_token=await create_admin_token(admin.id, admin.username, admin.hashed_password))
+        return await authenticate_passkey(proof, named=bool(username))
+    except PasskeyLoginDenied as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
 
 
 @router.post("/register/options")
@@ -286,6 +331,37 @@ async def passkey_register_options(
     return json.loads(options_to_json(options))
 
 
+class _PasskeyRegistrationProof:
+    def __init__(self, request: Request, db: AsyncSession, admin_id: int, body: PasskeyRegistrationRequest):
+        self.request, self.db, self.admin_id, self.body = request, db, admin_id, body
+
+    async def consume_challenge(self, account_id: int) -> None:
+        self.challenge = _signed_challenge(self.body.credential)
+        await _consume_challenge(self.db, self.challenge, "register", account_id)
+
+    def verify(self) -> None:
+        rp_id, origin = _rp_config(self.request)
+        try:
+            self.verified = verify_registration_response(
+                credential=self.body.credential,
+                expected_challenge=self.challenge,
+                expected_rp_id=rp_id,
+                expected_origin=origin,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Passkey registration failed") from exc
+
+    async def commit_credential(self) -> None:
+        self.db.add(AdminPasskey(
+            admin_id=self.admin_id,
+            credential_id=self.verified.credential_id,
+            public_key=self.verified.credential_public_key,
+            sign_count=self.verified.sign_count,
+            name=self.body.name.strip() or "This device",
+        ))
+        await self.db.commit()
+
+
 @router.post("/register/verify")
 async def passkey_register_verify(
     body: PasskeyRegistrationRequest,
@@ -296,22 +372,7 @@ async def passkey_register_verify(
     db_admin = (await db.execute(select(Admin).where(Admin.id == admin.id))).scalar_one_or_none()
     if db_admin is None:
         raise HTTPException(status_code=400, detail="Passkeys are unavailable for this account")
-    import base64
-    client_data = json.loads(base64.urlsafe_b64decode(body.credential["response"]["clientDataJSON"] + "=="))
-    challenge = base64.urlsafe_b64decode(client_data["challenge"] + "==")
-    await _consume_challenge(db, challenge, "register", db_admin.id)
-    rp_id, origin = _rp_config(request)
-    try:
-        verified = verify_registration_response(
-            credential=body.credential,
-            expected_challenge=challenge,
-            expected_rp_id=rp_id,
-            expected_origin=origin,
-        )
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail="Passkey registration failed") from exc
-    db.add(AdminPasskey(admin_id=db_admin.id, credential_id=verified.credential_id, public_key=verified.credential_public_key, sign_count=verified.sign_count, name=body.name.strip() or "This device"))
-    await db.commit()
+    await register_passkey(_PasskeyRegistrationProof(request, db, db_admin.id, body), db_admin.id)
     return {"ok": True}
 
 
@@ -322,9 +383,7 @@ async def admin_passkey_register_options(
     current_admin: AdminDetails = Depends(get_current_session),
     db: AsyncSession = Depends(get_db),
 ):
-    target = await _authorize_target_admin(admin_id, current_admin, db)
-    if current_admin.id != target.id:
-        raise HTTPException(status_code=403, detail="You can only register passkeys for your own account")
+    target = await _authorize_target_admin(admin_id, current_admin, db, self_only=True)
     target_details = AdminDetails(id=target.id, username=target.username, status=target.status)
     return await passkey_register_options(request=request, admin=target_details, db=db)
 
@@ -337,15 +396,12 @@ async def admin_passkey_register_verify(
     current_admin: AdminDetails = Depends(get_current_session),
     db: AsyncSession = Depends(get_db),
 ):
-    target = await _authorize_target_admin(admin_id, current_admin, db)
-    if current_admin.id != target.id:
-        raise HTTPException(status_code=403, detail="You can only register passkeys for your own account")
+    target = await _authorize_target_admin(admin_id, current_admin, db, self_only=True)
     target_details = AdminDetails(id=target.id, username=target.username, status=target.status)
     return await passkey_register_verify(body=body, request=request, admin=target_details, db=db)
 
 
 def _credential_id(credential: dict) -> bytes:
-    import base64
     try:
         return base64.urlsafe_b64decode(credential["rawId"] + "==")
     except (KeyError, ValueError):

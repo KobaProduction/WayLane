@@ -8,10 +8,14 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core_catalog_records.adapters import SqlCatalogRecords, saved_catalog
+from app.core_catalog_records.application import inventory
+from app.core_catalog_records.domain import RecordConflict, RecordNotFound
 from app.core_configs_catalog import application, repository
-from app.core_configs_catalog.domain import configuration_name
+from app.core_editor_draft import adapters as draft_editor
 from app.db.base import get_db
 from app.models.admin import AdminDetails
+from app.routers import core_catalog_fields_http as native_fields
 from app.routers.authentication import require_permission
 
 router = APIRouter(prefix="/api/core-configurations/blazecore", tags=["Core configurations"])
@@ -853,7 +857,7 @@ async def list_blazecore_configs(
     db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_permission("cores", "read")),
 ):
-    items = await repository.list_saved(db)
+    items = await saved_catalog(db).list()
     return {"items": items, "count": len(items)}
 
 
@@ -877,16 +881,11 @@ async def get_blazecore_config(
     _: AdminDetails = Depends(require_permission("cores", "read")),
 ):
     """Resolve a direct document URL without exposing protected native entries."""
-    row = await repository.saved_row(db, str(config_id))
-    if row is None:
-        raise HTTPException(404, "Saved BlazeCore configuration was not found")
-    from app.core_configs_catalog.document import is_document_source
-
     try:
-        supported = is_document_source(row["encrypted_native_config"])
-    except (TypeError, ValueError, KeyError):
-        supported = False
-    return {**repository.metadata(row), "editor_format": "json-v1" if supported else "unsupported"}
+        record = await saved_catalog(db).detail(str(config_id))
+    except RecordNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return {**record.summary, "editor_format": "json-v1" if record.modern else "unsupported"}
 
 
 @router.get("/{config_id}/local-proxies")
@@ -934,7 +933,8 @@ async def list_blazecore_preset_bindings(
     config_id: UUID | Literal["new"], db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_permission("cores", "read")),
 ):
-    from app.core_configs_catalog.preset_bindings import BindingConflict, list_saved_bindings
+    from app.core_catalog_bindings.adapters import list_saved_bindings
+    from app.core_catalog_bindings.domain import BindingConflict
 
     try:
         return await list_saved_bindings(db, str(config_id))
@@ -951,7 +951,8 @@ async def preview_blazecore_preset_binding(
     _: AdminDetails = Depends(require_permission("cores", "read")),
 ):
     from app.composable_presets.domain import CompositionError
-    from app.core_configs_catalog.preset_bindings import BindingConflict, preview_attach
+    from app.core_catalog_bindings.adapters import preview_attach
+    from app.core_catalog_bindings.domain import BindingConflict
 
     try:
         return await preview_attach(db, str(config_id), body.expected_revision,
@@ -970,7 +971,8 @@ async def attach_blazecore_preset_binding(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     from app.composable_presets.domain import CompositionError
-    from app.core_configs_catalog.preset_bindings import BindingConflict, attach
+    from app.core_catalog_bindings.adapters import attach
+    from app.core_catalog_bindings.domain import BindingConflict
 
     try:
         return await attach(db, str(config_id), body.expected_revision,
@@ -988,7 +990,8 @@ async def detach_blazecore_preset_binding(
     db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
-    from app.core_configs_catalog.preset_bindings import BindingConflict, detach
+    from app.core_catalog_bindings.adapters import detach
+    from app.core_catalog_bindings.domain import BindingConflict
 
     try:
         return await detach(db, str(config_id), expected_revision, str(block_id))
@@ -1016,7 +1019,7 @@ async def create_saved_anti_dpi_profile(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.modify_saved_anti_dpi(
+        return await native_fields.modify_saved_anti_dpi(
             db, str(config_id), body.expected_revision, "create_profile",
             name=body.name, strategy=body.strategy, options=body.options,
         )
@@ -1033,7 +1036,7 @@ async def replace_saved_anti_dpi_profile(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.modify_saved_anti_dpi(
+        return await native_fields.modify_saved_anti_dpi(
             db, str(config_id), body.expected_revision, "replace_profile",
             name=profile_name, strategy=body.strategy, options=body.options,
         )
@@ -1050,7 +1053,7 @@ async def delete_saved_anti_dpi_profile(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.modify_saved_anti_dpi(
+        return await native_fields.modify_saved_anti_dpi(
             db, str(config_id), expected_revision, "remove_profile", name=profile_name,
         )
     except application.SavedConfigurationError as exc:
@@ -1066,7 +1069,7 @@ async def create_saved_anti_dpi_direct(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.modify_saved_anti_dpi(
+        return await native_fields.modify_saved_anti_dpi(
             db, str(config_id), body.expected_revision, "create_direct",
             name=body.name, binding=body.binding,
         )
@@ -1083,7 +1086,7 @@ async def update_saved_anti_dpi_direct(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.modify_saved_anti_dpi(
+        return await native_fields.modify_saved_anti_dpi(
             db, str(config_id), body.expected_revision, "update_direct",
             name=group_name, binding=body.binding,
         )
@@ -1100,7 +1103,7 @@ async def set_saved_anti_dpi_automatic(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.modify_saved_anti_dpi(
+        return await native_fields.modify_saved_anti_dpi(
             db, str(config_id), body.expected_revision, "set_automatic",
             inbound=inbound_name, target=body.target, profiles=body.profiles,
             transport=body.transport, fallback=body.fallback,
@@ -1118,7 +1121,7 @@ async def remove_saved_anti_dpi_automatic(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.modify_saved_anti_dpi(
+        return await native_fields.modify_saved_anti_dpi(
             db, str(config_id), expected_revision, "set_automatic",
             inbound=inbound_name, target="", profiles=[], clear=True,
         )
@@ -1148,7 +1151,7 @@ async def create_blazecore_egress_group(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.add_saved_native_egress(
+        return await native_fields.add_saved_native_egress(
             db, str(config_id), body.expected_revision, name=body.name,
             path_name=body.path_name,
             hops=[hop.model_dump(mode="json") for hop in body.hops],
@@ -1166,7 +1169,7 @@ async def add_blazecore_egress_path(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.add_saved_native_egress_path(
+        return await native_fields.add_saved_native_egress_path(
             db, str(config_id), body.expected_revision, group_name=group_name,
             path_name=body.path_name,
             hops=[hop.model_dump(mode="json") for hop in body.hops],
@@ -1184,7 +1187,7 @@ async def remove_blazecore_egress_path(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.delete_saved_native_egress_path(
+        return await native_fields.delete_saved_native_egress_path(
             db, str(config_id), expected_revision, group_name=group_name,
             path_name=path_name,
         )
@@ -1201,7 +1204,7 @@ async def insert_blazecore_egress_hop(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.insert_saved_native_egress_hop(
+        return await native_fields.insert_saved_native_egress_hop(
             db, str(config_id), body.expected_revision, group_name=group_name,
             path_name=path_name, position=body.position,
             hop=body.hop.model_dump(mode="json"),
@@ -1219,7 +1222,7 @@ async def reorder_blazecore_egress_hop(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.reorder_saved_native_egress_hop(
+        return await native_fields.reorder_saved_native_egress_hop(
             db, str(config_id), body.expected_revision, group_name=group_name,
             path_name=path_name, from_index=body.from_index, to_index=body.to_index,
         )
@@ -1236,7 +1239,7 @@ async def remove_blazecore_egress_hop(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.remove_saved_native_egress_hop(
+        return await native_fields.remove_saved_native_egress_hop(
             db, str(config_id), expected_revision, group_name=group_name,
             path_name=path_name, hop_index=hop_index,
         )
@@ -1255,7 +1258,7 @@ async def patch_blazecore_egress_hop(
 ):
     try:
         changes = body.model_dump(mode="json", exclude_unset=True, exclude={"expected_revision"})
-        return await application.patch_saved_native_egress_hop(
+        return await native_fields.patch_saved_native_egress_hop(
             db, str(config_id), body.expected_revision, group_name=group_name,
             path_name=path_name, hop_index=hop_index, changes=changes,
         )
@@ -1273,7 +1276,7 @@ async def patch_blazecore_egress_endpoint(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.patch_saved_native_egress_endpoint(
+        return await native_fields.patch_saved_native_egress_endpoint(
             db, str(config_id), body.expected_revision, group_name=group_name,
             path_name=path_name, hop_index=hop_index, endpoint=body.endpoint,
         )
@@ -1303,7 +1306,7 @@ async def create_saved_reality_listener(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.add_saved_reality_listener(
+        return await native_fields.add_saved_reality_listener(
             db, str(config_id), body.expected_revision,
             **body.model_dump(exclude={"expected_revision"}, mode="json"),
         )
@@ -1320,7 +1323,7 @@ async def patch_saved_reality_listener(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.patch_saved_reality_listener(
+        return await native_fields.patch_saved_reality_listener(
             db, str(config_id), body.expected_revision, entry_name,
             body.bind_host, body.port,
         )
@@ -1351,7 +1354,7 @@ async def create_blazecore_wireguard_peer(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.save_saved_wireguard_peer(
+        return await native_fields.save_saved_wireguard_peer(
             db, str(config_id), body.expected_revision, entry_name, index=None,
             allowed_ip=body.allowed_ip, public_key=body.public_key,
             pre_shared_key=body.pre_shared_key,
@@ -1369,7 +1372,7 @@ async def update_blazecore_wireguard_peer(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.save_saved_wireguard_peer(
+        return await native_fields.save_saved_wireguard_peer(
             db, str(config_id), body.expected_revision, entry_name, index=index,
             allowed_ip=body.allowed_ip, pre_shared_key=body.pre_shared_key,
             clear_pre_shared_key=body.clear_pre_shared_key,
@@ -1387,7 +1390,7 @@ async def remove_blazecore_wireguard_peer(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.delete_saved_wireguard_peer(
+        return await native_fields.delete_saved_wireguard_peer(
             db, str(config_id), expected_revision, entry_name, index,
         )
     except application.SavedConfigurationError as exc:
@@ -1464,7 +1467,7 @@ async def create_saved_wireguard_listener(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.add_saved_wireguard_listener(
+        return await native_fields.add_saved_wireguard_listener(
             db, str(config_id), body.expected_revision,
             **body.model_dump(exclude={"expected_revision"}),
         )
@@ -1481,7 +1484,7 @@ async def patch_saved_wireguard_listener(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.patch_saved_wireguard_listener(
+        return await native_fields.patch_saved_wireguard_listener(
             db, str(config_id), body.expected_revision, entry_name,
             **body.model_dump(exclude={"expected_revision"}),
         )
@@ -1543,7 +1546,7 @@ async def get_blazecore_editor_controls(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.list_editor_controls(db, str(config_id))
+        return await native_fields.list_editor_controls(db, str(config_id))
     except (ValueError, KeyError, TypeError) as exc:
         raise HTTPException(409, "Modern editor controls are unavailable") from exc
 
@@ -1570,7 +1573,7 @@ async def save_protected_native_json(
     from app.core_configs_catalog.native_json_view import NativeJsonEditError
 
     try:
-        return await application.update_saved_protected_json(
+        return await draft_editor.update_saved_protected_json(
             db, str(config_id), body.expected_revision, body.document,
         )
     except application.SavedConfigurationError as exc:
@@ -1611,7 +1614,7 @@ async def _save_editor_document(config_id: str, body: EditorDocumentInput, db: A
     from app.core_configs_catalog.native_json_view import NativeJsonEditError
 
     try:
-        result = await application.update_saved_editor_document(
+        result = await draft_editor.update_saved_editor_document(
             db, str(config_id), body.expected_revision, name=body.name,
             protected_document=body.protected_document,
             inbound_changes=[item.model_dump(mode="python") for item in body.inbound_changes],
@@ -1647,7 +1650,7 @@ async def preview_blazecore_editor_document(
     from app.core_configs_catalog.native_json_view import NativeJsonEditError
 
     try:
-        return await application.preview_saved_editor_document(
+        return await draft_editor.preview_saved_editor_document(
             db, str(config_id), body.expected_revision, protected_document=body.protected_document,
             inbound_changes=[item.model_dump(mode="python") for item in body.inbound_changes],
             egress_changes=[_editor_egress_change_payload(item) for item in body.egress_changes],
@@ -1678,7 +1681,7 @@ async def remove_blazecore_native_entry(
 ):
     """Delete one sealed named entry; unresolved dependencies fail closed."""
     try:
-        return await application.remove_saved_native_entry(
+        return await native_fields.remove_saved_native_entry(
             db, str(config_id), expected_revision, kind, entry_name,
         )
     except application.SavedConfigurationError as exc:
@@ -1696,7 +1699,7 @@ async def replace_blazecore_native_entry(
 ):
     """Explicit replacement of one sealed native entry; existing secrets are not projected."""
     try:
-        return await application.replace_saved_native_entry(
+        return await native_fields.replace_saved_native_entry(
             db, str(config_id), body.expected_revision, kind, entry_name, body.entry,
         )
     except application.SavedConfigurationError as exc:
@@ -1712,7 +1715,7 @@ async def patch_blazecore_egress_policy(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.update_saved_native_group_policy(
+        return await native_fields.update_saved_native_group_policy(
             db, str(config_id), body.expected_revision, group_name,
             body.strategy, body.default,
         )
@@ -1730,7 +1733,7 @@ async def append_blazecore_native_entries(
 ):
     """Append only; original encrypted credentials and published endpoints survive."""
     try:
-        return await application.append_saved_native_entries(
+        return await native_fields.append_saved_native_entries(
             db, str(config_id), body.expected_revision, body.entries,
         )
     except application.SavedConfigurationError as exc:
@@ -1776,7 +1779,7 @@ async def capture_blazecore_config(
     __: AdminDetails = Depends(require_permission("nodes", "read")),
 ):
     try:
-        return await application.capture_node_configuration(db, str(body.node_uuid), body.name)
+        return await saved_catalog(db).capture(str(body.node_uuid), body.name)
     except IntegrityError:
         await db.rollback()
         raise HTTPException(409, "Configuration name already exists") from None
@@ -1790,16 +1793,14 @@ async def rename_blazecore_config(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        name = configuration_name(body.name)
-        changed = await repository.rename_saved(db, str(config_id), body.expected_revision, name)
+        return await saved_catalog(db).rename(str(config_id), body.expected_revision, body.name)
     except IntegrityError:
         await db.rollback()
         raise HTTPException(409, "Configuration name already exists") from None
+    except RecordConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    if not changed:
-        raise HTTPException(409, "Saved configuration changed or was removed")
-    return {"id": str(config_id), "name": name, "revision": body.expected_revision + 1}
 
 
 class PrepareApply(ApplyInput):
@@ -1842,16 +1843,13 @@ async def assign_blazecore_config(
     _: AdminDetails = Depends(require_permission("nodes", "update_core")),
     __: AdminDetails = Depends(require_permission("cores", "read")),
 ):
-    from app.core_configs_catalog.apply_plan import lookup, replay
+    from app.core_configs_catalog.apply_plan import before_assignment
 
     operation = str(body.operation_id) if body.operation_id else None
     if operation is not None:
-        previous = await replay(db, str(config_id), body)
+        previous = await before_assignment(db, str(config_id), body)
         if previous:
             return previous
-        plan = await lookup(db, str(config_id), operation)
-        if plan.get("disruptive") and not body.confirm_disruption:
-            raise HTTPException(409, "Confirm possible connection interruption")
     try:
         return await application.apply_saved_configuration(
             db, str(body.node_uuid), str(config_id),
@@ -1873,13 +1871,11 @@ async def copy_blazecore_config(
     __: AdminDetails = Depends(require_permission("cores", "read")),
 ):
     try:
-        return await application.duplicate_saved_configuration(
-            db, str(config_id), body.expected_revision, body.name,
-        )
+        return await saved_catalog(db).copy(str(config_id), body.expected_revision, body.name)
     except IntegrityError:
         await db.rollback()
         raise HTTPException(409, "Configuration name already exists") from None
-    except application.SavedConfigurationError as exc:
+    except RecordConflict as exc:
         raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -1891,30 +1887,10 @@ async def blazecore_config_assignments(
     _: AdminDetails = Depends(require_permission("cores", "read")),
     __: AdminDetails = Depends(require_permission("nodes", "read")),
 ):
-    from app.core_configs_catalog.document import is_document_source
-
-    source = await repository.saved_row(db, str(config_id))
-    if source is None:
-        raise HTTPException(404, "Saved BlazeCore configuration was not found")
     try:
-        modern = is_document_source(source["encrypted_native_config"])
-    except (TypeError, ValueError, KeyError):
-        modern = False
-    items = await repository.list_assignments(db, str(config_id), document_v1=modern)
-    if not modern:
-        return {"items": items, "count": len(items)}
-    from sqlalchemy import select
-
-    from app.db.models import core_editor_history as history
-
-    versions = dict((await db.execute(select(history.c.document, history.c.revision).where(
-        history.c.blaze_id == str(config_id), history.c.document.like("node:%"),
-    ))).all())
-    for item in items:
-        item["rollback_revision"] = versions.get("node:" + item["node_uuid"])
-    blocked = []
-    targets = await repository.assignment_targets(db, blocked=blocked)
-    return {"items": items, "count": len(items), "targets": targets, "blocked": blocked}
+        return await inventory(SqlCatalogRecords(db), str(config_id))
+    except RecordNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
 
 
 @router.delete("/{config_id}", status_code=204)
@@ -1924,6 +1900,6 @@ async def delete_blazecore_config(
     _: AdminDetails = Depends(require_permission("cores", "delete")),
 ):
     try:
-        await application.remove_saved_configuration(db, str(config_id), expected_revision)
-    except application.SavedConfigurationError as exc:
+        await saved_catalog(db).delete(str(config_id), expected_revision)
+    except RecordConflict as exc:
         raise HTTPException(409, str(exc)) from exc

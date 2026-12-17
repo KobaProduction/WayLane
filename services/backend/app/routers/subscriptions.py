@@ -5,18 +5,15 @@ Xray/Protobuf account-key field carries the same subscription UUID.
 """
 
 from datetime import UTC, datetime
-from enum import StrEnum
 from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import UUID4, AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from app.db import AsyncSession, get_db
-from app.db.base import begin_immediate_if_sqlite
 from app.db.models import Admin, Subscription, SubscriptionStatus
 from app.models.admin import AdminDetails
 from app.models.stats import (
@@ -26,9 +23,7 @@ from app.models.stats import (
     SubscriptionUsageStatsList,
 )
 from app.models.subscription_models import (
-    BulkSubscriptionsSelection,
     SubscriptionCreate as InternalSubscriptionCreate,
-    SubscriptionModify,
     SubscriptionsUsageBreakdownQuery,
     SubscriptionsUsageQuery,
     SubscriptionUpdateChart,
@@ -38,10 +33,27 @@ from app.operation.hwid import HWIDOperation
 from app.operation.permissions import PermissionDenied, enforce_permission, is_scope_all
 from app.operation.subscription_management import SubscriptionManagementOperation
 from app.settings import hwid_settings, subscription_settings
+from app.subscription.adapters.entitlement import SqlEntitlement
+from app.subscription.adapters.link_edits import SqlLinkEdits
+from app.subscription.adapters.policy import SqlPolicy
+from app.subscription.adapters.public_batch import SqlPublicBatch
+from app.subscription.adapters.scoped_usage_reset import SqlGlobalUsageReset, SqlScopedUsageReset
+from app.subscription.application.entitlement import update_entitlement as apply_entitlement
+from app.subscription.application.link_edits import LinkCollision, rotate_link, update_links
+from app.subscription.application.policy import update_policy
+from app.subscription.application.public_batch import SelectionNotFound, SubscriptionBatchAction, run_batch
+from app.subscription.application.usage_reset import (
+    GlobalTrafficScopeRequired,
+    TrafficScopeHidden,
+    reset_global_usage,
+    reset_scoped_usage,
+)
+from app.subscription.domain.entitlement import EntitlementConflict, EntitlementRevision
+from app.subscription.domain.link_edits import InvalidRetainedLink, LinkEdit, LinkRotated, LinkVersion
+from app.subscription.domain.policy import PolicyRejected, PolicyRejection, PolicyUpdate
 from app.subscription.entitlements import SubscriptionEntitlement, is_core_managed
-from app.subscription.legacy import read_alias, set_alias
+from app.subscription.legacy import read_alias
 from app.subscription.public_url import issue_public_subscription_url
-from app.subscription_delivery import reconcile_subscriptions, sync_subscription_access
 from app.utils.hwid import resolve_effective_hwid_settings
 
 from .authentication import get_current, require_permission
@@ -231,28 +243,12 @@ async def require_core_policy_key(
     return admin
 
 
-def _policy_matches(subscription: Subscription, body: SubscriptionPolicyChange) -> bool:
-    """A replay at the committed revision must not change policy or node access."""
-    fields = body.model_fields_set
-    return (
-        ("group_ids" not in fields or body.group_ids is None or set(subscription.group_ids) == set(body.group_ids))
-        and (
-            "expire_at" not in fields
-            or (subscription.expire is None and body.expire_at is None)
-            or (
-                subscription.expire is not None
-                and body.expire_at is not None
-                and subscription.expire.astimezone(UTC) == body.expire_at.astimezone(UTC)
-            )
-        )
-        and ("traffic_limit" not in fields or subscription.data_limit == (body.traffic_limit or None))
-        and ("device_limit" not in fields or subscription.hwid_limit == body.device_limit)
-        and (
-            "enabled" not in fields
-            or body.enabled is None
-            or (subscription.status != SubscriptionStatus.disabled) == body.enabled
-        )
-    )
+_POLICY_ERRORS = {
+    PolicyRejection.hidden: (404, "Subscription not found"),
+    PolicyRejection.stale: (409, "Stale subscription policy revision"),
+    PolicyRejection.null_groups: (422, "group_ids must be an array"),
+    PolicyRejection.conflict: (409, "Conflicting subscription policy revision"),
+}
 
 
 @router.put("/{subscription_uuid}/policy", response_model=SubscriptionSummary)
@@ -262,50 +258,17 @@ async def update_subscription_policy(
     db: AsyncSession = Depends(get_db),
     admin: AdminDetails = Depends(require_core_policy_key),
 ):
-    subscription = await _find_subscription(db, subscription_uuid, admin, action="update", lock=True)
-    if not is_scope_all(admin, "subscriptions", "set_entitlement") and subscription.admin_id != admin.id:
-        raise HTTPException(status_code=404, detail="Subscription not found")
-    if body.revision < subscription.policy_revision:
-        raise HTTPException(status_code=409, detail="Stale subscription policy revision")
-    if "group_ids" in body.model_fields_set and body.group_ids is None:
-        raise HTTPException(status_code=422, detail="group_ids must be an array")
-    if body.revision == subscription.policy_revision:
-        if not _policy_matches(subscription, body):
-            raise HTTPException(status_code=409, detail="Conflicting subscription policy revision")
-        await sync_subscription_access(subscription)
-        return await _summary(subscription)
-
-    changes = {}
-    fields = body.model_fields_set
-    if "group_ids" in fields:
-        changes["group_ids"] = body.group_ids
-    if "expire_at" in fields:
-        changes["expire"] = body.expire_at or 0
-    if "traffic_limit" in fields:
-        changes["data_limit"] = body.traffic_limit or 0
-    if "device_limit" in fields:
-        changes["hwid_limit"] = body.device_limit
-    # Use one policy transaction rather than committing group/traffic changes
-    # before a second status change. The revision is committed with that state.
-    if body.enabled is False:
-        changes["status"] = SubscriptionStatus.disabled
-    elif body.enabled is True and subscription.status == SubscriptionStatus.disabled:
-        changes["status"] = SubscriptionStatus.active
-    subscription.policy_revision = body.revision
-    if changes:
-        await SubscriptionManagementOperation(operator_type=OperatorType.API).modify_subscription_by_uuid(
-            db,
-            subscription_uuid=subscription.uuid,
-            modified_user=SubscriptionModify(**changes),
-            admin=admin,
-            core_policy=True,
-        )
-    else:
-        await db.commit()
-    await db.refresh(subscription)
-    await db.refresh(subscription, ["groups"])
-    await sync_subscription_access(subscription)
-    return await _summary(subscription)
+    request = PolicyUpdate(
+        body.revision, frozenset(body.model_fields_set),
+        tuple(body.group_ids) if body.group_ids is not None else None,
+        body.expire_at, body.traffic_limit, body.device_limit, body.enabled,
+    )
+    port = SqlPolicy(db, admin, subscription_uuid, find=_find_subscription, project=_summary)
+    try:
+        return await update_policy(port, request)
+    except PolicyRejected as exc:
+        code, message = _POLICY_ERRORS[exc.reason]
+        raise HTTPException(code, message) from None
 
 
 @router.get("", response_model=SubscriptionPage)
@@ -352,27 +315,10 @@ async def reset_all_subscription_usage(
     Current Xray subscription entitlement is rebuilt over the authenticated
     WSS desired-state channel. User counter telemetry is never reset here.
     """
-    if not all(is_scope_all(admin, "subscriptions", action) for action in ("set_entitlement", "update", "reset_usage")):
-        raise HTTPException(status_code=403, detail="Core global reset requires all scope")
-    await SubscriptionManagementOperation(operator_type=OperatorType.API).reset_subscriptions_data_usage(db, admin)
-    await reconcile_subscriptions()
-
-
-class SubscriptionBatchAction(StrEnum):
-    disable = "disable"
-    enable = "enable"
-    reset_usage = "reset_usage"
-    delete = "delete"
-    reissue = "reissue"
-
-
-_BATCH_ACTION_PERMISSIONS = {
-    SubscriptionBatchAction.disable: "update",
-    SubscriptionBatchAction.enable: "update",
-    SubscriptionBatchAction.reset_usage: "reset_usage",
-    SubscriptionBatchAction.delete: "delete",
-    SubscriptionBatchAction.reissue: "revoke_sub",
-}
+    try:
+        await reset_global_usage(SqlGlobalUsageReset(db, admin))
+    except GlobalTrafficScopeRequired:
+        raise HTTPException(status_code=403, detail="Core global reset requires all scope") from None
 
 
 class SubscriptionBatchRequest(BaseModel):
@@ -393,50 +339,13 @@ async def perform_subscription_batch_action(
     admin: AdminDetails = Depends(get_current),
 ):
     """Translate public UUID identities into private node IDs under action RBAC."""
-    permission = _BATCH_ACTION_PERMISSIONS[action]
+    port = SqlPublicBatch(db, admin, scoped=_scoped_statement, require_core=require_core_entitlement_key)
     try:
-        enforce_permission(admin, "subscriptions", permission)
-    except PermissionDenied as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-
-    query = _scoped_statement(admin, action=permission).where(Subscription.uuid.in_(body.uuids))
-    subscriptions = (await db.execute(query)).scalars().all()
-    if len(subscriptions) != len(body.uuids):
-        # An absent or out-of-scope UUID rejects the entire batch; do not
-        # disclose which UUID belongs to an unrelated administrator.
-        raise HTTPException(status_code=404, detail="Subscription selection not found")
-
-    # Core-managed technical status and usage are part of the revision-fenced
-    # projection. Only the existing scoped Core service key can change them.
-    core_owned = any(is_core_managed(subscription) for subscription in subscriptions)
-    core_write = core_owned and action in (
-        SubscriptionBatchAction.disable,
-        SubscriptionBatchAction.enable,
-        SubscriptionBatchAction.reset_usage,
-    )
-    if core_write:
-        await require_core_entitlement_key(admin)
-        if not is_scope_all(admin, "subscriptions", "set_entitlement") and any(
-            is_core_managed(subscription) and subscription.admin_id != admin.id for subscription in subscriptions
-        ):
-            raise HTTPException(status_code=404, detail="Subscription selection not found")
-
-    op = SubscriptionManagementOperation(operator_type=OperatorType.API)
-    selected = BulkSubscriptionsSelection(uuids={subscription.uuid for subscription in subscriptions})
-    if action is SubscriptionBatchAction.disable:
-        result = await op.bulk_disable_subscriptions(db, selected, admin, core_policy=core_write)
-    elif action is SubscriptionBatchAction.enable:
-        result = await op.bulk_enable_subscriptions(db, selected, admin, core_policy=core_write)
-    elif action is SubscriptionBatchAction.reset_usage:
-        result = await op.bulk_reset_subscription_data_usage(db, selected, admin, core_policy=core_write)
-    elif action is SubscriptionBatchAction.reissue:
-        result = await op.bulk_revoke_subscription_sub(db, selected, admin)
-    else:
-        result = await op.bulk_remove_subscriptions(db, selected, admin)
-
-    affected_uuids = set(result.uuids)
-    affected = sorted((item.uuid for item in subscriptions if item.uuid in affected_uuids), key=str)
+        affected = await run_batch(port, action, body.uuids)
+    except SelectionNotFound:
+        raise HTTPException(status_code=404, detail="Subscription selection not found") from None
     return SubscriptionBatchResult(uuids=affected, count=len(affected))
+
 
 
 @router.get("/analytics/usage", response_model=SubscriptionUsageStatsList)
@@ -501,19 +410,11 @@ async def update_entitlement(
     db: AsyncSession = Depends(get_db),
     admin: AdminDetails = Depends(require_core_entitlement_key),
 ):
-    subscription = await _find_subscription(db, subscription_uuid, admin, action="set_entitlement", lock=True)
-    if body.revision < subscription.entitlement_revision or (
-        body.revision == subscription.entitlement_revision and body.entitlement.value != subscription.entitlement
-    ):
-        raise HTTPException(status_code=409, detail="Stale or conflicting subscription revision")
-    if body.revision > subscription.entitlement_revision:
-        subscription.entitlement_revision = body.revision
-        subscription.entitlement = body.entitlement.value
-        await db.commit()
-    # Reassert even for a same-revision retry: a previous response may have
-    # failed after the DB commit but before node delivery was queued.
-    await sync_subscription_access(subscription)
-    return await _summary(subscription)
+    port = SqlEntitlement(db, admin, subscription_uuid, find=_find_subscription, project=_summary)
+    try:
+        return await apply_entitlement(port, EntitlementRevision(body.revision, body.entitlement.value))
+    except EntitlementConflict:
+        raise HTTPException(status_code=409, detail="Stale or conflicting subscription revision") from None
 
 
 @router.get("/{subscription_uuid}/devices", response_model=SubscriptionDeviceList)
@@ -560,21 +461,11 @@ async def reset_subscription_devices(
 async def _apply_traffic_reset(
     db: AsyncSession, subscription_uuid: UUID, admin: AdminDetails, operation_uuid: UUID | None
 ) -> SubscriptionSummary:
-    if operation_uuid is not None:
-        await begin_immediate_if_sqlite(db)
-    subscription = await _find_subscription(
-        db, subscription_uuid, admin, action="reset_usage", lock=operation_uuid is not None
-    )
-    if subscription.admin_id != admin.id and not all(
-        is_scope_all(admin, "subscriptions", action) for action in ("set_entitlement", "update")
-    ):
-        raise HTTPException(status_code=404, detail="Subscription not found")
-    operation = SubscriptionManagementOperation(operator_type=OperatorType.API)
-    await operation.reset_subscription_data_usage_by_uuid(
-        db, subscription_uuid=subscription.uuid, admin=admin, core_policy=True, operation_uuid=operation_uuid
-    )
-    await db.refresh(subscription)
-    return await _summary(subscription)
+    port = SqlScopedUsageReset(db, admin, subscription_uuid, find=_find_subscription, project=_summary)
+    try:
+        return await reset_scoped_usage(port, operation_uuid)
+    except TrafficScopeHidden:
+        raise HTTPException(status_code=404, detail="Subscription not found") from None
 
 
 @router.post("/{subscription_uuid}/traffic/reset", response_model=SubscriptionSummary)
@@ -664,25 +555,19 @@ async def update_subscription_links(
     subscription_uuid: UUID, body: LinkUpdate, db: AsyncSession = Depends(get_db),
     admin: AdminDetails = Depends(require_permission("subscriptions", "update")),
 ):
-    row = await _find_subscription(db, subscription_uuid, admin, action="update", lock=True)
-    if row.access_generation != body.generation:
-        raise HTTPException(409, "Link was rotated")
-    changing = row.public_uuid != body.public_uuid
-    if body.keep_previous and (not changing or body.legacy_url):
-        raise HTTPException(422, "Retaining the previous URL requires a new public UUID and an empty alias")
-    alias = (await _subscription_link(row)).url if body.keep_previous else body.legacy_url
-    set_alias(row, alias, body.legacy_expires_at, previous=body.keep_previous)
-    if changing:
-        row.public_uuid = body.public_uuid
-        row.access_generation += 1
+    port = SqlLinkEdits(
+        db, admin, subscription_uuid, find=_find_subscription, project=_link_settings, issue=_subscription_link,
+        legacy_url=body.legacy_url, legacy_expires_at=body.legacy_expires_at,
+    )
+    draft = LinkEdit(LinkVersion(body.generation, body.public_uuid), body.keep_previous, bool(body.legacy_url))
     try:
-        await db.flush()
-        result = await _link_settings(row)
-        await db.commit()
-    except IntegrityError:
-        await db.rollback()
+        return await update_links(port, draft)
+    except LinkRotated:
+        raise HTTPException(409, "Link was rotated") from None
+    except InvalidRetainedLink:
+        raise HTTPException(422, "Retaining the previous URL requires a new public UUID and an empty alias") from None
+    except LinkCollision:
         raise HTTPException(409, "Public UUID or legacy URL already in use") from None
-    return result
 
 
 @router.post("/{subscription_uuid}/rotate-access", response_model=SubscriptionLink)
@@ -691,11 +576,9 @@ async def rotate_subscription_access(
     db: AsyncSession = Depends(get_db),
     admin: AdminDetails = Depends(require_permission("subscriptions", "update")),
 ):
-    subscription = await _find_subscription(db, subscription_uuid, admin, action="update", lock=True)
-    subscription.clear_legacy_link()
-    subscription.access_generation += 1
-    await db.commit()
-    return await _subscription_link(subscription)
+    port = SqlLinkEdits(db, admin, subscription_uuid, find=_find_subscription, project=_link_settings,
+                        issue=_subscription_link)
+    return await rotate_link(port)
 
 
 @router.get("/{subscription_uuid}/link", response_model=SubscriptionLink)

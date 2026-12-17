@@ -1,18 +1,15 @@
 import asyncio
-from datetime import timedelta
+from dataclasses import asdict
 
 from fastapi import HTTPException
 
 from app import __version__
 from app.core.manager import core_manager
 from app.db import AsyncSession
-from app.db.crud.admin import build_admin_details, get_admin
-from app.db.crud.general import get_system_usage
-from app.db.crud.subscription import get_subscriptions_count_metrics
-from app.db.models import SubscriptionStatus
 from app.models.admin import AdminDetails
-from app.models.system import InboundSummary, SystemResourceStats, SystemStats, SystemSubscriptionsStats
-from app.operation.permissions import PermissionDenied, enforce_permission, is_scope_all
+from app.models.system import InboundSummary, SystemResourceStats, SystemStats, SystemSubscriptionsStats, WorkersHealth
+from app.system_monitoring.adapters import SqlNatsWorkerHealthReader, SqlSubscriptionMetricsReader, metrics_viewer
+from app.system_monitoring.application import MetricsAdminNotFoundError, read_subscription_metrics, read_worker_health
 from app.utils.system import cpu_usage, disk_usage, get_uptime, memory_usage
 
 from . import BaseOperation
@@ -45,69 +42,28 @@ class SystemOperation(BaseOperation):
         db: AsyncSession, admin: AdminDetails, admin_username: str | None = None
     ) -> SystemSubscriptionsStats:
         """Fetch subscription counts and traffic metrics, scoped to the requesting admin."""
-        # Determine which admin's stats to show:
-        # - Owner with no admin_username: global system stats (all users)
-        # - Owner with admin_username: that admin's stats
-        # - Non-owner with admins.read + admin_username: that admin's stats
-        # - Non-owner (any other case): scoped to their own users only
-        admin_param: AdminDetails | None = None
-        if admin_username:
-            can_read_admins = False
-            if not admin.is_owner:
-                try:
-                    enforce_permission(admin, "admins", "read")
-                    can_read_admins = True
-                except PermissionDenied:
-                    can_read_admins = False
-            if admin.is_owner or can_read_admins:
-                db_admin = await get_admin(db, admin_username, load_users=False, load_usage_logs=False)
-                if db_admin is None:
-                    raise HTTPException(status_code=404, detail="Admin not found")
-                admin_param = build_admin_details(db_admin)
-            else:
-                admin_param = admin
-        elif not admin.is_owner:
-            if not is_scope_all(admin, "subscriptions", "read"):
-                admin_param = admin
-
-        system_task = None
-        if not admin_param:
-            system_task = get_system_usage(db)
-
-        admin_id = admin_param.id if admin_param else None
-
-        statuses = [
-            SubscriptionStatus.active,
-            SubscriptionStatus.disabled,
-            SubscriptionStatus.on_hold,
-            SubscriptionStatus.expired,
-            SubscriptionStatus.limited,
-        ]
-        if system_task is not None:
-            system = await system_task
-        else:
-            system = None
-
-        subscription_counts, online_subscriptions = await get_subscriptions_count_metrics(db, statuses, timedelta(minutes=2), admin_id)
-
-        if system is not None:
-            uplink = system.uplink
-            downlink = system.downlink
-        else:
-            uplink = 0
-            downlink = admin_param.used_traffic
-
+        reader = SqlSubscriptionMetricsReader(db)
+        try:
+            snapshot = await read_subscription_metrics(reader, metrics_viewer(admin, admin_username), admin_username)
+        except MetricsAdminNotFoundError:
+            raise HTTPException(status_code=404, detail="Admin not found") from None
+        counts, bandwidth = snapshot.counts, snapshot.bandwidth
         return SystemSubscriptionsStats(
-            total_subscriptions=subscription_counts["total"],
-            online_subscriptions=online_subscriptions,
-            active_subscriptions=subscription_counts[SubscriptionStatus.active.value],
-            disabled_subscriptions=subscription_counts[SubscriptionStatus.disabled.value],
-            expired_subscriptions=subscription_counts[SubscriptionStatus.expired.value],
-            limited_subscriptions=subscription_counts[SubscriptionStatus.limited.value],
-            on_hold_subscriptions=subscription_counts[SubscriptionStatus.on_hold.value],
-            incoming_bandwidth=uplink,
-            outgoing_bandwidth=downlink,
+            total_subscriptions=counts.total,
+            online_subscriptions=counts.online,
+            active_subscriptions=counts.active,
+            disabled_subscriptions=counts.disabled,
+            expired_subscriptions=counts.expired,
+            limited_subscriptions=counts.limited,
+            on_hold_subscriptions=counts.on_hold,
+            incoming_bandwidth=bandwidth.incoming,
+            outgoing_bandwidth=bandwidth.outgoing,
         )
+
+    @staticmethod
+    async def get_workers_health(db: AsyncSession) -> WorkersHealth:
+        snapshot = await read_worker_health(SqlNatsWorkerHealthReader(db))
+        return WorkersHealth(**asdict(snapshot))
 
     @staticmethod
     async def get_system_stats(db: AsyncSession, admin: AdminDetails, admin_username: str | None = None) -> SystemStats:

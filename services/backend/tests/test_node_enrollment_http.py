@@ -1,0 +1,37 @@
+"""Exercise the discovery admin and node entry points against disposable local SQLite."""
+
+import asyncio
+import secrets
+from uuid import uuid4
+
+from tests.node_registry_fixture import node_http
+
+
+def test_operator_discovers_renames_and_revokes_node_over_http(tmp_path):
+    async def run():
+        async with node_http(tmp_path) as client:
+            invites, nodes = "/api/node-registry/discovery-tokens", "/api/node-registry/nodes"
+            issued = await client.post(invites, json={"label": "isolated"})
+            assert issued.status_code == 201
+            token, key = issued.json()["discovery_token"], issued.json()["id"]
+            assert issued.json()["expires_at"] is None
+            node = str(uuid4())
+            body = {"node_uuid": node, "display_name": "local fixture", "node_version": "0.1.0",
+                    "node_secret": secrets.token_urlsafe(32)}
+            join = await client.post("/api/node-control/enroll", json=body, headers={"x-discovery-token": token})
+            assert join.status_code == 201 and join.json() == {"node_uuid": node, "status": "pending"}
+            assert (await client.post(f"{nodes}/{node}/approve")).json()["status"] == "approved"
+            assert (await client.patch(f"{nodes}/{node}", json={"display_name": "renamed"})).status_code == 200
+            listed = (await client.get(nodes)).json()["nodes"][0]
+            assert (listed["display_name"], listed["connection_mode"], listed["node_version"]) == (
+                "renamed", "discovery", "0.1.0",
+            )
+            assert (await client.post(f"{nodes}/{node}/revoke")).json() == {"status": "revoked"}
+            assert (await client.post(f"{nodes}/{node}/approve")).status_code == 409
+            rotated = await client.post(f"{invites}/{key}/rotate", json={"lifetime_hours": 1})
+            assert rotated.status_code == 200 and rotated.json()["discovery_token"] != token
+            assert (await client.post(f"{invites}/{key}/revoke")).status_code == 200
+            exposed = (await client.get(invites)).text
+            assert "token_hash" not in exposed and token not in exposed
+
+    asyncio.run(run())

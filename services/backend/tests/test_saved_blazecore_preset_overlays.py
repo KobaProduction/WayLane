@@ -9,19 +9,15 @@ from cryptography.fernet import Fernet
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.composable_presets import application as presets
+from app.composable_presets import adapters as presets
 from app.composable_presets.domain import CompositionError
+from app.core_catalog_bindings.adapters import attach, detach, list_saved_bindings, preview_attach
+from app.core_catalog_records.adapters import saved_catalog
 from app.core_configs_catalog import application as cores, repository as saved_repository
-from app.core_configs_catalog.preset_bindings import (
-    BindingConflict,
-    attach,
-    compiled_saved_entries,
-    detach,
-    list_saved_bindings,
-    preview_attach,
-)
+from app.core_configs_catalog.preset_bindings import BindingConflict, compiled_saved_entries
 from app.core_configs_catalog.preset_overlays import apply_overlay, check_overlay, pointer_tokens
 from app.db.base import Base
+from app.routers import core_catalog_fields_http as native_fields
 from app.routers.saved_core_configs import PresetBindingAttachInput
 from tests.core_editor_fixtures import modern_draft, read_modern_entries
 
@@ -73,7 +69,7 @@ def test_overlay_references_only_compile_privately_with_copy_and_rotation(tmp_pa
         try:
             async with sessions() as db:
                 saved = await modern_draft(db, "Overlay Core")
-                await cores.append_saved_native_entries(db, saved["id"], 1, [listener()])
+                await native_fields.append_saved_native_entries(db, saved["id"], 1, [listener()])
                 block = await presets.create_block(db, engine="blazecore", kind="secret-field",
                                                    name="Shared Socks Password", document="synthetic-v1-secret")
                 listing = await list_saved_bindings(db, saved["id"])
@@ -126,7 +122,7 @@ def test_overlay_references_only_compile_privately_with_copy_and_rotation(tmp_pa
                                             document="synthetic-v2-secret")
                 assert (await compiled_saved_entries(db, row, document_v1=True))[0]["protocol"]["password"] == "synthetic-v2-secret"
                 assert (await presets.block_impact(db, kind="block", identifier=block["id"]))["dependent_cores"][0]["id"] == saved["id"]
-                copied = await cores.duplicate_saved_configuration(db, saved["id"], 3, "Overlay Copy")
+                copied = await saved_catalog(db).copy(saved["id"], 3, "Overlay Copy")
                 copy_row = await saved_repository.saved_row(db, copied["id"])
                 assert (await compiled_saved_entries(db, copy_row, document_v1=True))[0]["protocol"]["password"] == "synthetic-v2-secret"
                 assert (await list_saved_bindings(db, copied["id"]))["bindings"][0]["target_pointer"] == canonical_pointer
@@ -158,7 +154,7 @@ def test_overlay_fail_closed_for_invalid_native_shape_and_stale_pin(tmp_path, mo
         try:
             async with sessions() as db:
                 saved = await modern_draft(db, "Invalid Overlay")
-                await cores.append_saved_native_entries(db, saved["id"], 1, [listener()])
+                await native_fields.append_saved_native_entries(db, saved["id"], 1, [listener()])
                 bad = await presets.create_block(db, engine="blazecore", kind="bad-secret",
                                                  name="Invalid native protocol", document={"bogus": "secret"})
                 with pytest.raises(ValueError):
@@ -195,7 +191,7 @@ def test_overlay_fails_closed_when_native_entry_identity_changes(tmp_path, monke
                 saved = await modern_draft(db, "Reorder protected target")
                 first = listener()
                 other = listener() | {"name": "second-socks", "address": "127.0.0.1:31679"}
-                await cores.append_saved_native_entries(db, saved["id"], 1, [first, other])
+                await native_fields.append_saved_native_entries(db, saved["id"], 1, [first, other])
                 block = await presets.create_block(db, engine="blazecore", kind="secret-field",
                                                    name="Reorder secret", document="synthetic-new-password")
                 await attach(db, saved["id"], 2, block["id"], 1, pin=False,
@@ -238,7 +234,7 @@ def test_merge_and_concat_overlay_modes_validate_compiled_native_document(tmp_pa
         try:
             async with sessions() as db:
                 saved = await modern_draft(db, "Native merge and concat")
-                await cores.append_saved_native_entries(db, saved["id"], 1, [listener()])
+                await native_fields.append_saved_native_entries(db, saved["id"], 1, [listener()])
                 wrong_engine = await presets.create_block(db, engine="xray", kind="native-secret",
                                                           name="Xray secret", document={"password": "synthetic"})
                 with pytest.raises(ValueError, match="incompatible"):
@@ -307,7 +303,7 @@ def test_nested_tls_key_rotates_through_overlay_without_exposing_material(tmp_pa
             async with sessions() as db:
                 saved = await modern_draft(db, "TLS overlay reference")
                 pem_entry = {"pem": "shared-private-key", "data": "synthetic-old-pem"}
-                await cores.append_saved_native_entries(db, saved["id"], 1, [pem_entry])
+                await native_fields.append_saved_native_entries(db, saved["id"], 1, [pem_entry])
                 cert, private = tls_pair()
                 tls_id = str(uuid4())
                 now = datetime.now(UTC)
@@ -348,7 +344,7 @@ def test_nested_tls_key_rotates_through_overlay_without_exposing_material(tmp_pa
 def test_preset_bindings_read_does_not_expose_decryption_errors(monkeypatch):
     from fastapi import HTTPException
 
-    from app.core_configs_catalog import preset_bindings
+    from app.core_catalog_bindings import adapters as preset_bindings
     from app.routers.saved_core_configs import list_blazecore_preset_bindings
 
     async def unavailable(_db, _id):

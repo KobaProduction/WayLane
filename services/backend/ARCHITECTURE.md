@@ -1,0 +1,299 @@
+# Backend architecture and migration ledger
+
+WayLane remains a modular monolith. API routes, wire messages, authorization,
+database schema and transaction ownership are public behavior; moving a rule
+between layers must not change any of them.
+
+## Direction
+
+For a bounded context, use `app/<context>/{domain,application,ports,adapters}`.
+A layer may be one module or a package. Do not create empty layers.
+
+- **domain**: pure business rules and values; imports the standard library
+  and its own context’s domain only.
+- **ports**: contracts expressed in terms of domain values. No HTTP, ASGI,
+  database sessions, vendor SDKs or concrete use cases.
+- **application**: orchestrates the use case using domain and ports; never
+  imports a transport, repository implementation or framework.
+- **adapters**: implement ports and translate technical data/errors.
+  HTTP routes, jobs, ORM/migrations and generated protocol code remain outer
+  owners. Stable public entry points may delegate to a use case through an
+  explicitly reviewed composition edge. Do not treat old entry points as
+  blanket exemptions for new dependencies.
+- Assemble inputs, collaborators and adapters at an outer boundary, not in
+  the domain. Do not share concrete inner types across bounded contexts;
+  exchange behavior through the consumer’s port.
+
+Example: preparing a checked hot apply is an application decision;
+SQL row locking and storage are an adapter; turning a conflict into HTTP
+409 is transport behavior. Authorization, immutable receipt identity and
+the transaction boundary must survive a refactor.
+
+## What runs
+
+From `services/backend` with Python 3.14:
+
+```sh
+python scripts/check_architecture.py
+python tests/test_architecture_boundaries.py
+./scripts/verify.sh
+```
+
+The backend CI workflow already calls `scripts/verify.sh`, which now runs
+the first two commands as well. The gate parses source with Python's AST;
+it checks nested, type-only and relative imports, rejects dynamic import
+indirection in inner layers, and prints source/target pairs on failure.
+A real no-site-packages subprocess imports all migrated inner modules
+(including both packages and single modules) without loading ORM, HTTP,
+scheduler or app composition. Pure imports must stay cheap: importing
+`app` must not construct its scheduler or register the service.
+
+The import gate is not proof of good abstraction or runtime parity.
+For each migrated use case, exercise its real outer entry point, preserve
+error responses and authorization, and test transaction failure paths.
+Keep the existing DB-backed HTTP and node-control tests; do not replace
+them with the architecture checks.
+
+## Debt, not exclusions
+
+`scripts/architecture-debt.json` is a reviewed list of **module names and
+their exact edges**, not a count that permits one violation to replace another.
+Every mixed module is named even when it imports only the standard library.
+Old domain/application files with existing forbidden dependencies also have
+explicit entries. The baseline at `1ec3916` was 107 modules and 470 edges;
+the checked-in ledger is the current remainder. Outer adapters are counted
+separately, not automatically considered architecture debt.
+
+A new unclassified module, forbidden import or stale entry fails. When a
+migration removes an old import, remove that exact ledger edge. When a
+module is actually converted or removed, remove its ledger entry. Use
+`python scripts/check_architecture.py --inventory` only to inspect the
+candidate; **do not regenerate the baseline to make CI green**. New
+contexts must have zero forbidden dependencies. Review package initializers,
+especially module-level composition and registrations; a parent package can
+otherwise load an entire backend before a pure child is imported.
+
+## Ownership and sequence
+
+1. **Subscription/access/account:** preserve UUID identity, admission stage
+   order, ETags, response filters, event and retry semantics. Move access
+   decisions and commands first; keep SQL CAS and HTTP formatting outside.
+2. **Node and saved configuration:** isolate the checked apply/receipt and
+   enrollment flows first; retain generation fences, replay handling, locking
+   and binary WSS contracts. Then move the remainder of saved document CRUD,
+   preset composition and node reconciliation in separately verifiable slices.
+3. **Administrator identity and rights:** role lifecycle and delegated API-key
+   issuance, modification, rotation, removal and queries now use the
+   framework-free `admin_access` context. Concrete SQL CRUD owns opaque secret
+   generation/hash/storage. Only issue and rotate return the existing one-time
+   plaintext response; events, reads and notifications use the masked view.
+   Single-account create, modify and delete use explicit policy and ports as
+   well. Credentials remain in the SQL registration/patch adapter; a blocked
+   write never sends its event. Account directory, usage and bulk management
+   preserve owner scope, complete-selection checks and post-commit events.
+   Login, passkeys and periodic rights reconciliation remain unchanged.
+4. **Notifications, webhook dispatch and background jobs:** separate delivery
+   decisions from queue, clock, retries, DB and HTTP dispatch. Test the order
+   of commits and callbacks. Keep scheduler/telemetry infrastructure outside.
+5. **Settings, host/group operations, public rendering and shared utilities:**
+   split by actual ownership; do not move a dependency into a broad 'shared'
+   module merely to satisfy the gate. Explicitly classify remaining outer
+   adapters when a context is migrated.
+
+## First phase checkpoint
+
+The migrated application boundary covers subscription decisions, device
+admission, account selection and batch changes; saved-config drafts and
+checked application; node enrollment, read-only observability, BlazeCore and
+AWG control; identity roles, delegated API keys, and individual administrator
+account creation, modification and removal. This is not a declaration that all
+routes, repository methods, rendering formats or jobs have been extracted.
+
+Reviewed remainder at this checkpoint, grouped by the **original module
+location** (the exact module and edge names are in the JSON ledger):
+
+| Original location | Modules | Dependency edges |
+| --- | ---: | ---: |
+| `operation` | 21 | 166 |
+| Top-level `node_*` contracts and operations | 15 | 71 |
+| `subscription` renderers and original helpers | 21 | 69 |
+| `core` | 7 | 41 |
+| `core_configs_catalog` | 21 | 36 |
+| `utils` | 13 | 32 |
+| `notification` | 5 | 24 |
+| `composable_presets` | 2 | 9 |
+| `settings` | 1 | 4 |
+| `subscription_delivery` | 1 | 3 |
+| **Total** | **107** | **455** |
+
+These numbers are import debt, not lines of business logic or a percentage
+complete. In particular, counts omit intentional infrastructure adapters. The
+second phase addresses the remaining public subscription writes and parts of
+rendering/dispatch, catalogue composition, node commands, admin queries and
+bulk, and settings, webhook dispatch and host/group operations. Retain the full
+API/schema comparison and request/DB behavior checks at each cutover. The
+JSON ledger is authoritative during work in progress; the table records the
+first accepted phase, not the live candidate.
+
+## Second phase checkpoint
+
+The second pass extended the same boundaries to administrator directory and
+usage, guarded bulk commands, subscription writes and delivery hints, node
+Xray control and reported outcomes, host/group reads and edits, standalone
+editor field writes, settings projection and publishing, notification dedup
+and dispatch, and scheduled history/threshold maintenance. The outward
+FastAPI, SQL, crypto and queue adapters keep their existing contracts.
+
+Exact current import ledger at this checkpoint:
+
+| Original location | Modules | Dependency edges |
+| --- | ---: | ---: |
+| `operation` | 21 | 149 |
+| `node_*` | 15 | 69 |
+| `subscription` | 21 | 67 |
+| `core` | 7 | 41 |
+| `core_configs_catalog` | 21 | 36 |
+| `utils` | 13 | 32 |
+| `notification` | 5 | 24 |
+| `composable_presets` | 2 | 9 |
+| `settings` | 1 | 4 |
+| `subscription_delivery` | 1 | 3 |
+| **Total** | **107** | **434** |
+
+The module count does not fall until a legacy module is fully retired or its
+remaining dependencies are explicitly proven as transport/composition.
+Examples still outside the clean boundary: remaining renderer-specific
+and commercial-access decisions, saved record lifecycle/preset composition,
+node accounting and reconciliation, bulk host runtime updates, admin
+session/role reconciliation, and infrastructure workflow owners. These are
+migration targets, not new compatibility requirements or blanket exclusions.
+
+## Registered-route audit
+
+Completion is judged on user-facing behavior, not a declining import count.
+Map every registered route group and its background entry points to the
+application policy it invokes or to its intentional outward owner. HTTP
+authorization, exception and DTO translation, CAS/locks, storage and
+cryptography remain at those outward boundaries. A facade that still decides
+whether or in what order to make a material business change is not yet a
+transparent adapter.
+
+| Registered area | Inward policy and scheduling boundaries | Intentional outward owner |
+| --- | --- | --- |
+| Identity, admin, API keys, roles, passkeys, setup | Session admission and credential precedence, role/key/account lifecycle, scoped admin query and bulk commands, proof sequencing, targeted passkey authorization, owner lifecycle with one-time setup keys. | Signed credentials, password/WebAuthn algorithms, request/Origin and proof encoding, SQL/durable challenge CAS, challenge DTOs. |
+| Subscription, subscription access/template, Client Template | Scoped UUID management, entitlement, admission, reset and event ordering, device controls, signed-link retention/rotation, browser/manual/native response and delivery policy, template ownership and mutation sequencing. | Secret signing and storage, typed rendering codecs, database projections, concrete queue/signing transports and retained migration routes. |
+| Saved configurations, composable presets, Core Presets | Prepared apply and guarded receipts, current/protected editor drafts, field/record lifecycle, assignment eligibility, reusable block admission and compilation, preset preview/bind/mutation with protected resolution. | Encrypted JSON and key loaders, row locks/revision stores, codec/metadata projection, raw runtime export. |
+| Host/group/balancer and generic Core | Directory and scoped mutations, route-target validation, invalidation ordering, stable reorder, protected assigned-record deletion, WireGuard subnet admission, usage preview and reconciliation. | SQL row shapes, assigned-material projection, actual kernel/device IO, metrics and UUID data loading. |
+| Node control, registry and runtime notifications | Enrollment, admission and results, lifecycle transitions, observable public and private projections, protected native grants, reconciliation and accounting mode changes. | WSS/protobuf, reporting transport, credential verification and cryptography, generation CAS, private handler payloads. |
+| System, settings, analytics, scheduled jobs and telemetry | Scoped system and analytics views, settings ownership/accounting changes, webhook dedup/intake/dispatch, reminders, snapshot cleanup and post-commit expiry handling. | Caches, clocks, concrete queues/timers, metrics/reporting infrastructure, request normalization, diagnostics rate limiting, DB projections. |
+| ACME and TLS preset operations | Order/lease admission and issue/renew state sequencing, certificate rotation and webhook admission, binding/deletion checks and after-commit refresh ordering. | Concrete DNS/CA clients, TLS crypto/storage, SQL CAS, token verification, WSS, certificate parser and existing ACME fault noted below. |
+
+Before declaring a path fully migrated, exercise the existing public caller
+against a disposable database, confirm denial and commit/failure order as
+applicable, and verify constant request and response schemas. A scheduled
+quota reset query with an unconditionally false predicate is not a live
+mutation and must not be activated in a parity refactor.
+
+## Current-main coexistence and coverage limits
+
+The frozen acceptance target for current-main coexistence is the local
+`7446fe9` editor baseline, not the older `1ec3916` donor base. Compare the
+all-in-one OpenAPI document (240 paths and 313 documented methods) and
+the separately enumerated 28 registered routers (326 total entries: 313
+documented, 12 hidden HTTP and one WebSocket). OpenAPI alone cannot verify the
+migration aliases or the node WebSocket. Compare the method, path, visibility,
+handler name and owning module for every registered entry.
+
+The generic Core APIs do not substitute for targeted Xray apply: the latter
+must retain exact operation/principal/node/source/revision and expected
+generation, acknowledge only an applied revision, reject omitted/stale or
+unauthorized availability, and never retry a duplicate submission. Strict
+BlazeCore checked receipts must retain error/success exclusivity,
+inventory shape/order, capability/session/revision checks, and protected
+named-rule/runtime controls. SQL/protobuf transport is intentional outer
+machinery; matching a route schema alone does not establish these behaviors.
+
+The final use-case probes also distinguish generic Core edit and protected
+delete admission, editor history and checked assignment from transport:
+an assigned Core blocks a type change before its attached presets do;
+a same-engine edit preserves owned preset fields; deleting a missing batch
+does not bypass default-Core or assignment protection. A history restore
+saves only (no implicit deploy), with the original archive/revision guard
+ordering. An exact accepted BlazeCore assignment replay is returned before
+asking for new disruption confirmation; a new disruptive assignment still
+requires confirmation. The ingest/version/crypto adapters never choose
+among these outcomes.
+
+The current-main Xray assignment fan-out separates an exact selected
+configuration/revision and runtime-availability admission, the batch cap,
+stopped-Node skipping and restart/reconfigure/deploy selection from the SQL
+session. The SQL adapter retains ordered row locks, the old-generation CAS
+and its rollback, protected reference validation, and exact target receipt
+staging before the same commit. Generic dispatch never creates a targeted
+receipt and cannot implicitly start a stopped Node. The separate enrollment
+policy selects a reported Classic hostname only for the original placeholder;
+the database still enforces the placeholder condition atomically, so a
+concurrent operator rename remains protected.
+
+Registered lifecycle checklist for the final architecture acceptance, in
+addition to the saved-editor and administrative subscription-template
+contexts:
+
+- **Client Template** (singular write routes, plural lookup/bulk routes):
+  parser-specific diagnostics feed shape policy and system/default/last
+  replacement rules, then concrete reference clearing/persistence and cache
+  dispatch. YAML/JSON/Jinja rendering and DTO conversion stay in adapters.
+- **ACME**: owner order readiness, scoped claim/issuance, explicit and due
+  renewal, error and post-publication sequencing are checked with a simulated
+  issuer. Lego, DNS accounts/provider calls, archive handling, certificate
+  parsing and SQL leases are outer. By design, no real CA or DNS request is
+  part of local verification.
+- **TLS Presets and Core Presets**: rotation and certificate-webhook rules,
+  secret-free format/placement validation, binding and administrative write
+  decisions sit at separate real boundaries. Token/digest verification,
+  certificate parsing, encryption and private node projection remain adapters.
+- **Administrative composable preset blocks**: create/update/delete,
+  reference impact and restricted TLS-pair preparation are distinct from
+  saved-editor workspace/binding/expansion. Reuse shared protected material
+  only at the existing adapter and never expand its public metadata.
+
+**Active migration-link contract:** preserve both hidden, GET-only
+`/{legacy_prefix:path}/{token}` forms (with and without the trailing
+slash), plus signed `/sub` GET/HEAD and canonical info/raw/apps/usage.
+The current Links UI and API both write/read the supported legacy URL and
+expiry/last-used metadata and `keep_previous`; current WayLane signed
+URLs may themselves be retained during public-UUID rotation. Do not equate
+an OpenAPI-hidden route or a legacy label with unused implementation.
+A separate client-only shim can be removed only when it has no current
+emitter, consumer or documented format. No historic rows, migrations or
+upgrade readers have been rewritten.
+
+Retired private subscription helpers: the uncalled by-object renderer,
+owner reassignment single/bulk methods and their exclusive request/SQL
+helpers, and the unregistered next-plan operator wrappers. Existing
+permission-model fields and the separately tested next-plan persistence
+helper remain intact. The old unused `detect_client_type` UA helper was
+removed; live `detect_client_rule`, configurable render formats, and the
+currently emitted apps/deep-link catalog remain. Two numeric TLS hydration
+helpers were removed after proving that no registered route/job/caller used
+them; active UUID TLS materialization and binding storage remain. None of
+these removals changes a public route.
+
+Known baseline exclusions: legacy generic settings round-trip expects HTTP
+200 where the existing subscription-authority fence returns 410; five old
+HWID and thirteen old markup cases reproduce on the original baseline.
+The optional combined proto identity test needs `grpc_tools`, unavailable
+in the prepared local Python environment. ACME's existing post-commit `_apply`
+callback is absent from the TLS router: an offline issue/renewal preserves
+READY and both old/current bindings, but does not establish live deployment.
+The passkey registration-options
+call already uses an unsupported `subscription_uuid` keyword on the
+installed WebAuthn generator; tests of proof sequence, credential scope and
+replay do not establish end-to-end enrollment. Leave this existing issue
+separate from an architecture-only parity change. Existing explicit
+`ValueError` forms in strict receipt validation and Pydantic validators are
+deliberate public behavior; their TRY004 lint warnings are not evidence of
+new dependency violations.
+
+A green gate means no added dependency debt since the reviewed baseline. It
+does **not** mean all of the legacy contexts have already been converted.

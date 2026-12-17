@@ -34,6 +34,7 @@ from app.db.models import (
     subscriptions_groups_association,
     template_group_association,
 )
+from app.group_catalog.adapters import load_selected_members
 from app.models.group import BulkGroupSelection, GroupListQuery, GroupResponse
 from app.models.proxy import ShadowsocksMethods
 from app.models.subscription_models import BulkSubscription, BulkSubscriptionsProxy, SubscriptionListQuery
@@ -169,7 +170,7 @@ async def test_get_subscriptions_for_sync_chunks_large_uuid_lists(db_session):
 
     existing_uuids = (await db_session.scalars(select(Subscription.uuid))).all()
     names = existing_uuids + [uuid4() for _ in range(25_000)]
-    users = await GroupOperation._get_users_for_sync(db_session, names)
+    users = await load_selected_members(db_session, names)
 
     assert len(users) == USERS
     assert max(counts) <= 10_000
