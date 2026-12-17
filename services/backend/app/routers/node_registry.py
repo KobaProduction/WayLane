@@ -81,6 +81,8 @@ from .node_xray_resources import (
     node_facing_editor_core_json,
     queue_xray_refresh,
     replace_routing,
+    xray_assignment_available,
+    xray_assignment_control_fields,
     routing_from_editor,
     xray_tls_inbound,
 )
@@ -471,8 +473,9 @@ async def core_node_assignments(
             node_agent_xray_desired.c.generation,
             node_agent_xray_desired.c.applied_generation,
             node_agent_xray_desired.c.runtime_status,
+            node_agent_xray_desired.c.action,
             node_agent_registrations.c.display_name,
-            node_agent_registrations.c.status,
+            *xray_assignment_control_fields(),
         )
         .join(node_agent_registrations,
               node_agent_registrations.c.node_uuid == node_agent_xray_desired.c.node_uuid)
@@ -483,6 +486,7 @@ async def core_node_assignments(
     if len(rows) > 256:
         raise HTTPException(409, "Too many Nodes assigned to this Core")
     assignments = []
+    now = datetime.now(UTC)
     for row in rows:
         config = row.config if isinstance(row.config, dict) else {}
         outbounds = config.get("outbounds") if isinstance(config.get("outbounds"), list) else []
@@ -493,8 +497,9 @@ async def core_node_assignments(
         assignments.append({
             "node_uuid": row.node_uuid,
             "display_name": row.display_name,
-            "registration_status": row.status,
+            "registration_status": row.registration_status,
             "runtime_status": row.runtime_status,
+            "apply_available": xray_assignment_available(row._mapping, now),
             "generation": row.generation,
             "applied_generation": row.applied_generation,
             "outbound_tags": tags[:256],

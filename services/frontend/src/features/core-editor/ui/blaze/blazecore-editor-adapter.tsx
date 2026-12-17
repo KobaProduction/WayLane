@@ -14,6 +14,7 @@ import { CoreEditorSectionTabs } from '../shell/core-section-sidebar'
 import { CoreEditorViewSwitch } from '../shell/core-editor-view-switch'
 import { BlazeCorePresetsSection } from './blazecore-presets-section'
 import { BlazeCoreOutboundsSection } from './blazecore-outbounds-section'
+import { BlazeRuntimeControls } from './runtime-controls'
 import { BlazeCoreDnsSection } from './blazecore-dns-section'
 import { BlazeCoreNativeTemplatesSection } from './blazecore-native-templates-section'
 import { BlazeCoreInboundsSection } from './blazecore-inbounds-section'
@@ -165,6 +166,9 @@ function BlazePresetSections({ state }: { state: BlazeEditorState }) {
       initialFieldPath={['/protocol/password', '/protocol/private_key'].includes(params.get('presetField') ?? '')
         ? params.get('presetField') : null}
       onPendingChange={setEditorDirty} />}
+    {saved && canEdit && tab === 'advanced' && <BlazeRuntimeControls key={saved.id + ':' + saved.revision}
+      url={url} revision={saved.revision} preview={verified ?? visualPreview} blockOpen={state.editorDirty} disabled={protectedJsonDirty || previewing || savingDocument}
+      onPending={setEditorDirty} stage={stageEntryChange} />}
     {saved && tab === 'advanced' && <BlazeCoreNativeTemplatesSection
       configId={saved.id} revision={saved.revision} canEdit={canEdit}
       issue={issue} initialTemplate={NATIVE_TEMPLATE_TYPES.find(value => value === params.get('template'))}

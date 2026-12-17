@@ -25,6 +25,7 @@ from app.utils import responses
 from .authentication import require_permission
 from .dependencies import get_core_list_query, get_core_simple_list_query
 from .node_xray_resources import queue_assigned_editor_cores
+from .xray_assignment_receipts import read_receipt, receipt_key
 
 core_operator = CoreOperation(operator_type=OperatorType.API)
 router = APIRouter(tags=["Core"], prefix="/api/core", responses={401: responses._401, 403: responses._403})
@@ -208,19 +209,37 @@ async def core_assignment_summary(
 async def apply_assigned_revision(
     core_id: int, node_uuid: UUID,
     expected_generation: int = Query(ge=1), expected_revision: int = Query(ge=1),
+    operation_id: UUID | None = None,
     db: AsyncSession = Depends(get_db),
-    _: AdminDetails = Depends(require_permission("nodes", "update_core")),
+    actor: AdminDetails = Depends(require_permission("nodes", "update_core")),
     __: AdminDetails = Depends(require_permission("cores", "read")),
     ___: AdminDetails = Depends(require_permission("nodes", "read")),
 ):
     try:
         count = await queue_assigned_editor_cores(
             db, core_id, target=(str(node_uuid), expected_generation, expected_revision),
+            receipt_id=receipt_key(actor, operation_id, node_uuid, core_id, expected_revision, expected_generation)
+            if operation_id is not None else None,
         )
     except ValueError as exc:
         await db.rollback()
         raise HTTPException(409, "Assignment changed or configuration is incompatible") from exc
-    return {"queued_nodes": count, "status": "queued"}
+    result = {"queued_nodes": count, "status": "queued"}
+    if operation_id is not None:
+        result["operation_id"] = str(operation_id)
+    return result
+
+
+@router.get("/{core_id}/assignments/{node_uuid}/apply/receipt")
+async def targeted_xray_receipt(
+    core_id: int, node_uuid: UUID, operation_id: UUID,
+    expected_generation: int = Query(ge=1), expected_revision: int = Query(ge=1),
+    db: AsyncSession = Depends(get_db),
+    actor: AdminDetails = Depends(require_permission("nodes", "update_core")),
+    _: AdminDetails = Depends(require_permission("cores", "read")),
+    __: AdminDetails = Depends(require_permission("nodes", "read")),
+):
+    return await read_receipt(db, actor, operation_id, node_uuid, core_id, expected_revision, expected_generation)
 
 
 @router.post("/{core_id}/apply")

@@ -22,6 +22,11 @@ try {
   const page = await browser.newPage({ serviceWorkers: 'block' })
   const failures = []
   page.on('pageerror', error => failures.push(error.message))
+  const epoch = '6d7498e3-d6c6-44bd-8f5b-1c4d6dbb128f'
+  let releaseVerified
+  let reportVerifiedRead
+  const verifiedHold = new Promise(resolve => { releaseVerified = resolve })
+  const verifiedRead = new Promise(resolve => { reportVerifiedRead = resolve })
   let receipt
   let puts
   let stale = false
@@ -29,7 +34,7 @@ try {
   let previewCount
   let receiptReads
   let request
-  await page.route('**/*', route => {
+  await page.route('**/*', async route => {
     const req = route.request()
     const url = new URL(req.url())
     if (url.origin !== origin || url.pathname.startsWith('/api/')) return route.abort()
@@ -47,15 +52,22 @@ try {
     if (url.pathname.startsWith('/__fixture__/saved/apply-plan/')) {
       receiptReads.push({ path: url.pathname, method: req.method() })
       if (url.pathname !== '/__fixture__/saved/apply-plan/ticket' || req.method() !== 'GET') return route.abort()
-      const operation = loseConfirmation && receiptReads.length === 1 ? 'unrelated-ticket' : 'ticket'
-      return route.fulfill({ json: { operation_id: operation, status: 'applied' } })
+      const verified = { operation_id: 'ticket', status: 'applied', epoch, native_generation: '52' }
+      if (!loseConfirmation) return route.fulfill({ json: verified })
+      if (receiptReads.length === 1) return route.fulfill({ json: { ...verified, operation_id: 'unrelated-ticket' } })
+      if (receiptReads.length === 2) return route.fulfill({ json: { operation_id: 'ticket', status: 'applied', native_generation: '0' } })
+      if (receiptReads.length === 3) return route.fulfill({ json: { ...verified, epoch: 'unrelated-runtime-epoch' } })
+      if (receiptReads.length === 4) return route.fulfill({ json: { ...verified, native_generation: '51' } })
+      reportVerifiedRead()
+      await verifiedHold
+      return route.fulfill({ json: verified })
     }
     return req.method() === 'GET' ? route.continue() : route.abort()
   })
   const target = { node_uuid: 'test-node', expected_generation: 3, expected_profile_revision: 7, expected_config_revision: 4 }
   const dialog = page.getByRole('dialog')
   async function load(mode, width, lang = 'en') {
-    receipt = { operation_id: 'ticket', epoch: 'test-epoch', native_generation: '51', mode,
+    receipt = { operation_id: 'ticket', epoch, native_generation: '51', mode,
       disruptive: mode === 'swap', status: 'ready', sections: ['routing'],
       objects: [{ section: 'routing', name: 'Local/'.repeat(16), operation: 'changed' }] }
     if (mode === 'legacy-missing-capability') {
@@ -96,17 +108,23 @@ try {
   assert.deepEqual(puts, [{ ...target, operation_id: 'ticket', confirm_disruption: false }])
   stale = false
   loseConfirmation = true
-  await load('patch', 1280)
+  await load('swap', 1280)
+  await dialog.getByRole('checkbox').check()
   await confirm.click()
-  await dialog.getByRole('status').filter({ hasText: /confirmation is unverified/i }).waitFor()
-  assert.equal(await confirm.count(), 0)
+  try {
+    await dialog.getByRole('status').filter({ hasText: /confirmation is unverified/i }).waitFor()
+    await Promise.race([verifiedRead, new Promise((_, reject) => {
+      setTimeout(() => reject(new Error('Missing pinned GET after unrelated and malformed receipts')), 12000).unref()
+    })])
+    assert.equal(await confirm.count(), 0)
+    assert.equal(await dialog.getByText('Applied', { exact: true }).count(), 0)
+    assert.equal(await dialog.getByText('Restored', { exact: true }).count(), 0)
+    assert.equal(puts.length, 1, 'No invalid result can trigger another write')
+  } finally { releaseVerified() }
   await dialog.getByText('Applied', { exact: true }).waitFor()
   assert.equal(previewCount, 1)
-  assert.deepEqual(puts, [{ ...target, operation_id: 'ticket', confirm_disruption: false }])
-  assert.deepEqual(receiptReads, [
-    { path: '/__fixture__/saved/apply-plan/ticket', method: 'GET' },
-    { path: '/__fixture__/saved/apply-plan/ticket', method: 'GET' },
-  ])
+  assert.deepEqual(puts, [{ ...target, operation_id: 'ticket', confirm_disruption: true }])
+  assert.deepEqual(receiptReads, Array.from({ length: 5 }, () => ({ path: '/__fixture__/saved/apply-plan/ticket', method: 'GET' })))
   loseConfirmation = false
   await load('unknown', 390)
   await dialog.getByText('Unsupported runtime build').waitFor()

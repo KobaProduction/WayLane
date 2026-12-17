@@ -2,6 +2,8 @@
 
 from copy import deepcopy
 
+from app.core_configs_catalog.routing_rules import editable_shared_rule_owner
+
 
 def _sections(entries):
     return next((e["document_sections"] for e in entries if "document_sections" in e), {})
@@ -79,6 +81,7 @@ def inventory(entries):
     for name, obj in objects.items():
         rules = obj.get("rules", [])
         result.append({"name": name, "section": "routing" if "default" in obj else "rule_sets",
+                       "body_editable": editable_shared_rule_owner("routing" if "default" in obj else "rule_sets", obj),
                        "count": len(rules), "references": [v for v in rules if isinstance(v, str)],
                        "used_by": [e["name"] for e in entries if e.get("routing") == name] +
                                   [k for k, v in objects.items() if name in _references(v)],
@@ -121,6 +124,8 @@ def edit_policy(entries: list[dict], change: dict) -> list[dict]:
     if op == "policy_remove":
         if name not in groups or any(x["used_by"] for x in inventory(result) if x["name"] == name):
             raise ValueError("Policy is in use")
+        if section == "rule_sets" and not editable_shared_rule_owner(section, groups[name]):
+            raise ValueError("Protected shared rule body")
         del groups[name]
         if not groups:
             del holder["document_sections"][section]

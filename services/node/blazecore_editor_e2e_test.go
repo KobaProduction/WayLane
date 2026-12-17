@@ -153,6 +153,26 @@ func (e *editorWorkspaceEngine) Stopped(context.Context) error {
 	return nil
 }
 
+// The fixture can round-trip one exact synthetic scalar, not arbitrary runtime settings.
+func fixtureReloadGrace(baseline, candidate any) bool {
+	if reflect.DeepEqual(baseline, candidate) {
+		return true
+	}
+	actual, ok := candidate.(map[string]any)
+	if !ok {
+		return false
+	}
+	expected := make(map[string]any)
+	for key, value := range nativeMap(baseline) {
+		expected[key] = value
+	}
+	if reflect.DeepEqual(expected, actual) {
+		return true
+	}
+	expected["reload_grace_secs"] = float64(7)
+	return reflect.DeepEqual(expected, actual)
+}
+
 func (e *editorWorkspaceEngine) CheckProfile(ctx context.Context, generation int, image string) error {
 	if _, err := e.Management(ctx, generation, image); err != nil {
 		return err
@@ -171,6 +191,10 @@ func (e *editorWorkspaceEngine) CheckProfile(ctx context.Context, generation int
 	for section, content := range candidate {
 		switch section {
 		case "inbounds", "routing":
+		case "settings":
+			if !fixtureReloadGrace(e.baseline[section], content) {
+				return errors.New("fixture permits only its synthetic reload grace")
+			}
 		case "outbounds":
 			for _, row := range nativeMap(content) {
 				if nativeString(nativeMap(nativeMap(row)["protocol"])["type"]) != "direct" {

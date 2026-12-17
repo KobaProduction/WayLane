@@ -4,7 +4,7 @@ import { $fetch } from '@/shared/api/http'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { BLAZE_STABLE_IMAGE, BLAZE_RELEASE_IMAGES, approvedBlazeImage, blazeReleaseImage, blazePorts, savedProfileBlock, type BlazeReleaseSelection, type Protocol, type Lifecycle, type Profile, type Access, type Choices, type Preset, type SavedConfig, type Action } from './blaze-node-profile'
+import { BLAZE_STABLE_IMAGE, BLAZE_RELEASE_IMAGES, approvedBlazeImage, blazeReleaseImage, blazePorts, blazeDocumentTransport, blazeGenerationSettled, blazeTargetBlock, blazeQueueOutcomeUnknown, savedProfileBlock, type BlazeReleaseSelection, type Protocol, type Lifecycle, type Profile, type Access, type Choices, type Preset, type SavedConfig, type BlazePlanTargets, type Action } from './blaze-node-profile'
 
 export type UnresolvedNodeAssignment = { url: string; item: AssignmentPlan }
 
@@ -17,9 +17,10 @@ export interface BlazeNodePanelProps {
 function nodeBlazeCapabilities(node: NodeRegistration) {
   const supported = node.capabilities.includes('blazecore.json.v1')
   const releaseSelectionSupported = node.capabilities.includes('blazecore.release-selection.v1')
-  const nativeEditorSupported = node.capabilities.includes('blazecore.document.v1')
+  const nativeEditorSupported = node.capabilities.includes('blazecore.native-config')
+  const savedPlanSupported = blazeDocumentTransport(node.capabilities)
   const managed = ['blazecore.management.v1', 'blazecore.access.v1', 'blazecore.profile.v1'].every(c => node.capabilities.includes(c))
-  return { supported, releaseSelectionSupported, nativeEditorSupported, managed }
+  return { supported, releaseSelectionSupported, nativeEditorSupported, savedPlanSupported, managed }
 }
 
 function useBlazeLifecycleState() {
@@ -29,7 +30,8 @@ function useBlazeLifecycleState() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
   const [action, setAction] = useState<Action | null>(null)
-  return { lifecycle, setLifecycle, releaseSelection, setReleaseSelection, customImage, setCustomImage, busy, setBusy, error, setError, action, setAction }
+  const submitting = useRef(false)
+  return { lifecycle, setLifecycle, releaseSelection, setReleaseSelection, customImage, setCustomImage, busy, setBusy, error, setError, action, setAction, submitting }
 }
 
 function useBlazeProfileState() {
@@ -38,21 +40,27 @@ function useBlazeProfileState() {
   const [groups, setGroups] = useState<Choices[]>([])
   const [presets, setPresets] = useState<Preset[]>([])
   const [savedConfigs, setSavedConfigs] = useState<SavedConfig[]>([])
+  const [savedConfigsError, setSavedConfigsError] = useState(false)
   const [selectedSavedConfigId, setSelectedSavedConfigId] = useState('')
   const [host, setHost] = useState('')
   const [presetId, setPresetId] = useState('')
   const [groupId, setGroupId] = useState('')
   const [ports, setPorts] = useState<Record<Protocol, string>>({ vless: '', vmess: '', trojan: '' })
-  return { profile, setProfile, access, setAccess, groups, setGroups, presets, setPresets, savedConfigs, setSavedConfigs, selectedSavedConfigId, setSelectedSavedConfigId, host, setHost, presetId, setPresetId, groupId, setGroupId, ports, setPorts }
+  return { profile, setProfile, access, setAccess, groups, setGroups, presets, setPresets, savedConfigs, setSavedConfigs, savedConfigsError, setSavedConfigsError, selectedSavedConfigId, setSelectedSavedConfigId, host, setHost, presetId, setPresetId, groupId, setGroupId, ports, setPorts }
 }
 
 function useBlazeAssignmentState() {
   const [preview, setPreview] = useState<{ url: string; config: SavedConfig; item: AssignmentPlan } | null>(null)
-  const [checking, setChecking] = useState(false)
+  const [checking, setCheckingState] = useState(false)
+  const checkingRequest = useRef(false)
+  function setChecking(value: boolean) {
+    checkingRequest.current = value
+    setCheckingState(value)
+  }
   const [rechecking, setRechecking] = useState(false)
   const reading = useRef(false)
   const [resolvedAssignment, setResolvedAssignment] = useState<AssignmentPlan | null>(null)
-  return { preview, setPreview, checking, setChecking, rechecking, setRechecking, reading, resolvedAssignment, setResolvedAssignment }
+  return { preview, setPreview, checking, checkingRequest, setChecking, rechecking, setRechecking, reading, resolvedAssignment, setResolvedAssignment }
 }
 
 type LifecycleState = ReturnType<typeof useBlazeLifecycleState>
@@ -79,8 +87,11 @@ function clearProfile(state: ProfileState) {
   state.setAccess(null)
 }
 
-function hydrateProfile(state: ProfileState, profile: Profile, access: Access, configs: SavedConfig[]) {
-  state.setSavedConfigs(configs)
+type SavedCatalogLoad = { items: SavedConfig[]; failed: boolean }
+
+function hydrateProfile(state: ProfileState, profile: Profile, access: Access, catalog: SavedCatalogLoad) {
+  state.setSavedConfigs(catalog.items)
+  state.setSavedConfigsError(catalog.failed)
   state.setSelectedSavedConfigId(profile.source_config_id ?? '')
   state.setProfile(profile)
   state.setAccess(access)
@@ -100,13 +111,22 @@ async function refreshBlazeChoices(read: CanRead, state: ProfileState) {
   state.setPresets(tlsChoices)
 }
 
+async function readSavedCatalog(allowed: boolean): Promise<SavedCatalogLoad> {
+  if (!allowed) return { items: [], failed: false }
+  try {
+    const { items } = await $fetch<{ items: SavedConfig[] }>('/api/core-configurations/blazecore', { retry: 0 })
+    return { items, failed: false }
+  } catch {
+    return { items: [], failed: true }
+  }
+}
+
 async function refreshBlazeProfile(base: string, read: CanRead, state: ProfileState) {
-  const { canManage } = read
-  const [nextProfile, nextAccess, configList] = await Promise.all([
+  const [nextProfile, nextAccess, catalog] = await Promise.all([
     $fetch<Profile>(base + '/profile'), $fetch<Access>(base + '/access'),
-    canManage ? $fetch<{ items: SavedConfig[] }>('/api/core-configurations/blazecore').catch(() => ({ items: [] })) : Promise.resolve({ items: [] }),
+    readSavedCatalog(read.canManage && read.canReadPresets),
   ])
-  hydrateProfile(state, nextProfile, nextAccess, configList.items)
+  hydrateProfile(state, nextProfile, nextAccess, catalog)
   await refreshBlazeChoices(read, state)
 }
 
@@ -128,31 +148,65 @@ function bindBlazeRefresh(base: string, read: CanRead, capabilities: Capabilitie
   }
 }
 
+async function awaitLifecycleChange(base: string, generation: number, signal: AbortSignal): Promise<boolean> {
+  const deadline = performance.now() + 45_000
+  while (!signal.aborted && performance.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 2_000))
+    if (signal.aborted || performance.now() >= deadline) break
+    try {
+      const current = await $fetch<Lifecycle>(base, { signal, retry: 0, timeout: 5000 })
+      if (blazeGenerationSettled(current, generation)) return true
+    } catch { /* Reconcile only by bounded status reads, never by resubmitting. */ }
+  }
+  return false
+}
+
+function usePendingBlazeGeneration(base: string, lifecycle: Lifecycle | null, refresh: Refresh) {
+  const generation = lifecycle?.status === 'pending' ? lifecycle.generation : null
+  useEffect(() => {
+    if (generation === null) return
+    const controller = new AbortController()
+    void awaitLifecycleChange(base, generation, controller.signal).then(done => {
+      if (done && !controller.signal.aborted) void refresh()
+    })
+    return () => controller.abort()
+  }, [base, generation, refresh])
+}
+
 function useBlazeRefresh(base: string, props: BlazeNodePanelProps, caps: Capabilities, state: PanelState) {
   const { canManage, canReadGroups, canReadPresets } = props
   const { supported, managed } = caps
   const refresh = useMemo(() => bindBlazeRefresh(base, { canManage, canReadGroups, canReadPresets }, caps, state),
     [base, canManage, canReadGroups, canReadPresets, supported, managed])
   useEffect(() => { void refresh() }, [refresh])
+  usePendingBlazeGeneration(base, state.lifecycle, refresh)
   return refresh
 }
 
 type Translate = (key: string) => string
 
-function bindBlazeSubmit(canManage: boolean, { action, busy, setBusy, setAction }: LifecycleState, refresh: Refresh, tr: Translate) {
+async function queueBlazeNodeAction(action: Action, tr: Translate) {
+  try {
+    await $fetch(action.path, { method: 'PUT', body: action.body, retry: 0 })
+    toast.success(tr('queued'))
+  } catch (reason) {
+    toast.error(tr(blazeQueueOutcomeUnknown(reason) ? 'operationUnknown' : 'saveFailed'))
+  }
+}
+
+function bindBlazeSubmit(canManage: boolean, { action, busy, setBusy, setAction, submitting }: LifecycleState, refresh: Refresh, tr: Translate) {
   return async () => {
-    if (!action || !canManage || busy) return
+    if (!action || !canManage || busy || submitting.current) return
+    submitting.current = true
     setBusy(true)
     try {
-      await $fetch(action.path, { method: 'PUT', body: action.body })
-      toast.success(tr('queued'))
+      await queueBlazeNodeAction(action, tr)
       setAction(null)
       await refresh()
-    } catch {
-      toast.error(tr('saveFailed'))
-      setAction(null)
-      await refresh()
-    } finally { setBusy(false) }
+    } finally {
+      submitting.current = false
+      setBusy(false)
+    }
   }
 }
 
@@ -177,41 +231,47 @@ function blazeReleaseState(state: PanelState, { releaseSelectionSupported }: Cap
 function blazeProfileState(props: BlazeNodePanelProps, caps: Capabilities, state: PanelState, running: boolean) {
   const { canBindTLS } = props
   const { ports, host, presetId, profile, savedConfigs, selectedSavedConfigId, groupId, groups } = state
-  const { nativeEditorSupported } = caps
+  const { nativeEditorSupported, savedPlanSupported } = caps
   const parsed = blazePorts(ports)
   const canEdit = liveProfileEditable(props, caps, state, running)
   const validHost = validProfileHost(host)
   const canSave = canEdit && canBindTLS && parsed !== null && Object.keys(parsed).length > 0 && validHost && !!presetId
   const selectedSavedConfig = savedConfigs.find(item => item.id === selectedSavedConfigId)
-  const assignmentBlock = savedProfileBlock(nativeEditorSupported, profile)
-  const canPlan = canEdit && assignmentBlock === null
+  const assignmentBlock = savedProfileBlock(savedPlanSupported, profile)
+  const manualNativeBlock = savedProfileBlock(nativeEditorSupported, profile)
+  const canPlan = canEdit && props.canReadPresets && !state.savedConfigsError && assignmentBlock === null
   const selectedGroup = groupId ? Number(groupId) : null
   const validGroup = selectedGroup === null || (Number.isSafeInteger(selectedGroup) && selectedGroup > 0
     && groups.some(g => g.id === selectedGroup && !g.is_disabled))
-  return { parsed, canEdit, canSave, selectedSavedConfig, assignmentBlock, canPlan, selectedGroup, validGroup }
+  return { parsed, canEdit, canSave, selectedSavedConfig, assignmentBlock, manualNativeBlock, canPlan, selectedGroup, validGroup }
 }
 
 type ProfileView = ReturnType<typeof blazeProfileState>
 
+class BlazePlanBlocked extends Error {}
+
 async function buildBlazePreview(node: NodeRegistration, lifecycle: Lifecycle, profile: Profile, config: SavedConfig) {
   const url = '/api/core-configurations/blazecore/' + encodeURIComponent(config.id)
   const target = { node_uuid: node.node_uuid, display_name: node.display_name, generation: lifecycle.generation, profile_revision: profile.revision }
+  const available = await $fetch<BlazePlanTargets>(url + '/assignments', { retry: 0, timeout: 10000 })
+  const blocked = blazeTargetBlock(available, target)
+  if (blocked) throw new BlazePlanBlocked(blocked)
   const item = await planAssignment(url, config.revision, target)
   return { url, config, item }
 }
 
 function showBlazeAssignmentError(reason: unknown, editor: Translate) {
   const message = reason instanceof Error ? reason.message : String(reason)
-  toast.error(editor(assignmentError(message)))
+  toast.error(editor(reason instanceof BlazePlanBlocked ? message : assignmentError(message)))
 }
 
 function bindBlazePreflight(props: BlazeNodePanelProps, view: ProfileView, state: PanelState, assignment: AssignmentState, editor: Translate) {
   const { node } = props
   const { canPlan, selectedSavedConfig } = view
   const { lifecycle, profile, setBusy } = state
-  const { checking, setResolvedAssignment, setChecking, setPreview } = assignment
+  const { checkingRequest, setResolvedAssignment, setChecking, setPreview } = assignment
   return async () => {
-    if (!canPlan || !selectedSavedConfig || !lifecycle || !profile || checking) return
+    if (!canPlan || !selectedSavedConfig || !lifecycle || !profile || checkingRequest.current) return
     setResolvedAssignment(null)
     setChecking(true)
     setBusy(true)

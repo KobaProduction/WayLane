@@ -2,14 +2,19 @@
 
 import copy
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import begin_immediate_if_sqlite
-from app.db.models import CoreConfig, CoreType, node_agent_registrations, node_agent_xray_desired
+from app.db.models import (
+    CoreConfig, CoreType, node_agent_operations, node_agent_registrations, node_agent_xray_desired,
+)
 from app.db.tls import agent_tls_bindings, tls_presets
+from app.node_events import append_node_event
+from app.node_operations import ACTIVE_STATUSES
 from app.operation.core_presets import hydrate_core_preset_config
 from app.operation.tls_presets import decrypt_private_key
 
@@ -130,9 +135,43 @@ async def materialize_node_xray_config(db: AsyncSession, node_uuid: str, desired
     return await inject_managed_subscriptions(db, node_uuid, config)
 
 
+def xray_assignment_control_fields() -> tuple:
+    """The non-public columns shared by the assignment list and locked approval."""
+    node = node_agent_registrations
+    lifecycle = select(1).where(
+        node_agent_operations.c.node_uuid == node.c.node_uuid,
+        node_agent_operations.c.status.in_(tuple(ACTIVE_STATUSES)),
+    ).exists()
+    return (node.c.status.label("registration_status"), node.c.capabilities, node.c.last_seen_at,
+            lifecycle.label("lifecycle_active"))
+
+
+def xray_assignment_available(row, now: datetime) -> bool:
+    """Offer targeted redeploy only for a current, settled Xray assignment."""
+    seen = row["last_seen_at"]
+    if seen is not None and seen.tzinfo is None:
+        seen = seen.replace(tzinfo=UTC)
+    return (row["registration_status"] == "approved"
+            and seen is not None and seen >= now - timedelta(seconds=90)
+            and "xray.protobuf.binary" in (row["capabilities"] or ())
+            and row["runtime_status"] == "running"
+            and row["action"] in {"deploy", "update", "reconfigure", "restart"}
+            and row["generation"] == row["applied_generation"]
+            and not row["lifecycle_active"])
+
+
+async def _targeted_assignment_available(db: AsyncSession, row) -> bool:
+    # The caller has already locked the desired and registration rows.
+    # Read lifecycle state afterwards, since its writer locks registration too.
+    control = (await db.execute(select(*xray_assignment_control_fields()).where(
+        node_agent_registrations.c.node_uuid == row["node_uuid"],
+    ))).mappings().one_or_none()
+    return control is not None and xray_assignment_available({**row, **control}, datetime.now(UTC))
+
+
 async def queue_assigned_editor_cores(
     db: AsyncSession, core_id: int, *, restart_only: bool = False, live_update: bool = False,
-    target: tuple[str, int, int] | None = None,
+    target: tuple[str, int, int] | None = None, receipt_id: UUID | None = None,
 ) -> int:
     """Dispatch a saved Xray profile to its explicitly assigned autonomous Nodes.
 
@@ -159,7 +198,7 @@ async def queue_assigned_editor_cores(
         node_uuid, generation, revision = target
         rows = [row for row in rows if row["node_uuid"] == node_uuid]
         if (len(rows) != 1 or rows[0]["generation"] != generation
-                or rows[0]["runtime_status"] in ("pending", "stopped")
+                or not await _targeted_assignment_available(db, rows[0])
                 or await db.scalar(select(CoreConfig.revision).where(CoreConfig.id == core_id)
                                    .with_for_update()) != revision):
             raise ValueError("The assigned server or saved configuration has changed")
@@ -194,6 +233,9 @@ async def queue_assigned_editor_cores(
         if result.rowcount != 1:
             await db.rollback()
             raise ValueError("Node generation changed while saving the Core profile")
+        if target is not None and receipt_id is not None:
+            await append_node_event(db, row["node_uuid"], kind="desired_queued", status="pending",
+                                    core_id="xray/default", generation=values["generation"], event_uuid=receipt_id)
     await db.commit()
     return len(applicable)
 

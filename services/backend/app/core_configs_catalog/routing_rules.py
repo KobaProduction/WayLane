@@ -59,6 +59,37 @@ def _editable_rules(entry: dict, group_names: set[str]) -> bool:
             and rules[-1]["action"] in {"allow", "block"})
 
 
+def _editable_shared_item(rule: Any) -> bool:
+    if isinstance(rule, str):
+        return True
+    if not isinstance(rule, dict) or set(rule) - {"match", "action", "no_resolve"}:
+        return False
+    if "no_resolve" in rule and type(rule["no_resolve"]) is not bool:
+        return False
+    action = rule.get("action")
+    if action != {"type": "reject"} and not (
+        isinstance(action, dict) and set(action) == {"type", "target"}
+        and action["type"] == "route" and isinstance(action["target"], str)
+    ):
+        return False
+    try:
+        _condition(rule.get("match"))
+    except ValueError:
+        return False
+    return True
+
+
+def editable_shared_rule_owner(scope, obj):
+    if not isinstance(obj, dict):
+        return False
+    if scope == "rule_sets" and (set(obj) != {"type", "rules"} or obj["type"] != "rules"):
+        return False
+    if scope == "routing" and (set(obj) - {"rules", "default"} or "default" not in obj):
+        return False
+    rows = obj.get("rules", [])
+    return isinstance(rows, list) and all(_editable_shared_item(row) for row in rows)
+
+
 def public_native_rule_summaries(entries: list[dict]) -> list[dict]:
     group_names = {"direct"} | {
         item["client_group"] for item in entries
@@ -97,6 +128,11 @@ def public_native_rule_summaries(entries: list[dict]) -> list[dict]:
     sections = next((e["document_sections"] for e in entries if "document_sections" in e), {})
     for scope in ("routing", "rule_sets"):
         for name, obj in sections.get(scope, {}).items():
+            if not editable_shared_rule_owner(scope, obj):
+                rows = obj.get("rules") if isinstance(obj, dict) else None
+                result.append({"scope": scope, "name": name, "editable": False,
+                               "rule_count": len(rows) if isinstance(rows, list) else 0, "rules": []})
+                continue
             rules = obj.get("rules", [])
             items = []
             for index, rule in enumerate(rules):
@@ -199,12 +235,52 @@ def _native_rule_replacement(
     return rule
 
 
-def _edit_shared(entries, scope, name, operation, index, to_index, kind, values, action, destination, no_resolve):
+def _reference_target_is_editable(sections, reference):
+    sets, policies = sections.get("rule_sets", {}), sections.get("routing", {})
+    if not isinstance(reference, str) or reference not in sets:
+        return False
+    pending, visited = [reference], set()
+    while pending:
+        current = pending.pop()
+        if current in visited:
+            continue
+        visited.add(current)
+        scope = "rule_sets" if current in sets else "routing"
+        body = sets[current] if current in sets else policies.get(current)
+        if not editable_shared_rule_owner(scope, body):
+            return False
+        pending.extend(row for row in body.get("rules", []) if isinstance(row, str))
+    return True
+
+
+def _set_rule_reference(result, sections, rules, name, operation, index, reference):
+    from app.core_configs_catalog.policies import validate_policies
+
+    if reference == name or not _reference_target_is_editable(sections, reference):
+        raise ValueError("Choose an existing, editable inline rule set without opaque dependencies")
+    if operation == "native_rule_insert_reference":
+        if type(index) is not int or not 0 <= index <= len(rules) or len(rules) >= 64:
+            raise ValueError("Invalid rule insertion position")
+        rules.insert(index, reference)
+    else:
+        if type(index) is not int or not 0 <= index < len(rules) or not isinstance(rules[index], str):
+            raise ValueError("Only a reference can be replaced")
+        rules[index] = reference
+    validate_policies(result)  # Reject indirect reference cycles before the draft can be staged.
+    return result
+
+
+def _edit_shared(entries, scope, name, operation, index, to_index, kind, values, action, destination, no_resolve, reference):
     result = deepcopy(entries)
     sections = next((e["document_sections"] for e in result if "document_sections" in e), {})
     if scope not in ("routing", "rule_sets") or name not in sections.get(scope, {}):
         raise ValueError("Unknown rule owner")
-    rules = sections[scope][name].setdefault("rules", [])
+    owner = sections[scope][name]
+    if not editable_shared_rule_owner(scope, owner):
+        raise ValueError("Protected shared rule body")
+    rules = owner.setdefault("rules", [])
+    if operation in ("native_rule_insert_reference", "native_rule_replace_reference"):
+        return _set_rule_reference(result, sections, rules, name, operation, index, reference)
     if operation != "native_rule_add" and (type(index) is not int or not 0 <= index < len(rules)):
         raise ValueError("Unknown rule")
     if operation == "native_rule_move":
@@ -243,7 +319,7 @@ def change_native_routing_rule(
     index: int | None = None, to_index: int | None = None,
     kind: str | None = None, values: list[str] | None = None,
     action: str | None = None, destination: str | None = None,
-    no_resolve: bool | None = None,
+    no_resolve: bool | None = None, reference: str | None = None,
 ) -> list[dict]:
     """Make one typed rule change while retaining all unrelated encrypted native fields.
 
@@ -253,7 +329,7 @@ def change_native_routing_rule(
     """
     if scope != "inbounds":
         return _edit_shared(entries, scope, name, operation, index, to_index, kind, values,
-                            action, destination, no_resolve)
+                            action, destination, no_resolve, reference)
     matches = [
         i for i, entry in enumerate(entries)
         if isinstance(entry, dict) and entry.get("name") == name

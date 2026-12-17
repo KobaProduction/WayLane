@@ -3,7 +3,9 @@ import { Switch } from '@/shared/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/shared/ui/tabs'
 import { ConfigDiffPanel } from '../shared/config-diff-panel'
 import { JsonCodeEditorPanel } from '../shared/json-code-editor-panel'
+import { XrayDraftImport } from './xray-draft-import'
 import { useCoreEditorStore } from '../../model/core-editor-store'
+import { isJsonRecord, mergeXrayRawSection, readXrayRawTab, type XrayRawTab } from '../../model/xray-raw-draft'
 import { useCoreDraftMonacoSync } from '../../model/use-core-draft-sync'
 import { getCoreEditorAdapter } from '../../lib/core-editor-adapters'
 import useDirDetection from '@/shared/lib/use-dir-detection'
@@ -20,20 +22,13 @@ interface JsonValidationState {
 const xrayModelAdapter = getCoreEditorAdapter('xray')
 const wireGuardModelAdapter = getCoreEditorAdapter('wg')
 
-type AdvancedTab = 'all' | 'inbounds' | 'outbounds' | 'routing'
+type AdvancedTab = XrayRawTab
 
 const FILTER_TABS: ReadonlyArray<Exclude<AdvancedTab, 'all'>> = ['inbounds', 'outbounds', 'routing']
 
 function safeParseObject(json: string): Record<string, unknown> | null {
-  try {
-    const parsed = JSON.parse(json)
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>
-    }
-    return null
-  } catch {
-    return null
-  }
+  const result = readXrayRawTab(json, 'all')
+  return result.ok && isJsonRecord(result.parsed) ? result.parsed : null
 }
 
 /** Slice the persisted config into the JSON the user edits for a given tab. */
@@ -51,20 +46,6 @@ function projectForTab(fullConfig: Record<string, unknown> | null, tab: Advanced
     return []
   }
   return null
-}
-
-/** Merge the tab-scoped value back into the full config. */
-function mergeTabValueIntoConfig(fullConfig: Record<string, unknown>, tab: AdvancedTab, tabValue: unknown): Record<string, unknown> {
-  if (tab === 'all') {
-    return tabValue && typeof tabValue === 'object' && !Array.isArray(tabValue) ? (tabValue as Record<string, unknown>) : fullConfig
-  }
-  if (tab === 'inbounds') return { ...fullConfig, inbounds: tabValue }
-  if (tab === 'outbounds') return { ...fullConfig, outbounds: tabValue }
-  if (tab === 'routing') {
-    const prevRouting = fullConfig.routing && typeof fullConfig.routing === 'object' && !Array.isArray(fullConfig.routing) ? (fullConfig.routing as Record<string, unknown>) : {}
-    return { ...fullConfig, routing: { ...prevRouting, rules: tabValue } }
-  }
-  return fullConfig
 }
 
 function useRawDraftSource() {
@@ -101,41 +82,37 @@ function useRawTabs(kind: Source['kind']) {
 
 type TabsState = ReturnType<typeof useRawTabs>
 
-function useRawValidation() {
+function useRawValidation(t: Text) {
   const [jsonValidation, setJsonValidation] = useState<JsonValidationState>({ isValid: true })
-  const validateJsonContent = useCallback((value: string, showToast = false) => {
-    try {
-      JSON.parse(value)
-      setJsonValidation({ isValid: true })
-      return true
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Invalid JSON'
-      setJsonValidation({ isValid: false, error: errorMessage })
-      if (showToast) {
-        toast.error(errorMessage, { duration: 3000 })
-      }
-      return false
-    }
-  }, [])
+  const validateJsonContent = useCallback((value: string, tab: AdvancedTab) => {
+    const result = readXrayRawTab(value, tab)
+    if (result.ok) setJsonValidation({ isValid: true })
+    else setJsonValidation({ isValid: false, error: rawValidationMessage(result, t) })
+    return result
+  }, [t])
   return { jsonValidation, setJsonValidation, validateJsonContent }
+}
+
+function rawValidationMessage(result: Exclude<ReturnType<typeof readXrayRawTab>, { ok: true }>, t: Text): string {
+  if (result.reason === 'syntax') return result.message
+  return t(result.reason === 'array' ? 'coreEditor.session.rawArrayRequired' : 'coreEditor.session.rawObjectRequired')
 }
 
 type Validation = ReturnType<typeof useRawValidation>
 
 function useRawTabEffects({ monacoJson, rawSectionPending }: Source, { effectiveTab, setTabDraft, tabDraft, showDiff }: TabsState, validation: Validation) {
-  const { setJsonValidation, validateJsonContent } = validation
+  const { validateJsonContent } = validation
   useEffect(() => {
     if (effectiveTab === 'all' || rawSectionPending) return
     const full = safeParseObject(monacoJson)
     const slice = projectForTab(full, effectiveTab)
     setTabDraft(JSON.stringify(slice ?? [], null, 2))
-    setJsonValidation({ isValid: true })
-  }, [effectiveTab, monacoJson, rawSectionPending, setTabDraft, setJsonValidation])
+  }, [effectiveTab, monacoJson, rawSectionPending, setTabDraft])
   useEffect(() => {
-    if (showDiff || rawSectionPending) return
+    if (showDiff) return
     const value = effectiveTab === 'all' ? monacoJson : tabDraft
-    validateJsonContent(value)
-  }, [monacoJson, tabDraft, effectiveTab, showDiff, rawSectionPending, validateJsonContent])
+    validateJsonContent(value, effectiveTab)
+  }, [monacoJson, tabDraft, effectiveTab, showDiff, validateJsonContent])
 }
 
 function useMonacoValidation(tabs: TabsState, validation: Validation) {
@@ -143,13 +120,12 @@ function useMonacoValidation(tabs: TabsState, validation: Validation) {
   const { setJsonValidation, validateJsonContent } = validation
   const handleEditorValidation = useCallback(
     (markers: {message: string}[]) => {
-      const hasErrors = markers.length > 0
-      if (hasErrors) {
+      const value = effectiveTab === 'all' ? useCoreEditorStore.getState().monacoJson : tabDraft
+      const result = validateJsonContent(value, effectiveTab)
+      if (!result.ok && result.reason !== 'syntax') return
+      if (markers[0]) {
         setJsonValidation({ isValid: false, error: markers[0].message })
         toast.error(markers[0].message, { duration: 3000 })
-      } else {
-        const value = effectiveTab === 'all' ? useCoreEditorStore.getState().monacoJson : tabDraft
-        validateJsonContent(value, true)
       }
     },
     [effectiveTab, tabDraft, validateJsonContent, setJsonValidation],
@@ -159,44 +135,30 @@ function useMonacoValidation(tabs: TabsState, validation: Validation) {
 
 type RawSourceWriter = Pick<Source, 'setMonacoJson' | 'monacoJson' | 'setRawSectionPending'>
 type RawTabWriter = Pick<TabsState, 'effectiveTab' | 'setTabDraft'>
-type RawValidationWriter = Pick<Validation, 'validateJsonContent' | 'setJsonValidation'>
-
-function saveRawArray(source: RawSourceWriter, tab: AdvancedTab, validation: RawValidationWriter, full: Record<string, unknown>, value: string, t: Text) {
-  try {
-    const parsedSlice = JSON.parse(value)
-    if (!Array.isArray(parsedSlice)) {
-      source.setRawSectionPending(true)
-      validation.setJsonValidation({ isValid: false, error: t('coreEditor.session.rawArrayRequired') })
-      return
-    }
-    const merged = mergeTabValueIntoConfig(full, tab, parsedSlice)
-    source.setMonacoJson(JSON.stringify(merged, null, 2), { dirty: true })
-    source.setRawSectionPending(false)
-  } catch {
-    source.setRawSectionPending(true)
-  }
-}
-
-function editRawTab(source: RawSourceWriter, tabs: RawTabWriter, validation: RawValidationWriter, value: string, t: Text) {
-  tabs.setTabDraft(value)
-  if (!validation.validateJsonContent(value)) return source.setRawSectionPending(true)
+function editRawTab(source: RawSourceWriter, tabs: RawTabWriter, validate: Validation['validateJsonContent'], value: string) {
+  const { effectiveTab, setTabDraft } = tabs
+  if (effectiveTab === 'all') return
+  setTabDraft(value)
+  const result = validate(value, effectiveTab)
   const full = safeParseObject(source.monacoJson)
-  if (!full) return source.setRawSectionPending(true)
-  saveRawArray(source, tabs.effectiveTab, validation, full, value, t)
+  if (!result.ok || !Array.isArray(result.parsed) || !full) return source.setRawSectionPending(true)
+  const merged = mergeXrayRawSection(full, effectiveTab, result.parsed)
+  source.setMonacoJson(JSON.stringify(merged, null, 2), { dirty: true })
+  source.setRawSectionPending(false)
 }
 
-function useRawChange(source: Source, tabs: TabsState, validation: Validation, t: Text) {
+function useRawChange(source: Source, tabs: TabsState, validation: Validation) {
   const { effectiveTab, setTabDraft } = tabs
   const { setMonacoJson, monacoJson, setRawSectionPending } = source
-  const { validateJsonContent, setJsonValidation } = validation
+  const { validateJsonContent } = validation
   const handleAllJsonChange = useCallback((value: string) => {
+    const result = validateJsonContent(value, 'all')
     setMonacoJson(value, { dirty: true })
-    validateJsonContent(value)
-  }, [setMonacoJson, validateJsonContent])
+    setRawSectionPending(!result.ok)
+  }, [setMonacoJson, setRawSectionPending, validateJsonContent])
   const handleTabJsonChange = useCallback((value: string) => {
-    editRawTab({ setMonacoJson, monacoJson, setRawSectionPending }, { effectiveTab, setTabDraft },
-      { validateJsonContent, setJsonValidation }, value, t)
-  }, [effectiveTab, monacoJson, setMonacoJson, setRawSectionPending, setTabDraft, validateJsonContent, setJsonValidation, t])
+    editRawTab({ setMonacoJson, monacoJson, setRawSectionPending }, { effectiveTab, setTabDraft }, validateJsonContent, value)
+  }, [effectiveTab, monacoJson, setMonacoJson, setRawSectionPending, setTabDraft, validateJsonContent])
   return effectiveTab === 'all' ? handleAllJsonChange : handleTabJsonChange
 }
 
@@ -223,11 +185,11 @@ function useAdvancedRawEditor() {
   const { t } = useTranslation()
   const source = useRawDraftSource()
   const tabs = useRawTabs(source.kind)
-  const validation = useRawValidation()
+  const validation = useRawValidation(t)
   useCoreDraftMonacoSync()
   useRawTabEffects(source, tabs, validation)
   const handleEditorValidation = useMonacoValidation(tabs, validation)
-  const editorOnChange = useRawChange(source, tabs, validation, t)
+  const editorOnChange = useRawChange(source, tabs, validation)
   const diff = useRawDiff(source, tabs.effectiveTab)
   const editorValue = tabs.effectiveTab === 'all' ? source.monacoJson : tabs.tabDraft
   return { ...tabs, ...diff, t, jsonValidation: validation.jsonValidation, rawPending: source.rawPending, editorValue, editorOnChange, handleEditorValidation }
@@ -283,6 +245,7 @@ export function XrayAdvancedSection() {
         </Tabs>
       )}
 
+      <XrayDraftImport active={activeTab === 'all' && !showDiff} />
       {showDiff ? (
         <ConfigDiffPanel before={beforeJson} after={afterJson} />
       ) : (

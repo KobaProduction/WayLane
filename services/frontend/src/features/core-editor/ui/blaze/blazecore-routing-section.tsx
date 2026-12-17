@@ -259,7 +259,7 @@ export function BlazeCoreRoutingSection({ configId, revision, canEdit, saving, d
           {tr('routeManageOutbounds')}
         </Button>
       </div>
-      <BlazeCoreNativeRulesSection configId={configId} revision={revision} canEdit={canEdit}
+      <BlazeCoreNativeRulesSection key={configId} configId={configId} revision={revision} canEdit={canEdit}
         saving={saving} groups={graph.groups} draftSnapshot={draftRules}
         onStageRule={onStageRule} onDirtyChange={setRuleDirty} />
       {showTopology && <div id="blazecore-routing-topology">

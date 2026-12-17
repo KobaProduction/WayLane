@@ -192,6 +192,15 @@ async def _write_native_document(
             "name": name if name is not None else row["name"], "native_summary": summary}
 
 
+async def list_editor_controls(db: AsyncSession, config_id: str) -> dict:
+    from app.core_configs_catalog.editor_controls import editor_controls
+
+    row = await repository.saved_row(db, config_id)
+    if row is None:
+        raise SavedConfigurationError("Saved BlazeCore configuration does not exist")
+    return {"revision": row["revision"], "controls": editor_controls(_modern_entries(row["encrypted_native_config"]))}
+
+
 async def list_saved_protected_json(db: AsyncSession, config_id: str) -> dict:
     row = await repository.saved_row(db, config_id)
     if row is None:
@@ -382,6 +391,10 @@ def _apply_editor_document_changes(
             from app.core_configs_catalog.policies import edit_policy
 
             updated = edit_policy(updated, change)
+        elif change["operation"] == "reload_grace":
+            from app.core_configs_catalog.editor_controls import edit_reload_grace
+
+            updated = edit_reload_grace(updated, change)
         elif change["operation"] in ("path_set", "path_remove"):
             from app.core_configs_catalog.paths import edit_path
 
@@ -505,6 +518,8 @@ async def preview_saved_editor_document(
     retained = binding_preview["retained"]
     before = _modern_entries(before_changes["encrypted_native_config"]) if before_changes is not row else original
     summary = await _validate_native_document(db, row, updated, retained_bindings=retained, document_v1=True)
+    from app.core_configs_catalog.editor_controls import editor_controls
+
     dependencies = dependency_index(updated, binding_preview["workspace"]["bindings"],
                                     decode_xhttp_publications(row["encrypted_xhttp_publications"]))
     return {
@@ -512,6 +527,7 @@ async def preview_saved_editor_document(
         "native_summary": summary,
         "preset_bindings": binding_preview["workspace"],
         "preset_preview": binding_preview["preview"],
+        "controls": editor_controls(updated),
         "base_document": protected_document_v1(before, config_id, revision),
         "document": protected_document_v1(updated, config_id, revision),
         "inbounds": {**_public_native_inbounds(updated, revision), "dependencies": dependencies},

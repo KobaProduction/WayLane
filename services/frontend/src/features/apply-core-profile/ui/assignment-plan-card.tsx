@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/shared/ui/button'
-import { assignmentError, planModes, type AssignmentPlan } from '../model/assignment-receipt'
+import { assignmentError, isUnresolvedAssignment, planModes, type AssignmentPlan } from '../model/assignment-receipt'
 import { ChangeInventory } from './change-inventory'
 
 interface Props {
@@ -48,7 +48,7 @@ export function AssignmentPlanCard({ item, busy, statusCheck, onCheck }: Props) 
     {item.appliedRuntime && <p className="text-xs text-muted-foreground">
       {tr('confirmedRuntime')} <bdi dir="ltr">{item.appliedRuntime.epoch.slice(0, 8)} / {item.appliedRuntime.generation}</bdi>
     </p>}
-    {plan.error_code === 'status_unknown' && item.observeUntil !== undefined && <Button
+    {isUnresolvedAssignment(item) && <Button
       type="button" variant="outline" size="sm" disabled={busy || statusCheck !== null}
       onClick={() => void onCheck(item)}>
       {tr(statusCheck === target.node_uuid ? 'recheckingStatus' : 'recheckStatus')}

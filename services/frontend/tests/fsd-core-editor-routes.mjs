@@ -17,11 +17,11 @@ const nodeId = 'cffdb921-0815-4530-901f-cb8ed94515ea'
 const blazeApi = '/api/core-configurations/blazecore/' + blazeId
 const blaze = { id: blazeId, name: 'FSD Blaze fixture', revision: 7, editor_format: 'json-v1', native_summary: { listener_count: 0, names: [] } }
 const xray = {
-  id: 17, type: 'xray', name: 'FSD Xray fixture', created_at: '2026-01-01T00:00:00Z',
+  id: 17, type: 'xray', revision: 9, name: 'FSD Xray fixture', created_at: '2026-01-01T00:00:00Z',
   config: { log: { loglevel: 'warning' }, inbounds: [], outbounds: [{ tag: 'DIRECT', protocol: 'freedom' }] },
   exclude_inbound_tags: [], fallbacks_inbound_tags: [],
 }
-const secondXray = { ...xray, id: 18, name: 'FSD second fixture' }
+const secondXray = { ...xray, id: 18, revision: 6, name: 'FSD second fixture' }
 const savedWg = {
   ...xray, id: 19, type: 'wg', name: 'FSD legacy WireGuard fixture',
   config: { interface_name: 'wg0', private_key: Buffer.alloc(32, 1).toString('base64'),
@@ -195,6 +195,64 @@ try {
   await nameInput(wg).waitFor()
   assert.equal(await nameInput(wg).inputValue(), savedWg.name)
   assert.ok(reads.has('/api/core/19'))
+
+  async function checkXrayRawShape(tabName, invalidValue, errorKey) {
+    const subject = await fixture(admin)
+    const { page: rawPage, writes } = subject
+    await goto(rawPage, catalog + '/17')
+    const editor = workspace(rawPage, 'xray', 17)
+    await nameInput(editor).waitFor()
+    await view(editor, 'json').click()
+    const ace = editor.locator('.ace_editor')
+    await ace.waitFor()
+    const allTab = label('coreEditor.advanced.tabs.all')
+    const rawTabs = editor.getByRole('tablist').filter({ has: rawPage.getByRole('tab', { name: allTab, exact: true }) })
+    await rawTabs.getByRole('tab', { name: tabName, exact: true }).click()
+    await ace.locator('textarea.ace_text-input').focus()
+    await rawPage.keyboard.press('ControlOrMeta+a')
+    await rawPage.keyboard.insertText(invalidValue)
+    await editor.getByRole('alert').filter({ hasText: label(errorKey) }).waitFor()
+    assert.equal((await ace.locator('.ace_line').allTextContents()).join('').trim(), invalidValue)
+    assert.equal(await button(editor, 'save').isDisabled(), true)
+    assert.equal(await view(editor, 'form').isDisabled(), true, 'An invalid raw draft must not vanish on a mode switch')
+    await rawTabs.getByRole('tab', { name: tabName, exact: true, selected: true }).waitFor()
+    assert.deepEqual(writes, [])
+    clean(subject)
+    await rawPage.close()
+  }
+
+  stage = 'Xray filtered JSON arrays and complete JSON object reject wrong shapes with no write'
+  await checkXrayRawShape(label('coreEditor.section.inbounds'), '{}', 'coreEditor.session.rawArrayRequired')
+  await checkXrayRawShape(label('coreEditor.advanced.tabs.all'), '[]', 'coreEditor.session.rawObjectRequired')
+
+  stage = 'Xray local file import is validated, draft-only, and cannot overwrite a draft'
+  const freshXray = await fixture(admin)
+  await goto(freshXray.page, catalog + '/new?engine=xray')
+  const xrayImportWorkspace = workspace(freshXray.page, 'xray')
+  await nameInput(xrayImportWorkspace).waitFor()
+  await view(xrayImportWorkspace, 'json').click()
+  const file = xrayImportWorkspace.locator('input[type="file"]')
+  const selectLocalFixture = content => file.setInputFiles({
+    name: 'synthetic-editor-import.json', mimeType: 'application/json', buffer: Buffer.from(content),
+  })
+  const importDraft = button(xrayImportWorkspace, 'coreEditor.xrayFile.importDraft')
+  await importDraft.waitFor()
+  await selectLocalFixture('[]')
+  await xrayImportWorkspace.getByRole('alert').filter({ hasText: label('coreEditor.xrayFile.rejected') }).waitFor()
+  assert.equal(await importDraft.isEnabled(), true)
+  assert.deepEqual(freshXray.writes, [])
+  const importedTag = 'fixture-local-draft-only'
+  const importedConfig = {
+    inbounds: [{ tag: importedTag, listen: '127.0.0.1', port: 24051, protocol: 'socks', settings: { auth: 'noauth' } }],
+    outbounds: [{ tag: 'import-direct', protocol: 'freedom' }],
+  }
+  await selectLocalFixture(JSON.stringify(importedConfig))
+  await xrayImportWorkspace.getByText(importedTag, { exact: false }).first().waitFor()
+  await xrayImportWorkspace.locator('button[aria-describedby="xray-import-draft-hint"]:disabled').waitFor({ state: 'attached' })
+  await view(xrayImportWorkspace, 'form').click()
+  await xrayImportWorkspace.getByText(importedTag, { exact: true }).first().waitFor()
+  clean(freshXray)
+  await freshXray.page.close()
 
   stage = 'Blaze legacy URL and protected JSON remain native'
   await goto(page, catalog + '?engine=blazecore&config=' + blazeId)

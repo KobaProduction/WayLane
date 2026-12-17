@@ -3,6 +3,8 @@ import { ArrowDown, ArrowUp, Pencil, RefreshCw, ShieldAlert, Trash2 } from 'luci
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Button } from '@/shared/ui/button'
+import { ruleSetBodyId } from '../../model/blaze/named-rule-body'
+import { NamedRuleBodyReference } from './named-rule-body-reference'
 import { ConditionBuilder } from './condition-builder'
 import { condition, isGroup, matchLines, serializeCondition, type ConditionKind } from '../../lib/blaze-conditions'
 import { Switch } from '@/shared/ui/switch'
@@ -112,11 +114,12 @@ function NativeRuleRow({ listener, rule, tr, ready, openRule, openFallback, stag
             </div>
 }
 
-function NativeRuleCards({ snapshot, tr, ready, openRule, openFallback, stage, setRemoving }: RuleDisplay & { snapshot: NativeRulesSnapshot }) {
+function NativeRuleCards({ configId, snapshot, tr, ready, openRule, openFallback, stage, setRemoving }: RuleDisplay & { configId: string; snapshot: NativeRulesSnapshot }) {
   return <>
       {snapshot.listeners.length === 0 && <p className="text-sm text-muted-foreground">{tr('nativeRulesEmpty')}</p>}
       <div className="grid gap-3">
-        {snapshot.listeners.map(listener => <div key={(listener.scope ?? 'inbounds') + '/' + listener.name} className="min-w-0 space-y-3 rounded-md border p-3">
+        {snapshot.listeners.map(listener => <div key={(listener.scope ?? 'inbounds') + '/' + listener.name} id={listener.scope === 'rule_sets' ? ruleSetBodyId(configId, listener.name) : undefined}
+          tabIndex={-1} aria-label={listener.name} role="region" className="min-w-0 space-y-3 rounded-md border p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
               {listener.scope && <Badge variant="secondary">{tr(listener.scope === 'routing' ? 'policyScope' : 'setScope')}</Badge>}
@@ -127,6 +130,7 @@ function NativeRuleCards({ snapshot, tr, ready, openRule, openFallback, stage, s
               disabled={!ready} onClick={() => openRule(listener)}>{tr('nativeRuleAdd')}</Button> :
               <Badge variant="secondary"><ShieldAlert className="me-1 size-3" aria-hidden />{tr('nativeRulesCustom')}</Badge>}
           </div>
+          <NamedRuleBodyReference owner={listener} owners={snapshot.listeners} ready={ready} stage={stage} />
           {listener.editable && <div className="space-y-2">
             {listener.rules.map(rule => <NativeRuleRow key={rule.index} listener={listener} rule={rule} tr={tr} ready={ready}
               openRule={openRule} openFallback={openFallback} stage={stage} setRemoving={setRemoving} />)}
@@ -323,7 +327,9 @@ export function BlazeCoreNativeRulesSection({ configId, revision, canEdit, savin
   const [action, setAction] = useState<'allow' | 'block'>('block')
   const [destination, setDestination] = useState('direct')
   const [noResolve, setNoResolve] = useState(false)
-  const ready = canEdit && !saving && !pending && !!snapshot && snapshot.revision === revision && !loading && !error
+  const activeOwner = editing ?? fallbackEditing ?? removing?.listener
+  const staleOwner = !!activeOwner && !snapshot?.listeners.includes(activeOwner)
+  const ready = canEdit && !saving && !pending && !staleOwner && !!snapshot && snapshot.revision === revision && !loading && !error
 
   const { dirty, actionChanged } = ruleDraftStatus({ editing, editingRule, kind, action, destination, noResolve, replaceMatch })
   const previousFallback = fallbackEditing?.rules[fallbackEditing.rules.length - 1]?.destination
@@ -388,7 +394,8 @@ export function BlazeCoreNativeRulesSection({ configId, revision, canEdit, savin
     </div>
     {loading && !draftSnapshot && <p role="status" className="text-sm text-muted-foreground">{tr('routeLoading')}</p>}
     {error && !draftSnapshot && <p role="alert" className="text-sm text-destructive">{tr('routeLoadError')}</p>}
-    {snapshot && !loading && <NativeRuleCards snapshot={snapshot} tr={tr} ready={ready}
+    {staleOwner && <p role="alert">{t('coreEditor.session.serverChanged')}</p>}
+    {snapshot && !loading && <NativeRuleCards configId={configId} snapshot={snapshot} tr={tr} ready={ready}
       openRule={openRule} openFallback={openFallback} stage={stage} setRemoving={setRemoving} />}
     {editing && <NativeRuleForm editing={editing} editingRule={editingRule} tr={tr} pending={pending} ready={ready} valid={valid}
       tree={tree} replaceMatch={replaceMatch} action={action} destination={destination} noResolve={noResolve} validMatches={validMatches}

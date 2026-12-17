@@ -19,7 +19,7 @@ export type NativeInboundRoute = {
   group_name: string | null
   missing_group: boolean
 }
-export type NamedPolicy = { name: string; section: 'routing' | 'rule_sets'; count: number
+export type NamedPolicy = { name: string; section: 'routing' | 'rule_sets'; count: number; body_editable?: boolean
   references: string[]; used_by: string[]; target: string | null }
 export type NamedPath = Omit<import('../../lib/blaze-document-draft').PathChange, 'create' | 'operation' | 'url'> & {
   used_by: string[]

@@ -32,6 +32,7 @@ const preview = {
   status: 'ready', operation_id: 'ticket', mode: 'swap', epoch: 'runtime-1',
   native_generation: '18446744073709551614', disruptive: false,
 } as const
+const appliedReceipt = { operation_id: 'ticket', status: 'applied', epoch: 'runtime-1', native_generation: '18446744073709551615' } as const
 const pending: AssignmentPlan = {
   target: item, plan: { operation_id: 'ticket', status: 'checking' }, expiresAt: 120000,
 }
@@ -81,7 +82,7 @@ test('receipts remain bound to their operation; no uncertain result permits a se
     assert.equal(unknown.plan.error_code, 'status_unknown')
     assert.equal(confirmRequest(unknown, 4, true, 1), null)
   }
-  assert.equal(submittedReceipt(queued, { operation_id: 'ticket', status: 'applied' }).plan.status, 'applied')
+  assert.equal(submittedReceipt(queued, appliedReceipt).plan.status, 'applied')
   const rejected = submittedReceipt(queued, { operation_id: 'ticket', status: 'error', error_code: 'profile_restart_required' })
   assert.equal(rejected.plan.mode, 'swap')
   assert.equal(assignmentError(rejected.plan.error_code), 'restartRequired')
@@ -99,7 +100,7 @@ test('closing a dialog retains only unresolved attempted operations, never an ol
   const queued = submittedReceipt(attempted, { operation_id: 'ticket', status: 'queued' })
   const verifying = observeSubmission(attempted, null, 130000)
   const unverified = observeSubmission(verifying, null, 180000)
-  const applied = submittedReceipt(queued, { operation_id: 'ticket', status: 'applied' })
+  const applied = submittedReceipt(queued, appliedReceipt)
   const failed = submittedReceipt(queued, { operation_id: 'ticket', status: 'error', error_code: 'profile_restart_required' })
 
   assert.deepEqual([pending, ready, attempted, queued, verifying, unverified, applied, failed].filter(isUnresolvedAssignment),
@@ -136,10 +137,8 @@ test('after expiry a manual status read may confirm apply or rollback, but not a
   const unknown = observeSubmission(operation, null, 120000)
   assert.equal(confirmRequest(unknown, 4, true, 1), null)
   assert.equal(observeSubmission(unknown, preview, 121000).plan.error_code, 'status_unknown')
-  const applied = observeSubmission(unknown, {
-    operation_id: 'ticket', status: 'applied', epoch: 'runtime-2', native_generation: '51',
-  }, 121000)
-  assert.deepEqual(applied.appliedRuntime, { epoch: 'runtime-2', generation: '51' })
+  const applied = observeSubmission(unknown, appliedReceipt, 121000)
+  assert.deepEqual(applied.appliedRuntime, { epoch: 'runtime-1', generation: '18446744073709551615' })
   assert.equal(applied.plan.epoch, 'runtime-1')
   assert.equal(applied.plan.status, 'applied')
   assert.equal(applied.plan.rollback_revision, 6)
@@ -163,4 +162,33 @@ test('the inventory uses only declared sections and supported change labels', ()
     { section: 'dns', objects: [removed] },
     { section: 'probes', objects: [] },
   ])
+})
+
+test('wrong, missing, stale or overflowing terminal runtime metadata never confirms the attempted swap', () => {
+  const operation = { ...previewReceipt(pending, preview), observeUntil: 180000 }
+  const queued = submittedReceipt(operation, { operation_id: 'ticket', status: 'queued' })
+  for (const receipt of [
+    { operation_id: 'ticket', status: 'applied' as const },
+    { ...appliedReceipt, operation_id: 'other' },
+    { ...appliedReceipt, epoch: 'different-epoch' },
+    { ...appliedReceipt, epoch: '   ' },
+    { ...appliedReceipt, native_generation: preview.native_generation },
+    { ...appliedReceipt, native_generation: '0' },
+    { ...appliedReceipt, native_generation: '18446744073709551616' },
+  ]) {
+    const waiting = observeSubmission(queued, receipt, 150000)
+    assert.equal(waiting.plan.status, 'queued')
+    assert.equal(waiting.appliedRuntime, undefined)
+    assert.equal(confirmRequest(waiting, 4, true, 150000), null)
+    assert.equal(observeSubmission(waiting, receipt, 180000).plan.error_code, 'status_unknown')
+  }
+  assert.equal(observeSubmission(queued, appliedReceipt, 180001).plan.status, 'applied')
+})
+
+test('an unchanged receipt proves the same runtime generation, never a different runtime', () => {
+  const operation = previewReceipt(pending, { ...preview, mode: 'unchanged' })
+  const noChange = { ...appliedReceipt, native_generation: preview.native_generation }
+  assert.equal(observeSubmission(operation, noChange, 1).plan.status, 'applied')
+  assert.equal(observeSubmission(operation, appliedReceipt, 1).plan.status, 'verifying')
+  assert.equal(observeSubmission(operation, { ...noChange, epoch: 'different-epoch' }, 1).plan.status, 'verifying')
 })

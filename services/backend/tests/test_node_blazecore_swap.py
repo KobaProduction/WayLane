@@ -44,7 +44,9 @@ LEGACY = [
 MODERN = [*LEGACY, BLAZE_DOCUMENT_CAPABILITY, BLAZE_SWAP_CAPABILITY]
 
 
-@pytest.mark.parametrize("failure", [None, "downgrade", "receipt_unavailable", "profile_superseded", "legacy_active"])
+@pytest.mark.parametrize("failure", [
+    None, "downgrade", "receipt_unavailable", "profile_superseded", "legacy_active", "reported_preflight_failure",
+])
 def test_swap_plan_is_bound_to_runtime_and_current_session(tmp_path, monkeypatch, failure):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
@@ -176,7 +178,39 @@ def test_swap_plan_is_bound_to_runtime_and_current_session(tmp_path, monkeypatch
             operation = plan["operation_id"]
             assert payload["operation_id"] == operation
             receipt = {"operation_id": operation, "mode": "swap", "epoch": epoch,
-                       "native_generation": "7", "disruptive": False, "sections": ["inbounds"]}
+                       "native_generation": "7", "disruptive": False, "sections": ["inbounds"],
+                       "objects": [{"section": "inbounds", "name": "local-qa", "operation": "added"}]}
+            if failure == "reported_preflight_failure":
+                await report({"operation_id": operation, "revision": 1, "status": "error",
+                              "error_code": "profile_restart_required"})
+                async with sessions() as db:
+                    rejected = await apply_plan.lookup(db, config_id, operation)
+                    assert rejected["status"] == "error"
+                    assert rejected["error_code"] == "profile_restart_required"
+                    assert await db.scalar(select(node_agent_blazecore_profiles.c.node_uuid)) is None
+                await session._push_blaze_profile()
+                assert session.outgoing.empty()
+                return
+            if failure is None:
+                async with sessions() as db:
+                    before_bad = (await db.execute(select(blazecore_apply_plans))).mappings().one()
+                variants = [
+                    {key: value for key, value in receipt.items() if key != "mode"},
+                    {**receipt, "epoch": []},
+                    {**receipt, "sections": 7},
+                    {**receipt, "sections": [["inbounds"]]},
+                    {**receipt, "disruptive": "false"},
+                    {**receipt, "error_code": {}},
+                    {**receipt, "error_code": "profile_restart_required"},
+                    {**receipt, "objects": [{"name": "local-qa", "section": []}]},
+                ]
+                for broken in variants:
+                    with pytest.raises(ValueError):
+                        await report(broken)
+                async with sessions() as db:
+                    assert (await db.execute(select(blazecore_apply_plans))).mappings().one() == before_bad
+                    assert await db.scalar(select(node_agent_blazecore_profiles.c.node_uuid)) is None
+                assert session.outgoing.empty()
             with pytest.raises(ValueError, match="Invalid plan"):
                 await report({**receipt, "mode": "patch"})
             with pytest.raises(ValueError, match="Invalid plan"):
@@ -185,6 +219,7 @@ def test_swap_plan_is_bound_to_runtime_and_current_session(tmp_path, monkeypatch
             async with sessions() as db:
                 ready = await apply_plan.lookup(db, config_id, operation)
                 assert ready["status"] == "ready" and ready["mode"] == "swap"
+                assert ready["objects"] == receipt["objects"] and ready["sections"] == receipt["sections"]
                 assert "private-credential" not in str(ready)
             if failure is None:
                 # The locked check must reject stale confirmation even if the

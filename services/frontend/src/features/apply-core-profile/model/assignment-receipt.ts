@@ -57,7 +57,7 @@ export function planErrorCode(reason: unknown, submitted = false) {
 
 function nativeRuntime(receipt: Plan) {
   const { epoch, native_generation: generation } = receipt
-  return typeof epoch === 'string' && epoch && typeof generation === 'string' && /^[1-9]\d{0,19}$/.test(generation)
+  return typeof epoch === 'string' && epoch.trim() && typeof generation === 'string' && /^[1-9]\d{0,19}$/.test(generation)
     && BigInt(generation) <= 18446744073709551615n ? { epoch, generation } : undefined
 }
 
@@ -85,15 +85,27 @@ export function confirmRequest(item: AssignmentPlan, revision: number, accepted:
   return { ...request, operation_id: plan.operation_id, confirm_disruption: !!plan.disruptive && accepted }
 }
 
+function confirmedRuntime(item: AssignmentPlan, receipt: Plan) {
+  const running = nativeRuntime(receipt)
+  const checked = nativeRuntime(item.plan)
+  if (!running || !checked) return undefined
+  const { mode } = item.plan
+  if (mode === 'swap' || mode === 'unchanged') {
+    if (running.epoch !== checked.epoch) return undefined
+    if (mode === 'swap' && BigInt(running.generation) <= BigInt(checked.generation)) return undefined
+    if (mode === 'unchanged' && running.generation !== checked.generation) return undefined
+  }
+  return running
+}
+
 // An acknowledgement can never turn an operation back into an actionable preview.
 export function submittedReceipt(item: AssignmentPlan, receipt: Plan): AssignmentPlan {
   const { plan } = item
   if (!plan.operation_id || receipt.operation_id !== plan.operation_id ||
       !['queued', 'applied', 'error'].includes(receipt.status)) return failedPlan(item, 'status_unknown')
-  return {
-    ...item, plan: { ...plan, status: receipt.status, error_code: receipt.error_code },
-    appliedRuntime: receipt.status === 'applied' ? nativeRuntime(receipt) : undefined,
-  }
+  const appliedRuntime = receipt.status === 'applied' ? confirmedRuntime(item, receipt) : undefined
+  if (receipt.status === 'applied' && !appliedRuntime) return failedPlan(item, 'status_unknown')
+  return { ...item, plan: { ...plan, status: receipt.status, error_code: receipt.error_code }, appliedRuntime }
 }
 
 /**
@@ -105,11 +117,19 @@ export function observeSubmission(item: AssignmentPlan, receipt: Plan | null, no
   const { plan } = item
   if (plan.status === 'applied' || (plan.status === 'error' && plan.error_code !== 'status_unknown')) return item
   if (!plan.operation_id) return failedPlan(item, 'status_unknown')
-  if (receipt && receipt.operation_id === plan.operation_id &&
-      (receipt.status === 'applied' || receipt.status === 'error')) return submittedReceipt(item, receipt)
+  const terminal = receipt && observeTerminal(item, receipt)
+  if (terminal) return terminal
   if (now >= (item.observeUntil ?? item.expiresAt)) return failedPlan(item, 'status_unknown')
   const queued = plan.status === 'queued' || (receipt && receipt.operation_id === plan.operation_id && receipt.status === 'queued')
   return { ...item, plan: { ...plan, error_code: undefined, status: queued ? 'queued' : 'verifying' } }
+}
+
+function observeTerminal(item: AssignmentPlan, receipt: Plan) {
+  if (receipt.operation_id !== item.plan.operation_id) return null
+  if (receipt.status === 'error') return submittedReceipt(item, receipt)
+  if (receipt.status !== 'applied') return null
+  const confirmed = submittedReceipt(item, receipt)
+  return confirmed.plan.status === 'applied' ? confirmed : null
 }
 
 /**

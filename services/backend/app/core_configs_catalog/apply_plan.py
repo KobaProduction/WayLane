@@ -3,7 +3,7 @@
 import json
 import time
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import delete, insert, select, update
@@ -177,35 +177,59 @@ async def finish(db, node, generation, revision, status, error_code=None, *, epo
     await db.execute(update(plans).where(*where).values(status=status, candidate=None, receipt=receipt))
 
 
+_RECEIPT_SECTIONS = (
+    "inbounds", "outbounds", "routing", "groups", "settings", "certificates",
+    "chains", "dns", "rule_sets", "probes",
+)
+
+
+def _preflight_changes(data: dict) -> dict:
+    reported = data.get("sections", [])
+    objects = data.get("objects", [])
+    if (not isinstance(reported, list) or len(reported) > 32
+            or any(not isinstance(section, str) for section in reported)
+            or not isinstance(objects, list) or len(objects) > 256):
+        raise ValueError("Invalid change inventory")
+    claimed = set(reported)
+    sections = [name for name in _RECEIPT_SECTIONS if name in claimed]
+    accepted = []
+    for item in objects:
+        if not isinstance(item, dict):
+            raise ValueError("Invalid change inventory")
+        section, name, operation = item.get("section"), item.get("name"), item.get("operation")
+        if (not isinstance(section, str) or section not in claimed or not isinstance(name, str)
+                or not name or operation not in ("added", "removed", "changed")):
+            raise ValueError("Invalid change inventory")
+        if section in sections and len(name) <= 128:
+            accepted.append({"section": section, "name": name, "operation": operation})
+    return {"sections": sections, "objects": accepted}
+
+
+def _preflight_receipt(data: dict) -> tuple[str, dict]:
+    if "error_code" in data:
+        error = data["error_code"]
+        if (not isinstance(error, str) or error not in PROFILE_ERRORS
+                or any(field in data for field in ("mode", "epoch", "native_generation"))):
+            raise ValueError("Invalid preflight receipt")
+        return "error", {"error_code": error}
+    mode, epoch, native = (data.get(field) for field in ("mode", "epoch", "native_generation"))
+    disruptive = data.get("disruptive", True)
+    if (mode not in ("unchanged", "swap") or not isinstance(epoch, str) or len(epoch) != 36
+            or not isinstance(disruptive, bool) or not isinstance(native, str)
+            or not native.isascii() or not native.isdecimal() or len(native) > 20
+            or native.startswith("0") or int(native) > 2**64 - 1):
+        raise ValueError("Invalid plan response")
+    return "ready", {
+        "mode": mode, "epoch": str(UUID(epoch)), "native_generation": native,
+        "disruptive": disruptive, **_preflight_changes(data),
+    }
+
+
 async def receive(db, node, generation, data):
     operation = data.get("operation_id")
-    if not isinstance(operation, str):
+    if not isinstance(operation, str) or len(operation) != 36 or str(UUID(operation)) != operation:
         raise ValueError("Invalid preflight receipt")
-    error = data.get("error_code")
-    if error in PROFILE_ERRORS:
-        status, receipt = "error", {"error_code": error}
-    else:
-        from uuid import UUID
-        mode, epoch, native = data["mode"], data["epoch"], data["native_generation"]
-        if (mode not in ("unchanged", "swap") or not isinstance(native, str)
-                or not native.isascii() or not native.isdecimal() or len(native) > 20
-                or native.startswith("0") or int(native) > 2**64 - 1):
-            raise ValueError("Invalid plan response")
-        status = "ready"
-        receipt = {"mode": mode, "epoch": str(UUID(epoch)), "native_generation": native,
-                   "disruptive": data.get("disruptive") is not False,
-                   "sections": [s for s in ("inbounds", "outbounds", "routing", "groups", "settings",
-                                            "certificates", "chains", "dns", "rule_sets", "probes")
-                                if s in data.get("sections", [])]}
-        objects = data.get("objects", [])
-        if not isinstance(objects, list) or len(objects) > 256:
-            raise ValueError("Invalid change inventory")
-        receipt["objects"] = [
-            {"section": obj["section"], "name": obj["name"], "operation": obj["operation"]}
-            for obj in objects if isinstance(obj, dict) and obj.get("section") in receipt["sections"]
-            and obj.get("operation") in ("added", "removed", "changed")
-            and isinstance(obj.get("name"), str) and 0 < len(obj["name"]) <= 128
-        ]
+    status, receipt = _preflight_receipt(data)
     stored = await db.scalar(select(plans.c.receipt).where(
         plans.c.node_uuid == node, plans.c.generation == generation, plans.c.operation_id == operation))
     if stored and stored.get("rollback_revision"):

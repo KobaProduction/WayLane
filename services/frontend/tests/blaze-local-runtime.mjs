@@ -139,12 +139,16 @@ try {
     ])
     await dialog.getByText('Hot Swap', { exact: true }).waitFor()
     const plan = await until('Native ready receipt', async () => latestPlan, Boolean)
-    assert.equal(plan.mode, 'swap', 'changing native listener inventory requires real Hot Swap')
+    assert.equal(plan.mode, 'swap', 'the native candidate must receive a real Hot Swap plan')
     return plan
   }
-  async function apply(button, expected, restore = false) {
+  async function apply(button, expected, restore = false, settingsOnly = false) {
     const count = commits.length
     const mode = await review(button)
+    if (settingsOnly) {
+      assert.deepEqual(mode.sections, ['settings'])
+      assert.deepEqual(mode.objects, [{ section: 'settings', name: 'reload_grace_secs', operation: restore ? 'removed' : 'added' }])
+    }
     const applyButton = dialog.getByRole('button', { name: /Apply to verified nodes/ })
     if (mode.disruptive) {
       assert(await applyButton.isDisabled(), 'disruptive mode needs explicit consent')
@@ -180,6 +184,11 @@ try {
   assert.equal(commits.length, 0)
   assert.deepEqual(await listenerState(), [false, false], 'cancelled preview must not modify listeners')
   await apply('Review runtime change', [true, false])
+  const beforeGrace = await page.evaluate(() => window.localRuntimeSmoke.metadata())
+  const grace = await page.evaluate(revision => window.localRuntimeSmoke.changeGrace(revision), beforeGrace.revision)
+  assert.equal(grace.revision, beforeGrace.revision + 1)
+  await apply('Review runtime change', [true, false], false, true)
+  await apply('Review previous profile', [true, false], true, true)
   const config = await page.evaluate(() => window.localRuntimeSmoke.metadata())
   const edited = await page.evaluate(({ revision, port }) => window.localRuntimeSmoke.changePort(revision, port), { revision: config.revision, port: portB })
   assert.equal(edited.editor_format, 'json-v1')
@@ -188,7 +197,7 @@ try {
   await apply('Review runtime change', [false, true])
   await apply('Review previous profile', [true, false], true)
   assert.deepEqual(errors, [])
-  console.log('Real dialog: review/cancel, Hot Swap, edited-port Hot Swap, and rollback verified.')
+  console.log('Real dialog: review/cancel, isolated settings-only Hot Swap and rollback, edited-port Hot Swap and rollback verified.')
 } finally {
   await browser?.close()
   await server.close()

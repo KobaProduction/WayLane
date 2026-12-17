@@ -29,6 +29,11 @@
         metadata: () => $fetch(url),
         assignments: () => $fetch(url + '/assignments'),
         listenerState: () => $fetch('/__waylane_e2e__/listeners'),
+        changeGrace: revision => $fetch(url + '/editor-document', {
+          method: 'PUT', retry: 0, body: { expected_revision: revision,
+            entry_changes: [{ operation: 'reload_grace', seconds: 7 }],
+          },
+        }),
         changePort: (revision, port) => $fetch(url + '/editor-document', {
           method: 'PUT', retry: 0, body: { expected_revision: revision,
             inbound_changes: [{ operation: 'local_proxy_update', name: 'editor-fixture', port }],

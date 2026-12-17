@@ -60,7 +60,7 @@ function replaceResult(state: OperationState, item: AssignmentPlan, updated: Ass
 
 async function checkStatus(url: string, state: OperationState, item: AssignmentPlan) {
   const { reading, writing, setStatusCheck } = state
-  if (writing.current || reading.current || item.plan.error_code !== 'status_unknown' || !isUnresolvedAssignment(item)) return
+  if (writing.current || reading.current || !isUnresolvedAssignment(item)) return
   reading.current = true
   setStatusCheck(item.target.node_uuid)
   try {

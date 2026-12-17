@@ -1,3 +1,5 @@
+import type { BlazeTarget } from '@/features/apply-core-profile'
+
 export const BLAZE_STABLE_IMAGE = 'ghcr.io/arthurkoba/blazecore@sha256:dd39f14b937ac842ee9dc280b0d3acd541338b75897a5b50fea21eedde3b14c3'
 export const BLAZE_NIGHTLY_IMAGE = 'ghcr.io/arthurkoba/blazecore@sha256:bcc5ab8a7e82f2e78172a577c3c463a28659e8505e70e26b685de3b31df40777'
 export const BLAZE_RELEASE_IMAGES = {
@@ -39,4 +41,38 @@ export function savedProfileBlock(documentSupported: boolean, profile: Pick<Prof
   if (profile?.status === 'pending') return 'waitingForNode'
   if (profile?.last_error === 'profile_uncertain' || profile?.last_error === 'profile_recovery_required') return profile.last_error
   return null
+}
+
+export function blazeDocumentTransport(capabilities: readonly string[]): boolean {
+  return ['blazecore.native-config', 'blazecore.document.v1', 'blazecore.swap.v1'].every(capability => capabilities.includes(capability))
+}
+
+export type BlazePlanTargets = {
+  targets?: BlazeTarget[]
+  blocked?: Array<BlazeTarget & { reason: string }>
+}
+
+const targetBlockReasons = new Set([
+  'updateNode', 'legacyProfile', 'staleNode', 'unsupportedRuntime', 'runtimeRecovery', 'uncertain', 'applyRevisionQueued',
+])
+
+export function blazeTargetBlock(snapshot: BlazePlanTargets, expected: BlazeTarget): string | null {
+  const block = snapshot.blocked?.find(item => item.node_uuid === expected.node_uuid)
+  if (block) return targetBlockReasons.has(block.reason) ? block.reason : 'nodeUnavailable'
+  if (!snapshot.targets) return 'legacySavedDocument'
+  const target = snapshot.targets.find(item => item.node_uuid === expected.node_uuid)
+  if (!target) return 'nodeUnavailable'
+  if (target.generation !== expected.generation || target.profile_revision !== expected.profile_revision) return 'staleNode'
+  return null
+}
+
+export function blazeGenerationSettled(lifecycle: Lifecycle, expectedGeneration: number): boolean {
+  if (lifecycle.generation !== expectedGeneration) return lifecycle.generation > expectedGeneration
+  if (lifecycle.status === 'error') return true
+  return lifecycle.applied_generation === expectedGeneration && (lifecycle.status === 'running' || lifecycle.status === 'stopped')
+}
+
+export function blazeQueueOutcomeUnknown(reason: unknown): boolean {
+  const status = reason && typeof reason === 'object' && 'status' in reason ? reason.status : undefined
+  return typeof status !== 'number' || status >= 500 || status === 408
 }

@@ -37,11 +37,16 @@ function canonicalJson(value: unknown): unknown {
   return value
 }
 
-/** Fingerprint the entire editable server document, not only its config JSON.
- * This is a local conflict check, not an atomic server revision/CAS contract.
- */
+/** The generated response can lag the API. Trust only a positive server integer, never a default. */
+export function coreDocumentRevision(core: unknown): number | null {
+  if (core === null || typeof core !== 'object' || !('revision' in core)) return null
+  const { revision } = core
+  return typeof revision === 'number' && Number.isSafeInteger(revision) && revision > 0 ? revision : null
+}
+
+/** Match the exact hydrated server state before an existing version is saved. */
 export function coreServerFingerprint(core: CoreResponse): string {
-  return JSON.stringify([core.id, core.name, core.type ?? null,
+  return JSON.stringify([core.id, core.name, core.type ?? null, coreDocumentRevision(core),
     [...(core.fallbacks_inbound_tags ?? [])].sort(),
     [...(core.exclude_inbound_tags ?? [])].sort(), canonicalJson(core.config)])
 }

@@ -6,7 +6,7 @@ configuration, client identifiers, tokens or private certificate material.
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from sqlalchemy import delete, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,6 +32,7 @@ async def append_node_event(
     status: str | None = None,
     core_id: str | None = None,
     generation: int | None = None,
+    event_uuid: UUID | None = None,
 ) -> None:
     """Append one whitelisted event without committing the caller's transaction."""
     if kind not in EVENT_KINDS or (status is not None and status not in STATUSES):
@@ -41,7 +42,7 @@ async def append_node_event(
     if generation is not None and (generation < 0 or generation > 2_147_483_647):
         raise ValueError("invalid Node event generation")
     await db.execute(insert(node_agent_events).values(
-        event_uuid=str(uuid4()),
+        event_uuid=str(event_uuid if event_uuid is not None else uuid4()),
         node_uuid=node_uuid,
         created_at=datetime.now(UTC),
         kind=kind,

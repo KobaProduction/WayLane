@@ -42,6 +42,7 @@ function BlazeReceiptNotices({ state }: { state: BlazeNodePanelState }) {
 function BlazeReleaseControls({ state }: { state: BlazeNodePanelState }) {
   const { lifecycle, tr, canManage, supported, managed, releaseSelection, setReleaseSelection, busy, error, customImage, setCustomImage, ask, base, validReleaseImage, releaseAllowed, releaseImage } = state
   if (!lifecycle) return null
+  const canSend = !busy && !error && lifecycle.status !== 'pending'
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -52,7 +53,7 @@ function BlazeReleaseControls({ state }: { state: BlazeNodePanelState }) {
       {canManage && supported && <div className="space-y-2">
         <label className="block space-y-1 text-sm">
           <span>{tr('releaseChannel')}</span>
-          <Select value={releaseSelection} onValueChange={value => setReleaseSelection(value as BlazeReleaseSelection)} disabled={busy || error}>
+          <Select value={releaseSelection} onValueChange={value => setReleaseSelection(value as BlazeReleaseSelection)} disabled={!canSend}>
             <SelectTrigger aria-label={tr('releaseChannel')}><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="stable">Stable 0.1.3</SelectItem>
@@ -63,13 +64,13 @@ function BlazeReleaseControls({ state }: { state: BlazeNodePanelState }) {
         </label>
         {releaseSelection === 'custom' && <label className="block space-y-1 text-sm">
           <span>{tr('imageDigest')}</span>
-          <Input value={customImage} onChange={event => setCustomImage(event.target.value)} placeholder={BLAZE_IMAGE_PREFIX + '…'} spellCheck={false} autoComplete="off" disabled={busy || error} />
+          <Input value={customImage} onChange={event => setCustomImage(event.target.value)} placeholder={BLAZE_IMAGE_PREFIX + '…'} spellCheck={false} autoComplete="off" disabled={!canSend} />
         </label>}
         <p className="break-all text-xs text-muted-foreground">{releaseSelection === 'custom' ? tr('customImageWarning') : releaseImage}</p>
         <p className="text-xs text-muted-foreground">{tr('releaseSwitchWarning')}</p>
         {!releaseAllowed && <p role="status" className="text-sm text-destructive">{tr('releaseUnsupported')}</p>}
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" disabled={busy || error || !managed || !validReleaseImage || !releaseAllowed || (lifecycle.configured && lifecycle.status !== 'stopped')}
+          <Button size="sm" disabled={!canSend || !managed || !validReleaseImage || !releaseAllowed || (lifecycle.configured && lifecycle.status !== 'stopped')}
             onClick={() => ask(base, { action: 'deploy', expected_generation: lifecycle.generation, image: releaseImage }, 'deploy', 'deployWarning')}>{tr('deploy')}</Button>
         <Button size="sm" variant="outline" disabled={busy || error || !lifecycle.configured || lifecycle.status === 'stopped'}
           onClick={() => ask(base, { action: 'stop', expected_generation: lifecycle.generation }, 'stop', 'stopWarning')}>{tr('stop')}</Button>
@@ -133,8 +134,41 @@ function assignmentBlockLabel(code: string) {
   return code === 'updateNode' || code === 'waitingForNode' ? code : assignmentError(code)
 }
 
+function SavedCatalogStatus({ state }: { state: BlazeNodePanelState }) {
+  const { editor, canManage, canReadPresets, savedConfigs, savedConfigsError } = state
+  if (!canManage) return null
+  if (!canReadPresets) return <p role="status" className="text-sm text-muted-foreground">{editor('savedCatalogPermission')}</p>
+  if (savedConfigsError) return <p role="alert" className="text-sm text-destructive">{editor('savedCatalogUnavailable')}</p>
+  if (!savedConfigs.length) return <p role="status" className="text-sm text-muted-foreground">{editor('noSavedConfigurations')}</p>
+  return <p className="text-xs text-muted-foreground">{editor('nodeCompatibilityHint')}</p>
+}
+
+function SavedPlanTargetPicker({ state }: { state: BlazeNodePanelState }) {
+  const { editor, canManage, canReadPresets, savedConfigs, savedConfigsError, selectedSavedConfigId, setSelectedSavedConfigId,
+    canEdit, canPlan, selectedSavedConfig, checking, checkAssignment, assignmentBlock } = state
+  if (!canManage || !canReadPresets) return null
+  return <>
+      <label className="block min-w-0 space-y-1 text-sm"><span>{editor('chooseSaved')}</span>
+        <select className={selectClass} value={selectedSavedConfigId} onChange={event => setSelectedSavedConfigId(event.target.value)} disabled={!canEdit || savedConfigsError}>
+          <option value="">{editor('chooseSaved')}</option>
+          {savedConfigs.map(item => <option key={item.id} value={item.id}>{item.name} · v{item.revision}</option>)}
+        </select>
+      </label>
+      <div className="flex flex-wrap gap-2">
+        <Link className="inline-flex min-h-9 items-center rounded-md border px-3 text-sm hover:bg-muted" to="/nodes/cores?engine=blazecore">
+          {editor('openCoreCatalog')}
+        </Link>
+        <Button size="sm" disabled={!canPlan || !selectedSavedConfig || checking} onClick={() => void checkAssignment()}>
+          {editor('checkNodeCompatibility')}
+        </Button>
+      </div>
+      {assignmentBlock && <p role="status" className="text-sm text-muted-foreground">{editor(assignmentBlockLabel(assignmentBlock))}</p>}
+      {checking && <p role="status" className="text-sm text-muted-foreground">{editor('checkingPlan')}</p>}
+  </>
+}
+
 function SavedBlazeProfile({ state, profile, lifecycle }: PublicProfileProps) {
-  const { editor, canManage, savedConfigs, selectedSavedConfigId, setSelectedSavedConfigId, canEdit, canPlan, selectedSavedConfig, checking, checkAssignment, assignmentBlock, node, onUnresolved, setPreview, refresh } = state
+  const { editor, savedConfigs, node, onUnresolved, setPreview, refresh } = state
   const preview = matchingPreview(state, lifecycle, profile)
   function finish(submitted: boolean, items: AssignmentPlan[]) {
     const item = items.find(candidate => candidate.target.node_uuid === node.node_uuid)
@@ -150,22 +184,8 @@ function SavedBlazeProfile({ state, profile, lifecycle }: PublicProfileProps) {
         {editor('planProfile')}: {savedConfigs.find(item => item.id === profile.source_config_id)?.name ?? editor('savedAssignment')}
         {' · '}v{profile.source_config_revision ?? '?'}
       </p>}
-      <label className="block min-w-0 space-y-1 text-sm"><span>{editor('chooseSaved')}</span>
-        <select className={selectClass} value={selectedSavedConfigId} onChange={event => setSelectedSavedConfigId(event.target.value)} disabled={!canEdit}>
-          <option value="">{editor('chooseSaved')}</option>
-          {savedConfigs.map(item => <option key={item.id} value={item.id}>{item.name} · v{item.revision}</option>)}
-        </select>
-      </label>
-      <div className="flex flex-wrap gap-2">
-        <Link className="inline-flex min-h-9 items-center rounded-md border px-3 text-sm hover:bg-muted" to="/nodes/cores?engine=blazecore">
-          {editor('openCoreCatalog')}
-        </Link>
-        <Button size="sm" disabled={!canPlan || !selectedSavedConfig || checking} onClick={() => void checkAssignment()}>
-          {editor('applyPlan')}
-        </Button>
-      </div>
-      {canManage && assignmentBlock && <p role="status" className="text-sm text-muted-foreground">{editor(assignmentBlockLabel(assignmentBlock))}</p>}
-      {checking && <p role="status" className="text-sm text-muted-foreground">{editor('checkingPlan')}</p>}
+      <SavedCatalogStatus state={state} />
+      <SavedPlanTargetPicker state={state} />
       {preview && <AssignmentPlanDialog url={preview.url} revision={preview.config.revision} name={preview.config.name} initial={[preview.item]} onClose={finish} />}
     </section>
   )
@@ -231,10 +251,10 @@ function RunningBlazeConfiguration({ state }: { state: BlazeNodePanelState }) {
 }
 
 function BlazeNativeProfile({ state }: { state: BlazeNodePanelState }) {
-  const { nativeEditorSupported, running, managed, profile, lifecycle, canManage, canBindTLS, base, busy, error, unresolved, assignmentBlock, refresh } = state
+  const { nativeEditorSupported, running, managed, profile, lifecycle, canManage, canBindTLS, base, busy, error, unresolved, manualNativeBlock, refresh } = state
   if (!(nativeEditorSupported && running && managed && profile && canManage && canBindTLS && lifecycle)) return null
   return <NodeBlazeCoreNativeEditor base={base} generation={lifecycle.generation} revision={profile.revision}
-    disabled={busy || error || !!unresolved || assignmentBlock !== null} onApplied={refresh} />
+    disabled={busy || error || !!unresolved || manualNativeBlock !== null} onApplied={refresh} />
 }
 
 export function NodeBlazeCorePanel(props: BlazeNodePanelProps) {

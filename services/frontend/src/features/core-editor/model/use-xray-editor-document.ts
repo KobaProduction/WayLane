@@ -11,6 +11,7 @@ import { apiCoreTypeToKind, isSupportedCoreEditorKind } from '../lib/core-kind'
 import { useXrayPersistValidation } from './use-xray-persist-validation-items'
 import { useEditorUndo } from './use-editor-undo'
 import { useCoreEditorStore } from './core-editor-store'
+import { importXrayHistoryDraft, loadedXrayRevision, xrayExpectedRevision } from './xray-editor-history'
 
 const xrayModelAdapter = getCoreEditorAdapter('xray')
 const wireGuardModelAdapter = getCoreEditorAdapter('wg')
@@ -95,7 +96,9 @@ function useDocumentReadStatus(query: CoreQuery, state: DocumentState) {
   const refetchDecision = serverFingerprint === null ? 'unchanged' : classifyCoreRefetch(serverBaseline, serverFingerprint, hasActualChanges)
   const remoteConflict = !isNew && hydrated && refetchDecision === 'conflict'
   const readFailed = !isNew && isError
-  return { serverFingerprint, unsupportedType, remoteConflict, readFailed }
+  const revision = useMemo(() => loadedXrayRevision(coreData, serverBaseline), [coreData, serverBaseline])
+  const revisionUnavailable = !isNew && hydrated && state.kind === 'xray' && revision === null && !remoteConflict
+  return { serverFingerprint, unsupportedType, remoteConflict, readFailed, revision, revisionUnavailable }
 }
 
 type ReadStatus = ReturnType<typeof useDocumentReadStatus>
@@ -139,7 +142,7 @@ function useDocumentEditHistory(state: DocumentState, saving: boolean) {
 
 async function currentServerMatches(query: CoreQuery, state: EditorStore, t: EditorTranslation): Promise<boolean> {
   if (!query.validId) return false
-  // The API doesn't provide CAS; this re-read catches already-observed concurrent changes.
+  // Re-read for an actionable conflict message, then let Xray's revision CAS close the race.
   const { data } = await query.refetch({ throwOnError: true })
   if (data && isSupportedCoreEditorKind(data.type) && apiCoreTypeToKind(data.type) === state.kind &&
       coreServerFingerprint(data) === state.serverHydratedFingerprint) return true
@@ -180,6 +183,20 @@ function saveFailureMessage(error: unknown): string {
   return detail ? JSON.stringify(detail) : (err?.message ?? String(error))
 }
 
+function isRevisionConflict(error: unknown): boolean {
+  const err = error as { status?: number; statusCode?: number; response?: { status?: number } } | undefined
+  return (err?.status ?? err?.statusCode ?? err?.response?.status) === 409
+}
+
+function showDocumentSaveError(ctx: SaveContext, error: unknown) {
+  if (isRevisionConflict(error) && !ctx.query.isNew) {
+    toast.error(ctx.t('coreEditor.session.serverChanged'))
+    void ctx.query.refetch()
+    return
+  }
+  toast.error(saveFailureMessage(error))
+}
+
 function useSaveProgress() {
   const savingRef = useRef(false)
   const [saving, setSaving] = useState(false)
@@ -212,6 +229,7 @@ type SaveContext = {
   progress: SaveProgress
   validation: PersistValidation
   saveBlocked: boolean
+  revision: number | null
   t: EditorTranslation
   setCreatedId: ReturnType<typeof useCreatedDocumentNavigation>
 }
@@ -234,7 +252,7 @@ async function persistEditedDocument(ctx: SaveContext, state: EditorStore, name:
   if (!ctx.query.isNew && !(await currentServerMatches(ctx.query, state, ctx.t))) return
   const config = validateSaveDocument(state, ctx.validation, ctx.t)
   if (!config) return
-  const data = savedDocumentPayload(state, name, config)
+  const data = { ...savedDocumentPayload(state, name, config), ...xrayExpectedRevision(ctx.query.isNew, state.kind, ctx.revision) }
   const { createMutation, modifyMutation } = ctx.progress
   const result = ctx.query.isNew
     ? await createMutation.mutateAsync({ data })
@@ -257,13 +275,15 @@ async function submitDocument(ctx: SaveContext): Promise<void> {
   if (progress.savingRef.current || saveBlocked) return
   const state = useCoreEditorStore.getState()
   if (!canUseSaveSnapshot(state, ctx.query.isNew)) return
+  if (!ctx.query.isNew && state.kind === 'xray' &&
+    (ctx.revision === null || loadedXrayRevision(ctx.query.coreData, state.serverHydratedFingerprint) !== ctx.revision)) return
   const name = state.coreName.trim()
   if (!beginDocumentNameValidation(ctx, name)) return
   progress.handlePresetPendingChange(true)
   try {
     await persistEditedDocument(ctx, state, name)
   } catch (error) {
-    toast.error(saveFailureMessage(error))
+    showDocumentSaveError(ctx, error)
   } finally {
     progress.handlePresetPendingChange(false)
   }
@@ -280,6 +300,21 @@ function updateDocumentName({ store, progress }: SaveContext, value: string): vo
   if (value.trim()) progress.setNameSubmitAttempted(false)
 }
 
+function stageXrayVersion(ctx: SaveContext, archivedRevision: number, draft: unknown): void {
+  const live = useCoreEditorStore.getState()
+  const currentRevision = loadedXrayRevision(ctx.query.coreData, live.serverHydratedFingerprint)
+  if (ctx.progress.savingRef.current || live.kind !== 'xray' || live.coreId !== ctx.query.numericId ||
+    currentRevision === null || currentRevision !== ctx.revision || archivedRevision > currentRevision ||
+    !Number.isSafeInteger(archivedRevision) || archivedRevision < 1 || selectCoreEditorHasActualChanges(live)) {
+    throw new Error(ctx.t('coreEditor.session.serverChanged'))
+  }
+  const archived = importXrayHistoryDraft(draft)
+  if (!archived) throw new Error(ctx.t('coreEditor.validationErrors'))
+  useCoreEditorStore.setState(archived)
+  // Never hydrate or mark clean: undo, diff and CAS retain the loaded live baseline.
+  useCoreEditorStore.getState().syncMonacoFromDraft()
+}
+
 function useDocumentEditorCommands(ctx: SaveContext, navigate: ReturnType<typeof useNavigate>) {
   const { progress, store, query, t } = ctx
   const handleBack = useCallback(() => navigate('/nodes/cores'), [navigate])
@@ -289,6 +324,7 @@ function useDocumentEditorCommands(ctx: SaveContext, navigate: ReturnType<typeof
     handleNameChange: (value: string) => updateDocumentName(ctx, value),
     handlePresetPendingChange: progress.handlePresetPendingChange,
     handleSave: () => submitDocument(ctx),
+    openVersion: async (archivedRevision: number, draft: unknown) => { stageXrayVersion(ctx, archivedRevision, draft) },
     canSaveCore: store.hydrated && (query.isNew || store.hasActualChanges) && !ctx.saveBlocked,
     showNameRequired: progress.nameSubmitAttempted && store.coreName.trim() === '',
     nameRequiredMessage: t('coreConfigModal.nameRequired', { defaultValue: 'Core name is required' }),
@@ -301,7 +337,7 @@ function isDocumentSaveBlocked(
   query: CoreQuery, state: DocumentState, status: ReadStatus,
   readiness: PersistValidation['readiness'], issueCount: number,
 ): boolean {
-  return state.rawPending || status.readFailed || status.remoteConflict || status.unsupportedType ||
+  return state.rawPending || status.readFailed || status.remoteConflict || status.unsupportedType || status.revisionUnavailable ||
     (!query.isNew && query.isFetching) || readiness !== 'ready' || issueCount > 0
 }
 
@@ -319,9 +355,9 @@ export function useXrayEditorDocument(coreIdParam?: string) {
   const saveBlocked = isDocumentSaveBlocked(query, store, status, validation.readiness, preSaveIssues.length)
   const setCreatedId = useCreatedDocumentNavigation(progress.saving, store.hasActualChanges, navigate)
   const history = useDocumentEditHistory(store, progress.saving)
-  const commands = useDocumentEditorCommands({ query, store, progress, validation, saveBlocked, t, setCreatedId }, navigate)
+  const commands = useDocumentEditorCommands({ query, store, progress, validation, saveBlocked, revision: status.revision, t, setCreatedId }, navigate)
   return {
-    ...query, ...store, ...status, ...commands, ...history, preSaveIssues,
+    ...query, ...store, ...status, ...commands, ...history, preSaveIssues, saveBlocked,
     validationReadiness: validation.readiness, refetchBindings: validation.refetchBindings,
   }
 }

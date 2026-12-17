@@ -518,6 +518,15 @@ class EditorRuleRetarget(BaseModel):
     no_resolve: bool | None = Field(default=None, strict=True)
 
 
+class EditorRuleReference(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["native_rule_insert_reference", "native_rule_replace_reference"]
+    scope: Literal["routing", "rule_sets"]
+    name: str = Field(min_length=1, max_length=128)
+    index: int = Field(strict=True, ge=0, le=64)
+    reference: str = Field(min_length=1, max_length=128)
+
+
 class EditorRuleMove(BaseModel):
     model_config = ConfigDict(extra="forbid")
     operation: Literal["native_rule_move"]
@@ -545,7 +554,7 @@ class EditorRuleRemove(BaseModel):
 
 EditorRuleChange = Annotated[
     EditorRuleAdd | EditorRuleReplace | EditorRuleRetarget | EditorRuleMove |
-    EditorRuleFallback | EditorRuleRemove,
+    EditorRuleFallback | EditorRuleRemove | EditorRuleReference,
     Field(discriminator="operation"),
 ]
 
@@ -784,6 +793,12 @@ class EditorRenameObject(BaseModel):
     new_name: str = Field(min_length=1, max_length=128)
 
 
+class EditorReloadGrace(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["reload_grace"]
+    seconds: Annotated[int, Field(strict=True, ge=0, le=86400)] | None
+
+
 class EditorImport(BaseModel):
     model_config = ConfigDict(extra="forbid")
     operation: Literal["import_document"]
@@ -797,7 +812,7 @@ class EditorRestore(BaseModel):
 
 
 EditorEntryChange = Annotated[
-    EditorNativeEntryRemove | EditorNativeEntriesAppend | EditorNativeEntryReplace | EditorPath | EditorEndpoint | EditorImport | EditorRestore | EditorPolicy | EditorRenameObject,
+    EditorNativeEntryRemove | EditorNativeEntriesAppend | EditorNativeEntryReplace | EditorPath | EditorEndpoint | EditorReloadGrace | EditorImport | EditorRestore | EditorPolicy | EditorRenameObject,
     Field(discriminator="operation"),
 ]
 
@@ -1520,6 +1535,17 @@ async def patch_saved_managed_xhttp(
         raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/{config_id}/editor-controls")
+async def get_blazecore_editor_controls(
+    config_id: UUID | Literal["new"], db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    try:
+        return await application.list_editor_controls(db, str(config_id))
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(409, "Modern editor controls are unavailable") from exc
 
 
 @router.get("/{config_id}/protected-json")

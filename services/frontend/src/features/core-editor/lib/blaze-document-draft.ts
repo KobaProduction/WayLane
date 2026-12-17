@@ -10,6 +10,8 @@ export type BlazeRuleChange = { scope?: "routing" | "rule_sets" | "inbounds" } &
       destination: string | null; no_resolve?: boolean }
   | { operation: 'native_rule_retarget'; name: string; index: number;
       action: 'allow' | 'block'; destination: string | null; no_resolve?: boolean }
+  | { operation: 'native_rule_insert_reference' | 'native_rule_replace_reference'; scope: 'routing' | 'rule_sets';
+      name: string; index: number; reference: string }
   | { operation: 'native_rule_move'; name: string; index: number; to_index: number }
   | { operation: 'native_rule_fallback'; name: string; destination: string | null }
   | { operation: 'native_rule_remove'; name: string; index: number })
@@ -65,6 +67,7 @@ export type PathChange = {
 }
 
 export type BlazeEntryChange = BlazeNativeEntryChange | PathChange
+  | { operation: 'reload_grace'; seconds: number | null }
   | { operation: 'rename_object'; kind: 'listener' | 'group'; name: string; new_name: string }
   | { operation: 'policy_unlink' | 'policy_create_set' | 'policy_copy' | 'policy_link' | 'policy_set' | 'policy_remove'
       section: 'routing' | 'rule_sets'; name: string; listener?: string; target?: string; references?: string[] }
@@ -175,7 +178,8 @@ export function stageBlazePresetBinding(
 export function stageBlazeEntry(
   current: BlazeDocumentChanges, next: BlazeEntryChange,
 ): BlazeDocumentChanges {
-  return { ...current, entries: [...current.entries, next] }
+  const entries = next.operation === 'reload_grace' ? current.entries.filter(item => item.operation !== 'reload_grace') : current.entries
+  return { ...current, entries: [...entries, next] }
 }
 
 export function stageBlazeRoute(
