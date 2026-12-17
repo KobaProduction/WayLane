@@ -494,20 +494,23 @@ def test_unsupported_client_does_not_register_hwid(
     access_token, active_subscription_factory, monkeypatch, mock_settings, matched_target,
 ):
     rules = [{"pattern": "^UnsupportedApp$", "target": matched_target}] if matched_target else []
-    monkeypatch.setitem(mock_settings["subscription"], "rules", rules)
-    asyncio.run(refresh_caches())
     user = active_subscription_factory()
 
     try:
-        response = client.get(user["url"], headers={
-            "User-Agent": "UnsupportedApp", "Accept-Language": "en", "X-HWID": "unsupported-app-device",
-        })
-        assert response.status_code == status.HTTP_406_NOT_ACCEPTABLE
-        assert response.json()["detail"] == "Unsupported format or app"
+        with monkeypatch.context() as settings_patch:
+            settings_patch.setitem(mock_settings["subscription"], "rules", rules)
+            asyncio.run(refresh_caches())
+            response = client.get(user["url"], headers={
+                "User-Agent": "UnsupportedApp", "Accept-Language": "en", "X-HWID": "unsupported-app-device",
+            })
+            assert response.status_code == status.HTTP_406_NOT_ACCEPTABLE
+            assert response.json()["detail"] == "Unsupported format or app"
 
-        response = client.get(f"/api/subscriptions/{user['uuid']}/devices", headers=auth_headers(access_token))
-        assert response.status_code == status.HTTP_200_OK
-        assert response.json()["count"] == 0
+            response = client.get(f"/api/subscriptions/{user['uuid']}/devices", headers=auth_headers(access_token))
+            assert response.status_code == status.HTTP_200_OK
+            assert response.json()["count"] == 0
     finally:
+        # The context restored the fixture's rules; don't leave their override cached.
+        asyncio.run(refresh_caches())
         asyncio.run(_reset_user_hwids(UUID(user["uuid"])))
         client.delete(f"/api/subscriptions/{user['uuid']}", headers=auth_headers(access_token))
