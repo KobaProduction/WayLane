@@ -1,0 +1,292 @@
+/** Real hash routes and editor controls; all APIs are synthetic and read-only. */
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { chromium } from 'playwright'
+import { createServer } from 'vite'
+import { captureVisual, setupVisualPage } from './fsd-visual-parity.mjs'
+
+process.env.VITE_BASE_API = '/'
+process.env.WAYLANE_LOCAL_DEV_API = ''
+process.env.BASE_URL = '/'
+
+const catalog = '/nodes/cores'
+const blazeId = '93b1f024-0e22-4367-8901-d4c2ed44f2bd'
+const nodeId = 'cffdb921-0815-4530-901f-cb8ed94515ea'
+const blazeApi = '/api/core-configurations/blazecore/' + blazeId
+const blaze = { id: blazeId, name: 'FSD Blaze fixture', revision: 7, native_summary: { listener_count: 0, names: [] } }
+const xray = {
+  id: 17, type: 'xray', name: 'FSD Xray fixture', created_at: '2026-01-01T00:00:00Z',
+  config: { log: { loglevel: 'warning' }, inbounds: [], outbounds: [{ tag: 'DIRECT', protocol: 'freedom' }] },
+  exclude_inbound_tags: [], fallbacks_inbound_tags: [],
+}
+const secondXray = { ...xray, id: 18, name: 'FSD second fixture' }
+const savedWg = {
+  ...xray, id: 19, type: 'wg', name: 'FSD legacy WireGuard fixture',
+  config: { interface_name: 'wg0', private_key: Buffer.alloc(32, 1).toString('base64'),
+    listen_port: 51923, address: ['192.0.2.1/24'], peers: [] },
+}
+const admin = { id: 1, username: 'Editor fixture owner', status: 'active', role: { id: 1, name: 'Owner', is_owner: true, permissions: {} } }
+const readOnlyNodes = {
+  id: 2, username: 'Editor fixture operator', status: 'active',
+  role: { id: 2, name: 'Core editor, node readers only', is_owner: false, permissions: {
+    cores: { read: true, update: true }, nodes: { read: true },
+  } },
+}
+const catalogReader = {
+  ...readOnlyNodes,
+  role: { ...readOnlyNodes.role, permissions: { cores: { read: true } } },
+}
+const inbounds = { revision: 7, proxies: [], xhttp: [], wireguard: [], wireguard_peers: [], reality: [], tls: [] }
+const assignments = [{
+  node_uuid: nodeId, display_name: 'FSD assigned server', generation: 3,
+  source_config_revision: 7, profile_revision: 5, applied_revision: 7, status: 'applied',
+  native_generation: 19, last_error: null, rollback_revision: null,
+}]
+const targets = [
+  { node_uuid: nodeId, display_name: assignments[0].display_name, generation: 3, profile_revision: 5 },
+  { node_uuid: '509df1bd-11aa-4368-bb5c-17bdfa0270d5', display_name: 'FSD unassigned server', generation: 2, profile_revision: 0 },
+]
+const legacyAssignments = [{
+  node_uuid: nodeId, display_name: 'FSD Xray assigned server', registration_status: 'approved',
+  runtime_status: 'running', generation: 3, applied_generation: 3, outbound_tags: ['direct'], latency_supported: false,
+}]
+const responses = new Map([
+  ['/api/cores', { total: 3, count: 3, cores: [xray, secondXray, savedWg] }],
+  ['/api/cores/simple', [xray, secondXray, savedWg]],
+  ['/api/core/17', xray],
+  ['/api/core/18', secondXray],
+  ['/api/core/19', savedWg],
+  ['/api/node-registry/cores/17/assignments', { assignments: legacyAssignments }],
+  ['/api/node-registry/cores/18/assignments', { assignments: [] }],
+  ['/api/core-presets/bindings', []],
+  ['/api/core-configurations/blazecore', { items: [blaze] }],
+  [blazeApi, blaze],
+  [blazeApi + '/inbounds', inbounds],
+  [blazeApi + '/preset-bindings', { revision: 7, targets: [], bindings: [] }],
+  [blazeApi + '/protected-json', {
+    revision: 7, entries: [], document: { version: 1, inbounds: {}, outbounds: {}, routing: {} },
+  }],
+  [blazeApi + '/assignments', { items: assignments, count: assignments.length, targets, blocked: [] }],
+  ['/api/core-configurations/blazecore/new', {
+    id: 'new', name: '', revision: 1, native_summary: { listener_count: 0, names: [], ports: [] },
+    created_at: null, updated_at: null,
+  }],
+  ['/api/core-configurations/blazecore/new/inbounds', { ...inbounds, revision: 1 }],
+])
+
+const en = JSON.parse(await readFile(new URL('../public/statics/locales/en.json', import.meta.url), 'utf8'))
+const label = key => en[key] ?? key.split('.').reduce((value, part) => value?.[part], en) ?? key
+const server = await createServer({
+  server: { host: '127.0.0.1', port: 0, strictPort: true, open: false, hmr: false, watch: null },
+  logLevel: 'error',
+})
+let browser
+let stage = 'starting'
+try {
+  await server.listen()
+  const origin = 'http://127.0.0.1:' + server.httpServer.address().port
+  const appUrl = path => origin + '/#' + path
+  browser = await chromium.launch().catch(error => {
+    if (process.platform !== 'win32') throw error
+    return chromium.launch({ channel: 'msedge' })
+  })
+
+  async function fixture(user, size) {
+    // Use the real, bundled phone-sized Ace editor; no CDN or remote backend.
+    const page = await browser.newPage({ viewport: { width: 720, height: 900 }, locale: 'en-US', serviceWorkers: 'block' })
+    await setupVisualPage(page, size ?? 'tablet')
+    page.setDefaultTimeout(20000)
+    await page.addInitScript(() => localStorage.setItem('i18nextLng', 'en'))
+    await page.routeWebSocket('**/*', socket => socket.close())
+    const reads = new Set()
+    const readCounts = new Map()
+    const writes = []
+    const errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    await page.route('**/*', route => {
+      const request = route.request()
+      const url = new URL(request.url())
+      if (url.origin !== origin) return route.abort()
+      if (!['GET', 'HEAD'].includes(request.method())) {
+        if (url.pathname.startsWith('/api/')) writes.push(request.method() + ' ' + url.pathname)
+        return route.abort()
+      }
+      if (!url.pathname.startsWith('/api/')) return route.continue()
+      reads.add(url.pathname)
+      readCounts.set(url.pathname, (readCounts.get(url.pathname) ?? 0) + 1)
+      if (url.pathname === '/api/admin') return route.fulfill({ json: user })
+      if (responses.has(url.pathname)) return route.fulfill({ json: responses.get(url.pathname) })
+      if (/^\/api\/core\//.test(url.pathname) || url.pathname.startsWith('/api/core-configurations/blazecore/')) {
+        return route.fulfill({ status: 404, json: { detail: 'No synthetic document for this path' } })
+      }
+      return route.fulfill({ json: { items: [], nodes: [], rules: [], total: 0, count: 0 } })
+    })
+    return { page, reads, readCounts, writes, errors }
+  }
+
+  const button = (scope, key) => scope.getByRole('button', { name: label(key), exact: true })
+  const view = (scope, key) => scope.getByLabel(label('coreEditor.presentation.' + key), { exact: true })
+  const title = (scope, value) => scope.getByRole('heading', { name: label(value), exact: true })
+  const workspace = (page, engine, id) => page.locator(
+    '[data-core-engine="' + engine + '"]' + (id === undefined ? '' : '[data-core-document-id="' + id + '"]'),
+  )
+  const nameInput = scope => scope.getByRole('textbox', { name: label('coreConfigModal.namePlaceholder'), exact: true })
+  const goto = async (page, path) => { await page.goto(appUrl(path)) }
+  const clean = ({ errors, writes }) => {
+    assert.deepEqual(errors, [], stage + ': browser errors')
+    assert.deepEqual(writes, [], stage + ': no API mutations')
+  }
+
+  const owner = await fixture(admin)
+  const { page, reads } = owner
+  stage = 'stored Xray document beats stale URL hints'
+  await goto(page, catalog + '/17?engine=wg')
+  const x = workspace(page, 'xray', 17)
+  await nameInput(x).waitFor()
+  assert.equal(await nameInput(x).inputValue(), xray.name)
+  await goto(page, catalog + '/17?engine=blazecore')
+  await x.waitFor()
+  assert.equal(await nameInput(x).inputValue(), xray.name)
+  assert.ok(reads.has('/api/core/17'))
+  assert.ok(!reads.has('/api/core-configurations/blazecore/17'))
+  assert.equal(await x.locator('#restart-nodes').count(), 0)
+  assert.equal(await button(x, 'coreEditor.blaze.applyPlan').count(), 0)
+  await goto(page, catalog + '/17?tab=assignments')
+  await x.locator('[data-core-assignment-target]').filter({ hasText: legacyAssignments[0].display_name }).waitFor()
+  assert.ok(reads.has('/api/node-registry/cores/17/assignments'))
+  assert.equal(await button(x, 'coreEditor.blaze.applyPlan').count(), 0)
+  assert.equal(await x.locator('#restart-nodes').count(), 0)
+  await goto(page, catalog + '/17?engine=wg')
+
+  stage = 'Xray visual/JSON and navigation cancellation retain the draft'
+  await nameInput(x).fill('Unsaved Xray name')
+  await goto(page, catalog + '/17?engine=blazecore')
+  await x.waitFor()
+  assert.equal(await nameInput(x).inputValue(), 'Unsaved Xray name')
+  await view(x, 'json').click()
+  await x.locator('.ace_editor').waitFor()
+  await view(x, 'form').click()
+  assert.equal(await nameInput(x).inputValue(), 'Unsaved Xray name')
+  await button(x, 'back').click()
+  const leave = page.getByRole('alertdialog')
+  await title(leave, 'coreEditor.discardTitle').waitFor()
+  await captureVisual(page, 'tablet-xray-discard-dialog')
+  await button(leave, 'coreEditor.session.stay').click()
+  assert.equal(await nameInput(x).inputValue(), 'Unsaved Xray name')
+  await button(x, 'coreEditor.discard').click()
+  assert.equal(await nameInput(x).inputValue(), xray.name)
+  await goto(page, catalog + '/18')
+  const second = workspace(page, 'xray', 18)
+  await second.waitFor()
+  assert.equal(await nameInput(second).inputValue(), secondXray.name)
+  await goto(page, catalog + '/19?engine=xray')
+  const wg = workspace(page, 'wg', 19)
+  await nameInput(wg).waitFor()
+  assert.equal(await nameInput(wg).inputValue(), savedWg.name)
+  assert.ok(reads.has('/api/core/19'))
+
+  stage = 'Blaze legacy URL and protected JSON remain native'
+  await goto(page, catalog + '?engine=blazecore&config=' + blazeId)
+  await page.waitForURL(appUrl(catalog + '/' + blazeId + '?engine=blazecore'))
+  const b = workspace(page, 'blazecore', blazeId)
+  await b.locator('input').first().waitFor()
+  await goto(page, catalog + '/' + blazeId + '?engine=xray')
+  await b.waitFor()
+  assert.ok(!reads.has('/api/core/' + blazeId))
+  assert.equal(await b.locator('#restart-nodes').count(), 0)
+  const protectedPath = blazeApi + '/protected-json'
+  const waitsFor = path => page.waitForResponse(response => new URL(response.url()).pathname === path && response.ok())
+  await Promise.all([waitsFor(protectedPath), view(b, 'jsonFragments').click()])
+  const editor = b.locator('.ace_editor')
+  await editor.waitFor()
+  await captureVisual(page, 'tablet-blaze-protected-json')
+  const protectedReads = owner.readCounts.get(protectedPath)
+  const jsonAction = key => page.getByRole('menuitem', { name: label('coreEditor.blaze.' + key), exact: true })
+  await button(b, 'coreEditor.blaze.jsonActions').click()
+  await jsonAction('nativeInspectMode').waitFor()
+  await captureVisual(page, 'tablet-blaze-json-actions-menu')
+  await Promise.all([waitsFor(blazeApi + '/preset-bindings'), jsonAction('nativeInspectMode').click()])
+  assert.equal(owner.readCounts.get(protectedPath), protectedReads)
+  assert.equal(await button(b, 'coreEditor.blaze.nativeSave').count(), 0)
+  await button(b, 'coreEditor.blaze.jsonActions').click()
+  await jsonAction('nativeAppendMode').click()
+  await editor.locator('textarea.ace_text-input').focus()
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.insertText('{')
+  await b.getByRole('alert').filter({ hasText: label('coreEditor.blaze.nativeInvalidJson') }).waitFor()
+  assert.equal(await button(b, 'coreEditor.blaze.nativeSave').isDisabled(), true)
+  await b.locator('button[aria-label=' + JSON.stringify(label('coreEditor.presentation.form')) + ']:disabled').waitFor({ state: 'attached' })
+  await button(b, 'coreEditor.blaze.nativeDiscard').click()
+  await view(b, 'form').click()
+  await expectVisual(b)
+
+  stage = 'owner sees eligible Blaze assignment actions without sending a mutation'
+  await goto(page, catalog + '/' + blazeId + '?engine=blazecore&tab=assignments')
+  await b.getByRole('link', { name: assignments[0].display_name, exact: true }).waitFor()
+  await b.getByRole('combobox', { name: label('coreEditor.blaze.selectTarget'), exact: true }).waitFor()
+  await captureVisual(page, 'tablet-blaze-node-assignments')
+  clean(owner)
+  await page.close()
+
+  async function expectVisual(blazeWorkspace) {
+    await blazeWorkspace.getByRole('tab', { name: label('coreEditor.section.inbounds'), selected: true }).waitFor()
+  }
+
+  stage = 'assignment visibility does not grant node apply permission'
+  const operator = await fixture(readOnlyNodes, 'mobile')
+  await goto(operator.page, catalog + '/' + blazeId + '?engine=blazecore&tab=assignments')
+  const assigned = workspace(operator.page, 'blazecore', blazeId)
+  await assigned.getByRole('link', { name: assignments[0].display_name, exact: true }).waitFor()
+  await assigned.getByText('Runtime 19', { exact: true }).waitFor()
+  assert.ok(operator.reads.has(blazeApi + '/assignments'))
+  assert.equal(await button(assigned, 'coreEditor.blaze.applyPlan').count(), 0)
+  const applyRevision = label('coreEditor.blaze.applyRevision').replace(/{{\s*revision\s*}}/g, '7')
+  assert.equal(await assigned.getByRole('button', { name: applyRevision, exact: true }).count(), 0)
+  assert.equal(await assigned.getByRole('combobox', { name: label('coreEditor.blaze.selectTarget') }).count(), 0)
+  assert.equal(await assigned.locator('#restart-nodes').count(), 0)
+  await captureVisual(operator.page, 'mobile-blaze-readonly-assignments')
+  clean(operator)
+  await operator.page.close()
+
+  stage = 'read-only numeric route guard, invalid new WireGuard route'
+  const reader = await fixture(catalogReader)
+  await goto(reader.page, catalog + '/17')
+  await reader.page.waitForURL(appUrl(catalog))
+  assert.equal(await workspace(reader.page, 'xray', 17).count(), 0)
+  clean(reader)
+  await reader.page.close()
+
+  const newOwner = await fixture(admin)
+  await goto(newOwner.page, catalog + '/new?engine=wg')
+  await newOwner.page.waitForURL(appUrl(catalog))
+  assert.equal(await workspace(newOwner.page, 'wg').count(), 0)
+  await goto(newOwner.page, catalog + '/new?kind=wg')
+  await newOwner.page.waitForURL(appUrl(catalog))
+  assert.equal(await workspace(newOwner.page, 'wg').count(), 0)
+  await goto(newOwner.page, catalog + '/new?engine=xray')
+  const newXray = workspace(newOwner.page, 'xray')
+  await nameInput(newXray).waitFor()
+  assert.equal(await newXray.getAttribute('data-core-document-id'), null)
+  stage = 'new Blaze draft uses the synthetic revision-one Backend seed only'
+  const newApi = '/api/core-configurations/blazecore/new'
+  await Promise.all([
+    newOwner.page.waitForResponse(response => new URL(response.url()).pathname === newApi + '/inbounds' && response.ok()),
+    goto(newOwner.page, catalog + '/new?kind=blazecore'),
+  ])
+  const newBlaze = workspace(newOwner.page, 'blazecore')
+  await nameInput(newBlaze).waitFor()
+  assert.equal(await nameInput(newBlaze).inputValue(), '')
+  assert.equal(await newBlaze.getAttribute('data-core-document-id'), null)
+  assert.ok(newOwner.reads.has(newApi))
+  assert.equal(await newBlaze.getByRole('tab', { name: label('coreEditor.blaze.assignments'), exact: true }).count(), 0)
+  assert.deepEqual([...newOwner.reads].filter(path =>
+    /^\/api\/core\/\d+$/.test(path) || /^\/api\/core-configurations\/blazecore\/[0-9a-f]{8}-/i.test(path)), [])
+  assert.ok(!newOwner.reads.has(newApi + '/assignments'))
+  clean(newOwner)
+  console.log('WayLane Universal Editor routes, drafts, protected JSON, and assignment permissions passed with synthetic APIs.')
+} catch (error) {
+  throw new Error('Universal Editor parity failed: ' + stage, { cause: error })
+} finally {
+  await browser?.close()
+  await server.close()
+}

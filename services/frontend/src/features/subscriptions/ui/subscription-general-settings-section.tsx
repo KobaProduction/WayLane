@@ -1,0 +1,198 @@
+import { withCustomVariableDefaults, type SubscriptionSettingsForm } from '../model/subscription-settings-schema'
+import { FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/shared/ui/form'
+import { Input } from '@/shared/ui/input'
+import { Switch } from '@/shared/ui/switch'
+import { Textarea } from '@/shared/ui/textarea'
+import { CustomVariablesPopover, VariablesPopover } from '@/entities/subscription'
+import { Clock, ExternalLink, FileCode2, Globe, HelpCircle, Link, Megaphone, Shuffle, User } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+
+export interface SubscriptionGeneralSettingsSectionProps {
+  form: SubscriptionSettingsForm
+}
+
+function ConnectionFields({ form }: SubscriptionGeneralSettingsSectionProps) {
+  const { t } = useTranslation()
+  return <>
+        <FormField
+          control={form.control}
+          name="url_prefix"
+          render={({ field }) => (
+            <FormItem className="space-y-2">
+              <FormLabel className="flex items-center gap-2 text-xs font-medium sm:text-sm">
+                <Link className="h-4 w-4 shrink-0" />
+                {t('settings.subscriptions.general.urlPrefix')}
+              </FormLabel>
+              <FormControl>
+                <Input placeholder="https://example.com" {...field} className="font-mono text-xs sm:text-sm" />
+              </FormControl>
+              <FormDescription className="text-muted-foreground text-xs sm:text-sm">{t('settings.subscriptions.general.urlPrefixDescription')}</FormDescription>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+
+        <FormField
+          control={form.control}
+          name="update_interval"
+          render={({ field }) => (
+            <FormItem className="space-y-2">
+              <FormLabel className="flex items-center gap-2 text-xs font-medium sm:text-sm">
+                <Clock className="h-4 w-4" />
+                {t('settings.subscriptions.general.updateInterval')}
+              </FormLabel>
+              <FormControl>
+                <div className="relative">
+                  <Input type="number" min="1" max="168" {...field} onChange={e => field.onChange(parseInt(e.target.value) || 24)} className="pr-16 text-xs sm:text-sm" />
+                  <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-3">
+                    <span className="text-muted-foreground text-xs sm:text-sm">hours</span>
+                  </div>
+                </div>
+              </FormControl>
+              <FormDescription className="text-muted-foreground text-xs sm:text-sm">{t('settings.subscriptions.general.updateIntervalDescription')}</FormDescription>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+
+        <FormField
+          control={form.control}
+          name="support_url"
+          render={({ field }) => (
+            <FormItem className="space-y-2">
+              <FormLabel className="flex items-center gap-2 text-xs font-medium sm:text-sm">
+                <HelpCircle className="h-4 w-4" />
+                {t('settings.subscriptions.general.supportUrl')}
+              </FormLabel>
+              <FormControl>
+                <Input type="url" placeholder={t('settings.subscriptions.general.supportUrlPlaceholder')} {...field} className="font-mono text-xs sm:text-sm" />
+              </FormControl>
+              <FormDescription className="text-muted-foreground text-xs sm:text-sm">{t('settings.subscriptions.general.supportUrlDescription')}</FormDescription>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+
+  </>
+}
+
+function AnnouncementFields({ form }: SubscriptionGeneralSettingsSectionProps) {
+  const { t } = useTranslation()
+  const customVariables = withCustomVariableDefaults(form.watch('custom_variables'))
+  return <>
+        <FormField
+          control={form.control}
+          name="profile_title"
+          render={({ field }) => (
+            <FormItem className="space-y-2">
+              <div className="flex items-center gap-1.5">
+                <FormLabel className="flex items-center gap-2 text-xs font-medium sm:text-sm">
+                  <User className="h-4 w-4" />
+                  {t('settings.subscriptions.general.profileTitle')}
+                </FormLabel>
+                <VariablesPopover customVariables={customVariables} />
+                <CustomVariablesPopover customVariables={customVariables} />
+              </div>
+              <FormControl>
+                <Input placeholder={t('settings.subscriptions.general.profileTitlePlaceholder')} {...field} className="text-xs sm:text-sm" />
+              </FormControl>
+              <FormDescription className="text-muted-foreground text-xs sm:text-sm">{t('settings.subscriptions.general.profileTitleDescription')}</FormDescription>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+
+        <FormField
+          control={form.control}
+          name="announce"
+          render={({ field }) => (
+            <FormItem className="space-y-2">
+              <div className="flex items-center gap-1.5">
+                <FormLabel className="flex items-center gap-2 text-xs font-medium sm:text-sm">
+                  <Megaphone className="h-4 w-4" />
+                  {t('settings.subscriptions.general.announce')}
+                </FormLabel>
+                <VariablesPopover customVariables={customVariables} />
+                <CustomVariablesPopover customVariables={customVariables} />
+              </div>
+              <FormControl>
+                <Textarea maxLength={128} placeholder={t('settings.subscriptions.general.announcePlaceholder')} rows={3} className="resize-none text-xs sm:text-sm" {...field} />
+              </FormControl>
+              <FormDescription className="text-muted-foreground text-xs sm:text-sm">{t('settings.subscriptions.general.announceDescription')}</FormDescription>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+
+        <FormField
+          control={form.control}
+          name="announce_url"
+          render={({ field }) => (
+            <FormItem className="space-y-2">
+              <div className="flex items-center gap-1.5">
+                <FormLabel className="flex items-center gap-2 text-xs font-medium sm:text-sm">
+                  <ExternalLink className="h-4 w-4" />
+                  {t('settings.subscriptions.general.announceUrl')}
+                </FormLabel>
+                <VariablesPopover customVariables={customVariables} />
+                <CustomVariablesPopover customVariables={customVariables} />
+              </div>
+              <FormControl>
+                <Input placeholder={t('settings.subscriptions.general.announceUrlPlaceholder')} {...field} className="font-mono text-xs sm:text-sm" />
+              </FormControl>
+              <FormDescription className="text-muted-foreground text-xs sm:text-sm">{t('settings.subscriptions.general.announceUrlDescription')}</FormDescription>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+  </>
+}
+
+const settingsToggles = [
+  { name: 'allow_browser_config', label: 'allowBrowserConfig', icon: Globe },
+  { name: 'disable_sub_template', label: 'disableSubTemplate', icon: FileCode2 },
+  { name: 'randomize_order', label: 'randomizeOrder', icon: Shuffle },
+] as const
+
+function GeneralSettingsToggle({ form, item }: SubscriptionGeneralSettingsSectionProps & { item: typeof settingsToggles[number] }) {
+  const { t } = useTranslation()
+  const Icon = item.icon
+  return (
+        <FormField
+          control={form.control}
+          name={item.name}
+          render={({ field }) => (
+            <FormItem className="bg-card hover:bg-accent/50 flex flex-row items-center justify-between space-y-0 rounded-lg border p-3 transition-colors sm:p-4 lg:col-span-2">
+              <div className="flex-1 space-y-0.5 pr-4">
+                <FormLabel className="flex cursor-pointer items-center gap-2 text-xs font-medium sm:text-sm">
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="break-words">{t(`settings.subscriptions.general.${item.label}`)}</span>
+                </FormLabel>
+                <FormDescription className="text-muted-foreground text-xs leading-relaxed sm:leading-normal">{t(`settings.subscriptions.general.${item.label}Description`)}</FormDescription>
+              </div>
+              <FormControl>
+                <Switch checked={field.value} onCheckedChange={field.onChange} className="shrink-0" />
+              </FormControl>
+            </FormItem>
+          )}
+        />
+  )
+}
+
+export function SubscriptionGeneralSettingsSection({ form }: SubscriptionGeneralSettingsSectionProps) {
+  const { t } = useTranslation()
+  return (
+    <div className="space-y-3">
+      <div className="space-y-2">
+        <h3 className="text-base font-semibold sm:text-lg">{t('settings.subscriptions.general.title')}</h3>
+        <p className="text-muted-foreground text-xs sm:text-sm">{t('settings.subscriptions.general.description')}</p>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:gap-4 lg:grid-cols-2">
+        <ConnectionFields form={form} />
+        <AnnouncementFields form={form} />
+        {settingsToggles.map(item => <GeneralSettingsToggle key={item.name} form={form} item={item} />)}
+      </div>
+    </div>
+  )
+}

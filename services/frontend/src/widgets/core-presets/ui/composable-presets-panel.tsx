@@ -1,0 +1,57 @@
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import {
+  canWriteComposable, composableReferences, insertComposableReference, removeComposableBlock, saveComposableBlock, useComposableCatalog,
+  useComposableDraft, useComposableImpact, useComposableReferencePicker, useCompositeDraftGuard,
+  type Block, type ComposableConfirmation, type ComposablePresetAccess,
+} from './composable-preset-state'
+import {
+  ComposablePresetCatalog, ComposablePresetConfirmations, ComposablePresetDetails, ComposablePresetEditor, ComposableTlsResources,
+  useComposableColumns,
+} from './composable-preset-views'
+
+/** One catalog workspace; block bodies are write-only and are never rehydrated from Backend. */
+export function ComposablePresetsPanel(access: ComposablePresetAccess) {
+  const { canCreate, canUpdate, canDelete } = access
+  const { t } = useTranslation()
+  const tx = (key: string) => t('nodes.presets.blocks.' + key)
+  const { blocks, tls, capabilities, loading, loadError, refresh } = useComposableCatalog()
+  const [selectedId, setSelectedId] = useState('')
+  const { impact, impactError } = useComposableImpact(selectedId, blocks)
+  const [pending, setPending] = useState(false)
+  const [confirm, setConfirm] = useState<ComposableConfirmation>(null)
+  const picker = useComposableReferencePicker()
+  const { editing, setEditing, draft, setDraft, original, hydrate, clear, dirty } = useComposableDraft()
+  const blocker = useCompositeDraftGuard(dirty, pending)
+  const columns = useComposableColumns(t, tx, setSelectedId)
+  const selected = blocks.find(block => block.id === selectedId)
+
+  const openEditor = (item?: Block) => {
+    hydrate(item)
+    picker.reset()
+    setEditing(item ?? null)
+  }
+  const closeEditor = () => {
+    if (!pending) clear()
+  }
+  const references = composableReferences(blocks, tls, editing, draft.engine, picker.referenceId)
+  const insertReference = () => insertComposableReference(references, picker, draft.json, setDraft, !pending && editing !== undefined, t)
+  const canWrite = canWriteComposable(draft, editing, pending, access)
+  const effects = { setPending, setSelectedId, refresh, tx }
+  const save = () => saveComposableBlock(draft, editing, canWrite, { ...effects, clearEditor: clear })
+  const remove = () => {
+    setConfirm(null)
+    return removeComposableBlock(selected, impact, canDelete && !pending, effects)
+  }
+
+  return (
+    <section className="min-w-0 space-y-4" data-testid="composable-preset-blocks">
+      <ComposablePresetCatalog {...{ tx, loading, pending, canCreate, loadError, refresh, openEditor, columns, blocks, setSelectedId }} />
+      {selected && <ComposablePresetDetails {...{ selected, canUpdate, canDelete, pending, openEditor, setConfirm, tx, t, impact, impactError }} />}
+      <ComposableTlsResources {...{ tls, tx }} />
+      {editing !== undefined && <ComposablePresetEditor {...{ editing, canWrite, original, draft, setDraft, closeEditor, setConfirm, save,
+        capabilities, pending, tx, t, picker, references, tls, insertReference }} />}
+      <ComposablePresetConfirmations {...{ confirm, setConfirm, blocker, pending, save, remove, tx }} />
+    </section>
+  )
+}

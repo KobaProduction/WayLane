@@ -1,0 +1,245 @@
+import { useTranslation } from 'react-i18next'
+import { getAdminStatus, useGetAdmins, type AdminDetails, type AdministratorCounts } from '@/entities/administrator'
+import { DeleteAlertDialog, ResetUsersUsageConfirmationDialog, ToggleAdminStatusModal, useAdminBulkActions } from '@/features/admins'
+import { DataTable } from './data-table'
+import { setupColumns } from './columns'
+import { Filters, PaginationControls } from './filters'
+import { useEffect, useReducer, useState, useRef } from 'react'
+import { adminFiltersReducer, initialAdminFilters } from '../model/admin-filters'
+import { getAdminsPerPageLimitSize, setAdminsPerPageLimitSize } from '@/shared/lib/dashboardPreferenceStorage'
+import { useAdmin } from '@/entities/administrator'
+import { BulkActionItem, BulkActionsBar } from '@/shared/ui/bulk-actions-bar'
+import { BulkActionAlertDialog } from '@/shared/ui/bulk-action-alert-dialog'
+import { Power, PowerOff, RefreshCw, Trash2 } from 'lucide-react'
+import { hasPermission } from '@/entities/administrator'
+import type { AdminsResponse } from '@/shared/api/generated'
+
+interface AdminsTableProps {
+  onEdit: (admin: AdminDetails) => void
+  onDelete: (admin: AdminDetails) => void
+  onToggleStatus: (admin: AdminDetails) => void
+  onResetUsage: (admin: AdminDetails) => void
+  onTotalAdminsChange?: (counts: AdministratorCounts | null) => void
+}
+
+type BulkAdminActionType = 'delete' | 'reset' | 'disable' | 'enable'
+type AdminTableTranslation = ReturnType<typeof useTranslation>['t']
+
+const bulkActionCopy = {
+  delete: {
+    title: 'admins.bulkDeleteTitle', titleDefault: 'Delete Selected Admins',
+    prompt: 'admins.bulkDeletePrompt', promptDefault: 'Are you sure you want to delete {{count}} selected admins? This action cannot be undone.',
+    label: 'delete', icon: Trash2,
+  },
+  reset: {
+    title: 'admins.bulkResetTitle', titleDefault: 'Reset Usage for Selected Admins',
+    prompt: 'admins.bulkResetPrompt', promptDefault: 'Are you sure you want to reset usage for {{count}} selected admins?',
+    label: 'admins.reset', icon: RefreshCw,
+  },
+  enable: {
+    title: 'admins.bulkEnableTitle', titleDefault: 'Enable Selected Admins',
+    prompt: 'admins.bulkEnablePrompt', promptDefault: 'Are you sure you want to enable {{count}} selected admins?',
+    label: 'enable', icon: Power,
+  },
+  disable: {
+    title: 'admins.bulkDisableTitle', titleDefault: 'Disable Selected Admins',
+    prompt: 'admins.bulkDisablePrompt', promptDefault: 'Are you sure you want to disable {{count}} selected admins?',
+    label: 'disable', icon: PowerOff,
+  },
+} as const
+
+function useAdminTablePermissions() {
+  const { admin } = useAdmin()
+  const canUpdate = hasPermission(admin, 'admins', 'update')
+  const canDelete = hasPermission(admin, 'admins', 'delete')
+  const canReset = hasPermission(admin, 'admins', 'reset_usage')
+  return { canUpdate, canDelete, canReset, canSelect: canUpdate || canDelete || canReset, username: admin?.username }
+}
+
+function useAdminTablePaging() {
+  const [filters, dispatch] = useReducer(adminFiltersReducer, null, () => initialAdminFilters(getAdminsPerPageLimitSize()))
+  const [isChangingPage, setIsChangingPage] = useState(false)
+  const currentPage = Math.floor(filters.offset / filters.limit)
+  return {
+    filters, currentPage, isChangingPage, setIsChangingPage,
+    handleSearch: (username: string) => dispatch({ type: 'search', username }),
+    handleSort: (column: string, fromDropdown = false) => dispatch({ type: 'sort', column, fromDropdown }),
+    handlePageChange: (page: number) => {
+      if (page === currentPage || isChangingPage) return
+      setIsChangingPage(true)
+      dispatch({ type: 'page', page })
+    },
+    handleItemsPerPageChange: (limit: number) => {
+      dispatch({ type: 'resize', limit })
+      setAdminsPerPageLimitSize(limit.toString())
+    },
+  }
+}
+
+function useExposeAdminCounts(data: AdminsResponse | undefined, onChange: AdminsTableProps['onTotalAdminsChange']) {
+  useEffect(() => {
+    onChange?.(data ? { total: data.total, active: data.active, disabled: data.disabled, limited: data.limited } : null)
+  }, [data, onChange])
+}
+
+function useAdminTableData(paging: ReturnType<typeof useAdminTablePaging>, onCounts: AdminsTableProps['onTotalAdminsChange']) {
+  const { filters, isChangingPage, setIsChangingPage } = paging
+  const { data: response, isLoading, isFetching, refetch } = useGetAdmins(filters, {
+    query: { staleTime: 0, gcTime: 0, retry: 1 },
+  })
+  const admins = response?.admins || []
+  const first = useRef(true)
+  useExposeAdminCounts(response, onCounts)
+  useEffect(() => { if (admins && first.current) first.current = false }, [admins])
+  useEffect(() => {
+    if (!isFetching && isChangingPage) setIsChangingPage(false)
+  }, [isFetching, isChangingPage, setIsChangingPage])
+  const isCurrentlyLoading = isLoading || (isFetching && !response)
+  return {
+    admins, refetch, total: response?.total || 0,
+    isLoading: isCurrentlyLoading && first.current, isPageLoading: isChangingPage || (isFetching && !first.current),
+  }
+}
+
+function useAdminActionDialog(action: (admin: AdminDetails) => void) {
+  const [target, setTarget] = useState<AdminDetails | null>(null)
+  const [open, setOpen] = useState(false)
+  const choose = (admin: AdminDetails) => {
+    setTarget(admin)
+    setOpen(true)
+  }
+  const confirm = async () => {
+    if (!target) return
+    action(target)
+    setOpen(false)
+    setTarget(null)
+  }
+  return { target, open, setOpen, choose, confirm, close: () => setOpen(false) }
+}
+
+function useAdminRowActions(props: AdminsTableProps, permissions: ReturnType<typeof useAdminTablePermissions>) {
+  const remove = useAdminActionDialog(props.onDelete)
+  const status = useAdminActionDialog(props.onToggleStatus)
+  const reset = useAdminActionDialog(props.onResetUsage)
+  return {
+    remove, status, reset,
+    edit: permissions.canUpdate ? props.onEdit : undefined,
+    deleteAdmin: permissions.canDelete ? remove.choose : undefined,
+    toggleStatus: permissions.canUpdate ? status.choose : undefined,
+    resetUsage: permissions.canReset ? reset.choose : undefined,
+  }
+}
+
+function adminIds(admins: AdminDetails[]) {
+  return admins.map(admin => admin.id).filter((id): id is number => typeof id === 'number')
+}
+
+function useAdminSelection(admins: AdminDetails[]) {
+  const [usernames, setUsernames] = useState<string[]>([])
+  const [resetSelectionKey, setResetSelectionKey] = useState(0)
+  const selected = admins.filter(admin => usernames.includes(admin.username))
+  const enableEligible = selected.filter(admin => getAdminStatus(admin) === 'disabled')
+  const disableEligible = selected.filter(admin => getAdminStatus(admin) !== 'disabled')
+  const clearSelection = () => {
+    setResetSelectionKey(prev => prev + 1)
+    setUsernames([])
+  }
+  return {
+    setUsernames, resetSelectionKey, clearSelection, count: usernames.length,
+    enableCount: enableEligible.length, disableCount: disableEligible.length,
+    selectedAdminIds: adminIds(selected), selectedEnableEligibleIds: adminIds(enableEligible), selectedDisableEligibleIds: adminIds(disableEligible),
+  }
+}
+
+function toolbarBulkActions(
+  t: AdminTableTranslation, permissions: ReturnType<typeof useAdminTablePermissions>,
+  selection: ReturnType<typeof useAdminSelection>, choose: (action: BulkAdminActionType) => void,
+): BulkActionItem[] {
+  if (!selection.count) return []
+  const choices: BulkAdminActionType[] = []
+  if (permissions.canDelete) choices.push('delete')
+  if (permissions.canReset) choices.push('reset')
+  if (permissions.canUpdate && selection.disableCount > 0) choices.push('disable')
+  if (permissions.canUpdate && selection.enableCount > 0) choices.push('enable')
+  return choices.map(key => ({
+    key, label: t(bulkActionCopy[key].label), icon: bulkActionCopy[key].icon, onClick: () => choose(key),
+    ...(key === 'delete' ? { direct: true, destructive: true } : {}),
+  }))
+}
+
+function describeBulkAction(
+  action: BulkAdminActionType | null, t: AdminTableTranslation,
+  selection: ReturnType<typeof useAdminSelection>, mutations: ReturnType<typeof useAdminBulkActions>,
+) {
+  if (!action) return null
+  const copy = bulkActionCopy[action]
+  const requests = {
+    delete: { count: selection.count, run: mutations.handleBulkDelete, pending: mutations.bulkDeleteAdminsMutation.isPending },
+    reset: { count: selection.count, run: mutations.handleBulkResetUsage, pending: mutations.bulkResetAdminsUsageMutation.isPending },
+    enable: { count: selection.enableCount, run: mutations.handleBulkEnable, pending: mutations.bulkEnableAdminsMutation.isPending },
+    disable: { count: selection.disableCount, run: mutations.handleBulkDisable, pending: mutations.bulkDisableAdminsMutation.isPending },
+  }
+  const request = requests[action]
+  return {
+    title: t(copy.title, { defaultValue: copy.titleDefault }),
+    description: t(copy.prompt, { count: request.count, defaultValue: copy.promptDefault }),
+    actionLabel: t(copy.label), onConfirm: request.run, isPending: request.pending, destructive: action === 'delete',
+  }
+}
+
+function useAdminBulkToolbar(permissions: ReturnType<typeof useAdminTablePermissions>, selection: ReturnType<typeof useAdminSelection>) {
+  const { t } = useTranslation()
+  const [action, choose] = useState<BulkAdminActionType | null>(null)
+  const mutations = useAdminBulkActions({
+    ...selection,
+    onComplete: () => { selection.clearSelection(); choose(null) },
+  })
+  return {
+    actions: toolbarBulkActions(t, permissions, selection, choose),
+    dialog: describeBulkAction(action, t, selection, mutations),
+    close: (open: boolean) => choose(open ? action : null),
+  }
+}
+
+function AdminTableDialogs({ actions, bulk }: {
+  actions: ReturnType<typeof useAdminRowActions>; bulk: ReturnType<typeof useAdminBulkToolbar>
+}) {
+  const { remove, status, reset } = actions
+  return <>
+    {remove.target && <DeleteAlertDialog admin={remove.target} isOpen={remove.open} onClose={remove.close} onConfirm={remove.confirm} />}
+    {status.target && <ToggleAdminStatusModal admin={status.target} isOpen={status.open} onClose={status.close} onConfirm={status.confirm} />}
+    {reset.target && <ResetUsersUsageConfirmationDialog adminUsername={reset.target.username}
+      onConfirm={reset.confirm} isOpen={reset.open} onClose={reset.close} />}
+    {bulk.dialog && <BulkActionAlertDialog open onOpenChange={bulk.close} {...bulk.dialog} />}
+  </>
+}
+
+export default function AdminsTable(props: AdminsTableProps) {
+  const { t } = useTranslation()
+  const permissions = useAdminTablePermissions()
+  const paging = useAdminTablePaging()
+  const data = useAdminTableData(paging, props.onTotalAdminsChange)
+  const selection = useAdminSelection(data.admins)
+  const row = useAdminRowActions(props, permissions)
+  const bulk = useAdminBulkToolbar(permissions, selection)
+  const columns = setupColumns({
+    t, handleSort: paging.handleSort, filters: paging.filters, currentAdminUsername: permissions.username,
+    onEdit: row.edit, onDelete: row.deleteAdmin, toggleStatus: row.toggleStatus, onResetUsage: row.resetUsage,
+  })
+  const itemsPerPage = paging.filters.limit
+  return (
+    <div>
+      <Filters filters={paging.filters} onSearch={paging.handleSearch} handleSort={paging.handleSort} refetch={data.refetch} />
+      {permissions.canSelect && <BulkActionsBar selectedCount={selection.count} onClear={selection.clearSelection} actions={bulk.actions} />}
+      <DataTable columns={columns} data={data.admins} onEdit={row.edit} onDelete={row.deleteAdmin}
+        onToggleStatus={row.toggleStatus} onResetUsage={row.resetUsage}
+        onSelectionChange={permissions.canSelect ? selection.setUsernames : undefined}
+        resetSelectionKey={selection.resetSelectionKey} currentAdminUsername={permissions.username} enableSelection={permissions.canSelect}
+        setStatusToggleDialogOpen={row.status.setOpen} isLoading={data.isLoading} isFetching={data.isPageLoading} />
+      <PaginationControls currentPage={paging.currentPage} totalPages={Math.ceil(data.total / itemsPerPage)}
+        itemsPerPage={itemsPerPage} totalItems={data.total} isLoading={data.isPageLoading}
+        onPageChange={paging.handlePageChange} onItemsPerPageChange={paging.handleItemsPerPageChange} />
+      <AdminTableDialogs actions={row} bulk={bulk} />
+    </div>
+  )
+}

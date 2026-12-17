@@ -1,12 +1,12 @@
-import { ThemeProvider } from '@/app/providers/theme-provider'
+import { ThemeProvider } from '@/shared/lib/theme-provider'
 import { router } from '@/app/router'
-import { ErrorBoundary } from '@/components/layout/error-boundary'
+import { ErrorBoundary } from '@/app/routing/error-boundary'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from 'react-router'
-import { Toaster } from '@/components/ui/sonner'
-import { SidebarProvider } from '@/components/ui/sidebar'
-import '@/lib/dayjs'
-import { queryClient } from '@/utils/query-client'
+import { Toaster } from '@/shared/ui/sonner'
+import { SidebarProvider } from '@/shared/ui/sidebar'
+import '@/shared/lib/dayjs'
+import { queryClient } from '@/shared/lib/query-client'
 
 export default function App() {
   return (
