@@ -26,6 +26,30 @@ FastAPI на `127.0.0.1:8321` и Vite на приватном IP рабочег�
 Playwright. Это адрес частной сети Server workspace, а не гарантированно
 доступный адрес физической LAN.
 
+### Параллельные Git worktree
+
+По умолчанию локальная среда использует Backend `127.0.0.1:8321` и Frontend
+`<приватный IP>:5174`. Если эти порты заняты **другим** checkout, не
+останавливайте его процессы. Укажите два свободных непривилегированных порта
+при каждом обращении к запускателю нужного worktree:
+
+```sh
+export WAYLANE_LOCAL_DEV_BACKEND_PORT=8431
+export WAYLANE_LOCAL_DEV_FRONTEND_PORT=5281
+python3 scripts/local-dev/manage.py up
+python3 scripts/local-dev/manage.py check
+python3 scripts/local-dev/manage.py status
+# По окончании проверки — остановить только собственные процессы:
+python3 scripts/local-dev/manage.py down
+```
+
+Порты должны быть каноническими десятичными числами `1024..65535`, разными
+для Backend и Frontend. API-прокси Vite разрешает **только** явно выбранный
+`http://127.0.0.1:<порт>`; сторонние, DEV/PROD и wildcard targets
+отклоняются. Данные, ключи и PID хранятся отдельно в игнорируемом Git
+`.runtime/local-dev` именно этого worktree. Запускатель не перехватывает
+чужие порты или чужие PID.
+
 **Логин:** `waylane_local_admin`. **Пароль:** вывод команды `credentials`.
 Пароль генерируется единожды при первой инициализации, хранится в
 `.runtime/local-dev/owner-credentials.json` с правами `0600` и не меняется

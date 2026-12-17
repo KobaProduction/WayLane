@@ -28,6 +28,7 @@ class CoreBase(BaseModel):
 
 
 class CoreCreate(CoreBase):
+    expected_revision: int | None = Field(default=None, ge=1)
     name: str | None = Field(max_length=256, default=None)
     type: CoreType | None = Field(default=None)
     exclude_inbound_tags: set | None = Field(default=None)
@@ -46,6 +47,7 @@ class CoreCreate(CoreBase):
 
 class CoreResponse(CoreBase):
     id: int
+    revision: int = 1
     sort_order: int = 0
     created_at: AwareDatetime
 

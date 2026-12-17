@@ -1,0 +1,29 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "vcs": {
+    "enabled": false
+  },
+  "files": {
+    "includes": [
+      "src/**/*.{js,jsx,ts,tsx,cjs,mjs,cts,mts}",
+      "!src/service/api/**",
+      "!src/**/__tests__/**",
+      "!src/**/*.{test,spec,test-support}.{js,jsx,ts,tsx,cjs,mjs,cts,mts}"
+    ],
+    "maxSize": 10485760
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "none",
+      "complexity": {
+        "noExcessiveCognitiveComplexity": {
+          "level": "error",
+          "options": {
+            "maxAllowedComplexity": 15
+          }
+        }
+      }
+    }
+  }
+}

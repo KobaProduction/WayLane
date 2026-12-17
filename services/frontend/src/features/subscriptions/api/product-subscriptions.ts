@@ -1,0 +1,26 @@
+import { fetcher } from '@/shared/api/http'
+import type {
+  ProductDeviceList, ProductSubscription, ProductSubscriptionCreate, ProductSubscriptionList, SubscriptionBatchAction,
+  SubscriptionBatchResult, SubscriptionGroups, SubscriptionLink,
+} from '../model/product-subscriptions'
+
+export const PRODUCT_SUBSCRIPTIONS = ['waylane-product-subscriptions'] as const
+export const PRODUCT_SUBSCRIPTION_GROUPS = ['waylane-subscription-groups'] as const
+export const PRODUCT_SUBSCRIPTION_DEVICES = ['waylane-product-subscription-devices'] as const
+
+export const getProductSubscriptions = (limit: number, offset: number) =>
+  fetcher<ProductSubscriptionList>(`/api/subscriptions?limit=${limit}&offset=${offset}`)
+export const getSubscriptionGroups = () => fetcher<SubscriptionGroups>('/api/groups?limit=100&offset=0')
+export const getProductSubscriptionDevices = (uuid: string) => fetcher<ProductDeviceList>(`/api/subscriptions/${uuid}/devices`)
+export const createProductSubscription = (data: ProductSubscriptionCreate) =>
+  fetcher<ProductSubscription>('/api/subscriptions', { method: 'POST', body: data })
+export const rotateSubscriptionAccess = (item: ProductSubscription) =>
+  fetcher<SubscriptionLink>(`/api/subscriptions/${item.uuid}/rotate-access`, { method: 'POST' })
+export const deleteProductSubscriptionDevice = ({ subscription, hwid }: { subscription: ProductSubscription; hwid: string }) =>
+  fetcher(`/api/subscriptions/${subscription.uuid}/devices/${encodeURIComponent(hwid)}`, { method: 'DELETE' })
+export const resetProductSubscriptionDevices = (item: ProductSubscription) =>
+  fetcher(`/api/subscriptions/${item.uuid}/devices/reset`, { method: 'POST' })
+export const batchProductSubscriptions = ({ action, uuids }: { action: SubscriptionBatchAction; uuids: string[] }) =>
+  fetcher<SubscriptionBatchResult>(`/api/subscriptions/bulk/${action}`, { method: 'POST', body: { uuids } })
+export const getProductSubscriptionLink = (item: ProductSubscription) =>
+  fetcher<SubscriptionLink>(`/api/subscriptions/${item.uuid}/link`)

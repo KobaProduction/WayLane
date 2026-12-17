@@ -36,14 +36,16 @@ type blazeProfile struct {
 }
 
 type blazeProfileJournal struct {
-	Revision         int      `json:"revision"`
-	Hash             string   `json:"hash"`
-	Status           string   `json:"status"`
-	ErrorCode        string   `json:"error_code,omitempty"`
-	Epoch            string   `json:"epoch,omitempty"`
-	NativeGeneration uint64   `json:"native_generation,omitempty"`
-	Protocols        []string `json:"protocols,omitempty"`
-	NativeConfig     bool     `json:"native_config,omitempty"`
+	Revision            int      `json:"revision"`
+	Hash                string   `json:"hash"`
+	Status              string   `json:"status"`
+	ErrorCode           string   `json:"error_code,omitempty"`
+	Epoch               string   `json:"epoch,omitempty"`
+	NativeGeneration    uint64   `json:"native_generation,omitempty"`
+	Protocols           []string `json:"protocols,omitempty"`
+	NativeConfig        bool     `json:"native_config,omitempty"`
+	DocumentV1          bool     `json:"document_v1,omitempty"`
+	ConfirmedGeneration uint64   `json:"confirmed_generation,omitempty"`
 }
 
 type blazeProfileEngine interface {
@@ -225,7 +227,22 @@ func (r *blazeChildRuntime) CheckProfile(ctx context.Context, generation int, im
 	return err
 }
 
+func documentBlazeEnvelope(message *controlEnvelope) bool {
+	if message == nil || message.Payload == nil {
+		return false
+	}
+	_, hasDocument := message.Payload.GetFields()["document"]
+	return hasDocument
+}
+
 func (d *blazeCoreDriver) ApplyProfile(ctx context.Context, message *controlEnvelope) map[string]any {
+	if documentBlazeEnvelope(message) {
+		return d.applyDocumentProfile(ctx, message)
+	}
+	return d.applyLegacyProfile(ctx, message)
+}
+
+func (d *blazeCoreDriver) applyLegacyProfile(ctx context.Context, message *controlEnvelope) map[string]any {
 	p, err := decodeBlazeProfile(message)
 	if err != nil {
 		// If the revision itself is malformed, no receipt can be correlated.
@@ -258,6 +275,9 @@ func (d *blazeCoreDriver) ApplyProfile(ctx context.Context, message *controlEnve
 	j, err := readBlazeProfileJournal(base)
 	if err != nil {
 		return blazeProfileFailure(p.Revision, "profile_unavailable")
+	}
+	if j.DocumentV1 {
+		return blazeProfileFailure(p.Revision, "profile_recovery_required")
 	}
 	if j.NativeConfig && p.NativeEntries == nil {
 		return blazeProfileFailure(p.Revision, "invalid_profile")
@@ -339,6 +359,310 @@ func (d *blazeCoreDriver) ApplyProfile(ctx context.Context, message *controlEnve
 		(errors.Is(applyErr, errBlazeRejected) || errors.Is(applyErr, errBlazeConflict)) &&
 		observeErr == nil && observed.Epoch == current.Epoch && *observed.Generation == *current.Generation {
 		code = "profile_rejected"
+	}
+	j.Status = "error"
+	j.ErrorCode = code
+	if saveBlazeProfileJournal(base, j) != nil {
+		return blazeProfileFailure(p.Revision, "profile_uncertain")
+	}
+	return blazeProfileFailure(p.Revision, code)
+}
+
+type blazeDocumentProfile struct {
+	AllowSwap       bool           `json:"allow_swap,omitempty"`
+	OperationID     string         `json:"operation_id,omitempty"`
+	ExpectedMode    string         `json:"expected_mode,omitempty"`
+	ExpectedEpoch   string         `json:"expected_epoch,omitempty"`
+	ExpectedRuntime string         `json:"expected_runtime,omitempty"`
+	Revision        int            `json:"revision"`
+	Host            *string        `json:"host"`
+	Ports           map[string]int `json:"ports"`
+	Certificate     string         `json:"certificate,omitempty"`
+	PrivateKey      string         `json:"private_key,omitempty"`
+	Document        map[string]any `json:"document"`
+}
+
+func decodeBlazeDocumentProfile(message *controlEnvelope) (blazeDocumentProfile, error) {
+	var p blazeDocumentProfile
+	if message == nil || message.Kind != blazeProfileKind || (message.Operation != "reload" && message.Operation != "check") ||
+		message.CoreID != blazeCoreID || message.Generation == 0 || message.Generation > blazeMaxGeneration || message.Payload == nil {
+		return p, errors.New("invalid BlazeCore profile envelope")
+	}
+	raw, err := json.Marshal(message.Payload.AsMap())
+	if err != nil || len(raw) > 192000 {
+		return p, errors.New("invalid BlazeCore profile payload")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err = decoder.Decode(&p); err != nil || p.Revision < 1 || p.Revision > blazeMaxGeneration || p.Ports == nil || len(p.Ports) > 3 {
+		return p, errors.New("invalid BlazeCore profile")
+	}
+	var trailing any
+	if err = decoder.Decode(&trailing); err != io.EOF {
+		return p, errors.New("invalid BlazeCore profile")
+	}
+	if err := validateBlazeDocument(p.Document, p.Ports); err != nil {
+		return p, err
+	}
+	if len(p.Ports) == 0 {
+		if p.Host != nil || p.Certificate != "" || p.PrivateKey != "" {
+			return p, errors.New("disabled profile contains TLS material")
+		}
+		return p, nil
+	}
+	if p.Host == nil || !blazeDNSName(*p.Host) || len(p.Certificate) > 65536 || len(p.PrivateKey) > 16384 {
+		return p, errors.New("invalid BlazeCore TLS parameters")
+	}
+	cert, err := tls.X509KeyPair([]byte(p.Certificate), []byte(p.PrivateKey))
+	if err != nil || len(cert.Certificate) == 0 {
+		return p, errors.New("invalid BlazeCore TLS pair")
+	}
+	leaf, err := x509.ParseCertificate(cert.Certificate[0])
+	now := time.Now()
+	if err != nil || leaf.VerifyHostname(*p.Host) != nil || now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
+		return p, errors.New("BlazeCore TLS hostname or validity mismatch")
+	}
+	seen := map[int]bool{}
+	for proto, port := range p.Ports {
+		if (proto != "vless" && proto != "vmess" && proto != "trojan") || port < 1024 || port > 65535 || seen[port] {
+			return p, errors.New("invalid BlazeCore managed port")
+		}
+		seen[port] = true
+	}
+	return p, nil
+}
+
+func materializeBlazeDocumentProfile(p blazeDocumentProfile, secret string) ([]byte, error) {
+	raw, err := blazeManagedDocumentConfig(blazeContainerSocketDir, secret)
+	if err != nil {
+		return nil, err
+	}
+	var doc map[string]any
+	if err := validateBlazeDocument(p.Document, p.Ports); err != nil {
+		return nil, err
+	}
+	if err = json.Unmarshal(raw, &doc); err != nil {
+		return nil, err
+	}
+	if len(p.Ports) == 0 {
+		return mergeBlazeDocument(doc, p.Document)
+	}
+	doc["certificates"] = map[string]any{
+		"waylane-public-cert": map[string]any{"type": "pem", "data": p.Certificate},
+		"waylane-public-key":  map[string]any{"type": "pem", "data": p.PrivateKey},
+	}
+	for _, protocol := range []string{"vless", "vmess", "trojan"} {
+		port, ok := p.Ports[protocol]
+		if !ok {
+			continue
+		}
+		inner := map[string]any{"type": protocol, "managed_users": true}
+		switch protocol {
+		case "vless":
+			inner["udp_enabled"] = false
+		case "vmess":
+			inner["cipher"] = "any"
+			inner["udp_enabled"] = false
+		}
+		nativeMap(doc["inbounds"])["waylane-public-"+protocol] = map[string]any{
+			"routing": "waylane-direct", "listen": fmt.Sprintf("0.0.0.0:%d", port), "transport": "tcp",
+			"protocol": map[string]any{"type": "tls", "tls_targets": map[string]any{
+				*p.Host: map[string]any{"cert": "waylane-public-cert", "key": "waylane-public-key", "protocol": inner},
+			}},
+		}
+	}
+	return mergeBlazeDocument(doc, p.Document)
+}
+
+func (d *blazeCoreDriver) applyDocumentProfile(ctx context.Context, message *controlEnvelope) map[string]any {
+	p, err := decodeBlazeDocumentProfile(message)
+	if err != nil {
+		// If the revision itself is malformed, no receipt can be correlated.
+		if p.Revision < 1 || p.Revision > blazeMaxGeneration {
+			return nil
+		}
+		return blazeProfileFailure(p.Revision, "invalid_profile")
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	state, m, err := d.accessTarget(ctx)
+	if err != nil || uint64(state.AppliedGeneration) != message.Generation {
+		return blazeProfileFailure(p.Revision, "profile_unavailable")
+	}
+	engine, ok := d.engine.(blazeProfileEngine)
+	if !ok {
+		return blazeProfileFailure(p.Revision, "profile_unavailable")
+	}
+	base := filepath.Join(d.stateDir, "blazecore", fmt.Sprintf("g-%d", state.AppliedGeneration))
+	configDir := filepath.Join(base, "config")
+	if blazePrivateSubdir(base) != nil || blazePrivateSubdir(configDir) != nil {
+		return blazeProfileFailure(p.Revision, "profile_unavailable")
+	}
+	candidate, err := materializeBlazeDocumentProfile(p, m.secret)
+	if err != nil {
+		return blazeProfileFailure(p.Revision, "invalid_profile")
+	}
+	digest := sha256.Sum256(candidate)
+	hash := hex.EncodeToString(digest[:])
+	j, err := readBlazeProfileJournal(base)
+	if err != nil {
+		return blazeProfileFailure(p.Revision, "profile_unavailable")
+	}
+	if p.Revision < j.Revision {
+		return blazeProfileFailure(p.Revision, "stale_profile")
+	}
+	if p.Revision == j.Revision && j.Hash != hash {
+		return blazeProfileFailure(p.Revision, "profile_conflict")
+	}
+	current, err := m.Runtime(ctx)
+	if err != nil {
+		return blazeProfileFailure(p.Revision, "profile_unavailable")
+	}
+	activePath := filepath.Join(configDir, "config.json")
+	previous, err := readBlazePrivateFile(activePath, 192000)
+	if err != nil {
+		return blazeProfileFailure(p.Revision, "profile_unavailable")
+	}
+	if j.ErrorCode == "profile_recovery_required" {
+		return blazeProfileFailure(p.Revision, "profile_recovery_required")
+	}
+	if j.Status == "pending" || j.ErrorCode == "profile_uncertain" {
+		// A durable acknowledgement proves which candidate is in memory.
+		// An increment alone cannot identify the writer after a timeout.
+		if !j.DocumentV1 || p.Revision != j.Revision || j.Hash != hash || j.ConfirmedGeneration == 0 ||
+			current.Epoch != j.Epoch || *current.Generation != j.ConfirmedGeneration {
+			return blazeProfileFailure(p.Revision, "profile_uncertain")
+		}
+		if !bytes.Equal(previous, candidate) && writeBlazePrivate(activePath, candidate) != nil {
+			return blazeProfileFailure(p.Revision, "profile_uncertain")
+		}
+		j.NativeGeneration = j.ConfirmedGeneration
+		j.Status = "applied"
+		j.ErrorCode = ""
+		previous = candidate
+	}
+	if p.Revision == j.Revision {
+		if !j.DocumentV1 {
+			return blazeProfileFailure(p.Revision, "profile_conflict")
+		}
+		if j.Status != "applied" {
+			return blazeProfileFailure(p.Revision, j.ErrorCode)
+		}
+		if !bytes.Equal(previous, candidate) ||
+			(current.Epoch == j.Epoch && *current.Generation != j.NativeGeneration) {
+			return blazeProfileFailure(p.Revision, "profile_uncertain")
+		}
+		// After process restart the same persisted config is loaded; the
+		// new native epoch is reported only after readiness.
+		j.Epoch = current.Epoch
+		j.NativeGeneration = *current.Generation
+		if saveBlazeProfileJournal(base, j) != nil {
+			return blazeProfileFailure(p.Revision, "profile_uncertain")
+		}
+		return blazeProfileSuccess(p.Revision, current)
+	}
+	check := message.Operation == "check"
+	if !blazeUUID.MatchString(p.OperationID) || (!check && p.ExpectedMode != "swap" && p.ExpectedMode != "unchanged") {
+		return blazeProfileFailure(p.Revision, "invalid_profile")
+	}
+	if check && !p.AllowSwap {
+		return blazeProfileFailure(p.Revision, "profile_restart_required")
+	}
+	if !check && (p.ExpectedEpoch != current.Epoch || p.ExpectedRuntime != strconv.FormatUint(*current.Generation, 10)) {
+		return blazeProfileFailure(p.Revision, "stale_profile")
+	}
+	// The driver may understand the wire format even when the running Core
+	// uses a legacy config. Require the authenticated candidate dry-run before
+	// staging a document or claiming that it can be changed without restart.
+	swap, err := m.prepareSwap(ctx, current, candidate)
+	if err != nil {
+		return blazeProfileFailure(p.Revision, blazeSwapFailure(err))
+	}
+	if swap == nil {
+		if !check {
+			return blazeProfileFailure(p.Revision, "stale_profile")
+		}
+		return blazeProfileFailure(p.Revision, "profile_restart_required")
+	}
+	if j.Status == "applied" {
+		oldHash := sha256.Sum256(previous)
+		if j.Hash != hex.EncodeToString(oldHash[:]) || (current.Epoch == j.Epoch && *current.Generation != j.NativeGeneration) {
+			return blazeProfileFailure(p.Revision, "profile_uncertain")
+		}
+		if current.Epoch == j.Epoch {
+			if bytes.Equal(previous, candidate) {
+				if check {
+					return blazePlanReceipt(current, "unchanged", previous, candidate)
+				}
+				if p.ExpectedMode != "" && p.ExpectedMode != "unchanged" {
+					return blazeProfileFailure(p.Revision, "stale_profile")
+				}
+				j.Revision = p.Revision
+				if saveBlazeProfileJournal(base, j) != nil {
+					return blazeProfileFailure(p.Revision, "profile_uncertain")
+				}
+				return blazeProfileSuccess(p.Revision, current)
+			}
+		}
+	}
+	staged := filepath.Join(configDir, "candidate.json")
+	if writeBlazePrivate(staged, candidate) != nil {
+		return blazeProfileFailure(p.Revision, "profile_unavailable")
+	}
+	defer os.Remove(staged)
+	if engine.CheckProfile(ctx, state.AppliedGeneration, state.Image) != nil {
+		return blazeProfileFailure(p.Revision, "profile_preflight")
+	}
+	const mode = "swap"
+	if check {
+		return blazePlanReceipt(current, mode, previous, candidate)
+	}
+	if p.ExpectedMode != "" && mode != p.ExpectedMode {
+		return blazeProfileFailure(p.Revision, "stale_profile")
+	}
+	confirmed, confirmErr := m.Runtime(ctx)
+	if confirmErr != nil || confirmed.Epoch != current.Epoch || *confirmed.Generation != *current.Generation {
+		return blazeProfileFailure(p.Revision, "stale_profile")
+	}
+	j = blazeProfileJournal{Revision: p.Revision, Hash: hash, Status: "pending", Epoch: current.Epoch,
+		NativeGeneration: *current.Generation, NativeConfig: true, DocumentV1: true}
+	for _, protocol := range []string{"vless", "vmess", "trojan"} {
+		if _, ok := p.Ports[protocol]; ok {
+			j.Protocols = append(j.Protocols, protocol)
+		}
+	}
+	if writeBlazePrivate(filepath.Join(base, "previous.json"), previous) != nil || saveBlazeProfileJournal(base, j) != nil {
+		return blazeProfileFailure(p.Revision, "profile_unavailable")
+	}
+	applied, applyErr := m.swap(ctx, swap)
+	if applyErr == nil {
+		j.ConfirmedGeneration = applied
+		if saveBlazeProfileJournal(base, j) != nil {
+			return blazeProfileFailure(p.Revision, "profile_uncertain")
+		}
+	}
+	observed, observeErr := m.Runtime(ctx)
+	if applyErr == nil && observeErr == nil && observed.Epoch == current.Epoch && *observed.Generation == applied {
+		if writeBlazePrivate(activePath, candidate) != nil {
+			return blazeProfileFailure(p.Revision, "profile_uncertain")
+		}
+		j.Status = "applied"
+		j.Epoch = observed.Epoch
+		j.NativeGeneration = applied
+		if saveBlazeProfileJournal(base, j) != nil {
+			return blazeProfileFailure(p.Revision, "profile_uncertain")
+		}
+		return blazeProfileSuccess(p.Revision, observed)
+	}
+	// Never overwrite the file on an ambiguous transport failure. A successful
+	// activation may have lost its response. Only a confirmed rejection with
+	// unchanged process and generation permits restoration.
+	code := "profile_uncertain"
+	if (errors.Is(applyErr, errBlazeRejected) || errors.Is(applyErr, errBlazeConflict)) &&
+		observeErr == nil && observed.Epoch == current.Epoch && *observed.Generation == *current.Generation {
+		code = blazeSwapFailure(applyErr)
+	} else if errors.Is(applyErr, errBlazeRejected) && observeErr != nil {
+		code = "profile_recovery_required"
 	}
 	j.Status = "error"
 	j.ErrorCode = code

@@ -20,9 +20,11 @@ from app.node_blazecore_native import decode_native_entries
 from app.operation.tls_presets import decrypt_private_key, validate_certificate_pair
 
 BLAZE_PROFILE_CAPABILITY = "blazecore.profile.v1"
+BLAZE_SWAP_CAPABILITY = "blazecore.swap.v1"
 PROFILE_PROTOCOLS = ("vless", "vmess", "trojan")
 PROFILE_ERRORS = frozenset({"invalid_profile", "stale_profile", "profile_conflict", "profile_unavailable",
-                            "profile_preflight", "profile_rejected", "profile_uncertain"})
+                            "profile_preflight", "profile_rejected", "profile_uncertain",
+                            "profile_recovery_required", "profile_restart_required"})
 Port = Annotated[int, Field(strict=True, ge=1024, le=65535)]
 _HOST_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
@@ -84,17 +86,44 @@ async def load_certificate(db: AsyncSession, preset_id: str, host: str) -> tuple
     return dict(row), key
 
 
-async def profile_payload(db: AsyncSession, row: dict) -> dict:
+async def _profile_base(db: AsyncSession, row: dict) -> dict:
     body = {"revision": row["revision"], "host": row["host"], "ports": row["ports"]}
     if row["ports"]:
         cert, key = await load_certificate(db, row["preset_id"], row["host"])
         if cert["revision"] != row["certificate_revision"]:
             raise ValueError("TLS preset revision changed; reapply profile")
         body.update(certificate=cert["certificate_pem"], private_key=key)
-    body["native_entries"] = decode_native_entries(row.get("encrypted_native_config"))
+    return body
+
+
+def _bounded_payload(body: dict) -> dict:
     if len(json.dumps(body, separators=(",", ":")).encode()) > 170_000:
         raise ValueError("Native profile exceeds wire limit")
     return body
+
+
+async def profile_payload(db: AsyncSession, row: dict) -> dict:
+    """Existing native-entry transport. A confirmed v1 configuration must never downgrade."""
+    from app.core_configs_catalog.document import is_document_source
+
+    ciphertext = row.get("encrypted_native_config")
+    if is_document_source(ciphertext):
+        raise ValueError("Saved profile requires a confirmed document operation")
+    body = await _profile_base(db, row)
+    body["native_entries"] = decode_native_entries(ciphertext)
+    return _bounded_payload(body)
+
+
+async def document_profile_payload(db: AsyncSession, row: dict) -> dict:
+    """Exact candidate for an explicitly negotiated, revision-pinned operation."""
+    from app.core_configs_catalog.document import is_document_source, read_source
+
+    ciphertext = row.get("encrypted_native_config")
+    if not is_document_source(ciphertext):
+        raise ValueError("A tagged BlazeCore document is required")
+    body = await _profile_base(db, row)
+    body["document"] = read_source(ciphertext)["document"]
+    return _bounded_payload(body)
 
 
 def public_profile(row: dict | None) -> dict:

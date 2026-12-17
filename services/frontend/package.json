@@ -9,6 +9,8 @@
     "dev": "vite dev",
     "build": "vite build",
     "typecheck": "tsc -b",
+    "lint:architecture": "node scripts/lint-architecture.mjs",
+    "lint:quality": "node scripts/lint-quality.mjs",
     "preview": "vite preview",
     "gen:api": "orval",
     "wait-port": "wait-port http://localhost:$UVICORN_PORT/openapi.json",
@@ -95,6 +97,7 @@
     "zustand": "^5.0.15"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.6",
     "@react-router/dev": "^7.18.2",
     "@react-router/fs-routes": "^7.18.2",
     "@svgr/webpack": "^8.1.0",

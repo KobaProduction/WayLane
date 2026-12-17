@@ -160,7 +160,7 @@ func controlTelemetryPayload(state string) (map[string]any, error) {
 		capabilities = append(capabilities, "awg.protobuf.binary", "awg.peer.endpoint.v1")
 	}
 	if blazeDriverSupported() {
-		capabilities = append(capabilities, blazeCapability, blazeManagementCapability, blazeAccessCapability, blazeProfileCapability, blazeReleaseSelectionCapability, blazeNativeCapability)
+		capabilities = append(capabilities, blazeCapability, blazeManagementCapability, blazeAccessCapability, blazeProfileCapability, blazeReleaseSelectionCapability, blazeNativeCapability, blazeDocumentCapability, blazeSwapCapability)
 	}
 	check, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
@@ -266,6 +266,7 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 	var blazeAccessNegotiated atomic.Bool
 	var blazeProfileNegotiated atomic.Bool
 	var blazeNativeNegotiated atomic.Bool
+	var blazeDocumentNegotiated atomic.Bool
 	sendBlazeAccess := func() error {
 		if !blazeAccessNegotiated.Load() {
 			return nil
@@ -348,6 +349,8 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 			supported := false
 			profiles := false
 			native := false
+			document := false
+			swap := false
 			if reply.Payload != nil {
 				for _, capability := range reply.Payload.GetFields()["server_capabilities"].GetListValue().GetValues() {
 					if capability.GetStringValue() == blazeAccessCapability {
@@ -359,11 +362,18 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 					if capability.GetStringValue() == blazeNativeCapability {
 						native = true
 					}
+					if capability.GetStringValue() == blazeDocumentCapability {
+						document = true
+					}
+					if capability.GetStringValue() == blazeSwapCapability {
+						swap = true
+					}
 				}
 			}
 			blazeAccessNegotiated.Store(supported)
 			blazeProfileNegotiated.Store(supported && profiles)
 			blazeNativeNegotiated.Store(supported && profiles && native)
+			blazeDocumentNegotiated.Store(supported && profiles && document && swap)
 			if err := sendTelemetry(); err != nil {
 				return err
 			}
@@ -429,6 +439,10 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 				_ = send(message)
 			}
 		case blazeProfileKind:
+			documentEnvelope := documentBlazeEnvelope(reply)
+			if documentEnvelope && !blazeDocumentNegotiated.Load() {
+				return errors.New("BlazeCore document swap was not negotiated")
+			}
 			if reply.Payload != nil && reply.Payload.GetFields()["native_entries"] != nil && !blazeNativeNegotiated.Load() {
 				return errors.New("BlazeCore native config was not negotiated")
 			}
@@ -445,7 +459,12 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 			if receipt == nil {
 				return errors.New("invalid BlazeCore profile revision")
 			}
-			result, err := newControlMessage(ident.UUID, blazeProfileResultKind, blazeCoreID, reply.Generation, receipt)
+			resultKind := blazeProfileResultKind
+			if documentEnvelope && reply.Operation == "check" {
+				resultKind = "blazecore_plan_result"
+				receipt["operation_id"] = reply.Payload.GetFields()["operation_id"].GetStringValue()
+			}
+			result, err := newControlMessage(ident.UUID, resultKind, blazeCoreID, reply.Generation, receipt)
 			if err != nil {
 				return err
 			}

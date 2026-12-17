@@ -2,7 +2,7 @@ from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import begin_immediate_if_sqlite
-from app.db.models import CoreConfig, Node
+from app.db.models import CoreConfig, CoreType, Node
 from app.models.core import (
     CoreCreate,
     CoreListQuery,
@@ -63,6 +63,10 @@ async def create_core_config(db: AsyncSession, core_config: CoreCreate) -> CoreC
     return db_core_config
 
 
+class CoreRevisionConflict(Exception):
+    """The saved configuration changed since the editor loaded it."""
+
+
 async def modify_core_config(
     db: AsyncSession, db_core_config: CoreConfig, modified_core_config: CoreCreate
 ) -> CoreConfig:
@@ -77,10 +81,23 @@ async def modify_core_config(
     Returns:
         CoreConfig: The updated CoreConfig object.
     """
-    core_data = modified_core_config.model_dump(exclude_none=True)
+    from app.db.editor_history import remember
 
-    for key, value in core_data.items():
-        setattr(db_core_config, key, value)
+    previous = {"name": db_core_config.name, "config": db_core_config.config,
+                "exclude_inbound_tags": sorted(db_core_config.exclude_inbound_tags or []),
+                "fallbacks_inbound_tags": sorted(db_core_config.fallbacks_inbound_tags or [])}
+    core_data = modified_core_config.model_dump(exclude_none=True, exclude={"expected_revision"})
+    expected = modified_core_config.expected_revision or db_core_config.revision
+    if expected != db_core_config.revision:
+        raise CoreRevisionConflict
+    result = await db.execute(update(CoreConfig).where(
+        CoreConfig.id == db_core_config.id, CoreConfig.revision == expected,
+    ).values(**core_data, revision=expected + 1).execution_options(synchronize_session=False))
+    if result.rowcount != 1:
+        await db.rollback()
+        raise CoreRevisionConflict
+    if db_core_config.type in (None, CoreType.xray):
+        await remember(db, db_core_config.id, expected, previous)
 
     await db.commit()
     await db.refresh(db_core_config)

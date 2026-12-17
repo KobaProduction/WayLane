@@ -225,8 +225,12 @@ class CoreOperation(BaseOperation):
         except Exception as e:
             await self.raise_error(message=e, code=400, db=db)
         await self._validate_wireguard_subnet(db, modified_core, exclude_core_id=db_core.id)
+        from app.db.crud.core import CoreRevisionConflict
+
         try:
             db_core = await modify_core_config(db, db_core, modified_core)
+        except CoreRevisionConflict:
+            await self.raise_error(message="Core configuration changed; reload before saving", code=409, db=db)
         except Exception as e:
             await self.raise_error(message=e, code=400, db=db)
 

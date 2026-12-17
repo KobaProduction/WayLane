@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+BACKEND_PORT="${WAYLANE_LOCAL_DEV_BACKEND_PORT:-8321}"
+[[ "$BACKEND_PORT" =~ ^[1-9][0-9]{3,4}$ ]] &&
+  (( BACKEND_PORT >= 1024 && BACKEND_PORT <= 65535 )) || {
+  echo "Invalid private backend port" >&2
+  exit 2
+}
 # Only the repository-owned local SQLite database is accepted.
 RUNTIME="$ROOT/.runtime/local-dev"
 [[ ! -L "$ROOT/.runtime" && ! -L "$RUNTIME" ]] || { echo "Symlinked runtime refused" >&2; exit 2; }
@@ -30,4 +36,4 @@ fi
 export WAYLANE_TLS_SECRET_KEY="$(< "$VAULT_FILE")"
 # Run the actual application lifespan, including local scheduler and service
 # initialization; only synthetic local data and loopback backend are available.
-exec .venv/bin/uvicorn app.app_factory:create_app --factory --host 127.0.0.1 --port 8321 --no-access-log --lifespan on
+exec .venv/bin/uvicorn app.app_factory:create_app --factory --host 127.0.0.1 --port "$BACKEND_PORT" --no-access-log --lifespan on

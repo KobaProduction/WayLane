@@ -1,6 +1,6 @@
 import App from '@/app/App'
-import { installChunkLoadRecovery } from '@/utils/chunk-recovery'
-import { installBrowserDiagnostics } from '@/features/telemetry/browser-diagnostics'
+import { installChunkLoadRecovery } from '@/shared/lib/chunk-recovery'
+import { installBrowserDiagnostics } from '@/shared/lib/browser-diagnostics'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 

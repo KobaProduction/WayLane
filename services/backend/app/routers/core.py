@@ -1,6 +1,12 @@
-from fastapi import APIRouter, Depends, status
+from typing import Literal
+from uuid import UUID
 
-from app.db import AsyncSession, get_db
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
+from app.db import AsyncSession, editor_history, get_db
+from app.db.models import CoreConfig, CoreType
 from app.models.admin import AdminDetails
 from app.models.core import (
     BulkCoreSelection,
@@ -118,6 +124,103 @@ async def get_cores_simple(
 ):
     """Get lightweight core list with only id and name"""
     return await core_operator.get_cores_simple(db=db, query=query)
+
+
+@router.get("s/history/{engine}/{identifier}")
+async def editor_versions(
+    engine: Literal["xray", "blazecore"], identifier: str,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "read")),
+    __: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    return await editor_history.versions(db, f"{engine}:{identifier}")
+
+
+@router.get("s/history/{engine}/{identifier}/{revision}/draft")
+async def editor_version_draft(
+    engine: Literal["xray", "blazecore"], identifier: str, revision: int,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "read")),
+    __: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    archived = await editor_history.snapshot(db, f"{engine}:{identifier}", revision)
+    if not archived:
+        raise HTTPException(404, "Revision unavailable")
+    if engine == "blazecore":
+        # The encrypted graph never leaves the server. Preview resolves the selected revision.
+        return {"name": archived["name"]}
+    return archived
+
+
+@router.post("s/history/{engine}/{identifier}/{revision}/restore")
+async def restore_editor_version(
+    engine: Literal["xray", "blazecore"], identifier: str, revision: int,
+    expected_revision: int = Query(ge=1),
+    db: AsyncSession = Depends(get_db),
+    admin: AdminDetails = Depends(require_permission("cores", "update")),
+    _: AdminDetails = Depends(require_permission("cores", "read")),
+):
+    """Restore document content only. Keep current bindings and never deploy implicitly."""
+    from app.core_configs_catalog import application, repository
+
+    try:
+        archived = await editor_history.snapshot(db, f"{engine}:{identifier}", revision)
+        if not archived:
+            raise HTTPException(404, "Revision unavailable")
+        if engine == "xray":
+            current = await db.get(CoreConfig, int(identifier))
+            if current is None or current.type != CoreType.xray:
+                raise HTTPException(409, "Only existing Xray documents can be restored here")
+            result = await core_operator.modify_core(
+                db, int(identifier), CoreCreate(**archived, type="xray", expected_revision=expected_revision), admin,
+            )
+            return {"revision": result.core.revision}
+        row = await repository.saved_row(db, str(UUID(identifier)))
+        if not row or row["revision"] != expected_revision:
+            raise HTTPException(409, "Configuration changed")
+        restored = await application.restore_editor_snapshot(db, row, archived)
+        return {"revision": restored["revision"]}
+    except (ValueError, IntegrityError, application.SavedConfigurationError) as exc:
+        await db.rollback()
+        raise HTTPException(409, "Revision incompatible with current configuration") from exc
+
+
+@router.get("s/assignment-summary")
+async def core_assignment_summary(
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("nodes", "read")),
+    __: AdminDetails = Depends(require_permission("cores", "read")),
+):
+    from app.db.models import node_agent_blazecore_profiles as blaze, node_agent_xray_desired as xray
+
+    counts: dict[str, dict[str, int]] = {}
+    for engine, source, status in (
+        ("xray", xray.c.source_core_id, xray.c.runtime_status),
+        ("blazecore", blaze.c.source_config_id, blaze.c.status),
+    ):
+        for identifier, state in await db.execute(select(source, status).where(source.is_not(None))):
+            entry = counts.setdefault(f"{engine}:{identifier}", {})
+            entry[state] = entry.get(state, 0) + 1
+    return counts
+
+
+@router.post("/{core_id}/assignments/{node_uuid}/apply")
+async def apply_assigned_revision(
+    core_id: int, node_uuid: UUID,
+    expected_generation: int = Query(ge=1), expected_revision: int = Query(ge=1),
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("nodes", "update_core")),
+    __: AdminDetails = Depends(require_permission("cores", "read")),
+    ___: AdminDetails = Depends(require_permission("nodes", "read")),
+):
+    try:
+        count = await queue_assigned_editor_cores(
+            db, core_id, target=(str(node_uuid), expected_generation, expected_revision),
+        )
+    except ValueError as exc:
+        await db.rollback()
+        raise HTTPException(409, "Assignment changed or configuration is incompatible") from exc
+    return {"queued_nodes": count, "status": "queued"}
 
 
 @router.post("/{core_id}/apply")

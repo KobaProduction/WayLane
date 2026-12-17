@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en" data-density="comfortable" data-surface="subtle">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link href="/statics/fonts/fonts.css" rel="stylesheet" />
+    <link href="/src/index.css" rel="stylesheet" />
+    <title>BlazeCore assignment dialog fixture</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import { createElement } from 'react'
+      import { createRoot } from 'react-dom/client'
+      import i18n from 'i18next'
+      import { initReactI18next } from 'react-i18next'
+      import { AssignmentPlanDialog, planAssignment } from '/src/features/apply-core-profile/index.ts'
+
+      const language = new URLSearchParams(location.search).get('lang') === 'ru' ? 'ru' : 'en'
+      const translation = await fetch('/statics/locales/' + language + '.json').then(r => r.json())
+      await i18n.use(initReactI18next).init({ lng: language, resources: { [language]: { translation } } })
+      const root = createRoot(document.getElementById('root'))
+      const url = '/__fixture__/saved'
+      const target = { node_uuid: 'test-node', display_name: 'Local test node', generation: 3, profile_revision: 7 }
+      const initial = [await planAssignment(url, 4, target)]
+      root.render(createElement(AssignmentPlanDialog, {
+        name: 'Local test document', url, revision: 4, initial, onClose: () => root.unmount(),
+      }))
+    </script>
+  </body>
+</html>

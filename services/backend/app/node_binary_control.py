@@ -42,9 +42,10 @@ from app.node_blazecore_contract import (
     BLAZE_STABLE_IMAGE,
     blaze_pilot_config, valid_blaze_image,
 )
-from app.node_blazecore_native import BLAZE_NATIVE_CAPABILITY
+from app.node_blazecore_native import BLAZE_DOCUMENT_CAPABILITY, BLAZE_NATIVE_CAPABILITY
 from app.node_blazecore_profile import (
-    BLAZE_PROFILE_CAPABILITY, BlazeProfileResult, mark_profile_error, profile_payload,
+    BLAZE_PROFILE_CAPABILITY, BLAZE_SWAP_CAPABILITY, BlazeProfileResult,
+    document_profile_payload, mark_profile_error, profile_payload,
 )
 from app.db.tls import tls_presets
 from app.node_events import append_node_event
@@ -53,6 +54,7 @@ from app.observability.operations import emit
 PROTOCOL_VERSION = 1
 MAX_BINARY_FRAME = 2_000_000
 CORE_ID = "xray/default"
+_DOCUMENT_CAPABILITIES = frozenset({BLAZE_DOCUMENT_CAPABILITY, BLAZE_SWAP_CAPABILITY})
 logger = logging.getLogger(__name__)
 
 
@@ -140,6 +142,7 @@ class AgentBinarySession:
         self._blaze_sync: BlazeSyncAttempt | None = None
         self._blaze_retired_epochs: set[str] = set()
         self._blaze_profile_sent: tuple[int, int, str] | None = None
+        self._plan_sent: str | None = None
         self._last_sent_operation_generation = 0
         self._last_sent_operation_at = 0.0
         self._session_capabilities: set[str] = set()
@@ -172,7 +175,8 @@ class AgentBinarySession:
                     "hello_ack", self.node_uuid, payload={
                         "transport_protocol": "protobuf-v1", "binary_only": True,
                         "server_capabilities": [BLAZE_ACCESS_CAPABILITY, BLAZE_PROFILE_CAPABILITY,
-                                                BLAZE_NATIVE_CAPABILITY],
+                                                BLAZE_NATIVE_CAPABILITY, BLAZE_DOCUMENT_CAPABILITY,
+                                                BLAZE_SWAP_CAPABILITY],
                     }
                 )
             )
@@ -217,6 +221,16 @@ class AgentBinarySession:
                  stats_readonly="xray.stats.readonly" in self._session_capabilities,
                  xray_supported="xray.protobuf.binary" in self._session_capabilities)
             self._report_xray_state = True
+        elif message.kind == "blazecore_plan_result":
+            if message.core_id != BLAZE_CORE_ID or not _DOCUMENT_CAPABILITIES <= self._session_capabilities:
+                return
+            from app.core_configs_catalog.apply_plan import receive
+
+            data = MessageToDict(message.payload, preserving_proto_field_name=True)
+            if not self._plan_sent or data.get("operation_id") != self._plan_sent:
+                return
+            async with SessionLocal() as db:
+                await receive(db, self.node_uuid, message.generation, data)
         elif message.kind == "blazecore_config_result":
             if (message.core_id != BLAZE_CORE_ID or self._blaze_profile_sent is None
                     or not {BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY,
@@ -233,7 +247,31 @@ class AgentBinarySession:
             async with SessionLocal() as db:
                 if await lock_running_blaze(db, self.node_uuid, message.generation) is None:
                     return
+                from app.core_configs_catalog.apply_plan import finish, pending
+                from app.core_configs_catalog.document import is_document_source
+
                 table = node_agent_blazecore_profiles
+                ciphertext = await db.scalar(select(table.c.encrypted_native_config).where(
+                    table.c.node_uuid == self.node_uuid, table.c.generation == message.generation,
+                    table.c.revision == receipt.revision,
+                ))
+                if is_document_source(ciphertext):
+                    plan = await pending(db, self.node_uuid, message.generation)
+                    if (not _DOCUMENT_CAPABILITIES <= self._session_capabilities or not plan
+                            or plan["status"] != "queued" or plan["profile_revision"] + 1 != receipt.revision):
+                        return
+                    if receipt.status == "applied":
+                        pin = plan["receipt"] or {}
+                        mode = pin.get("mode")
+                        previous = int(pin.get("native_generation") or 0)
+                        current = int(receipt.native_generation)
+                        if (not previous or str(receipt.epoch) != pin.get("epoch")
+                                or not ((mode == "swap" and current > previous)
+                                        or (mode == "unchanged" and current == previous))):
+                            return
+                    await finish(db, self.node_uuid, message.generation, receipt.revision,
+                                 receipt.status, receipt.error_code, epoch=receipt.epoch,
+                                 native_generation=receipt.native_generation)
                 await db.execute(update(table).where(
                     table.c.node_uuid == self.node_uuid,
                     table.c.generation == message.generation,
@@ -389,7 +427,10 @@ class AgentBinarySession:
 
     async def _push_blaze_profile(self) -> None:
         if not {BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY,
-                BLAZE_PROFILE_CAPABILITY, BLAZE_NATIVE_CAPABILITY} <= self._session_capabilities:
+                BLAZE_PROFILE_CAPABILITY} <= self._session_capabilities:
+            return
+        modern = _DOCUMENT_CAPABILITIES <= self._session_capabilities
+        if not modern and BLAZE_NATIVE_CAPABILITY not in self._session_capabilities:
             return
         current = self._blaze_report
         if current is None or time.monotonic() - current[2] > 35:
@@ -402,13 +443,53 @@ class AgentBinarySession:
             profile = (await db.execute(select(table).where(
                 table.c.node_uuid == self.node_uuid, table.c.generation == generation,
             ).with_for_update())).mappings().one_or_none()
+            from app.core_configs_catalog.apply_plan import finish, pending
+            from app.core_configs_catalog.document import is_document_source
+            from app.operation.tls_presets import decrypt_private_key
+
+            plan = await pending(db, self.node_uuid, generation)
+            if modern and plan and plan["status"] == "checking" and plan["operation_id"] != self._plan_sent:
+                request = json.loads(decrypt_private_key(plan["candidate"]))
+                request["operation_id"] = plan["operation_id"]
+                request["allow_swap"] = True
+                await db.commit()
+                await self.outgoing.put(new_message(
+                    "blazecore_config", self.node_uuid, core_id=BLAZE_CORE_ID, generation=generation,
+                    operation="check", payload=request,
+                ))
+                self._plan_sent = plan["operation_id"]
+                return
+            queued = bool(plan and plan["status"] == "queued")
+            if queued and (profile is None or profile["status"] != "pending"
+                           or plan["profile_revision"] + 1 != profile["revision"]):
+                # The confirmed revision was superseded or lost; never send an
+                # unbound reload of another pending revision as its replacement.
+                await finish(db, self.node_uuid, generation, plan["profile_revision"] + 1, "error", "stale_profile")
+                if profile is not None and profile["status"] == "pending":
+                    await mark_profile_error(db, profile, "stale_profile")
+                else:
+                    await db.commit()
+                return
             if profile is None:
+                await db.commit()
                 return
             profile = dict(profile)
+            tagged = is_document_source(profile.get("encrypted_native_config"))
+            if queued and (not tagged or not modern):
+                await finish(db, self.node_uuid, generation, profile["revision"], "error", "profile_restart_required")
+                await mark_profile_error(db, profile, "profile_restart_required")
+                return
+            if (tagged and not queued) or (not queued and BLAZE_NATIVE_CAPABILITY not in self._session_capabilities):
+                # No implicit rerender, replay or legacy conversion after a document result.
+                return
             if profile["ports"]:
                 revision = await db.scalar(select(tls_presets.c.revision).where(
                     tls_presets.c.id == profile["preset_id"]))
                 if revision is not None and revision != profile["certificate_revision"]:
+                    if queued:
+                        await finish(db, self.node_uuid, generation, profile["revision"], "error", "stale_profile")
+                        await mark_profile_error(db, profile, "stale_profile")
+                        return
                     if profile["revision"] >= BLAZE_MAX_GENERATION:
                         await mark_profile_error(db, profile, "profile_unavailable")
                         return
@@ -425,8 +506,19 @@ class AgentBinarySession:
             if self._blaze_profile_sent == key:
                 return
             try:
-                payload = await profile_payload(db, profile)
+                payload = await (document_profile_payload if queued else profile_payload)(db, profile)
+                if queued:
+                    receipt = plan["receipt"] or {}
+                    mode = receipt.get("mode")
+                    if (not plan["candidate"] or payload != json.loads(decrypt_private_key(plan["candidate"]))
+                            or mode not in {"unchanged", "swap"}
+                            or not receipt.get("epoch") or not receipt.get("native_generation")):
+                        raise ValueError("Invalid or changed confirmed candidate")
+                    payload.update(operation_id=plan["operation_id"], expected_mode=mode,
+                                   expected_epoch=receipt["epoch"], expected_runtime=receipt["native_generation"])
             except ValueError:
+                if queued:
+                    await finish(db, self.node_uuid, generation, profile["revision"], "error", "profile_preflight")
                 await mark_profile_error(db, profile, "profile_preflight")
                 return
             await db.commit()

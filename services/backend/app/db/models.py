@@ -1014,6 +1014,21 @@ blazecore_saved_configs = Table(
 )
 
 
+blazecore_apply_plans = Table(
+    "blazecore_apply_plans", Base.metadata,
+    Column("node_uuid", String(36), ForeignKey("node_agent_registrations.node_uuid", ondelete="CASCADE"), primary_key=True),
+    Column("operation_id", String(36), nullable=False, unique=True),
+    Column("config_id", String(36), nullable=False),
+    Column("config_revision", Integer, nullable=False),
+    Column("generation", Integer, nullable=False),
+    Column("profile_revision", Integer, nullable=False),
+    Column("expires", BigInteger, nullable=False),
+    Column("status", String(16), nullable=False),
+    Column("candidate", Text, nullable=True),
+    Column("receipt", JSON, nullable=True),
+)
+
+
 # Public TLS profile is independent of the child lifecycle. Only references
 # and public parameters are stored here; TLS secrets are hydrated for WSS.
 node_agent_blazecore_profiles = Table(
@@ -1287,12 +1302,24 @@ class CoreType(str, Enum):
 
 class CoreConfig(Base, CreatedAtUTCMixin):
     __tablename__ = "core_configs"
+    revision: Mapped[int] = mapped_column(default=1, server_default=text("1"), init=False)
     name: Mapped[str] = mapped_column(String(256))
     config: Mapped[dict[str, Any]] = mapped_column(JSON(False))
     type: Mapped[CoreType] = mapped_column(SQLEnum(CoreType), default=CoreType.xray, server_default=CoreType.xray)
     exclude_inbound_tags: Mapped[set[str] | None] = mapped_column(StringArray(2048), default_factory=set)
     fallbacks_inbound_tags: Mapped[set[str] | None] = mapped_column(StringArray(2048), default_factory=set)
     sort_order: Mapped[int] = mapped_column(default=0, server_default=text("0"))
+
+
+core_editor_history = Table(
+    "core_editor_history", Base.metadata,
+    Column("document", String(48), primary_key=True),
+    Column("revision", Integer, primary_key=True),
+    Column("xray_id", SqliteCompatibleBigInteger, ForeignKey("core_configs.id", ondelete="CASCADE")),
+    Column("blaze_id", String(36), ForeignKey("blazecore_saved_configs.id", ondelete="CASCADE")),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("ciphertext", Text, nullable=False),
+)
 
 
 class WireGuardSubnet(Base, IdMixin):

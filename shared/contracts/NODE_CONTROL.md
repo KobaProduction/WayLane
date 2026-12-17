@@ -357,6 +357,28 @@ deletes a host interface.
   this editor. An updated Node image must be explicitly released and installed
   after source publication before the editor capability can appear.
 
+### Saved-document Hot Swap (JSON v1, local integration)
+
+`blazecore.document.v1` and `blazecore.swap.v1` negotiate the modern
+transport, not what the currently running Core can do. A plan requires an
+authenticated capability response and a successful, non-mutating document
+preview bound to that Core's actual epoch and native generation. A missing
+capability rejects the operation; it does not select a legacy conversion,
+file reload, restart, image change or another operation.
+
+Panel sends a `blazecore_config` check for exactly one operation ID and
+revision-pinned document. The `blazecore_plan_result` returns the operation
+ID and a bounded change summary, not the document or private parameters.
+Confirmation may send only the same candidate and pinned runtime. The
+existing `reload` envelope operation name does not authorize file reload
+for a document: the confirmed mode must be `swap` or `unchanged`. Applied
+status requires a runtime receipt for the expected epoch and generation
+transition; a lost acknowledgement is not proof of success.
+
+This capability does not alter the stock Core bootstrap, OCI pins or
+already stored native configurations. Existing legacy manual profiles are
+separate and cannot be selected as a modern document fallback.
+
 ### Managed public TLS profile (local implementation awaiting acceptance)
 
 The profile is independent of the container lifecycle generation.

@@ -131,7 +131,8 @@ async def materialize_node_xray_config(db: AsyncSession, node_uuid: str, desired
 
 
 async def queue_assigned_editor_cores(
-    db: AsyncSession, core_id: int, *, restart_only: bool = False, live_update: bool = False
+    db: AsyncSession, core_id: int, *, restart_only: bool = False, live_update: bool = False,
+    target: tuple[str, int, int] | None = None,
 ) -> int:
     """Dispatch a saved Xray profile to its explicitly assigned autonomous Nodes.
 
@@ -147,12 +148,21 @@ async def queue_assigned_editor_cores(
             .join(node_agent_registrations,
                   node_agent_xray_desired.c.node_uuid == node_agent_registrations.c.node_uuid)
             .where(node_agent_xray_desired.c.source_core_id == core_id,
-                   node_agent_registrations.c.status == "approved")
+                   node_agent_registrations.c.status == "approved",
+                   *([node_agent_xray_desired.c.node_uuid == target[0]] if target else []))
             .order_by(node_agent_xray_desired.c.node_uuid)
             .limit(257)
             .with_for_update()
         )).mappings().all()
     )
+    if target is not None:
+        node_uuid, generation, revision = target
+        rows = [row for row in rows if row["node_uuid"] == node_uuid]
+        if (len(rows) != 1 or rows[0]["generation"] != generation
+                or rows[0]["runtime_status"] in ("pending", "stopped")
+                or await db.scalar(select(CoreConfig.revision).where(CoreConfig.id == core_id)
+                                   .with_for_update()) != revision):
+            raise ValueError("The assigned server or saved configuration has changed")
     if len(rows) > 256:
         raise ValueError("Too many Nodes are assigned to the same saved Core profile")
     applicable = [row for row in rows if row["runtime_status"] != "stopped"]

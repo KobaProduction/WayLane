@@ -2,7 +2,7 @@
 """Manage WayLane standalone local backend and live frontend development.
 
 Run real application APIs and business logic against private SQLite; never contact live infra.
-Only two fixed local ports and the repository-owned ignored runtime are used.
+Only two configured, scoped local ports and the repository-owned ignored runtime are used.
 """
 
 from __future__ import annotations
@@ -37,6 +37,26 @@ FRONTEND_PORT = 5174
 
 class LocalError(RuntimeError):
     """The launcher cannot safely continue in this local checkout."""
+
+
+def local_ports() -> tuple[int, int]:
+    """Choose canonical unprivileged ports without probing or altering other processes."""
+    def selected(name: str, default: int) -> int:
+        raw = os.environ.get(name)
+        if raw is None:
+            return default
+        if not re.fullmatch(r"[1-9][0-9]{3,4}", raw):
+            raise LocalError(f"{name} must be a canonical local port between 1024 and 65535")
+        value = int(raw)
+        if not 1024 <= value <= 65535:
+            raise LocalError(f"{name} must be an unprivileged local port")
+        return value
+
+    backend = selected("WAYLANE_LOCAL_DEV_BACKEND_PORT", 8321)
+    frontend = selected("WAYLANE_LOCAL_DEV_FRONTEND_PORT", 5174)
+    if backend == frontend:
+        raise LocalError("Backend and Frontend local ports must be different")
+    return backend, frontend
 
 
 def private_bind_ip() -> str:
@@ -158,7 +178,7 @@ def prepared() -> None:
         raise LocalError("The WayLane dependency lockfiles are missing")
     ensure_state()
     bun = ci_bun_binary()
-    if not (BACKEND / ".venv/bin/python").is_file():
+    if not (BACKEND / ".venv/bin/python").is_file() or not (BACKEND / ".venv/bin/uvicorn").is_file():
         uv = shutil.which("uv")
         if not uv:
             raise LocalError("uv required for the pinned Python 3.14 backend environment")
@@ -175,7 +195,9 @@ def prepared() -> None:
                            env=environment("127.0.0.1"), check=True)
         except subprocess.CalledProcessError as exc:
             raise LocalError("Frontend bun install failed; no server started") from exc
-    if not (BACKEND / ".venv/bin/python").is_file() or not (FRONTEND / "node_modules/.bin/vite").exists():
+    if (not (BACKEND / ".venv/bin/python").is_file() or
+            not (BACKEND / ".venv/bin/uvicorn").is_file() or
+            not (FRONTEND / "node_modules/.bin/vite").exists()):
         raise LocalError("Locked local dependencies are incomplete; no server started")
 
 
@@ -186,6 +208,8 @@ def environment(host: str) -> dict[str, str]:
     base = {key: os.environ[key] for key in allowed if key in os.environ}
     base["WAYLANE_LOCAL_DEV_STATE"] = str(STATE)
     base["WAYLANE_LOCAL_DEV_HOST"] = host
+    base["WAYLANE_LOCAL_DEV_BACKEND_PORT"] = str(BACKEND_PORT)
+    base["WAYLANE_LOCAL_DEV_FRONTEND_PORT"] = str(FRONTEND_PORT)
     base["PYTHONDONTWRITEBYTECODE"] = "1"
     base["NODE_OPTIONS"] = "--max-old-space-size=2048"
     return base
@@ -361,13 +385,13 @@ def up(host: str) -> None:
     try:
         if owned_pid("backend") is None:
             if port_in_use("127.0.0.1", BACKEND_PORT):
-                raise LocalError("Port 8321 is owned by an unmanaged process; not replacing it")
+                raise LocalError(f"Port {BACKEND_PORT} is owned by an unmanaged process; not replacing it")
             launch("backend", host)
             started.append("backend")
         wait_ready("backend", f"http://127.0.0.1:{BACKEND_PORT}/health")
         if owned_pid("frontend") is None:
             if port_in_use(host, FRONTEND_PORT) or port_in_use("127.0.0.1", FRONTEND_PORT):
-                raise LocalError("Port 5174 is owned by an unmanaged process; not replacing it")
+                raise LocalError(f"Port {FRONTEND_PORT} is owned by an unmanaged process; not replacing it")
             launch("frontend", host)
             started.append("frontend")
         wait_ready("frontend", f"http://{host}:{FRONTEND_PORT}/")
@@ -382,10 +406,12 @@ def up(host: str) -> None:
 
 
 def main() -> None:
+    global BACKEND_PORT, FRONTEND_PORT
     parser = argparse.ArgumentParser(description="Standalone WayLane local backend/frontend with live Vite HMR")
     parser.add_argument("action", choices=("setup", "up", "status", "check", "down", "credentials"))
     args = parser.parse_args()
     try:
+        BACKEND_PORT, FRONTEND_PORT = local_ports()
         with exclusive():
             if args.action == "setup":
                 prepared()

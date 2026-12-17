@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en" data-density="comfortable" data-surface="subtle">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link href="/statics/fonts/fonts.css" rel="stylesheet" />
+    <link href="/src/index.css" rel="stylesheet" />
+    <title>WayLane local BlazeCore runtime smoke</title>
+  </head>
+  <body>
+    <main id="root"></main>
+    <script type="module">
+      import { createElement, useState } from 'react'
+      import { createRoot } from 'react-dom/client'
+      import i18n from 'i18next'
+      import { initReactI18next } from 'react-i18next'
+      import { AssignmentPlanDialog, planAssignment } from '/src/features/apply-core-profile/index.ts'
+      import { $fetch } from '/src/shared/api/http.ts'
+
+      const { pathname, searchParams } = new URL(location.href)
+      const configId = searchParams.get('config')
+      const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
+      if (pathname !== '/tests/blaze-local-runtime.html' || !uuid.test(configId)) throw Error('A local fixture UUID is required.')
+      const url = '/api/core-configurations/blazecore/' + configId
+      const translation = await fetch('/statics/locales/en.json').then(r => r.json())
+      await i18n.use(initReactI18next).init({ lng: 'en', resources: { en: { translation } } })
+
+      window.localRuntimeSmoke = {
+        metadata: () => $fetch(url),
+        assignments: () => $fetch(url + '/assignments'),
+        listenerState: () => $fetch('/__waylane_e2e__/listeners'),
+        changePort: (revision, port) => $fetch(url + '/editor-document', {
+          method: 'PUT', retry: 0, body: { expected_revision: revision,
+            inbound_changes: [{ operation: 'local_proxy_update', name: 'editor-fixture', port }],
+          },
+        }),
+      }
+
+      function Fixture() {
+        const [dialog, setDialog] = useState(null)
+        const [error, setError] = useState('')
+        const [checking, setChecking] = useState(false)
+        async function open(restore) {
+          setChecking(true)
+          setError('')
+          try {
+            const document = await window.localRuntimeSmoke.metadata()
+            const { targets, items } = await window.localRuntimeSmoke.assignments()
+            const target = restore ? { ...items[0], restore: true } : targets[0]
+            if (!target?.node_uuid) throw Error('No eligible synthetic Node')
+            const initial = [await planAssignment(url, document.revision, target)]
+            if (initial[0].plan.status !== 'ready') {
+              throw Error('Node plan not ready: ' + (initial[0].plan.error_code || initial[0].plan.status))
+            }
+            setDialog({ document, initial })
+          } catch (reason) {
+            setError(reason.message)
+          } finally {
+            setChecking(false)
+          }
+        }
+        return createElement('div', null,
+          createElement('h1', null, 'Local runtime smoke'),
+          createElement('button', { disabled: checking, onClick: () => void open(false) }, 'Review runtime change'),
+          createElement('button', { disabled: checking, onClick: () => void open(true) }, 'Review previous profile'),
+          error && createElement('p', { role: 'alert' }, error),
+          dialog && createElement(AssignmentPlanDialog, {
+            name: dialog.document.name, url, revision: dialog.document.revision,
+            initial: dialog.initial, onClose: () => setDialog(null),
+          }),
+        )
+      }
+
+      createRoot(document.getElementById('root')).render(createElement(Fixture))
+    </script>
+  </body>
+</html>

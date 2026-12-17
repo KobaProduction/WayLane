@@ -14,7 +14,7 @@ Do not add UI-only policy semantics or claim a client refresh from preview;
 update the matching acceptance item when the UI actually passes validation.
 
 ## Code and contracts
-- `src/`: current React UI; Vue 3 migration is future development.
+- `src/`: current React UI; Vue 3 migration is future development. Follow [frontend dependency boundaries](ARCHITECTURE.md).
 - `subscription-page/`: future Vue subscription interface.
 - `package.json`, `bun.lock`: toolchain and dependencies.
 - `scripts/verify.sh`: checks and build; CI runs the standard toolchain.

@@ -1,0 +1,189 @@
+import type { ResponseRule } from './response-policy-contract'
+import { z } from 'zod'
+import type { UseFormReturn } from 'react-hook-form'
+
+export const builtInVariableKeys = [
+  'SERVER_IP',
+  'SERVER_IPV6',
+  'SUBSCRIPTION_UUID',
+  'DATA_USAGE',
+  'DATA_LIMIT',
+  'DATA_LEFT',
+  'DAYS_LEFT',
+  'EXPIRE_DATE',
+  'JALALI_EXPIRE_DATE',
+  'TIME_LEFT',
+  'STATUS_EMOJI',
+  'USAGE_PERCENTAGE',
+  'ADMIN_USERNAME',
+  'PROFILE_TITLE',
+  'PROTOCOL',
+  'TRANSPORT',
+  'URL',
+  'FORMAT',
+] as const
+
+export const customVariableSchema = z.object({
+  key: z
+    .string()
+    .max(64, 'Variable key must be 64 characters or less')
+    .regex(/^$|^[A-Z][A-Z0-9_]*$/, 'Use uppercase letters, numbers, and underscores')
+    .default(''),
+  value: z.string().max(512, 'Variable value must be 512 characters or less').default(''),
+})
+
+function validateCustomVariables(variables: z.infer<typeof customVariableSchema>[], ctx: z.RefinementCtx) {
+  const seen = new Set<string>()
+  const issue = (index: number, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [index, 'key'], message })
+  for (const [index, variable] of variables.entries()) {
+    if (!variable.key) continue
+    if ((builtInVariableKeys as readonly string[]).includes(variable.key)) issue(index, 'Custom variable conflicts with a built-in variable')
+    if (seen.has(variable.key)) issue(index, 'Duplicate custom variable')
+    seen.add(variable.key)
+  }
+}
+
+export const customVariablesSchema = z.array(customVariableSchema).default([]).superRefine(validateCustomVariables)
+
+export const normalizeCustomVariablesForPayload = (variables?: { key?: string; value?: string }[] | null) =>
+  (variables || [])
+    .map(variable => ({
+      key: variable.key?.trim() || '',
+      value: variable.value?.trim() || '',
+    }))
+    .filter(variable => variable.key)
+
+export const subscriptionApplicationSchema = z.object({
+  name: z.string().min(1, 'Application name is required').max(32, 'Application name must be 32 characters or less'),
+  icon_url: z.string().url('Please enter a valid URL').optional().or(z.literal('')),
+  import_url: z
+    .string()
+    .refine(
+      url => {
+        if (!url || url === '') return true
+        return url.includes('{url}')
+      },
+      {
+        message: 'Import URL must contain {url} placeholder for URL replacement',
+      },
+    )
+    .optional()
+    .or(z.literal('')),
+  description: z.record(z.string()).optional(),
+  recommended: z.boolean().optional(),
+  show_when_hwid_enabled: z.boolean().optional(),
+  platform: z.enum(['android', 'ios', 'windows', 'macos', 'linux', 'appletv', 'androidtv']),
+  download_links: z
+    .array(
+      z.object({
+        name: z.string().min(1, 'Download link name is required').max(64, 'Download link name must be 64 characters or less'),
+        url: z.string().url('Please enter a valid URL'),
+        language: z.enum(['fa', 'en', 'ru', 'zh']),
+      }),
+    )
+    .min(1, 'At least one download link is required'),
+})
+
+export type SubscriptionApplicationFormData = z.infer<typeof subscriptionApplicationSchema>
+
+export const browserDisplayDefaults = {
+  subscription_id: true,
+  status: true,
+  traffic_limit: true,
+  traffic_used: true,
+  expiry: true,
+  announcement: true,
+  announcement_link: true,
+  applications: true,
+  config_links: true,
+  profile_title: false,
+  support_link: false,
+}
+
+export const browserDisplaySchema = z.object({
+  subscription_id: z.boolean(),
+  status: z.boolean(),
+  traffic_limit: z.boolean(),
+  traffic_used: z.boolean(),
+  expiry: z.boolean(),
+  announcement: z.boolean(),
+  announcement_link: z.boolean(),
+  applications: z.boolean(),
+  config_links: z.boolean(),
+  profile_title: z.boolean(),
+  support_link: z.boolean(),
+}).default(browserDisplayDefaults)
+
+export const subscriptionSchema = z.object({
+  url_prefix: z.string().optional(),
+  update_interval: z.number().min(1, 'Update interval must be at least 1 hour').max(168, 'Update interval cannot exceed 168 hours (1 week)').optional(),
+  support_url: z.string().url('Please enter a valid URL').optional().or(z.literal('')),
+  profile_title: z.string().optional(),
+  announce: z.string().max(128, 'Announcement must be 128 characters or less').optional(),
+  announce_url: z.string().optional().or(z.literal('')),
+  allow_browser_config: z.boolean().optional(),
+  browser_display: browserDisplaySchema,
+  disable_sub_template: z.boolean().optional(),
+  randomize_order: z.boolean().optional(),
+  custom_variables: customVariablesSchema,
+  response_headers: z.record(z.string()).optional(),
+  header_placement: z.enum(['header', 'body_start', 'body_end']).optional(),
+  rules: z.array(
+    z.object({
+      name: z.string().optional(),
+      patterns: z.array(z.string()).optional(),
+      responses: z.array(z.custom<ResponseRule>()).optional(),
+      blocked: z.boolean().optional(),
+      pattern: z.string().min(1, 'Pattern is required'),
+      target: z.enum(['links', 'links_base64', 'xray', 'wireguard', 'sing_box', 'clash', 'clash_meta', 'outline', 'block']),
+      response_headers: z.record(z.string()).optional(),
+    }),
+  ),
+  applications: z.array(subscriptionApplicationSchema).optional(),
+})
+
+export type SubscriptionFormData = z.infer<typeof subscriptionSchema>
+export type SubscriptionFormInput = z.input<typeof subscriptionSchema>
+export type SubscriptionSettingsForm = UseFormReturn<SubscriptionFormInput, unknown, SubscriptionFormData>
+// Watched fields are resolver inputs, so defaults may not have been applied yet.
+export const withCustomVariableDefaults = (variables: SubscriptionFormInput['custom_variables']) => (variables ?? []).map(variable => ({ key: variable.key ?? '', value: variable.value ?? '' }))
+export type SubscriptionRuleFormData = SubscriptionFormData['rules'][number]
+export type SubscriptionPlatform = SubscriptionApplicationFormData['platform']
+export type SubscriptionLanguage = NonNullable<SubscriptionApplicationFormData['download_links']>[number]['language']
+
+export const defaultSubscriptionRules: SubscriptionRuleFormData[] = [
+  {
+    pattern: '^([Cc]lash[\\-\\.]?[Vv]erge|[Cc]lash[\\-\\.]?[Mm]eta|[Ff][Ll][Cc]lash|[Mm]ihomo)',
+    target: 'clash_meta',
+  },
+  {
+    pattern: '^([Cc]lash|[Ss]tash)',
+    target: 'clash',
+  },
+  {
+    pattern: '^(SFA|SFI|SFM|SFT|[Kk]aring|[Hh]iddify[Nn]ext)|.*[Ss]ing[\\-b]?ox.*',
+    target: 'sing_box',
+  },
+  {
+    pattern: '^(SS|SSR|SSD|SSS|Outline|Shadowsocks|SSconf)',
+    target: 'outline',
+  },
+  {
+    // v2rayN and v2rayNG import share links natively.
+    pattern: '^([Vv]2rayNG|[Vv]2rayN)',
+    target: 'links',
+  },
+  {
+    name: 'Happ',
+    pattern: '^[Hh][Aa][Pp][Pp]',
+    target: 'xray',
+  },
+  {
+    pattern: '^([Ss]treisand|[Kk]tor\\-client)',
+    target: 'xray',
+  },
+  {
+    pattern: '.*',
+    target: 'links_base64',
+  },
+]

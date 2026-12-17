@@ -73,11 +73,20 @@ def test_revision_map_cli_keeps_product_user_unavailable():
     backend_dir = Path(__file__).resolve().parents[1]
     history = ScriptDirectory.from_config(Config("alembic.ini"))
     merged_head = history.get_current_head()
-    assert merged_head == "2ec2b4683d91"
-    assert history.get_revision(merged_head).down_revision == "f8de4560c712"
+    assert merged_head == "b84d1e6ac209"
+    assert set(history.get_revision(merged_head).down_revision) == {
+        "ef64a9c175ab", "2ec2b4683d91"
+    }, "The editor and unified-access histories must join without rewriting either"
+    assert history.get_revision("ef64a9c175ab").down_revision == "c8d762aa9031"
+    assert history.get_revision("c8d762aa9031").down_revision == "48f90b2e8a61"
+    assert history.get_revision("48f90b2e8a61").down_revision == "5c81ae320d19"
+    assert history.get_revision("2ec2b4683d91").down_revision == "f8de4560c712"
     assert history.get_revision("f8de4560c712").down_revision == "247b706649ee"
     assert history.get_revision("247b706649ee").down_revision == "5c81ae320d19"
     assert history.get_revision("5c81ae320d19").down_revision == "71e63d5b9c10"
+    assert not {"ee2d64f8b129", "347ab90ef32c"}.intersection(
+        revision.revision for revision in history.walk_revisions()
+    )
     assert history.get_revision("71e63d5b9c10").down_revision == "8bbf4e3a79c2"
     assert history.get_revision("8bbf4e3a79c2").down_revision == "e42b81d3f0ac"
     assert history.get_revision("e42b81d3f0ac").down_revision == "71c37a8b5ba7"

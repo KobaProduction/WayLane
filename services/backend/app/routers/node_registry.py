@@ -1287,6 +1287,12 @@ async def set_blazecore_profile(
     revision = old["revision"] if old else 0
     if revision != body.expected_revision or revision >= BLAZE_MAX_GENERATION:
         raise HTTPException(409, "Reload current profile revision")
+    from app.core_configs_catalog.apply_plan import reject_queued
+    from app.core_configs_catalog.document import is_document_source
+
+    await reject_queued(db, str(node_uuid), body.expected_generation)
+    if old and is_document_source(old.get("encrypted_native_config")):
+        raise HTTPException(409, "A document profile requires a checked configuration operation")
     if old and old.get("encrypted_native_config"):
         native_ports = (old.get("native_summary") or {}).get("ports", [])
         if set(body.ports.values()) & set(native_ports):

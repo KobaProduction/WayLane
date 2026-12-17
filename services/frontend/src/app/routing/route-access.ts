@@ -1,0 +1,82 @@
+import type { AdminDetails } from '@/shared/api/generated'
+import { canReadResourcePage, hasPermission, isOwner } from '@/entities/administrator'
+
+type Permission = (admin: AdminDetails) => boolean
+type MatchRoute = (pathname: string) => boolean
+type RouteRule = readonly [MatchRoute, Permission]
+
+const exact = (path: string): MatchRoute => value => value === path
+const prefix = (prefix: string): MatchRoute => value => value.startsWith(prefix)
+const permit = (resource: string, action: string): Permission => admin => hasPermission(admin, resource, action)
+const read = (resource: string): Permission => admin => canReadResourcePage(admin, resource)
+const either = (...permissions: Permission[]): Permission => admin => permissions.some(permission => permission(admin))
+const both = (...permissions: Permission[]): Permission => admin => permissions.every(permission => permission(admin))
+const allow = () => true
+const deny = () => false
+
+const landingRoutes: ReadonlyArray<readonly [string, Permission]> = [
+  ['/', permit('system', 'read')],
+  ['/subscriptions', permit('subscriptions', 'read')],
+  ['/subscriptions/access/response-policies', permit('settings', 'read')],
+  ['/statistics', permit('nodes', 'stats')],
+  ['/subscriptions/hosts', read('hosts')],
+  ['/subscriptions/groups', read('groups')],
+  ['/admins', read('admins')],
+  ['/nodes', read('nodes')],
+  ['/nodes/cores', read('cores')],
+  ['/nodes/logs', permit('nodes', 'logs')],
+  ['/templates/subscriptions', read('templates')],
+  ['/templates/client', read('client_templates')],
+]
+
+const templateRules: readonly RouteRule[] = [
+  [exact('/templates'), either(read('templates'), read('client_templates'))],
+  [prefix('/templates/client'), read('client_templates')],
+  [prefix('/templates/subscriptions'), read('templates')],
+  [prefix('/templates'), deny],
+]
+
+const nodeRules: readonly RouteRule[] = [
+  [exact('/nodes/cores'), read('cores')],
+  [exact('/nodes/cores/new'), permit('cores', 'create')],
+  [prefix('/nodes/cores/'), permit('cores', 'update')],
+  [exact('/nodes/presets'), read('cores')],
+  [prefix('/nodes/wireguard'), read('cores')],
+  [prefix('/nodes/logs'), permit('nodes', 'logs')],
+  [prefix('/nodes/tokens'), permit('nodes', 'read')],
+  [exact('/nodes/registries'), permit('nodes', 'read')],
+  [prefix('/nodes'), read('nodes')],
+]
+
+const routeRules: readonly RouteRule[] = [
+  [exact('/'), permit('system', 'read')],
+  [prefix('/theme'), allow],
+  [prefix('/settings/theme'), allow],
+  [exact('/subscriptions/access/hwid'), both(permit('settings', 'read'), permit('settings', 'update'))],
+  [exact('/subscriptions/access/notifications'), both(permit('settings', 'read'), permit('settings', 'update'))],
+  [exact('/subscriptions/access'), permit('settings', 'read')],
+  [prefix('/subscriptions/access/'), permit('settings', 'read')],
+  [exact('/subscriptions/hosts'), read('hosts')],
+  [exact('/subscriptions/groups'), read('groups')],
+  [prefix('/subscriptions'), permit('subscriptions', 'read')],
+  [prefix('/statistics'), permit('nodes', 'stats')],
+  ...templateRules,
+  [prefix('/admin-roles'), isOwner],
+  [prefix('/admins'), read('admins')],
+  [prefix('/api-keys'), read('api_keys')],
+  ...nodeRules,
+  [prefix('/settings/general'), both(permit('settings', 'read_general'), permit('settings', 'update'))],
+  [exact('/settings'), allow],
+  [prefix('/settings'), both(permit('settings', 'read'), permit('settings', 'update'))],
+  [prefix('/bulk'), deny],
+]
+
+export function firstAllowedRoute(admin: AdminDetails | null | undefined) {
+  if (!admin) return '/login'
+  return landingRoutes.find(([, permission]) => permission(admin))?.[0] ?? '/settings/theme'
+}
+
+export function canAccessRoute(admin: AdminDetails | null | undefined, pathname: string) {
+  if (!admin) return false
+  return routeRules.find(([matches]) => matches(pathname))?.[1](admin) ?? true
+}

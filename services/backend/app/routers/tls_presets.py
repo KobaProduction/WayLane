@@ -87,6 +87,18 @@ async def get_tls_presets(
     return [_summary(row) for row in rows]
 
 
+@router.get("/metadata")
+async def list_tls_preset_metadata(
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "read")),
+):
+    """Credential- and certificate-body-free TLS resource choices for editors."""
+    columns = (tls_presets.c.id, tls_presets.c.name, tls_presets.c.revision,
+               tls_presets.c.subject, tls_presets.c.not_after)
+    rows = (await db.execute(select(*columns).order_by(tls_presets.c.name))).mappings().all()
+    return [dict(row) for row in rows]
+
+
 @router.post("", status_code=201)
 async def create_tls_preset(
     body: CertificateInput,
@@ -140,6 +152,11 @@ async def remove_tls_preset(
     await _preset(db, preset_id)
     if await list_bindings(db, preset_id):
         raise HTTPException(409, "Unbind nodes before deleting this TLS preset")
+    # TLS may be consumed transitively through protected composable blocks.
+    # Their existence must prevent removing the source even without a Node.
+    affected = await block_impact(db, kind="tls", identifier=preset_id)
+    if affected["count"]:
+        raise HTTPException(409, "Remove dependent protected TLS blocks and saved-Core bindings first")
     if await db.scalar(
         select(agent_tls_bindings.c.node_uuid).where(agent_tls_bindings.c.preset_id == preset_id).limit(1)
     ):

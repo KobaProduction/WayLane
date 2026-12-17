@@ -1,0 +1,184 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestBlazeSwapPlanAndConfirmation(t *testing.T) {
+	dir, err := os.MkdirTemp("", "bc-swap-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	secret, err := newBlazeSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "admin.sock")
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	if err = os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	generation := uint64(1)
+	writes, reloads := 0, 0
+	behavior := "legacy"
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Header.Get("Authorization") != "Bearer "+secret {
+			w.WriteHeader(401)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		reply := json.NewEncoder(w)
+		switch r.Method + " " + r.URL.Path {
+		case "GET /v1/runtime":
+			_ = reply.Encode(map[string]any{"epoch": testSubjectB, "generation": generation, "ready": true})
+		case "GET /v1/runtime/capabilities":
+			if behavior == "legacy" {
+				w.WriteHeader(404)
+				return
+			}
+			_ = reply.Encode(map[string]any{"replace": true, "preview": behavior != "partial", "validate": true, "additional": 1})
+		case "POST /v1/runtime/config/preview", "PUT /v1/runtime/config":
+			var body blazeSwapRequest
+			if json.NewDecoder(r.Body).Decode(&body) != nil || body.Epoch != testSubjectB || body.Generation != generation ||
+				body.Config["management"] != nil || body.Config["inbounds"] == nil {
+				t.Error("invalid swap payload")
+				w.WriteHeader(400)
+				return
+			}
+			if r.Method == "POST" {
+				switch behavior {
+				case "restart":
+					w.WriteHeader(422)
+					_ = reply.Encode(map[string]any{"status": "restart_required", "fields": []string{"/private"}})
+				case "stale":
+					w.WriteHeader(409)
+				case "unavailable":
+					w.WriteHeader(503)
+				default:
+					_ = reply.Encode(map[string]any{"epoch": testSubjectB, "generation": generation, "valid": true,
+						"changed_sections": []string{"inbounds"}, "unchanged": false})
+				}
+				return
+			}
+			writes++
+			if behavior == "reject" {
+				w.WriteHeader(422)
+				return
+			}
+			generation++
+			_ = reply.Encode(map[string]any{"epoch": testSubjectB, "generation": generation})
+		case "POST /v1/runtime/reload":
+			reloads++
+			w.WriteHeader(500)
+		default:
+			t.Error("unexpected management endpoint")
+			w.WriteHeader(404)
+		}
+	}), ReadHeaderTimeout: time.Second}
+	defer server.Close()
+	go server.Serve(listener)
+	set := func(value string) {
+		mu.Lock()
+		defer mu.Unlock()
+		behavior = value
+	}
+	engine := &blazeProfileFixtureEngine{management: blazeManagement{socket: path, secret: secret}}
+	driver := &blazeCoreDriver{engine: engine, stateDir: privateBlazeTestState(t)}
+	assertBlazeResult(t, driver, managedBlazeTestMessage(t, 1), "running", "")
+	base := filepath.Join(driver.stateDir, "blazecore", "g-1")
+	configDir := filepath.Join(base, "config")
+	if err = os.MkdirAll(configDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	initial, err := blazeManagedDocumentConfig(blazeContainerSocketDir, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active := filepath.Join(configDir, "config.json")
+	if err = writeBlazePrivate(active, initial); err != nil {
+		t.Fatal(err)
+	}
+	cert, key, _ := blazeTestCertificate(t)
+	host := blazeTestHostname
+	profile := blazeProfileMessage(t, 1, &host, map[string]int{"vless": 18443}, cert, key).Payload.AsMap()
+	profile["document"] = map[string]any{"version": float64(1)}
+	profile["operation_id"] = testSubjectA
+	apply := func(operation string) map[string]any {
+		msg, buildErr := newControlMessage(testSubjectA, blazeProfileKind, blazeCoreID, 1, profile)
+		if buildErr != nil {
+			t.Fatal(buildErr)
+		}
+		msg.Operation = operation
+		return driver.ApplyProfile(context.Background(), msg)
+	}
+	set("supported")
+	if result := apply("check"); result["error_code"] != "profile_restart_required" {
+		t.Fatal("offered swap to an older panel")
+	}
+	profile["allow_swap"] = true
+	for _, test := range []struct{ behavior, field, want string }{
+		{"legacy", "error_code", "profile_restart_required"}, {"partial", "error_code", "profile_restart_required"},
+		{"restart", "error_code", "profile_restart_required"},
+		{"stale", "error_code", "stale_profile"},
+		{"unavailable", "error_code", "profile_unavailable"},
+		{"supported", "mode", "swap"},
+	} {
+		set(test.behavior)
+		if result := apply("check"); result[test.field] != test.want {
+			t.Fatalf("preflight %s: %v", test.behavior, result)
+		}
+	}
+	delete(profile, "allow_swap")
+	profile["expected_mode"] = "swap"
+	profile["expected_epoch"] = testSubjectB
+	profile["expected_runtime"] = "1"
+	set("legacy")
+	if result := apply("reload"); result["error_code"] != "stale_profile" {
+		t.Fatal("lost capability downgraded a confirmed swap", result)
+	}
+	if data, readErr := os.ReadFile(active); readErr != nil || !bytes.Equal(data, initial) {
+		t.Fatal("preflight changed disk")
+	}
+	set("supported")
+	for range 2 {
+		if result := apply("reload"); result["status"] != "applied" || result["native_generation"] != "2" {
+			t.Fatal("swap or replay failed", result)
+		}
+	}
+	accepted, err := os.ReadFile(active)
+	if err != nil || bytes.Equal(accepted, initial) {
+		t.Fatal("confirmed replacement not persisted")
+	}
+	profile["revision"] = float64(2)
+	profile["expected_runtime"] = "2"
+	profile["ports"] = map[string]any{"vless": float64(18444)}
+	set("reject")
+	if result := apply("reload"); result["error_code"] != "profile_rejected" {
+		t.Fatal("rejected swap acknowledged", result)
+	}
+	if data, readErr := os.ReadFile(active); readErr != nil || !bytes.Equal(data, accepted) {
+		t.Fatal("rejection changed the active file")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if writes != 2 || reloads != 0 || engine.starts != 1 {
+		t.Fatal("unexpected mutation, reload, or restart")
+	}
+}

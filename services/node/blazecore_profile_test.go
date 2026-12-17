@@ -229,6 +229,43 @@ func TestBlazeProfileJournalAndReloadRollback(t *testing.T) {
 	if err != nil || !bytes.Equal(initial, disk) || engine.starts != 1 {
 		t.Fatal("disable did not restore private profile", err)
 	}
+
+	// The panel and driver can negotiate document support while this already
+	// running pinned Core still has only its legacy management endpoints.
+	mu.Lock()
+	reloadsBefore := reloads
+	mu.Unlock()
+	checksBefore := engine.checks
+	journalBefore, err := os.ReadFile(filepath.Join(base, "profile.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1, err := newControlMessage(testSubjectA, blazeProfileKind, blazeCoreID, 1, map[string]any{
+		"revision": float64(4), "ports": map[string]any{}, "host": nil,
+		"document":   map[string]any{"version": float64(1)},
+		"allow_swap": true, "operation_id": testSubjectB,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1.Operation = "check"
+	if result := driver.ApplyProfile(context.Background(), v1); result["error_code"] != "profile_restart_required" {
+		t.Fatalf("legacy runtime accepted a v1 document: %v", result)
+	}
+	afterConfig, err := os.ReadFile(active)
+	if err != nil || !bytes.Equal(afterConfig, initial) {
+		t.Fatal("unsupported document changed active legacy config", err)
+	}
+	afterJournal, err := os.ReadFile(filepath.Join(base, "profile.json"))
+	if err != nil || !bytes.Equal(journalBefore, afterJournal) {
+		t.Fatal("unsupported document changed profile journal", err)
+	}
+	mu.Lock()
+	reloadsAfter := reloads
+	mu.Unlock()
+	if reloadsAfter != reloadsBefore || engine.checks != checksBefore {
+		t.Fatal("unsupported document entered legacy file reload")
+	}
 }
 
 // Native acceptance intentionally binds only loopback, not a public port.

@@ -80,6 +80,27 @@ func blazeManagedConfig(dir, secret string) ([]byte, error) {
 	return json.Marshal(entries)
 }
 
+// The v1 schema is used to prepare a capability-verified live candidate.
+// It never replaces the normal container bootstrap profile.
+const blazeManagedDocumentConfigJSON = `{"version":1,"inbounds":{"waylane-blazecore-pilot":{"path":"/run/waylane-blazecore/proxy.sock","protocol":{"type":"socks","udp_enabled":false},"routing":"waylane-direct"},"waylane-blazecore-managed":{"path":"/run/waylane-blazecore/vless.sock","protocol":{"type":"vless","managed_users":true,"udp_enabled":false},"routing":"waylane-direct"}},"outbounds":{"direct":{"protocol":{"type":"direct"}}},"routing":{"waylane-direct":{"rules":[],"default":{"type":"route","target":"direct"}}}}`
+
+func blazeManagedDocumentConfig(dir, secret string) ([]byte, error) {
+	if !filepath.IsAbs(dir) || !blazeSecretRE.MatchString(secret) {
+		return nil, errors.New("invalid private BlazeCore management settings")
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(blazeManagedDocumentConfigJSON), &doc); err != nil {
+		return nil, err
+	}
+	inputs := nativeMap(doc["inbounds"])
+	nativeMap(inputs["waylane-blazecore-pilot"])["path"] = filepath.Join(dir, "proxy.sock")
+	nativeMap(inputs["waylane-blazecore-managed"])["path"] = filepath.Join(dir, "vless.sock")
+	doc["management"] = map[string]any{"listeners": map[string]any{"waylane-admin": map[string]any{
+		"path": filepath.Join(dir, "admin.sock"), "secret": secret, "management_api": true,
+	}}}
+	return json.Marshal(doc)
+}
+
 type blazeRuntimeSnapshot struct {
 	Epoch      string  `json:"epoch"`
 	Generation *uint64 `json:"generation"`
@@ -116,6 +137,10 @@ type blazeAccessReceipt struct {
 type blazeManagement struct {
 	socket string
 	secret string
+}
+
+func blazeDocumentManagementPath(path string) bool {
+	return path == "/v1/runtime/capabilities" || path == "/v1/runtime/config/preview" || path == "/v1/runtime/config"
 }
 
 func (m blazeManagement) request(ctx context.Context, method, path string, body any, result any) error {
@@ -157,7 +182,20 @@ func (m blazeManagement) request(ctx context.Context, method, path string, body 
 	case http.StatusOK:
 	case http.StatusConflict:
 		return errBlazeConflict
+	case http.StatusNotFound, http.StatusMethodNotAllowed:
+		if blazeDocumentManagementPath(path) {
+			return errBlazeUnsupported
+		}
+		return errors.New("BlazeCore management request not accepted")
 	case http.StatusUnprocessableEntity:
+		if blazeDocumentManagementPath(path) {
+			var rejection struct {
+				Status string `json:"status"`
+			}
+			if json.NewDecoder(io.LimitReader(res.Body, 65536)).Decode(&rejection) == nil && rejection.Status == "restart_required" {
+				return errBlazeRestartRequired
+			}
+		}
 		return errBlazeRejected
 	default:
 		return errors.New("BlazeCore management request not accepted")

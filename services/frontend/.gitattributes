@@ -1,0 +1,2 @@
+# CI and Unix shells must receive LF even after a Windows checkout.
+scripts/*.sh text eol=lf
