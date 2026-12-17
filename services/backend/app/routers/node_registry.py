@@ -81,9 +81,9 @@ from .node_xray_resources import (
     node_facing_editor_core_json,
     queue_xray_refresh,
     replace_routing,
+    routing_from_editor,
     xray_assignment_available,
     xray_assignment_control_fields,
-    routing_from_editor,
     xray_tls_inbound,
 )
 from .xray_inbound_users import replace_inbound_users

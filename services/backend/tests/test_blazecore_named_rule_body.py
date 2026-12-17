@@ -1,4 +1,5 @@
 """Scoped, revision-fenced named rule body changes, never a raw document rewrite."""
+
 import asyncio
 from copy import deepcopy
 from uuid import UUID
@@ -17,7 +18,12 @@ from app.core_configs_catalog.routing_rules import change_native_routing_rule, p
 from app.db.base import Base, get_db
 from app.models.admin import AdminDetails, AdminRoleData
 from app.routers.authentication import get_current
-from app.routers.saved_core_configs import EditorDocumentInput, preview_blazecore_editor_document, router, save_blazecore_editor_document
+from app.routers.saved_core_configs import (
+    EditorDocumentInput,
+    preview_blazecore_editor_document,
+    router,
+    save_blazecore_editor_document,
+)
 from tests.core_editor_fixtures import read_modern_entries
 
 INLINE = {"match": {"domain": ["sealed.example"]}, "action": {"type": "reject"}, "no_resolve": True}

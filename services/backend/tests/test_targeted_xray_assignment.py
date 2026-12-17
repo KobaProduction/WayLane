@@ -58,17 +58,17 @@ async def _seed(sessions, blocking):
         db.add_all([core, other])
         await db.flush()
         for identity in (node, sibling):
-            registration = dict(
-                node_uuid=identity, secret_hash=hashlib.sha256(secret.encode()).hexdigest(),
-                display_name=f"Fixture {identity}", status="approved", agent_version="fixture",
-                capabilities=CAPABILITIES, created_at=now, last_seen_at=now,
-            )
-            desired = dict(
-                node_uuid=identity, generation=4, action="deploy", image_version="latest",
-                config={**CONFIG, "fixture-prior-generation": 4}, region="fixture",
-                source_core_id=core.id, applied_generation=4, runtime_status="running",
-                updated_at=now, reported_at=now,
-            )
+            registration = {
+                "node_uuid": identity, "secret_hash": hashlib.sha256(secret.encode()).hexdigest(),
+                "display_name": f"Fixture {identity}", "status": "approved", "agent_version": "fixture",
+                "capabilities": CAPABILITIES, "created_at": now, "last_seen_at": now,
+            }
+            desired = {
+                "node_uuid": identity, "generation": 4, "action": "deploy", "image_version": "latest",
+                "config": {**CONFIG, "fixture-prior-generation": 4}, "region": "fixture",
+                "source_core_id": core.id, "applied_generation": 4, "runtime_status": "running",
+                "updated_at": now, "reported_at": now,
+            }
             if identity == node:
                 if blocking == "offline":
                     registration["last_seen_at"] = now - timedelta(seconds=95)

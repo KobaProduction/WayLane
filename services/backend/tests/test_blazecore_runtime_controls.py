@@ -1,4 +1,5 @@
 """Bounds, redaction, ACL and revision-fenced settings entry point."""
+
 import asyncio
 import json
 from copy import deepcopy
@@ -11,7 +12,7 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core_configs_catalog import repository
-from app.core_configs_catalog.editor_controls import editor_controls, edit_reload_grace
+from app.core_configs_catalog.editor_controls import edit_reload_grace, editor_controls
 from app.db.base import Base, get_db
 from app.models.admin import AdminDetails, AdminRoleData
 from app.routers.authentication import get_current

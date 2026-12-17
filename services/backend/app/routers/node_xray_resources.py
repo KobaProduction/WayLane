@@ -10,7 +10,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import begin_immediate_if_sqlite
 from app.db.models import (
-    CoreConfig, CoreType, node_agent_operations, node_agent_registrations, node_agent_xray_desired,
+    CoreConfig,
+    CoreType,
+    node_agent_operations,
+    node_agent_registrations,
+    node_agent_xray_desired,
 )
 from app.db.tls import agent_tls_bindings, tls_presets
 from app.node_events import append_node_event
