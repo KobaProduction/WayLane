@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app import middlewares
-from app.subscription.identity import _TOKEN_PATTERN
+from app.subscription.domain.feed_identity import TOKEN_PATTERN as _TOKEN_PATTERN
 
 
 def test_old_numeric_and_username_subscription_tokens_have_no_parser():

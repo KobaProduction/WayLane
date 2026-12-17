@@ -1,9 +1,9 @@
-from functools import wraps
+from functools import partial, wraps
 
 from app.admin_access.domain import grants
 from app.admin_access.domain.grants import intersect_grants
 from app.models.admin import AdminDetails
-from app.models.admin_role import PermissionScope, RoleLimits, RolePermissions
+from app.models.admin_role import RoleLimits, RolePermissions
 
 # Public exception used by HTTP and CLI adapters.
 PermissionDenied = grants.PermissionDenied
@@ -18,8 +18,7 @@ class LimitExceeded(Exception):
 def _get_resource_action(admin: AdminDetails, resource: str, action: str):
     """Return the action permission value for resource+action, or None if missing."""
     permissions = admin.role.permissions if admin.role else None
-    resource_perms = permissions.get(resource) if permissions else None
-    return (resource_perms or {}).get(action) if resource_perms is not None else None
+    return grants.resolve_action(permissions, resource, action)
 
 
 def intersect_permissions(requested: RolePermissions, ceiling: RolePermissions) -> RolePermissions:
@@ -45,10 +44,10 @@ def is_scope_all(admin: AdminDetails, resource: str, action: str) -> bool:
 
 
 def get_scope_admin_id(admin: AdminDetails, resource: str, action: str) -> int | None:
-    if (not admin.is_owner and admin.role is not None
-            and grants.resolve_scope(_get_resource_action(admin, resource, action)) is PermissionScope.OWN):
-        return admin.id
-    return None
+    return grants.owner_scope_id(
+        owner=admin.is_owner, has_role=lambda: admin.role is not None, read_actor=lambda: admin.id,
+        read_action=partial(_get_resource_action, admin, resource, action),
+    )
 
 
 def get_effective_limits(admin: AdminDetails) -> RoleLimits:
@@ -62,41 +61,28 @@ def get_effective_limits(admin: AdminDetails) -> RoleLimits:
     if overrides is None:
         return base
 
-    return base.model_copy(
-        update={k: getattr(overrides, k) for k in overrides.model_fields_set if getattr(overrides, k) is not None}
-    )
+    updates = grants.non_null_limit_overrides(overrides.model_fields_set, partial(getattr, overrides))
+    return base.model_copy(update=updates)
 
 
 def get_allowed_group_ids(admin: AdminDetails) -> list[int] | None:
     """None means all groups allowed (owner or no restriction)."""
-    if admin.is_owner or admin.role is None:
-        return None
-    return admin.role.access.allowed_group_ids
+    return grants.allowed_resource_ids(lambda: admin.role.access.allowed_group_ids if admin.role else None, owner=admin.is_owner)
 
 
 def get_allowed_template_ids(admin: AdminDetails) -> list[int] | None:
-    """None means all templates allowed (owner or no restriction)."""
-    if admin.is_owner or admin.role is None:
-        return None
-    return admin.role.access.allowed_template_ids
-
-
-def _intersect_ids(requested: list[int] | None, allowed: list[int] | None) -> list[int] | None:
-    if allowed is None:
-        return requested
-    if requested is None:
-        return allowed
-    return [i for i in requested if i in set(allowed)]
+    """None means all templates are allowed (owner or no restriction)."""
+    return grants.allowed_resource_ids(lambda: admin.role.access.allowed_template_ids if admin.role else None, owner=admin.is_owner)
 
 
 def apply_group_access(admin: AdminDetails, ids: list[int] | None) -> list[int] | None:
     """Intersect requested ids with admin's allowed_group_ids."""
-    return _intersect_ids(ids, get_allowed_group_ids(admin))
+    return grants.restrict_resource_ids(ids, get_allowed_group_ids(admin))
 
 
 def apply_template_access(admin: AdminDetails, ids: list[int] | None) -> list[int] | None:
     """Intersect requested ids with admin's allowed_template_ids."""
-    return _intersect_ids(ids, get_allowed_template_ids(admin))
+    return grants.restrict_resource_ids(ids, get_allowed_template_ids(admin))
 
 
 def check_permission(resource: str, action: str):

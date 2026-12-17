@@ -6,8 +6,8 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core_configs_catalog import repository
-from app.core_configs_catalog.document import is_document_source
+from app.core_configs_catalog.adapters import repository
+from app.core_configs_catalog.adapters.document import is_document_source
 from app.core_configs_catalog.domain import configuration_name
 from app.db.models import core_editor_history as history
 

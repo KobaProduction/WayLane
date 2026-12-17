@@ -1,7 +1,8 @@
 """Explicit canonical modern fixture inputs; never re-tag an existing saved row."""
 
-from app.core_configs_catalog import repository
-from app.core_configs_catalog.document import encode_source, project_record, read_source
+from app.core_catalog_fields.domain.codec import project_record
+from app.core_configs_catalog.adapters import repository
+from app.core_configs_catalog.adapters.document import encode_source, read_source
 from app.core_editor_draft import adapters as draft_editor
 
 

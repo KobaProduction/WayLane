@@ -10,7 +10,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from app.core.xray import XRayConfig
+from app.core_runtime.adapters.xray import XRayConfig
 
 PARENT_TAG = "vless-tls"
 CHILD_TAG = "vless-ws"

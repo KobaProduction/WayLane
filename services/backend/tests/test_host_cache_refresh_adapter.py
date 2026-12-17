@@ -2,10 +2,10 @@ from unittest.mock import AsyncMock, call
 
 import pytest
 
+from app.core_mutation.adapters.command import CoreOperation
 from app.host_catalog import adapters as host_adapter
 from app.host_catalog.domain import HostChange
-from app.operation import OperatorType
-from app.operation.core import CoreOperation
+from app.operator_context.adapters import OperatorType
 
 
 @pytest.mark.asyncio

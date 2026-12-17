@@ -15,6 +15,7 @@ from sqlalchemy.orm import selectinload
 
 from app.db import AsyncSession, get_db
 from app.db.models import Admin, Subscription, SubscriptionStatus
+from app.hwid_policy.adapters import resolve_effective_hwid_settings
 from app.models.admin import AdminDetails
 from app.models.stats import (
     Period,
@@ -28,13 +29,14 @@ from app.models.subscription_models import (
     SubscriptionsUsageQuery,
     SubscriptionUpdateChart,
 )
-from app.operation import OperatorType
-from app.operation.hwid import HWIDOperation
 from app.operation.permissions import PermissionDenied, enforce_permission, is_scope_all
-from app.operation.subscription_management import SubscriptionManagementOperation
+from app.operator_context.adapters import BaseOperation, OperatorType
 from app.settings import hwid_settings, subscription_settings
+from app.subscription.adapters.admin_devices import AdminDeviceOperation
 from app.subscription.adapters.entitlement import SqlEntitlement
+from app.subscription.adapters.legacy import read_alias
 from app.subscription.adapters.link_edits import SqlLinkEdits
+from app.subscription.adapters.management import SubscriptionManagementOperation
 from app.subscription.adapters.policy import SqlPolicy
 from app.subscription.adapters.public_batch import SqlPublicBatch
 from app.subscription.adapters.scoped_usage_reset import SqlGlobalUsageReset, SqlScopedUsageReset
@@ -48,13 +50,15 @@ from app.subscription.application.usage_reset import (
     reset_global_usage,
     reset_scoped_usage,
 )
-from app.subscription.domain.entitlement import EntitlementConflict, EntitlementRevision
+from app.subscription.domain.entitlement import (
+    EntitlementConflict,
+    EntitlementRevision,
+    SubscriptionEntitlement,
+    is_core_managed,
+)
 from app.subscription.domain.link_edits import InvalidRetainedLink, LinkEdit, LinkRotated, LinkVersion
 from app.subscription.domain.policy import PolicyRejected, PolicyRejection, PolicyUpdate
-from app.subscription.entitlements import SubscriptionEntitlement, is_core_managed
-from app.subscription.legacy import read_alias
 from app.subscription.public_url import issue_public_subscription_url
-from app.utils.hwid import resolve_effective_hwid_settings
 
 from .authentication import get_current, require_permission
 from .dependencies.subscription_queries import get_subscriptions_usage_breakdown_query, get_subscriptions_usage_query
@@ -131,11 +135,12 @@ class SubscriptionLink(BaseModel):
     url: str
 
 
+def _admin_device_operation() -> AdminDeviceOperation:
+    return AdminDeviceOperation(BaseOperation(OperatorType.API).get_validated_subscription_by_uuid)
+
+
 async def _summary(subscription: Subscription) -> SubscriptionSummary:
-    role = subscription.admin.role if subscription.admin else None
-    effective = resolve_effective_hwid_settings(await hwid_settings(), role.hwid if role else None)
-    tracking = bool(effective and effective.enabled and subscription.hwid_limit != 0)
-    limit = subscription.hwid_limit if subscription.hwid_limit is not None else effective and effective.fallback_limit
+    tracking, limit = await _summary_device_policy(subscription)
     return SubscriptionSummary(
         uuid=subscription.uuid,
         managed=is_core_managed(subscription),
@@ -147,12 +152,21 @@ async def _summary(subscription: Subscription) -> SubscriptionSummary:
         expire_at=subscription.expire,
         traffic_limit=subscription.data_limit,
         device_limit=subscription.hwid_limit,
-        effective_device_limit=limit if tracking else 0,
+        effective_device_limit=limit,
         device_tracking=tracking,
         used_traffic=subscription.used_traffic,
         automatic_reset=subscription.data_limit_reset_strategy.value != "no_reset",
         last_traffic_at=subscription.online_at,
     )
+
+
+async def _summary_device_policy(subscription: Subscription) -> tuple[bool, int | None]:
+    role = subscription.admin.role if subscription.admin else None
+    policy = resolve_effective_hwid_settings(await hwid_settings(), role.hwid if role else None)
+    explicit = subscription.hwid_limit
+    tracking = bool(policy and policy.enabled and explicit != 0)
+    limit = explicit if explicit is not None else policy and policy.fallback_limit
+    return tracking, limit if tracking else 0
 
 
 def _scoped_statement(admin: AdminDetails, *, resource: str = "subscriptions", action: str = "read"):
@@ -424,7 +438,7 @@ async def get_subscription_devices(
     admin: AdminDetails = Depends(require_permission("hwids", "read")),
 ):
     subscription = await _find_subscription(db, subscription_uuid, admin, resource="hwids", action="read")
-    result = await HWIDOperation(operator_type=OperatorType.API).get_subscription_hwids(
+    result = await _admin_device_operation().get_subscription_hwids(
         db, subscription_uuid=subscription.uuid, admin=admin
     )
     return SubscriptionDeviceList(
@@ -441,7 +455,7 @@ async def delete_subscription_device(
     admin: AdminDetails = Depends(require_permission("hwids", "delete")),
 ):
     subscription = await _find_subscription(db, subscription_uuid, admin, resource="hwids", action="delete")
-    return await HWIDOperation(operator_type=OperatorType.API).delete_subscription_hwid(
+    return await _admin_device_operation().delete_subscription_hwid(
         db, subscription_uuid=subscription.uuid, hwid=hwid, admin=admin
     )
 
@@ -453,7 +467,7 @@ async def reset_subscription_devices(
     admin: AdminDetails = Depends(require_permission("hwids", "delete")),
 ):
     subscription = await _find_subscription(db, subscription_uuid, admin, resource="hwids", action="delete")
-    return await HWIDOperation(operator_type=OperatorType.API).reset_subscription_hwids(
+    return await _admin_device_operation().reset_subscription_hwids(
         db, subscription_uuid=subscription.uuid, admin=admin
     )
 

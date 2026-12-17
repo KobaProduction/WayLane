@@ -2,15 +2,16 @@
 
 import re
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
-from pydantic import ValidationError
 
 from app.db.models import DataLimitResetStrategy, SubscriptionStatus
 from app.models.admin import AdminModify
+from app.models.settings import BrowserDisplay
+from app.subscription.domain.public_origin import normalize_public_origin
+from app.subscription_display.domain import has_markup_unsafe_chars
 from app.templates import render_template
-from app.utils.helpers import has_markup_unsafe_chars
 
 
 def _render_subscription_page(**context) -> str:
@@ -24,10 +25,17 @@ def _render_subscription_page(**context) -> str:
         expire=None,
         on_hold_timeout=None,
     )
-    return render_template(
-        "subscription/index.html",
-        {"user": user, "links": [], "announce": "", "announce_url": "", "apps": []} | context,
-    )
+    browser_context = {
+        "user": user,
+        "browser_display": BrowserDisplay(),
+        "browser_title": "Subscription",
+        "browser_support_url": None,
+        "links": [],
+        "announce": "",
+        "announce_url": "",
+        "apps": [],
+    }
+    return render_template("subscription/index.html", browser_context | context)
 
 
 def test_subscription_page_escapes_links():
@@ -72,7 +80,7 @@ def test_has_markup_unsafe_chars_allows(value):
 
 
 @pytest.mark.parametrize(
-    "sub_domain",
+    "origin",
     [
         "javascript:alert(1)//",
         "JavaScript:alert(1)",
@@ -81,16 +89,30 @@ def test_has_markup_unsafe_chars_allows(value):
         "https://a b.com",
     ],
 )
-def test_admin_sub_domain_rejects_unsafe_values(sub_domain):
-    with pytest.raises(ValidationError):
-        AdminModify(sub_domain=sub_domain)
+def test_public_feed_rejects_unsafe_configured_origins(origin):
+    with pytest.raises(ValueError, match="Invalid public subscription origin"):
+        normalize_public_origin(origin, _SUBJECT_ID)
+
+
+_SUBJECT_ID = UUID("f021d55d-7984-446c-9b68-865318490b9e")
 
 
 @pytest.mark.parametrize(
-    "sub_domain", ["https://sub.example.com", "https://*.example.com:8443/path", "sub.example.com", "", None]
+    ("origin", "normalized"),
+    [
+        ("https://sub.example.com", "https://sub.example.com"),
+        ("https://*.example.com:8443/", "https://f021d55d7984446c.example.com:8443"),
+        ("https://sub.example.com/", "https://sub.example.com"),
+        ("http://localhost:9000", "http://localhost:9000"),
+        ("http://[::1]:9000", "http://[::1]:9000"),
+    ],
 )
-def test_admin_sub_domain_allows_url_prefixes(sub_domain):
-    assert AdminModify(sub_domain=sub_domain).sub_domain == sub_domain
+def test_public_feed_allows_canonical_origins(origin, normalized):
+    assert normalize_public_origin(origin, _SUBJECT_ID) == normalized
+
+
+def test_admin_cannot_override_provider_public_origin():
+    assert "sub_domain" not in AdminModify.model_fields
 
 
 _TELEGRAM_TAGS = re.compile(r"</?(b|i|u|s|code|pre|a|blockquote|tg-spoiler)(\s[^>]*)?>")

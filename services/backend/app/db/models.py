@@ -382,47 +382,43 @@ class Subscription(Base, CreatedAtOnlyMixin):
     def last_traffic_reset_time(self):
         return self.usage_logs[-1].reset_at if self.usage_logs else self.created_at
 
+    @staticmethod
+    def _loaded_group_inbound_tags(groups, *, require_complete: bool) -> set[str] | None:
+        tags: set[str] = set()
+        for group in groups:
+            if require_complete and "inbounds" not in group.__dict__:
+                return None
+            if not group.is_disabled:
+                tags.update(inbound.tag for inbound in group.__dict__.get("inbounds") or ())
+        return tags
+
+    async def _query_inbound_tags(self, session) -> list[str]:
+        stmt = (
+            select(ProxyInbound.tag)
+            .select_from(subscriptions_groups_association)
+            .join(Group, subscriptions_groups_association.c.groups_id == Group.id)
+            .join(inbounds_groups_association, Group.id == inbounds_groups_association.c.group_id)
+            .join(ProxyInbound, inbounds_groups_association.c.inbound_id == ProxyInbound.id)
+            .where(subscriptions_groups_association.c.subscription_uuid == self.uuid, Group.is_disabled.is_(False))
+            .distinct()
+        )
+        result = await session.execute(stmt)
+        return list(result.scalars().all())
+
     async def inbounds(self) -> list[str]:
-        """Returns a flat list of all included inbound tags for enabled groups."""
+        """Return the inbound tags for enabled groups without triggering lazy ORM loads."""
         if "_wireguard_inbounds" in self.__dict__:
             return list(self.__dict__["_wireguard_inbounds"])
-        loaded_groups = self.__dict__.get("groups")
-        if loaded_groups is not None:
-            inbound_tags: set[str] = set()
-            inbounds_loaded = True
-            for group in loaded_groups:
-                if "inbounds" not in group.__dict__:
-                    inbounds_loaded = False
-                    break
-                if group.is_disabled:
-                    continue
-                for inbound in group.__dict__.get("inbounds") or []:
-                    inbound_tags.add(inbound.tag)
-            if inbounds_loaded:
-                return list(inbound_tags)
+        groups = self.__dict__.get("groups")
+        if groups is not None:
+            tags = self._loaded_group_inbound_tags(groups, require_complete=True)
+            if tags is not None:
+                return list(tags)
 
         session = async_object_session(self)
         if session is not None:
-            stmt = (
-                select(ProxyInbound.tag)
-                .select_from(subscriptions_groups_association)
-                .join(Group, subscriptions_groups_association.c.groups_id == Group.id)
-                .join(inbounds_groups_association, Group.id == inbounds_groups_association.c.group_id)
-                .join(ProxyInbound, inbounds_groups_association.c.inbound_id == ProxyInbound.id)
-                .where(subscriptions_groups_association.c.subscription_uuid == self.uuid, Group.is_disabled.is_(False))
-                .distinct()
-            )
-            result = await session.execute(stmt)
-            return list(result.scalars().all())
-
-        # Fallback for detached instances: use already-loaded attrs only.
-        included_tags = set()
-        for group in loaded_groups or []:
-            if group.is_disabled:
-                continue
-            for inbound in group.__dict__.get("inbounds") or []:
-                included_tags.add(inbound.tag)
-        return list(included_tags)
+            return await self._query_inbound_tags(session)
+        return list(self._loaded_group_inbound_tags(groups or [], require_complete=False) or ())
 
     @property
     def group_ids(self):

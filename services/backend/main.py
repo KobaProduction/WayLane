@@ -9,7 +9,7 @@ from cryptography.hazmat.backends import default_backend
 
 from app import create_app  # noqa: F401
 from app.nats import require_nats_if_multiworker
-from app.utils.logger import LOGGING_CONFIG, get_logger
+from app.observability.adapters.logging import LOGGING_CONFIG, get_logger
 from config import logging_settings, runtime_settings, server_settings
 
 logger = get_logger("uvicorn-main")

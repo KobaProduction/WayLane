@@ -147,3 +147,39 @@ def tls_tag(inbound) -> str | None:
         return None
     tag = inbound.get("tag")
     return tag if isinstance(tag, str) and tag else None
+
+
+def _has_proxy_password_auth(accounts) -> bool:
+    return isinstance(accounts, list) and bool(accounts) and all(
+        isinstance(item, dict) and isinstance(item.get("user"), str) and item["user"]
+        and isinstance(item.get("pass"), str) and item["pass"]
+        for item in accounts
+    )
+
+
+def _check_proxy_exposure(inbound: dict) -> None:
+    protocol = inbound.get("protocol")
+    if protocol not in {"http", "socks", "mixed"}:
+        return
+    listen = str(inbound.get("listen") or "0.0.0.0").strip().lower()
+    if listen in {"127.0.0.1", "::1", "localhost"}:
+        return
+    settings = inbound.get("settings") or {}
+    options = settings if isinstance(settings, dict) else None
+    if options is None:
+        raise ValueError("Public HTTP/SOCKS proxy settings must be an object")
+    protected = protocol != "mixed" and _has_proxy_password_auth(options.get("accounts"))
+    if protocol == "socks":
+        protected = protected and options.get("auth") == "password"
+    if not protected:
+        raise ValueError(
+            "Refusing public unauthenticated HTTP/SOCKS proxy; bind to loopback "
+            "or configure explicit per-user authentication"
+        )
+
+
+def validate_local_proxy_exposure(config: dict) -> None:
+    """Check password protection for public local-proxy listeners before deployment."""
+    for inbound in config.get("inbounds", []):
+        if isinstance(inbound, dict):
+            _check_proxy_exposure(inbound)

@@ -14,7 +14,7 @@ import dashboard
 from app import app_factory
 from app.jobs import send_notifications
 from app.nats import scheduler_rpc
-from app.notification import queue_manager
+from app.notification_delivery.adapters import queue_manager
 from app.observability import runtime
 from config import nats_settings, runtime_settings, server_settings
 from role import Role

@@ -11,9 +11,19 @@ from cryptography.fernet import Fernet
 from sqlalchemy import insert, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.blazecore_control.domain.release import (
+    BLAZE_CAPABILITY,
+    BLAZE_MANAGEMENT_CAPABILITY,
+    BLAZE_STABLE_IMAGE,
+    blaze_pilot_config,
+)
+from app.blazecore_native_gate.adapters.document import BLAZE_NATIVE_CAPABILITY
+from app.blazecore_profile.adapters import public_profile
+from app.blazecore_profile.domain import BLAZE_PROFILE_CAPABILITY
+from app.blazecore_usage.adapters import BLAZE_ACCESS_CAPABILITY
 from app.core_catalog_records.adapters import saved_catalog
 from app.core_catalog_records.domain import RecordConflict
-from app.core_configs_catalog import application, repository
+from app.core_configs_catalog.adapters import editor as application, repository
 from app.db.base import Base
 from app.db.models import (
     blazecore_saved_configs,
@@ -21,17 +31,8 @@ from app.db.models import (
     node_agent_blazecore_profiles,
     node_agent_registrations,
 )
-from app.node_blazecore_access import BLAZE_ACCESS_CAPABILITY
-from app.node_blazecore_contract import (
-    BLAZE_CAPABILITY,
-    BLAZE_MANAGEMENT_CAPABILITY,
-    BLAZE_STABLE_IMAGE,
-    blaze_pilot_config,
-)
-from app.node_blazecore_native import BLAZE_NATIVE_CAPABILITY
-from app.node_blazecore_profile import BLAZE_PROFILE_CAPABILITY, public_profile
-from app.operation.tls_presets import decrypt_private_key, encrypt_private_key
 from app.routers.saved_core_configs import list_blazecore_configs
+from app.tls_material.adapters.vault import decrypt_private_key, encrypt_private_key
 
 CAPABILITIES = [BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY,
                 BLAZE_PROFILE_CAPABILITY, BLAZE_NATIVE_CAPABILITY]

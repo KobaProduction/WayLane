@@ -7,7 +7,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
-from app.utils.crypto import get_cert_SANs
+from app.tls_material.adapters.pems import get_cert_SANs
 
 
 def _pem_cert_with_dns_and_ip_sans() -> bytes:

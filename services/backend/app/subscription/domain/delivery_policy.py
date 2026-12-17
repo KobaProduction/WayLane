@@ -9,6 +9,16 @@ type Locale = Literal["ru", "en", "fa", "zh"]
 type WireFormat = Literal["links", "links_base64"]
 type ResponseKind = Literal["inert", "html", "json", "unhandled"]
 
+_GENERIC_FAILURE_REASONS = {
+    403: "access_denied", 404: "invalid_link", 406: "unsupported_client",
+    429: "rate_limited", 503: "service_unavailable",
+}
+
+
+def generic_failure_reason(status: int) -> str | None:
+    return _GENERIC_FAILURE_REASONS.get(status)
+
+
 LOCALES: tuple[Locale, ...] = ("ru", "en", "fa", "zh")
 
 
@@ -126,19 +136,31 @@ def plan_refusal(
     rule: RefusalRule | None, *, reason: str, happ: bool, accept: str, format_name: str | None,
     use_default: bool, status: int,
 ) -> RefusalPlan:
-    headers = {k: v for k, v in rule.response_headers.items() if k.lower() != "new-url"} if rule else {}
     if reason == "unsupported_client" and format_name in (None, "block"):
         format_name = "links_base64"
-    if happ or (rule and rule.mode == "notice_200" and accepts_inert_text(accept)
-                and format_name in ("links", "links_base64")):
-        if happ:
-            headers = {k: v for k, v in headers.items() if not k.lower().startswith(("sub-expire", "sub-info-"))}
+    headers = _refusal_headers(rule, happ=happ)
+    if _can_send_notice(rule, happ=happ, accept=accept, format_name=format_name):
         wire = "links_base64" if happ or format_name == "links_base64" else "links"
         return RefusalPlan("inert", 200, wire, headers)
     if (rule and rule.mode == "http_error") or (not rule and use_default):
         kind = "html" if accepts_browser_html(accept) else "json"
         return RefusalPlan(kind, (rule and rule.status) or status, None, headers)
     return RefusalPlan("unhandled", status, None, {})
+
+
+def _refusal_headers(rule: RefusalRule | None, *, happ: bool) -> dict[str, str]:
+    if not rule:
+        return {}
+    headers = {key: value for key, value in rule.response_headers.items() if key.lower() != "new-url"}
+    if happ:
+        return {key: value for key, value in headers.items() if not key.lower().startswith(("sub-expire", "sub-info-"))}
+    return headers
+
+
+def _can_send_notice(rule: RefusalRule | None, *, happ: bool, accept: str, format_name: str | None) -> bool:
+    return happ or bool(
+        rule and rule.mode == "notice_200" and accepts_inert_text(accept) and format_name in ("links", "links_base64")
+    )
 
 
 def matching_refusal[Rule: RefusalRule](rules: Sequence[Rule], user_agent: str, reason: str) -> Rule | None:

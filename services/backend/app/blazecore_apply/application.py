@@ -59,17 +59,19 @@ class CheckedApply:
             raise ApplyConflict("Configuration changed")
         if not self.profiles.is_modern(source):
             raise ApplyConflict("Hot Swap requires a modern BlazeCore JSON v1 document")
-        if rollback:
-            if not profile or profile["source_config_id"] != key.config_id:
-                raise ApplyConflict("Assignment changed")
-            saved = await self.previous(key.node, key.config_id, key.generation, rollback)
-            entries = self.profiles.archived_entries(saved)
-        else:
-            entries = await self.profiles.entries(source)
+        entries = await self._candidate_entries(key, rollback, profile, source)
         candidate = await self.profiles.candidate(profile, entries, key.profile_revision)
         operation = self.new_operation()
         await self.plans.replace_preview(key, operation, self.clock() + 120, rollback, candidate)
         return {"operation_id": operation, "status": "checking"}
+
+    async def _candidate_entries(self, key: RevisionKey, rollback: int | None, profile: Row | None, source: Row):
+        if not rollback:
+            return await self.profiles.entries(source)
+        if not profile or profile["source_config_id"] != key.config_id:
+            raise ApplyConflict("Assignment changed")
+        saved = await self.previous(key.node, key.config_id, key.generation, rollback)
+        return self.profiles.archived_entries(saved)
 
     async def lookup(self, config_id: str, operation: str):
         plan = await self.plans.lookup(config_id, operation)

@@ -5,6 +5,9 @@ from datetime import UTC, datetime
 from sqlalchemy import insert, select, update
 
 from app.awg_control.domain import Current
+from app.awg_control.domain.profile import validate_profile
+from app.core_runtime.adapters.wireguard import WireGuardConfig
+from app.core_runtime.domain.credentials import validate_wireguard_key
 from app.db.base import begin_immediate_if_sqlite
 from app.db.models import node_agent_awg_desired, node_agent_registrations
 
@@ -41,3 +44,7 @@ class SQLDesiredState:
         await self.db.execute(query.values(generation=generation, action=action, config=config, runtime_status="pending",
                                            last_error=None, updated_at=datetime.now(UTC)))
         await self.db.commit()
+
+
+def validate_awg_config(value: dict | None) -> dict | None:
+    return validate_profile(value, WireGuardConfig, validate_wireguard_key)

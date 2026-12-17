@@ -63,22 +63,40 @@ def _job_registrations() -> list[dict]:
     ]
 
 
-async def shutdown_preserving_jobs(deadline: float) -> bool:
-    """Pause picks, give existing jobs a grace period, then settle cancellation."""
-    if not scheduler.running:
-        return not scheduler.running_jobs()
-    clock = asyncio.get_running_loop().time
+async def _let_running_jobs_finish(deadline: float) -> set[asyncio.Task]:
     if scheduler.state != STATE_PAUSED:
         scheduler.pause()
-    # Let jobs already submitted to the event loop enter their tracked wrapper.
+    # Submitted coroutines have to enter their tracked wrapper first.
     await asyncio.sleep(0)
     active = scheduler.running_jobs()
-    if active:
-        grace = min(_JOB_GRACE_SECONDS, max(0.0, deadline - clock()) / 2)
-        _, active = await asyncio.wait(active, timeout=grace)
+    if not active:
+        return active
+    budget = max(0.0, deadline - asyncio.get_running_loop().time())
+    _, pending = await asyncio.wait(active, timeout=min(_JOB_GRACE_SECONDS, budget / 2))
+    return pending
 
-    # The default memory job store is cleared by shutdown; module imports do not rerun.
-    registrations = _job_registrations()
+
+async def _await_shutdown_event(stopped: asyncio.Event, deadline: float) -> None:
+    if stopped.is_set() or deadline <= asyncio.get_running_loop().time():
+        return
+    try:
+        async with asyncio.timeout_at(deadline):
+            await stopped.wait()
+    except TimeoutError:
+        pass
+
+
+async def _settle_cancelled_jobs(active: set[asyncio.Task], deadline: float) -> set[asyncio.Task]:
+    if not active:
+        return active
+    budget = max(0.0, deadline - asyncio.get_running_loop().time())
+    _, pending = await asyncio.wait(active, timeout=budget)
+    if pending:
+        logger.warning("Scheduler shutdown left %d job(s) unsettled after cancellation", len(pending))
+    return pending
+
+
+async def _stop_and_settle(active: set[asyncio.Task], deadline: float) -> tuple[bool, set[asyncio.Task]]:
     stopped = asyncio.Event()
 
     def mark_stopped(_event):
@@ -86,25 +104,27 @@ async def shutdown_preserving_jobs(deadline: float) -> bool:
 
     scheduler.add_listener(mark_stopped, EVENT_SCHEDULER_SHUTDOWN)
     try:
-        # AsyncIOScheduler's shutdown event alone does not await coroutine finalizers.
+        # The shutdown event alone does not await coroutine finalizers.
         scheduler.shutdown(wait=False)
         await asyncio.sleep(0)
-        if not stopped.is_set() and deadline > clock():
-            try:
-                async with asyncio.timeout_at(deadline):
-                    await stopped.wait()
-            except TimeoutError:
-                pass
-        if active:
-            _, active = await asyncio.wait(active, timeout=max(0.0, deadline - clock()))
-        if active:
-            logger.warning("Scheduler shutdown left %d job(s) unsettled after cancellation", len(active))
+        await _await_shutdown_event(stopped, deadline)
+        pending = await _settle_cancelled_jobs(active, deadline)
     finally:
         scheduler.remove_listener(mark_stopped)
+    return stopped.is_set(), pending
 
-    if not stopped.is_set():
+
+async def shutdown_preserving_jobs(deadline: float) -> bool:
+    """Pause picks, give existing jobs a grace period, then settle cancellation."""
+    if not scheduler.running:
+        return not scheduler.running_jobs()
+    active = await _let_running_jobs_finish(deadline)
+    # The memory store clears on stop, but module imports will not run again.
+    registrations = _job_registrations()
+    stopped, pending = await _stop_and_settle(active, deadline)
+    if not stopped:
         logger.warning("Scheduler did not report shutdown within the deadline")
         return False
     for registration in registrations:
         scheduler.add_job(**registration, replace_existing=True)
-    return not active
+    return not pending

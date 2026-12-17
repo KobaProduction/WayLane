@@ -28,6 +28,42 @@ def _resource_value(name: str, default: str) -> str:
     return value
 
 
+def _safe_frontend_text(value: object) -> bool:
+    return isinstance(value, str) and bool(re.fullmatch(r"[a-zA-Z0-9_.-]{1,80}", value))
+
+
+def _copy_frontend_fields(source: logging.LogRecord, target: logging.LogRecord) -> None:
+    for key in ("event_kind", "route_group", "response_status"):
+        value = getattr(source, key, None)
+        if _safe_frontend_text(value) or (key == "response_status" and isinstance(value, int)):
+            setattr(target, key, value)
+
+
+def _copy_operation_fields(source: logging.LogRecord, target: logging.LogRecord) -> None:
+    if source.name != LOGGER_NAME or not isinstance(source.msg, str) or source.msg not in _EVENTS:
+        return
+    target.msg = source.msg
+    target.__dict__.update(safe_fields(source.msg, source.__dict__))
+    ref = getattr(source, "node_ref", None)
+    if isinstance(ref, str) and re.fullmatch(r"[a-f0-9]{16}", ref):
+        target.node_ref = ref
+
+
+def _metadata_record(record: logging.LogRecord, *, frontend: bool) -> logging.LogRecord:
+    # Preserve complete text only for the reviewed telemetry vocabulary.
+    safe_name = re.sub(r"[^a-zA-Z0-9_.-]", "", record.name)[:80] or "runtime"
+    content = record.msg if frontend and _safe_frontend_text(record.msg) else "runtime.log"
+    return logging.LogRecord(
+        name=safe_name,
+        level=record.levelno,
+        pathname="",
+        lineno=0,
+        msg=content,
+        args=(),
+        exc_info=None,
+    )
+
+
 class _MetadataOnlyOTLPHandler(logging.Handler):
     """Sanitize arbitrary application logs before exporting their metadata."""
 
@@ -37,47 +73,31 @@ class _MetadataOnlyOTLPHandler(logging.Handler):
         self._frontend_only = frontend_only
 
     def emit(self, record: logging.LogRecord):
-        if (record.name == "waylane.telemetry") != self._frontend_only:
+        frontend = record.name == "waylane.telemetry"
+        if frontend != self._frontend_only:
             return
         if record.name.startswith(("opentelemetry", "urllib3", "httpcore", "httpx")):
             return
-        # Preserve complete text only for our own fixed, reviewed telemetry
-        # event vocabulary. Application errors can embed bearer credentials,
-        # subscription tokens and private data in formatted messages.
-        safe_name = re.sub(r"[^a-zA-Z0-9_.-]", "", record.name)[:80] or "runtime"
-        content = (
-            record.msg
-            if record.name == "waylane.telemetry"
-            and isinstance(record.msg, str)
-            and re.fullmatch(r"[a-zA-Z0-9_.-]{1,80}", record.msg)
-            else "runtime.log"
-        )
-        safe = logging.LogRecord(
-            name=safe_name,
-            level=record.levelno,
-            pathname="",
-            lineno=0,
-            msg=content,
-            args=(),
-            exc_info=None,
-        )
-        if record.name == "waylane.telemetry":
-            for key in ("event_kind", "route_group", "response_status"):
-                value = getattr(record, key, None)
-                if (
-                    isinstance(value, str)
-                    and re.fullmatch(r"[a-zA-Z0-9_.-]{1,80}", value)
-                    or key == "response_status"
-                    and isinstance(value, int)
-                ):
-                    setattr(safe, key, value)
-        if record.name == LOGGER_NAME and isinstance(record.msg, str) and record.msg in _EVENTS:
-            safe.msg = record.msg
-            safe.__dict__.update(safe_fields(record.msg, record.__dict__))
-            ref = getattr(record, "node_ref", None)
-            if isinstance(ref, str) and re.fullmatch(r"[a-f0-9]{16}", ref):
-                safe.node_ref = ref
+        safe = _metadata_record(record, frontend=frontend)
+        if frontend:
+            _copy_frontend_fields(record, safe)
+        _copy_operation_fields(record, safe)
         self._downstream.emit(safe)
+
+
+def _private_http_collector(host: str) -> bool:
+    if "." not in host or host.endswith((".internal", ".local")):
+        return True
+    if os.getenv("WAYLANE_OTLP_LOCAL_TEST") == "1" and host == "127.0.0.1":
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return any(
+        ip in ipaddress.ip_network(cidr)
+        for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+    )
 
 
 def _validate_exporter_destination(endpoint: str, token: str) -> None:
@@ -88,122 +108,109 @@ def _validate_exporter_destination(endpoint: str, token: str) -> None:
         raise RuntimeError("OTLP endpoint must be a credential-free HTTP(S) URL")
     if parsed.query or parsed.fragment or "/v1/" in parsed.path:
         raise RuntimeError("OTLP endpoint must be a base URL without query or signal path")
+    # HTTP is intended only for a private Docker/cluster collector.
+    if parsed.scheme == "http" and not _private_http_collector(host):
+        raise RuntimeError("Plain HTTP OTLP is permitted only on private networks; use HTTPS")
 
-    if parsed.scheme == "http":
-        # HTTP is intended only for a private Docker/cluster collector.
-        # Never disclose an optional Bearer token to an arbitrary public host.
-        private_host = "." not in host or host.endswith((".internal", ".local"))
-        if not private_host:
-            try:
-                ip = ipaddress.ip_address(host)
-                private_host = any(
-                    ip in ipaddress.ip_network(cidr)
-                    for cidr in (
-                        "10.0.0.0/8",
-                        "172.16.0.0/12",
-                        "192.168.0.0/16",
-                    )
-                )
-            except ValueError:
-                private_host = False
-        if os.getenv("WAYLANE_OTLP_LOCAL_TEST") == "1" and host in {"127.0.0.1", "localhost"}:
-            private_host = True
-        if not private_host:
-            raise RuntimeError("Plain HTTP OTLP is permitted only on private networks; use HTTPS")
+
+def _backend_resource():
+    from opentelemetry.sdk.resources import Resource
+
+    return Resource.create({
+        "service.name": _resource_value("OTEL_SERVICE_NAME", "backend"),
+        "service.namespace": _resource_value("OTEL_NAMESPACE", os.getenv("OTEL_SERVICE_NAMESPACE") or "WayLane"),
+        "deployment.environment.name": _resource_value(
+            "DEPLOYMENT_ENVIRONMENT", os.getenv("OTEL_DEPLOYMENT_ENVIRONMENT_NAME") or "development"
+        ),
+    })
+
+
+def _frontend_resource(backend_resource):
+    from opentelemetry.sdk.resources import Resource
+
+    return Resource.create({
+        "service.name": "frontend",
+        "service.namespace": backend_resource.attributes["service.namespace"],
+        "deployment.environment.name": backend_resource.attributes["deployment.environment.name"],
+    })
+
+
+def _trace_provider(resource, base: str, headers: dict, partial_start: ExitStack):
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+    traces = TracerProvider(resource=resource)
+    partial_start.callback(traces.shutdown)
+    traces.add_span_processor(BatchSpanProcessor(
+        OTLPSpanExporter(endpoint=base + "/v1/traces", headers=headers, timeout=4),
+        max_queue_size=512,
+        max_export_batch_size=64,
+    ))
+    return traces
+
+
+def _log_provider(resource, base: str, headers: dict, partial_start: ExitStack):
+    from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
+    from opentelemetry.sdk._logs import LoggerProvider
+    from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+
+    provider = LoggerProvider(resource=resource)
+    partial_start.callback(provider.shutdown)
+    provider.add_log_record_processor(BatchLogRecordProcessor(
+        OTLPLogExporter(endpoint=base + "/v1/logs", headers=headers, timeout=4),
+        max_queue_size=512,
+        max_export_batch_size=64,
+    ))
+    return provider
+
+
+def _start_providers(endpoint: str, token: str, partial_start: ExitStack):
+    from opentelemetry.sdk._logs import LoggingHandler
+
+    resource = _backend_resource()
+    base = endpoint.rstrip("/")
+    headers = {"Authorization": "Bearer " + token} if token else {}
+    traces = _trace_provider(resource, base, headers, partial_start)
+    backend_logs = _log_provider(resource, base, headers, partial_start)
+    frontend_logs = _log_provider(_frontend_resource(resource), base, headers, partial_start)
+    backend_handler = _MetadataOnlyOTLPHandler(LoggingHandler(logger_provider=backend_logs))
+    frontend_handler = _MetadataOnlyOTLPHandler(LoggingHandler(logger_provider=frontend_logs), frontend_only=True)
+    return traces, backend_logs, frontend_logs, backend_handler, frontend_handler
+
+
+def _attach_log_handlers(backend_handler, frontend_handler) -> None:
+    # FastAPI/Uvicorn process loggers are not necessarily root-propagating.
+    logging.getLogger().addHandler(backend_handler)
+    logging.getLogger("uvicorn").addHandler(backend_handler)
+    logging.getLogger("waylane.telemetry").addHandler(frontend_handler)
+
+
+def _bind_app_provider(app, provider) -> None:
+    if app is not None:
+        app.state.direct_otlp_tracer_provider = provider
 
 
 def configure_direct_otlp(app=None):
-    """Own the exporters for the active application lifespan, never the global tracer.
-
-    An empty endpoint disables export. A configured HTTPS or internal HTTP
-    endpoint works with or without Bearer; a token only adds Authorization.
-    The browser never receives the token.
-    """
+    """Own exporters for an active application lifespan, never the global tracer."""
     global _telemetry
     with _lock, ExitStack() as partial_start:
         if _telemetry is not None:
-            if app is not None:
-                app.state.direct_otlp_tracer_provider = _telemetry[0]
+            _bind_app_provider(app, _telemetry[0])
             return _telemetry
         endpoint = os.getenv("OTLP_ENDPOINT", "").strip()
         token = os.getenv("OTLP_BEARER_TOKEN", "").strip()
         if not endpoint:
             return None
         _validate_exporter_destination(endpoint, token)
-
-        # Lazy imports keep the normal local development runtime simple.
-        from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
-        from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-        from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
-        from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
-        from opentelemetry.sdk.resources import Resource
-        from opentelemetry.sdk.trace import TracerProvider
-        from opentelemetry.sdk.trace.export import BatchSpanProcessor
-
-        res = Resource.create(
-            {
-                "service.name": _resource_value("OTEL_SERVICE_NAME", "backend"),
-                "service.namespace": _resource_value(
-                    "OTEL_NAMESPACE", os.getenv("OTEL_SERVICE_NAMESPACE") or "WayLane"
-                ),
-                "deployment.environment.name": _resource_value(
-                    "DEPLOYMENT_ENVIRONMENT", os.getenv("OTEL_DEPLOYMENT_ENVIRONMENT_NAME") or "development"
-                ),
-            }
-        )
-        base = endpoint.rstrip("/")
-        headers = {"Authorization": "Bearer " + token} if token else {}
-        traces = TracerProvider(resource=res)
-        partial_start.callback(traces.shutdown)
-        traces.add_span_processor(
-            BatchSpanProcessor(
-                OTLPSpanExporter(endpoint=base + "/v1/traces", headers=headers, timeout=4),
-                max_queue_size=512,
-                max_export_batch_size=64,
-            )
-        )
-
-        def new_log_provider(resource):
-            provider = LoggerProvider(resource=resource)
-            partial_start.callback(provider.shutdown)
-            provider.add_log_record_processor(
-                BatchLogRecordProcessor(
-                    OTLPLogExporter(endpoint=base + "/v1/logs", headers=headers, timeout=4),
-                    max_queue_size=512,
-                    max_export_batch_size=64,
-                )
-            )
-            return provider
-
-        backend_logs = new_log_provider(res)
-        frontend_resource = Resource.create(
-            {
-                "service.name": "frontend",
-                "service.namespace": res.attributes["service.namespace"],
-                "deployment.environment.name": res.attributes["deployment.environment.name"],
-            }
-        )
-        frontend_logs = new_log_provider(frontend_resource)
-
-        # Only the Backend owns OTLP credentials. The authenticated browser
-        # relay uses a dedicated SDK resource so SigNoz can distinguish frontend
-        # diagnostics from the Backend's own runtime log records.
-        backend_handler = _MetadataOnlyOTLPHandler(LoggingHandler(logger_provider=backend_logs))
-        frontend_handler = _MetadataOnlyOTLPHandler(
-            LoggingHandler(logger_provider=frontend_logs),
-            frontend_only=True,
-        )
-        # FastAPI/Uvicorn process loggers are not necessarily root-propagating.
-        logging.getLogger().addHandler(backend_handler)
-        logging.getLogger("uvicorn").addHandler(backend_handler)
-        logging.getLogger("waylane.telemetry").addHandler(frontend_handler)
-        _telemetry = (traces, backend_logs, frontend_logs, backend_handler, frontend_handler)
-        if app is not None:
-            app.state.direct_otlp_tracer_provider = traces
+        state = _start_providers(endpoint, token, partial_start)
+        _attach_log_handlers(state[3], state[4])
+        _telemetry = state
+        _bind_app_provider(app, state[0])
         partial_start.pop_all()
         logger.info("otel.started")
         emit("backend.telemetry.ready", schema_version=1)
-        return _telemetry
+        return state
 
 
 def flush_and_shutdown_direct_otlp(app=None):

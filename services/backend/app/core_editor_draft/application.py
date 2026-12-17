@@ -1,6 +1,6 @@
 """Sequence preview, source-revision checks, no-op/rename paths and a single protected draft save."""
 
-from .domain import Draft, DraftConflict, check_revision, rename_result, unchanged
+from .domain import Draft, DraftConflict, DraftRevision, check_revision, rename_result, unchanged
 from .ports import DraftReader, DraftWriter
 
 
@@ -21,17 +21,29 @@ async def save[Snapshot](reader: DraftReader[Snapshot], writer: DraftWriter[Snap
         await writer.lock()
     created = await writer.create(writer.name(draft.name or "")) if draft.creating else None
     config_id = created["id"] if created is not None else draft.config_id
-    document = check_revision(await reader.load(config_id), draft, "saving")
-    original = reader.entries(document)
-    if draft.renames_objects:
-        document = check_revision(await reader.renamed(document, draft.entry_changes), draft, "saving")
-        original = reader.entries(document)
+    document, original = await _load_save_entries(reader, draft, config_id)
     updated = await reader.updated(original, draft)
     name = writer.name(draft.name) if draft.name is not None else None
     bindings_changed = bool(draft.preset_binding_changes) or document.has_renamed_bindings
     if updated != original or bindings_changed:
         binding = await reader.bindings(document, updated, draft.preset_binding_changes or []) if bindings_changed else None
         return await writer.save(document, updated, name, draft.creating, binding)
+    return await _finish_unchanged_draft(writer, draft, document, name, created)
+
+
+async def _load_save_entries[Snapshot](reader: DraftReader[Snapshot], draft: Draft, config_id: str):
+    document = check_revision(await reader.load(config_id), draft, "saving")
+    original = reader.entries(document)
+    if draft.renames_objects:
+        document = check_revision(await reader.renamed(document, draft.entry_changes), draft, "saving")
+        original = reader.entries(document)
+    return document, original
+
+
+async def _finish_unchanged_draft[Snapshot](
+    writer: DraftWriter[Snapshot], draft: Draft, document: DraftRevision[Snapshot], name: str | None,
+    created: dict | None,
+) -> dict:
     if created is not None:
         await writer.finish_empty()
         return created

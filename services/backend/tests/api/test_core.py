@@ -6,10 +6,10 @@ from uuid import UUID
 from fastapi import status
 from sqlalchemy import select
 
-from app.core.xray import XRayConfig
+from app.core_runtime.adapters.keypair import generate_wireguard_keypair
+from app.core_runtime.adapters.xray import XRayConfig
 from app.db.models import Subscription
 from app.routers import core as core_router
-from app.utils.crypto import generate_wireguard_keypair
 from tests.api import TestSession, client
 from tests.api.helpers import (
     auth_headers,

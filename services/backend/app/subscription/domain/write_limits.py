@@ -56,14 +56,16 @@ def _require_finite(field: str, unlimited: bool, upper: int | None, required: bo
         raise LimitViolation(field, "unlimited", upper)
 
 
-def validate_limits(
-    draft: WriteDraft, limits: RoleLimits, *, to_time: Callable[[int | datetime], datetime],
-    clock: Callable[[], datetime], reference: datetime | None,
-) -> None:
+def _validate_quota(draft: WriteDraft, limits: RoleLimits) -> None:
     _require_finite("data", draft.data is None or draft.data <= 0, limits.data_limit_max, draft.finite_data)
     if draft.data is not None and draft.data > 0:
         _bounds("data", draft.data, limits.data_limit_min, limits.data_limit_max)
 
+
+def _validate_expiry(
+    draft: WriteDraft, limits: RoleLimits, to_time: Callable[[int | datetime], datetime],
+    clock: Callable[[], datetime], reference: datetime | None,
+) -> None:
     if draft.on_hold:
         _require_finite("duration", draft.hold_duration is None or draft.hold_duration <= 0,
                         limits.expire_max, draft.finite_expire)
@@ -75,17 +77,32 @@ def validate_limits(
     if draft.hold_duration:
         _bounds("duration", draft.hold_duration, limits.expire_min, limits.expire_max)
 
+
+def _validate_timeout(
+    draft: WriteDraft, limits: RoleLimits, to_time: Callable[[int | datetime], datetime],
+    clock: Callable[[], datetime],
+) -> None:
     _require_finite("timeout", not draft.hold_timeout, limits.on_hold_timeout_max, draft.finite_timeout)
-    if draft.hold_timeout:
-        timeout = draft.hold_timeout
+    if timeout := draft.hold_timeout:
         seconds = (to_time(timeout) - clock()).total_seconds() if isinstance(timeout, datetime) else timeout
         _bounds("timeout", seconds, limits.on_hold_timeout_min, limits.on_hold_timeout_max)
 
+
+def _validate_devices(draft: WriteDraft, limits: RoleLimits) -> None:
     _require_finite("devices", draft.devices is None or draft.devices <= 0,
                     limits.max_hwid_per_user, draft.finite_devices)
     if draft.devices is not None:
         _bounds("devices", draft.devices, limits.min_hwid_per_user, limits.max_hwid_per_user)
 
+
+def validate_limits(
+    draft: WriteDraft, limits: RoleLimits, *, to_time: Callable[[int | datetime], datetime],
+    clock: Callable[[], datetime], reference: datetime | None,
+) -> None:
+    _validate_quota(draft, limits)
+    _validate_expiry(draft, limits, to_time, clock, reference)
+    _validate_timeout(draft, limits, to_time, clock)
+    _validate_devices(draft, limits)
     if draft.forbidden_reset:
         raise FeatureForbidden("Reset strategy")
     if draft.forbidden_plan:

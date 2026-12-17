@@ -9,9 +9,9 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.core_configs_catalog import repository
-from app.core_configs_catalog.dns import public_listener_dns, update_listener_dns
+from app.core_configs_catalog.adapters import repository
 from app.core_configs_catalog.domain import change_native_group_policy, local_proxy_entry, public_native_routes
+from app.core_configs_catalog.domain.dns import public_listener_dns, update_listener_dns
 from app.db.base import Base
 from app.routers import core_catalog_fields_http as native_fields
 from app.routers.saved_core_configs import (

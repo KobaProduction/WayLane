@@ -8,9 +8,9 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
+from app.core_runtime.adapters.keypair import generate_wireguard_keypair
 from app.models.proxy import ProxyTable
 from app.models.subscription_models import SubscriptionCreate, SubscriptionModify
-from app.utils.crypto import generate_wireguard_keypair
 
 _B64_ALPHABET = string.ascii_uppercase + string.ascii_lowercase + string.digits + "+/"
 

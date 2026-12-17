@@ -4,7 +4,8 @@ from secrets import token_hex
 
 from sqlalchemy import select
 
-from app import settings as panel_settings, subscription_delivery
+from app import settings as panel_settings
+from app.credential_material.adapters import signing_key
 from app.db.models import JWT, Settings, Subscription, node_agent_xray_desired
 from app.routers.node_registry import (
     ManagedInboundInput,
@@ -12,14 +13,14 @@ from app.routers.node_registry import (
     agent_xray_report,
     enable_managed_xray_inbound,
 )
-from app.utils import jwt as jwt_utils
+from app.subscription.adapters import delivery_runtime as subscription_delivery
 from tests.test_node_managed_subscription_wss import setup_db
 
 
 async def _clear_fixture_caches():
     for reader in (
         panel_settings.hwid_settings, panel_settings.subscription_settings, panel_settings.notification_enable,
-        panel_settings.webhook_settings, panel_settings.general_settings, jwt_utils.get_secret_key,
+        panel_settings.webhook_settings, panel_settings.general_settings, signing_key.get_secret_key,
     ):
         cache = getattr(reader, "cache", None)
         if cache is not None:
@@ -35,7 +36,7 @@ async def _bind_seeded_settings(factory, monkeypatch):
         db.add(JWT(secret_key=token_hex(32)))
         await db.commit()
     monkeypatch.setattr(panel_settings, "GetDB", factory)
-    monkeypatch.setattr(jwt_utils, "GetDB", factory)
+    monkeypatch.setattr(signing_key, "GetDB", factory)
     await _clear_fixture_caches()
 
 
@@ -112,11 +113,11 @@ def test_uuid_http_writes_dispatch_one_generation_after_commit(tmp_path, monkeyp
     from google.protobuf.json_format import MessageToDict
     from httpx import ASGITransport, AsyncClient
 
-    from app import node_binary_control as control
     from app.db import subscription_reconcile
     from app.db.models import Admin, AdminRole, Group
     from app.models.admin import AdminDetails
-    from app.operation import subscription_management as operations
+    from app.node_binary_transport import adapters as control
+    from app.notification_delivery.adapters import events as notification
     from app.routers import subscriptions
     from app.routers.authentication import get_current
 
@@ -135,7 +136,7 @@ def test_uuid_http_writes_dispatch_one_generation_after_commit(tmp_path, monkeyp
         monkeypatch.setattr(control, "SessionLocal", factory)
         for name in ("create_subscription", "modify_subscription", "subscription_status_change",
                      "remove_subscription"):
-            monkeypatch.setattr(operations.notification, name, AsyncMock())
+            monkeypatch.setattr(notification, name, AsyncMock())
 
         try:
             await _bind_seeded_settings(factory, monkeypatch)

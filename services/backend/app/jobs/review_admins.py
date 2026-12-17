@@ -15,7 +15,8 @@ from datetime import UTC, datetime as dt
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import notification, scheduler
+from app import scheduler
+from app.admin_access.adapters.role_reconciliation import limit_exceeded_admins
 from app.db import GetDB
 from app.db.crud.admin import (
     bulk_create_admin_notification_reminders,
@@ -25,11 +26,11 @@ from app.db.models import Admin, AdminNotificationReminder, ReminderType
 from app.models.admin import AdminDetails, AdminRoleData
 from app.models.admin_role import RoleLimits
 from app.models.validators import ListValidator
+from app.notification_delivery.adapters import events as notification
 from app.notification_delivery.application import send_admin_usage_warnings
 from app.notification_delivery.domain import AdminUsageCandidate
-from app.operation.admin_sync import limit_exceeded_admins
+from app.observability.adapters.logging import get_logger
 from app.settings import notification_enable
-from app.utils.logger import get_logger
 from config import job_settings, runtime_settings
 
 logger = get_logger("review-admins")

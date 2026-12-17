@@ -7,14 +7,14 @@ from functools import partial
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.composable_presets import repository as blocks
+from app.composable_presets.adapters import list_protected_blocks
 from app.composable_presets.domain import CompositionError, parse_reference
-from app.core_configs_catalog import preset_bindings as compilation, repository
-from app.core_configs_catalog.preset_composition import NATIVE_BLOCK_KINDS, public_native_block_names
-from app.core_configs_catalog.preset_overlays import check_overlay, named_pointer, target_identity
-from app.core_configs_catalog.preset_targets import public_native_preset_targets
+from app.core_configs_catalog.adapters import preset_bindings as compilation, repository
+from app.core_configs_catalog.adapters.preset_overlays import check_overlay, named_pointer, target_identity
+from app.core_configs_catalog.domain.preset_composition import NATIVE_BLOCK_KINDS, public_native_block_names
+from app.core_configs_catalog.domain.preset_targets import public_native_preset_targets
 from app.db.base import begin_immediate_if_sqlite
-from app.operation.tls_presets import decrypt_private_key
+from app.tls_material.adapters.vault import decrypt_private_key
 
 from . import application
 from .domain import (
@@ -103,7 +103,7 @@ class SqlPresetBindings:
         )
 
     async def candidates(self) -> list[CandidateListing]:
-        return [_choice(row) for row in await blocks.list_blocks(self.db)]
+        return [_choice(row) for row in await list_protected_blocks(self.db)]
 
     def public_targets(self, entries: NativeEntries) -> list[dict]:
         return public_native_preset_targets(entries)

@@ -9,7 +9,6 @@ import pytest
 from sqlalchemy import insert, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app import node_binary_control as control
 from app.db.base import Base
 from app.db.models import (
     node_agent_events,
@@ -18,6 +17,7 @@ from app.db.models import (
     node_agent_xray_managed_inbounds,
 )
 from app.db.xray_desired import compare_write
+from app.node_binary_transport import adapters as control
 from app.node_core_results.adapters import SQLResultStore
 from app.node_core_results.domain import Applied, CoreResult
 from app.routers.node_xray_http import sql_agent_exchange, sql_profile_guard

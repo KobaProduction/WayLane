@@ -1,7 +1,7 @@
 """Resume already-committed subscription refresh intents through the scheduler leader."""
 
 from app import scheduler
-from app.subscription_delivery import retry_subscription_reconcile
+from app.subscription.adapters.delivery_runtime import retry_subscription_reconcile
 from config import runtime_settings
 
 if runtime_settings.role.runs_scheduler:

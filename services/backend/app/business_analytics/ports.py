@@ -17,3 +17,9 @@ class AnalyticsReportsReader(Protocol):
     async def usage_series(
         self, plan: SeriesPlan, selected: list[RankedSeries], limit: int
     ) -> list[dict[str, object]]: ...
+
+
+class AnalyticsCatalogReader(Protocol):
+    async def catalog_subscriptions(self, limit: int) -> list[dict[str, object]]: ...
+
+    async def catalog_nodes(self, limit: int) -> list[dict[str, object]]: ...

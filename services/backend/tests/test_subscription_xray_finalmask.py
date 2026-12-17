@@ -4,7 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.models.host import FinalMask
-from app.subscription.xray import XrayConfiguration
+from app.subscription.adapters.renderers.xray import XrayConfiguration
 
 
 def test_xray_finalmask_serializes_raw_max_split_with_xray_alias():

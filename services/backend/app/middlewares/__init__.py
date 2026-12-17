@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from app.utils.logger import get_logger
+from app.observability.adapters.logging import get_logger
 from config import cors_settings, server_settings
 
 from .request_logging import RequestProcessTimeLoggingMiddleware

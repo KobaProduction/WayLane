@@ -10,6 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.acme_issuance import application
 from app.acme_issuance.adapters import SqlAcmeDnsAccounts, SqlAcmeOrderCommands, account_metadata_query
+from app.acme_issuance.adapters.dns import verify_cloudflare_account
+from app.acme_issuance.adapters.runtime import due_orders, issue_order
 from app.acme_issuance.domain import (
     AcmeError,
     DnsAccountConflict,
@@ -26,9 +28,8 @@ from app.acme_issuance.domain import (
 from app.db import get_db
 from app.db.acme import acme_dns_accounts, acme_orders
 from app.models.admin import AdminDetails
-from app.operation.acme import due_orders, issue_order
-from app.operation.acme_dns import verify_cloudflare_account
-from app.operation.tls_presets import TlsPresetError, decrypt_private_key
+from app.tls_material.adapters.vault import decrypt_private_key
+from app.tls_material.domain import TlsPresetError
 
 from .authentication import require_owner
 

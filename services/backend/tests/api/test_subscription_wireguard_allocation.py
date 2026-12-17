@@ -5,8 +5,8 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import select
 
+from app.core_runtime.adapters.keypair import generate_wireguard_keypair, get_wireguard_public_key
 from app.db.models import Subscription
-from app.utils.crypto import generate_wireguard_keypair, get_wireguard_public_key
 from tests.api import TestSession, client
 from tests.api.helpers import auth_headers, create_core, create_group, delete_core, delete_group, unique_name
 

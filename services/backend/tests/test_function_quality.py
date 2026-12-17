@@ -1,0 +1,257 @@
+"""Contract tests for the lint gate; no database or application config needed."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import unittest
+from contextlib import redirect_stderr
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from textwrap import dedent
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+from check_function_quality import (
+    BACKEND,
+    LEGACY_MANIFEST,
+    PUBLISHED_MANIFEST,
+    archived_migrations,
+    historical_migrations,
+    measure,
+    published_migrations,
+    read_limits,
+    verify_archived_files,
+)
+from check_ruff_regressions import lint as lint_ruff
+from lint import changed_files, changed_python, index, staged, write_snapshot
+
+
+def measure_one(source: str):
+    return measure(dedent(source), "example.py")[0]
+
+
+class FunctionQualityTests(unittest.TestCase):
+    def setUp(self):
+        self.limits = read_limits(BACKEND)
+
+    def test_project_thresholds(self):
+        self.assertEqual((self.limits.complexity, self.limits.body_lines), (15, 20))
+
+    def test_limit_at_twenty_body_lines(self):
+        def example(lines: int):
+            return 'def f():\n    """Docstring.\n\n    More documentation.\n    """\n' + (
+                "    # explanation\n\n    pass\n" * lines
+            )
+
+        self.assertEqual(measure_one(example(20)).body_lines, 20)
+        self.assertFalse(measure_one(example(20)).exceeds_limit(self.limits))
+        self.assertTrue(measure_one(example(21)).exceeds_limit(self.limits))
+
+    def test_exclude_signature_but_count_executable_continuation(self):
+        result = measure_one("""
+            @decorator(
+                arbitrary_option,
+            )
+            async def touch(
+                a,
+                b,
+            ):
+                return (
+                    a
+                    + b
+                )
+        """)
+        self.assertEqual(result.body_lines, 4)
+
+    def test_inline_docstring_does_not_hide_statement(self):
+        self.assertEqual(measure_one('def touch(): "doc"; return "x"').body_lines, 1)
+        self.assertEqual(measure_one('def touch(): "doc"').body_lines, 0)
+        self.assertEqual(measure_one('def touch(): ("doc" "word")\n').body_lines, 0)
+
+    def test_same_control_count_but_nested_is_cognitively_harder(self):
+        flat = "def f(x):\n" + "    if x: pass\n" * 5
+        nested = "def f(x):\n" + "".join("    " * i + "if x:\n" for i in range(1, 6)) + "                        pass\n"
+        self.assertEqual(measure_one(flat).complexity, 5)
+        self.assertEqual(measure_one(nested).complexity, 15)
+        self.assertFalse(measure_one(nested).exceeds_limit(self.limits))
+        self.assertEqual(measure_one(nested + "    if x: pass\n").complexity, 16)
+        self.assertTrue(measure_one(nested + "    if x: pass\n").exceeds_limit(self.limits))
+
+    def test_boolean_sequences_and_recursion(self):
+        result = measure_one("""
+            def f(a, b, c, d):
+                if a and b and c or d:
+                    return f(a, b, c, d)
+                return a
+        """)
+        self.assertEqual(result.complexity, 4)
+
+    def test_lambda_and_local_async_definition_are_measured(self):
+        found = {
+            item.function: item
+            for item in measure(
+                dedent("""
+            def outer():
+                async def inner():
+                    if state:
+                        return 1
+                    return 0
+                return lambda a: a if a else 0
+        """),
+                "example.py",
+            )
+        }
+        self.assertEqual(found["inner"].complexity, 1)
+        self.assertEqual(found["<lambda>"].complexity, 1)
+        self.assertEqual(found["<lambda>"].body_lines, 1)
+
+    def test_unicode_inline_offsets(self):
+        found = measure('hello = "é"; f = lambda count: (count if count else 0)\n', "sample.py")
+        self.assertEqual(found[0].complexity, 1)
+        self.assertEqual(found[0].body_lines, 1)
+
+
+class StagedLintTests(unittest.TestCase):
+    def test_ruff_handles_more_paths_than_the_windows_command_line_limit(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            self.write_config(root)
+            subdirectory = "app/" + "a" * 85 + " with spaces"
+            (root / subdirectory).mkdir()
+            paths = [f"{subdirectory}/number_{number:03d}.py" for number in range(360)]
+            for path in paths:
+                (root / path).write_text("value = 1\n", encoding="utf-8")
+            (root / paths[-1]).write_text("value = undefined_staged_name\n", encoding="utf-8")
+            (root / "app/not_selected.py").write_text("value = undefined_unstaged_name\n", encoding="utf-8")
+            self.assertGreater(len(subprocess.list2cmdline(paths)), 32_767)
+
+            errors = StringIO()
+            with patch("check_ruff_regressions.subprocess.run", wraps=subprocess.run) as run, redirect_stderr(errors):
+                self.assertEqual(lint_ruff(root, paths), 1)
+            commands = [call.args[0] for call in run.call_args_list]
+            self.assertGreater(len(commands), 1)
+            self.assertEqual([path for command in commands for path in command[command.index("--") + 1 :]], paths)
+            self.assertTrue(all(len(subprocess.list2cmdline(command)) < 32_767 for command in commands))
+            self.assertIn(f"NEW {paths[-1]}: F821", errors.getvalue())
+            self.assertNotIn("not_selected.py", errors.getvalue())
+
+    def test_reads_index_not_fixed_worktree_content(self):
+        with TemporaryDirectory() as repo_dir, TemporaryDirectory() as snapshot_dir:
+            repo, snapshot = Path(repo_dir), Path(snapshot_dir).resolve()
+            self.git(repo, "init", "-q")
+            prefix = repo / "services/backend"
+            relative = "app/new.py"
+            self.write_config(prefix)
+            source = prefix / relative
+            source.write_bytes(b"def job():\n" + b"    pass\n" * 21)
+            self.git(repo, "add", ".")
+            source.write_bytes(b"def job():\n    return 0\n")
+            entries = index(repo)
+            paths = changed_python(entries, changed_files(repo))
+            self.assertEqual(paths, [relative])
+            write_snapshot(repo, snapshot, paths, entries)
+            self.assertEqual(measure_one(source.read_text()).body_lines, 1)
+            self.assertEqual(measure_one((snapshot / relative).read_text()).body_lines, 21)
+            self.assertEqual(staged(repo), 1)
+            self.git(repo, "add", ".")
+            self.assertEqual(staged(repo), 0)
+
+    def test_cognitive_limit_blocks_small_staged_function(self):
+        with TemporaryDirectory() as repo_dir:
+            repo = Path(repo_dir)
+            self.git(repo, "init", "-q")
+            prefix = repo / "services/backend"
+            self.write_config(prefix)
+            source = prefix / "app/nested.py"
+            source.write_text(
+                dedent("""
+                def score(x):
+                    if x > 0:
+                        if x > 1:
+                            if x > 2:
+                                if x > 3:
+                                    if x > 4:
+                                        return x
+                    if x < 0:
+                        return 0
+                    return 1
+            """),
+                encoding="utf-8",
+            )
+            self.git(repo, "add", ".")
+            self.assertEqual(staged(repo), 1)
+
+    def test_staged_snapshot_cannot_reclassify_active_code_as_historical(self):
+        with TemporaryDirectory() as repo_dir:
+            repo = Path(repo_dir)
+            self.git(repo, "init", "-q")
+            prefix = repo / "services/backend"
+            self.write_config(prefix)
+            manifest = prefix / LEGACY_MANIFEST
+            self.assertEqual(len(historical_migrations(manifest.read_bytes())), 160)
+            manifest.write_text('{"some_active_migration.py": "unreviewed"}', encoding="utf-8")
+            self.git(repo, "add", ".")
+            with self.assertRaisesRegex(ValueError, "Frozen upstream migration manifest changed"):
+                staged(repo)
+
+    def test_published_archive_cannot_reclassify_new_revisions(self):
+        manifest = BACKEND / PUBLISHED_MANIFEST
+        content = manifest.read_bytes()
+        paths = published_migrations(content)
+        self.assertEqual(len(paths), 42)
+        self.assertFalse(any("d67e4cbf903a" in path for path in paths))
+        with self.assertRaisesRegex(ValueError, "Frozen published WayLane migration manifest changed"):
+            published_migrations(content.replace(b"839607b50a8d1e285fc079e9ec044beec25dd596", b"unpublished"))
+
+    def test_published_history_is_exact_in_full_gate_and_protected_at_commit(self):
+        verify_archived_files(BACKEND, archived_migrations(BACKEND))
+        with TemporaryDirectory() as repo_dir:
+            repo = Path(repo_dir)
+            self.git(repo, "init", "-q")
+            prefix = repo / "services/backend"
+            self.write_config(prefix)
+            protected = next(iter(published_migrations((BACKEND / PUBLISHED_MANIFEST).read_bytes())))
+            poisoned = prefix / protected
+            poisoned.parent.mkdir(parents=True, exist_ok=True)
+            poisoned.write_text("pass", encoding="utf-8")
+            self.git(repo, "add", ".")
+            with self.assertRaisesRegex(ValueError, "Staged revision history is immutable"):
+                staged(repo)
+            with self.assertRaisesRegex(ValueError, "migration differs from its frozen Git blob"):
+                verify_archived_files(prefix, {protected: archived_migrations(BACKEND)[protected]})
+
+    def test_unpublished_revision_still_uses_function_size_gate(self):
+        with TemporaryDirectory() as repo_dir:
+            repo = Path(repo_dir)
+            self.git(repo, "init", "-q")
+            prefix = repo / "services/backend"
+            self.write_config(prefix)
+            revision = prefix / "app/db/migrations/versions/0123456789ab_unpublished.py"
+            revision.parent.mkdir(parents=True, exist_ok=True)
+            revision.write_text("def upgrade():\n" + "    pass\n" * 21, encoding="utf-8")
+            self.git(repo, "add", ".")
+            self.assertEqual(staged(repo), 1)
+
+    @staticmethod
+    def write_config(prefix: Path) -> None:
+        files = {
+            "pyproject.toml": (BACKEND / "pyproject.toml").read_text(encoding="utf-8"),
+            "scripts/ruff-baseline.json": '{"findings": []}',
+            LEGACY_MANIFEST: (BACKEND / LEGACY_MANIFEST).read_text(encoding="utf-8"),
+            PUBLISHED_MANIFEST: (BACKEND / PUBLISHED_MANIFEST).read_text(encoding="utf-8"),
+        }
+        for name, content in files.items():
+            config = prefix / name
+            config.parent.mkdir(parents=True, exist_ok=True)
+            config.write_text(content, encoding="utf-8")
+
+    @staticmethod
+    def git(repo: Path, *args: str) -> None:
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

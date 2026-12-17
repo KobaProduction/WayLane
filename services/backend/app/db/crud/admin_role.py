@@ -70,16 +70,7 @@ async def modify_role(db: AsyncSession, role: AdminRole, data: AdminRoleModify) 
         raise ValueError(f"Cannot modify owner role '{role.name}'")
     if data.name is not None:
         role.name = data.name
-    if data.permissions is not None:
-        role.permissions = data.permissions.model_dump(exclude_none=True)
-    if data.limits is not None:
-        role.limits = data.limits.model_dump()
-    if data.features is not None:
-        role.features = data.features.model_dump()
-    if data.access is not None:
-        role.access = data.access.model_dump()
-    if data.hwid is not None:
-        role.hwid = data.hwid.model_dump()
+    _apply_role_access_settings(role, data)
     if data.disabled_when_limited is not None:
         role.disabled_when_limited = data.disabled_when_limited
     if data.disconnect_users_when_limited is not None:
@@ -90,6 +81,18 @@ async def modify_role(db: AsyncSession, role: AdminRole, data: AdminRoleModify) 
     await db.refresh(role)
     return role
 
+
+def _apply_role_access_settings(role: AdminRole, data: AdminRoleModify) -> None:
+    if data.permissions is not None:
+        role.permissions = data.permissions.model_dump(exclude_none=True)
+    if data.limits is not None:
+        role.limits = data.limits.model_dump()
+    if data.features is not None:
+        role.features = data.features.model_dump()
+    if data.access is not None:
+        role.access = data.access.model_dump()
+    if data.hwid is not None:
+        role.hwid = data.hwid.model_dump()
 
 async def count_admins_by_role(db: AsyncSession, role_id: int) -> int:
     """Return the number of admins assigned to the given role."""

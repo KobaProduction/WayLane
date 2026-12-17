@@ -11,6 +11,10 @@ class SessionClaims:
     has_binding: bool
 
 
+def accepts_admin_session_scope(access: object) -> bool:
+    return access in ("admin", "sudo")
+
+
 def session_matches_name(claims: SessionClaims, *, username: str) -> bool:
     return claims.username == username and claims.has_binding
 

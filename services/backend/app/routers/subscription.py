@@ -6,16 +6,17 @@ from app.db import AsyncSession, get_db
 from app.models.settings import Application
 from app.models.stats import SubscriptionUsageStatsList
 from app.models.subscription_models import SubscriptionAccessResponse
-from app.operation import OperatorType
-from app.operation.subscription import SubscriptionOperation
-from app.subscription.access_response import SubscriptionRoute
-from app.subscription.legacy import FeedLookup, feed_path
+from app.operator_context.adapters import OperatorType
+from app.request_observability.adapters import phase
+from app.subscription.adapters.feed_response import SubscriptionRoute
+from app.subscription.adapters.legacy import FeedLookup, feed_path
+from app.subscription.adapters.public_feed import SubscriptionOperation
 from config import subscription_env_settings
 
 from .dependencies import get_subscription_headers, get_subscription_usage_query
 
 router = APIRouter(route_class=SubscriptionRoute, tags=["Subscription"], prefix=f"/{subscription_env_settings.path}")
-subscription_operator = SubscriptionOperation(operator_type=OperatorType.API)
+subscription_operator = SubscriptionOperation(operator_type=OperatorType.API, observe_phase=phase)
 
 
 @router.get("", include_in_schema=False)

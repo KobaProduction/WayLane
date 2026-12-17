@@ -7,8 +7,8 @@ import pytest_asyncio
 from sqlalchemy import delete, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-import app.core.manager as manager_module
-from app.core.manager import CoreManager
+import app.core_runtime.adapters.registry as manager_module
+from app.core_runtime.adapters.registry import CoreManager
 from app.db.models import CoreConfig, CoreType
 from app.nats.message import MessageTopic
 

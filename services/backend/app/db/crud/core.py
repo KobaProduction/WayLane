@@ -195,20 +195,7 @@ async def get_cores_simple(
     Returns:
         Tuple of (list of (id, name, type) tuples, total_count).
     """
-    stmt = select(CoreConfig.id, CoreConfig.name, CoreConfig.type)
-
-    if query.ids:
-        stmt = stmt.where(CoreConfig.id.in_(query.ids))
-    if query.search:
-        stmt = stmt.where(CoreConfig.name.ilike(f"%{query.search}%"))
-
-    if query.sort:
-        sort_clauses = [_build_core_simple_sort_clause(sort_option) for sort_option in query.sort]
-        sort_clauses.append(CoreConfig.id.asc())
-        stmt = stmt.order_by(*sort_clauses)
-    else:
-        stmt = stmt.order_by(CoreConfig.sort_order.asc(), CoreConfig.id.asc())
-
+    stmt = _simple_core_query(query)
     # Get count BEFORE pagination (always)
     count_stmt = select(func.count()).select_from(stmt.subquery())
     total = (await db.execute(count_stmt)).scalar()
@@ -227,6 +214,24 @@ async def get_cores_simple(
     rows = result.all()
 
     return rows, total
+
+
+def _simple_core_query(query: CoreSimpleListQuery):
+    stmt = select(CoreConfig.id, CoreConfig.name, CoreConfig.type)
+
+    if query.ids:
+        stmt = stmt.where(CoreConfig.id.in_(query.ids))
+    if query.search:
+        stmt = stmt.where(CoreConfig.name.ilike(f"%{query.search}%"))
+
+    if query.sort:
+        sort_clauses = [_build_core_simple_sort_clause(sort_option) for sort_option in query.sort]
+        sort_clauses.append(CoreConfig.id.asc())
+        stmt = stmt.order_by(*sort_clauses)
+    else:
+        stmt = stmt.order_by(CoreConfig.sort_order.asc(), CoreConfig.id.asc())
+
+    return stmt
 
 
 class _SqlCoreOrderStore:

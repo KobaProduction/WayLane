@@ -8,13 +8,13 @@ from cryptography.fernet import Fernet
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app import node_binary_control as control
 from app.db.base import Base
 from app.db.models import node_agent_registrations, node_shared_registry_credentials
-from app.node_image_repositories import GHCR_NODE_REPOSITORY
-from app.node_operations import NodeOperationInput
-from app.node_registry_settings import RegistryUpdate, transport_registry
-from app.node_shared_ghcr import SharedGHCRWrite, clear_shared_ghcr, save_shared_ghcr, shared_ghcr_metadata
+from app.models.node_operations import NodeOperationInput
+from app.models.node_registry import RegistryUpdate, SharedGHCRWrite
+from app.node_binary_transport import adapters as control
+from app.node_oci_settings.adapters import clear_shared_ghcr, save_shared_ghcr, shared_ghcr_metadata, transport_registry
+from app.node_oci_settings.domain.images import GHCR_NODE_REPOSITORY
 from app.routers.node_lifecycle_http import queue_node_operation
 from app.routers.node_oci_settings_http import public_registry_list, save_node_registry
 from app.routers.node_registry import create_classic_node

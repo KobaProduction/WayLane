@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 
 from app.db.models import Subscription, SubscriptionHWID
 from app.settings import refresh_caches
-from app.subscription.identity import subscription_token
+from app.subscription.adapters.identity import subscription_token
 from config import subscription_env_settings
 from tests.api import TestSession, client
 from tests.api.helpers import (

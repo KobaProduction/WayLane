@@ -7,10 +7,10 @@ import pytest
 from fastapi import HTTPException
 
 from app.db.models import SubscriptionStatus
-from app.operation import BaseOperation, OperatorType
+from app.operator_context.adapters import BaseOperation, OperatorType
 from app.routers.node_registry import ManagedInboundInput, enable_managed_xray_inbound
-from app.subscription.entitlements import dev_unpaid_access_enabled, entitlement_allows_access
-from app.subscription_delivery import node_payload_signature
+from app.subscription.adapters.delivery_runtime import node_payload_signature
+from app.subscription.adapters.entitlement_config import dev_unpaid_access_enabled, entitlement_allows_access
 from config import subscription_env_settings
 from tests.test_node_managed_subscription_wss import setup_db
 
@@ -53,8 +53,8 @@ def test_dev_link_still_enforces_technical_policy(monkeypatch, status, expired, 
     async def lookup_subscription(_db, _uid, **_kwargs):
         return SimpleNamespace(uuid=uid, status=status, is_expired=expired, is_limited=limited)
 
-    monkeypatch.setattr("app.operation.subscription_from_token", lookup_token)
-    monkeypatch.setattr("app.operation.get_subscription_by_uuid", lookup_subscription)
+    monkeypatch.setattr("app.operator_context.adapters.subscription_from_token", lookup_token)
+    monkeypatch.setattr("app.operator_context.adapters.get_subscription_by_uuid", lookup_subscription)
 
     async def exercise():
         return await BaseOperation(OperatorType.API).get_validated_sub(None, "synthetic-valid-token")
@@ -124,8 +124,8 @@ def test_dev_unpaid_blazecore_grants_obey_commercial_revision(monkeypatch, tmp_p
 
     from sqlalchemy import insert, select, update
 
+    from app.blazecore_usage.adapters import build_blaze_grants
     from app.db.models import Group, Subscription, node_agent_blazecore_groups
-    from app.node_blazecore_access import build_blaze_grants
 
     async def exercise():
         engine, factory, _agent, node_uuid, paid, unpaid = await setup_db(tmp_path)

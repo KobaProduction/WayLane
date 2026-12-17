@@ -14,9 +14,9 @@ from app.middlewares import setup_middleware
 from app.nats import is_multi_worker, require_nats_if_multiworker
 from app.nats.message import MessageTopic
 from app.nats.router import router
+from app.observability.adapters.logging import get_logger
 from app.settings import handle_settings_message
-from app.subscription.client_templates import handle_client_template_message
-from app.utils.logger import get_logger
+from app.subscription.adapters.client_templates import handle_client_template_message
 from app.utils.openapi_contracts import document_core_service_keys
 from app.version import __version__
 from config import database_settings, runtime_settings, server_settings, subscription_env_settings
@@ -212,101 +212,13 @@ def _register_nats_handlers(
 
 
 def _register_scheduler_hooks(plan: Lifecycle):
-    # APScheduler is owned by the scheduler role; autonomous Nodes use WSS.
+    # APScheduler belongs to the scheduler role; autonomous Nodes use WSS.
     if not runtime_settings.role.runs_scheduler:
         return
+    from app.scheduler_lifecycle import SchedulerLifecycle
 
-    import asyncio
-
-    from apscheduler.schedulers.base import STATE_PAUSED
-
-    from app._scheduler_instance import shutdown_preserving_jobs
-    from app.jobs.send_notifications import send_pending_notifications_before_shutdown
-    from app.nats.leader import (
-        HEARTBEAT_INTERVAL,
-        is_job_leader,
-        needs_job_leader,
-        remove_on_leadership_lost,
-        set_on_leadership_lost,
-        start_job_leader,
-        stop_job_leader,
-    )
-    from app.scheduler import scheduler
-    from app.scheduler_shutdown import cancel_until, drain_owned_webhooks, finish_until
-
-    reclaim_task: dict[str, asyncio.Task | None] = {"task": None}
-    shutdown_loss: asyncio.Event | None = None
-
-    async def _resume_jobs_on_leadership_gained():
-        if shutdown_loss is not None:
-            return
-        if scheduler.state == STATE_PAUSED:
-            scheduler.resume()
-        elif not scheduler.running:
-            scheduler.start()
-
-    async def _reclaim_leadership_loop():
-        # start_job_leader = try_become_leader + heartbeat restart
-        while True:
-            await asyncio.sleep(HEARTBEAT_INTERVAL)
-            if is_job_leader():
-                return
-            if await start_job_leader():
-                await _resume_jobs_on_leadership_gained()
-                return
-
-    def _ensure_reclaim_task():
-        if shutdown_loss is not None:
-            return
-        task = reclaim_task["task"]
-        if task is not None and not task.done():
-            return
-        reclaim_task["task"] = asyncio.create_task(_reclaim_leadership_loop())
-
-    async def _cancel_reclaim_task(deadline: float):
-        task = reclaim_task["task"]
-        reclaim_task["task"] = None
-        if task is not None:
-            await cancel_until(task, deadline, "Scheduler leadership reclaim")
-
-    async def _pause_jobs_on_leadership_lost():
-        if scheduler.running and scheduler.state != STATE_PAUSED:
-            scheduler.pause()
-        if shutdown_loss is not None:
-            shutdown_loss.set()
-        else:
-            _ensure_reclaim_task()
-
-    async def _start_scheduler_if_leader():
-        set_on_leadership_lost(_pause_jobs_on_leadership_lost)
-        if await start_job_leader():
-            scheduler.start()
-        elif needs_job_leader():
-            _ensure_reclaim_task()
-
-    async def _stop_scheduler_and_leader(*, lifespan_ready: bool = False):
-        nonlocal shutdown_loss
-        shutdown_loss = asyncio.Event()
-        now = asyncio.get_running_loop().time()
-        deadline = now + 10.0
-        try:
-            if scheduler.running and scheduler.state != STATE_PAUSED:
-                scheduler.pause()
-            await _cancel_reclaim_task(now + 0.5)
-            settled = await shutdown_preserving_jobs(now + 5.0)
-            if settled and lifespan_ready:
-                await drain_owned_webhooks(
-                    send_pending_notifications_before_shutdown, owns_lease=is_job_leader,
-                    leadership_lost=shutdown_loss, deadline=deadline - 1.0,
-                )
-        finally:
-            remove_on_leadership_lost(_pause_jobs_on_leadership_lost)
-            try:
-                await finish_until(stop_job_leader, deadline, "Scheduler leadership release")
-            finally:
-                shutdown_loss = None
-
-    plan.resource(_start_scheduler_if_leader, _stop_scheduler_and_leader, phase=CleanupPhase.QUIESCE)
+    resource = SchedulerLifecycle()
+    plan.resource(resource.start, resource.stop, phase=CleanupPhase.QUIESCE)
 
 
 def _register_jobs():
@@ -328,11 +240,11 @@ def _warn_deprecated_role():
 
 
 def _register_local_managers(plan: Lifecycle, *, panel: bool) -> None:
-    from app.core.manager import init_core_manager, shutdown_core_manager
-    from app.subscription.sub_update_buffer import start_sub_update_flusher, stop_sub_update_flusher
+    from app.core_runtime.adapters.registry import init_core_manager, shutdown_core_manager
+    from app.subscription_update_history.adapters.runtime import start_sub_update_flusher, stop_sub_update_flusher
 
     if panel:
-        from app.core.hosts import initialize_hosts, shutdown_hosts
+        from app.host_rendering.adapters.runtime import initialize_hosts, shutdown_hosts
 
         plan.resource(init_core_manager, shutdown_core_manager)
         plan.resource(start_sub_update_flusher, stop_sub_update_flusher)
@@ -342,26 +254,7 @@ def _register_local_managers(plan: Lifecycle, *, panel: bool) -> None:
         plan.resource(init_core_manager, shutdown_core_manager)
 
 
-def create_app() -> FastAPI:
-    # Fail fast before NATS handlers / queues register (covers all-in-one + UVICORN_WORKERS>1).
-    require_nats_if_multiworker(is_multi_worker())
-
-    _warn_deprecated_role()
-
-    plan = Lifecycle(process_exclusive=True)
-    app = FastAPI(
-        title="WayLane API",
-        description="Unified GUI Censorship Resistant Solution",
-        version=__version__,
-        lifespan=plan.lifespan,
-        openapi_url="/openapi.json" if runtime_settings.docs else None,
-        docs_url=None,
-    )
-    app.state.lifecycle = plan
-    _setup_swagger_ui(app)
-
-    setup_middleware(app)
-
+def _configure_telemetry(plan: Lifecycle) -> None:
     # Direct OTLP runtime: start exporters only after Uvicorn config is active.
     # The browser sends diagnostics to an authenticated backend endpoint;
     # private OTLP credentials never enter the frontend bundle.
@@ -369,31 +262,37 @@ def create_app() -> FastAPI:
 
     plan.resource(configure_direct_otlp, flush_and_shutdown_direct_otlp, phase=CleanupPhase.TELEMETRY)
 
+def _configure_http_trace(app: FastAPI) -> None:
+    @app.middleware("http")
+    async def _safe_http_trace(request: Request, call_next):
+        return await _trace_request(request, call_next)
+
+
+async def _trace_request(request: Request, call_next):
     from opentelemetry import trace
     from opentelemetry.trace.status import Status, StatusCode
 
-    @app.middleware("http")
-    async def _safe_http_trace(request: Request, call_next):
-        method = request.method if request.method in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD") else "OTHER"
-        # Never record request.url, request.path, query or header contents:
-        # VPN subscription links may embed bearer-equivalent credentials.
-        tracer = trace.get_tracer(
-            "waylane.runtime", tracer_provider=getattr(request.app.state, "direct_otlp_tracer_provider", None),
-        )
-        with tracer.start_as_current_span(
-            "http.server.request", record_exception=False, set_status_on_exception=False
-        ) as span:
-            span.set_attribute("http.request.method", method)
-            try:
-                response = await call_next(request)
-            except Exception:
-                span.set_status(Status(StatusCode.ERROR))
-                raise
-            span.set_attribute("http.response.status_code", response.status_code)
-            if response.status_code >= 500:
-                span.set_status(Status(StatusCode.ERROR))
-            return response
+    method = request.method if request.method in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD") else "OTHER"
+    # Never record URLs, query strings or headers; they can contain credentials.
+    tracer = trace.get_tracer(
+        "waylane.runtime", tracer_provider=getattr(request.app.state, "direct_otlp_tracer_provider", None),
+    )
+    with tracer.start_as_current_span(
+        "http.server.request", record_exception=False, set_status_on_exception=False
+    ) as span:
+        span.set_attribute("http.request.method", method)
+        try:
+            response = await call_next(request)
+        except Exception:
+            span.set_status(Status(StatusCode.ERROR))
+            raise
+        span.set_attribute("http.response.status_code", response.status_code)
+        if response.status_code >= 500:
+            span.set_status(Status(StatusCode.ERROR))
+        return response
 
+
+def _configure_private_subscription_responses(app: FastAPI) -> None:
     @app.middleware("http")
     async def _private_subscription_response(request: Request, call_next):
         """Never cache native bearer URL documents, previews, or token metadata."""
@@ -410,8 +309,7 @@ def create_app() -> FastAPI:
                 del response.headers["set-cookie"]
         return response
 
-    plan.on_startup(_validate_subscription_path)
-
+def _configure_panel(app: FastAPI, plan: Lifecycle) -> None:
     if runtime_settings.role.runs_panel:
         import dashboard
         from app.routers import api_router
@@ -420,16 +318,21 @@ def create_app() -> FastAPI:
         dashboard.setup_dashboard(app, register=plan.on_startup, register_shutdown=plan.on_shutdown)
         app.include_router(api_router)
 
+def _configure_scheduler_rpc(plan: Lifecycle) -> None:
     if runtime_settings.role.runs_scheduler:
         from app.nats.scheduler_rpc import start_scheduler_rpc, stop_scheduler_rpc
 
         plan.resource(start_scheduler_rpc, stop_scheduler_rpc)
 
+def _configure_application_lifespan(app: FastAPI, plan: Lifecycle) -> None:
+    plan.on_startup(_validate_subscription_path)
+    _configure_panel(app, plan)
+    _configure_scheduler_rpc(plan)
     enable_router = runtime_settings.role.runs_panel or runtime_settings.role.runs_scheduler
     _register_nats_handlers(
         plan, enable_router, enable_router, enable_router, not runtime_settings.role.runs_panel,
     )
-    from app.notification.queue_manager import initialize_queues, shutdown_webhook_queue
+    from app.notification_delivery.adapters.queue_manager import initialize_queues, shutdown_webhook_queue
 
     plan.on_startup(initialize_queues)
     _register_scheduler_hooks(plan)
@@ -438,38 +341,64 @@ def create_app() -> FastAPI:
         _register_local_managers(plan, panel=False)
     plan.on_shutdown(shutdown_webhook_queue, requires=initialize_queues)
 
+def _configure_routes_and_startup(app: FastAPI, plan: Lifecycle) -> None:
     _use_route_names_as_operation_ids(app)
     document_core_service_keys(app)
 
     plan.on_startup(lambda: logger.info(f"WayLane v{__version__} ({runtime_settings.role.value})"))
     plan.on_startup(_log_database_pool_budget)
 
-    @app.exception_handler(RequestValidationError)
-    def validation_exception_handler(request: Request, exc: RequestValidationError):
-        details = {}
-        for error in exc.errors():
-            details[error["loc"][-1]] = error.get("msg")
-        return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            content=jsonable_encoder({"detail": details}),
-        )
-
-    app.add_exception_handler(DBAPIError, database_operational_error_handler)
-
+def _configure_exception_handlers(app: FastAPI) -> None:
     from app.operation.permissions import LimitExceeded, PermissionDenied
 
-    @app.exception_handler(PermissionDenied)
-    async def permission_denied_handler(request: Request, exc: PermissionDenied):
-        return JSONResponse(
-            status_code=status.HTTP_403_FORBIDDEN,
-            content={"detail": exc.detail},
-        )
+    app.add_exception_handler(RequestValidationError, validation_exception_handler)
+    app.add_exception_handler(DBAPIError, database_operational_error_handler)
+    app.add_exception_handler(PermissionDenied, permission_denied_handler)
+    app.add_exception_handler(LimitExceeded, limit_exceeded_handler)
 
-    @app.exception_handler(LimitExceeded)
-    async def limit_exceeded_handler(request: Request, exc: LimitExceeded):
-        return JSONResponse(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            content={"detail": exc.detail},
-        )
 
+def validation_exception_handler(request: Request, exc: RequestValidationError):
+    details = {}
+    for error in exc.errors():
+        details[error["loc"][-1]] = error.get("msg")
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        content=jsonable_encoder({"detail": details}),
+    )
+
+
+async def permission_denied_handler(request: Request, exc):
+    return JSONResponse(status_code=status.HTTP_403_FORBIDDEN, content={"detail": exc.detail})
+
+
+async def limit_exceeded_handler(request: Request, exc):
+    return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={"detail": exc.detail})
+
+
+def _new_fastapi_app(plan: Lifecycle) -> FastAPI:
+    return FastAPI(
+        title="WayLane API",
+        description="Unified GUI Censorship Resistant Solution",
+        version=__version__,
+        lifespan=plan.lifespan,
+        openapi_url="/openapi.json" if runtime_settings.docs else None,
+        docs_url=None,
+    )
+
+
+def create_app() -> FastAPI:
+    # Fail fast before starting NATS handlers or queues.
+    require_nats_if_multiworker(is_multi_worker())
+    _warn_deprecated_role()
+    plan = Lifecycle(process_exclusive=True)
+    app = _new_fastapi_app(plan)
+    app.state.lifecycle = plan
+    _setup_swagger_ui(app)
+    setup_middleware(app)
+    _configure_telemetry(plan)
+    _configure_http_trace(app)
+    _configure_private_subscription_responses(app)
+    _configure_application_lifespan(app, plan)
+    _configure_routes_and_startup(app, plan)
+    _configure_exception_handlers(app)
     return app

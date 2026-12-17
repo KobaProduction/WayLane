@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.db.models import APIKeyStatus
 from app.models.admin_role import RolePermissions
-from app.utils.helpers import fix_datetime_timezone
+from app.reporting_period.domain import fix_datetime_timezone
 
 from .validators import ListValidator
 

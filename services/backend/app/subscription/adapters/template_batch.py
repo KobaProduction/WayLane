@@ -2,7 +2,6 @@
 
 import asyncio
 
-from app import notification
 from app.db import AsyncSession
 from app.db.crud.subscription_template import (
     get_subscription_templates,
@@ -11,9 +10,10 @@ from app.db.crud.subscription_template import (
 )
 from app.db.models import Admin, SubscriptionTemplate
 from app.models.subscription_template import SubscriptionTemplateListQuery, SubscriptionTemplateResponse
+from app.notification_delivery.adapters import events as notification
+from app.observability.adapters.logging import get_logger
 from app.operation.permissions import apply_template_access
 from app.subscription.application.templates import TemplateState
-from app.utils.logger import get_logger
 
 logger = get_logger("user-template-operation")
 

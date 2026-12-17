@@ -7,8 +7,8 @@ import pytest
 
 from app.blazecore_control.application import BlazeControl
 from app.blazecore_control.domain import DesiredChange, NodeCapabilities, ProfileChange, StateConflict
+from app.blazecore_control.domain.release import BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_STABLE_IMAGE
 from app.blazecore_control.ports import BlazeState
-from app.node_blazecore_contract import BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_STABLE_IMAGE
 from tests.node_registry_fixture import node_http
 
 

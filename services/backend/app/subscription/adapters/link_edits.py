@@ -11,9 +11,9 @@ from app.db import AsyncSession
 from app.db.crud.subscription import begin_subscription_status_write
 from app.db.models import Subscription
 from app.models.admin import AdminDetails
+from app.subscription.adapters.legacy import set_alias
 from app.subscription.application.link_edits import LinkCollision
 from app.subscription.domain.link_edits import LinkVersion
-from app.subscription.legacy import set_alias
 
 
 class IssuedLink(Protocol):

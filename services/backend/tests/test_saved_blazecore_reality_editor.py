@@ -12,8 +12,9 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.core_configs_catalog import application, repository
-from app.core_configs_catalog.reality import (
+from app.blazecore_native_gate.adapters.document import BlazeNativeEditorInput
+from app.core_configs_catalog.adapters import editor as application, repository
+from app.core_configs_catalog.domain.reality import (
     change_reality_listener,
     editable_reality_listener,
     native_reality_entry,
@@ -21,7 +22,6 @@ from app.core_configs_catalog.reality import (
 )
 from app.db.base import Base
 from app.db.models import node_agent_blazecore_profiles
-from app.node_blazecore_native import BlazeNativeEditorInput
 from app.routers import core_catalog_fields_http as native_fields
 from app.routers.saved_core_configs import (
     NativeRealityCreateInput,

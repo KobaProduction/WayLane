@@ -10,7 +10,7 @@ from app.db.subscription_reconcile import (
     subscription_reconcile_deferred as deferred,
     subscription_reconcile_state as state,
 )
-from app.node_subscription_desired import lock_refreshable_targets, stage_subscription_refresh
+from app.node_subscription_sync.adapters import lock_refreshable_targets, stage_subscription_refresh
 from app.node_subscription_sync.domain import Target
 from app.subscription.domain.reconcile_intents import Deferred, RefreshTarget, Sweep, retry_deadline
 

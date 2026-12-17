@@ -4,8 +4,17 @@ from datetime import UTC, datetime
 
 from sqlalchemy import delete, insert, select, update
 
-from app.core_configs_catalog.apply_plan import reject_queued
-from app.core_configs_catalog.document import is_document_source
+from app.blazecore_control.domain.release import (
+    BLAZE_CAPABILITY,
+    BLAZE_MANAGEMENT_CAPABILITY,
+    BLAZE_RELEASE_SELECTION_CAPABILITY,
+    blaze_pilot_config,
+)
+from app.blazecore_profile.adapters import load_certificate, public_profile
+from app.blazecore_profile.domain import BLAZE_PROFILE_CAPABILITY
+from app.blazecore_usage.adapters import invalidate_blaze_billing, lock_running_blaze
+from app.core_configs_catalog.adapters.apply_plan import reject_queued
+from app.core_configs_catalog.adapters.document import is_document_source
 from app.db.base import begin_immediate_if_sqlite
 from app.db.crud.settings import read_blazecore_traffic_accounting
 from app.db.models import (
@@ -15,14 +24,6 @@ from app.db.models import (
     node_agent_blazecore_profiles as profiles,
     node_agent_registrations as registrations,
 )
-from app.node_blazecore_access import invalidate_blaze_billing, lock_running_blaze
-from app.node_blazecore_contract import (
-    BLAZE_CAPABILITY,
-    BLAZE_MANAGEMENT_CAPABILITY,
-    BLAZE_RELEASE_SELECTION_CAPABILITY,
-    blaze_pilot_config,
-)
-from app.node_blazecore_profile import BLAZE_PROFILE_CAPABILITY, load_certificate, public_profile
 
 from .domain import InvalidSelection, NodeCapabilities
 

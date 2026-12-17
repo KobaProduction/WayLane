@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from uuid import UUID
 
@@ -23,12 +24,17 @@ from app.models.group import (
     GroupCreate,
     GroupListQuery,
     GroupModify,
+    GroupResponse,
     GroupSimple,
     GroupSimpleListQuery,
     GroupsResponse,
     GroupsSimpleResponse,
 )
 from app.models.subscription_models import SubscriptionListQuery
+from app.notification_delivery.adapters import events as notification
+from app.observability.adapters.logging import get_logger
+
+logger = get_logger("group-operation")
 
 
 async def read_groups(db: AsyncSession, query: GroupListQuery) -> GroupsResponse:
@@ -160,3 +166,23 @@ class SqlGroupCommands:
 
     async def commit(self) -> None:
         await self.db.commit()
+
+
+def emit_group_creation(group: GroupResponse, username: str) -> None:
+    asyncio.create_task(notification.create_group(group, username))
+    logger.info(f'Group "{group.name}" created by admin "{username}"')
+
+
+def emit_group_modification(group: GroupResponse, username: str) -> None:
+    asyncio.create_task(notification.modify_group(group, username))
+    logger.info(f'Group "{group.name}" modified by admin "{username}"')
+
+
+def emit_group_removal(group: GroupEntry, username: str) -> None:
+    logger.info(f'Group "{group.name}" deleted by admin "{username}"')
+    asyncio.create_task(notification.remove_group(group.id, username))
+
+
+def emit_group_status(entry: GroupEntry, group: GroupResponse, username: str, *, disabled: bool) -> None:
+    asyncio.create_task(notification.modify_group(group, username))
+    logger.info(f'Group "{entry.name}" bulk {"disabled" if disabled else "enabled"} by admin "{username}"')

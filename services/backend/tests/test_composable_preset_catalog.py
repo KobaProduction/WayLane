@@ -14,12 +14,12 @@ from fastapi import HTTPException
 from sqlalchemy import insert, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.composable_presets import adapters as application, repository
+from app.composable_presets import adapters as application
+from app.composable_presets.adapters import repository
 from app.composable_presets.domain import CompositionError, PresetConflict
 from app.db.base import Base
 from app.db.composable_presets import composable_preset_blocks
 from app.db.tls import tls_presets
-from app.operation.tls_presets import encrypt_private_key
 from app.routers.composable_presets import (
     get_reusable_block,
     list_reusable_blocks,
@@ -27,6 +27,7 @@ from app.routers.composable_presets import (
     tls_block_impact,
 )
 from app.routers.tls_presets import CertificateRotation, _rotate
+from app.tls_material.adapters.vault import encrypt_private_key
 
 
 def make_tls_pair():
@@ -97,7 +98,10 @@ def test_catalog_preserves_nested_secrets_while_reporting_transitive_tls_rotatio
                 assert result["tls"]["key"] == key
                 assert result["tls"]["cert"] == cert
                 assert result["network"] == "tcp"
-                assert "synthetic-private-password" not in str(await repository.list_blocks(db))
+                assert "synthetic-private-password" not in str(await repository.list_blocks(db, 501))
+                public = await application.list_public_blocks(db)
+                assert public and all("encrypted_document" not in row for row in public)
+                assert all("document" not in row for row in public)
 
                 impact = await tls_block_impact(UUID(tls_id), db)
                 assert impact["runtime_state"] == "not_queued"

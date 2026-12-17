@@ -31,8 +31,8 @@ from app.db.models import (
 from app.jobs import review_subscriptions
 from app.models.settings import HWIDSettings
 from app.models.subscription_models import SubscriptionNotificationResponse
-from app.operation import OperatorType
-from app.operation.subscription import SubscriptionOperation
+from app.operator_context.adapters import OperatorType
+from app.subscription.adapters.public_feed import SubscriptionOperation
 
 
 def _subscription_stub(*, next_plan=None) -> SimpleNamespace:
@@ -242,7 +242,7 @@ async def test_existing_hwid_skips_register_when_recently_used():
     settings = HWIDSettings(enabled=True, forced=False, fallback_limit=3)
 
     with (
-        patch("app.operation.subscription.hwid_settings", new_callable=AsyncMock, return_value=settings),
+        patch("app.subscription.adapters.public_feed.hwid_settings", new_callable=AsyncMock, return_value=settings),
         patch(
             "app.subscription.adapters.device_admission.get_subscription_hwid_by_value", new_callable=AsyncMock, return_value=existing
         ),
@@ -260,7 +260,7 @@ async def test_existing_hwid_registers_when_stale():
     settings = HWIDSettings(enabled=True, forced=False, fallback_limit=3)
 
     with (
-        patch("app.operation.subscription.hwid_settings", new_callable=AsyncMock, return_value=settings),
+        patch("app.subscription.adapters.public_feed.hwid_settings", new_callable=AsyncMock, return_value=settings),
         patch(
             "app.subscription.adapters.device_admission.get_subscription_hwid_by_value", new_callable=AsyncMock, return_value=existing
         ),

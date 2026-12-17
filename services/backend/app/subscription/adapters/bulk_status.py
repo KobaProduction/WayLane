@@ -5,17 +5,17 @@ from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
 from uuid import UUID
 
-from app import notification
 from app.db import AsyncSession
 from app.db.crud.subscription import load_subscription_attrs
 from app.db.models import Subscription, SubscriptionStatus
 from app.db.subscription_reconcile import commit_with_reconcile_intent
 from app.models.admin import AdminDetails
 from app.models.subscription_models import SubscriptionNotificationResponse
+from app.notification_delivery.adapters import events as notification
+from app.observability.adapters.logging import get_logger
+from app.subscription.adapters.delivery_runtime import nudge_subscription_reconcile
+from app.subscription.domain.entitlement import is_core_managed
 from app.subscription.domain.status_changes import AccountState, StatusChange
-from app.subscription.entitlements import is_core_managed
-from app.subscription_delivery import nudge_subscription_reconcile
-from app.utils.logger import get_logger
 
 logger = get_logger("subscription-operation")
 

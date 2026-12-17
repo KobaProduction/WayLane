@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core_configs_catalog import repository
+from app.core_configs_catalog.adapters import repository
 
 from .domain import FieldRevision, NativeEntries
 

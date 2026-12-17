@@ -9,9 +9,9 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.core_configs_catalog import application, repository
+from app.core_configs_catalog.adapters import editor as application, repository
 from app.core_configs_catalog.domain import local_proxy_entry
-from app.core_configs_catalog.routing_rules import (
+from app.core_configs_catalog.domain.routing_rules import (
     change_native_routing_rule,
     public_native_rule_summaries,
 )

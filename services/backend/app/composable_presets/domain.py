@@ -77,45 +77,65 @@ def parse_reference(value: str) -> PresetReference | None:
     )
 
 
-def inspect_document(value: Any) -> list[PresetReference]:
-    """Reject malformed references and unbounded structures before encryption."""
+def _json_size(value: Any, invalid: str, *, compact: bool = False) -> int:
+    separators = (",", ":") if compact else None
     try:
-        encoded = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        return len(json.dumps(value, ensure_ascii=False, allow_nan=False, separators=separators).encode("utf-8"))
     except (TypeError, ValueError, OverflowError) as exc:
-        raise CompositionError("Block must be a finite JSON document") from exc
-    if len(encoded.encode("utf-8")) > MAX_BYTES:
-        raise CompositionError("Block exceeds the maximum document size")
-    visited = 0
-    references: list[PresetReference] = []
+        raise CompositionError(invalid) from exc
 
-    def visit(item: Any, depth: int) -> None:
-        nonlocal visited
-        visited += 1
-        if visited > MAX_ELEMENTS or depth > MAX_DEPTH:
-            raise CompositionError("Block nesting or element count exceeds the limit")
+
+def _check_object_keys(item: dict) -> None:
+    if any(not isinstance(key, str) or key.startswith("$preset") for key in item):
+        raise CompositionError("Invalid or reserved block key")
+    if "$merge" not in item and "$concat" not in item:
+        return
+    if len(item) != 1:
+        raise CompositionError("Composition directive cannot be mixed with native fields")
+    children = next(iter(item.values()))
+    if not isinstance(children, list) or not 1 <= len(children) <= 16:
+        raise CompositionError("Composition directive needs 1-16 operands")
+
+
+@dataclass
+class _DocumentBudget:
+    exceeded: str
+    used: int = 0
+
+    def visit(self, depth: int) -> None:
+        self.used += 1
+        if self.used > MAX_ELEMENTS or depth > MAX_DEPTH:
+            raise CompositionError(self.exceeded)
+
+
+class _ReferenceInspection:
+    def __init__(self) -> None:
+        self.budget = _DocumentBudget("Block nesting or element count exceeds the limit")
+        self.references: list[PresetReference] = []
+
+    def visit(self, item: Any, depth: int) -> None:
+        self.budget.visit(depth)
         if isinstance(item, str):
-            ref = parse_reference(item)
-            if ref:
-                references.append(ref)
+            if ref := parse_reference(item):
+                self.references.append(ref)
         elif isinstance(item, list):
             for child in item:
-                visit(child, depth + 1)
+                self.visit(child, depth + 1)
         elif isinstance(item, dict):
-            if any(not isinstance(key, str) or key.startswith("$preset") for key in item):
-                raise CompositionError("Invalid or reserved block key")
-            if "$merge" in item or "$concat" in item:
-                if len(item) != 1:
-                    raise CompositionError("Composition directive cannot be mixed with native fields")
-                children = next(iter(item.values()))
-                if not isinstance(children, list) or not 1 <= len(children) <= 16:
-                    raise CompositionError("Composition directive needs 1–16 operands")
+            _check_object_keys(item)
             for child in item.values():
-                visit(child, depth + 1)
+                self.visit(child, depth + 1)
 
-    visit(value, 0)
-    if len(references) > MAX_REFERENCES:
+
+def inspect_document(value: Any) -> list[PresetReference]:
+    """Reject malformed references and unbounded structures before encryption."""
+    if _json_size(value, "Block must be a finite JSON document", compact=True) > MAX_BYTES:
+        raise CompositionError("Block exceeds the maximum document size")
+    inspection = _ReferenceInspection()
+    inspection.visit(value, 0)
+    if len(inspection.references) > MAX_REFERENCES:
         raise CompositionError("Block has too many preset references")
-    return references
+    return inspection.references
 
 
 def merge_documents(base: dict, patch: dict) -> dict:
@@ -129,73 +149,79 @@ def merge_documents(base: dict, patch: dict) -> dict:
     return combined
 
 
-def compose_document(value: Any, fetch: Callable[[PresetReference], tuple[Any, int]], *,
-                     max_bytes: int = 512_000) -> Any:
-    """Resolve whole-value references within a trusted server scope; never a public preview.
+def _select_field(source: Any, names: tuple[str, ...]) -> Any:
+    selected = source
+    for name in names:
+        if not isinstance(selected, dict) or name not in selected:
+            raise CompositionError("Referenced preset field is unavailable")
+        selected = selected[name]
+    return selected
 
-    fetch is responsible for engine compatibility, authorization and decrypting the
-    private material in trusted memory only. Neither this result nor fetch's data
-    may be included in API responses or logs.
-    """
-    inspect_document(value)
-    path: set[tuple[str, str]] = set()
-    count = 0
 
-    def resolve(item: Any, depth: int) -> Any:
-        nonlocal count
-        count += 1
-        if depth > MAX_DEPTH or count > MAX_ELEMENTS:
-            raise CompositionError("Expanded document exceeds recursion or element limits")
+class _DocumentExpansion:
+    def __init__(self, fetch: Callable[[PresetReference], tuple[Any, int]]) -> None:
+        self.fetch = fetch
+        self.path: set[tuple[str, str]] = set()
+        self.budget = _DocumentBudget("Expanded document exceeds recursion or element limits")
+
+    def resolve(self, item: Any, depth: int) -> Any:
+        self.budget.visit(depth)
         if isinstance(item, str):
             ref = parse_reference(item)
-            if ref is None:
-                return item
-            key = ref.resource()
-            if key in path:
-                raise CompositionError("Cyclic preset dependency")
-            path.add(key)
-            try:
-                source, revision = fetch(ref)
-                if ref.revision is not None and ref.revision != revision:
-                    raise CompositionError("Pinned preset revision is stale")
-                # Extract only after expanding. A referenced block may itself
-                # contain an object, list or nested composition directive.
-                selected = resolve(source, depth + 1)
-                for name in ref.field:
-                    if not isinstance(selected, dict) or name not in selected:
-                        raise CompositionError("Referenced preset field is unavailable")
-                    selected = selected[name]
-                return selected
-            finally:
-                path.remove(key)
+            return item if ref is None else self.resolve_reference(ref, depth)
         if isinstance(item, list):
-            return [resolve(child, depth + 1) for child in item]
+            return [self.resolve(child, depth + 1) for child in item]
         if isinstance(item, dict):
-            if len(item) == 1 and "$merge" in item:
-                result: dict = {}
-                for child in item["$merge"]:
-                    part = resolve(child, depth + 1)
-                    if not isinstance(part, dict):
-                        raise CompositionError("Merge operands must resolve to objects")
-                    result = merge_documents(result, part)
-                return result
-            if len(item) == 1 and "$concat" in item:
-                combined: list = []
-                for child in item["$concat"]:
-                    part = resolve(child, depth + 1)
-                    if not isinstance(part, list):
-                        raise CompositionError("Concat operands must resolve to lists")
-                    combined.extend(part)
-                return combined
-            return {key: resolve(child, depth + 1) for key, child in item.items()}
+            return self.resolve_object(item, depth)
         return item
 
-    result = resolve(value, 0)
-    try:
-        size = len(json.dumps(result, ensure_ascii=False, allow_nan=False).encode())
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise CompositionError("Expanded preset is not JSON") from exc
-    if size > max_bytes:
+    def resolve_reference(self, ref: PresetReference, depth: int) -> Any:
+        key = ref.resource()
+        if key in self.path:
+            raise CompositionError("Cyclic preset dependency")
+        self.path.add(key)
+        try:
+            source, revision = self.fetch(ref)
+            if ref.revision is not None and ref.revision != revision:
+                raise CompositionError("Pinned preset revision is stale")
+            # A referenced block may itself contain nested composition directives.
+            selected = self.resolve(source, depth + 1)
+            return _select_field(selected, ref.field)
+        finally:
+            self.path.remove(key)
+
+    def resolve_object(self, item: dict, depth: int) -> Any:
+        if len(item) == 1 and "$merge" in item:
+            return self.merge_operands(item["$merge"], depth)
+        if len(item) == 1 and "$concat" in item:
+            return self.concat_operands(item["$concat"], depth)
+        return {key: self.resolve(child, depth + 1) for key, child in item.items()}
+
+    def merge_operands(self, children: list, depth: int) -> dict:
+        result: dict = {}
+        for child in children:
+            part = self.resolve(child, depth + 1)
+            if not isinstance(part, dict):
+                raise CompositionError("Merge operands must resolve to objects")
+            result = merge_documents(result, part)
+        return result
+
+    def concat_operands(self, children: list, depth: int) -> list:
+        result: list = []
+        for child in children:
+            part = self.resolve(child, depth + 1)
+            if not isinstance(part, list):
+                raise CompositionError("Concat operands must resolve to lists")
+            result.extend(part)
+        return result
+
+
+def compose_document(value: Any, fetch: Callable[[PresetReference], tuple[Any, int]], *,
+                     max_bytes: int = 512_000) -> Any:
+    """Resolve in trusted memory only. Do not return or log the expanded document publicly."""
+    inspect_document(value)
+    result = _DocumentExpansion(fetch).resolve(value, 0)
+    if _json_size(result, "Expanded preset is not JSON") > max_bytes:
         raise CompositionError("Expanded preset exceeds the target document size")
     return result
 
@@ -223,3 +249,22 @@ def affected_blocks(rows: list[dict], *, kind: str, identifier: str) -> list[dic
                 changed = True
         if not changed:
             return sorted(included.values(), key=lambda row: (row["name"], row["id"]))
+
+
+@dataclass(frozen=True)
+class PresetMaterial:
+    value: object = field(repr=False)
+    revision: int
+    engine: str | None = None
+
+
+def require_preset_material(reference: PresetReference, material: PresetMaterial | None, engine: str) -> PresetMaterial:
+    if reference.kind == "tls":
+        if material is None:
+            raise CompositionError("Referenced TLS certificate does not exist")
+        return material
+    if material is None:
+        raise CompositionError("Referenced block does not exist")
+    if material.engine not in {"any", engine}:
+        raise CompositionError("Referenced block does not support this engine")
+    return material

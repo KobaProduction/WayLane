@@ -8,7 +8,6 @@ from google.protobuf.json_format import MessageToDict
 from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app import node_binary_control as control
 from app.db.base import Base
 from app.db.models import (
     Group,
@@ -19,11 +18,8 @@ from app.db.models import (
     node_agent_xray_desired,
     subscriptions_groups_association,
 )
-from app.node_subscription_desired import (
-    ManagedSubscriptionError,
-    enqueue_managed_subscription_changes,
-    inject_managed_subscriptions,
-)
+from app.node_binary_transport import adapters as control
+from app.node_subscription_sync.adapters import enqueue_managed_subscription_changes
 from app.routers.node_registry import (
     ManagedInboundInput,
     XrayDesiredInput,
@@ -36,6 +32,8 @@ from app.routers.node_registry import (
     list_managed_xray_inbounds,
     set_desired_xray,
 )
+from app.xray_admission_projection.adapters import inject_managed_subscriptions
+from app.xray_admission_projection.domain import ManagedSubscriptionError
 
 
 def config(tag="allow-vless", protocol="vless"):
@@ -230,7 +228,7 @@ def test_managed_inbound_rejects_manual_api_replacement_and_public_baseline_chan
 
 
 def test_proto_client_adapter_uses_only_subscription_uuid_as_technical_email():
-    from app.node_subscription_desired import _subscription_client
+    from app.xray_admission_projection.domain import _subscription_client
     subscriber = uuid4()
     for protocol, key in (("vless", "id"), ("vmess", "id"), ("trojan", "password")):
         credential = str(uuid4()) if protocol != "trojan" else "synthetic-trojan-password"
@@ -272,7 +270,7 @@ def test_suspended_admin_and_role_disconnect_revoke_managed_xray_clients(tmp_pat
 
 
 def test_subscription_dispatch_queues_uuid_wss_reconcile_without_node_rpc(tmp_path, monkeypatch):
-    from app import subscription_delivery
+    from app.subscription.adapters import delivery_runtime as subscription_delivery
 
     async def run():
         engine, factory, agent, uid, _, _ = await setup_db(tmp_path)
@@ -312,7 +310,7 @@ def test_subscription_dispatch_queues_uuid_wss_reconcile_without_node_rpc(tmp_pa
 
 def test_core_editor_cannot_replace_a_managed_client_list(tmp_path):
     from app.db.models import CoreConfig, CoreType
-    from app.node_subscription_desired import ensure_assigned_editor_core_compatible
+    from app.xray_admission_projection.adapters import ensure_assigned_editor_core_compatible
 
     async def run():
         engine, factory, _, uid, _, _ = await setup_db(tmp_path)
@@ -376,7 +374,7 @@ def test_managed_candidates_postgresql_distinct_excludes_json_credentials():
 
     from sqlalchemy.dialects import postgresql
 
-    from app.node_subscription_desired import _managed_subscription_candidates_stmt
+    from app.xray_admission_projection.adapters import _managed_subscription_candidates_stmt
 
     sql = str(_managed_subscription_candidates_stmt(["allow-vless"], datetime.now(UTC)).compile(
         dialect=postgresql.dialect()

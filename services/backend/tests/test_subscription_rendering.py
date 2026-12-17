@@ -3,8 +3,8 @@
 from base64 import b64decode, b64encode
 
 from app.models.settings import ConfigFormat, HeaderPlacement, SubRule, Subscription as SubscriptionSettings
-from app.operation.subscription import SubscriptionOperation
-from app.subscription.share import inject_body_placement
+from app.subscription.adapters.public_feed import SubscriptionOperation
+from app.subscription.adapters.renderers.share import inject_body_placement
 
 
 def test_format_rule_response_headers_supports_strings_and_json():

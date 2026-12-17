@@ -8,7 +8,7 @@ import pytest
 from app.awg_control.application import AWGControl
 from app.awg_control.domain import Change, Current, MissingConfiguration, StateConflict
 from app.awg_control.ports import DesiredState
-from app.utils.crypto import generate_wireguard_keypair
+from app.core_runtime.adapters.keypair import generate_wireguard_keypair
 from tests.node_registry_fixture import node_http
 
 CAPS = frozenset({"awg.protobuf.binary"})

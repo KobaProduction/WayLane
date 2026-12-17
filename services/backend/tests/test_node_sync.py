@@ -8,8 +8,8 @@ import pytest
 from app.db.models import Group, ProxyInbound, Subscription, SubscriptionStatus
 from app.models.proxy import ProxyTable
 from app.models.subscription_models import SubscriptionModify
-from app.operation import subscription_management as subscription_operation
-from app.subscription.adapters import modify_account as modify_adapter
+from app.notification_delivery.adapters import events as notification
+from app.subscription.adapters import management as subscription_operation, modify_account as modify_adapter
 
 
 @pytest.mark.asyncio
@@ -50,8 +50,8 @@ async def _apply(monkeypatch, db_user, mutate, *, core_policy=False):
     monkeypatch.setattr(modify_adapter, "nudge_subscription_reconcile", synced)
     monkeypatch.setattr(modify_adapter, "refresh_and_load_subscription", AsyncMock())
     persistence = SimpleNamespace(commit=AsyncMock())
-    monkeypatch.setattr(subscription_operation.notification, "modify_subscription", AsyncMock())
-    monkeypatch.setattr(subscription_operation.notification, "subscription_status_change", AsyncMock())
+    monkeypatch.setattr(notification, "modify_subscription", AsyncMock())
+    monkeypatch.setattr(notification, "subscription_status_change", AsyncMock())
 
     async def crud(db, user, modified, *, groups=None, commit=True):
         assert not commit  # State cannot be committed before recording the durable intent.

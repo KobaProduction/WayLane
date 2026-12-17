@@ -28,7 +28,7 @@ from app.db import Base
 from app.db.crud.hwid import delete_subscription_hwid, register_subscription_hwid, reset_subscription_hwids
 from app.db.models import Subscription
 from app.db.subscription_events import subscription_device_events
-from app.subscription import device_webhook
+from app.device_webhook_delivery.adapters import runtime as device_webhook
 
 
 def sign(body: bytes, secret: str, timestamp: str, event_id: str, event_type: str) -> dict:

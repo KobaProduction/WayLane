@@ -58,6 +58,11 @@ class CorePresetBindings:
         if not supports_managed_presets(core):
             raise PresetTargetInvalid("Managed presets only support Xray cores")
         self.store.prepare_binding(kind, request)
+        binding_id = await self._write_binding(kind, request)
+        await self.store.refresh_core()
+        return PublicBinding(binding_id, core.id, request.preset_id, request.inbound_tag, kind)
+
+    async def _write_binding(self, kind: str, request: BindingRequest) -> str:
         existing = await self.store.lookup_binding(request.core_id, kind, request.inbound_tag)
         async with _publish_binding(self.store):
             if existing is None:
@@ -65,8 +70,7 @@ class CorePresetBindings:
             else:
                 binding_id = existing.id
                 await self.store.change_binding(binding_id, request.preset_id)
-        await self.store.refresh_core()
-        return PublicBinding(binding_id, core.id, request.preset_id, request.inbound_tag, kind)
+        return binding_id
 
     async def make_reality_manual(self, core_id: int, inbound_tag: str) -> ManualBinding:
         await self.store.begin()

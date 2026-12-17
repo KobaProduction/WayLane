@@ -1,4 +1,5 @@
 import json
+from copy import deepcopy
 from dataclasses import dataclass
 
 ROUTING_TAG = "__routing__"
@@ -193,3 +194,51 @@ def validate_reality_security(security: str | None) -> None:
 def validate_reality_reference(preset_id: str | None, expected_preset_id: str) -> None:
     if preset_id != expected_preset_id:
         raise PresetTargetInvalid("REALITY preset reference mismatch")
+
+
+def find_inbound(config: dict, tag: str) -> dict:
+    matches = [
+        inbound for inbound in config.get("inbounds", [])
+        if isinstance(inbound, dict) and inbound.get("tag") == tag
+    ]
+    if len(matches) != 1:
+        raise CorePresetError(f"Core requires exactly one inbound matching tag {tag!r}")
+    return matches[0]
+
+
+def _project_reality(inbound: dict, preset_id: str, data: dict) -> None:
+    stream = inbound.get("streamSettings") or {}
+    if stream.get("security") != "reality":
+        raise CorePresetError("REALITY preset requires a REALITY inbound")
+    settings = stream.setdefault("realitySettings", {})
+    for secret in ("privateKey", "mldsa65Seed", "mldsa65Verify"):
+        settings.pop(secret, None)
+    settings.update(deepcopy(data))
+    settings["waylanePresetId"] = preset_id
+
+
+def _project_vless(inbound: dict, preset_id: str, data: dict) -> None:
+    if inbound.get("protocol") != "vless":
+        raise CorePresetError("VLESS Encryption preset requires a VLESS inbound")
+    settings = inbound.setdefault("settings", {})
+    settings["decryption"] = "none"
+    settings["encryption"] = data["encryption"]
+    settings["waylanePresetId"] = preset_id
+
+
+def project_public_config(config: dict, kind: str, inbound_tag: str, preset_id: str, data: dict) -> dict:
+    """Replace inline secret fields with a public projection and ID reference."""
+    config = deepcopy(config)
+    if kind == "routing":
+        if inbound_tag != ROUTING_TAG:
+            raise CorePresetError("Routing bindings must target the whole core")
+        config["routing"] = {**deepcopy(data["routing"]), "waylanePresetId": preset_id}
+        return config
+    inbound = find_inbound(config, inbound_tag)
+    if kind == "reality":
+        _project_reality(inbound, preset_id, data)
+    elif kind == "vless":
+        _project_vless(inbound, preset_id, data)
+    else:
+        raise CorePresetError("Unknown binding kind")
+    return config

@@ -103,7 +103,7 @@ async def exercise(args, base):
     )
     from app.routers import admin, core, node_control_ws, node_registry
     from app.routers.authentication import get_current
-    from app.utils.jwt import create_admin_token
+    from app.admin_access.adapters.session_tokens import create_admin_token
     from fastapi import Depends, FastAPI, HTTPException
     from sqlalchemy import insert
 

@@ -9,7 +9,6 @@ import pytest_asyncio
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app import subscription_delivery
 from app.db import Base
 from app.db.crud.subscription import bulk_revoke_subscription_sub, remove_subscriptions
 from app.db.models import (
@@ -24,7 +23,8 @@ from app.db.subscription_reconcile import (
     subscription_reconcile_deferred as deferred,
     subscription_reconcile_state as state,
 )
-from app.node_subscription_desired import stage_subscription_refresh
+from app.node_subscription_sync.adapters import stage_subscription_refresh
+from app.subscription.adapters import delivery_runtime as subscription_delivery
 from app.subscription.adapters.reconcile_intents import (
     SqlReconcileIntents,
     backoff_failed_page,

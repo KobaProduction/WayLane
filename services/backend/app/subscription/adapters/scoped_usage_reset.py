@@ -7,10 +7,10 @@ from app.db import AsyncSession
 from app.db.crud.subscription import begin_subscription_status_write
 from app.db.models import Subscription
 from app.models.admin import AdminDetails
-from app.operation import OperatorType
 from app.operation.permissions import is_scope_all
-from app.operation.subscription_management import SubscriptionManagementOperation
-from app.subscription_delivery import reconcile_subscriptions
+from app.operator_context.adapters import OperatorType
+from app.subscription.adapters.delivery_runtime import reconcile_subscriptions
+from app.subscription.adapters.management import SubscriptionManagementOperation
 
 
 class SqlScopedUsageReset[View]:

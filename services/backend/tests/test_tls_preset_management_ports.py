@@ -17,9 +17,10 @@ from app.db.base import Base
 from app.db.composable_presets import composable_preset_blocks
 from app.db.models import node_agent_xray_desired
 from app.db.tls import agent_tls_bindings, tls_presets
-from app.operation.tls_presets import decrypt_private_key, token_digest
 from app.routers import tls_presets as routes
 from app.routers.node_registry import create_classic_node
+from app.tls_material.adapters.vault import decrypt_private_key
+from app.tls_material.domain import token_digest
 from app.tls_preset_management.adapters import SqlPresetStore
 from app.tls_preset_management.application import TlsPresetManagement
 from app.tls_preset_management.domain import (

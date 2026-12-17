@@ -5,14 +5,17 @@ from dataclasses import dataclass, field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from app import notification
+from app.admin_access.adapters.role_reconciliation import (
+    admin_users_sync_blocked,
+    sync_admin_users_for_block_transition,
+)
 from app.admin_access.domain.accounts import AccountActor, AccountIdentity, DuplicateAccount
 from app.db import AsyncSession
 from app.db.crud.admin import build_admin_details, create_admin, remove_admin, update_admin
 from app.db.models import Admin, Subscription
 from app.models.admin import AdminCreate, AdminDetails, AdminModify
-from app.operation.admin_sync import admin_users_sync_blocked, sync_admin_users_for_block_transition
-from app.utils.logger import get_logger
+from app.notification_delivery.adapters import events as notification
+from app.observability.adapters.logging import get_logger
 
 logger = get_logger("admin-operation")
 

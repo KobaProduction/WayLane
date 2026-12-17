@@ -14,6 +14,24 @@ first. It defines stage order, the default-English response invariant, strict
 device limits and SA-01–SA-12 acceptance evidence. Update its evidence with
 any implemented or tested behavior; backend OpenAPI remains schema authority.
 
+## Boundaries and verification
+
+Keep domain and application modules framework-free. Adapt SQL, HTTP, jobs
+and runtime integrations outside the domain through explicit ports. Run the
+architecture gate and import smoke tests; never add a debt entry to pass CI.
+
+Maintained application functions must meet cognitive complexity <= 15 and
+function-body size <= 20 physical lines of code; keep readable layout and
+extract independent responsibilities rather than hiding control flow. Only
+genuinely generated code or documented immutable historical data is outside
+the configured source scope. Ruff and the function checks are mandatory in
+the configured lint command, including staged source at commit time.
+
+Before integration run scripts/verify.sh, the full required offline suite,
+and the PostgreSQL contracts when touching persistence or transaction
+semantics. The CI jobs enforce these gates and the backend image build.
+The staged hook is not a substitute for tests or migration checks.
+
 ## Code and contracts
 - `app/`: FastAPI API, persistence and node orchestration.
 - `app/templates/subscription/`: current subscription HTML.
@@ -60,7 +78,7 @@ approved. Standalone Koba subscriptions do not require a separate Core service.
 
 WayLane Node registration/Discovery and the associated IP registry live in
 `app/routers/node_registry.py`; the authenticated binary WSS transport lives in
-`app/routers/node_control_ws.py` and `app/node_binary_control.py`.
+`app/routers/node_control_ws.py` and `app/node_binary_transport/adapters.py`.
 Issue #21 retires the historic `app/node/`, `waylane_node_bridge/`
 and NATS NodeService RPC. Runtime subscription admission and opt-in commercial
 usage must use UUID-first authenticated WSS desired-state and cumulative

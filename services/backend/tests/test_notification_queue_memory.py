@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.notification import nats_queue
-from app.notification.nats_queue import RETRY_METADATA_RESERVE, InMemoryNotificationQueue
+from app.notification_delivery.adapters import nats_queue
+from app.notification_delivery.adapters.nats_queue import RETRY_METADATA_RESERVE, InMemoryNotificationQueue
 
 
 @pytest.fixture

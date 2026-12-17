@@ -1,8 +1,8 @@
-from app.core.xray import XRayConfig
+from app.core_runtime.adapters.xray import XRayConfig
 from app.models.host import XHttpSettings, XMuxSettings
 from app.models.subscription import SubscriptionInboundData, TLSConfig, XHTTPTransportConfig
-from app.subscription.clash import ClashConfiguration, ClashMetaConfiguration
-from app.subscription.xray import XrayConfiguration
+from app.subscription.adapters.renderers.clash import ClashConfiguration, ClashMetaConfiguration
+from app.subscription.adapters.renderers.xray import XrayConfiguration
 
 USER_ID = "11111111-1111-1111-1111-111111111111"
 

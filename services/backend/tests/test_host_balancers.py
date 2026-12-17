@@ -15,8 +15,9 @@ from app.db import Base
 from app.db.host_balancer import host_balancers
 from app.models.subscription import SubscriptionInboundData, TCPTransportConfig, TLSConfig
 from app.routers.host_balancer import BalancerInput
-from app.subscription import share
-from app.subscription.xray import XrayConfiguration
+from app.subscription.adapters.render_config import read_active_balancers, read_hosts
+from app.subscription.adapters.renderers import share
+from app.subscription.adapters.renderers.xray import XrayConfiguration
 
 
 def make_inbound(remark: str, address: str) -> SubscriptionInboundData:
@@ -101,7 +102,7 @@ def test_xray_subscriptions_include_authorized_balancer_and_hide_individual_host
         return hosts
 
     monkeypatch.setattr(share, "GetDB", test_db) if hasattr(share, "GetDB") else None
-    from app.core import hosts as host_module
+    from app.host_rendering.adapters import runtime as host_module
     monkeypatch.setattr(host_module.host_manager, "get_hosts", load_hosts)
     user = SimpleNamespace(
         uuid=uuid4(), status="active", inbounds=["vless-main"],
@@ -121,7 +122,7 @@ def test_xray_subscriptions_include_authorized_balancer_and_hide_individual_host
             await session.commit()
         conf = XrayConfiguration(xray_template_content=json.dumps(TEMPLATE))
         rendered = await share.process_inbounds_and_tags(
-            user, {}, conf, {}, custom_variables=None,
+            user, {}, conf, {}, custom_variables=None, read_balancers=read_active_balancers, read_hosts=read_hosts,
         )
         entries = json.loads(rendered)
         assert len(entries) == 1
@@ -130,7 +131,7 @@ def test_xray_subscriptions_include_authorized_balancer_and_hide_individual_host
         # No group if fewer than two members are authorized by the user.
         user.inbounds = []
         conf2 = XrayConfiguration(xray_template_content=json.dumps(TEMPLATE))
-        assert json.loads(await share.process_inbounds_and_tags(user, {}, conf2, {})) == []
+        assert json.loads(await share.process_inbounds_and_tags(user, {}, conf2, {}, read_balancers=read_active_balancers, read_hosts=read_hosts)) == []
         await db.dispose()
 
     monkeypatch.setattr("app.db.GetDB", test_db)
@@ -225,7 +226,7 @@ def test_xray_balancer_does_not_hide_members_when_it_cannot_build(monkeypatch, t
         return hosts
 
     monkeypatch.setattr("app.db.GetDB", test_db)
-    from app.core import hosts as host_module
+    from app.host_rendering.adapters import runtime as host_module
 
     monkeypatch.setattr(host_module.host_manager, "get_hosts", load_hosts)
 
@@ -250,7 +251,7 @@ def test_xray_balancer_does_not_hide_members_when_it_cannot_build(monkeypatch, t
             ))
             await session.commit()
         conf = XrayConfiguration(xray_template_content=json.dumps(TEMPLATE))
-        result = json.loads(await share.process_inbounds_and_tags(user, {}, conf, {}))
+        result = json.loads(await share.process_inbounds_and_tags(user, {}, conf, {}, read_balancers=read_active_balancers, read_hosts=read_hosts))
         assert len(result) == 1
         assert result[0]["remarks"] == "Two"
         await db.dispose()

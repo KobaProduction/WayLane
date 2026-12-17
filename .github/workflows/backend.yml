@@ -7,12 +7,16 @@ on:
       - "shared/contracts/blazecore-private-socks.json"
       - "shared/contracts/blazecore-managed-pilot.json"
       - ".github/workflows/backend.yml"
+      - ".githooks/pre-commit"
+      - ".githooks/pre-push"
   pull_request:
     paths:
       - "services/backend/**"
       - "shared/contracts/blazecore-private-socks.json"
       - "shared/contracts/blazecore-managed-pilot.json"
       - ".github/workflows/backend.yml"
+      - ".githooks/pre-commit"
+      - ".githooks/pre-push"
 permissions:
   contents: read
 jobs:
@@ -28,8 +32,10 @@ jobs:
           python-version: "3.14"
       - uses: astral-sh/setup-uv@v6
       - run: ./scripts/verify.sh
-      - name: Reject new Ruff findings without fixing files
-        run: uv run --frozen --group dev python scripts/check_ruff_regressions.py
+      - name: Verify the lint gate against known passing and failing samples
+        run: uv run --frozen --group dev python tests/test_function_quality.py
+      - name: Lint backend sources (Ruff and function quality)
+        run: uv run --frozen --group dev python scripts/lint.py
   offline-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 20

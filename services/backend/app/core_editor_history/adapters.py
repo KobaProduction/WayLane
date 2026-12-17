@@ -5,13 +5,13 @@ from typing import Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core_configs_catalog import application as catalog, repository
-from app.core_configs_catalog.document import import_document
+from app.blazecore_native_gate.adapters.document import validate_document_entries
+from app.core_catalog_fields.domain.codec import import_document
+from app.core_configs_catalog.adapters import editor as catalog, repository
 from app.db import editor_history
 from app.db.models import CoreConfig, CoreType
 from app.models.admin import AdminDetails
 from app.models.core import CoreCreate
-from app.node_blazecore_native import validate_document_entries
 
 from .domain import ActiveBlaze
 

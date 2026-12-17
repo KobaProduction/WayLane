@@ -7,16 +7,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core_catalog_fields.adapters import SqlFieldStore
 from app.core_catalog_fields.application import edit_field
 from app.core_catalog_fields.domain import FieldChange, FieldConflict
-from app.core_configs_catalog import anti_dpi, repository
-from app.core_configs_catalog.application import SavedConfigurationError, _modern_entries, _write_native_document
+from app.core_configs_catalog.adapters import repository
+from app.core_configs_catalog.adapters.editor import SavedConfigurationError, _modern_entries, _write_native_document
 from app.core_configs_catalog.domain import (
+    anti_dpi,
     append_native_operator_entries,
     change_native_group_policy,
     remove_native_operator_entry,
     replace_native_operator_entry,
 )
-from app.core_configs_catalog.editor_controls import editor_controls
-from app.core_configs_catalog.egress import (
+from app.core_configs_catalog.domain.editor_controls import editor_controls
+from app.core_configs_catalog.domain.egress import (
     append_native_egress_path,
     change_native_egress_hop_endpoint,
     create_native_egress_group,
@@ -26,8 +27,13 @@ from app.core_configs_catalog.egress import (
     remove_native_egress_path,
     reorder_native_egress_hop,
 )
-from app.core_configs_catalog.reality import change_reality_listener, native_reality_entry
-from app.core_configs_catalog.wireguard import change_wg_peer, new_wg_listener, remove_wg_peer, update_wg_listener
+from app.core_configs_catalog.domain.reality import change_reality_listener, native_reality_entry
+from app.core_configs_catalog.domain.wireguard import (
+    change_wg_peer,
+    new_wg_listener,
+    remove_wg_peer,
+    update_wg_listener,
+)
 
 
 async def _edit_modern_field(

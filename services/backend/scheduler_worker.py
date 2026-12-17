@@ -8,7 +8,7 @@ runtime_settings.role = Role.SCHEDULER
 
 from app import create_app
 from app.nats import is_nats_enabled
-from app.utils.logger import get_logger
+from app.observability.adapters.logging import get_logger
 
 logger = get_logger("scheduler-worker")
 app = create_app()

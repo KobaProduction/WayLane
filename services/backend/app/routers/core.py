@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from app.core_editor_history import application as history_service
 from app.core_editor_history.adapters import SQLRestoreTarget, SQLVersionHistory
 from app.core_editor_history.domain import HistoryDocument, RestoreConflict, RevisionUnavailable
+from app.core_mutation.adapters.command import CoreOperation
 from app.db import AsyncSession, get_db
 from app.models.admin import AdminDetails
 from app.models.core import (
@@ -20,14 +21,13 @@ from app.models.core import (
 )
 from app.models.ordering import ReorderRequest
 from app.models.reality_scan import RealityScanRequest, RealityScanResult
-from app.operation import OperatorType
-from app.operation.core import CoreOperation
+from app.operator_context.adapters import OperatorType
 from app.utils import responses
+from app.xray_assignment_receipts.adapters import read_receipt, receipt_key
 
 from .authentication import require_permission
 from .dependencies import get_core_list_query, get_core_simple_list_query
 from .node_xray_resources import queue_assigned_editor_cores
-from .xray_assignment_receipts import read_receipt, receipt_key
 
 core_operator = CoreOperation(operator_type=OperatorType.API)
 router = APIRouter(tags=["Core"], prefix="/api/core", responses={401: responses._401, 403: responses._403})

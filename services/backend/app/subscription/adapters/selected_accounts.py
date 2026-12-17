@@ -5,7 +5,6 @@ from collections.abc import Awaitable, Callable
 from typing import Literal
 from uuid import UUID
 
-from app import notification
 from app.db import AsyncSession
 from app.db.crud.subscription import (
     bulk_reset_subscription_data_usage,
@@ -16,11 +15,12 @@ from app.db.models import Subscription
 from app.models.admin import AdminDetails
 from app.models.proxy import ProxyTable
 from app.models.subscription_models import SubscriptionNotificationResponse
-from app.node_subscription_desired import managed_xray_admission
+from app.notification_delivery.adapters import events as notification
+from app.observability.adapters.logging import get_logger
+from app.subscription.adapters.delivery_runtime import nudge_subscription_reconcile
 from app.subscription.application.selected_accounts import AccountRef, AccountView
-from app.subscription.entitlements import is_core_managed
-from app.subscription_delivery import nudge_subscription_reconcile
-from app.utils.logger import get_logger
+from app.subscription.domain.entitlement import is_core_managed
+from app.xray_admission_projection.adapters import managed_xray_admission
 from config import usage_settings
 
 logger = get_logger("subscription-operation")

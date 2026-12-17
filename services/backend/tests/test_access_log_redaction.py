@@ -1,5 +1,6 @@
 """Regression: credential-bearing subscription URLs never enter access logs."""
 from app.middlewares.request_logging import RequestProcessTimeLoggingMiddleware, safe_access_path
+from app.request_observability.adapters import phase
 from config import subscription_env_settings
 
 
@@ -30,7 +31,8 @@ def test_request_logger_never_records_subscription_token_or_query_string():
     query = "access_token=synthetic-private-query-token"
 
     async def app(scope, receive, send):
-        await send({"type": "http.response.start", "status": 200, "headers": []})
+        with phase("subscription.render"):
+            await send({"type": "http.response.start", "status": 200, "headers": []})
         await send({"type": "http.response.body", "body": b"", "more_body": False})
 
     async def send(message):
@@ -51,3 +53,41 @@ def test_request_logger_never_records_subscription_token_or_query_string():
     assert any(prefix + "/[REDACTED]" in message for message in messages)
     assert token not in str(messages)
     assert "synthetic-private-query-token" not in str(messages)
+    assert logger.info.call_args.args[0] == "request phases: %s"
+    assert set(logger.info.call_args.args[1]) == {"subscription.render"}
+    assert logger.info.call_args.args[1]["subscription.render"] >= 0
+
+
+def test_expected_connection_close_preserves_status_and_drops_later_messages():
+    import asyncio
+    from unittest.mock import AsyncMock, Mock
+
+    from h11 import LocalProtocolError
+
+    async def app(scope, receive, send):
+        await send({"type": "http.response.start", "status": 204, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    send = AsyncMock(side_effect=LocalProtocolError("connection in MUST_CLOSE"))
+    logger = Mock()
+    middleware = RequestProcessTimeLoggingMiddleware(app, access_logger=logger)
+    asyncio.run(middleware({"type": "http", "path": "/health"}, None, send))
+    assert send.await_count == 1
+    assert logger.info.call_args_list[0].args[-1] == 204
+
+
+def test_unexpected_protocol_error_propagates_after_access_log():
+    import asyncio
+    from unittest.mock import AsyncMock, Mock
+
+    import pytest
+    from h11 import LocalProtocolError
+
+    error = LocalProtocolError("unexpected event")
+    app = AsyncMock(side_effect=error)
+    logger = Mock()
+    middleware = RequestProcessTimeLoggingMiddleware(app, access_logger=logger)
+    with pytest.raises(LocalProtocolError) as raised:
+        asyncio.run(middleware({"type": "http", "path": "/health"}, None, AsyncMock()))
+    assert raised.value is error
+    assert logger.info.call_args_list[0].args[-1] == 500

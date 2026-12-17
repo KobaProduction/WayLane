@@ -97,6 +97,21 @@ def prepare_projection(config: dict, tags: list[str]) -> PreparedProjection:
     return PreparedProjection(tags, result, _inbound_map(result))
 
 
+def _append_eligible_client(candidate: Candidate, protocol: str, clients: list[dict], credentials_seen: set[str]) -> None:
+    if not isinstance(candidate.credentials, dict):
+        return
+    client = _subscription_client(protocol, candidate.subscription_uuid, candidate.credentials)
+    if client is None:
+        return  # Missing credentials never grant admission.
+    key = client.get("id") or client.get("password")
+    if key in credentials_seen:
+        raise ManagedSubscriptionError("Duplicate Xray credential in managed inbound")
+    credentials_seen.add(key)
+    clients.append(client)
+    if len(clients) > MAX_USERS_PER_INBOUND:
+        raise ManagedSubscriptionError("Too many subscriptions on one Xray inbound")
+
+
 def project(prepared: PreparedProjection, rows: list[Candidate]) -> Projection:
     tags, result, inbounds = prepared.tags, prepared.config, prepared.inbounds
     if len(rows) > MAX_MANAGED_INBOUNDS * MAX_USERS_PER_INBOUND:
@@ -105,20 +120,8 @@ def project(prepared: PreparedProjection, rows: list[Candidate]) -> Projection:
     clients_by_tag: dict[str, list[dict]] = {tag: [] for tag in tags}
     credentials_by_tag: dict[str, set[str]] = {tag: set() for tag in tags}
     for candidate in rows:
-        tag, subscription_uuid, credentials = candidate.tag, candidate.subscription_uuid, candidate.credentials
-        protocol = inbounds[tag]["protocol"]
-        if not isinstance(credentials, dict):
-            continue
-        client = _subscription_client(protocol, subscription_uuid, credentials)
-        if client is None:
-            continue  # Missing credentials never grant admission.
-        credential_key = client.get("id") or client.get("password")
-        if credential_key in credentials_by_tag[tag]:
-            raise ManagedSubscriptionError("Duplicate Xray credential in managed inbound")
-        credentials_by_tag[tag].add(credential_key)
-        clients_by_tag[tag].append(client)
-        if len(clients_by_tag[tag]) > MAX_USERS_PER_INBOUND:
-            raise ManagedSubscriptionError("Too many subscriptions on one Xray inbound")
+        _append_eligible_client(candidate, inbounds[candidate.tag]["protocol"],
+                                clients_by_tag[candidate.tag], credentials_by_tag[candidate.tag])
 
     for tag, clients in clients_by_tag.items():
         inbounds[tag]["settings"]["clients"] = clients

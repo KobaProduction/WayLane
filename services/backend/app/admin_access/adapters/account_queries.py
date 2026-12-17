@@ -2,8 +2,11 @@
 import asyncio
 from dataclasses import dataclass
 
-from app import notification
 from app.admin_access.adapters.accounts import identity, provider_subscriptions
+from app.admin_access.adapters.role_reconciliation import (
+    admin_users_sync_blocked,
+    sync_admin_users_for_block_transition,
+)
 from app.admin_access.domain.account_queries import AccountSummary, UsageRange
 from app.db import AsyncSession
 from app.db.crud.admin import (
@@ -18,9 +21,9 @@ from app.db.crud.admin import (
 from app.db.models import Admin, AdminStatus
 from app.models.admin import AdminDetails, AdminListQuery, AdminSimpleListQuery
 from app.models.stats import Period
-from app.operation.admin_sync import admin_users_sync_blocked, sync_admin_users_for_block_transition
+from app.notification_delivery.adapters import events as notification
+from app.observability.adapters.logging import get_logger
 from app.operation.permissions import PermissionDenied, enforce_permission
-from app.utils.logger import get_logger
 
 logger = get_logger("admin-operation")
 

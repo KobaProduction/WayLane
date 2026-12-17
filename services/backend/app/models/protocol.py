@@ -1,21 +1,5 @@
-from enum import IntEnum
+"""API-facing protocol enum shared with the runtime domain."""
 
+from app.core_runtime.domain.protocol import ProxyProtocol
 
-class ProxyProtocol(IntEnum):
-    vmess = 1
-    vless = 2
-    trojan = 3
-    shadowsocks = 4
-    wireguard = 5
-    hysteria = 6
-    masque = 7
-
-    @classmethod
-    def from_value(cls, value: str) -> ProxyProtocol | None:
-        try:
-            return _PROXY_PROTOCOL_BY_NAME[value]
-        except KeyError:
-            return None
-
-
-_PROXY_PROTOCOL_BY_NAME = {protocol.name: protocol for protocol in ProxyProtocol}
+__all__ = ["ProxyProtocol"]

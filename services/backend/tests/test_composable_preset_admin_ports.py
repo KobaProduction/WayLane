@@ -5,8 +5,16 @@ from unittest.mock import call, create_autospec
 
 import pytest
 
-from app.composable_presets.application import PresetAdmin
-from app.composable_presets.domain import BlockDraft, PresetConflict, StoredBlock, tls_pair_document
+from app.composable_presets.application import PresetAdmin, preload_sources
+from app.composable_presets.domain import (
+    BlockDraft,
+    CompositionError,
+    PresetConflict,
+    PresetMaterial,
+    StoredBlock,
+    compose_document,
+    tls_pair_document,
+)
 from app.composable_presets.ports import PresetCatalog
 
 TLS_ID = "c57a8b26-07aa-4073-98b4-74381c8bb92d"
@@ -100,3 +108,46 @@ def test_tls_reuses_only_an_exact_template_and_rolls_back_a_failed_creation():
         assert not port.after_write.await_count
 
     asyncio.run(exercise())
+
+
+_BLOCK = "8c708f62-2e68-44b9-9bd5-a7889cb29ba6"
+_TLS = "6a266fbb-c1fd-488c-9556-ebf9daa1d4fe"
+
+
+class Materials:
+    def __init__(self, engine="blazecore"):
+        self.calls = []
+        self.engine = engine
+
+    async def read_block(self, identifier):
+        self.calls.append(("block", identifier))
+        return PresetMaterial("opaque test record", 3, self.engine)
+
+    async def read_tls(self, identifier):
+        self.calls.append(("tls", identifier))
+        return PresetMaterial({"certificate": "fake cert"}, 2)
+
+    def decode_block(self, material):
+        self.calls.append(("decode", material.revision))
+        return {"certificate": f"%preset:tls:{_TLS}@2:certificate%"}
+
+
+@pytest.mark.asyncio
+async def test_preload_resolves_nested_material_once_without_infrastructure():
+    source = f"%preset:block:{_BLOCK}@3:certificate%"
+    store = Materials()
+    fetch = await preload_sources(store, "blazecore", [source, source])
+    assert store.calls == [("block", _BLOCK), ("decode", 3), ("tls", _TLS)]
+    assert compose_document([source, source], fetch) == ["fake cert", "fake cert"]
+
+
+@pytest.mark.asyncio
+async def test_preload_rejects_self_before_adapter_and_incompatible_before_decode():
+    source = f"%preset:block:{_BLOCK}%"
+    store = Materials("other")
+    with pytest.raises(CompositionError, match="reference itself"):
+        await preload_sources(store, "blazecore", source, draft_id=_BLOCK)
+    assert store.calls == []
+    with pytest.raises(CompositionError, match="does not support this engine"):
+        await preload_sources(store, "blazecore", source)
+    assert store.calls == [("block", _BLOCK)]

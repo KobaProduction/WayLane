@@ -10,8 +10,8 @@ from app.db import AsyncSession, get_db
 from app.db.crud.temp_key import TempKeyConsumeError, consume_temp_key
 from app.models.admin import AdminDetails
 from app.models.setup import OwnerCreateRequest, OwnerResetRequest, OwnerUpgradeRequest
+from app.routers.dependencies.request_context import get_client_ip
 from app.utils import responses
-from app.utils.request import get_client_ip
 
 router = APIRouter(tags=["Setup"], prefix="/api/setup")
 

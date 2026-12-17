@@ -3,13 +3,19 @@
 from datetime import UTC, datetime
 
 from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import begin_immediate_if_sqlite
-from app.db.models import node_agent_operations, node_agent_registrations, node_agent_registry_settings
-from app.node_image_repositories import image_repository
-from app.node_oci_settings.domain import Credentials, Registry
-from app.node_shared_ghcr import shared_ghcr_metadata
-from app.operation.tls_presets import encrypt_private_key
+from app.db.models import (
+    node_agent_operations,
+    node_agent_registrations,
+    node_agent_registry_settings,
+    node_shared_registry_credentials,
+)
+from app.models.node_registry import SharedGHCRWrite
+from app.node_oci_settings.domain import Credentials, Registry, credential_delivery_scope
+from app.node_oci_settings.domain.images import GHCR_NODE_REPOSITORY, image_repository
+from app.tls_material.adapters.vault import decrypt_private_key, encrypt_private_key
 
 
 class SQLRegistryStore:
@@ -89,3 +95,75 @@ class SQLRegistryStore:
 
     async def commit(self):
         await self.db.commit()
+
+
+REGISTRY_KEY = "ghcr"
+
+
+async def shared_ghcr_metadata(db: AsyncSession) -> dict:
+    row = (await db.execute(select(
+        node_shared_registry_credentials.c.username,
+        node_shared_registry_credentials.c.updated_at,
+    ).where(node_shared_registry_credentials.c.registry == REGISTRY_KEY))).one_or_none()
+    return {
+        "repository": GHCR_NODE_REPOSITORY,
+        "configured": row is not None,
+        "username": row.username if row is not None else "",
+        "updated_at": row.updated_at if row is not None else None,
+    }
+
+
+async def save_shared_ghcr(db: AsyncSession, data: SharedGHCRWrite) -> dict:
+    await begin_immediate_if_sqlite(db)
+    encrypted = encrypt_private_key(data.token)
+    now = datetime.now(UTC)
+    exists = await db.scalar(select(node_shared_registry_credentials.c.registry).where(
+        node_shared_registry_credentials.c.registry == REGISTRY_KEY))
+    if exists:
+        await db.execute(update(node_shared_registry_credentials).where(
+            node_shared_registry_credentials.c.registry == REGISTRY_KEY,
+        ).values(username=data.username, encrypted_token=encrypted, updated_at=now))
+    else:
+        await db.execute(insert(node_shared_registry_credentials).values(
+            registry=REGISTRY_KEY, username=data.username,
+            encrypted_token=encrypted, updated_at=now,
+        ))
+    await db.commit()
+    return await shared_ghcr_metadata(db)
+
+
+async def clear_shared_ghcr(db: AsyncSession) -> dict:
+    await begin_immediate_if_sqlite(db)
+    await db.execute(delete(node_shared_registry_credentials).where(
+        node_shared_registry_credentials.c.registry == REGISTRY_KEY))
+    await db.commit()
+    return await shared_ghcr_metadata(db)
+
+
+async def effective_shared_ghcr(db: AsyncSession) -> tuple[str, str] | None:
+    row = (await db.execute(select(
+        node_shared_registry_credentials.c.username,
+        node_shared_registry_credentials.c.encrypted_token,
+    ).where(node_shared_registry_credentials.c.registry == REGISTRY_KEY))).one_or_none()
+    if row is None:
+        return None
+    return row.username, decrypt_private_key(row.encrypted_token)
+
+
+async def transport_registry(db: AsyncSession, node_uuid: str, image: str) -> dict:
+    repository = image_repository(image)
+    if not repository:
+        raise ValueError("Invalid registry image")
+    row = (await db.execute(select(node_agent_registry_settings).where(
+        node_agent_registry_settings.c.node_uuid == node_uuid,
+        node_agent_registry_settings.c.repository == repository,
+    ))).mappings().one_or_none()
+    scope = credential_delivery_scope(
+        repository, GHCR_NODE_REPOSITORY, configured=row is not None, local_secret=bool(row and row["encrypted_password"]),
+    )
+    if scope == "shared":
+        shared = await effective_shared_ghcr(db)
+        if shared is not None:
+            return {"repository": repository, "username": shared[0], "password": shared[1]}
+    return {"repository": repository, "username": (row["username"] or "") if row else "",
+            "password": decrypt_private_key(row["encrypted_password"]) if row and row["encrypted_password"] else ""}

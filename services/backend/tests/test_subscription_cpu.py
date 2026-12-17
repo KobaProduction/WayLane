@@ -12,13 +12,14 @@ import pytest
 
 from app.db.models import SubscriptionStatus
 from app.models.subscription import SubscriptionInboundData, TCPTransportConfig, TLSConfig
-from app.subscription import config_cache
-from app.subscription.base import dumps_compact
-from app.subscription.clash import ClashConfiguration
-from app.subscription.outline import OutlineConfiguration
-from app.subscription.share import generate_subscription, process_host
-from app.subscription.singbox import SingBoxConfiguration
-from app.subscription.xray import XrayConfiguration
+from app.subscription.adapters import config_cache
+from app.subscription.adapters.render_config import generate_subscription
+from app.subscription.adapters.renderers.base import dumps_compact
+from app.subscription.adapters.renderers.clash import ClashConfiguration
+from app.subscription.adapters.renderers.outline import OutlineConfiguration
+from app.subscription.adapters.renderers.share import process_host
+from app.subscription.adapters.renderers.singbox import SingBoxConfiguration
+from app.subscription.adapters.renderers.xray import XrayConfiguration
 
 
 @pytest.fixture(autouse=True)
@@ -97,7 +98,7 @@ def test_sub_config_cache_expires_and_evicts():
 async def test_generate_subscription_returns_cached_payload(monkeypatch: pytest.MonkeyPatch):
     user = SimpleNamespace(id=7, status=SubscriptionStatus.active, inbounds=["tag"], data_limit=None, expire=None)
     monkeypatch.setattr(
-        "app.subscription.share.subscription_client_templates",
+        "app.subscription.adapters.render_config.subscription_client_templates",
         AsyncMock(side_effect=AssertionError("cache hit should skip rebuild")),
     )
     key = config_cache.make_sub_config_key(user, "links", False, False)

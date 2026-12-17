@@ -8,6 +8,13 @@ from typing import Literal
 Action = Literal["update", "reconnect"]
 ACTIVE_STATUSES = frozenset({"pending", "queued", "running"})
 TERMINAL_STATUSES = frozenset({"succeeded", "failed", "rolled_back"})
+PHASES = frozenset({"queued", "pulling", "replacing", "awaiting_wss", "rollback", "rollback_verify",
+                    "interrupted", "completed", "request", "reconnecting"})
+ERROR_CODES = frozenset({"image_unavailable", "replacement_failed", "wss_ready_timeout",
+                         "rollback_failed", "agent_restarted_during_update",
+                         "private_agent_unavailable", "reconnect_failed", "request_uncertain", "node_report_timeout", "rollback_unverified"})
+
+
 MAX_OPERATION_AGE = timedelta(minutes=10)
 HEARTBEAT_AGE = timedelta(seconds=90)
 

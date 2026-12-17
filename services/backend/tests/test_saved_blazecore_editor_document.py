@@ -14,16 +14,16 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.composable_presets import adapters as presets
-from app.core_configs_catalog import application, repository
-from app.core_configs_catalog.domain import local_proxy_entry, managed_xhttp_entry
-from app.core_configs_catalog.native_json_view import (
+from app.core_configs_catalog.adapters import editor as application, repository
+from app.core_configs_catalog.adapters.native_json_view import (
     NativeJsonEditError,
     apply_protected_json_document,
     protected_json_document,
 )
-from app.core_configs_catalog.preset_bindings import compiled_saved_entries
-from app.core_configs_catalog.reality import native_reality_entry
-from app.core_configs_catalog.wireguard import new_wg_listener
+from app.core_configs_catalog.adapters.preset_bindings import compiled_saved_entries
+from app.core_configs_catalog.domain import local_proxy_entry, managed_xhttp_entry
+from app.core_configs_catalog.domain.reality import native_reality_entry
+from app.core_configs_catalog.domain.wireguard import new_wg_listener
 from app.core_editor_draft import adapters as draft_editor
 from app.db.base import Base
 from app.db.models import node_agent_blazecore_profiles

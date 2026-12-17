@@ -3,8 +3,10 @@ from uuid import uuid4
 
 import pytest
 
-from app.business_analytics.application import read_usage_matrix, read_usage_series
+from app.business_analytics.application import read_catalog, read_usage_matrix, read_usage_series
 from app.business_analytics.domain import (
+    CATALOG_NODE_LIMIT,
+    CATALOG_SUBSCRIPTION_LIMIT,
     HISTORY_LIMIT,
     MATRIX_LIMIT,
     SERIES_LIMIT,
@@ -83,3 +85,20 @@ async def test_matrix_requests_one_sentinel_and_preserves_no_direction_claim():
     assert reader.calls == [("matrix", plan, MATRIX_LIMIT + 1)]
     assert len(matrix["rows"]) == MATRIX_LIMIT
     assert matrix["truncated"] and matrix["all_time"] and not matrix["direction_available"]
+
+
+@pytest.mark.asyncio
+async def test_catalog_caps_each_projection_independently():
+    class Reader:
+        async def catalog_subscriptions(self, limit):
+            assert limit == CATALOG_SUBSCRIPTION_LIMIT
+            return [{"uuid": "one"}]
+
+        async def catalog_nodes(self, limit):
+            assert limit == CATALOG_NODE_LIMIT
+            return [{"id": 1}] * limit
+
+    response = await read_catalog(Reader())
+    assert response["subscriptions"] == [{"uuid": "one"}]
+    assert len(response["nodes"]) == CATALOG_NODE_LIMIT
+    assert response["catalog_truncated"] is True

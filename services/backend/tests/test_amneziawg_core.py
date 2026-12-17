@@ -5,10 +5,10 @@ import zipfile
 
 import pytest
 
-from app.core.wireguard import WireGuardConfig
+from app.core_runtime.adapters.keypair import generate_wireguard_keypair
+from app.core_runtime.adapters.wireguard import WireGuardConfig
 from app.models.subscription import SubscriptionInboundData, TCPTransportConfig, TLSConfig
-from app.subscription.wireguard import WireGuardConfiguration
-from app.utils.crypto import generate_wireguard_keypair
+from app.subscription.adapters.renderers.wireguard import WireGuardConfiguration
 
 
 def sample(awg: dict | None = None):
@@ -115,10 +115,10 @@ def test_awg_client_config_export_has_all_matching_values():
 
 
 def test_awg_profiles_are_not_misadvertised_as_plain_wireguard():
-    from app.subscription.clash import ClashConfiguration, ClashMetaConfiguration
-    from app.subscription.links import StandardLinks
-    from app.subscription.singbox import SingBoxConfiguration
-    from app.subscription.xray import XrayConfiguration
+    from app.subscription.adapters.renderers.clash import ClashConfiguration, ClashMetaConfiguration
+    from app.subscription.adapters.renderers.links import StandardLinks
+    from app.subscription.adapters.renderers.singbox import SingBoxConfiguration
+    from app.subscription.adapters.renderers.xray import XrayConfiguration
 
     private, public = generate_wireguard_keypair()
     inbound = SubscriptionInboundData.model_construct(

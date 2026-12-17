@@ -7,7 +7,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app import scheduler
 from app.db import GetDB
 from app.db.base import begin_immediate_if_sqlite
-from app.utils.logger import get_logger
+from app.observability.adapters.logging import get_logger
 from app.xray_tls_refresh.adapters import certificate_refresh, due_nodes
 from config import runtime_settings
 

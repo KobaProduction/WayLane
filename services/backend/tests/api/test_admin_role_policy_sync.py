@@ -6,8 +6,9 @@ from uuid import UUID, uuid4
 from fastapi import status
 from sqlalchemy import update
 
+from app.admin_access.adapters import role_reconciliation as admin_sync
 from app.db.models import Admin, AdminRole, AdminStatus, Subscription, SubscriptionStatus
-from app.operation import admin_role as admin_role_operation, admin_sync
+from app.routers import admin_role as admin_role_operation
 from tests.api import GetTestDB, TestSession, client
 from tests.api.helpers import auth_headers, strong_password, unique_name
 

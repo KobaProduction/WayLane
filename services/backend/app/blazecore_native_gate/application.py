@@ -20,6 +20,13 @@ class NativeProfileEdit:
         await self.editor.reject_queued(edit.node, edit.generation)
         ready_for_edit(current)
 
+        replace = await self._compile_replacement(edit, revision)
+        await self.editor.save(edit, replace, exists=current is not None)
+        await self.editor.invalidate_billing(edit.node)
+        await self.editor.commit()
+        return {"generation": edit.generation, "revision": revision, "status": "pending", "native_summary": replace.summary}
+
+    async def _compile_replacement(self, edit: Edit, revision: int) -> Replacement:
         try:
             if edit.checked and (edit.source_config is None or edit.source_revision is None):
                 raise Conflict("Configuration plan is incomplete")
@@ -32,8 +39,4 @@ class NativeProfileEdit:
             raise InvalidDocument("Invalid or unavailable native BlazeCore configuration") from None
 
         summary = native_summary(edit.entries, compiled.listener_names)
-        replace = Replacement(revision, source_revision, summary, compiled.native, publications)
-        await self.editor.save(edit, replace, exists=current is not None)
-        await self.editor.invalidate_billing(edit.node)
-        await self.editor.commit()
-        return {"generation": edit.generation, "revision": revision, "status": "pending", "native_summary": summary}
+        return Replacement(revision, source_revision, summary, compiled.native, publications)

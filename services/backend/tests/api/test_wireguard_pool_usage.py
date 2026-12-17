@@ -2,8 +2,8 @@ import asyncio
 
 from sqlalchemy import select
 
+from app.core_runtime.adapters.keypair import generate_wireguard_keypair
 from app.db.models import WireGuardSubnet
-from app.utils.crypto import generate_wireguard_keypair
 from tests.api import TestSession, client
 from tests.api.helpers import auth_headers, create_core, delete_core, unique_name
 

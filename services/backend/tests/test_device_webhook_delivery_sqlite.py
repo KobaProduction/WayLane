@@ -9,8 +9,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.db import Base
 from app.db.models import Subscription
 from app.db.subscription_events import subscription_device_events
+from app.device_webhook_delivery.adapters import runtime as device_webhook
 from app.device_webhook_delivery.domain import SendOutcome
-from app.subscription import device_webhook
 
 
 @pytest.mark.asyncio

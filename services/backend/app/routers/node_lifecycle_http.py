@@ -7,10 +7,10 @@ from uuid import uuid4
 from fastapi import HTTPException
 from pydantic import BaseModel, field_serializer
 
-from app.node_image_repositories import GHCR_NODE_REPOSITORY, image_repository
 from app.node_lifecycle.adapters import SQLQueueStore
 from app.node_lifecycle.application import QueueOperation
 from app.node_lifecycle.domain import Conflict, InvalidOperation, Request
+from app.node_oci_settings.domain.images import GHCR_NODE_REPOSITORY, image_repository
 
 
 class NodeOperationCommon(BaseModel):

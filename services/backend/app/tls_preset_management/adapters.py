@@ -12,14 +12,9 @@ from app.db.acme import acme_orders
 from app.db.base import begin_immediate_if_sqlite
 from app.db.models import node_agent_blazecore_profiles
 from app.db.tls import agent_tls_bindings, tls_bindings, tls_presets
-from app.operation.tls_presets import (
-    TlsPresetError,
-    encrypt_private_key,
-    generate_service_token,
-    service_token_matches,
-    token_digest,
-    validate_certificate_pair,
-)
+from app.tls_material.adapters.pems import validate_certificate_pair
+from app.tls_material.adapters.vault import encrypt_private_key
+from app.tls_material.domain import TlsPresetError, generate_service_token, service_token_matches, token_digest
 
 from .application import TlsPresetManagement
 from .domain import CertificateMaterial, ManagementError, PresetControlState, ProtectedCertificate, public_summary

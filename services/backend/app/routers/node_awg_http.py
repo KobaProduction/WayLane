@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from app.awg_control.adapters import SQLDesiredState
 from app.awg_control.application import AWGControl
 from app.awg_control.domain import Change, MissingConfiguration, StateConflict
-from app.node_awg_contract import AWG_ENDPOINT_CAPABILITY, requires_peer_endpoint
+from app.awg_control.domain.endpoint import AWG_ENDPOINT_CAPABILITY, requires_peer_endpoint
 
 
 @contextmanager

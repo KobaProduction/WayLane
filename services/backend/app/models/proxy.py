@@ -5,8 +5,9 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.utils.crypto import get_wireguard_public_key, validate_wireguard_key
-from app.utils.system import random_password
+from app.core_runtime.adapters.keypair import get_wireguard_public_key
+from app.core_runtime.domain.credentials import validate_wireguard_key
+from app.credential_material.adapters import random_password
 
 
 class VMessSettings(BaseModel):

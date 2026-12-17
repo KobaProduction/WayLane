@@ -48,6 +48,19 @@ async def finish_until(operation: Callable[[], Coroutine[Any, Any, None]], deadl
             await cancel_until(task, deadline, description)
 
 
+async def _report_drain_outcome(delivery: asyncio.Task, leadership_lost: asyncio.Event) -> None:
+    if not delivery.done():
+        if leadership_lost.is_set():
+            logger.warning("Final webhook drain cancelled on scheduler leadership loss")
+        else:
+            logger.warning("Final webhook drain did not complete within the shutdown budget")
+        return
+    try:
+        await delivery
+    except Exception as exc:
+        logger.warning("Final webhook drain failed (%s)", type(exc).__name__)
+
+
 async def drain_owned_webhooks(
     flush: Callable[[], Coroutine[Any, Any, None]], *, owns_lease: Callable[[], bool],
     leadership_lost: asyncio.Event, deadline: float,
@@ -65,15 +78,7 @@ async def drain_owned_webhooks(
         timeout = remaining(deadline)
         reserve = min(_CANCELLATION_RESERVE, timeout / 2)
         await asyncio.wait((delivery, losing_lease), timeout=timeout - reserve, return_when=asyncio.FIRST_COMPLETED)
-        if delivery.done():
-            try:
-                await delivery
-            except Exception as exc:
-                logger.warning("Final webhook drain failed (%s)", type(exc).__name__)
-        elif leadership_lost.is_set():
-            logger.warning("Final webhook drain cancelled on scheduler leadership loss")
-        else:
-            logger.warning("Final webhook drain did not complete within the shutdown budget")
+        await _report_drain_outcome(delivery, leadership_lost)
     finally:
         losing_lease.cancel()
         await asyncio.gather(losing_lease, return_exceptions=True)

@@ -4,10 +4,10 @@ from contextlib import contextmanager
 
 from fastapi import HTTPException
 
-from app.node_image_repositories import GHCR_NODE_REPOSITORY
 from app.node_oci_settings.adapters import SQLRegistryStore
 from app.node_oci_settings.application import RegistrySettings
 from app.node_oci_settings.domain import Change, InvalidRegistry, NodeMissing, RegistryConflict
+from app.node_oci_settings.domain.images import GHCR_NODE_REPOSITORY
 
 
 @contextmanager

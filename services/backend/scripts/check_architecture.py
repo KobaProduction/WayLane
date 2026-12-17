@@ -17,63 +17,36 @@ from importlib.util import resolve_name
 from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[1]
+CANONICAL_BASELINE = Path(__file__).with_name("architecture-debt.json")
 LAYERS = {"domain", "application", "ports", "adapters"}
 OUTER_PACKAGES = {
     "controlpb", "db", "jobs", "middlewares", "models", "nats", "observability", "routers", "templates",
 }
 COMPOSITION = {
     "app", "app.app_factory", "app.lifecycle", "app.scheduler", "app.version", "app._scheduler_instance",
-    "app.scheduler_shutdown",
+    "app.scheduler_lifecycle", "app.scheduler_shutdown",
+    "app.settings",  # Technical settings read/cache adapter and invalidator.
 }
 # Framework headers, error envelopes and schema-only declarations are HTTP adapter concerns.
-HTTP_ADAPTERS = {"app.utils.openapi_contracts", "app.utils.responses"}
-# Thin compatibility entry points may assemble a *specific* adapter without
-# becoming blanket exclusions for ORM/framework imports.
-WIRING_EDGES = {
-    ("app.node_blazecore_access", "app.db.subscription_reconcile"),
-    ("app.node_traffic_reporting", "app.db.subscription_reconcile"),
-    ("app.node_subscription_desired", "app.db.xray_desired"),
-    ("app.subscription_delivery", "app.subscription.adapters.reconcile_intents"),
-    ("app.operation.core", "app.core_mutation.adapters"),
-    ("app.subscription.device_webhook", "app.device_webhook_delivery.adapters"),
-    ("app.operation.client_template", "app.client_template_management.adapters"),
-    ("app.operation.acme", "app.acme_issuance.adapters"),
-    ("app.core_configs_catalog.preset_bindings", "app.composable_presets.adapters"),
-    ("app.operation.hwid", "app.subscription.adapters.admin_devices"),
-    ("app.operation.subscription_template", "app.subscription.adapters.template_lifecycle"),
-    ("app.operation.subscription_management", "app.subscription.adapters.single_lifecycle"),
-    ("app.operation.system", "app.system_monitoring.adapters"),
-    ("app.operation.subscription_management", "app.subscription.adapters.recorded_usage_reset"),
-    ("app.operation.core", "app.core_deletion.adapters"),
-    ("app.operation.subscription", "app.subscription.adapters.native_delivery"),
-    ("app.operation.subscription", "app.subscription.adapters.device_admission"),
-    ("app.operation.core", "app.core_wireguard_deployment.adapters"),
-    ("app.operation.core", "app.host_catalog.adapters"),
-    ("app.operation.admin_sync", "app.admin_access.adapters.disconnect"),
-    ("app.operation", "app.subscription.adapters.public_access"),
-    ("app.subscription_delivery", "app.subscription.adapters.node_delivery"),
-    ("app.operation.subscription", "app.subscription.adapters.render_config"),
-    ("app.subscription.sub_update_buffer", "app.subscription_update_history.adapters"),
-    ("app.operation.host", "app.host_catalog.adapters"),
-    ("app.operation.group", "app.group_catalog.adapters"),
-    ("app.node_binary_control", "app.node_core_results.adapters"),
-    ("app.node_binary_control", "app.xray_resources.adapters"),
-    ("app.operation.subscription_management", "app.subscription.adapters.modify_account"),
-    ("app.operation.settings", "app.settings_management.adapters"),
-    ("app.operation.admin", "app.admin_access.adapters.managed_subscriptions"),
-    ("app.operation.admin", "app.admin_access.adapters.accounts"),
-    ("app.operation.admin", "app.admin_access.adapters.account_queries"),
-    ("app.core_configs_catalog.apply_plan", "app.blazecore_apply.adapters"),
-    ("app.operation.subscription_template", "app.subscription.adapters.template_batch"),
-    ("app.operation.subscription_management", "app.subscription.adapters.limit_messages"),
-    ("app.operation.admin_role", "app.admin_access.adapters.roles"),
-    ("app.operation.api_key", "app.admin_access.adapters.keys"),
-    ("app.operation.subscription_management", "app.subscription.adapters.bulk_status"),
-    ("app.operation.subscription_management", "app.subscription.adapters.selected_accounts"),
-    ("app.operation.subscription_management", "app.subscription.adapters.create_account"),
+HTTP_ADAPTERS = {
+    "app.utils.openapi_contracts", "app.utils.responses",
+    "app.subscription.response_policy", "app.subscription.public_url",
+}
+# Stable DTO adapter used by both the HTTP and CLI entry points. All grant
+# decisions live in app.admin_access.domain.grants.
+MODEL_ADAPTERS = {"app.operation.permissions"}
+# Only these imports used by frozen Alembic revisions may forward through
+# obsolete paths. No other code may be added to the historical modules.
+ARCHIVED_EXPORTS = {
+    # 4e66033a2b9b
+    "app.core.xray": ("app.core_runtime.adapters.xray", ("XRayConfig",)),
+    # db68f8d3d40b
+    "app.utils.system": ("app.credential_material.adapters", ("random_password",)),
+    # a1b2c3d4e5f6
+    "app.utils.crypto": ("app.core_runtime.adapters.keypair", ("generate_wireguard_keypair", "get_wireguard_public_key")),
 }
 OUTER_IMPORTS = {
-    "app.app_factory", "app.lifecycle", "app.scheduler", "app.settings", "app.utils", "config", "role",
+    "app.app_factory", "app.lifecycle", "app.scheduler", "app.scheduler_lifecycle", "app.settings", "app.utils", "config", "role",
     *(f"app.{name}" for name in OUTER_PACKAGES),
 }
 
@@ -96,14 +69,10 @@ def discover(app: Path) -> dict[str, Module]:
 
 
 def layer(module: str) -> str:
-    # This current-main editor rule is pure; audit it as domain without
-    # relocating the stable helper or widening any legacy allowlist.
-    if module == "app.core_configs_catalog.editor_controls":
-        return "domain"
     pieces = module.split(".")
     if len(pieces) >= 3 and pieces[2] in LAYERS:
         return pieces[2]
-    if module in COMPOSITION or module in HTTP_ADAPTERS:
+    if module in COMPOSITION or module in HTTP_ADAPTERS or module in MODEL_ADAPTERS or module in ARCHIVED_EXPORTS:
         return "outer"
     if len(pieces) > 1 and pieces[1] in OUTER_PACKAGES:
         return "outer"
@@ -158,8 +127,15 @@ def forbidden(source: str, target: str) -> bool:
         allowed = {"domain": {"domain"}, "ports": {"domain", "ports"},
                    "application": {"domain", "application", "ports"}}[current]
         return not same_context or layer(target) not in allowed
-    return (current == "unmigrated" and (source, target) not in WIRING_EDGES
-            and (is_outer_import(target) or layer(target) == "adapters"))
+    return current == "unmigrated" and (is_outer_import(target) or layer(target) == "adapters")
+
+
+def matches_archived_export(tree: ast.Module, target: str, names: tuple[str, ...]) -> bool:
+    body = tree.body
+    if ast.get_docstring(tree) is not None:
+        body = body[1:]
+    expected = ast.parse(f"from {target} import {", ".join(names)}\n__all__ = {list(names)!r}")
+    return [ast.dump(node) for node in body] == [ast.dump(node) for node in expected.body]
 
 
 def audit(app: Path):
@@ -170,10 +146,15 @@ def audit(app: Path):
     for name, unit in modules.items():
         current = layer(name)
         counts[current] += 1
-        if current in {"outer", "adapters"}:
+        archive = ARCHIVED_EXPORTS.get(name)
+        if current in {"outer", "adapters"} and archive is None:
             continue
         with tokenize.open(unit.path) as source:
             tree = ast.parse(source.read(), filename=str(unit.path))
+        if archive is not None:
+            if not matches_archived_export(tree, *archive):
+                debt[name] = ["<unexpected-archived-export>"]
+            continue
         targets = set(static_imports(tree, unit, names))
         if current in {"domain", "application", "ports"}:
             targets.update(dynamic_imports(tree))
@@ -184,6 +165,9 @@ def audit(app: Path):
             isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)
             and isinstance(n.value.value, str) for n in tree.body
         )
+        if current == "unmigrated" and marker:
+            counts[current] -= 1
+            counts["package_markers"] += 1
         if edges or (current == "unmigrated" and not marker):
             debt[name] = edges
     return debt, counts
@@ -203,7 +187,7 @@ def compare(current: dict[str, list[str]], baseline: dict[str, list[str]]) -> li
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, default=BACKEND / "app")
-    parser.add_argument("--baseline", type=Path, default=Path(__file__).with_name("architecture-debt.json"))
+    parser.add_argument("--baseline", type=Path, default=CANONICAL_BASELINE)
     parser.add_argument("--inventory", action="store_true", help="print current debt for review; do not write it")
     args = parser.parse_args()
     if not (args.app / "__init__.py").is_file():
@@ -213,6 +197,8 @@ def main() -> int:
         print(json.dumps(debt, indent=2, sort_keys=True))
         return 0
     baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
+    if args.baseline.resolve() == CANONICAL_BASELINE.resolve() and baseline:
+        parser.error("The canonical dependency baseline must remain empty")
     errors = compare(debt, baseline)
     if errors:
         print("\n".join(errors), file=sys.stderr)

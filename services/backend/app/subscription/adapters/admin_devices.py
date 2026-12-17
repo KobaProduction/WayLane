@@ -3,13 +3,20 @@
 from collections.abc import Awaitable, Callable
 from uuid import UUID
 
+from fastapi import HTTPException
+
 from app.db import AsyncSession
 from app.db.crud.hwid import delete_subscription_hwid, get_subscription_hwids, reset_subscription_hwids
 from app.db.models import Subscription
 from app.models.admin import AdminDetails
 from app.models.subscription_models import SubscriptionHWIDListResponse, SubscriptionHWIDResponse
 from app.operation.permissions import PermissionDenied, enforce_permission
-from app.subscription.application.admin_devices import DeviceOwnerHidden
+from app.subscription.application.admin_devices import (
+    DeviceOwnerHidden,
+    UnknownDevice,
+    delete_admin_device,
+    resolve_device_owner,
+)
 
 
 class SqlAdminDevices:
@@ -38,3 +45,36 @@ class SqlAdminDevices:
 
     async def reset(self, uuid: UUID) -> int:
         return await reset_subscription_hwids(self.db, uuid)
+
+
+class AdminDeviceOperation:
+    def __init__(self, visible: Callable[..., Awaitable[Subscription]]):
+        self.visible = visible
+
+    def _device_store(self, db: AsyncSession, subscription_uuid: UUID, admin: AdminDetails) -> SqlAdminDevices:
+        return SqlAdminDevices(db, admin, subscription_uuid, visible=self.visible)
+
+    async def _get_hwid_user(self, db: AsyncSession, subscription_uuid: UUID, admin: AdminDetails, *scope_actions: str):
+        try:
+            return await resolve_device_owner(self._device_store(db, subscription_uuid, admin), scope_actions)
+        except DeviceOwnerHidden:
+            raise HTTPException(status_code=404, detail="Subscription not found") from None
+
+    async def get_subscription_hwids(
+        self, db: AsyncSession, subscription_uuid: UUID, admin: AdminDetails
+    ) -> SubscriptionHWIDListResponse:
+        db_user = await self._get_hwid_user(db, subscription_uuid, admin, "read")
+        return await self._device_store(db, subscription_uuid, admin).listed(db_user.uuid)
+
+    async def delete_subscription_hwid(self, db: AsyncSession, subscription_uuid: UUID, hwid: str, admin: AdminDetails) -> dict:
+        db_user = await self._get_hwid_user(db, subscription_uuid, admin, "read", "delete")
+        try:
+            await delete_admin_device(self._device_store(db, subscription_uuid, admin), db_user.uuid, hwid)
+        except UnknownDevice:
+            raise HTTPException(status_code=404, detail="HWID not found") from None
+        return {}
+
+    async def reset_subscription_hwids(self, db: AsyncSession, subscription_uuid: UUID, admin: AdminDetails) -> dict:
+        db_user = await self._get_hwid_user(db, subscription_uuid, admin, "read", "delete")
+        count = await self._device_store(db, subscription_uuid, admin).reset(db_user.uuid)
+        return {"count": count}

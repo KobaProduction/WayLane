@@ -13,32 +13,29 @@ from pydantic import ValidationError
 from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.db.base import Base
-from app.db.models import (
-    node_agent_blazecore_desired,
-    node_agent_blazecore_profiles,
-    node_agent_registrations,
-)
-from app.node_blazecore_access import BLAZE_ACCESS_CAPABILITY
-from app.node_blazecore_contract import (
+from app.blazecore_control.domain.release import (
     BLAZE_CAPABILITY,
     BLAZE_MANAGEMENT_CAPABILITY,
     BLAZE_STABLE_IMAGE,
     blaze_pilot_config,
 )
-from app.node_blazecore_native import (
+from app.blazecore_grants.adapters import xhttp_subscription_inbound
+from app.blazecore_native_gate.adapters import read_native_editor, set_native_editor
+from app.blazecore_native_gate.adapters.document import (
     BLAZE_NATIVE_CAPABILITY,
     BlazeNativeEditorInput,
     decode_native_entries,
-    read_native_editor,
-    set_native_editor,
     validate_native_entries,
 )
-from app.node_blazecore_profile import BLAZE_PROFILE_CAPABILITY, profile_payload, public_profile
-from app.node_blazecore_xhttp_publication import (
-    XHTTPPublication,
-    decode_xhttp_publications,
-    xhttp_subscription_inbound,
+from app.blazecore_profile.adapters import profile_payload, public_profile
+from app.blazecore_profile.domain import BLAZE_PROFILE_CAPABILITY
+from app.blazecore_usage.adapters import BLAZE_ACCESS_CAPABILITY
+from app.blazecore_xhttp.adapters import XHTTPPublication, decode_xhttp_publications
+from app.db.base import Base
+from app.db.models import (
+    node_agent_blazecore_desired,
+    node_agent_blazecore_profiles,
+    node_agent_registrations,
 )
 
 CAPABILITIES = [BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY,
@@ -289,7 +286,7 @@ def test_native_editor_encrypted_cas_and_clear(tmp_path, monkeypatch):
 
 
 def test_encrypted_state_rejects_mismatched_key(monkeypatch):
-    from app.operation.tls_presets import encrypt_private_key
+    from app.tls_material.adapters.vault import encrypt_private_key
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
     raw = encrypt_private_key(json.dumps(native_fixture()))
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())

@@ -3,7 +3,7 @@ import random
 import pytest
 import yaml
 
-from app.subscription import config_cache
+from app.subscription.adapters import config_cache
 from app.templates import filters
 from tests.api import client
 from tests.api.helpers import (

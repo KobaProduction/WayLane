@@ -2,7 +2,8 @@ import copy
 import json
 from types import SimpleNamespace
 
-from app.core.live_update import node_facing, only_live_parts_changed
+from app.core_mutation.adapters import node_facing
+from app.core_mutation.domain import only_live_parts_changed
 from app.models.core import CoreType
 
 BASE = {

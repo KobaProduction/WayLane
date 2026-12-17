@@ -18,7 +18,7 @@ from app.nats.client import create_nats_client, get_jetstream_context, get_or_cr
 from app.nats.kv_cas import kv_cas_json, kv_get_json
 
 WORKER_ID = uuid4().hex  # process-scoped NATS scheduler lease identity
-from app.utils.logger import get_logger
+from app.observability.adapters.logging import get_logger
 from config import nats_settings, runtime_settings, server_settings
 
 logger = get_logger("nats-leader")
@@ -111,86 +111,87 @@ async def _concede_leadership(reason: str) -> None:
             logger.warning("Leadership lost callback failed: %s", exc)
 
 
+async def _create_lease(kv: KeyValue, payload: dict[str, Any]) -> bool:
+    try:
+        return await kv_cas_json(kv, leader_key(), payload, 0)
+    except Exception as exc:
+        # The key may exist or the create may have raced.
+        logger.debug("Scheduler leader create failed for key=%s, trying steal path: %s", leader_key(), exc)
+        return False
+
+
+async def _take_expired_lease(kv: KeyValue, payload: dict[str, Any], now: float) -> bool:
+    try:
+        doc, rev = await kv_get_json(kv, leader_key())
+    except Exception as exc:
+        logger.warning("Failed to read scheduler leader key: %s", exc)
+        return False
+    if not (doc is None or float(doc.get("expires_at", 0)) <= now):
+        return False
+    try:
+        return await kv_cas_json(kv, leader_key(), payload, rev)
+    except Exception as exc:
+        logger.warning("Failed to steal expired scheduler leader lease: %s", exc)
+        return False
+
+
 async def try_become_leader(lease_seconds: float = DEFAULT_LEASE_SECONDS) -> bool:
     """Attempt to acquire the scheduler leader lease. Returns True if this process is leader."""
     global _token, _is_leader
-
     if not needs_job_leader():
         _is_leader = True
         return True
-
     kv = await _ensure_kv()
     if kv is None:
         logger.warning("Scheduler leader KV unavailable; refusing leadership under multi-worker")
         _is_leader = False
         return False
-
     token = uuid4().hex
     now = time.time()
     payload = _lease_payload(token, now + lease_seconds)
+    _is_leader = bool(await _create_lease(kv, payload) or await _take_expired_lease(kv, payload, now))
+    if _is_leader:
+        _token = token
+    return _is_leader
 
-    try:
-        if await kv_cas_json(kv, leader_key(), payload, 0):
-            _token = token
-            _is_leader = True
-            return True
-    except Exception as exc:
-        # Key may already exist (or create raced); try read/steal before giving up.
-        logger.debug("Scheduler leader create failed for key=%s, trying steal path: %s", leader_key(), exc)
 
-    try:
-        doc, rev = await kv_get_json(kv, leader_key())
-    except Exception as exc:
-        logger.warning("Failed to read scheduler leader key: %s", exc)
-        _is_leader = False
+async def _renew_lease(kv: KeyValue, token: str, lease_seconds: float) -> str | None:
+    doc, rev = await kv_get_json(kv, leader_key())
+    if doc is None:
+        return "lease key unavailable"
+    if doc.get("token") != token:
+        return "lease token invalid or replaced"
+    payload = _lease_payload(token, time.time() + lease_seconds)
+    if not await kv_cas_json(kv, leader_key(), payload, rev):
+        raise RuntimeError("failed to renew scheduler leader lease")
+    return None
+
+
+async def _renewal_failed(failures: int, exc: Exception) -> bool:
+    logger.warning("Scheduler leader heartbeat renewal failed (%s/%s): %s", failures, HEARTBEAT_MAX_RETRIES, exc)
+    if failures < HEARTBEAT_MAX_RETRIES:
         return False
-
-    if doc is None or float(doc.get("expires_at", 0)) <= now:
-        try:
-            if await kv_cas_json(kv, leader_key(), payload, rev):
-                _token = token
-                _is_leader = True
-                return True
-        except Exception as exc:
-            logger.warning("Failed to steal expired scheduler leader lease: %s", exc)
-
-    _is_leader = False
-    return False
+    await _concede_leadership("renewal exhausted")
+    return True
 
 
 async def _heartbeat_loop(lease_seconds: float = DEFAULT_LEASE_SECONDS) -> None:
     consecutive_failures = 0
     while _is_leader and _token is not None:
-        # On renewal failure, retry promptly — do not wait another full HEARTBEAT_INTERVAL.
-        delay = HEARTBEAT_INTERVAL if consecutive_failures == 0 else HEARTBEAT_RETRY_DELAY
+        delay = HEARTBEAT_RETRY_DELAY if consecutive_failures else HEARTBEAT_INTERVAL
         await asyncio.sleep(delay)
-        kv = _kv
-        token = _token
+        kv, token = _kv, _token
         if kv is None or token is None:
             await _concede_leadership("kv or token unavailable")
             return
-
         try:
-            doc, rev = await kv_get_json(kv, leader_key())
-            if doc is None:
-                await _concede_leadership("lease key unavailable")
+            if reason := await _renew_lease(kv, token, lease_seconds):
+                await _concede_leadership(reason)
                 return
-            if doc.get("token") != token:
-                await _concede_leadership("lease token invalid or replaced")
-                return
-            if not await kv_cas_json(kv, leader_key(), _lease_payload(token, time.time() + lease_seconds), rev):
-                raise RuntimeError("failed to renew scheduler leader lease")
             consecutive_failures = 0
         except Exception as exc:
             consecutive_failures += 1
-            logger.warning(
-                "Scheduler leader heartbeat renewal failed (%s/%s): %s",
-                consecutive_failures,
-                HEARTBEAT_MAX_RETRIES,
-                exc,
-            )
-            if consecutive_failures >= HEARTBEAT_MAX_RETRIES:
-                await _concede_leadership("renewal exhausted")
+            if await _renewal_failed(consecutive_failures, exc):
                 return
 
 
@@ -218,6 +219,25 @@ async def start_job_leader() -> bool:
     return won
 
 
+async def _cancel_heartbeat(heartbeat: asyncio.Task | None) -> None:
+    if heartbeat is not None:
+        heartbeat.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await heartbeat
+
+
+async def _release_lease(kv: KeyValue | None, token: str | None) -> None:
+    if kv is None or token is None:
+        return
+    key = leader_key()
+    try:
+        doc, rev = await kv_get_json(kv, key)
+        if doc is not None and doc.get("token") == token:
+            await kv.delete(key, last=rev)
+    except Exception as exc:
+        logger.debug("Scheduler leader release failed for key=%s (%s)", key, type(exc).__name__)
+
+
 async def stop_job_leader() -> None:
     global _heartbeat_task, _token, _is_leader, _nc, _kv
     _is_leader = False
@@ -225,20 +245,9 @@ async def stop_job_leader() -> None:
     token, _token = _token, None
     kv, _kv = _kv, None
     connection, _nc = _nc, None
-
     try:
-        if heartbeat is not None:
-            heartbeat.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await heartbeat
-        if kv is not None and token is not None:
-            key = leader_key()
-            try:
-                doc, rev = await kv_get_json(kv, key)
-                if doc is not None and doc.get("token") == token:
-                    await kv.delete(key, last=rev)
-            except Exception as exc:
-                logger.debug("Scheduler leader release failed for key=%s (%s)", key, type(exc).__name__)
+        await _cancel_heartbeat(heartbeat)
+        await _release_lease(kv, token)
     finally:
         if connection is not None:
             await connection.close()

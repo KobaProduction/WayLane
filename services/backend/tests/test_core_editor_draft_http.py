@@ -9,15 +9,15 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.core_configs_catalog import application as catalog, repository
-from app.core_configs_catalog.document import modern_entries
+from app.core_configs_catalog.adapters import repository
+from app.core_configs_catalog.adapters.document import modern_entries
 from app.db import editor_history
 from app.db.base import Base, get_db
 from app.db.models import node_agent_blazecore_desired, node_agent_blazecore_profiles
 from app.models.admin import AdminDetails, AdminRoleData
-from app.operation.tls_presets import encrypt_private_key
 from app.routers.authentication import get_current
 from app.routers.saved_core_configs import router
+from app.tls_material.adapters.vault import encrypt_private_key
 from tests.node_registry_fixture import node_http
 
 
@@ -67,7 +67,9 @@ def test_modern_draft_http_keeps_archive_acl_and_cas_without_applying(tmp_path, 
 
         app.dependency_overrides[get_db] = db_override
         app.dependency_overrides[get_current] = lambda: actor
-        monkeypatch.setattr(catalog, "set_native_editor", apply_is_forbidden)
+        from app.blazecore_apply import adapters
+
+        monkeypatch.setattr(adapters, "set_native_editor", apply_is_forbidden)
         try:
             async with engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)

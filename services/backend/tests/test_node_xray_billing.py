@@ -26,13 +26,13 @@ from app.db.models import (
     node_agent_xray_usage_hours,
 )
 from app.models.settings import General, SettingsSchema, TrafficAccountingSettings
-from app.node_traffic_reporting import (
+from app.subscription.adapters.reconcile_intents import SqlReconcileIntents
+from app.subscription.application.reconcile_intents import process_reconcile_intents
+from app.xray_traffic.adapters import (
     XrayTrafficSample,
     XrayTrafficSnapshot,
     record_xray_traffic,
 )
-from app.subscription.adapters.reconcile_intents import SqlReconcileIntents
-from app.subscription.application.reconcile_intents import process_reconcile_intents
 from tests.test_node_managed_subscription_wss import setup_db
 
 

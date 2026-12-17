@@ -6,9 +6,9 @@ import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy import delete, select
 
+from app.core_runtime.adapters.keypair import generate_wireguard_keypair
 from app.db.core_presets import core_preset_bindings
 from app.db.models import CoreConfig, node_agent_registrations, node_agent_xray_desired
-from app.utils.crypto import generate_wireguard_keypair
 from tests.api import IS_SQLITE, TestSession, client
 from tests.api.helpers import auth_headers, create_core, delete_core, unique_name
 from tests.test_core_presets import core_example, sample_private

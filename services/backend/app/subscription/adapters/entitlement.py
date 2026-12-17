@@ -8,8 +8,8 @@ from app.db.base import begin_immediate_if_sqlite
 from app.db.models import Subscription
 from app.db.subscription_reconcile import commit_with_reconcile_intent
 from app.models.admin import AdminDetails
+from app.subscription.adapters.delivery_runtime import sync_subscription_access
 from app.subscription.domain.entitlement import EntitlementRevision
-from app.subscription_delivery import sync_subscription_access
 
 
 class SqlEntitlement[View]:

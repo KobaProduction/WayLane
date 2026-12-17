@@ -5,8 +5,6 @@ from dataclasses import dataclass, field
 from sqlalchemy import delete, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
-from app import notification
-from app.core.hosts import host_manager
 from app.db import AsyncSession
 from app.db.crud.client_template import get_client_template_by_id
 from app.db.crud.host import (
@@ -31,9 +29,11 @@ from app.host_catalog.domain import (
     HostEntry,
     HostMissing,
 )
+from app.host_rendering.adapters.runtime import host_manager
 from app.models.client_template import ClientTemplateType
 from app.models.host import BaseHost, CreateHost, HostListQuery
-from app.utils.logger import get_logger
+from app.notification_delivery.adapters import events as notification
+from app.observability.adapters.logging import get_logger
 
 logger = get_logger("host-operation")
 

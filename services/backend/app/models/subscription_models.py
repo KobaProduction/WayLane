@@ -9,7 +9,7 @@ from app.db.models import DataLimitResetStrategy, SubscriptionStatus
 from app.models.admin import AdminBase, AdminContactInfo
 from app.models.proxy import ProxyTable, ShadowsocksMethods
 from app.models.stats import Period, PeriodStartStat, StatList
-from app.utils.helpers import fix_datetime_timezone
+from app.reporting_period.domain import fix_datetime_timezone
 
 from .validators import (
     MAX_ON_HOLD_EXPIRE_DURATION_SECONDS,

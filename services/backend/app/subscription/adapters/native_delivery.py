@@ -5,7 +5,7 @@ from uuid import UUID
 
 from app.db import AsyncSession
 from app.db.crud.subscription import subscription_update
-from app.utils.performance import phase
+from app.request_observability.adapters import phase
 
 
 class SqlNativeDelivery:

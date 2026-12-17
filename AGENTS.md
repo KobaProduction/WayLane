@@ -50,6 +50,24 @@ against implementation and tests, update the evidence in the same change and
 do not call pending hardware/client acceptance complete. Backend OpenAPI owns
 the HTTP schema; this product contract is not a second API definition.
 
+## Architecture and verification
+
+- Backend code follows the inward-only context boundaries documented in
+  [Backend architecture](services/backend/ARCHITECTURE.md). Domain and use
+  cases cannot depend on FastAPI, SQL, transports or runtime services.
+- Maintained backend application functions have cognitive complexity at most
+  15 and at most 20 physical lines of code in their bodies. Do not satisfy a
+  metric with compressed formatting, artificial wrapper chains, suppressions
+  or a new baseline. Extract cohesive policy, use cases or adapters instead.
+- Frontend source follows strict Feature-Sliced Design and the configured
+  frontend architecture and quality checks. Use public slice entry points.
+- The repository's staged pre-commit hook runs the configured lint commands.
+  Do not bypass it. A passing pre-commit hook is not full verification: run the
+  affected services' native checks and the root pre-push check before
+  integrating a branch. CI requires the native builds and tests. When backend
+  behavior or transactions change, verify the required local SQLite and
+  disposable PostgreSQL suites; never test against a deployed database.
+
 ## Git delivery — validated direct push to main
 
 For this repository, the operator selected **local validation followed by a

@@ -10,11 +10,11 @@ from app.db.models import Subscription, SubscriptionStatus
 from app.db.subscription_reconcile import commit_with_reconcile_intent
 from app.models.admin import AdminDetails
 from app.models.subscription_models import SubscriptionModify
-from app.operation import OperatorType
 from app.operation.permissions import is_scope_all
-from app.operation.subscription_management import SubscriptionManagementOperation
+from app.operator_context.adapters import OperatorType
+from app.subscription.adapters.delivery_runtime import sync_subscription_access
+from app.subscription.adapters.management import SubscriptionManagementOperation
 from app.subscription.domain.policy import PolicySnapshot, PolicyUpdate
-from app.subscription_delivery import sync_subscription_access
 
 
 class SqlPolicy[View]:

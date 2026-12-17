@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.blazecore_apply.application import CheckedApply
 from app.blazecore_apply.domain import ApplyConflict, RevisionKey
 from app.blazecore_apply.ports import PlanStore, ProfileStore
-from app.core_configs_catalog import application as catalog
+from app.core_configs_catalog.adapters import editor as catalog
 from app.db.base import Base, get_db
 from app.db.models import blazecore_apply_plans, node_agent_registrations
 from app.models.admin import AdminDetails, AdminRoleData

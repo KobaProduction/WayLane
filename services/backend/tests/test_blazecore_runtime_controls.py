@@ -11,8 +11,8 @@ from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.core_configs_catalog import repository
-from app.core_configs_catalog.editor_controls import edit_reload_grace, editor_controls
+from app.core_configs_catalog.adapters import repository
+from app.core_configs_catalog.domain.editor_controls import edit_reload_grace, editor_controls
 from app.db.base import Base, get_db
 from app.models.admin import AdminDetails, AdminRoleData
 from app.routers.authentication import get_current

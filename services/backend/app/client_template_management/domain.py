@@ -26,22 +26,30 @@ def initial_flags(type_count: int, requested_default: bool) -> tuple[bool, bool]
 
 def validate_decoded(kind: str, parsed: object) -> None:
     if kind in {"user_agent", "grpc_user_agent"}:
-        if not isinstance(parsed, dict):
-            raise ValueError("Subscription-Agent template content must render to a JSON object")
-        agents = parsed.get("list")
-        if not isinstance(agents, list):
-            raise ValueError("Subscription-Agent template content must contain a 'list' field with an array of strings")
-        if not agents:
-            raise ValueError("Subscription-Agent template content must contain at least one Subscription-Agent string")
+        _validate_agents(parsed)
     if kind in {"xray_subscription", "singbox_subscription"}:
-        if not isinstance(parsed, dict):
-            raise ValueError("Subscription template content must render to a JSON object")
-        for field in ("inbounds", "outbounds"):
-            proxies = parsed.get(field)
-            if not isinstance(proxies, list):
-                raise TypeError(f"Subscription template content must contain a '{field}' field with an array of proxy objects")
-            if not proxies:
-                raise ValueError(f"Subscription template content must contain at least one {field[:-1]} proxy")
+        _validate_proxies(parsed)
+
+
+def _validate_agents(parsed: object) -> None:
+    if not isinstance(parsed, dict):
+        raise TypeError("Subscription-Agent template content must render to a JSON object")
+    agents = parsed.get("list")
+    if not isinstance(agents, list):
+        raise TypeError("Subscription-Agent template content must contain a 'list' field with an array of strings")
+    if not agents:
+        raise ValueError("Subscription-Agent template content must contain at least one Subscription-Agent string")
+
+
+def _validate_proxies(parsed: object) -> None:
+    if not isinstance(parsed, dict):
+        raise TypeError("Subscription template content must render to a JSON object")
+    for field in ("inbounds", "outbounds"):
+        proxies = parsed.get(field)
+        if not isinstance(proxies, list):
+            raise TypeError(f"Subscription template content must contain a '{field}' field with an array of proxy objects")
+        if not proxies:
+            raise ValueError(f"Subscription template content must contain at least one {field[:-1]} proxy")
 
 
 def validate_default_edit(current: TemplateRef, make_default: bool | None) -> None:

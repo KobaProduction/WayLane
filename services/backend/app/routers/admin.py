@@ -4,7 +4,8 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 
-from app import notification
+from app.admin_access.adapters.directory_service import AdminOperation
+from app.admin_access.adapters.session_tokens import create_admin_token
 from app.admin_access.application.sessions import issue_password_token
 from app.admin_access.domain.sessions import DisabledAccount, PasswordRejected
 from app.db import AsyncSession, get_db
@@ -25,11 +26,11 @@ from app.models.admin import (
     Token,
 )
 from app.models.stats import SubscriptionUsageStatsList
-from app.operation import OperatorType
-from app.operation.admin import AdminOperation
+from app.notification_delivery.adapters import events as notification
+from app.operator_context.adapters import BaseOperation, OperatorType
+from app.routers.dependencies.request_context import get_client_ip
+from app.subscription.adapters.management import SubscriptionManagementOperation
 from app.utils import responses
-from app.utils.jwt import create_admin_token
-from app.utils.request import get_client_ip
 
 from .authentication import (
     get_current,
@@ -40,7 +41,7 @@ from .authentication import (
 from .dependencies import get_admin_list_query, get_admin_simple_list_query, get_admin_usage_query
 
 router = APIRouter(tags=["Admin"], prefix="/api/admin", responses={401: responses._401, 403: responses._403})
-admin_operator = AdminOperation(operator_type=OperatorType.API)
+admin_operator = AdminOperation(BaseOperation(OperatorType.API), lambda: SubscriptionManagementOperation(OperatorType.API))
 
 
 class _PasswordTokenIssue:

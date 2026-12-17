@@ -16,22 +16,24 @@ from fastapi import HTTPException
 from sqlalchemy import insert, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.composable_presets import adapters as presets, repository as blocks
+from app.composable_presets import adapters as presets
+from app.composable_presets.adapters import repository as blocks
 from app.composable_presets.domain import CompositionError
 from app.core_catalog_bindings.adapters import attach, list_saved_bindings, preview_attach
-from app.core_configs_catalog import application as cores, repository as saved_repository
-from app.core_configs_catalog.preset_bindings import BindingConflict, compiled_saved_entries
-from app.core_configs_catalog.preset_overlays import (
+from app.core_configs_catalog.adapters import editor as cores, repository as saved_repository
+from app.core_configs_catalog.adapters.preset_bindings import BindingConflict, compiled_saved_entries
+from app.core_configs_catalog.adapters.preset_overlays import (
     apply_overlay,
     assert_preserved_binding_targets,
     target_identity,
 )
-from app.core_configs_catalog.preset_targets import public_native_preset_targets
+from app.core_configs_catalog.domain.preset_targets import public_native_preset_targets
 from app.db.base import Base
 from app.db.tls import tls_presets
-from app.operation.tls_presets import encrypt_private_key, validate_certificate_pair
 from app.routers import core_catalog_fields_http as native_fields
 from app.routers.tls_presets import list_tls_preset_metadata, remove_tls_preset
+from app.tls_material.adapters.pems import validate_certificate_pair
+from app.tls_material.adapters.vault import encrypt_private_key
 from tests.core_editor_fixtures import modern_draft, read_modern_entries
 
 
@@ -215,7 +217,7 @@ def test_tls_pair_block_reuse_compiles_live_resource_after_explicit_saved_core_a
 
 
 def test_tls_listener_summary_reports_safe_bindable_count_for_provider_backed_targets():
-    from app.core_configs_catalog.preset_targets import public_native_preset_targets
+    from app.core_configs_catalog.domain.preset_targets import public_native_preset_targets
 
     source = tls_listener()
     source["protocol"]["tls_targets"]["zeta.private.example"]["certificate_source"] = "external-provider"

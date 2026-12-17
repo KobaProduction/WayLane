@@ -1,7 +1,7 @@
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
-from .domain import AdminUsageCandidate, ThresholdCandidate, ThresholdKind, WebhookEnvelope
+from .domain import AdminUsageCandidate, NotificationFlag, ThresholdCandidate, ThresholdKind, WebhookEnvelope
 
 
 class ClaimSlots(Protocol):
@@ -66,3 +66,13 @@ class WebhookIntake[Reservation](Protocol):
     async def ack(self, reservation: Reservation, *, malformed: bool = False) -> None: ...
 
     async def release(self, reservation: Reservation, delay: float) -> None: ...
+
+
+class NotificationPreferences(Protocol):
+    async def enabled(self, flag: NotificationFlag) -> bool: ...
+
+
+class WebhookPublisher[Message](Protocol):
+    async def enabled(self) -> bool: ...
+
+    async def enqueue(self, message: Message) -> None: ...

@@ -18,7 +18,7 @@ from app.host_catalog.domain import (
     normalize_balancer_name,
 )
 from app.models.admin import AdminDetails
-from app.subscription.config_cache import clear_sub_config_cache
+from app.subscription.adapters.config_cache import clear_sub_config_cache
 
 from .authentication import require_permission
 

@@ -6,12 +6,12 @@ import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db.base import Base
-from app.node_events import append_node_event
+from app.node_event_history.adapters import append_node_event
 from app.routers.node_registry import create_classic_node, list_node_control_events
 
 
 def test_sanitized_wss_lifecycle_events_and_bounded_retention(tmp_path, monkeypatch):
-    from app import node_events
+    from app.node_event_history import adapters as node_events
 
     async def run():
         engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/events.db")

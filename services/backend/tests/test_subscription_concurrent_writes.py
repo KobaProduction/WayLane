@@ -16,10 +16,10 @@ from app.db.crud.hwid import get_subscription_hwid_by_value, register_subscripti
 from app.db.crud.subscription import get_subscriptions_for_status_update
 from app.db.models import Subscription, SubscriptionHWID, SubscriptionStatus
 from app.db.subscription_events import subscription_device_events
-from app.operation import OperatorType
-from app.operation.subscription_management import SubscriptionManagementOperation
-from app.subscription import device_webhook
+from app.device_webhook_delivery.adapters import runtime as device_webhook
+from app.operator_context.adapters import OperatorType
 from app.subscription.adapters.bulk_status import SqlAccountStatus
+from app.subscription.adapters.management import SubscriptionManagementOperation
 from app.subscription.adapters.public_batch import SqlPublicBatch
 from app.subscription.application.bulk_status import toggle_accounts
 from app.subscription.domain.status_changes import CorePolicyRequired

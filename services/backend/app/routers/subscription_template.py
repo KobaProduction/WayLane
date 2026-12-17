@@ -11,15 +11,15 @@ from app.models.subscription_template import (
     SubscriptionTemplateResponse,
     SubscriptionTemplatesSimpleResponse,
 )
-from app.operation import OperatorType
-from app.operation.subscription_template import SubscriptionTemplateOperation
+from app.operator_context.adapters import BaseOperation, OperatorType
+from app.subscription.adapters.template_service import SubscriptionTemplateOperation
 from app.utils import responses
 
 from .authentication import require_permission
 from .dependencies import get_subscription_template_list_query, get_subscription_template_simple_list_query
 
 router = APIRouter(tags=["Subscription Template"], prefix="/api/subscription_template")
-template_operator = SubscriptionTemplateOperation(OperatorType.API)
+template_operator = SubscriptionTemplateOperation(BaseOperation(OperatorType.API))
 
 
 @router.post(

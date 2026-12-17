@@ -8,7 +8,7 @@ from sqlalchemy import delete, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import core_editor_history as history
-from app.operation.tls_presets import decrypt_private_key, encrypt_private_key
+from app.tls_material.adapters.vault import decrypt_private_key, encrypt_private_key
 
 
 async def remember(db: AsyncSession, identifier: int | str, revision: int, payload: dict) -> None:

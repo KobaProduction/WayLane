@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.composable_presets import adapters as application, repository
+from app.composable_presets import adapters as application
 from app.composable_presets.domain import CompositionError, PresetConflict
 from app.db import get_db
 from app.models.admin import AdminDetails
@@ -36,7 +36,7 @@ async def list_reusable_blocks(
     _: AdminDetails = Depends(require_permission("cores", "read")),
 ):
     try:
-        return [repository.public_block(row) for row in await repository.list_blocks(db)]
+        return await application.list_public_blocks(db)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 
@@ -50,7 +50,7 @@ async def list_reusable_block_capabilities(
     Other kinds may still be authored as nested dependencies, but are not
     advertised as directly bindable native listener/client-group fragments.
     """
-    from app.core_configs_catalog.preset_composition import NATIVE_BLOCK_KINDS
+    from app.core_configs_catalog.domain.preset_composition import NATIVE_BLOCK_KINDS
 
     shape = {"native.listener": "object", "native.egress": "object", "native.entries": "array"}
     return {"blazecore": [{"kind": kind, "shape": shape[kind]}
@@ -96,8 +96,7 @@ async def tls_block_impact(
     preset_id: UUID, db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_permission("cores", "read")),
 ):
-    row = await repository.read_tls(db, str(preset_id))
-    if row is None:
+    if not await application.tls_resource_exists(db, str(preset_id)):
         raise HTTPException(404, "TLS resource does not exist")
     return await application.block_impact(db, kind="tls", identifier=str(preset_id))
 
@@ -107,10 +106,10 @@ async def get_reusable_block(
     block_id: UUID, db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_permission("cores", "read")),
 ):
-    row = await repository.read_block(db, str(block_id))
+    row = await application.read_public_block(db, str(block_id))
     if row is None:
         raise HTTPException(404, "Reusable block does not exist")
-    return repository.public_block(row)
+    return row
 
 
 @router.get("/{block_id}/impact")
@@ -118,7 +117,7 @@ async def reusable_block_impact(
     block_id: UUID, db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_permission("cores", "read")),
 ):
-    if await repository.read_block(db, str(block_id)) is None:
+    if await application.read_public_block(db, str(block_id)) is None:
         raise HTTPException(404, "Reusable block does not exist")
     return await application.block_impact(db, kind="block", identifier=str(block_id))
 

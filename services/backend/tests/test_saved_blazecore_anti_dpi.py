@@ -9,11 +9,11 @@ from cryptography.fernet import Fernet
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.core_configs_catalog import anti_dpi, application as cores, repository as saved_repository
-from app.core_configs_catalog.domain import linked_native_route, local_proxy_entry, public_native_routes
+from app.blazecore_native_gate.adapters.document import validate_native_entries
+from app.core_configs_catalog.adapters import editor as cores, repository as saved_repository
+from app.core_configs_catalog.domain import anti_dpi, linked_native_route, local_proxy_entry, public_native_routes
 from app.core_editor_draft import adapters as draft_editor
 from app.db.base import Base
-from app.node_blazecore_native import validate_native_entries
 from app.routers import core_catalog_fields_http as native_fields
 from app.routers.saved_core_configs import (
     AntiDpiAutomaticInput,

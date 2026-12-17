@@ -18,7 +18,7 @@ from app.db.models import (
 )
 from app.db.xray_assignment_view import xray_assignment_control_fields
 from app.db.xray_desired import compare_write
-from app.node_events import append_node_event
+from app.node_event_history.adapters import append_node_event
 from app.xray_assignment_fanout.application import queue_assigned_xray
 from app.xray_assignment_fanout.domain import MAX_ASSIGNMENTS, AssignedRuntime, AssignmentFence, QueuedAssignment
 from app.xray_resources.adapters import (
@@ -27,7 +27,7 @@ from app.xray_resources.adapters import (
     node_facing_editor_core_json,
     queue_xray_refresh as _queue_xray_refresh,
 )
-from app.xray_resources.domain import xray_tls_inbound as _xray_tls_inbound
+from app.xray_resources.domain import validate_local_proxy_exposure, xray_tls_inbound as _xray_tls_inbound
 
 agent_tls_material = _agent_tls_material
 materialize_node_xray_config = _materialize_node_xray_config
@@ -62,43 +62,6 @@ async def routing_from_editor(db: AsyncSession, core_id: int) -> dict:
     if not isinstance(source, dict) or not isinstance(source.get("routing"), dict):
         raise ValueError("Saved Xray core has no routing configuration")
     return source["routing"]
-
-
-def validate_local_proxy_exposure(config: dict) -> None:
-    """Do not accidentally create a public unauthenticated HTTP/SOCKS proxy.
-
-    This validates only the exposure boundary; Xray remains responsible for
-    validating the complete protocol-specific configuration on deploy.
-    """
-    for inbound in config.get("inbounds", []):
-        if not isinstance(inbound, dict):
-            continue
-        protocol = inbound.get("protocol")
-        if protocol not in {"http", "socks", "mixed"}:
-            continue
-        listen = str(inbound.get("listen") or "0.0.0.0").strip().lower()
-        if listen in {"127.0.0.1", "::1", "localhost"}:
-            continue
-        settings = inbound.get("settings") or {}
-        if not isinstance(settings, dict):
-            raise ValueError("Public HTTP/SOCKS proxy settings must be an object")
-        accounts = settings.get("accounts")
-        protected = (
-            protocol != "mixed"
-            and isinstance(accounts, list)
-            and len(accounts) > 0
-            and all(isinstance(item, dict)
-                    and isinstance(item.get("user"), str) and item["user"]
-                    and isinstance(item.get("pass"), str) and item["pass"]
-                    for item in accounts)
-        )
-        if protocol == "socks":
-            protected = protected and settings.get("auth") == "password"
-        if not protected:
-            raise ValueError(
-                "Refusing public unauthenticated HTTP/SOCKS proxy; bind to loopback "
-                "or configure explicit per-user authentication"
-            )
 
 
 async def editor_core_json(db: AsyncSession, core_id: int) -> tuple[CoreConfig, dict]:

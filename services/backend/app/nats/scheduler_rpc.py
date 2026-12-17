@@ -1,6 +1,6 @@
 from app.nats.rpc_client import NatsRpcClient
 from app.nats.rpc_service import BaseRpcService
-from app.utils.logger import get_logger
+from app.observability.adapters.logging import get_logger
 from config import nats_settings, runtime_settings
 
 logger = get_logger("scheduler-nats")

@@ -9,12 +9,13 @@ from pydantic import ValidationError
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app import node_binary_control as control
 from app.db.base import Base
 from app.db.models import node_agent_operations, node_agent_registrations, node_agent_registry_settings
-from app.node_image_repositories import GHCR_NODE_REPOSITORY, valid_pinned_image, valid_repository
-from app.node_operations import NodeOperationInput, NodeOperationReport
-from app.node_registry_settings import RegistryDefault, RegistryDelete, RegistryUpdate, transport_registry
+from app.models.node_operations import NodeOperationInput, NodeOperationReport
+from app.models.node_registry import RegistryDefault, RegistryDelete, RegistryUpdate
+from app.node_binary_transport import adapters as control
+from app.node_oci_settings.adapters import transport_registry
+from app.node_oci_settings.domain.images import GHCR_NODE_REPOSITORY, valid_pinned_image, valid_repository
 from app.routers.node_lifecycle_http import queue_node_operation
 from app.routers.node_oci_settings_http import (
     delete_node_registry,

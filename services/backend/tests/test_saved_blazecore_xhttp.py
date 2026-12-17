@@ -10,14 +10,14 @@ from pydantic import ValidationError
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.core_configs_catalog import application, repository
+from app.blazecore_native_gate.adapters.document import BlazeNativeEditorInput, decode_native_entries
+from app.blazecore_xhttp.adapters import XHTTPPublication, encode_xhttp_publications
+from app.core_configs_catalog.adapters import editor as application, repository
 from app.core_configs_catalog.domain import editable_managed_xhttp, managed_xhttp_entry, public_managed_xhttp
 from app.db.base import Base
 from app.db.models import blazecore_saved_configs, node_agent_blazecore_profiles
-from app.node_blazecore_native import BlazeNativeEditorInput, decode_native_entries
-from app.node_blazecore_xhttp_publication import XHTTPPublication, encode_xhttp_publications
-from app.operation.tls_presets import encrypt_private_key
 from app.routers.saved_core_configs import NewManagedXhttpInput, UpdateManagedXhttpInput
+from app.tls_material.adapters.vault import encrypt_private_key
 
 
 def test_managed_xhttp_is_private_and_validates_node_contract():

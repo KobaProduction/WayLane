@@ -3,52 +3,38 @@ from aiocache import cached
 from app.db import GetDB
 from app.db.crud.settings import get_settings
 from app.models import settings
-from app.subscription.config_cache import clear_sub_config_cache
+from app.subscription.adapters.config_cache import clear_sub_config_cache
+
+
+async def _read_settings_section(section: str, model):
+    async with GetDB() as db:
+        db_settings = await get_settings(db)
+    return model.model_validate(getattr(db_settings, section))
 
 
 @cached()
 async def webhook_settings() -> settings.Webhook:
-    async with GetDB() as db:
-        db_settings = await get_settings(db)
-
-    validated_settings = settings.Webhook.model_validate(db_settings.webhook)
-    return validated_settings
+    return await _read_settings_section("webhook", settings.Webhook)
 
 
 @cached()
 async def notification_enable() -> settings.NotificationEnable:
-    async with GetDB() as db:
-        db_settings = await get_settings(db)
-
-    validated_settings = settings.NotificationEnable.model_validate(db_settings.notification_enable)
-    return validated_settings
+    return await _read_settings_section("notification_enable", settings.NotificationEnable)
 
 
 @cached()
 async def subscription_settings() -> settings.Subscription:
-    async with GetDB() as db:
-        db_settings = await get_settings(db)
-
-    validated_settings = settings.Subscription.model_validate(db_settings.subscription)
-    return validated_settings
+    return await _read_settings_section("subscription", settings.Subscription)
 
 
 @cached()
 async def hwid_settings() -> settings.HWIDSettings:
-    async with GetDB() as db:
-        db_settings = await get_settings(db)
-
-    validated_settings = settings.HWIDSettings.model_validate(db_settings.hwid)
-    return validated_settings
+    return await _read_settings_section("hwid", settings.HWIDSettings)
 
 
 @cached()
 async def general_settings() -> settings.General:
-    async with GetDB() as db:
-        db_settings = await get_settings(db)
-
-    validated_settings = settings.General.model_validate(db_settings.general)
-    return validated_settings
+    return await _read_settings_section("general", settings.General)
 
 
 async def refresh_caches() -> None:

@@ -13,7 +13,7 @@ import nats.js.errors as nats_js_errors
 from nats.js.kv import KeyValue
 
 from app.nats.kv_watch import watch_kv
-from app.utils.logger import get_logger
+from app.observability.adapters.logging import get_logger
 
 logger = get_logger("nats-kv-cas")
 

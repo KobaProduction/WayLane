@@ -4,7 +4,7 @@ from time import perf_counter
 from h11 import LocalProtocolError
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.utils.performance import request_phases, start_request_phases
+from app.request_observability.adapters import request_phases, start_request_phases
 from config import subscription_env_settings
 
 
@@ -24,6 +24,45 @@ def safe_access_path(path: str) -> str:
     return path
 
 
+class _RequestResponseLog:
+    """Track only per-request timing/status and the ASGI send lifecycle."""
+
+    def __init__(self, send: Send) -> None:
+        self.send = send
+        self.start_time = perf_counter()
+        self.status_code = 500
+        self.connection_closed = False
+
+    async def send_response(self, message: Message) -> None:
+        if self.connection_closed:
+            return
+        if message["type"] == "http.response.start":
+            self.status_code = int(message.get("status", 500))
+        try:
+            await self.send(message)
+        except LocalProtocolError as exc:
+            if "MUST_CLOSE" not in str(exc):
+                raise
+            self.connection_closed = True
+
+    def write(self, logger: logging.Logger, scope: Scope) -> None:
+        process_time_ms = (perf_counter() - self.start_time) * 1000
+        client = scope.get("client")
+        # Never pass query strings to the access logger.
+        logger.info(
+            '%s - "%s %s HTTP/%s" %d',
+            client[0] if client else "-",
+            scope.get("method", "-"),
+            safe_access_path(str(scope.get("path", ""))),
+            scope.get("http_version", "1.1"),
+            self.status_code,
+            extra={"process_time": f"{process_time_ms:.2f}ms"},
+        )
+        phases = request_phases()
+        if phases:
+            logger.info("request phases: %s", phases)
+
+
 class RequestProcessTimeLoggingMiddleware:
     def __init__(self, app: ASGIApp, access_logger: logging.Logger):
         self.app = app
@@ -33,53 +72,12 @@ class RequestProcessTimeLoggingMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-
-        start_time = perf_counter()
+        response = _RequestResponseLog(send)
         start_request_phases()
-        status_code = 500
-        connection_closed = False
-
-        async def send_wrapper(message: Message) -> None:
-            nonlocal status_code, connection_closed
-            if connection_closed:
-                return
-
-            if message["type"] == "http.response.start":
-                status_code = int(message.get("status", 500))
-
-            try:
-                await send(message)
-            except LocalProtocolError as exc:
-                # Connection has already transitioned to MUST_CLOSE.
-                if "MUST_CLOSE" in str(exc):
-                    connection_closed = True
-                    return
-                raise
-
         try:
-            await self.app(scope, receive, send_wrapper)
+            await self.app(scope, receive, response.send_response)
         except LocalProtocolError as exc:
             if "MUST_CLOSE" not in str(exc):
                 raise
         finally:
-            process_time_ms = (perf_counter() - start_time) * 1000
-            path = safe_access_path(str(scope.get("path", "")))
-            # Query strings may carry links, bearer tokens and credentials.
-            # They are intentionally excluded from all access log events.
-            http_version = scope.get("http_version", "1.1")
-            client = scope.get("client")
-            client_addr = client[0] if client else "-"
-            method = scope.get("method", "-")
-
-            self.access_logger.info(
-                '%s - "%s %s HTTP/%s" %d',
-                client_addr,
-                method,
-                path,
-                http_version,
-                status_code,
-                extra={"process_time": f"{process_time_ms:.2f}ms"},
-            )
-            phases = request_phases()
-            if phases:
-                self.access_logger.info("request phases: %s", phases)
+            response.write(self.access_logger, scope)

@@ -4,10 +4,14 @@ on:
     branches: [main, development, migration/waylane-monorepo]
     paths:
       - "services/frontend/**"
+      - ".githooks/pre-commit"
+      - ".githooks/pre-push"
       - ".github/workflows/frontend.yml"
   pull_request:
     paths:
       - "services/frontend/**"
+      - ".githooks/pre-commit"
+      - ".githooks/pre-push"
       - ".github/workflows/frontend.yml"
 permissions:
   contents: read

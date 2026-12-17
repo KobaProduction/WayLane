@@ -23,8 +23,8 @@ from nats.js.errors import BadRequestError, NotFoundError, ServiceUnavailableErr
 
 from app.jobs import send_notifications as webhook_job
 from app.models.settings import Webhook, WebhookInfo
-from app.notification import nats_queue, queue_manager
-from app.notification.nats_queue import (
+from app.notification_delivery.adapters import nats_queue, queue_manager
+from app.notification_delivery.adapters.nats_queue import (
     QUEUE_MAX_BYTES,
     QUEUE_MAX_MESSAGES,
     InMemoryNotificationQueue,

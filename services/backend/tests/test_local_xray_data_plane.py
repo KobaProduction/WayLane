@@ -22,9 +22,9 @@ import pytest
 from google.protobuf.json_format import MessageToDict
 from sqlalchemy import update
 
-from app import node_binary_control as control
 from app.db.models import Subscription
-from app.node_subscription_desired import enqueue_managed_subscription_changes
+from app.node_binary_transport import adapters as control
+from app.node_subscription_sync.adapters import enqueue_managed_subscription_changes
 from app.routers.node_registry import ManagedInboundInput, enable_managed_xray_inbound
 from tests import test_node_managed_subscription_wss as fixtures
 

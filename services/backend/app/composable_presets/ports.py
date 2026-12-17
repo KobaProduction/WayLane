@@ -3,7 +3,7 @@
 import builtins
 from typing import Protocol
 
-from .domain import BlockDraft, StoredBlock
+from .domain import BlockDraft, PresetMaterial, StoredBlock
 
 
 class PresetCatalog(Protocol):
@@ -19,3 +19,11 @@ class PresetCatalog(Protocol):
     async def replace(self, identifier: str, revision: int, draft: BlockDraft, dependencies: builtins.list[dict[str, str]]) -> bool: ...
     async def after_write(self, identifier: str) -> dict: ...
     async def remove(self, identifier: str, revision: int) -> bool: ...
+
+
+class PresetMaterials(Protocol):
+    async def read_block(self, identifier: str) -> PresetMaterial | None: ...
+
+    async def read_tls(self, identifier: str) -> PresetMaterial | None: ...
+
+    def decode_block(self, material: PresetMaterial) -> object: ...

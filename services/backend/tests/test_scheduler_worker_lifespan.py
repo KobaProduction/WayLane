@@ -33,13 +33,13 @@ async def _run_worker():
     from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
     from app import app_factory, lifecycle
-    from app.core import manager
+    from app.core_runtime.adapters import registry as manager
     from app.jobs import send_notifications
     from app.nats import leader, scheduler_rpc
-    from app.notification import queue_manager
+    from app.notification_delivery.adapters import queue_manager
     from app.observability import runtime
     from app.scheduler import scheduler
-    from app.subscription import sub_update_buffer
+    from app.subscription_update_history.adapters import runtime as sub_update_buffer
     from role import Role
 
     calls = []

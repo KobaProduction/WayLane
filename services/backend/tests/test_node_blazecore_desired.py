@@ -16,7 +16,7 @@ from pydantic import ValidationError
 from sqlalchemy import create_engine, insert, inspect, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app import node_binary_control as control
+from app.node_binary_transport import adapters as control
 from app.db.base import Base
 from app.db.models import (
     node_agent_awg_desired,
@@ -28,15 +28,8 @@ from app.db.models import (
     node_agent_xray_desired,
     Group,
 )
-from app.node_blazecore_contract import (
-    BLAZE_CAPABILITY,
-    BLAZE_CORE_ID,
-    BLAZE_MANAGEMENT_CAPABILITY,
-    BLAZE_RELEASE_SELECTION_CAPABILITY,
-    BLAZE_STABLE_IMAGE,
-    BlazeDesiredInput,
-    blaze_pilot_config,
-)
+from app.blazecore_control.domain.release import BLAZE_CAPABILITY, BLAZE_CORE_ID, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_RELEASE_SELECTION_CAPABILITY, BLAZE_STABLE_IMAGE, blaze_pilot_config
+from app.models.blazecore_release import BlazeDesiredInput
 from app.routers.node_registry import get_desired_blazecore, set_desired_blazecore
 
 # Synthetic digest used only for contract tests, not a published OCI reference.

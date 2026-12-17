@@ -4,9 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.operation import subscription_access as access_implementation
 from app.routers import settings
 from app.settings_management.domain import WebhookSecretUnavailable
+from app.subscription.adapters import access_http as access_implementation
 from app.subscription.domain.access import InvalidAccessConfiguration
 from tests.api import app, client
 from tests.api.helpers import auth_headers
@@ -74,7 +74,7 @@ def test_settings_endpoints_keep_existing_string_validation_messages(access_toke
     async def invalid_access(*_):
         raise InvalidAccessConfiguration("fixture validation rejection")
 
-    monkeypatch.setattr(settings.settings_operator, "modify_settings", invalid_settings)
+    monkeypatch.setattr(settings, "write_settings_view", invalid_settings)
     monkeypatch.setattr(access_implementation, "_service", lambda _: SimpleNamespace(save=invalid_access))
     webhook_error = client.put(_SETTINGS, headers=headers, json={})
     access_error = client.put(_ACCESS, headers=headers, json=saved_access.json())

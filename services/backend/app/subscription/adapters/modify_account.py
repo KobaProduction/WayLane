@@ -4,16 +4,16 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Protocol
 
-from app import notification
 from app.db import AsyncSession
 from app.db.crud.subscription import refresh_and_load_subscription
 from app.db.models import Group, Subscription
 from app.db.subscription_reconcile import commit_with_reconcile_intent
 from app.models.admin import AdminDetails
 from app.models.subscription_models import SubscriptionModify, SubscriptionNotificationResponse
+from app.notification_delivery.adapters import events as notification
+from app.observability.adapters.logging import get_logger
+from app.subscription.adapters.delivery_runtime import nudge_subscription_reconcile
 from app.subscription.application.modify_account import NodeSignature
-from app.subscription_delivery import nudge_subscription_reconcile
-from app.utils.logger import get_logger
 
 logger = get_logger("subscription-operation")
 
@@ -83,3 +83,23 @@ class SqlModifyAccount:
             old = getattr(old_status, "value", old_status)
             new = getattr(view.status, "value", view.status)
             logger.info(f'Subscription "{self.row.uuid}" status changed from "{old}" to "{new}"')
+
+def notify_template_update(
+    user: SubscriptionNotificationResponse, admin: AdminDetails, *, previous_status: str,
+    reset_usages: bool, emit_reset_status: bool,
+) -> None:
+    status_changed = user.status != previous_status
+    early_status = reset_usages and emit_reset_status and status_changed
+    if early_status:
+        asyncio.create_task(notification.subscription_status_change(user, admin))
+    if reset_usages:
+        asyncio.create_task(notification.reset_subscription_data_usage(user, admin))
+        logger.info(f'Subscription "{user.uuid}" usage was reset by admin "{admin.username}"')
+    asyncio.create_task(notification.modify_subscription(user, admin))
+    logger.info(f'Subscription "{user.uuid}" with id "{user.uuid}" modified by admin "{admin.username}"')
+    if status_changed:
+        if not early_status:
+            asyncio.create_task(notification.subscription_status_change(user, admin))
+        old = getattr(previous_status, "value", previous_status)
+        new = getattr(user.status, "value", user.status)
+        logger.info(f'Subscription "{user.uuid}" status changed from "{old}" to "{new}"')

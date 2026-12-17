@@ -80,35 +80,43 @@ async def modify_subscription_template(
     Returns:
         SubscriptionTemplate: The updated user template object.
     """
-    if modified_user_template.name is not None:
-        db_subscription_template.name = modified_user_template.name
-    if modified_user_template.data_limit is not None:
-        db_subscription_template.data_limit = modified_user_template.data_limit
-    if "hwid_limit" in modified_user_template.model_fields_set:
-        db_subscription_template.hwid_limit = modified_user_template.hwid_limit
-    if modified_user_template.expire_duration is not None:
-        db_subscription_template.expire_duration = modified_user_template.expire_duration
+    _apply_subscription_template_limits(db_subscription_template, modified_user_template)
     if modified_user_template.group_ids:
         db_subscription_template.groups = await get_groups_by_ids(
             db, modified_user_template.group_ids, load_users=False, load_inbounds=False
         )
-    if modified_user_template.extra_settings is not None:
-        db_subscription_template.extra_settings = modified_user_template.extra_settings.dict()
-    if modified_user_template.status is not None:
-        db_subscription_template.status = modified_user_template.status
-    if modified_user_template.reset_usages is not None:
-        db_subscription_template.reset_usages = modified_user_template.reset_usages
-    if modified_user_template.on_hold_timeout is not None:
-        db_subscription_template.on_hold_timeout = modified_user_template.on_hold_timeout
-    if modified_user_template.is_disabled is not None:
-        db_subscription_template.is_disabled = modified_user_template.is_disabled
-    if "data_limit_reset_strategy" in modified_user_template.model_fields_set:
-        db_subscription_template.data_limit_reset_strategy = modified_user_template.data_limit_reset_strategy
+    _apply_subscription_template_options(db_subscription_template, modified_user_template)
 
     await db.commit()
     await db.refresh(db_subscription_template)
     await load_subscription_template_attrs(db_subscription_template)
     return db_subscription_template
+
+
+def _apply_subscription_template_limits(template: SubscriptionTemplate, patch: SubscriptionTemplateModify) -> None:
+    if patch.name is not None:
+        template.name = patch.name
+    if patch.data_limit is not None:
+        template.data_limit = patch.data_limit
+    if "hwid_limit" in patch.model_fields_set:
+        template.hwid_limit = patch.hwid_limit
+    if patch.expire_duration is not None:
+        template.expire_duration = patch.expire_duration
+
+
+def _apply_subscription_template_options(template: SubscriptionTemplate, patch: SubscriptionTemplateModify) -> None:
+    if patch.extra_settings is not None:
+        template.extra_settings = patch.extra_settings.dict()
+    if patch.status is not None:
+        template.status = patch.status
+    if patch.reset_usages is not None:
+        template.reset_usages = patch.reset_usages
+    if patch.on_hold_timeout is not None:
+        template.on_hold_timeout = patch.on_hold_timeout
+    if patch.is_disabled is not None:
+        template.is_disabled = patch.is_disabled
+    if "data_limit_reset_strategy" in patch.model_fields_set:
+        template.data_limit_reset_strategy = patch.data_limit_reset_strategy
 
 
 async def remove_subscription_template(db: AsyncSession, db_subscription_template: SubscriptionTemplate):
@@ -189,11 +197,17 @@ async def get_subscription_templates_simple(
         limit: Number of records to retrieve.
         search: Search term for template name.
         sort: Sort options.
-        skip_pagination: If True, ignore offset/limit and return all records (max 1,000).
+        skip_pagination: If True, ignore offset/limit and return all records (max 10,000).
 
     Returns:
         Tuple of (list of (id, name) tuples, total_count).
     """
+    stmt = _subscription_template_simple_query(query)
+    total = (await db.execute(select(func.count()).select_from(stmt.subquery()))).scalar()
+    return (await db.execute(_paginate_subscription_template_results(stmt, query))).all(), total
+
+
+def _subscription_template_simple_query(query: SubscriptionTemplateSimpleListQuery):
     stmt = select(SubscriptionTemplate.id, SubscriptionTemplate.name)
 
     if query.ids is not None:
@@ -208,23 +222,17 @@ async def get_subscription_templates_simple(
     else:
         stmt = stmt.order_by(SubscriptionTemplate.id.asc())
 
-    # Get count BEFORE pagination (always)
-    count_stmt = select(func.count()).select_from(stmt.subquery())
-    total = (await db.execute(count_stmt)).scalar()
+    return stmt
 
-    # Apply pagination or safety limit
-    if not query.all:
-        if query.offset:
-            stmt = stmt.offset(query.offset)
-        if query.limit:
-            stmt = stmt.limit(query.limit)
-    else:
-        stmt = stmt.limit(10000)  # Safety limit when all=true
 
-    result = await db.execute(stmt)
-    rows = result.all()
-
-    return rows, total
+def _paginate_subscription_template_results(stmt, query: SubscriptionTemplateSimpleListQuery):
+    if query.all:
+        return stmt.limit(10000)
+    if query.offset:
+        stmt = stmt.offset(query.offset)
+    if query.limit:
+        stmt = stmt.limit(query.limit)
+    return stmt
 
 
 async def remove_subscription_templates(db: AsyncSession, template_ids: list[int]) -> None:

@@ -6,11 +6,12 @@ import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.exc import DBAPIError
 
+from app.core_mutation.adapters import command as core
 from app.db.models import Settings, node_agent_registrations
 from app.models.admin import Token
-from app.operation import core, subscription
 from app.routers import passkey
 from app.settings_management.domain import WEBHOOK_SECRET_UNCHANGED
+from app.subscription.adapters import public_feed as subscription
 from config import subscription_env_settings
 from tests.api import TestSession, client
 from tests.api.helpers import (

@@ -9,15 +9,9 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
-from app.operation.tls_presets import (
-    TlsPresetError,
-    decrypt_private_key,
-    encrypt_private_key,
-    generate_service_token,
-    service_token_matches,
-    token_digest,
-    validate_certificate_pair,
-)
+from app.tls_material.adapters.pems import validate_certificate_pair
+from app.tls_material.adapters.vault import decrypt_private_key, encrypt_private_key
+from app.tls_material.domain import TlsPresetError, generate_service_token, service_token_matches, token_digest
 
 
 def make_pair(common_name: str = "test.example", expired: bool = False):

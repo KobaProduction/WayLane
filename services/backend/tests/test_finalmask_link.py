@@ -1,6 +1,6 @@
 import json
 
-from app.core.hosts import _normalize_finalmask_link
+from app.host_rendering.adapters.projection import normalize_finalmask_link as _normalize_finalmask_link
 
 
 def test_finalmask_link_supports_stable_fragment_fields_without_mutating_input():

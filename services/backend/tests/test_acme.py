@@ -11,8 +11,9 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from app.operation import acme
-from app.operation.tls_presets import decrypt_private_key
+from app.acme_issuance import domain
+from app.acme_issuance.adapters import lego, runtime as acme
+from app.tls_material.adapters.vault import decrypt_private_key, encrypt_private_key
 
 
 def certificate_pair(domains: list[str]) -> tuple[str, str]:
@@ -41,22 +42,22 @@ def certificate_pair(domains: list[str]) -> tuple[str, str]:
 
 
 def test_acme_dns_and_email_input_validation():
-    assert acme.normalize_domains(["EXAMPLE.COM.", "*.example.com", "example.com"]) == [
+    assert domain.normalize_domains(["EXAMPLE.COM.", "*.example.com", "example.com"]) == [
         "example.com", "*.example.com"
     ]
     for domains in (["127.0.0.1"], ["example.com;rm -rf /"], ["localhost"], [], ["*.com"]):
-        with pytest.raises(acme.AcmeError):
-            acme.normalize_domains(domains)
-    assert acme.validate_email("certs@example.org") == "certs@example.org"
-    with pytest.raises(acme.AcmeError):
-        acme.validate_email("invalid-email")
+        with pytest.raises(domain.AcmeError):
+            domain.normalize_domains(domains)
+    assert domain.validate_email("certs@example.org") == "certs@example.org"
+    with pytest.raises(domain.AcmeError):
+        domain.validate_email("invalid-email")
 
 
 def test_openflare_seven_day_renewal_window():
     now = datetime.now(UTC)
-    assert acme.is_renewal_due(now + timedelta(days=5), now)
-    assert not acme.is_renewal_due(now + timedelta(days=10), now)
-    assert acme.is_renewal_due(None, now)
+    assert domain.is_renewal_due(now + timedelta(days=5), now)
+    assert not domain.is_renewal_due(now + timedelta(days=10), now)
+    assert domain.is_renewal_due(None, now)
 
 
 def test_acme_account_state_encrypted_at_rest(monkeypatch, tmp_path):
@@ -64,11 +65,11 @@ def test_acme_account_state_encrypted_at_rest(monkeypatch, tmp_path):
     directory = tmp_path / "plain"
     (directory / "accounts").mkdir(parents=True)
     (directory / "accounts" / "private.pem").write_text("highly-private-test-key")
-    encrypted = acme._archive(directory)
+    encrypted = lego._archive(directory)
     assert "highly-private-test-key" not in encrypted
     dest = tmp_path / "restored"
     dest.mkdir()
-    acme._restore(encrypted, dest)
+    lego._restore(encrypted, dest)
     assert (dest / "accounts" / "private.pem").read_text() == "highly-private-test-key"
 
 
@@ -102,8 +103,8 @@ def test_lego_v5_cloudflare_dns01_and_staging(monkeypatch, tmp_path):
         recorded["staging"] = True
         return SimpleNamespace(returncode=0)
 
-    monkeypatch.setattr(acme.subprocess, "run", fake_run)
-    certificate, private, state = acme._run_lego(
+    monkeypatch.setattr(lego.subprocess, "run", fake_run)
+    certificate, private, state = lego._run_lego(
         order_id="order-example",
         email="certs@example.org",
         domains=domains,
@@ -116,7 +117,7 @@ def test_lego_v5_cloudflare_dns01_and_staging(monkeypatch, tmp_path):
     assert certificate == cert and private == key
     restored = tmp_path / "restored"
     restored.mkdir()
-    acme._restore(state, restored)
+    lego._restore(state, restored)
     assert (restored / "accounts" / "account.key").read_text() == "private-account-key"
     assert not list((tmp_path / "acme").iterdir()), "Unencrypted temp files must be deleted"
 
@@ -126,9 +127,9 @@ def test_lego_failure_does_not_leak_provider_secret(monkeypatch, tmp_path):
     dummy.write_text("fail")
     monkeypatch.setenv("WAYLANE_LEGO_BIN", str(dummy))
     monkeypatch.setenv("WAYLANE_ACME_WORK_DIR", str(tmp_path / "acme"))
-    monkeypatch.setattr(acme.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=23, stdout=b"", stderr=b"fake secret"))
-    with pytest.raises(acme.AcmeError) as exc:
-        acme._run_lego(
+    monkeypatch.setattr(lego.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=23, stdout=b"", stderr=b"fake secret"))
+    with pytest.raises(domain.AcmeError) as exc:
+        lego._run_lego(
             order_id="id",
             email="certs@example.org",
             domains=["example.org"],
@@ -143,9 +144,9 @@ def test_lego_failure_does_not_leak_provider_secret(monkeypatch, tmp_path):
 
 def test_issued_certificate_covers_requested_san_domains():
     cert, _ = certificate_pair(["example.org"])
-    with pytest.raises(acme.AcmeError):
-        acme._certificate_matches_domains(cert, ["example.org", "*.example.org"])
-    acme._certificate_matches_domains(cert, ["example.org"])
+    with pytest.raises(domain.AcmeError):
+        lego._certificate_matches_domains(cert, ["example.org", "*.example.org"])
+    lego._certificate_matches_domains(cert, ["example.org"])
 
 
 def test_persistent_order_issuance_and_renewal_updates_tls_preset(monkeypatch, tmp_path):
@@ -197,7 +198,7 @@ def test_persistent_order_issuance_and_renewal_updates_tls_preset(monkeypatch, t
         async with session_factory() as db:
             await db.execute(insert(acme_dns_accounts).values(
                 id=dns_id, name="test-cloudflare", provider="cloudflare",
-                encrypted_dns_token=acme.encrypt_private_key("private-token-for-fixture"),
+                encrypted_dns_token=encrypt_private_key("private-token-for-fixture"),
             ))
             await db.execute(insert(acme_orders).values(
                 id=order_id, name="example.org TLS", dns_account_id=dns_id,
@@ -341,7 +342,7 @@ def test_stale_acme_worker_cannot_overwrite_newer_issuance(monkeypatch, tmp_path
             if not finish_first.wait(timeout=15):
                 raise TimeoutError("test fixture timeout")
             if stale_fails:
-                raise acme.AcmeError("Superseded attempt failed")
+                raise domain.AcmeError("Superseded attempt failed")
             return cert_old, key_old, "old-state"
         return cert_new, key_new, "new-state"
 
@@ -356,7 +357,7 @@ def test_stale_acme_worker_cannot_overwrite_newer_issuance(monkeypatch, tmp_path
         async with sessions() as db:
             await db.execute(insert(acme_dns_accounts).values(
                 id=dns_id, name="fencing", provider="cloudflare",
-                encrypted_dns_token=acme.encrypt_private_key("fixture-private-token")))
+                encrypted_dns_token=encrypt_private_key("fixture-private-token")))
             await db.execute(insert(acme_orders).values(
                 id=order_id, name="fenced-order", dns_account_id=dns_id,
                 email="test@example.org", domains=["example.org"], environment="staging",
@@ -396,6 +397,6 @@ def test_stale_acme_worker_cannot_overwrite_newer_issuance(monkeypatch, tmp_path
     (b"unknown secret", "unclassified ACME client error"),
 ])
 def test_lego_error_categories_do_not_return_raw_output(output, category):
-    message = acme._lego_failure_message(SimpleNamespace(returncode=1, stdout=b"", stderr=output))
+    message = lego._lego_failure_message(SimpleNamespace(returncode=1, stdout=b"", stderr=output))
     assert message.endswith(category)
     assert "secret" not in message

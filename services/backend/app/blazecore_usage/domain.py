@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 
 @dataclass(frozen=True, slots=True)
@@ -11,6 +12,22 @@ class Observation:
     revision: str
     applied_sync_id: str | None
     expires_at: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class UsageSample:
+    subscription: UUID
+    uplink: str
+    downlink: str
+    expires_at: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class UsageSnapshot:
+    revision: str
+    sync_id: str | None
+    runtime_generation: str
+    subjects: tuple[UsageSample, ...]
 
 
 @dataclass(frozen=True, slots=True)

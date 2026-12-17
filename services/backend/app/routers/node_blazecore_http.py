@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from app.blazecore_control.adapters import SQLBlazeState
 from app.blazecore_control.application import BlazeControl
 from app.blazecore_control.domain import DesiredChange, InvalidSelection, ProfileChange, StateConflict
-from app.node_blazecore_contract import BLAZE_MAX_GENERATION, BLAZE_STABLE_IMAGE
+from app.blazecore_control.domain.release import BLAZE_MAX_GENERATION, BLAZE_STABLE_IMAGE
 
 
 @contextmanager

@@ -3,8 +3,7 @@ from unittest.mock import patch
 
 import pytest
 
-from app.utils.http_client import create_outbound_http_session
-from app.utils.ssl_context import create_outbound_ssl_context
+from app.notification_delivery.adapters.http import create_outbound_http_session, create_outbound_ssl_context
 
 
 def test_ssl_context_is_not_globally_replaced():
@@ -26,8 +25,8 @@ def test_outbound_context_loads_certifi_bundle():
     """Load the exact CA bundle path supplied by certifi."""
     certifi_bundle = "/controlled/certifi-ca-bundle.pem"
     with (
-        patch("app.utils.ssl_context.certifi.where", return_value=certifi_bundle) as certifi_where,
-        patch("app.utils.ssl_context.ssl.create_default_context") as create_context,
+        patch("app.notification_delivery.adapters.http.certifi.where", return_value=certifi_bundle) as certifi_where,
+        patch("app.notification_delivery.adapters.http.ssl.create_default_context") as create_context,
     ):
         context = create_context.return_value
         result = create_outbound_ssl_context()

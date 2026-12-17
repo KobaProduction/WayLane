@@ -5,12 +5,12 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from pydantic import ValidationError
 
-from app.core.hosts import _prepare_subscription_inbound_data
+from app.host_rendering.adapters.runtime import _prepare_subscription_inbound_data
 from app.models.host import BaseHost, FinalMask
 from app.models.subscription import SubscriptionInboundData
-from app.subscription.clash import ClashMetaConfiguration
-from app.subscription.links import StandardLinks
-from app.subscription.singbox import SingBoxConfiguration
+from app.subscription.adapters.renderers.clash import ClashMetaConfiguration
+from app.subscription.adapters.renderers.links import StandardLinks
+from app.subscription.adapters.renderers.singbox import SingBoxConfiguration
 
 FINALMASK = {
     "udp": [{"type": "salamander", "settings": {"password": "obfs-secret"}}],
@@ -22,7 +22,7 @@ FINALMASK = {
 def hysteria_inbound(monkeypatch: pytest.MonkeyPatch):
     """Inbound config returned by the core manager for the test host."""
     inbound_config = {"protocol": "hysteria", "network": "tcp", "tls": "tls", "sni": ["cert.example.com"]}
-    monkeypatch.setattr("app.core.hosts.core_manager.get_inbound_by_tag", AsyncMock(return_value=inbound_config))
+    monkeypatch.setattr("app.host_rendering.adapters.runtime.core_manager.get_inbound_by_tag", AsyncMock(return_value=inbound_config))
     return inbound_config
 
 

@@ -6,7 +6,7 @@ import nats
 
 from app.nats.client import create_nats_client
 from app.nats.message import MessageTopic, NatsMessage
-from app.utils.logger import get_logger
+from app.observability.adapters.logging import get_logger
 from config import nats_settings, runtime_settings, server_settings
 
 logger = get_logger("nats-router")

@@ -7,16 +7,13 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core_preset_management.domain import CorePresetError
 from app.db.base import begin_immediate_if_sqlite
 from app.db.crud.core import lock_core_config_for_projection
 from app.db.models import CoreConfig, node_agent_registrations, node_agent_xray_desired
 from app.db.xray_desired import compare_write, insert_initial
-from app.node_subscription_desired import (
-    ManagedSubscriptionError,
-    managed_inbound_tags,
-    validate_managed_inbound_baseline,
-)
-from app.operation.core_presets import CorePresetError
+from app.xray_admission_projection.adapters import managed_inbound_tags
+from app.xray_admission_projection.domain import ManagedSubscriptionError, validate_managed_inbound_baseline
 from app.xray_control.domain import AgentDesired, Current, InvalidConfiguration, Node, SavedProfile, StateConflict
 
 

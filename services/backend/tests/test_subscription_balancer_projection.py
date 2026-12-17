@@ -13,9 +13,11 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.db import Base
 from app.db.host_balancer import host_balancers
 from app.db.models import SubscriptionStatus
-from app.subscription import StandardLinks, share
+from app.subscription.adapters.render_config import read_active_balancers, read_hosts
+from app.subscription.adapters.renderers import share
+from app.subscription.adapters.renderers.links import StandardLinks
+from app.subscription.adapters.renderers.xray import XrayConfiguration
 from app.subscription.application.xray_balancers import XrayBalancer, select_xray_balancers
-from app.subscription.xray import XrayConfiguration
 from tests.test_host_balancers import TEMPLATE, make_inbound
 
 
@@ -55,7 +57,7 @@ async def rendering(tmp_path, monkeypatch):
 
     event.listen(engine.sync_engine, "before_cursor_execute", track)
     monkeypatch.setattr("app.db.GetDB", get_db)
-    monkeypatch.setattr(share.host_manager, "get_hosts", get_hosts)
+    monkeypatch.setattr("app.host_rendering.adapters.runtime.host_manager.get_hosts", get_hosts)
     try:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
@@ -103,13 +105,13 @@ async def test_balancer_order_overlap_and_non_xray_formats_remain_stable(renderi
         (19, "Disabled", [1, 3], True, True),
     )
     xray = XrayConfiguration(xray_template_content=json.dumps(TEMPLATE))
-    result = json.loads(await share.process_inbounds_and_tags(user, {}, xray, {}))
+    result = json.loads(await share.process_inbounds_and_tags(user, {}, xray, {}, read_balancers=read_active_balancers, read_hosts=read_hosts))
     assert [document["remarks"] for document in result] == ["Hidden members", "Overlap", "Three", "Four"]
     assert _member_addresses(result[0]) == ["host-2.example", "host-1.example"]
     assert _member_addresses(result[1]) == ["host-3.example", "host-2.example"]
 
     queries.clear()
-    text = await share.process_inbounds_and_tags(user, {}, StandardLinks(), {})
+    text = await share.process_inbounds_and_tags(user, {}, StandardLinks(), {}, read_balancers=read_active_balancers, read_hosts=read_hosts)
     assert isinstance(text, str)
     assert [line.rsplit("#", 1)[-1] for line in text.splitlines()] == ["Three", "One", "Two", "Four"]
     assert not any("host_balancers" in query for query in queries)
@@ -122,7 +124,7 @@ async def test_two_prepared_hosts_do_not_hide_fallback_when_only_one_serializes(
     hosts[2] = make_inbound("Unsupported", "unsupported.example").model_copy(update={"protocol": "unsupported"})
     await groups((1, "Cannot render", [1, 2], True, False))
     xray = XrayConfiguration(xray_template_content=json.dumps(TEMPLATE))
-    documents = json.loads(await share.process_inbounds_and_tags(user, {}, xray, {}))
+    documents = json.loads(await share.process_inbounds_and_tags(user, {}, xray, {}, read_balancers=read_active_balancers, read_hosts=read_hosts))
     assert [document["remarks"] for document in documents] == ["Standalone"]
 
 
@@ -139,4 +141,4 @@ async def test_exception_from_combined_renderer_preserves_fail_fast_behavior(ren
     xray = XrayConfiguration(xray_template_content=json.dumps(TEMPLATE))
     monkeypatch.setattr(xray, "add_balancer", broken)
     with pytest.raises(ValueError, match="fixture cannot serialize combined profile"):
-        await share.process_inbounds_and_tags(user, {}, xray, {})
+        await share.process_inbounds_and_tags(user, {}, xray, {}, read_balancers=read_active_balancers, read_hosts=read_hosts)

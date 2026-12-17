@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import delete, update
 
 from app.db.models import node_agent_operations, node_agent_registrations
-from app.operation import subscription_access as access_implementation
+from app.subscription.adapters import access_http as access_implementation
 from tests.api import TestSession, app, client
 from tests.api.helpers import auth_headers
 

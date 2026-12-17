@@ -18,7 +18,7 @@ spec.loader.exec_module(check)
 
 
 class ArchitectureTests(unittest.TestCase):
-    def audit(self, source, tree=None):
+    def audit(self, source, tree=None, *, include_counts=False):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp) / "app"
             files = {"__init__.py": "", "demo/domain.py": "class Entity: pass",
@@ -28,7 +28,16 @@ class ArchitectureTests(unittest.TestCase):
                 target = directory / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(textwrap.dedent(body), encoding="utf-8")
-            return check.audit(directory)[0]
+            debt, counts = check.audit(directory)
+            return (debt, counts) if include_counts else debt
+
+    def test_frozen_migration_import_allows_only_the_exact_forwarder(self):
+        forwarder = 'from app.core_runtime.adapters.xray import XRayConfig\n__all__ = ["XRayConfig"]'
+        self.assertEqual(self.audit({"core/xray.py": forwarder}), {})
+        self.assertEqual(
+            self.audit({"core/xray.py": forwarder + "\nimport sqlalchemy"}),
+            {"app.core.xray": ["<unexpected-archived-export>"]},
+        )
 
     def test_allowed_inward_edges_and_external_adapter(self):
         debt = self.audit({"demo/application.py": "from .domain import Entity",
@@ -66,12 +75,9 @@ class ArchitectureTests(unittest.TestCase):
         debt = self.audit({"demo/ports.py": "from .application import Service"})
         self.assertEqual(debt["app.demo.ports"], ["app.demo.application"])
 
-    def test_old_compatibility_wiring_does_not_exempt_other_adapters(self):
-        debt = self.audit({"core_configs_catalog/apply_plan.py": """
-            from app.blazecore_apply.adapters import SQLPlans
-            from app.unrelated.adapters import Other
-        """})
-        self.assertEqual(debt["app.core_configs_catalog.apply_plan"], ["app.unrelated.adapters"])
+    def test_legacy_modules_cannot_bypass_adapter_placement(self):
+        debt = self.audit({"old/task.py": "from app.demo.adapters import Client"})
+        self.assertEqual(debt["app.old.task"], ["app.demo.adapters"])
 
     def test_domain_rejects_application_framework_and_conditional_dependencies(self):
         debt = self.audit({"demo/domain.py": """
@@ -98,7 +104,10 @@ class ArchitectureTests(unittest.TestCase):
         self.assertEqual(debt, {"app.demo.new_helpers": ["sqlalchemy"]})
 
     def test_empty_new_context_marker_is_not_architecture_debt(self):
-        self.assertEqual(self.audit({"demo/__init__.py": '"""Package documentation."""'}), {})
+        debt, counts = self.audit({"demo/__init__.py": '"""Package documentation."""'}, include_counts=True)
+        self.assertEqual(debt, {})
+        self.assertEqual(counts["package_markers"], 1)
+        self.assertEqual(counts["unmigrated"], 0)
 
     def test_ratchet_rejects_new_and_stale_edges_independently(self):
         recorded = {"app.operation.demo": ["app.db", "fastapi"]}

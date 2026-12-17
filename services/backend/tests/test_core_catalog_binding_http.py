@@ -9,7 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.composable_presets.adapters import create_block
-from app.core_configs_catalog.repository import list_preset_bindings, saved_row
+from app.core_configs_catalog.adapters.repository import list_preset_bindings, saved_row
 from app.db.base import Base, get_db
 from app.models.admin import AdminDetails, AdminRoleData
 from app.routers.authentication import get_current

@@ -11,13 +11,13 @@ from sqlalchemy import func, select, update
 from app.db.crud import subscription as crud
 from app.db.models import Subscription, SubscriptionStatus, SubscriptionTrafficResetOperation
 from app.db.subscription_reconcile import subscription_reconcile_state
-from app.node_subscription_desired import inject_managed_subscriptions
-from app.operation.subscription_management import SubscriptionManagementOperation
 from app.routers import subscriptions
 from app.routers.node_registry import ManagedInboundInput, enable_managed_xray_inbound
 from app.subscription.adapters import recorded_usage_reset
+from app.subscription.adapters.management import SubscriptionManagementOperation
 from app.subscription.adapters.reconcile_intents import SqlReconcileIntents
 from app.subscription.application.reconcile_intents import process_reconcile_intents
+from app.xray_admission_projection.adapters import inject_managed_subscriptions
 from tests.test_node_managed_subscription_wss import config, setup_db
 
 

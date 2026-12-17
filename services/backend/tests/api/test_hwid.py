@@ -10,6 +10,7 @@ from sqlalchemy.pool import NullPool
 from app.db.crud.hwid import get_subscription_hwid_count, register_subscription_hwid, reset_subscription_hwids
 from app.db.models import Subscription, SubscriptionHWID
 from app.models.settings import HWIDSettings
+from app.settings import refresh_caches
 from tests.api import DATABASE_URL, IS_SQLITE, TestSession, client
 from tests.api.helpers import (
     auth_headers,
@@ -199,7 +200,7 @@ async def test_hwid_enabled_applies_fallback_to_user_without_limit(access_token,
 @pytest.mark.asyncio
 async def test_hwid_forced_applies_fallback_to_user_without_limit(access_token, active_subscription_factory, monkeypatch):
     from app.models.settings import HWIDSettings
-    from app.operation import subscription as subscription_module
+    from app.subscription.adapters import public_feed as subscription_module
 
     user = active_subscription_factory()
 
@@ -211,9 +212,9 @@ async def test_hwid_forced_applies_fallback_to_user_without_limit(access_token, 
 
         monkeypatch.setattr(subscription_module, "hwid_settings", forced_hwid_settings)
 
-        response = client.get(user["url"])
+        response = client.get(user["url"], headers={"Accept-Language": "en"})
         assert response.status_code == status.HTTP_403_FORBIDDEN
-        assert "HWID header required" in response.json()["detail"]
+        assert response.json()["detail"] == "Enable device ID (HWID)"
 
         for index in range(3):
             response = client.get(user["url"], headers={"X-HWID": f"forced-fallback-device-{index}"})
@@ -346,9 +347,12 @@ async def test_blank_hwid_header_counts_as_absent(access_token, active_subscript
 
     try:
         await _reset_user_hwids(UUID(user["uuid"]))
+        missing = client.get(user["url"])
+        assert missing.status_code == status.HTTP_403_FORBIDDEN
         for blank in ("", "   "):
             response = client.get(user["url"], headers={"X-HWID": blank})
-            assert response.status_code == status.HTTP_200_OK
+            assert response.status_code == missing.status_code
+            assert response.json() == missing.json()
 
         response = client.get(user["url"], headers={"X-HWID": "x" * 257})
         assert response.status_code == status.HTTP_400_BAD_REQUEST
@@ -453,13 +457,15 @@ def test_subscription_info_and_raw_omit_proxy_credentials(access_token, active_s
 
 @pytest.mark.parametrize("require_hwid_for_manual_sub", [False, True])
 def test_raw_subscription_respects_manual_sub_hwid_gate(access_token, active_subscription_factory, monkeypatch, require_hwid_for_manual_sub):
-    from app.operation import subscription as subscription_module
+    from app.subscription.adapters import public_feed as subscription_module
 
     async def gated_hwid_settings() -> HWIDSettings:
         return HWIDSettings(
             enabled=True,
+            forced=True,
             require_hwid_for_manual_sub=require_hwid_for_manual_sub,
-            fallback_limit=3,
+            # A positive fallback cap independently requires device identity.
+            fallback_limit=None,
             min_limit=1,
             max_limit=0,
         )
@@ -476,26 +482,28 @@ def test_raw_subscription_respects_manual_sub_hwid_gate(access_token, active_sub
         assert response.status_code == status.HTTP_200_OK
         expected = [] if require_hwid_for_manual_sub else ["vless://gate-check"]
         assert response.json()["body"]["links"] == expected
+        devices = client.get(f"/api/subscriptions/{user['uuid']}/devices", headers=auth_headers(access_token))
+        assert devices.status_code == status.HTTP_200_OK
+        assert devices.json()["count"] == 0
     finally:
         client.delete(f"/api/subscriptions/{user['uuid']}", headers=auth_headers(access_token))
 
 
 @pytest.mark.parametrize("matched_target", [None, "block"])
-def test_unsupported_client_does_not_register_hwid(access_token, active_subscription_factory, monkeypatch, matched_target):
-    from app.models.settings import ConfigFormat, SubRule
-    from app.operation import subscription as subscription_module
-
-    rule = SubRule(pattern="^BlockedApp", target=ConfigFormat(matched_target)) if matched_target else None
-    monkeypatch.setattr(
-        subscription_module.SubscriptionOperation,
-        "detect_client_rule",
-        staticmethod(lambda user_agent, rules: rule),
-    )
+def test_unsupported_client_does_not_register_hwid(
+    access_token, active_subscription_factory, monkeypatch, mock_settings, matched_target,
+):
+    rules = [{"pattern": "^UnsupportedApp$", "target": matched_target}] if matched_target else []
+    monkeypatch.setitem(mock_settings["subscription"], "rules", rules)
+    asyncio.run(refresh_caches())
     user = active_subscription_factory()
 
     try:
-        response = client.get(user["url"], headers={"X-HWID": "blocked-app-device"})
+        response = client.get(user["url"], headers={
+            "User-Agent": "UnsupportedApp", "Accept-Language": "en", "X-HWID": "unsupported-app-device",
+        })
         assert response.status_code == status.HTTP_406_NOT_ACCEPTABLE
+        assert response.json()["detail"] == "Unsupported format or app"
 
         response = client.get(f"/api/subscriptions/{user['uuid']}/devices", headers=auth_headers(access_token))
         assert response.status_code == status.HTTP_200_OK

@@ -1,7 +1,12 @@
 from typing import Any
 
-from .domain import SettingsPatch, settings_with_subscription_variables, validate_general_patch
-from .ports import AccountingOptInStore, SettingsRepository, SettingsUpdateEffects
+from .domain import (
+    SettingsPatch,
+    general_with_subscription_variables,
+    settings_with_subscription_variables,
+    validate_general_patch,
+)
+from .ports import AccountingOptInStore, GeneralSettingsReader, SettingsRepository, SettingsUpdateEffects
 
 
 async def write_general_settings(
@@ -24,3 +29,8 @@ async def set_accounting_opt_in(enabled: bool, store: AccountingOptInStore) -> b
     store.stage_enabled(enabled)
     await store.commit()
     return enabled
+
+
+async def read_general_settings(reader: GeneralSettingsReader) -> dict[str, Any]:
+    general, subscription = await reader.current_general_and_subscription()
+    return general_with_subscription_variables(general, subscription)

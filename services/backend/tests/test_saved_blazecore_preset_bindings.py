@@ -13,8 +13,8 @@ from app.composable_presets import adapters as presets
 from app.composable_presets.domain import PresetConflict
 from app.core_catalog_bindings.adapters import attach, detach, list_saved_bindings, preview_attach
 from app.core_catalog_records.adapters import saved_catalog
-from app.core_configs_catalog import application as cores, repository as saved_repository
-from app.core_configs_catalog.preset_bindings import BindingConflict, compiled_saved_entries
+from app.core_configs_catalog.adapters import editor as cores, repository as saved_repository
+from app.core_configs_catalog.adapters.preset_bindings import BindingConflict, compiled_saved_entries
 from app.db.base import Base
 from app.routers import core_catalog_fields_http as native_fields
 from app.routers.saved_core_configs import PresetBindingAttachInput
@@ -81,15 +81,17 @@ def test_bindings_do_not_expose_secret_and_can_compile_only_during_explicit_assi
                 # The only place the protected material is resolved is trusted Backend Node admission.
                 material = await compiled_saved_entries(db, source, document_v1=True)
                 assert material == [listener()]
-                from app.node_blazecore_native import BlazeNativeEditorInput
+                from app.blazecore_native_gate.adapters.document import BlazeNativeEditorInput
                 assert BlazeNativeEditorInput(expected_generation=1, expected_revision=0, entries=material).entries == material
                 captured = {}
                 async def fake_apply(_db, node_uuid, body, **kwargs):
                     captured.update(node_uuid=node_uuid, entries=body.entries,
                                     config_id=kwargs["source_config_id"], revision=kwargs["source_config_revision"])
                     return {"revision": 9, "status": "pending"}
-                monkeypatch.setattr(cores, "set_native_editor", fake_apply)
-                from app.core_configs_catalog import apply_plan
+                from app.blazecore_apply import adapters
+
+                monkeypatch.setattr(adapters, "set_native_editor", fake_apply)
+                from app.core_configs_catalog.adapters import apply_plan
 
                 async def checked_receipt(*args):
                     return {"status": "ready", "mode": "swap"}
@@ -252,7 +254,7 @@ def test_native_tls_resource_references_compose_only_in_private_assignment_paylo
     from sqlalchemy import insert
 
     from app.db.tls import tls_presets
-    from app.operation.tls_presets import encrypt_private_key
+    from app.tls_material.adapters.vault import encrypt_private_key
 
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)

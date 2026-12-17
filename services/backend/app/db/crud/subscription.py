@@ -78,8 +78,9 @@ from app.models.subscription_models import (
 from app.models.validators import MAX_ON_HOLD_EXPIRE_DURATION_SECONDS
 from app.subscription.application.expiry_cleanup import delete_due_subscriptions
 from app.subscription.domain.account import enabled_status
+from app.subscription.domain.account_edits import expiry_edit, quota_edit
 from app.subscription.domain.expiry_cleanup import ExpiryCandidate
-from app.subscription.sub_update_buffer import flush_user_sub_updates, queue_user_sub_update
+from app.subscription_update_history.adapters.runtime import flush_user_sub_updates, queue_user_sub_update
 from config import user_cleanup_settings
 
 from .general import (
@@ -163,30 +164,30 @@ def _build_subscription_select_stmt(
     load_lifetime_used_traffic: bool = False,
 ) -> Select:
     """Build a subscription select statement with eager-load options."""
-    stmt = select(Subscription)
     options = []
     if load_admin:
-        admin_loader = joinedload(Subscription.admin)
-        if load_admin_role:
-            admin_loader = admin_loader.selectinload(Admin.role)
-        options.append(admin_loader)
+        options.append(_subscription_admin_loader(load_admin_role))
     if load_next_plan:
         options.append(joinedload(Subscription.next_plan))
     if load_usage_logs:
         options.append(selectinload(Subscription.usage_logs))
     if load_groups:
-        if join_groups:
-            groups_loader = joinedload(Subscription.groups)
-        else:
-            groups_loader = selectinload(Subscription.groups)
-            if load_group_inbounds:
-                groups_loader = groups_loader.selectinload(Group.inbounds)
-        options.append(groups_loader)
-    if options:
-        stmt = stmt.options(*options)
+        options.append(_subscription_group_loader(join_groups, load_group_inbounds))
     if load_lifetime_used_traffic:
-        stmt = stmt.options(with_expression(Subscription._reseted_usage_query, _subscription_reset_traffic_subquery()))
-    return stmt
+        options.append(with_expression(Subscription._reseted_usage_query, _subscription_reset_traffic_subquery()))
+    return select(Subscription).options(*options)
+
+
+def _subscription_admin_loader(load_role: bool):
+    loader = joinedload(Subscription.admin)
+    return loader.selectinload(Admin.role) if load_role else loader
+
+
+def _subscription_group_loader(join: bool, load_inbounds: bool):
+    if join:
+        return joinedload(Subscription.groups)
+    loader = selectinload(Subscription.groups)
+    return loader.selectinload(Group.inbounds) if load_inbounds else loader
 
 
 async def load_subscription_attrs(
@@ -294,7 +295,12 @@ async def get_wireguard_subscription_node_identity(
     if user is None:
         return None
 
-    tags_stmt = (
+    user.__dict__["_wireguard_inbounds"] = list((await db.execute(_wireguard_inbound_tags(subscription_uuid))).scalars().all())
+    return user
+
+
+def _wireguard_inbound_tags(subscription_uuid: UUID) -> Select:
+    return (
         select(ProxyInbound.tag)
         .select_from(subscriptions_groups_association)
         .join(Group, subscriptions_groups_association.c.groups_id == Group.id)
@@ -303,8 +309,6 @@ async def get_wireguard_subscription_node_identity(
         .where(subscriptions_groups_association.c.subscription_uuid == subscription_uuid, Group.is_disabled.is_(False))
         .distinct()
     )
-    user.__dict__["_wireguard_inbounds"] = list((await db.execute(tags_stmt)).scalars().all())
-    return user
 
 
 async def get_subscription_lifetime_used_traffic(db: AsyncSession, subscription_uuid: UUID) -> int:
@@ -392,26 +396,11 @@ async def _get_subscriptions_for_node_sync(
     after_subscription_uuid: UUID | None = None,
     limit: int | None = None,
 ) -> list[Subscription]:
-    """Load node-dispatch state, optionally restricted to a bounded UUID-ordered page."""
-    stmt = (
-        select(Subscription)
-        .where(admin_filter)
-        .options(
-            load_only(
-                Subscription.uuid,
-                Subscription.admin_id,
-                Subscription.status,
-                Subscription.entitlement,
-                Subscription.proxy_settings,
-            ),
-            joinedload(Subscription.admin).joinedload(Admin.role),
-            selectinload(Subscription.groups).selectinload(Group.inbounds),
-        )
-    )
+    """Load node-dispatch state, optionally as a UUID-ordered page."""
+    stmt = _node_subscription_select(admin_filter)
     if statuses is not None:
         stmt = stmt.where(Subscription.status.in_(statuses))
     if limit is not None:
-        # UUIDv4 keys are sortable, but cannot be compared with integer 0.
         # A null cursor starts from the first UUID on SQLite and PostgreSQL.
         if after_subscription_uuid is not None:
             stmt = stmt.where(Subscription.uuid > after_subscription_uuid)
@@ -419,32 +408,44 @@ async def _get_subscriptions_for_node_sync(
     return list((await db.scalars(stmt)).all())
 
 
+def _node_subscription_select(admin_filter: ColumnElement[bool]) -> Select:
+    return (
+        select(Subscription)
+        .where(admin_filter)
+        .options(
+            load_only(
+                Subscription.uuid, Subscription.admin_id, Subscription.status, Subscription.entitlement,
+                Subscription.proxy_settings,
+            ),
+            joinedload(Subscription.admin).joinedload(Admin.role),
+            selectinload(Subscription.groups).selectinload(Group.inbounds),
+        )
+    )
+
+
+_SUBSCRIPTION_SORT_COLUMNS = {
+    SubscriptionSortField.uuid: Subscription.uuid,
+    SubscriptionSortField.used_traffic: Subscription.used_traffic,
+    SubscriptionSortField.data_limit: Subscription.data_limit,
+    SubscriptionSortField.expire: Subscription.expire,
+    SubscriptionSortField.created_at: Subscription.created_at,
+}
+_SUBSCRIPTION_NULLABLE_SORT_COLUMNS = {
+    SubscriptionSortField.edit_at: Subscription.edit_at,
+    SubscriptionSortField.online_at: Subscription.online_at,
+}
+
+
 def _build_subscription_sort_clause(sort_option: SubscriptionSortOption):
+    descending = sort_option.value.startswith("-")
     if sort_option.field == SubscriptionSortField.hwid_count:
         count = _subscription_hwid_count_subquery()
-        return count.desc() if sort_option.value.startswith("-") else count.asc()
-
-    field_map = {
-        SubscriptionSortField.uuid: Subscription.uuid,
-        SubscriptionSortField.used_traffic: Subscription.used_traffic,
-        SubscriptionSortField.data_limit: Subscription.data_limit,
-        SubscriptionSortField.expire: Subscription.expire,
-        SubscriptionSortField.created_at: Subscription.created_at,
-    }
-    nullable_field_map = {
-        SubscriptionSortField.edit_at: Subscription.edit_at,
-        SubscriptionSortField.online_at: Subscription.online_at,
-    }
-
-    if sort_option.field in field_map:
-        column = field_map[sort_option.field]
-        return column.desc() if sort_option.value.startswith("-") else column.asc()
-
-    column = nullable_field_map[sort_option.field]
-    return (
-        case((column.is_(None), 1), else_=0).asc(),
-        column.desc() if sort_option.value.startswith("-") else column.asc(),
-    )
+        return count.desc() if descending else count.asc()
+    if sort_option.field in _SUBSCRIPTION_SORT_COLUMNS:
+        column = _SUBSCRIPTION_SORT_COLUMNS[sort_option.field]
+        return column.desc() if descending else column.asc()
+    column = _SUBSCRIPTION_NULLABLE_SORT_COLUMNS[sort_option.field]
+    return (case((column.is_(None), 1), else_=0).asc(), column.desc() if descending else column.asc())
 
 
 def _build_subscription_simple_sort_clause(sort_option: SubscriptionSimpleSortOption):
@@ -491,35 +492,33 @@ async def get_subscriptions(
     load_group_inbounds: bool = False,
     load_hwid_count: bool = False,
 ) -> list[Subscription] | tuple[list[Subscription], int]:
-    """
-    Retrieves users based on various filters.
+    """Read one filtered subscription page with optional lifetime usage and its complete count."""
+    stmt = _subscription_page_loads(
+        load_admin_role=load_admin_role, load_usage_logs=load_usage_logs, load_group_inbounds=load_group_inbounds,
+        load_lifetime_used_traffic=load_lifetime_used_traffic, load_hwid_count=load_hwid_count,
+    )
+    if query.owner or query.admin_ids:
+        stmt = stmt.join(Subscription.admin)
+    filters = _subscription_page_filters(db, query, admin)
+    if filters:
+        stmt = stmt.where(and_(*filters))
+    if query.sort:
+        stmt = stmt.order_by(*_build_subscription_sort_clauses(query.sort))
+    total = (await db.execute(_build_subscription_count_stmt(stmt))).scalar() if return_with_count else None
+    users = list((await db.execute(_subscription_page_window(stmt, query))).unique().scalars().all())
+    return (users, total) if return_with_count else users
 
-    Args:
-        db: Database session.
-        query: Structured user list query filters.
-        admin: Admin filter.
-        return_with_count: Whether to return total count.
-        load_usage_logs: Whether to materialize reset-history rows.
-        load_lifetime_used_traffic: Whether to calculate lifetime usage with an aggregate.
-        load_group_inbounds: Whether to eager-load each user's groups' inbounds (avoids a query per user when
-            serializing users for nodes).
 
-    Returns:
-        List of users or tuple with (users, count) if return_with_count is True.
-    """
-    admin_loader = selectinload(Subscription.admin)
+def _subscription_page_loads(
+    *, load_admin_role: bool, load_usage_logs: bool, load_group_inbounds: bool,
+    load_lifetime_used_traffic: bool, load_hwid_count: bool,
+) -> Select:
+    admin, groups = selectinload(Subscription.admin), selectinload(Subscription.groups)
     if load_admin_role:
-        admin_loader = admin_loader.selectinload(Admin.role)
-
-    groups_loader = selectinload(Subscription.groups)
+        admin = admin.selectinload(Admin.role)
     if load_group_inbounds:
-        groups_loader = groups_loader.selectinload(Group.inbounds)
-
-    options = [
-        admin_loader,
-        selectinload(Subscription.next_plan),
-        groups_loader,
-    ]
+        groups = groups.selectinload(Group.inbounds)
+    options = [admin, selectinload(Subscription.next_plan), groups]
     if load_usage_logs:
         options.append(selectinload(Subscription.usage_logs))
     if load_lifetime_used_traffic:
@@ -529,100 +528,92 @@ async def get_subscriptions(
         stmt = stmt.execution_options(populate_existing=True)
     if load_hwid_count:
         stmt = stmt.options(with_expression(Subscription.hwid_count, _subscription_hwid_count_subquery()))
+    return stmt
 
-    filters = []
+
+def _subscription_page_filters(db: AsyncSession, query: SubscriptionListQuery, admin: Admin | None) -> list:
+    base = _subscription_identity_filters(query, admin)
+    return [
+        *base, *_subscription_quota_filters(query), *_subscription_expiry_filters(query),
+        *_subscription_activity_filters(query), *_subscription_host_filters(db, query),
+    ]
+
+
+def _subscription_identity_filters(query: SubscriptionListQuery, admin: Admin | None) -> list:
+    clauses = []
     if query.uuids:
-        filters.append(_explicit_uuids(Subscription.uuid, query.uuids))
+        clauses.append(_explicit_uuids(Subscription.uuid, query.uuids))
     if query.search:
-        filters.append(
-            or_(Subscription.uuid.cast(String).ilike(f"%{query.search}%"), Subscription.note.ilike(f"%{query.search}%"))
-        )
-
+        term = f"%{query.search}%"
+        clauses.append(or_(Subscription.uuid.cast(String).ilike(term), Subscription.note.ilike(term)))
     if query.status:
-        if isinstance(query.status, list):
-            filters.append(Subscription.status.in_(query.status))
-        else:
-            filters.append(Subscription.status == query.status)
+        clauses.append(_matches_selection(Subscription.status, query.status))
     if admin:
-        filters.append(Subscription.admin_id == admin.id)
-    if query.owner or query.admin_ids:
-        stmt = stmt.join(Subscription.admin)
-        if query.owner:
-            filters.append(Admin.username.in_(query.owner))
-        if query.admin_ids:
-            filters.append(Admin.id.in_(query.admin_ids))
+        clauses.append(Subscription.admin_id == admin.id)
+    if query.owner:
+        clauses.append(Admin.username.in_(query.owner))
+    if query.admin_ids:
+        clauses.append(Admin.id.in_(query.admin_ids))
+    return clauses
+
+
+def _matches_selection(column, value):
+    return column.in_(value) if isinstance(value, list) else column == value
+
+
+def _subscription_quota_filters(query: SubscriptionListQuery) -> list:
+    clauses = []
     if query.data_limit_reset_strategy:
-        if isinstance(query.data_limit_reset_strategy, list):
-            filters.append(Subscription.data_limit_reset_strategy.in_(query.data_limit_reset_strategy))
-        else:
-            filters.append(Subscription.data_limit_reset_strategy == query.data_limit_reset_strategy)
+        clauses.append(_matches_selection(Subscription.data_limit_reset_strategy, query.data_limit_reset_strategy))
     if query.no_data_limit:
-        filters.append(or_(Subscription.data_limit.is_(None), Subscription.data_limit == 0))
-    else:
-        if query.data_limit_min is not None:
-            filters.append(
-                and_(
-                    Subscription.data_limit.is_not(None),
-                    Subscription.data_limit > 0,
-                    Subscription.data_limit >= query.data_limit_min,
-                )
-            )
-        if query.data_limit_max is not None:
-            filters.append(
-                and_(
-                    Subscription.data_limit.is_not(None),
-                    Subscription.data_limit > 0,
-                    Subscription.data_limit <= query.data_limit_max,
-                )
-            )
+        return [*clauses, or_(Subscription.data_limit.is_(None), Subscription.data_limit == 0)]
+    positive = and_(Subscription.data_limit.is_not(None), Subscription.data_limit > 0)
+    if query.data_limit_min is not None:
+        clauses.append(and_(positive, Subscription.data_limit >= query.data_limit_min))
+    if query.data_limit_max is not None:
+        clauses.append(and_(positive, Subscription.data_limit <= query.data_limit_max))
+    return clauses
+
+
+def _subscription_expiry_filters(query: SubscriptionListQuery) -> list:
     if query.no_expire:
-        filters.append(and_(Subscription.expire.is_(None), Subscription.status != SubscriptionStatus.on_hold))
-    else:
-        if query.expire_after is not None:
-            filters.append(and_(Subscription.expire.is_not(None), Subscription.expire >= query.expire_after))
-        if query.expire_before is not None:
-            filters.append(and_(Subscription.expire.is_not(None), Subscription.expire <= query.expire_before))
+        return [and_(Subscription.expire.is_(None), Subscription.status != SubscriptionStatus.on_hold)]
+    clauses = []
+    if query.expire_after is not None:
+        clauses.append(and_(Subscription.expire.is_not(None), Subscription.expire >= query.expire_after))
+    if query.expire_before is not None:
+        clauses.append(and_(Subscription.expire.is_not(None), Subscription.expire <= query.expire_before))
+    return clauses
+
+
+def _subscription_activity_filters(query: SubscriptionListQuery) -> list:
+    clauses = []
     if query.online_after is not None:
-        filters.append(and_(Subscription.online_at.is_not(None), Subscription.online_at >= query.online_after))
+        clauses.append(and_(Subscription.online_at.is_not(None), Subscription.online_at >= query.online_after))
     if query.online_before is not None:
-        filters.append(and_(Subscription.online_at.is_not(None), Subscription.online_at <= query.online_before))
+        clauses.append(and_(Subscription.online_at.is_not(None), Subscription.online_at <= query.online_before))
     if query.online:
-        filters.append(
-            and_(
-                Subscription.online_at.is_not(None), Subscription.online_at >= datetime.now(UTC) - _ONLINE_USERS_WINDOW
-            )
-        )
+        clauses.append(and_(Subscription.online_at.is_not(None), Subscription.online_at >= datetime.now(UTC) - _ONLINE_USERS_WINDOW))
+    return clauses
 
+
+def _subscription_host_filters(db: AsyncSession, query: SubscriptionListQuery) -> list:
+    clauses = []
     if query.group_ids:
-        filters.append(Subscription.groups.any(Group.id.in_(query.group_ids)))
+        clauses.append(Subscription.groups.any(Group.id.in_(query.group_ids)))
     if query.no_group:
-        filters.append(~Subscription.groups.any())
+        clauses.append(~Subscription.groups.any())
     if query.proxy_id:
-        filters.append(build_json_proxy_settings_search_condition(db, Subscription.proxy_settings, query.proxy_id))
+        clauses.append(build_json_proxy_settings_search_condition(db, Subscription.proxy_settings, query.proxy_id))
+    return clauses
 
-    if filters:
-        stmt = stmt.where(and_(*filters))
 
-    if query.sort:
-        stmt = stmt.order_by(*_build_subscription_sort_clauses(query.sort))
-
-    total = None
-    if return_with_count:
-        count_stmt = _build_subscription_count_stmt(stmt)
-        result = await db.execute(count_stmt)
-        total = result.scalar()
-
+def _subscription_page_window(stmt: Select, query: SubscriptionListQuery | SubscriptionSimpleListQuery) -> Select:
     if query.offset:
         stmt = stmt.offset(query.offset)
     if query.limit:
         stmt = stmt.limit(query.limit)
-
-    result = await db.execute(stmt)
-    users = list(result.unique().scalars().all())
-
-    if return_with_count:
-        return users, total
-    return users
+    return stmt
 
 
 async def get_subscriptions_simple(
@@ -630,58 +621,36 @@ async def get_subscriptions_simple(
     query: SubscriptionSimpleListQuery,
     admin: Admin | None = None,
 ) -> tuple[list[tuple[UUID]], int]:
-    """
-    Retrieves lightweight user data with only id and username.
-
-    Args:
-        db: Database session.
-        query: Structured lightweight user list filters.
-        admin: Admin filter (for scope-based authorization).
-
-    Returns:
-        Tuple of (list of (id, username) tuples, total_count).
-    """
+    """Read a lightweight UUID page, with the full count before pagination."""
+    clauses = _subscription_simple_filters(query, admin)
     stmt = select(Subscription.uuid)
-
-    filters = []
-    if query.uuids:
-        filters.append(_explicit_uuids(Subscription.uuid, query.uuids))
-    if query.search:
-        filters.append(Subscription.uuid.cast(String).ilike(f"%{query.search}%"))
-    if admin:
-        filters.append(Subscription.admin_id == admin.id)
-
-    if filters:
-        stmt = stmt.where(and_(*filters))
-
+    if clauses:
+        stmt = stmt.where(and_(*clauses))
     if query.sort:
-        sort_list = []
-        for sort_option in query.sort:
-            clause = _build_subscription_simple_sort_clause(sort_option)
-            if isinstance(clause, tuple):
-                sort_list.extend(clause)
-            else:
-                sort_list.append(clause)
-        stmt = stmt.order_by(*sort_list)
-
-    # Get count BEFORE pagination (always)
-    count_stmt = select(func.count()).select_from(stmt.subquery())
-    total = (await db.execute(count_stmt)).scalar()
-
-    # Apply pagination or safety limit
-    if not query.all:
-        if query.offset:
-            stmt = stmt.offset(query.offset)
-        if query.limit:
-            stmt = stmt.limit(query.limit)
-    else:
-        stmt = stmt.limit(10000)  # Safety limit when all=true
-
-    # Execute and return
+        stmt = stmt.order_by(*_subscription_simple_order(query))
+    total = (await db.execute(select(func.count()).select_from(stmt.subquery()))).scalar()
+    stmt = stmt.limit(10000) if query.all else _subscription_page_window(stmt, query)
     result = await db.execute(stmt)
-    rows = result.all()
+    return result.all(), total
 
-    return rows, total
+
+def _subscription_simple_filters(query: SubscriptionSimpleListQuery, admin: Admin | None) -> list:
+    clauses = []
+    if query.uuids:
+        clauses.append(_explicit_uuids(Subscription.uuid, query.uuids))
+    if query.search:
+        clauses.append(Subscription.uuid.cast(String).ilike(f"%{query.search}%"))
+    if admin:
+        clauses.append(Subscription.admin_id == admin.id)
+    return clauses
+
+
+def _subscription_simple_order(query: SubscriptionSimpleListQuery) -> list:
+    clauses = []
+    for option in query.sort:
+        clause = _build_subscription_simple_sort_clause(option)
+        clauses.extend(clause if isinstance(clause, tuple) else (clause,))
+    return clauses
 
 
 async def get_expired_subscriptions(
@@ -701,40 +670,28 @@ def _cleanup_target_subscription_conditions(
     admin_id: int | None = None,
     target: Literal["expired", "limited", "on_hold", "disabled", "inactive"] = "expired",
 ):
-    if target == "expired":
-        # Time-expired users: date range filters on the expiration date.
-        conditions = [Subscription.is_expired]
-        if expired_after:
-            conditions.append(Subscription.expire >= expired_after)
-        if expired_before:
-            conditions.append(Subscription.expire <= expired_before)
-    elif target == "inactive":
-        # Fall back to account creation for users that have never connected,
-        # so newly created accounts are not treated as long-term inactive.
-        last_activity = func.coalesce(Subscription.online_at, Subscription.created_at)
-        conditions = []
-        if expired_after:
-            conditions.append(last_activity >= expired_after)
-        if expired_before:
-            conditions.append(last_activity <= expired_before)
-    else:
-        # For limited / on_hold / disabled: date range filters apply to
-        # last_status_change (i.e. when the user entered that status).
-        status_map = {
-            "limited": SubscriptionStatus.limited,
-            "on_hold": SubscriptionStatus.on_hold,
-            "disabled": SubscriptionStatus.disabled,
-        }
-        conditions = [Subscription.status == status_map[target]]
-        if expired_after:
-            conditions.append(Subscription.last_status_change >= expired_after.replace(tzinfo=None))
-        if expired_before:
-            conditions.append(Subscription.last_status_change <= expired_before.replace(tzinfo=None))
-
+    conditions, date_column = _cleanup_status_filters(target)
+    if target not in ("expired", "inactive"):
+        expired_after = expired_after.replace(tzinfo=None) if expired_after else None
+        expired_before = expired_before.replace(tzinfo=None) if expired_before else None
+    if expired_after:
+        conditions.append(date_column >= expired_after)
+    if expired_before:
+        conditions.append(date_column <= expired_before)
     if admin_id is not None:
         conditions.append(Subscription.admin_id == admin_id)
-
     return conditions
+
+
+def _cleanup_status_filters(target: str):
+    if target == "expired":
+        return [Subscription.is_expired], Subscription.expire
+    if target == "inactive":
+        # A never-connected user's inactivity begins at creation.
+        return [], func.coalesce(Subscription.online_at, Subscription.created_at)
+    statuses = {"limited": SubscriptionStatus.limited, "on_hold": SubscriptionStatus.on_hold,
+                "disabled": SubscriptionStatus.disabled}
+    return [Subscription.status == statuses[target]], Subscription.last_status_change
 
 
 async def remove_expired_subscriptions(
@@ -820,10 +777,24 @@ async def reload_review_subscriptions(db: AsyncSession, subscription_uuids: list
 
 
 async def get_subscriptions_to_reset_data_usage(db: AsyncSession) -> list[Subscription]:
-    """
-    Retrieves users whose data usage needs to be reset based on their reset strategy.
-    """
-    last_reset_subq = (
+    """Read usage-reset candidates from the existing scheduled reset policy."""
+    last_reset = _last_subscription_reset()
+    reset_time = coalesce(last_reset.c.last_reset_at, Subscription.created_at)
+    stmt = (
+        _review_subscription_select_stmt()
+        .outerjoin(last_reset, Subscription.uuid == last_reset.c.subscription_uuid)
+        .where(
+            Subscription.status.in_([SubscriptionStatus.active, SubscriptionStatus.limited]),
+            Subscription.data_limit_reset_strategy != DataLimitResetStrategy.no_reset,
+            false(),
+            DateDiff(func.now(), reset_time) >= _reset_strategy_days(),
+        )
+    )
+    return list((await db.execute(stmt)).unique().scalars().all())
+
+
+def _last_subscription_reset():
+    return (
         select(
             SubscriptionUsageResetLogs.subscription_uuid,
             func.max(SubscriptionUsageResetLogs.reset_at).label("last_reset_at"),
@@ -832,35 +803,13 @@ async def get_subscriptions_to_reset_data_usage(db: AsyncSession) -> list[Subscr
         .subquery()
     )
 
-    last_reset_time = coalesce(last_reset_subq.c.last_reset_at, Subscription.created_at)
 
-    reset_strategy_to_days = {
-        DataLimitResetStrategy.day: 1,
-        DataLimitResetStrategy.week: 7,
-        DataLimitResetStrategy.month: 30,
-        DataLimitResetStrategy.year: 365,
+def _reset_strategy_days():
+    mapping = {
+        DataLimitResetStrategy.day: 1, DataLimitResetStrategy.week: 7,
+        DataLimitResetStrategy.month: 30, DataLimitResetStrategy.year: 365,
     }
-
-    num_days_to_reset_case = case(
-        *(
-            (Subscription.data_limit_reset_strategy == strategy, days)
-            for strategy, days in reset_strategy_to_days.items()
-        ),
-        else_=None,
-    )
-
-    stmt = (
-        _review_subscription_select_stmt()
-        .outerjoin(last_reset_subq, Subscription.uuid == last_reset_subq.c.subscription_uuid)
-        .where(
-            Subscription.status.in_([SubscriptionStatus.active, SubscriptionStatus.limited]),
-            Subscription.data_limit_reset_strategy != DataLimitResetStrategy.no_reset,
-            false(),
-            DateDiff(func.now(), last_reset_time) >= num_days_to_reset_case,
-        )
-    )
-
-    return list((await db.execute(stmt)).unique().scalars().all())
+    return case(*((Subscription.data_limit_reset_strategy == strategy, days) for strategy, days in mapping.items()), else_=None)
 
 
 async def get_usage_percentage_reached_subscriptions(db: AsyncSession, percentage: int) -> list[Subscription]:
@@ -927,64 +876,15 @@ async def get_subscription_usages(
     node_id: int | None = None,
     group_by_node: bool = False,
 ) -> SubscriptionUsageStatsList:
-    """
-    Retrieves user usages within a specified date range.
-    Groups data by periods in the timezone of the start/end parameters.
-    """
-    # Build the appropriate truncation expression
-    trunc_expr = _build_trunc_expression(db, period, NodeSubscriptionUsage.created_at, start)
-
-    # Filter using UTC timestamps (DB stores naive UTC) from first complete bucket
-    start_utc = get_complete_period_start_for_filter(start, period)
-    end_utc = to_utc_for_filter(end)
-    conditions = [
-        NodeSubscriptionUsage.created_at >= start_utc,
-        NodeSubscriptionUsage.created_at < end_utc,
-        NodeSubscriptionUsage.subscription_uuid == subscription_uuid,
-    ]
-
+    """Aggregate a single subscription's readings in complete local-time buckets."""
+    trunc = _build_trunc_expression(db, period, NodeSubscriptionUsage.created_at, start)
+    filters = _subscription_usage_filters(period, start, end, None, None, None)
+    filters.append(NodeSubscriptionUsage.subscription_uuid == subscription_uuid)
     if node_id is not None:
-        conditions.append(NodeSubscriptionUsage.node_id == node_id)
-    else:
-        node_id = -1
-
-    dialect = db.bind.dialect.name
-    if group_by_node:
-        stmt = (
-            select(
-                trunc_expr.label("period_start"),
-                func.coalesce(NodeSubscriptionUsage.node_id, 0).label("node_id"),
-                func.sum(NodeSubscriptionUsage.used_traffic).label("total_traffic"),
-            )
-            .where(and_(*conditions))
-            .group_by(trunc_expr, NodeSubscriptionUsage.node_id)
-            .order_by(trunc_expr)
-        )
-
-    else:
-        stmt = (
-            select(
-                trunc_expr.label("period_start"), func.sum(NodeSubscriptionUsage.used_traffic).label("total_traffic")
-            )
-            .where(and_(*conditions))
-            .group_by(trunc_expr)
-            .order_by(trunc_expr)
-        )
-
+        filters.append(NodeSubscriptionUsage.node_id == node_id)
+    stmt = _subscription_usage_query(trunc, NodeSubscriptionUsage.__table__, filters, group_by_node, False)
     result = await db.execute(stmt)
-
-    stats = {}
-    for row in result.mappings():
-        row_dict = dict(row)
-        node_id_val = row_dict.pop("node_id", node_id)
-
-        # Attach timezone info to period_start
-        attach_timezone_to_period_start(row_dict, start.tzinfo, dialect)
-
-        if node_id_val not in stats:
-            stats[node_id_val] = []
-        stats[node_id_val].append(SubscriptionUsageStat(**row_dict))
-
+    stats = _map_subscription_usage_stats(result.mappings(), start, db.bind.dialect.name, node_id)
     return SubscriptionUsageStatsList(period=period, start=start, end=end, stats=stats)
 
 
@@ -1120,33 +1020,19 @@ def _build_subscription_count_metrics_query(
     statuses: list[SubscriptionStatus], online_since: datetime, admin_id: int | None = None
 ) -> Select:
     """Build one index-aware query for dashboard user counts."""
+    online = and_(Subscription.online_at.isnot(None), Subscription.online_at >= online_since)
     if admin_id is not None:
-        status_columns = [
-            select(func.count(Subscription.uuid))
-            .where(Subscription.admin_id == admin_id, Subscription.status == status)
-            .scalar_subquery()
-            .label(status.value)
-            for status in statuses
-        ]
-        online_column = (
-            select(func.count(Subscription.uuid))
-            .where(
-                Subscription.admin_id == admin_id,
-                Subscription.online_at.isnot(None),
-                Subscription.online_at >= online_since,
-            )
-            .scalar_subquery()
-            .label("online")
-        )
-        return select(*status_columns, online_column)
-
+        return _scoped_subscription_count_metrics(statuses, online, admin_id)
     status_columns = [
         func.count(case((Subscription.status == status, Subscription.uuid))).label(status.value) for status in statuses
     ]
-    online_column = func.count(
-        case((and_(Subscription.online_at.isnot(None), Subscription.online_at >= online_since), Subscription.uuid))
-    ).label("online")
-    return select(*status_columns, online_column)
+    return select(*status_columns, func.count(case((online, Subscription.uuid))).label("online"))
+
+
+def _scoped_subscription_count_metrics(statuses: list[SubscriptionStatus], online, admin_id: int) -> Select:
+    owned = select(func.count(Subscription.uuid)).where(Subscription.admin_id == admin_id)
+    status_columns = [owned.where(Subscription.status == status).scalar_subquery().label(status.value) for status in statuses]
+    return select(*status_columns, owned.where(online).scalar_subquery().label("online"))
 
 
 async def get_subscriptions_count_metrics(
@@ -1182,43 +1068,33 @@ def _subscription_uuid_for_username(username: str) -> UUID:
 async def create_subscription(
     db: AsyncSession, new_user: SubscriptionCreate, groups: list[Group], admin: Admin, *, commit: bool = True
 ) -> Subscription:
-    """
-    Creates a new user.
-
-    Args:
-        db (AsyncSession): Database session.
-        new_user (SubscriptionCreate): Subscription creation data.
-        groups (list[Group]): Groups to assign to user.
-        admin (Admin): Admin creating the user.
-
-    Returns:
-        Subscription: Created user object.
-    """
-    db_user = Subscription(
-        uuid=new_user.uuid,
-        **new_user.model_dump(exclude={"uuid", "group_ids", "expire", "proxy_settings", "next_plan", "on_hold_timeout"}),
-    )
-    db_user.admin = admin
-    db_user.groups = groups
-    db_user.expire = new_user.expire or None
-    db_user.on_hold_timeout = new_user.on_hold_timeout or None
-
-    if new_user.hwid_limit is not None:
-        db_user.hwid_limit = new_user.hwid_limit
-
-    db_user.proxy_settings = new_user.proxy_settings.dict()
-
-    db.add(db_user)
+    """Create the subscription, allocate peers, and optionally commit the transaction."""
+    user = _new_subscription_row(new_user, groups, admin)
+    db.add(user)
     await db.flush()
-    await sync_user_allocations(db, db_user, accessible_tags=await tags_from_groups(groups))
-
+    await sync_user_allocations(db, user, accessible_tags=await tags_from_groups(groups))
     if new_user.next_plan:
-        db_user.next_plan = NextPlan(subscription_uuid=db_user.uuid, **new_user.next_plan.model_dump())
-        db.add(db_user.next_plan)
+        user.next_plan = NextPlan(subscription_uuid=user.uuid, **new_user.next_plan.model_dump())
+        db.add(user.next_plan)
     if commit:
         await db.commit()
-        await refresh_and_load_subscription(db, db_user)
-    return db_user
+        await refresh_and_load_subscription(db, user)
+    return user
+
+
+def _new_subscription_row(draft: SubscriptionCreate, groups: list[Group], admin: Admin) -> Subscription:
+    user = Subscription(
+        uuid=draft.uuid,
+        **draft.model_dump(exclude={"uuid", "group_ids", "expire", "proxy_settings", "next_plan", "on_hold_timeout"}),
+    )
+    user.admin = admin
+    user.groups = groups
+    user.expire = draft.expire or None
+    user.on_hold_timeout = draft.on_hold_timeout or None
+    if draft.hwid_limit is not None:
+        user.hwid_limit = draft.hwid_limit
+    user.proxy_settings = draft.proxy_settings.dict()
+    return user
 
 
 async def _delete_subscription_dependencies(db: AsyncSession, subscription_uuids: list[UUID]):
@@ -1284,108 +1160,87 @@ async def modify_subscription(
     groups: list[Group] | None = None,
     commit: bool = True,
 ) -> Subscription:
-    """
-    Modify a user's information.
-
-    Args:
-        db (AsyncSession): Database session.
-        dbuser (Subscription): Subscription to update.
-        modify (SubscriptionModify): Modified user data.
-
-    Returns:
-        Subscription: Updated user object.
-    """
-    remove_usage_reminder = False
-    remove_expiration_reminder = False
-
-    if modify.proxy_settings is not None:
-        db_user.proxy_settings = modify.proxy_settings.dict()
-    if modify.group_ids is not None:
-        db_user.groups = groups or await get_groups_by_ids(db, modify.group_ids, load_users=False, load_inbounds=True)
-        await sync_user_allocations(db, db_user, accessible_tags=await tags_from_groups(db_user.groups))
-
-    if modify.status is not None:
-        if modify.status == SubscriptionStatus.active and db_user.status == SubscriptionStatus.disabled:
-            db_user.status = _resolve_enabled_subscription_status(db_user)
-        else:
-            db_user.status = modify.status
-
-    if modify.status is SubscriptionStatus.on_hold:
-        db_user.expire = None
-        remove_expiration_reminder = True
-
-    elif modify.expire == 0:
-        db_user.expire = None
-        remove_expiration_reminder = True
-        if db_user.status is SubscriptionStatus.expired:
-            db_user.status = SubscriptionStatus.active
-
-    elif modify.expire is not None:
-        db_user.expire = modify.expire
-        if db_user.status in [SubscriptionStatus.active, SubscriptionStatus.expired]:
-            if not db_user.expire or db_user.expire.replace(tzinfo=UTC) > datetime.now(UTC):
-                db_user.status = SubscriptionStatus.active
-
-                remove_expiration_reminder = True
-            else:
-                db_user.status = SubscriptionStatus.expired
-
-    if modify.data_limit is not None:
-        db_user.data_limit = modify.data_limit or None
-        if db_user.status not in [SubscriptionStatus.expired, SubscriptionStatus.disabled]:
-            if not db_user.data_limit or db_user.used_traffic < db_user.data_limit:
-                if db_user.status != SubscriptionStatus.on_hold:
-                    db_user.status = SubscriptionStatus.active
-
-                remove_usage_reminder = True
-            else:
-                db_user.status = SubscriptionStatus.limited
-
-    if modify.note is not None:
-        db_user.note = modify.note or None
-
-    if modify.data_limit_reset_strategy is not None:
-        db_user.data_limit_reset_strategy = modify.data_limit_reset_strategy
-
-    if modify.on_hold_timeout == 0:
-        db_user.on_hold_timeout = None
-    elif modify.on_hold_timeout is not None:
-        db_user.on_hold_timeout = modify.on_hold_timeout
-
-    if modify.on_hold_expire_duration is not None:
-        db_user.on_hold_expire_duration = modify.on_hold_expire_duration
-
-    if modify.hwid_limit is not None:
-        db_user.hwid_limit = modify.hwid_limit
-
-    if "next_plan" in modify.model_fields_set:
-        if modify.next_plan is not None:
-            db_user.next_plan = NextPlan(
-                subscription_uuid=db_user.uuid,
-                subscription_template_id=modify.next_plan.subscription_template_id,
-                data_limit=modify.next_plan.data_limit,
-                expire=modify.next_plan.expire,
-                add_remaining_traffic=modify.next_plan.add_remaining_traffic,
-            )
-        elif db_user.next_plan is not None:
-            await db.delete(db_user.next_plan)
-
+    """Persist a validated patch, leaving response, delivery and notification to callers."""
+    await _write_subscription_network_fields(db, db_user, modify, groups)
+    changed_expiry, changed_usage = _write_subscription_lifecycle_fields(db_user, modify)
+    _write_subscription_metadata(db_user, modify)
+    await _write_next_plan(db, db_user, modify)
     db_user.edit_at = datetime.now(UTC)
-
-    if remove_usage_reminder or remove_expiration_reminder:
-        id = db_user.uuid
-        usage_percentage = db_user.usage_percentage
-        days_left = db_user.days_left
-
-    if remove_usage_reminder:
-        await delete_subscription_passed_notification_reminders(db, id, ReminderType.data_usage, usage_percentage)
-    if remove_expiration_reminder:
-        await delete_subscription_passed_notification_reminders(db, id, ReminderType.expiration_date, days_left)
-
+    await _clear_changed_subscription_reminders(db, db_user, expiry=changed_expiry, usage=changed_usage)
     if commit:
         await db.commit()
         await refresh_and_load_subscription(db, db_user)
     return db_user
+
+
+async def _write_subscription_network_fields(
+    db: AsyncSession, user: Subscription, draft: SubscriptionModify, groups: list[Group] | None,
+) -> None:
+    if draft.proxy_settings is not None:
+        user.proxy_settings = draft.proxy_settings.dict()
+    if draft.group_ids is not None:
+        user.groups = groups or await get_groups_by_ids(db, draft.group_ids, load_users=False, load_inbounds=True)
+        await sync_user_allocations(db, user, accessible_tags=await tags_from_groups(user.groups))
+
+
+def _write_subscription_lifecycle_fields(user: Subscription, draft: SubscriptionModify) -> tuple[bool, bool]:
+    if draft.status is not None:
+        user.status = (
+            _resolve_enabled_subscription_status(user)
+            if draft.status == SubscriptionStatus.active and user.status == SubscriptionStatus.disabled else draft.status
+        )
+    expiry = expiry_edit(
+        user.status, draft.expire, entering_hold=draft.status is SubscriptionStatus.on_hold,
+        clock=lambda: datetime.now(UTC),
+    )
+    if expiry is not None:
+        user.expire = expiry.expiry
+        if expiry.status != user.status:
+            user.status = SubscriptionStatus(expiry.status)
+    quota = quota_edit(user.status, draft.data_limit, lambda: user.used_traffic) if draft.data_limit is not None else None
+    if quota is not None:
+        user.data_limit = quota.limit
+        if quota.status != user.status:
+            user.status = SubscriptionStatus(quota.status)
+    return bool(expiry and expiry.reset_reminder), bool(quota and quota.reset_reminder)
+
+
+def _write_subscription_metadata(user: Subscription, draft: SubscriptionModify) -> None:
+    if draft.note is not None:
+        user.note = draft.note or None
+    if draft.data_limit_reset_strategy is not None:
+        user.data_limit_reset_strategy = draft.data_limit_reset_strategy
+    if draft.on_hold_timeout is not None:
+        user.on_hold_timeout = None if draft.on_hold_timeout == 0 else draft.on_hold_timeout
+    if draft.on_hold_expire_duration is not None:
+        user.on_hold_expire_duration = draft.on_hold_expire_duration
+    if draft.hwid_limit is not None:
+        user.hwid_limit = draft.hwid_limit
+
+
+async def _write_next_plan(db: AsyncSession, user: Subscription, draft: SubscriptionModify) -> None:
+    if "next_plan" not in draft.model_fields_set:
+        return
+    if draft.next_plan is not None:
+        next_plan = draft.next_plan
+        user.next_plan = NextPlan(
+            subscription_uuid=user.uuid, subscription_template_id=next_plan.subscription_template_id,
+            data_limit=next_plan.data_limit, expire=next_plan.expire, add_remaining_traffic=next_plan.add_remaining_traffic,
+        )
+    elif user.next_plan is not None:
+        await db.delete(user.next_plan)
+
+
+async def _clear_changed_subscription_reminders(
+    db: AsyncSession, user: Subscription, *, expiry: bool, usage: bool,
+) -> None:
+    if not (expiry or usage):
+        return
+    key, usage_percentage, days_left = user.uuid, user.usage_percentage, user.days_left
+    if usage:
+        await delete_subscription_passed_notification_reminders(db, key, ReminderType.data_usage, usage_percentage)
+    if expiry:
+        await delete_subscription_passed_notification_reminders(db, key, ReminderType.expiration_date, days_left)
 
 
 async def _reset_subscriptions_traffic_and_log(
@@ -1402,23 +1257,30 @@ async def _reset_subscriptions_traffic_and_log(
         return
     selected = _explicit_uuids(Subscription.uuid, subscription_uuids)
     await db.execute(select(Subscription.uuid).where(selected).order_by(Subscription.uuid).with_for_update())
+    await db.execute(_capture_reset_traffic(selected))
+    await db.execute(_zero_reset_traffic(selected))
+    await _drop_reset_subscription_state(db, subscription_uuids, clean_chart_data=clean_chart_data)
 
-    reset_at = bindparam("reset_at", datetime.now(UTC), type_=SubscriptionUsageResetLogs.reset_at.type)
-    await db.execute(
-        insert(SubscriptionUsageResetLogs.__table__).from_select(
-            ["subscription_uuid", "used_traffic_at_reset", "reset_at"],
-            select(Subscription.uuid, Subscription.used_traffic, reset_at).where(selected),
-        )
+
+def _capture_reset_traffic(selected):
+    at = bindparam("reset_at", datetime.now(UTC), type_=SubscriptionUsageResetLogs.reset_at.type)
+    return insert(SubscriptionUsageResetLogs.__table__).from_select(
+        ["subscription_uuid", "used_traffic_at_reset", "reset_at"],
+        select(Subscription.uuid, Subscription.used_traffic, at).where(selected),
     )
-    reset_status = case(
-        (Subscription.status == SubscriptionStatus.limited, SubscriptionStatus.active), else_=Subscription.status
-    )
-    await db.execute(
-        update(Subscription)
-        .where(selected)
-        .values(used_traffic=0, status=reset_status)
+
+
+def _zero_reset_traffic(selected):
+    status = case((Subscription.status == SubscriptionStatus.limited, SubscriptionStatus.active), else_=Subscription.status)
+    return (
+        update(Subscription).where(selected).values(used_traffic=0, status=status)
         .execution_options(synchronize_session=False)
     )
+
+
+async def _drop_reset_subscription_state(
+    db: AsyncSession, subscription_uuids: Sequence[UUID], *, clean_chart_data: bool,
+) -> None:
     await db.execute(delete(NextPlan).where(_explicit_uuids(NextPlan.subscription_uuid, subscription_uuids)))
     await db.execute(
         delete(NotificationReminder).where(
@@ -1428,9 +1290,7 @@ async def _reset_subscriptions_traffic_and_log(
         )
     )
     if clean_chart_data:
-        await db.execute(
-            delete(NodeSubscriptionUsage).where(_explicit_uuids(NodeSubscriptionUsage.subscription_uuid, subscription_uuids))
-        )
+        await db.execute(delete(NodeSubscriptionUsage).where(_explicit_uuids(NodeSubscriptionUsage.subscription_uuid, subscription_uuids)))
 
 
 async def clear_subscription_node_usages(db: AsyncSession, subscription_uuid: UUID, *, before: datetime | None = None) -> None:
@@ -1562,67 +1422,53 @@ def build_revoked_proxy_settings(db_user: Subscription) -> dict:
 async def reset_subscription_by_next(
     db: AsyncSession, db_user: Subscription, *, clean_chart_data: bool = False
 ) -> Subscription:
-    """
-    Resets the data usage of a user based on next user.
-
-    Args:
-        db (AsyncSession): Database session.
-        dbuser (Subscription): The user object whose data usage is to be reset.
-
-    Returns:
-        Subscription: The updated user object.
-    """
+    """Apply the stored next plan, reset usage in the same transaction, and refresh."""
     now = datetime.now(UTC)
-    db_user.status = SubscriptionStatus.active
-    db_user.on_hold_expire_duration = None
-    db_user.on_hold_timeout = None
+    db_user.status, db_user.on_hold_expire_duration, db_user.on_hold_timeout = SubscriptionStatus.active, None, None
     db_user.edit_at = now
-    remaining_traffic = (db_user.data_limit or 0) - db_user.used_traffic
-    if db_user.next_plan.subscription_template_id is None:
-        db_user.data_limit = db_user.next_plan.data_limit + (
-            0 if not db_user.next_plan.add_remaining_traffic else remaining_traffic
-        )
-        db_user.expire = now + timedelta(seconds=db_user.next_plan.expire) if db_user.next_plan.expire else None
+    remaining = (db_user.data_limit or 0) - db_user.used_traffic
+    plan = db_user.next_plan
+    remainder = remaining if plan.add_remaining_traffic else 0
+    if plan.subscription_template_id is None:
+        db_user.data_limit = plan.data_limit + remainder
+        db_user.expire = _future_plan_time(now, plan.expire)
     else:
-        await db_user.next_plan.awaitable_attrs.subscription_template
-        await db_user.next_plan.subscription_template.awaitable_attrs.groups
-        db_user.groups = db_user.next_plan.subscription_template.groups
-        await sync_user_allocations(db, db_user, accessible_tags=await tags_from_groups(db_user.groups))
-        db_user.data_limit = db_user.next_plan.subscription_template.data_limit + (
-            0 if not db_user.next_plan.add_remaining_traffic else remaining_traffic
-        )
-        if db_user.next_plan.subscription_template.status is SubscriptionStatusCreate.on_hold:
-            db_user.status = SubscriptionStatus.on_hold
-            db_user.on_hold_expire_duration = db_user.next_plan.subscription_template.expire_duration
-            db_user.on_hold_timeout = (
-                now + timedelta(seconds=db_user.next_plan.subscription_template.on_hold_timeout)
-                if db_user.next_plan.subscription_template.on_hold_timeout
-                else None
-            )
-            # Only connections after renewal may start this plan.
-            db_user.online_at = None
-            db_user.expire = None
-        else:
-            db_user.expire = (
-                now + timedelta(seconds=db_user.next_plan.subscription_template.expire_duration)
-                if db_user.next_plan.subscription_template.expire_duration
-                else None
-            )
-
-        if db_user.next_plan.subscription_template.extra_settings:
-            proxy_settings = deepcopy(db_user.proxy_settings)
-            proxy_settings["shadowsocks"]["method"] = (
-                db_user.next_plan.subscription_template.extra_settings["method"]
-                if db_user.next_plan.subscription_template.extra_settings["method"]
-                else "chacha20-ietf-poly1305"
-            )
-            db_user.proxy_settings = proxy_settings
-        db_user.data_limit_reset_strategy = db_user.next_plan.subscription_template.data_limit_reset_strategy
-
+        await _reset_using_subscription_template(db, db_user, plan, now, remainder)
     await _reset_subscriptions_traffic_and_log(db, [db_user.uuid], clean_chart_data=clean_chart_data)
     await db.commit()
     await refresh_and_load_subscription(db, db_user)
     return db_user
+
+
+def _future_plan_time(now: datetime, seconds: int | None) -> datetime | None:
+    return now + timedelta(seconds=seconds) if seconds else None
+
+
+async def _reset_using_subscription_template(
+    db: AsyncSession, user: Subscription, plan: NextPlan, now: datetime, remainder: int,
+) -> None:
+    template = await plan.awaitable_attrs.subscription_template
+    user.groups = await template.awaitable_attrs.groups
+    await sync_user_allocations(db, user, accessible_tags=await tags_from_groups(user.groups))
+    user.data_limit = template.data_limit + remainder
+    _apply_subscription_template_timing(user, template, now)
+    if template.extra_settings:
+        proxy = deepcopy(user.proxy_settings)
+        proxy["shadowsocks"]["method"] = template.extra_settings["method"] or "chacha20-ietf-poly1305"
+        user.proxy_settings = proxy
+    user.data_limit_reset_strategy = template.data_limit_reset_strategy
+
+
+def _apply_subscription_template_timing(user: Subscription, template, now: datetime) -> None:
+    if template.status is not SubscriptionStatusCreate.on_hold:
+        user.expire = _future_plan_time(now, template.expire_duration)
+        return
+    user.status = SubscriptionStatus.on_hold
+    user.on_hold_expire_duration = template.expire_duration
+    user.on_hold_timeout = _future_plan_time(now, template.on_hold_timeout)
+    # Only connections after renewal may start the plan.
+    user.online_at = None
+    user.expire = None
 
 
 async def revoke_subscription_sub(
@@ -1791,38 +1637,33 @@ async def get_subscriptions_agent_stats(
     admin_id: int | None = None,
 ) -> list[dict]:
     """Retrieve subscription update counts grouped by agent and period."""
-    trunc_expr = _build_trunc_expression(db, period, SubscriptionUpdate.created_at, start)
-    start_utc = get_complete_period_start_for_filter(start, period)
-    end_utc = to_utc_for_filter(end)
-    from_clause, conditions = _subscription_update_from_clause(subscription_uuid=subscription_uuid, admin_id=admin_id)
-    conditions.extend(
-        [
-            SubscriptionUpdate.created_at >= start_utc,
-            SubscriptionUpdate.created_at < end_utc,
-        ]
-    )
-
-    stmt = (
-        select(
-            trunc_expr.label("period_start"),
-            SubscriptionUpdate.user_agent.label("agent"),
-            func.count().label("count"),
-        )
-        .select_from(from_clause)
-        .where(and_(*conditions))
-        .group_by(trunc_expr, SubscriptionUpdate.user_agent)
-        .order_by(trunc_expr)
-    )
-
+    trunc = _build_trunc_expression(db, period, SubscriptionUpdate.created_at, start)
+    where_from, filters = _subscription_update_from_clause(subscription_uuid=subscription_uuid, admin_id=admin_id)
+    stmt = _agent_stats_query(trunc, where_from, filters, start, end, period)
     async with _subscription_update_read_session(db) as read_db:
         result = await read_db.execute(stmt)
-    dialect = db.bind.dialect.name
-    rows = []
-    for row in result.mappings():
-        row_dict = dict(row)
-        attach_timezone_to_period_start(row_dict, start.tzinfo, dialect)
-        rows.append(row_dict)
-    return rows
+    return _agent_stat_rows(result.mappings(), start, db.bind.dialect.name)
+
+
+def _agent_stats_query(trunc, tables, filters, start: datetime, end: datetime, period: Period):
+    lower = get_complete_period_start_for_filter(start, period)
+    upper = to_utc_for_filter(end)
+    return (
+        select(trunc.label("period_start"), SubscriptionUpdate.user_agent.label("agent"), func.count().label("count"))
+        .select_from(tables)
+        .where(and_(*filters, SubscriptionUpdate.created_at >= lower, SubscriptionUpdate.created_at < upper))
+        .group_by(trunc, SubscriptionUpdate.user_agent)
+        .order_by(trunc)
+    )
+
+
+def _agent_stat_rows(rows, start: datetime, dialect: str) -> list[dict]:
+    result = []
+    for row in rows:
+        values = dict(row)
+        attach_timezone_to_period_start(values, start.tzinfo, dialect)
+        result.append(values)
+    return result
 
 
 class _SqlExpiryDeletionStore:
@@ -1891,107 +1732,70 @@ async def get_all_subscriptions_usages(
     core_id: int | None = None,
     group_by_admin: bool = False,
 ) -> SubscriptionUsageStatsList:
-    """
-    Retrieves aggregated usage data for all users of an admin within a specified time range,
-    grouped by the specified time period.
-    Groups data by periods in the timezone of the start/end parameters.
-
-    Args:
-        db (AsyncSession): Database session for querying.
-        admins (Sequence[str] | None): Admin usernames to filter users by. If None/empty, include all admins.
-        start (datetime): Start of the period (with timezone).
-        end (datetime): End of the period (with timezone).
-        period (Period): Time period to group by ('minute', 'hour', 'day', 'month').
-        node_id (Optional[int]): Filter results by specific node ID if provided
-        group_by_node (bool): Whether to group results by node.
-        core_id (Optional[int]): Filter results by the nodes of a specific core config if provided
-        group_by_admin (bool): Whether to group results by the users' admin (0 for users without admin).
-
-    Returns:
-        SubscriptionUsageStatsList: Aggregated usage data for each period.
-    """
-    admins_filter = admins or None
-
-    # Build the appropriate truncation expression
-    trunc_expr = _build_trunc_expression(db, period, NodeSubscriptionUsage.created_at, start)
-
-    # Filter using UTC timestamps (DB stores naive UTC) from first complete bucket
-    start_utc = get_complete_period_start_for_filter(start, period)
-    end_utc = to_utc_for_filter(end)
-    conditions = [
-        NodeSubscriptionUsage.created_at >= start_utc,
-        NodeSubscriptionUsage.created_at < end_utc,
-    ]
-    if admins_filter:
-        conditions.append(Admin.username.in_(admins_filter))
-
-    if core_id is not None:
-        conditions.append(NodeSubscriptionUsage.node_id.in_(select(Node.id).where(Node.core_config_id == core_id)))
-
-    if node_id is not None:
-        conditions.append(NodeSubscriptionUsage.node_id == node_id)
-    else:
-        node_id = -1
-
-    dialect = db.bind.dialect.name
-    from_clause = NodeSubscriptionUsage.__table__
-    if _usage_history_needs_subscriptions_join(dialect, admins_filter, group_by_admin):
-        from_clause = from_clause.join(Subscription, Subscription.uuid == NodeSubscriptionUsage.subscription_uuid)
-    if admins_filter:
-        from_clause = from_clause.join(Admin, Admin.id == Subscription.admin_id)
-
-    if group_by_node:
-        stmt = (
-            select(
-                trunc_expr.label("period_start"),
-                func.coalesce(NodeSubscriptionUsage.node_id, 0).label("node_id"),
-                func.sum(NodeSubscriptionUsage.used_traffic).label("total_traffic"),
-            )
-            .select_from(from_clause)
-            .where(and_(*conditions))
-            .group_by(trunc_expr, NodeSubscriptionUsage.node_id)
-            .order_by(trunc_expr)
-        )
-    elif group_by_admin:
-        stmt = (
-            select(
-                trunc_expr.label("period_start"),
-                func.coalesce(Subscription.admin_id, 0).label("admin_id"),
-                func.sum(NodeSubscriptionUsage.used_traffic).label("total_traffic"),
-            )
-            .select_from(from_clause)
-            .where(and_(*conditions))
-            .group_by(trunc_expr, Subscription.admin_id)
-            .order_by(trunc_expr)
-        )
-    else:
-        stmt = (
-            select(
-                trunc_expr.label("period_start"), func.sum(NodeSubscriptionUsage.used_traffic).label("total_traffic")
-            )
-            .select_from(from_clause)
-            .where(and_(*conditions))
-            .group_by(trunc_expr)
-            .order_by(trunc_expr)
-        )
-
-    result = await db.execute(stmt)
-
-    stats = {}
-    for row in result.mappings():
-        row_dict = dict(row)
-        node_id_val = row_dict.pop("node_id", node_id)
-        # Stats are keyed by admin id instead of node id when grouped by admin
-        stats_key = row_dict.pop("admin_id", node_id_val)
-
-        # Attach timezone info to period_start
-        attach_timezone_to_period_start(row_dict, start.tzinfo, dialect)
-
-        if stats_key not in stats:
-            stats[stats_key] = []
-        stats[stats_key].append(SubscriptionUsageStat(**row_dict))
-
+    """Aggregate authorized subscription traffic within complete timezone-aligned buckets."""
+    trunc = _build_trunc_expression(db, period, NodeSubscriptionUsage.created_at, start)
+    from_clause = _subscription_usage_tables(db.bind.dialect.name, admins, group_by_admin)
+    filters = _subscription_usage_filters(period, start, end, admins, node_id, core_id)
+    statement = _subscription_usage_query(trunc, from_clause, filters, group_by_node, group_by_admin)
+    result = await db.execute(statement)
+    stats = _map_subscription_usage_stats(result.mappings(), start, db.bind.dialect.name, node_id)
     return SubscriptionUsageStatsList(period=period, start=start, end=end, stats=stats)
+
+
+def _subscription_usage_tables(dialect: str, admins: Sequence[str] | None, group_by_admin: bool):
+    tables = NodeSubscriptionUsage.__table__
+    if _usage_history_needs_subscriptions_join(dialect, admins, group_by_admin):
+        tables = tables.join(Subscription, Subscription.uuid == NodeSubscriptionUsage.subscription_uuid)
+    if admins:
+        tables = tables.join(Admin, Admin.id == Subscription.admin_id)
+    return tables
+
+
+def _subscription_usage_filters(
+    period: Period, start: datetime, end: datetime, admins: Sequence[str] | None,
+    node_id: int | None, core_id: int | None,
+):
+    filters = [
+        NodeSubscriptionUsage.created_at >= get_complete_period_start_for_filter(start, period),
+        NodeSubscriptionUsage.created_at < to_utc_for_filter(end),
+    ]
+    if admins:
+        filters.append(Admin.username.in_(admins))
+    if core_id is not None:
+        filters.append(NodeSubscriptionUsage.node_id.in_(select(Node.id).where(Node.core_config_id == core_id)))
+    if node_id is not None:
+        filters.append(NodeSubscriptionUsage.node_id == node_id)
+    return filters
+
+
+def _subscription_usage_group(by_node: bool, by_admin: bool):
+    if by_node:
+        return NodeSubscriptionUsage.node_id, "node_id"
+    if by_admin:
+        return Subscription.admin_id, "admin_id"
+    return None, None
+
+
+def _subscription_usage_query(trunc, from_clause, filters, by_node: bool, by_admin: bool):
+    group, label = _subscription_usage_group(by_node, by_admin)
+    traffic = func.sum(NodeSubscriptionUsage.used_traffic).label("total_traffic")
+    dimensions = [trunc.label("period_start")]
+    if group is not None:
+        dimensions.append(func.coalesce(group, 0).label(label))
+    stmt = select(*dimensions, traffic).select_from(from_clause).where(and_(*filters))
+    return stmt.group_by(trunc, group).order_by(trunc) if group is not None else stmt.group_by(trunc).order_by(trunc)
+
+
+def _map_subscription_usage_stats(rows, start: datetime, dialect: str, node_id: int | None):
+    stats = {}
+    fallback = node_id if node_id is not None else -1
+    for row in rows:
+        values = dict(row)
+        node_key = values.pop("node_id", fallback)
+        stats_key = values.pop("admin_id", node_key)
+        attach_timezone_to_period_start(values, start.tzinfo, dialect)
+        stats.setdefault(stats_key, []).append(SubscriptionUsageStat(**values))
+    return stats
 
 
 def _usage_history_needs_subscriptions_join(dialect: str, admins_filter: Sequence[str] | None, group_by_admin: bool) -> bool:
@@ -2010,59 +1814,43 @@ async def get_subscription_count_metric_stats(
     node_id: int | None = None,
     group_by_node: bool = False,
 ) -> SubscriptionCountMetricStatsList:
-    """Retrieves one distinct user count metric from node_subscription_usages."""
+    """Retrieve one distinct subscription count metric from usage rows."""
     validate_user_count_metric_scope(metric, node_id=node_id, group_by_node=group_by_node)
-
-    query_parts = _build_subscription_count_query_parts(db, admins, start, end, period, metric, node_id)
-    count_expr = _build_subscription_count_metric_expression(metric).label("count")
-    total_stmt = select(count_expr).select_from(query_parts["from_clause"]).where(and_(*query_parts["conditions"]))
-
-    if _subscription_count_buckets_from_distinct_pairs(query_parts["dialect"]):
-        stmt = _build_subscription_count_buckets_from_distinct_pairs(query_parts, metric, group_by_node)
-    elif group_by_node:
-        stmt = (
-            select(
-                query_parts["trunc_expr"].label("period_start"),
-                func.coalesce(NodeSubscriptionUsage.node_id, 0).label("node_id"),
-                count_expr,
-            )
-            .select_from(query_parts["from_clause"])
-            .where(and_(*query_parts["conditions"]))
-            .group_by(query_parts["trunc_expr"], NodeSubscriptionUsage.node_id)
-            .order_by(query_parts["trunc_expr"], NodeSubscriptionUsage.node_id)
-        )
-    else:
-        stmt = (
-            select(query_parts["trunc_expr"].label("period_start"), count_expr)
-            .select_from(query_parts["from_clause"])
-            .where(and_(*query_parts["conditions"]))
-            .group_by(query_parts["trunc_expr"])
-            .order_by(query_parts["trunc_expr"])
-        )
-
-    total_result = await db.execute(total_stmt)
-    result = await db.execute(stmt)
-    count_during_period = total_result.scalar_one() or 0
-
-    stats = {}
-    for row in result.mappings():
-        row_dict = dict(row)
-        node_id_val = row_dict.pop("node_id", query_parts["stats_key"])
-
-        attach_timezone_to_period_start(row_dict, start.tzinfo, query_parts["dialect"])
-
-        if node_id_val not in stats:
-            stats[node_id_val] = []
-        stats[node_id_val].append(SubscriptionCountMetricStat(**row_dict))
-
+    parts = _build_subscription_count_query_parts(db, admins, start, end, period, metric, node_id)
+    count = _build_subscription_count_metric_expression(metric).label("count")
+    whole_range = select(count).select_from(parts["from_clause"]).where(and_(*parts["conditions"]))
+    buckets = _subscription_count_buckets(parts, metric, count, group_by_node)
+    total = await db.execute(whole_range)
+    rows = (await db.execute(buckets)).mappings()
     return SubscriptionCountMetricStatsList(
-        metric=metric,
-        period=period,
-        start=start,
-        end=end,
-        count_during_period=count_during_period,
-        stats=stats,
+        metric=metric, period=period, start=start, end=end,
+        count_during_period=total.scalar_one() or 0, stats=_map_subscription_count_stats(rows, start, parts),
     )
+
+
+def _subscription_count_buckets(parts: dict, metric: SubscriptionCountMetric, count, group_by_node: bool):
+    if _subscription_count_buckets_from_distinct_pairs(parts["dialect"]):
+        return _build_subscription_count_buckets_from_distinct_pairs(parts, metric, group_by_node)
+    trunc = parts["trunc_expr"]
+    groups = [trunc]
+    columns = [trunc.label("period_start")]
+    if group_by_node:
+        groups.append(NodeSubscriptionUsage.node_id)
+        columns.append(func.coalesce(NodeSubscriptionUsage.node_id, 0).label("node_id"))
+    return (
+        select(*columns, count).select_from(parts["from_clause"]).where(and_(*parts["conditions"]))
+        .group_by(*groups).order_by(*groups)
+    )
+
+
+def _map_subscription_count_stats(rows, start: datetime, parts: dict) -> dict:
+    stats = {}
+    for row in rows:
+        values = dict(row)
+        key = values.pop("node_id", parts["stats_key"])
+        attach_timezone_to_period_start(values, start.tzinfo, parts["dialect"])
+        stats.setdefault(key, []).append(SubscriptionCountMetricStat(**values))
+    return stats
 
 
 def _build_subscription_count_query_parts(
@@ -2074,39 +1862,24 @@ def _build_subscription_count_query_parts(
     metric: SubscriptionCountMetric,
     node_id: int | None,
 ) -> dict:
-    admins_filter = admins or None
-    trunc_expr = _build_trunc_expression(db, period, NodeSubscriptionUsage.created_at, start)
-    start_utc = get_complete_period_start_for_filter(start, period)
-    end_utc = to_utc_for_filter(end)
-    conditions = [
-        NodeSubscriptionUsage.created_at >= start_utc,
-        NodeSubscriptionUsage.created_at < end_utc,
-    ]
-
-    if admins_filter:
-        conditions.append(Admin.username.in_(admins_filter))
-
-    stats_key = node_id
-    if node_id is not None:
-        conditions.append(NodeSubscriptionUsage.node_id == node_id)
-    else:
-        stats_key = -1
-
-    # Online counts only read node_subscription_usages. Avoid joining every history row
-    # to users unless a status metric or an admin scope actually needs it.
-    from_clause = NodeSubscriptionUsage.__table__
-    if metric != SubscriptionCountMetric.online or admins_filter:
-        from_clause = from_clause.join(Subscription, Subscription.uuid == NodeSubscriptionUsage.subscription_uuid)
-    if admins_filter:
-        from_clause = from_clause.join(Admin, Admin.id == Subscription.admin_id)
-
     return {
-        "conditions": conditions,
+        "conditions": _subscription_usage_filters(period, start, end, admins, node_id, None),
         "dialect": db.bind.dialect.name,
-        "from_clause": from_clause,
-        "stats_key": stats_key,
-        "trunc_expr": trunc_expr,
+        "from_clause": _subscription_count_tables(metric, admins),
+        "stats_key": node_id if node_id is not None else -1,
+        "trunc_expr": _build_trunc_expression(db, period, NodeSubscriptionUsage.created_at, start),
     }
+
+
+def _subscription_count_tables(metric: SubscriptionCountMetric, admins: Sequence[str] | None):
+    # Online counts only need usage history unless the owner must also be determined.
+    # Status metrics require the current Subscription row even without an admin scope.
+    tables = NodeSubscriptionUsage.__table__
+    if metric != SubscriptionCountMetric.online or admins:
+        tables = tables.join(Subscription, Subscription.uuid == NodeSubscriptionUsage.subscription_uuid)
+    if admins:
+        tables = tables.join(Admin, Admin.id == Subscription.admin_id)
+    return tables
 
 
 def _build_subscription_count_metric_expression(metric: SubscriptionCountMetric):
@@ -2142,17 +1915,7 @@ def _build_subscription_count_buckets_from_distinct_pairs(
     Same result as count(DISTINCT ...) per bucket: a NULL subscription UUID (a row the metric does not count) is kept as
     one pair, so its bucket still appears, and count() skips it.
     """
-    pair_columns = [query_parts["trunc_expr"].label("period_start")]
-    if group_by_node:
-        pair_columns.append(NodeSubscriptionUsage.node_id.label("node_id"))
-    pairs = (
-        select(*pair_columns, _subscription_count_metric_subscription_uuid(metric).label("subscription_uuid"))
-        .select_from(query_parts["from_clause"])
-        .where(and_(*query_parts["conditions"]))
-        .distinct()
-        .subquery()
-    )
-
+    pairs = _distinct_subscription_metric_pairs(query_parts, metric, group_by_node)
     group_columns = [pairs.c.period_start]
     output_columns = [pairs.c.period_start]
     if group_by_node:
@@ -2165,47 +1928,34 @@ def _build_subscription_count_buckets_from_distinct_pairs(
     )
 
 
+def _distinct_subscription_metric_pairs(parts: dict, metric: SubscriptionCountMetric, group_by_node: bool):
+    columns = [parts["trunc_expr"].label("period_start")]
+    if group_by_node:
+        columns.append(NodeSubscriptionUsage.node_id.label("node_id"))
+    return (
+        select(*columns, _subscription_count_metric_subscription_uuid(metric).label("subscription_uuid"))
+        .select_from(parts["from_clause"])
+        .where(and_(*parts["conditions"]))
+        .distinct()
+        .subquery()
+    )
+
+
 async def update_subscriptions_status(
     db: AsyncSession, users: list[Subscription], status: SubscriptionStatus
 ) -> list[Subscription]:
-    """
-    Updates a users status and records the time of change.
-
-    Args:
-        db (AsyncSession): Database session.
-        users list[Subscription]: The users list to update.
-        status (SubscriptionStatus): The new status.
-
-    Returns:
-        list[Subscription]: The updated user objects.
-    """
+    """Recheck locked candidates, then atomically write status and delivery intent."""
     if not users:
         return []
-
-    subscription_uuids = [user.uuid for user in users]
+    uuids = [user.uuid for user in users]
     await begin_subscription_status_write(db)
-    still_due = Subscription.is_expired if status == SubscriptionStatus.expired else Subscription.is_limited
-    locked = (
-        _review_subscription_select_stmt()
-        .where(_explicit_uuids(Subscription.uuid, subscription_uuids), Subscription.status == SubscriptionStatus.active)
-        .where(still_due)
-        .order_by(Subscription.uuid)
-        .with_for_update(of=Subscription)
-        .execution_options(populate_existing=True)
-    )
+    locked = _locked_due_status_rows(uuids, status)
     current = list((await db.execute(locked)).unique().scalars())
     if not current:
         await db.rollback()
         return []
-
     changed_at = datetime.now(UTC)
-    stmt = (
-        update(Subscription)
-        .where(_explicit_uuids(Subscription.uuid, [user.uuid for user in current]))
-        .values(status=status, last_status_change=changed_at)
-        .execution_options(synchronize_session=False)
-    )
-    await db.execute(stmt)
+    await db.execute(_write_review_status(current, status, changed_at))
     await commit_with_reconcile_intent(db)
     for user in current:
         set_committed_value(user, "status", status)
@@ -2213,49 +1963,59 @@ async def update_subscriptions_status(
     return current
 
 
+def _locked_due_status_rows(uuids: list[UUID], status: SubscriptionStatus) -> Select:
+    still_due = Subscription.is_expired if status == SubscriptionStatus.expired else Subscription.is_limited
+    return (
+        _review_subscription_select_stmt()
+        .where(_explicit_uuids(Subscription.uuid, uuids), Subscription.status == SubscriptionStatus.active, still_due)
+        .order_by(Subscription.uuid)
+        .with_for_update(of=Subscription)
+        .execution_options(populate_existing=True)
+    )
+
+
+def _write_review_status(users: list[Subscription], status: SubscriptionStatus, changed_at: datetime):
+    return (
+        update(Subscription)
+        .where(_explicit_uuids(Subscription.uuid, [user.uuid for user in users]))
+        .values(status=status, last_status_change=changed_at)
+        .execution_options(synchronize_session=False)
+    )
+
+
 async def start_subscriptions_expire(db: AsyncSession, users: list[Subscription]) -> list[Subscription]:
-    """
-    Starts the expiration timer for a user.
-
-    Args:
-        db (AsyncSession): Database session.
-        users list[Subscription]: The users list whose expiration timer is to be started.
-
-    Returns:
-        list[Subscription]: The updated users list.
-    """
+    """Start held subscriptions and retain the already-loaded usage aggregate."""
     if not users:
         return []
-
     now = datetime.now(UTC)
-    params = []
-    # Core UPDATE expires mapped state, including query_expression. Keep the
-    # already-loaded lifetime aggregate so later pydantic validation stays async-safe.
     reseted_usage = _snapshot_reseted_usage(users)
-    for user in users:
-        duration = _safe_on_hold_expire_duration(user.on_hold_expire_duration)
-        expire_time = now + timedelta(seconds=duration) if duration is not None else None
-        user.expire = expire_time
-        user.on_hold_expire_duration = None
-        user.on_hold_timeout = None
-        user.status = SubscriptionStatus.active
-        params.append({"u_id": user.uuid, "u_expire": expire_time})
-
-    await db.execute(
-        update(Subscription.__table__)
-        .where(Subscription.__table__.c.uuid == bindparam("u_id"))
-        .values(
-            expire=bindparam("u_expire"),
-            on_hold_expire_duration=None,
-            on_hold_timeout=None,
-            status=SubscriptionStatus.active,
-        )
-        .execution_options(synchronize_session=False),
-        params,
-    )
+    params = [_start_held_subscription(user, now) for user in users]
+    await db.execute(_start_held_subscriptions_stmt(), params)
     await db.commit()
     _restore_reseted_usage(users, reseted_usage)
     return users
+
+
+def _start_held_subscription(user: Subscription, now: datetime) -> dict:
+    duration = _safe_on_hold_expire_duration(user.on_hold_expire_duration)
+    expire = now + timedelta(seconds=duration) if duration is not None else None
+    user.expire = expire
+    user.on_hold_expire_duration = None
+    user.on_hold_timeout = None
+    user.status = SubscriptionStatus.active
+    return {"u_id": user.uuid, "u_expire": expire}
+
+
+def _start_held_subscriptions_stmt():
+    return (
+        update(Subscription.__table__)
+        .where(Subscription.__table__.c.uuid == bindparam("u_id"))
+        .values(
+            expire=bindparam("u_expire"), on_hold_expire_duration=None, on_hold_timeout=None,
+            status=SubscriptionStatus.active,
+        )
+        .execution_options(synchronize_session=False)
+    )
 
 
 async def create_notification_reminder(

@@ -2,9 +2,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.core.manager import CoreManager
+from app.core_runtime.adapters.keypair import generate_wireguard_keypair
+from app.core_runtime.adapters.registry import CoreManager
 from app.db.models import CoreType
-from app.utils.crypto import generate_wireguard_keypair
 
 
 @pytest.mark.asyncio
@@ -38,8 +38,8 @@ async def test_initialize_skips_broken_cores(monkeypatch):
     async def fake_get_core_configs(db, query):
         return [good, broken], 2
 
-    monkeypatch.setattr("app.core.manager.get_core_configs", fake_get_core_configs)
-    monkeypatch.setattr("app.core.manager.router.register_handler", lambda *_: None)
+    monkeypatch.setattr("app.core_runtime.adapters.registry.get_core_configs", fake_get_core_configs)
+    monkeypatch.setattr("app.core_runtime.adapters.registry.router.register_handler", lambda *_: None)
 
     await manager.initialize(db=None)
 

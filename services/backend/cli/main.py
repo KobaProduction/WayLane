@@ -40,7 +40,7 @@ def acme_renew_due():
     """One-shot renewal of due ACME orders; schedule via an external orchestrator."""
     import asyncio
 
-    from app.operation.acme import run_due_once
+    from app.acme_issuance.adapters.runtime import run_due_once
 
     count = asyncio.run(run_due_once())
     console.print(f"Processed {count} due ACME certificate order(s).")

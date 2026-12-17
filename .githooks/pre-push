@@ -16,6 +16,9 @@ for service in backend frontend node; do
   if grep -q "^services/$service/" <<< "$changed"; then
     echo "[pre-push] verifying $service"
     (cd "services/$service" && ./scripts/verify.sh)
+    if [[ "$service" == backend ]]; then
+      (cd services/backend && uv run --frozen --group dev python scripts/lint.py)
+    fi
   fi
 done
 if grep -q "^services/agent/" <<< "$changed"; then

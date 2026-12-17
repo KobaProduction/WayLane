@@ -7,8 +7,8 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.core_configs_catalog import repository
-from app.core_configs_catalog.document import encode_source
+from app.core_configs_catalog.adapters import repository
+from app.core_configs_catalog.adapters.document import encode_source
 from app.core_editor_draft import adapters as draft_editor
 from app.db import editor_history
 from app.db.base import Base, get_db

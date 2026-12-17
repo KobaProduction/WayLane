@@ -10,7 +10,9 @@ from sqlalchemy.sql.schema import Table
 
 from app.db.models import Subscription, SubscriptionHWID
 from app.db.subscription_events import subscription_device_events
+from app.subscription.application.device_registration import register_device
 from app.subscription.application.device_removal import remove_device, reset_devices
+from app.subscription.domain.device_admission import KnownDevice, PresentedDevice
 
 
 async def get_subscription_hwids(db: AsyncSession, subscription_uuid: UUID) -> list[SubscriptionHWID]:
@@ -48,149 +50,114 @@ async def register_subscription_hwid(
     *,
     limit: int | None = None,
 ) -> bool:
-    """Commit an HWID insert/refresh, or return False if a new device exceeds the limit."""
-    dialect = db.bind.dialect.name
-    limited = limit is not None and limit > 0
-    if limited or dialect == "sqlite":
-        # The public admission path may have read the subscription/devices already.
-        # Release that snapshot before SQLite's writer lock or the limited count.
-        await db.commit()
-    if dialect == "sqlite":
-        user_table = cast(Table, Subscription.__table__)
-        await db.execute(
-            update(user_table).where(user_table.c.uuid == subscription_uuid).values(hwid_limit=user_table.c.hwid_limit)
-        )
-    else:
-        await db.execute(select(Subscription.uuid).where(Subscription.uuid == subscription_uuid).with_for_update())
+    """Commit a scoped device registration or report that the cap was reached."""
+    port = _SqlRegistration(db, subscription_uuid)
+    return await register_device(port, hwid, PresentedDevice(hwid, device_os, os_version, device_model), limit=limit)
 
-    # Serialize first-registration detection even for unlimited accounts.
-    # A locking read is also current under MySQL REPEATABLE READ.
-    existing_stmt = (
-        select(SubscriptionHWID)
-        .where(SubscriptionHWID.subscription_uuid == subscription_uuid, SubscriptionHWID.hwid == hwid)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    existing_device = (await db.execute(existing_stmt)).scalar_one_or_none()
-    if limited and existing_device is None and await get_subscription_hwid_count(db, subscription_uuid) >= limit:
-        # Emit at most one privacy-safe limit event per subscription over
-        # five minutes. The parent lock prevents concurrent retry storms.
-        from app.subscription.device_webhook import dispatch_after_commit, enqueue_device_event
 
-        recent = await db.scalar(
-            select(subscription_device_events.c.id).where(
-                subscription_device_events.c.subscription_uuid == subscription_uuid,
-                subscription_device_events.c.event_type == 'device.limit_reached',
-                subscription_device_events.c.created_at >= datetime.now(UTC) - timedelta(minutes=5),
-            ).limit(1)
+class _SqlRegistration:
+    def __init__(self, db: AsyncSession, subscription_uuid: UUID) -> None:
+        self.db, self.uuid = db, subscription_uuid
+        self.dialect = db.bind.dialect.name
+
+    async def begin(self, *, limited: bool) -> None:
+        # Release an earlier request snapshot before the writer lock/authoritative count.
+        if limited or self.dialect == "sqlite":
+            await self.db.commit()
+        if self.dialect == "sqlite":
+            users = cast(Table, Subscription.__table__)
+            await self.db.execute(update(users).where(users.c.uuid == self.uuid).values(hwid_limit=users.c.hwid_limit))
+        else:
+            await self.db.execute(select(Subscription.uuid).where(Subscription.uuid == self.uuid).with_for_update())
+
+    async def lock_device(self, hwid: str) -> SubscriptionHWID | None:
+        # A current locking read also serializes first-registration detection on MySQL REPEATABLE READ.
+        stmt = (
+            select(SubscriptionHWID)
+            .where(SubscriptionHWID.subscription_uuid == self.uuid, SubscriptionHWID.hwid == hwid)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
-        event_id = None
-        if recent is None:
-            event_id = await enqueue_device_event(
-                db, 'device.limit_reached', subscription_uuid, None,
-                {'limit': limit},
+        return (await self.db.execute(stmt)).scalar_one_or_none()
+
+    async def count(self) -> int:
+        return await get_subscription_hwid_count(self.db, self.uuid)
+
+    async def record_limit(self, limit: int) -> str | None:
+        from app.device_webhook_delivery.adapters.runtime import enqueue_device_event
+
+        # The parent lock covers both the cap and the five-minute privacy-safe event throttle.
+        events = subscription_device_events.c
+        recent = await self.db.scalar(select(events.id).where(
+            events.subscription_uuid == self.uuid, events.event_type == "device.limit_reached",
+            events.created_at >= datetime.now(UTC) - timedelta(minutes=5),
+        ).limit(1))
+        if recent is not None:
+            return None
+        return await enqueue_device_event(self.db, "device.limit_reached", self.uuid, None, {"limit": limit})
+
+    async def register(self, hwid: str, presented: PresentedDevice, existing: KnownDevice | None) -> str | None:
+        metadata = _device_metadata(presented)
+        now = datetime.now(UTC)
+        params = {"subscription_uuid": self.uuid, "hwid": hwid, **metadata, "created_at": now, "last_used_at": now}
+        changes = _changed_device_metadata(existing, metadata)
+        table = cast(Table, SubscriptionHWID.__table__)
+        await self._write_device(table, params)
+        if changes:
+            await self.db.execute(update(table).where(table.c.subscription_uuid == self.uuid, table.c.hwid == hwid).values(**changes))
+        if existing is None or changes:
+            from app.device_webhook_delivery.adapters.runtime import enqueue_device_event
+
+            event = "device.added" if existing is None else "device.updated"
+            return await enqueue_device_event(self.db, event, self.uuid, hwid, metadata)
+        return None
+
+    async def _write_device(self, table: Table, params: dict) -> None:
+        values = {key: bindparam(key) for key in params}
+        if self.dialect == "postgresql":
+            stmt = pg_insert(table).values(**values).on_conflict_do_update(
+                index_elements=["subscription_uuid", "hwid"], set_={"last_used_at": bindparam("last_used_at")},
             )
-        await db.commit()  # Release lock and persist any durable outbox event.
-        if event_id:
-            dispatch_after_commit(event_id)
-        return False
+            await self.db.execute(stmt, [params])
+        elif self.dialect == "mysql":
+            stmt = mysql_insert(table).values(**values)
+            await self.db.execute(stmt.on_duplicate_key_update(last_used_at=stmt.inserted.last_used_at), [params])
+        else:
+            await self.db.execute(insert(table).values(**values).prefix_with("OR IGNORE"), [params])
+            stmt, refresh = _sqlite_device_refresh(table, params)
+            await self.db.execute(stmt, [refresh])
 
-    now = datetime.now(UTC)
-    params = {
-        "subscription_uuid": subscription_uuid,
-        "hwid": hwid,
-        "device_os": device_os[:256] if device_os else None,
-        "os_version": os_version[:128] if os_version else None,
-        "device_model": device_model[:256] if device_model else None,
-        "created_at": now,
-        "last_used_at": now,
-    }
-    table = cast(Table, SubscriptionHWID.__table__)
-    changed_metadata = {
-        field: params[field]
-        for field in ("device_os", "os_version", "device_model")
-        if existing_device is not None
-        and params[field] is not None
-        and getattr(existing_device, field) != params[field]
-    }
+    async def commit(self) -> None:
+        await self.db.commit()
 
-    if dialect == "postgresql":
-        stmt = pg_insert(table).values(
-            subscription_uuid=bindparam("subscription_uuid"),
-            hwid=bindparam("hwid"),
-            device_os=bindparam("device_os"),
-            os_version=bindparam("os_version"),
-            device_model=bindparam("device_model"),
-            created_at=bindparam("created_at"),
-            last_used_at=bindparam("last_used_at"),
-        )
-        stmt = stmt.on_conflict_do_update(
-            index_elements=["subscription_uuid", "hwid"],
-            set_={"last_used_at": bindparam("last_used_at")},
-        )
-        await db.execute(stmt, [params])
-    elif dialect == "mysql":
-        stmt = mysql_insert(table).values(
-            subscription_uuid=bindparam("subscription_uuid"),
-            hwid=bindparam("hwid"),
-            device_os=bindparam("device_os"),
-            os_version=bindparam("os_version"),
-            device_model=bindparam("device_model"),
-            created_at=bindparam("created_at"),
-            last_used_at=bindparam("last_used_at"),
-        )
-        stmt = stmt.on_duplicate_key_update(last_used_at=stmt.inserted.last_used_at)
-        await db.execute(stmt, [params])
-    else:  # SQLite
-        insert_stmt = (
-            insert(table)
-            .values(
-                subscription_uuid=bindparam("subscription_uuid"),
-                hwid=bindparam("hwid"),
-                device_os=bindparam("device_os"),
-                os_version=bindparam("os_version"),
-                device_model=bindparam("device_model"),
-                created_at=bindparam("created_at"),
-                last_used_at=bindparam("last_used_at"),
-            )
-            .prefix_with("OR IGNORE")
-        )
-        update_stmt = (
-            update(table)
-            .values(last_used_at=bindparam("last_used_at"))
-            .where(table.c.subscription_uuid == bindparam("b_subscription_uuid"), table.c.hwid == bindparam("b_hwid"))
-        )
-        update_params = {
-            "last_used_at": now,
-            "b_subscription_uuid": subscription_uuid,
-            "b_hwid": hwid,
-        }
-        await db.execute(insert_stmt, [params])
-        await db.execute(update_stmt, [update_params])
-
-    event_id = None
-    if changed_metadata:
-        await db.execute(
-            update(table)
-            .where(table.c.subscription_uuid == subscription_uuid, table.c.hwid == hwid)
-            .values(**changed_metadata)
-        )
-    if existing_device is None or changed_metadata:
-        from app.subscription.device_webhook import enqueue_device_event
-
-        event_id = await enqueue_device_event(
-            db,
-            "device.added" if existing_device is None else "device.updated",
-            subscription_uuid,
-            hwid,
-            {field: params[field] for field in ("device_os", "os_version", "device_model")},
-        )
-    await db.commit()
-    if event_id:
-        from app.subscription.device_webhook import dispatch_after_commit
+    @staticmethod
+    def dispatch(event_id: str) -> None:
+        from app.device_webhook_delivery.adapters.runtime import dispatch_after_commit
 
         dispatch_after_commit(event_id)
-    return True
+
+
+def _device_metadata(presented: PresentedDevice) -> dict:
+    return {
+        "device_os": presented.os[:256] if presented.os else None,
+        "os_version": presented.version[:128] if presented.version else None,
+        "device_model": presented.model[:256] if presented.model else None,
+    }
+
+
+def _changed_device_metadata(existing: KnownDevice | None, metadata: dict) -> dict:
+    if existing is None:
+        return {}
+    return {field: value for field, value in metadata.items() if value is not None and getattr(existing, field) != value}
+
+
+def _sqlite_device_refresh(table: Table, params: dict):
+    stmt = (
+        update(table).values(last_used_at=bindparam("last_used_at"))
+        .where(table.c.subscription_uuid == bindparam("b_subscription_uuid"), table.c.hwid == bindparam("b_hwid"))
+    )
+    refresh = {"last_used_at": params["last_used_at"], "b_subscription_uuid": params["subscription_uuid"], "b_hwid": params["hwid"]}
+    return stmt, refresh
 
 
 class _SqlDeviceRemoval:
@@ -211,7 +178,7 @@ class _SqlDeviceRemoval:
         self, event: Literal["device.removed", "device.reset"], hwid: str | None,
         details: dict[str, int] | None = None,
     ) -> str | None:
-        from app.subscription.device_webhook import enqueue_device_event
+        from app.device_webhook_delivery.adapters.runtime import enqueue_device_event
 
         if details is None:
             return await enqueue_device_event(self.db, event, self.uuid, hwid)
@@ -221,7 +188,7 @@ class _SqlDeviceRemoval:
         await self.db.commit()
 
     def dispatch(self, event_id: str) -> None:
-        from app.subscription.device_webhook import dispatch_after_commit
+        from app.device_webhook_delivery.adapters.runtime import dispatch_after_commit
 
         dispatch_after_commit(event_id)
 

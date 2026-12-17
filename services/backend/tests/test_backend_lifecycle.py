@@ -11,11 +11,12 @@ from fastapi.testclient import TestClient
 
 import dashboard
 from app import app_factory
-from app.core import hosts, manager
+from app.core_runtime.adapters import registry as manager
+from app.host_rendering.adapters import runtime as hosts
 from app.lifecycle import Lifecycle
 from app.nats import leader, scheduler_rpc
-from app.notification import queue_manager
-from app.subscription import sub_update_buffer
+from app.notification_delivery.adapters import queue_manager
+from app.subscription_update_history.adapters import runtime as sub_update_buffer
 from config import nats_settings, runtime_settings, server_settings
 
 BACKEND = Path(__file__).resolve().parents[1]

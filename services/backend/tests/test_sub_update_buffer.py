@@ -14,7 +14,7 @@ from sqlalchemy.pool import StaticPool
 from app.db import base
 from app.db.crud.subscription import get_subscriptions_sub_update_list, subscription_update
 from app.db.models import Subscription, SubscriptionUpdate
-from app.subscription import sub_update_buffer
+from app.subscription_update_history.adapters import runtime as sub_update_buffer
 
 
 @pytest.fixture

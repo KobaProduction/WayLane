@@ -9,6 +9,8 @@ HISTORY_LIMIT = 8000
 SERIES_LIMIT = 12
 DEVICE_GROUP_LIMIT = 40
 RECENT_DEVICE_LIMIT = 100
+CATALOG_SUBSCRIPTION_LIMIT = 5000
+CATALOG_NODE_LIMIT = 500
 
 Period = Literal["hour", "day"]
 HistorySource = Literal["node_subscription_usages", "node_usages"]

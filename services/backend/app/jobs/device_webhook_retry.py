@@ -1,7 +1,7 @@
 """Retry due device webhooks via WayLane's existing scheduler leader only."""
 
 from app import scheduler
-from app.subscription.device_webhook import retry_due_device_events
+from app.device_webhook_delivery.adapters.runtime import retry_due_device_events
 from config import runtime_settings
 
 # The normal scheduler-role leadership gates prevent every API worker from

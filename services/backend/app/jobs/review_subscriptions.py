@@ -4,7 +4,7 @@ from datetime import UTC, datetime as dt, timedelta as td
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import notification, scheduler
+from app import scheduler
 from app.db import GetDB
 from app.db.crud.subscription import (
     bulk_create_notification_reminders,
@@ -16,14 +16,15 @@ from app.db.crud.subscription import (
 )
 from app.db.models import ReminderType, Subscription, SubscriptionStatus
 from app.jobs.dependencies import SYSTEM_ADMIN
+from app.notification_delivery.adapters import events as notification
 from app.notification_delivery.application import queue_threshold_reminders
 from app.notification_delivery.domain import ThresholdCandidate, ThresholdKind
-from app.operation import OperatorType
-from app.operation.subscription_management import SubscriptionManagementOperation
+from app.observability.adapters.logging import get_logger
+from app.operator_context.adapters import OperatorType
 from app.settings import webhook_settings
+from app.subscription.adapters.delivery_runtime import nudge_subscription_reconcile
+from app.subscription.adapters.management import SubscriptionManagementOperation
 from app.subscription.application.scheduled_review import apply_scheduled_review
-from app.subscription_delivery import nudge_subscription_reconcile
-from app.utils.logger import get_logger
 from config import job_settings, runtime_settings
 
 logger = get_logger("review-subscriptions")

@@ -10,6 +10,11 @@ depends_on = None
 
 
 def upgrade() -> None:
+    _create_reconcile_state()
+    _create_deferred_retries()
+
+
+def _create_reconcile_state() -> None:
     op.create_table(
         "subscription_reconcile_state",
         sa.Column("id", sa.Integer, primary_key=True, autoincrement=False),
@@ -21,6 +26,9 @@ def upgrade() -> None:
         sa.Column("next_attempt_at", sa.DateTime(timezone=True)),
         sa.CheckConstraint("id = 1", name="single_row"),
     )
+
+
+def _create_deferred_retries() -> None:
     op.create_table(
         "subscription_reconcile_deferred",
         sa.Column("node_uuid", sa.String(36), primary_key=True),

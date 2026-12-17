@@ -6,10 +6,10 @@ from uuid import UUID
 
 from app.db import AsyncSession
 from app.db.models import Subscription
+from app.subscription.adapters.entitlement_config import entitlement_allows_access
+from app.subscription.adapters.external_access import external_commercial_access_granted
 from app.subscription.application.public_access import VerifiedAccount
 from app.subscription.domain.public_access import TechnicalState
-from app.subscription.entitlements import entitlement_allows_access
-from app.subscription.external_access import external_commercial_access_granted
 
 
 class SubscriptionRead(TypedDict):

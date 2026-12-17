@@ -5,24 +5,30 @@ from datetime import UTC, datetime
 
 from sqlalchemy import delete, insert, select, update
 
-from app.core_configs_catalog import repository
-from app.core_configs_catalog.document import encode_source, is_document_source, project_record, read_source
-from app.core_configs_catalog.preset_bindings import compiled_saved_entries
+from app.blazecore_native_gate.adapters import set_native_editor
+from app.blazecore_native_gate.adapters.document import (
+    BlazeDocumentEditorInput,
+    BlazeNativeEditorInput,
+    validate_document_entries,
+)
+from app.blazecore_profile.adapters import document_profile_payload
+from app.blazecore_usage.adapters import lock_running_blaze
+from app.blazecore_xhttp.adapters import decode_xhttp_publications
+from app.core_catalog_fields.domain.codec import project_record
+from app.core_configs_catalog.adapters import repository
+from app.core_configs_catalog.adapters.document import encode_source, is_document_source, read_source
+from app.core_configs_catalog.adapters.preset_bindings import compiled_saved_entries
 from app.db.editor_history import snapshot
 from app.db.models import blazecore_apply_plans as plans, core_editor_history as history
-from app.node_blazecore_access import lock_running_blaze
-from app.node_blazecore_native import BlazeDocumentEditorInput, BlazeNativeEditorInput, validate_document_entries
-from app.node_blazecore_profile import document_profile_payload
-from app.node_blazecore_xhttp_publication import decode_xhttp_publications
-from app.operation.tls_presets import decrypt_private_key, encrypt_private_key
+from app.tls_material.adapters.vault import decrypt_private_key, encrypt_private_key
 
 from .domain import ArchiveDisposition, RevisionKey, active_archive_disposition, owns_rollback_profile
 
 
 class NativeAssignment:
-    def __init__(self, db, native_writer, modern_entries, receipt_lookup, previous_profile):
+    def __init__(self, db, modern_entries, receipt_lookup, previous_profile):
         self.db = db
-        self.native_writer, self.modern_entries = native_writer, modern_entries
+        self.modern_entries = modern_entries
         self.receipt_lookup, self.archive_lookup = receipt_lookup, previous_profile
 
     async def source(self, config_id):
@@ -51,7 +57,7 @@ class NativeAssignment:
         input_type = BlazeDocumentEditorInput if operation else BlazeNativeEditorInput
         body = input_type(expected_generation=key.generation, expected_revision=key.profile_revision,
                           entries=entries, publications=publications)
-        return await self.native_writer(self.db, key.node, body, source_config_id=key.config_id,
+        return await set_native_editor(self.db, key.node, body, source_config_id=key.config_id,
                                         source_config_revision=key.config_revision, operation_id=operation)
 
 

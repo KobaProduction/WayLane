@@ -85,3 +85,24 @@ class AdminUsageCandidate:
     def usage_percentage(self) -> int:
         assert self.data_limit is not None
         return int((self.used_traffic * 100) / self.data_limit)
+
+
+def backlog_limit(configured: int | None, default: int, occupied: int) -> int:
+    """Preserve an explicit limit; otherwise leave room for the existing backlog."""
+    return configured if configured is not None and configured > 0 else max(default, occupied)
+
+
+def has_retry_headroom(occupied: int, capacity: int, *, pending: int = 0) -> bool:
+    """Reserve half the journal for transient copies when checkpoints update."""
+    return occupied + pending < capacity // 2
+
+
+def queue_accepts_message(count: int, max_count: int, occupied: int, capacity: int, size: int) -> bool:
+    """Admission never evicts an already accepted message or reservation."""
+    return count < max_count and occupied + size <= capacity
+
+
+@dataclass(frozen=True)
+class NotificationFlag:
+    category: str
+    event: str

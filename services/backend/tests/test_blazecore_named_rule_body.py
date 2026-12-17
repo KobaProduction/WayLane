@@ -11,10 +11,11 @@ from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.core_configs_catalog import repository
-from app.core_configs_catalog.document import encode_source
-from app.core_configs_catalog.policies import edit_policy, inventory
-from app.core_configs_catalog.routing_rules import change_native_routing_rule, public_native_rule_summaries
+from app.core_catalog_fields.domain.codec import source_record
+from app.core_configs_catalog.adapters import repository
+from app.core_configs_catalog.adapters.document import encode_source
+from app.core_configs_catalog.domain.policies import edit_policy, inventory
+from app.core_configs_catalog.domain.routing_rules import change_native_routing_rule, public_native_rule_summaries
 from app.db.base import Base, get_db
 from app.models.admin import AdminDetails, AdminRoleData
 from app.routers.authentication import get_current
@@ -87,7 +88,8 @@ def test_opaque_body_is_not_editable_or_removable_by_index(protected):
     del data[0]["document_sections"]["rule_sets"]["upstream"]  # No references prevent whole-set deletion.
     assert next(item for item in inventory(data) if item["name"] == "outer")["body_editable"] is False
     with pytest.raises(ValueError, match="Protected"):
-        edit_policy(data, {"operation": "policy_remove", "section": "rule_sets", "name": "outer"})
+        edit_policy(data, {"operation": "policy_remove", "section": "rule_sets", "name": "outer"},
+                    source_record_from_entries=source_record)
     assert rules(data)[2] == protected
 
 

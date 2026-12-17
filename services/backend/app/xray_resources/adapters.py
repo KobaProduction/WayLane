@@ -16,7 +16,8 @@ from app.db.models import (
 )
 from app.db.tls import agent_tls_bindings, tls_presets
 from app.db.xray_desired import compare_write
-from app.node_subscription_desired import ManagedSubscriptionError, _inbound_map, managed_inbound_tags
+from app.xray_admission_projection.adapters import managed_inbound_tags
+from app.xray_admission_projection.domain import ManagedSubscriptionError, _inbound_map
 from app.xray_control.ports import AgentExchange
 from app.xray_resources.application import queue_runtime_refresh
 from app.xray_resources.domain import InvalidResource, Refresh, RefreshCandidate, Snapshot, TargetNode, xray_tls_inbound
@@ -35,7 +36,7 @@ async def node_facing_editor_core_json(db: AsyncSession, core_id: int, public_co
     Desired state persists the public Core Editor projection, never decrypted
     REALITY or VLESS preset keys. The returned object must not be logged.
     """
-    from app.operation.core_presets import hydrate_core_preset_config
+    from app.core_preset_management.adapters.material import hydrate_core_preset_config
 
     hydrated = await hydrate_core_preset_config(db, json.dumps(public_config), core_id)
     config = json.loads(hydrated)
@@ -50,7 +51,7 @@ async def materialize_node_xray_config(db: AsyncSession, node_uuid: str, desired
     Encrypted preset secrets and eligible subscription credentials are
     materialized only in this request scope, never persisted to desired JSON.
     """
-    from app.node_subscription_desired import inject_managed_subscriptions
+    from app.xray_admission_projection.adapters import inject_managed_subscriptions
 
     config = desired["config"]
     if not config:
@@ -62,7 +63,7 @@ async def materialize_node_xray_config(db: AsyncSession, node_uuid: str, desired
 
 async def agent_tls_material(db: AsyncSession, uuid: str) -> list[dict]:
     """Private certificates go only to a caller that authenticated the Agent."""
-    from app.operation.tls_presets import decrypt_private_key
+    from app.tls_material.adapters.vault import decrypt_private_key
 
     rows = (await db.execute(select(
         agent_tls_bindings.c.inbound_tag,

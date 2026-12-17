@@ -73,7 +73,7 @@ assert "app.routers" not in sys.modules
     subprocess.run([sys.executable, "-c", command, RESULT_ADAPTER], cwd=BACKEND,
                    capture_output=True, check=True, timeout=IMPORT_TIMEOUT)
 
-@pytest.mark.parametrize("first", ["app.node_binary_control", "app.routers.node_control_ws"])
+@pytest.mark.parametrize("first", ["app.node_binary_transport.adapters", "app.routers.node_control_ws"])
 def test_wss_private_materialization_has_no_router_dependency(first):
     command = """
 import sys
@@ -81,14 +81,14 @@ from importlib import import_module
 
 first, = sys.argv[1:]
 import_module(first)
-control = import_module("app.node_binary_control")
+control = import_module("app.node_binary_transport.adapters")
 backend = import_module("app.xray_resources.adapters")
 session = control.AgentBinarySession("fixture", "synthetic-only")
 exchange = session._xray_exchange(None)
 assert session._xray_exchange is backend.sql_agent_exchange
 assert exchange.hydrate_desired is backend.materialize_node_xray_config
 assert exchange.read_certificates is backend.agent_tls_material
-if first == "app.node_binary_control":
+if first == "app.node_binary_transport.adapters":
     assert "app.routers" not in sys.modules
 router = import_module("app.routers.node_control_ws")
 assert router.sql_agent_exchange is backend.sql_agent_exchange

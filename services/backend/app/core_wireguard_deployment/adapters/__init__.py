@@ -1,0 +1,121 @@
+from collections.abc import AsyncIterator
+from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED
+from uuid import UUID
+
+from sqlalchemy import false, func, select, text, update
+from sqlalchemy.exc import DBAPIError
+
+from app.core_wireguard_deployment.application import WireGuardPeerReconciliation
+from app.core_wireguard_deployment.domain import DeployedSubnets, InterfaceLayout
+from app.db import AsyncSession
+from app.db.crud.subscription import get_subscriptions_by_uuid_batch
+from app.db.crud.wireguard import reconcile_wireguard_subnets, wg_core_interfaces, wg_core_subnets
+from app.db.models import CoreConfig
+from app.models.core import CoreCreate
+from app.subscription.adapters.delivery_runtime import sync_subscriptions
+
+
+class WireGuardInventoryConflict(Exception):
+    """The database could not safely admit a range on this transaction."""
+
+
+def is_wireguard_write_conflict(error: BaseException) -> bool:
+    if isinstance(error, WireGuardInventoryConflict):
+        return True
+    if not isinstance(error, DBAPIError):
+        return False
+    original = error.orig
+    if (getattr(original, "sqlstate", None) or getattr(original, "pgcode", None)) in {"55P03", "40001", "40P01"}:
+        return True
+    sqlite_code = getattr(original, "sqlite_errorcode", None)
+    if sqlite_code is not None and (sqlite_code & 255) in {SQLITE_BUSY, SQLITE_LOCKED}:
+        return True
+    first = original.args[0] if original.args else None
+    return isinstance(first, int) and first in {1205, 1213, 3572}
+
+
+def wireguard_layout(
+    core: CoreConfig | CoreCreate, *, stored: CoreConfig | None = None,
+) -> InterfaceLayout:
+    if isinstance(core, CoreCreate) and stored is not None:
+        # The actual update excludes None; validate that same persisted projection.
+        core = core.model_copy(update={
+            field: getattr(stored, field)
+            for field in ("type", "exclude_inbound_tags", "fallbacks_inbound_tags")
+            if getattr(core, field) is None
+        })
+    return tuple(tuple(wg_core_subnets(interface)) for interface in wg_core_interfaces(core))
+
+
+async def _bound_postgres_lock_wait(db: AsyncSession) -> None:
+    connection = await db.connection()
+    if await connection.get_isolation_level() != "READ COMMITTED":
+        # A waiting transaction with an older snapshot cannot safely inspect newly inserted ranges.
+        raise WireGuardInventoryConflict
+    configured = await db.scalar(text("SELECT setting::integer FROM pg_settings WHERE name = 'lock_timeout'"))
+    if configured is None:
+        raise WireGuardInventoryConflict
+    if configured == 0 or configured > 3000:
+        await db.execute(select(func.set_config("lock_timeout", "3000ms", True)))
+
+
+class SqlWireGuardSubnetInventory:
+    def __init__(self, db: AsyncSession) -> None:
+        self.db = db
+
+    async def _lock_inventory(self, dialect: str) -> None:
+        if dialect == "sqlite":
+            # Zero rows change, but this promotes the current transaction to a writer.
+            # Do not rollback authorization/admission reads and begin again.
+            table = CoreConfig.__table__
+            await self.db.execute(update(table).where(false()).values(id=table.c.id))
+            return
+        if dialect == "postgresql":
+            await _bound_postgres_lock_wait(self.db)
+        elif dialect not in {"mysql", "mariadb"}:
+            raise WireGuardInventoryConflict
+
+        # The Core-table migration seeds the protected default Core (id 1). Lock
+        # only its PK first, even if the request edits a different Core.
+        owner = await self.db.scalar(select(CoreConfig.id).where(CoreConfig.id == 1).with_for_update())
+        if owner is None:
+            raise WireGuardInventoryConflict
+
+    async def deployed(self, *, exclude_core_id: int | None) -> AsyncIterator[DeployedSubnets]:
+        dialect = self.db.get_bind().dialect.name
+        await self._lock_inventory(dialect)
+        query = select(CoreConfig).order_by(CoreConfig.id)
+        if exclude_core_id is not None:
+            # Do not refresh the edited ORM row and accidentally advance the editor's CAS revision.
+            query = query.where(CoreConfig.id != exclude_core_id)
+        if dialect in {"mysql", "mariadb"}:
+            # Locking read is current even if prior authentication established a repeatable-read snapshot.
+            query = query.with_for_update(read=True)
+        for core in (await self.db.scalars(query.execution_options(populate_existing=True))).all():
+            networks = tuple(network for interface in wireguard_layout(core) for network in interface)
+            if networks:
+                yield DeployedSubnets(core.name, networks)
+
+
+class _SqlWireGuardPeerChanges:
+    def __init__(self, db: AsyncSession) -> None:
+        self.db = db
+
+    async def reconcile_changed_ids(self) -> list[UUID]:
+        return await reconcile_wireguard_subnets(self.db)
+
+    async def commit(self) -> None:
+        await self.db.commit()
+
+
+class _RuntimeWireGuardSubscriptions:
+    def __init__(self, db: AsyncSession) -> None:
+        self.db = db
+
+    async def refresh(self, changed_ids: list[UUID]) -> None:
+        users = await get_subscriptions_by_uuid_batch(self.db, changed_ids, load_admin_role=True)
+        await sync_subscriptions(users)
+
+
+async def reconcile_wireguard_core_change(db: AsyncSession) -> None:
+    await WireGuardPeerReconciliation(_SqlWireGuardPeerChanges(db), _RuntimeWireGuardSubscriptions(db)).execute()

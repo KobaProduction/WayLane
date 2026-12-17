@@ -5,7 +5,7 @@ import hashlib
 import re
 import secrets
 from datetime import UTC, datetime
-from ipaddress import IPv4Address, IPv6Address, ip_address, ip_network
+from ipaddress import IPv4Address, IPv6Address, ip_address
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
@@ -14,24 +14,20 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.wireguard import WireGuardConfig
+from app.awg_control.adapters import validate_awg_config
+from app.blazecore_control.domain.release import BLAZE_MAX_GENERATION
+from app.blazecore_native_gate.adapters import read_native_editor, set_native_editor
+from app.blazecore_native_gate.adapters.document import BlazeNativeEditorInput
 from app.db.base import get_db
 from app.db.models import node_agent_operations, node_agent_registrations
 from app.models.admin import AdminDetails
-from app.node_awg_contract import validate_peer_endpoint
-from app.node_blazecore_contract import BLAZE_MAX_GENERATION, BlazeDesiredInput
-from app.node_blazecore_native import (
-    BlazeNativeEditorInput,
-    read_native_editor,
-    set_native_editor,
-)
-from app.node_blazecore_profile import BlazeProfileInput
-from app.node_image_repositories import valid_pinned_image
-from app.node_operations import NodeOperationInput
-from app.node_registry_settings import RegistryDefault, RegistryDelete, RegistryUpdate
-from app.node_shared_ghcr import SharedGHCRWrite, clear_shared_ghcr, save_shared_ghcr, shared_ghcr_metadata
+from app.models.blazecore_profile import BlazeProfileInput
+from app.models.blazecore_release import BlazeDesiredInput
+from app.models.node_operations import NodeOperationInput
+from app.models.node_registry import RegistryDefault, RegistryDelete, RegistryUpdate, SharedGHCRWrite
+from app.node_oci_settings.adapters import clear_shared_ghcr, save_shared_ghcr, shared_ghcr_metadata
+from app.node_oci_settings.domain.images import valid_pinned_image
 from app.utils import responses
-from app.utils.crypto import validate_wireguard_key
 
 from .authentication import require_permission
 from .node_awg_http import awg_change, awg_control
@@ -308,7 +304,7 @@ async def get_node_lifecycle_operation(
     _: AdminDetails = Depends(require_permission("nodes", "read")),
 ):
     """Sanitized progress for an operator-requested Node release/reconnect."""
-    from app.node_operations import as_dict, expire_stale_node_operation
+    from app.node_lifecycle.adapters import as_dict, expire_stale_node_operation
     if await db.scalar(select(node_agent_registrations.c.node_uuid).where(
         node_agent_registrations.c.node_uuid == str(node_uuid))) is None:
         raise HTTPException(404, "Node not registered")
@@ -555,58 +551,7 @@ class AWGDesiredInput(BaseModel):
     @field_validator("config")
     @classmethod
     def awg_core_config(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
-        import json
-        if value is None:
-            return None
-        if len(json.dumps(value)) > 256_000:
-            raise ValueError("AmneziaWG config exceeds 256 KiB")
-        allowed_keys = {
-            "engine", "interface_name", "private_key", "listen_port", "address",
-            "amnezia", "peers", "public_key", "mtu", "pre_shared_key",
-        }
-        if set(value) - allowed_keys:
-            raise ValueError("unsupported AWG Core configuration fields")
-        if value.get("engine") not in ("amneziawg", "wireguard"):
-            raise ValueError("AWG Core requires an explicit AmneziaWG or plain WireGuard profile")
-        if value["engine"] == "wireguard" and value.get("amnezia") is not None:
-            raise ValueError("plain WireGuard must not contain obfuscation settings")
-        if value.get("pre_shared_key"):
-            raise ValueError("AWG pre-shared keys must be assigned per peer")
-        core = WireGuardConfig(value)
-        if len(core["interface_name"]) > 15 or len(core["address"]) > 16:
-            raise ValueError("AWG interface name or address count exceeds engine limit")
-        if isinstance(core["listen_port"], bool):
-            raise ValueError("AWG listen_port must be an integer")  # noqa: TRY004 -- Pydantic field validator
-        peers = core.get("peers", [])
-        if not isinstance(peers, list) or len(peers) > 2048:
-            raise ValueError("AWG peers must be a bounded list")
-        seen = set()
-        for peer in peers:
-            if not isinstance(peer, dict) or set(peer) - {
-                "public_key", "pre_shared_key", "allowed_ips", "persistent_keepalive_interval", "endpoint"
-            }:
-                raise ValueError("unsupported AWG peer fields")
-            public_key = validate_wireguard_key(peer.get("public_key", ""), "public_key")
-            if public_key in seen:
-                raise ValueError("duplicate AWG peer public key")
-            seen.add(public_key)
-            if peer.get("pre_shared_key"):
-                validate_wireguard_key(peer["pre_shared_key"], "pre_shared_key")
-            allowed = peer.get("allowed_ips")
-            if not isinstance(allowed, list) or not (1 <= len(allowed) <= 64):
-                raise ValueError("AWG peer allowed_ips must contain 1-64 entries")
-            for cidr in allowed:
-                if not isinstance(cidr, str):
-                    raise ValueError("AWG peer CIDR must be a string")  # noqa: TRY004 -- Pydantic field validator
-                ip_network(cidr, strict=False)
-            if "endpoint" in peer:
-                validate_peer_endpoint(peer["endpoint"])
-                if peer["endpoint"] == "":
-                    del peer["endpoint"]
-            keepalive = peer.get("persistent_keepalive_interval", 0)
-            if isinstance(keepalive, bool) or not isinstance(keepalive, int) or not 0 <= keepalive <= 65535:
-                raise ValueError("invalid AWG peer keepalive")
-        return dict(core)
+        return validate_awg_config(value)
 
 
 @node_registry_router.get("/nodes/{node_uuid}/awg")

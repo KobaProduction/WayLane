@@ -9,8 +9,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db.base import Base
 from app.db.models import Subscription, node_agent_xray_managed_inbounds, node_agent_xray_usage_cursors
-from app.node_traffic_reporting import XrayTrafficSample, XrayTrafficSnapshot, record_xray_traffic
 from app.routers.node_registry import create_classic_node
+from app.xray_traffic.adapters import XrayTrafficSample, XrayTrafficSnapshot, record_xray_traffic
 
 
 def test_uuid_only_counters_and_idempotent_retransmission(tmp_path):

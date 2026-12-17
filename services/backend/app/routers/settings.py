@@ -7,10 +7,8 @@ from app.db.crud.settings import (
     write_blazecore_traffic_accounting,
     write_traffic_accounting,
 )
-from app.db.models import Settings
 from app.models.settings import General, SettingsSchema, SettingsUpdate, TrafficAccountingSettings
-from app.operation import OperatorType
-from app.operation.settings import SettingsOperation
+from app.settings_management.adapters import load_general_settings_view, load_settings_view, write_settings_view
 from app.settings_management.domain import (
     WEBHOOK_SECRET_UNCHANGED,
     SubscriptionSettingsOwnedElsewhere,
@@ -20,12 +18,10 @@ from app.utils import responses
 
 from .authentication import require_permission
 
-settings_operator = SettingsOperation(operator_type=OperatorType.API)
 router = APIRouter(tags=["Settings"], prefix="/api/settings", responses={401: responses._401, 403: responses._403})
 
 
-def _public_settings(value: Settings | SettingsSchema) -> SettingsSchema:
-    view = SettingsSchema.model_validate(value)
+def _public_settings(view: SettingsSchema) -> SettingsSchema:
     webhook = view.webhook
     if webhook is None:
         return view
@@ -38,14 +34,14 @@ def _public_settings(value: Settings | SettingsSchema) -> SettingsSchema:
 
 @router.get("", response_model=SettingsSchema, dependencies=[Depends(responses.prevent_credential_caching)])
 async def get_settings(db: AsyncSession = Depends(get_db), _=Depends(require_permission("settings", "read"))):
-    return _public_settings(await settings_operator.get_settings(db))
+    return _public_settings(await load_settings_view(db))
 
 
 @router.get("/general", response_model=General)
 async def get_general_settings(
     db: AsyncSession = Depends(get_db), _=Depends(require_permission("settings", "read_general"))
 ):
-    return await settings_operator.get_general_settings(db)
+    return await load_general_settings_view(db)
 
 
 @router.put(
@@ -59,7 +55,7 @@ async def modify_settings(
     modify: SettingsUpdate, db: AsyncSession = Depends(get_db), _=Depends(require_permission("settings", "update")),
 ):
     try:
-        return _public_settings(await settings_operator.modify_settings(db, modify))
+        return _public_settings(await write_settings_view(db, modify))
     except SubscriptionSettingsOwnedElsewhere as exc:
         raise HTTPException(410, "Use PUT /api/subscription-access for subscription configuration") from exc
     except WebhookSecretUnavailable as exc:

@@ -125,11 +125,11 @@ async def run(args, tools, state):
     os.environ["WAYLANE_TLS_SECRET_KEY"] = Fernet.generate_key().decode()
     from app.db.base import Base, SessionLocal, engine
     from app.db.models import JWT, node_agent_blazecore_desired
-    from app.node_blazecore_contract import BLAZE_STABLE_IMAGE, blaze_pilot_config
+    from app.blazecore_control.domain.release import BLAZE_STABLE_IMAGE, blaze_pilot_config
     from app.routers import node_control_ws, saved_core_configs
     from app.routers.authentication import get_current
     from app.routers.node_registry import create_classic_node
-    from app.utils.jwt import create_admin_token
+    from app.admin_access.adapters.session_tokens import create_admin_token
 
     cert = state / "loopback.crt"
     key = state / "loopback.key"

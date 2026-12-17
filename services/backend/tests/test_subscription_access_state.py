@@ -13,7 +13,7 @@ from app.db import Base
 from app.db.models import Settings
 from app.models.settings import Subscription
 from app.models.subscription_response_policy import Notice, ResponseRule
-from app.operation.subscription_access import read_subscription_access, update_subscription_access
+from app.subscription.adapters.access_http import read_subscription_access, update_subscription_access
 
 
 @pytest.mark.asyncio
@@ -34,8 +34,8 @@ async def test_atomic_subscription_access_configuration_and_conflict(tmp_path):
                             subscription=Subscription.model_validate(seed).model_dump(mode="json")))
             await db.commit()
         with (
-            patch("app.operation.subscription_access.refresh_caches", new_callable=AsyncMock) as cache,
-            patch("app.operation.subscription_access.message_router.publish", new_callable=AsyncMock) as publish,
+            patch("app.subscription.adapters.access_http.refresh_caches", new_callable=AsyncMock) as cache,
+            patch("app.subscription.adapters.access_http.message_router.publish", new_callable=AsyncMock) as publish,
         ):
             async with sessions() as db:
                 original = await read_subscription_access(db)

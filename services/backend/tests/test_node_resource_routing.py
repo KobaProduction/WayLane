@@ -75,7 +75,7 @@ def test_tls_preset_agent_binding_keeps_key_out_of_admin_api(tmp_path, monkeypat
     from cryptography.fernet import Fernet
     from sqlalchemy import insert
     from app.db.tls import tls_presets
-    from app.operation.tls_presets import encrypt_private_key
+    from app.tls_material.adapters.vault import encrypt_private_key
     from app.routers.node_registry import (
         AgentTLSBindingInput, bind_agent_tls, list_agent_tls_bindings,
         revoke,
@@ -138,7 +138,7 @@ def test_tls_preset_registry_targets_and_uuid_wss_delivery(tmp_path, monkeypatch
     from cryptography.fernet import Fernet
     from app.db.models import node_agent_registrations, node_agent_xray_desired
     from app.db.tls import tls_presets
-    from app.operation.tls_presets import encrypt_private_key
+    from app.tls_material.adapters.vault import encrypt_private_key
     from app.routers.node_registry import (
         AgentTLSBindingInput, bind_agent_tls, list_agent_tls_targets,
         apply_agent_tls_preset, revoke,

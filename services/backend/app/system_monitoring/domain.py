@@ -83,3 +83,23 @@ def _heartbeat_is_recent(last_seen_at: datetime | None, cutoff: datetime) -> boo
     if last_seen_at.tzinfo is None:
         return last_seen_at.replace(tzinfo=UTC) >= cutoff
     return last_seen_at.astimezone(UTC) >= cutoff
+
+
+@dataclass
+class MemoryStat:
+    total: int
+    used: int
+    free: int
+
+
+@dataclass
+class CPUStat:
+    cores: int
+    percent: float
+
+
+@dataclass
+class DiskStat:
+    total: int
+    used: int
+    free: int

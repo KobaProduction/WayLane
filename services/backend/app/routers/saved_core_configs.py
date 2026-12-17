@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core_catalog_records.adapters import SqlCatalogRecords, saved_catalog
 from app.core_catalog_records.application import inventory
 from app.core_catalog_records.domain import RecordConflict, RecordNotFound
-from app.core_configs_catalog import application, repository
+from app.core_configs_catalog.adapters import editor as application, repository
 from app.core_editor_draft import adapters as draft_editor
 from app.core_editor_draft.domain import Draft
 from app.db.base import get_db
@@ -1137,7 +1137,7 @@ async def get_blazecore_egress_capabilities(
     config_id: UUID | Literal["new"], db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_permission("cores", "read")),
 ):
-    from app.core_configs_catalog.egress import NATIVE_EGRESS_HOP_TYPES
+    from app.core_configs_catalog.domain.egress import NATIVE_EGRESS_HOP_TYPES
 
     if await repository.saved_row(db, str(config_id)) is None:
         raise HTTPException(404, "Saved BlazeCore configuration does not exist")
@@ -1571,7 +1571,7 @@ async def save_protected_native_json(
     db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
-    from app.core_configs_catalog.native_json_view import NativeJsonEditError
+    from app.core_configs_catalog.adapters.native_json_view import NativeJsonEditError
 
     try:
         return await draft_editor.update_saved_protected_json(
@@ -1611,22 +1611,34 @@ async def save_blazecore_editor_document(
     return await _save_editor_document(str(config_id), body, db)
 
 
+def _editor_change_payloads(body: EditorDocumentInput) -> dict:
+    return {
+        "inbound_changes": [item.model_dump(mode="python") for item in body.inbound_changes],
+        "egress_changes": [_editor_egress_change_payload(item) for item in body.egress_changes],
+        "anti_dpi_changes": [item.model_dump(mode='python') for item in body.anti_dpi_changes],
+        "preset_binding_changes": [item.model_dump(mode='python') for item in body.preset_binding_changes],
+        "entry_changes": [item.model_dump() for item in body.entry_changes],
+        "routing_links": [item.model_dump() for item in body.routing_links],
+        "group_policies": [item.model_dump() for item in body.group_policies],
+        "dns_changes": [item.model_dump() for item in body.dns_changes],
+        "rule_changes": [item.model_dump() for item in body.rule_changes],
+    }
+
+
+def _raise_native_editor_error(exc) -> None:
+    if pointer := getattr(exc, "pointer", None):
+        raise HTTPException(422, {"code": "protected_field", "pointer": pointer}) from exc
+    raise HTTPException(422, str(exc)) from exc
+
+
 async def _save_editor_document(config_id: str, body: EditorDocumentInput, db: AsyncSession):
-    from app.core_configs_catalog.native_json_view import NativeJsonEditError
+    from app.core_configs_catalog.adapters.native_json_view import NativeJsonEditError
 
     try:
         result = await draft_editor.save_draft(db, Draft(
             config_id, body.expected_revision, name=body.name,
             protected_document=body.protected_document,
-            inbound_changes=[item.model_dump(mode="python") for item in body.inbound_changes],
-            egress_changes=[_editor_egress_change_payload(item) for item in body.egress_changes],
-            anti_dpi_changes=[item.model_dump(mode='python') for item in body.anti_dpi_changes],
-            preset_binding_changes=[item.model_dump(mode='python') for item in body.preset_binding_changes],
-            entry_changes=[item.model_dump() for item in body.entry_changes],
-            routing_links=[item.model_dump() for item in body.routing_links],
-            group_policies=[item.model_dump() for item in body.group_policies],
-            dns_changes=[item.model_dump() for item in body.dns_changes],
-            rule_changes=[item.model_dump() for item in body.rule_changes],
+            **_editor_change_payloads(body),
         ))
         return {**result, "editor_format": "json-v1"}
     except IntegrityError:
@@ -1635,9 +1647,7 @@ async def _save_editor_document(config_id: str, body: EditorDocumentInput, db: A
     except application.SavedConfigurationError as exc:
         raise HTTPException(409, str(exc)) from exc
     except NativeJsonEditError as exc:
-        if pointer := getattr(exc, "pointer", None):
-            raise HTTPException(422, {"code": "protected_field", "pointer": pointer}) from exc
-        raise HTTPException(422, str(exc)) from exc
+        _raise_native_editor_error(exc)
     except (ValueError, TypeError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -1648,27 +1658,17 @@ async def preview_blazecore_editor_document(
     db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
-    from app.core_configs_catalog.native_json_view import NativeJsonEditError
+    from app.core_configs_catalog.adapters.native_json_view import NativeJsonEditError
 
     try:
         return await draft_editor.preview_saved_editor_document(
             db, str(config_id), body.expected_revision, protected_document=body.protected_document,
-            inbound_changes=[item.model_dump(mode="python") for item in body.inbound_changes],
-            egress_changes=[_editor_egress_change_payload(item) for item in body.egress_changes],
-            anti_dpi_changes=[item.model_dump(mode='python') for item in body.anti_dpi_changes],
-            preset_binding_changes=[item.model_dump(mode='python') for item in body.preset_binding_changes],
-            entry_changes=[item.model_dump() for item in body.entry_changes],
-            routing_links=[item.model_dump() for item in body.routing_links],
-            group_policies=[item.model_dump() for item in body.group_policies],
-            dns_changes=[item.model_dump() for item in body.dns_changes],
-            rule_changes=[item.model_dump() for item in body.rule_changes],
+            **_editor_change_payloads(body),
         )
     except application.SavedConfigurationError as exc:
         raise HTTPException(409, str(exc)) from exc
     except NativeJsonEditError as exc:
-        if pointer := getattr(exc, "pointer", None):
-            raise HTTPException(422, {"code": "protected_field", "pointer": pointer}) from exc
-        raise HTTPException(422, str(exc)) from exc
+        _raise_native_editor_error(exc)
     except (ValueError, TypeError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -1819,7 +1819,7 @@ async def prepare_assignment(
     _: AdminDetails = Depends(require_permission("nodes", "update_core")),
     __: AdminDetails = Depends(require_permission("cores", "read")),
 ):
-    from app.core_configs_catalog.apply_plan import prepare
+    from app.core_configs_catalog.adapters.apply_plan import prepare
 
     try:
         return await prepare(db, str(config_id), body)
@@ -1833,7 +1833,7 @@ async def read_assignment_plan(
     _: AdminDetails = Depends(require_permission("nodes", "update_core")),
     __: AdminDetails = Depends(require_permission("cores", "read")),
 ):
-    from app.core_configs_catalog.apply_plan import lookup
+    from app.core_configs_catalog.adapters.apply_plan import lookup
 
     return await lookup(db, str(config_id), str(operation_id))
 
@@ -1844,7 +1844,7 @@ async def assign_blazecore_config(
     _: AdminDetails = Depends(require_permission("nodes", "update_core")),
     __: AdminDetails = Depends(require_permission("cores", "read")),
 ):
-    from app.core_configs_catalog.apply_plan import before_assignment
+    from app.core_configs_catalog.adapters.apply_plan import before_assignment
 
     operation = str(body.operation_id) if body.operation_id else None
     if operation is not None:

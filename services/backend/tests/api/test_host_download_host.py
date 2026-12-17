@@ -7,10 +7,10 @@ from types import SimpleNamespace
 import pytest
 from fastapi import status
 
-from app.core import hosts as hosts_module
-from app.core.hosts import host_manager
 from app.db.crud.host import get_hosts
-from app.subscription import config_cache
+from app.host_rendering.adapters import runtime as hosts_module
+from app.host_rendering.adapters.runtime import host_manager
+from app.subscription.adapters import config_cache
 from tests.api import GetTestDB, client
 from tests.api.helpers import auth_headers, create_group, delete_group, unique_name
 

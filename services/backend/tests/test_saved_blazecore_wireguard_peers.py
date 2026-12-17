@@ -10,8 +10,8 @@ from cryptography.fernet import Fernet
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.core_configs_catalog import application, repository
-from app.core_configs_catalog.wireguard import (
+from app.core_configs_catalog.adapters import editor as application, repository
+from app.core_configs_catalog.domain.wireguard import (
     change_wg_peer,
     editable_wg_peers,
     new_wg_listener,

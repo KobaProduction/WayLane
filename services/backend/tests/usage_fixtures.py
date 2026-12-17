@@ -7,9 +7,9 @@ import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from app.admin_access.adapters import role_reconciliation as admin_sync
 from app.db.base import Base
 from app.db.models import AdminRole
-from app.operation import admin_sync
 from config import database_settings
 
 

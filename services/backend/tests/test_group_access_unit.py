@@ -6,7 +6,7 @@ from fastapi import HTTPException
 
 from app.models.admin import AdminDetails, AdminRoleData
 from app.models.admin_role import RoleAccess
-from app.operation import BaseOperation, OperatorType
+from app.operator_context.adapters import BaseOperation, OperatorType
 
 
 def _admin(*, allowed_group_ids: list[int] | None) -> AdminDetails:
@@ -35,7 +35,7 @@ async def test_validate_all_groups_rejects_disallowed_group_id():
     op = BaseOperation(OperatorType.API)
     admin = _admin(allowed_group_ids=[1])
 
-    with patch("app.operation.get_groups_by_ids", new_callable=AsyncMock) as get_groups:
+    with patch("app.operator_context.adapters.get_groups_by_ids", new_callable=AsyncMock) as get_groups:
         with pytest.raises(HTTPException) as exc:
             await op.validate_all_groups(AsyncMock(), _model([1, 2]), admin)
         assert exc.value.status_code == 404
@@ -49,7 +49,7 @@ async def test_validate_all_groups_allows_allowed_group_id():
     admin = _admin(allowed_group_ids=[1])
     groups = [_group(1)]
 
-    with patch("app.operation.get_groups_by_ids", new_callable=AsyncMock, return_value=groups):
+    with patch("app.operator_context.adapters.get_groups_by_ids", new_callable=AsyncMock, return_value=groups):
         result = await op.validate_all_groups(AsyncMock(), _model([1]), admin)
 
     assert [g.id for g in result] == [1]
@@ -61,7 +61,7 @@ async def test_validate_all_groups_grandfathers_existing_disallowed_ids_on_modif
     admin = _admin(allowed_group_ids=[1])
     groups = [_group(1), _group(2)]
 
-    with patch("app.operation.get_groups_by_ids", new_callable=AsyncMock, return_value=groups):
+    with patch("app.operator_context.adapters.get_groups_by_ids", new_callable=AsyncMock, return_value=groups):
         result = await op.validate_all_groups(
             AsyncMock(),
             _model([1, 2]),
@@ -77,7 +77,7 @@ async def test_validate_all_groups_rejects_new_disallowed_id_even_with_grandfath
     op = BaseOperation(OperatorType.API)
     admin = _admin(allowed_group_ids=[1])
 
-    with patch("app.operation.get_groups_by_ids", new_callable=AsyncMock) as get_groups:
+    with patch("app.operator_context.adapters.get_groups_by_ids", new_callable=AsyncMock) as get_groups:
         with pytest.raises(HTTPException) as exc:
             await op.validate_all_groups(
                 AsyncMock(),

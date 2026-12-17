@@ -181,39 +181,32 @@ async def activate_all_disabled_users(db: AsyncSession, admin: Admin | None = No
         db (AsyncSession): Database session.
         admin (Optional[Admin]): Admin to filter users by, if any.
     """
-    unmanaged = false()
-    query_for_active_users = update(Subscription).where(Subscription.status == SubscriptionStatus.disabled, unmanaged)
-    query_for_on_hold_users = update(Subscription).where(
-        and_(
-            Subscription.status == SubscriptionStatus.disabled,
-            Subscription.expire.is_(None),
-            Subscription.on_hold_expire_duration.isnot(None),
-            unmanaged,
-        )
-    )
-    if admin:
-        query_for_active_users = query_for_active_users.where(Subscription.admin_id == admin.id)
-        query_for_on_hold_users = query_for_on_hold_users.where(Subscription.admin_id == admin.id)
-
-    # Back on hold: like an edit, it makes earlier traffic not count as coming online.
-    now = dt.now(UTC)
+    await db.execute(_return_disabled_users_to_hold(admin, dt.now(UTC)))
     await db.execute(
-        query_for_on_hold_users.values(
-            {
-                Subscription.status: SubscriptionStatus.on_hold,
-                Subscription.last_status_change: now,
-                Subscription.edit_at: now,
-            },
-        )
-    )
-    await db.execute(
-        query_for_active_users.values(
+        _disabled_users_update(admin).values(
             {Subscription.status: SubscriptionStatus.active, Subscription.last_status_change: dt.now(UTC)},
         )
     )
-
     await db.commit()
     await db.refresh(admin)
+
+
+def _disabled_users_update(admin: Admin | None, *conditions):
+    query = update(Subscription).where(Subscription.status == SubscriptionStatus.disabled, *conditions, false())
+    return query.where(Subscription.admin_id == admin.id) if admin else query
+
+
+def _return_disabled_users_to_hold(admin: Admin | None, now: dt):
+    # Back on hold: like an edit, it makes earlier traffic not count as coming online.
+    return _disabled_users_update(
+        admin, and_(Subscription.expire.is_(None), Subscription.on_hold_expire_duration.isnot(None))
+    ).values(
+        {
+            Subscription.status: SubscriptionStatus.on_hold,
+            Subscription.last_status_change: now,
+            Subscription.edit_at: now,
+        },
+    )
 
 
 async def count_bulk_expire_targets(db: AsyncSession, bulk_model: BulkSubscription) -> int:
@@ -237,35 +230,36 @@ async def count_bulk_proxy_targets(db: AsyncSession, bulk_model: BulkSubscriptio
 
 def _create_final_filter(bulk_model: BulkSubscriptionFilter, *, include_core_managed: bool = False):
     """Create a comprehensive SQLAlchemy filter condition from a bulk model."""
-    other_conditions = []
-    if bulk_model.status:
-        other_conditions.append(Subscription.status.in_([i.value for i in bulk_model.status]))
-    if bulk_model.expire_after:
-        other_conditions.append(Subscription.expire >= bulk_model.expire_after)
-    if bulk_model.expire_before:
-        other_conditions.append(Subscription.expire <= bulk_model.expire_before)
-    if bulk_model.admins:
-        other_conditions.append(Subscription.admin_id.in_([i for i in bulk_model.admins]))
-    if bulk_model.group_ids:
-        other_conditions.append(Subscription.groups.any(Group.id.in_(bulk_model.group_ids)))
-
-    subscription_uuids = bulk_model.subscriptions or []
-
-    filter_conditions = []
-    if subscription_uuids:
-        filter_conditions.append(_explicit_uuids(Subscription.uuid, subscription_uuids))
-    if other_conditions:
-        filter_conditions.append(and_(*other_conditions))
-
-    if len(filter_conditions) > 1:
-        condition = or_(*filter_conditions)
-    elif filter_conditions:
-        condition = filter_conditions[0]
-    else:
-        condition = true()
+    conditions = _create_bulk_combined_filter(bulk_model)
     if include_core_managed:
-        return condition
-    return and_(condition, false())
+        return conditions
+    return and_(conditions, false())
+
+
+def _create_bulk_combined_filter(bulk_model: BulkSubscriptionFilter):
+    filters = []
+    if bulk_model.subscriptions:
+        filters.append(_explicit_uuids(Subscription.uuid, bulk_model.subscriptions))
+    if other_conditions := _bulk_attribute_conditions(bulk_model):
+        filters.append(and_(*other_conditions))
+    if len(filters) > 1:
+        return or_(*filters)
+    return filters[0] if filters else true()
+
+
+def _bulk_attribute_conditions(bulk_model: BulkSubscriptionFilter):
+    conditions = []
+    if bulk_model.status:
+        conditions.append(Subscription.status.in_([item.value for item in bulk_model.status]))
+    if bulk_model.expire_after:
+        conditions.append(Subscription.expire >= bulk_model.expire_after)
+    if bulk_model.expire_before:
+        conditions.append(Subscription.expire <= bulk_model.expire_before)
+    if bulk_model.admins:
+        conditions.append(Subscription.admin_id.in_(list(bulk_model.admins)))
+    if bulk_model.group_ids:
+        conditions.append(Subscription.groups.any(Group.id.in_(bulk_model.group_ids)))
+    return conditions
 
 
 async def legacy_bulk_scope_contains_core_managed(db: AsyncSession, bulk_model: BulkSubscriptionFilter) -> bool:
@@ -292,46 +286,22 @@ async def update_users_expire(
     Bulk update user expiration dates and return list of Subscription objects where status changed.
     """
     final_filter = _bulk_user_target_filter(bulk_model, "expire", target_ids)
-
-    count_effctive_users = (
-        await db.execute(select(func.count(Subscription.uuid)).where(final_filter))
-    ).scalar_one_or_none() or 0
-    # Get database-specific datetime addition expression
+    count = await _count_eligible_subscriptions(db, final_filter)
     new_expire = get_datetime_add_expression(db, Subscription.expire, bulk_model.amount)
-    current_time = dt.now(UTC)
-
-    # First, get the users that will have status changes BEFORE updating
-    status_change_conditions = or_(
-        and_(new_expire <= current_time, Subscription.status == SubscriptionStatus.active),
-        and_(new_expire > current_time, Subscription.status == SubscriptionStatus.expired),
+    now = dt.now(UTC)
+    cases = _expiration_status_cases(new_expire, now)
+    bounds = _bulk_final_value_bounds(new_expire, minimum, maximum)
+    users = await _apply_bulk_subscription_field(
+        db, final_filter, bounds, {"expire": new_expire}, cases, target_ids
     )
+    return users, count
 
-    # Get IDs of users whose status will change
-    result = await db.execute(select(Subscription.uuid).where(and_(final_filter, status_change_conditions)))
-    status_changed_subscription_uuids = [row[0] for row in result.fetchall()]
 
-    # Perform the update
-    status_cases = [
-        (
-            and_(new_expire <= current_time, Subscription.status == SubscriptionStatus.active),
-            SubscriptionStatus.expired,
-        ),
-        (and_(new_expire > current_time, Subscription.status == SubscriptionStatus.expired), SubscriptionStatus.active),
-    ]
-
-    result = await db.execute(
-        update(Subscription)
-        .where(final_filter, _bulk_final_value_bounds(new_expire, minimum, maximum))
-        .values(expire=new_expire, status=case(*status_cases, else_=Subscription.status))
+def _expiration_status_cases(new_expire, now: dt):
+    return (
+        (and_(new_expire <= now, Subscription.status == SubscriptionStatus.active), SubscriptionStatus.expired),
+        (and_(new_expire > now, Subscription.status == SubscriptionStatus.expired), SubscriptionStatus.active),
     )
-    await _check_bulk_update_count(db, result, target_ids)
-    await db.commit()
-
-    # Return the users whose status changed
-    if status_changed_subscription_uuids:
-        users = await _reload_subscriptions_with_inbounds(db, status_changed_subscription_uuids)
-        return users, count_effctive_users
-    return [], count_effctive_users
 
 
 async def update_users_datalimit(
@@ -346,61 +316,43 @@ async def update_users_datalimit(
     Bulk update user data limits and return list of Subscription objects where status changed.
     """
     final_filter = _bulk_user_target_filter(bulk_model, "data_limit", target_ids)
-
-    count_effctive_users = (
-        await db.execute(select(func.count(Subscription.uuid)).where(final_filter))
-    ).scalar_one_or_none() or 0
-
-    # First, get the users that will have status changes BEFORE updating
-    status_change_conditions = or_(
-        and_(
-            Subscription.data_limit + bulk_model.amount <= Subscription.used_traffic,
-            Subscription.status == SubscriptionStatus.active,
-        ),
-        and_(
-            Subscription.data_limit + bulk_model.amount > Subscription.used_traffic,
-            Subscription.status == SubscriptionStatus.limited,
-        ),
+    count = await _count_eligible_subscriptions(db, final_filter)
+    new_limit = Subscription.data_limit + bulk_model.amount
+    cases = _quota_status_cases(new_limit)
+    bounds = _bulk_final_value_bounds(new_limit, minimum, maximum)
+    users = await _apply_bulk_subscription_field(
+        db, final_filter, bounds, {"data_limit": new_limit}, cases, target_ids
     )
+    return users, count
 
-    # Get IDs of users whose status will change
-    result = await db.execute(select(Subscription.uuid).where(and_(final_filter, status_change_conditions)))
-    status_changed_subscription_uuids = [row[0] for row in result.fetchall()]
 
-    # Perform the update
-    status_cases = [
-        (
-            and_(
-                Subscription.data_limit + bulk_model.amount <= Subscription.used_traffic,
-                Subscription.status == SubscriptionStatus.active,
-            ),
-            SubscriptionStatus.limited,
-        ),
-        (
-            and_(
-                Subscription.data_limit + bulk_model.amount > Subscription.used_traffic,
-                Subscription.status == SubscriptionStatus.limited,
-            ),
-            SubscriptionStatus.active,
-        ),
-    ]
+def _quota_status_cases(new_limit):
+    no_quota_left = and_(new_limit <= Subscription.used_traffic, Subscription.status == SubscriptionStatus.active)
+    quota_restored = and_(new_limit > Subscription.used_traffic, Subscription.status == SubscriptionStatus.limited)
+    return (no_quota_left, SubscriptionStatus.limited), (quota_restored, SubscriptionStatus.active)
 
-    result = await db.execute(
+
+async def _count_eligible_subscriptions(db: AsyncSession, conditions) -> int:
+    result = await db.execute(select(func.count(Subscription.uuid)).where(conditions))
+    return result.scalar_one_or_none() or 0
+
+
+async def _apply_bulk_subscription_field(
+    db: AsyncSession, selection, bounds, values: dict, cases, target_ids: Sequence[UUID] | None
+) -> list[Subscription]:
+    # Capture affected IDs before writing; an unsuccessful guard rolls all changes back.
+    changing = or_(*(predicate for predicate, _ in cases))
+    previous = await db.execute(select(Subscription.uuid).where(and_(selection, changing)))
+    changed_ids = [row[0] for row in previous.fetchall()]
+    stmt = (
         update(Subscription)
-        .where(final_filter, _bulk_final_value_bounds(Subscription.data_limit + bulk_model.amount, minimum, maximum))
-        .values(
-            data_limit=Subscription.data_limit + bulk_model.amount,
-            status=case(*status_cases, else_=Subscription.status),
-        )
+        .where(selection, bounds)
+        .values(**values, status=case(*cases, else_=Subscription.status))
     )
+    result = await db.execute(stmt)
     await _check_bulk_update_count(db, result, target_ids)
     await db.commit()
-
-    # Return the users whose status changed
-    if status_changed_subscription_uuids:
-        users = await _reload_subscriptions_with_inbounds(db, status_changed_subscription_uuids)
-        return users, count_effctive_users
-    return [], count_effctive_users
+    return await _reload_subscriptions_with_inbounds(db, changed_ids) if changed_ids else []
 
 
 async def update_users_proxy_settings(
@@ -410,43 +362,31 @@ async def update_users_proxy_settings(
     Bulk update the `proxy_settings` JSON field for users and return updated rows.
     """
     final_filter = _create_final_filter(bulk_model)
+    result = await db.execute(select(Subscription.uuid).where(final_filter))
+    ids = result.scalars().all()
+    count = len(ids)
+    if not ids:
+        return [], count
 
-    # Capture target IDs without materializing users before the update.
-    select_stmt = select(Subscription.uuid).where(final_filter)
-    result = await db.execute(select_stmt)
-    updated_subscription_uuids = result.scalars().all()
-    count_effctive_users = len(updated_subscription_uuids)
-
-    if not updated_subscription_uuids:
-        return [], count_effctive_users
-
-    dialect = db.bind.dialect.name
-
-    # Prepare the update statement
-    if dialect == "postgresql":
-        proxy_settings_expr = cast(Subscription.proxy_settings, JSONB)
-        if bulk_model.method is not None:
-            proxy_settings_expr = func.jsonb_set(
-                proxy_settings_expr,
-                text("'{shadowsocks,method}'"),
-                cast(f"{bulk_model.method.value}", JSONB),
-                True,
-            )
-    else:
-        proxy_settings_expr = Subscription.proxy_settings
-        if bulk_model.method is not None:
-            proxy_settings_expr = func.json_set(
-                proxy_settings_expr, "$.shadowsocks.method", f"{bulk_model.method.value}"
-            )
-
-    # Perform the update
-    update_stmt = update(Subscription).where(final_filter).values(proxy_settings=proxy_settings_expr)
-    await db.execute(update_stmt)
+    expression = _proxy_settings_expression(db.bind.dialect.name, bulk_model)
+    await db.execute(update(Subscription).where(final_filter).values(proxy_settings=expression))
     await db.commit()
 
-    # Reload the captured targets and preserve their original selection order.
-    refreshed_users = await _reload_subscriptions_with_inbounds(db, updated_subscription_uuids)
-    refreshed_users_map = {user.uuid: user for user in refreshed_users}
-    ordered_refreshed_users = [refreshed_users_map[uid] for uid in updated_subscription_uuids if uid in refreshed_users_map]
+    # Reload only captured targets, preserving the original selection order.
+    users = await _reload_subscriptions_with_inbounds(db, ids)
+    by_uuid = {user.uuid: user for user in users}
+    return [by_uuid[uid] for uid in ids if uid in by_uuid], count
 
-    return ordered_refreshed_users, count_effctive_users
+
+def _proxy_settings_expression(dialect: str, bulk_model: BulkSubscriptionsProxy):
+    proxy_settings = Subscription.proxy_settings
+    if dialect == "postgresql":
+        proxy_settings = cast(proxy_settings, JSONB)
+        if bulk_model.method is None:
+            return proxy_settings
+        return func.jsonb_set(
+            proxy_settings, text("'{shadowsocks,method}'"), cast(f"{bulk_model.method.value}", JSONB), True
+        )
+    if bulk_model.method is None:
+        return proxy_settings
+    return func.json_set(proxy_settings, "$.shadowsocks.method", f"{bulk_model.method.value}")

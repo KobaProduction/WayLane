@@ -21,7 +21,7 @@ from app.routers.node_registry import (
     set_desired_xray,
     sync_xray_inbound_users,
 )
-from app.routers.xray_inbound_users import replace_inbound_users
+from app.xray_inbound_accounts.domain import replace_inbound_users
 
 
 def baseline():

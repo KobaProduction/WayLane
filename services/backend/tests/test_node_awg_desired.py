@@ -10,12 +10,12 @@ from pydantic import ValidationError
 from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app import node_binary_control as control
+from app.awg_control.domain.endpoint import AWG_ENDPOINT_CAPABILITY
+from app.core_runtime.adapters.keypair import generate_wireguard_keypair
 from app.db.base import Base
 from app.db.models import node_agent_awg_desired, node_agent_registrations, node_agent_xray_desired
-from app.node_awg_contract import AWG_ENDPOINT_CAPABILITY
+from app.node_binary_transport import adapters as control
 from app.routers.node_registry import AWGDesiredInput, get_desired_awg, set_desired_awg
-from app.utils.crypto import generate_wireguard_keypair
 
 
 def sample_config():

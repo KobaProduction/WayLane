@@ -8,7 +8,7 @@ from app.db.base import begin_immediate_if_sqlite
 from app.db.models import node_agent_awg_desired, node_agent_blazecore_desired, node_agent_xray_desired
 from app.db.xray_desired import compare_write
 from app.node_core_results.domain import Current
-from app.node_events import append_node_event
+from app.node_event_history.adapters import append_node_event
 
 TABLES = {"xray": node_agent_xray_desired, "awg": node_agent_awg_desired, "blazecore": node_agent_blazecore_desired}
 

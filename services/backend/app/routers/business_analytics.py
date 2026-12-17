@@ -11,11 +11,11 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.business_analytics.adapters import SqlAnalyticsReports
 from app.business_analytics.application import (
+    read_catalog,
     read_device_summary,
     read_node_history,
     read_usage_matrix,
@@ -31,7 +31,6 @@ from app.business_analytics.domain import (
     traffic_filters,
 )
 from app.db import get_db
-from app.db.models import Node, Subscription
 from app.models.admin import AdminDetails
 
 from .authentication import require_owner
@@ -57,30 +56,7 @@ async def catalog(
     _: AdminDetails = Depends(require_owner),
 ):
     """Read-only subscription/node discovery without exposing technical account IDs."""
-    subscription_rows = (
-        await db.execute(
-            select(Subscription.uuid, Subscription.status, Subscription.online_at)
-            .order_by(Subscription.uuid)
-            .limit(5000)
-        )
-    ).all()
-    node_rows = (
-        await db.execute(select(Node.id, Node.name, Node.status, Node.core_config_id).order_by(Node.name).limit(500))
-    ).all()
-    return {
-        "subscriptions": [
-            {
-                "uuid": str(u.uuid),
-                "status": u.status.value,
-                "online_at": u.online_at.isoformat() if u.online_at else None,
-            }
-            for u in subscription_rows
-        ],
-        "nodes": [
-            {"id": n.id, "name": n.name, "status": n.status.value, "core_id": n.core_config_id} for n in node_rows
-        ],
-        "catalog_truncated": len(subscription_rows) == 5000 or len(node_rows) == 500,
-    }
+    return await read_catalog(SqlAnalyticsReports(db))
 
 
 @router.get("/matrix")

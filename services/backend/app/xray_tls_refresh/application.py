@@ -34,13 +34,7 @@ class XrayCertificateRefresh:
         if target is None or target.stopped:
             await self.store.retire_all(node)
             return False
-        remaining = await self.store.still_bound(node, [item.preset for item in items])
-        active = []
-        for item in items:
-            if item.preset in remaining:
-                active.append(item)
-            else:
-                await self.store.retire(node, item.preset)
+        active = await self._still_bound_intents(node, items)
         if not active:
             return False
         if not target.busy and await self.store.queue(node, target):
@@ -50,3 +44,13 @@ class XrayCertificateRefresh:
         for item in active:
             await self.store.backoff(node, item, retry_at(now, item.attempts + 1))
         return False
+
+    async def _still_bound_intents(self, node: str, items):
+        remaining = await self.store.still_bound(node, [item.preset for item in items])
+        active = []
+        for item in items:
+            if item.preset in remaining:
+                active.append(item)
+            else:
+                await self.store.retire(node, item.preset)
+        return active

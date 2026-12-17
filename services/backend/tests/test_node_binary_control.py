@@ -11,9 +11,9 @@ from sqlalchemy.exc import DBAPIError, OperationalError, TimeoutError as SQLAlch
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from starlette.websockets import WebSocketDisconnect
 
-from app import node_binary_control as control
 from app.db.base import Base
 from app.db.models import node_agent_registrations, node_agent_xray_desired
+from app.node_binary_transport import adapters as control
 from app.routers.node_control_ws import router as ws_router
 
 NODE_UUID="0192b532-184f-41bc-9952-78e15b14cc55"

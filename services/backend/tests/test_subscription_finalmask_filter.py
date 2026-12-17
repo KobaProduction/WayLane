@@ -7,12 +7,12 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from pydantic import ValidationError
 
-from app.core.hosts import HostManager, _prepare_subscription_inbound_data
-from app.core.xray import XRayConfig
+from app.core_runtime.adapters.xray import XRayConfig
+from app.host_rendering.adapters.runtime import HostManager, _prepare_subscription_inbound_data
 from app.models.host import BaseHost, FinalMask
 from app.models.subscription import SubscriptionInboundData
-from app.subscription.links import StandardLinks
-from app.subscription.xray import XrayConfiguration
+from app.subscription.adapters.renderers.links import StandardLinks
+from app.subscription.adapters.renderers.xray import XrayConfiguration
 
 USER_ID = "11111111-1111-1111-1111-111111111111"
 
@@ -47,7 +47,7 @@ def inbound_finalmask(monkeypatch: pytest.MonkeyPatch):
 
     def use(finalmask: dict) -> dict:
         inbound = _xray_inbound(finalmask)
-        monkeypatch.setattr("app.core.hosts.core_manager.get_inbound_by_tag", AsyncMock(return_value=inbound))
+        monkeypatch.setattr("app.host_rendering.adapters.runtime.core_manager.get_inbound_by_tag", AsyncMock(return_value=inbound))
         return inbound
 
     return use

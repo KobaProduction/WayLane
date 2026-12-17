@@ -20,7 +20,7 @@ from app.db.models import (
     SubscriptionUsageResetLogs,
     subscriptions_groups_association,
 )
-from app.operation.subscription import SubscriptionOperation
+from app.subscription.adapters.public_feed import SubscriptionOperation
 
 
 @pytest.fixture
@@ -54,7 +54,7 @@ async def test_slim_user_fetch_skips_heavy_relations(db_session, monkeypatch):
 
     from app.subscription.public_url import issue_public_subscription_url
 
-    monkeypatch.setattr("app.subscription.identity.get_secret_key", AsyncMock(return_value="local-fixture"))
+    monkeypatch.setattr("app.subscription.adapters.identity.get_secret_key", AsyncMock(return_value="local-fixture"))
     session, subscription_uuid, _engine = db_session
     user = await get_subscription_by_uuid(
         session,
@@ -113,10 +113,10 @@ async def test_validated_subscription_uses_lifetime_expression(db_session, monke
     from app.models.settings import Subscription as SubscriptionSettings
 
     monkeypatch.setattr(
-        "app.operation.subscription_management.subscription_settings",
+        "app.subscription.adapters.management.subscription_settings",
         AsyncMock(return_value=SubscriptionSettings(url_prefix="https://subscriptions.example.org", rules=[])),
     )
-    monkeypatch.setattr("app.subscription.identity.get_secret_key", AsyncMock(return_value="local-fixture"))
+    monkeypatch.setattr("app.subscription.adapters.identity.get_secret_key", AsyncMock(return_value="local-fixture"))
     session, subscription_uuid, _engine = db_session
     db_user = await get_subscription_by_uuid(
         session,

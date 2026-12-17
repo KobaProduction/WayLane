@@ -41,8 +41,9 @@ from app.db.models import (
 from app.models.proxy import ProxyTable
 from app.models.settings import HWIDSettings
 from app.models.subscription_models import BulkSubscriptionsApplyTemplate, SubscriptionModify
-from app.operation import OperatorType, subscription_management as subscription_operation
-from app.operation.subscription_management import SubscriptionManagementOperation
+from app.operator_context.adapters import OperatorType
+from app.subscription.adapters import management as subscription_operation
+from app.subscription.adapters.management import SubscriptionManagementOperation
 from tests.usage_fixtures import session_factory  # noqa: F401
 
 

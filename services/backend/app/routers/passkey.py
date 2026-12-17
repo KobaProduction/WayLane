@@ -39,6 +39,7 @@ from webauthn.helpers.structs import (
 )
 
 from app.admin_access.adapters.passkeys import SQLPasskeyRemoval
+from app.admin_access.adapters.session_tokens import create_admin_token
 from app.admin_access.application.passkeys import authenticate_passkey, register_passkey, remove_passkey
 from app.admin_access.domain.passkeys import (
     PasskeyAccessDenied,
@@ -53,7 +54,6 @@ from app.db import AsyncSession, get_db
 from app.db.models import Admin, AdminPasskey, AdminStatus, PasskeyChallenge
 from app.models.admin import AdminDetails, Token
 from app.operation.permissions import PermissionDenied, enforce_permission, enforce_scope
-from app.utils.jwt import create_admin_token
 from app.utils.responses import prevent_credential_caching
 
 from .authentication import get_current, get_current_session
@@ -177,49 +177,42 @@ async def delete_passkey(passkey_id: int, admin: AdminDetails = Depends(get_curr
     return await _remove_passkey_http(db, admin, passkey_id)
 
 
+def _browser_host_and_origin(request: Request) -> tuple[str, str]:
+    # The browser Origin is authoritative when a reverse proxy changes the apparent host.
+    origin = request.headers.get("origin", "").strip().rstrip("/")
+    if origin:
+        host = urlsplit(origin).hostname
+        if not host:
+            raise HTTPException(status_code=500, detail="Origin must be a valid browser origin")
+        return host, origin
+    scheme = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip()
+    forwarded_host = request.headers.get("x-forwarded-host", request.url.netloc).split(",")[0].strip()
+    origin = f"{scheme}://{forwarded_host}".rstrip("/")
+    host = urlsplit(origin).hostname
+    if not host:
+        raise HTTPException(status_code=500, detail="Could not determine passkey relying-party host")
+    return host, origin
+
+
+def _configured_passkey_rp_id(origin: str, rp_id: str) -> str:
+    if not origin:
+        return rp_id
+    host = urlsplit(origin).hostname
+    if not host:
+        raise HTTPException(status_code=500, detail="PASSKEY_ORIGIN must be a valid origin")
+    return rp_id or host
+
+
 def _rp_config(request: Request) -> tuple[str, str]:
     from config import auth_settings
 
-    # The browser's Origin header is the most reliable source when the API is
-    # behind a proxy or the dashboard is opened through a different hostname.
-    # WebAuthn requires the RP ID to be the current host or one of its suffixes.
-    browser_origin = request.headers.get("origin", "").strip().rstrip("/")
-    if browser_origin:
-        browser_parsed = urlsplit(browser_origin)
-        browser_host = browser_parsed.hostname
-        if not browser_host:
-            raise HTTPException(status_code=500, detail="Origin must be a valid browser origin")
-        current_origin = browser_origin
-    else:
-        scheme = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip()
-        host = request.headers.get("x-forwarded-host", request.url.netloc).split(",")[0].strip()
-        current_origin = f"{scheme}://{host}".rstrip("/")
-        browser_parsed = urlsplit(current_origin)
-        browser_host = browser_parsed.hostname
-
-    if not browser_host:
-        raise HTTPException(status_code=500, detail="Could not determine passkey relying-party host")
-
-    configured_origin = auth_settings.passkey_origin.strip().rstrip("/")
-    configured_rp_id = auth_settings.passkey_rp_id.strip()
-    if configured_origin:
-        configured_parsed = urlsplit(configured_origin)
-        configured_host = configured_parsed.hostname
-        if not configured_host:
-            raise HTTPException(status_code=500, detail="PASSKEY_ORIGIN must be a valid origin")
-
-        configured_rp_id = configured_rp_id or configured_host
-
-    if configured_rp_id:
-        matches_current_host = browser_host == configured_rp_id or browser_host.endswith(f".{configured_rp_id}")
-        if matches_current_host:
-            # The RP ID may be shared by subdomains, but verification must use
-            # the exact origin from which the dashboard was opened.
-            return configured_rp_id, current_origin
-
-    # A configured origin for another deployment must not be sent to the
-    # browser. Fall back to the actual dashboard host so local/IP deployments
-    # and alternate reverse-proxy domains can register passkeys correctly.
+    browser_host, current_origin = _browser_host_and_origin(request)
+    configured = _configured_passkey_rp_id(
+        auth_settings.passkey_origin.strip().rstrip("/"), auth_settings.passkey_rp_id.strip(),
+    )
+    if configured and (browser_host == configured or browser_host.endswith(f".{configured}")):
+        # Verification still uses the exact origin even when the RP ID is shared.
+        return configured, current_origin
     return browser_host, current_origin
 
 
@@ -252,34 +245,33 @@ async def _consume_challenge(db: AsyncSession, challenge: bytes, kind: str, admi
     await db.commit()
 
 
+async def _named_login_account(db: AsyncSession, username: str):
+    admin = (await db.execute(select(Admin).where(Admin.username == username))).scalar_one_or_none()
+    try:
+        require_passkey_account(_account_fact(admin))
+    except PasskeyLoginDenied as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+    passkeys = (await db.execute(select(AdminPasskey).where(AdminPasskey.admin_id == admin.id))).scalars().all()
+    if not passkeys:
+        raise HTTPException(status_code=404, detail="No passkey is registered for this account")
+    return admin.id, passkeys
+
+
 @router.post("/login/options")
 async def passkey_login_options(body: PasskeyOptionsRequest, request: Request, db: AsyncSession = Depends(get_db)):
     username = body.username.strip() if body.username else None
-    admin = None
-    passkeys = []
-    if username:
-        admin = (await db.execute(select(Admin).where(Admin.username == username))).scalar_one_or_none()
-        try:
-            require_passkey_account(_account_fact(admin))
-        except PasskeyLoginDenied as exc:
-            raise HTTPException(status_code=401, detail=str(exc)) from exc
-
-        passkeys = (await db.execute(select(AdminPasskey).where(AdminPasskey.admin_id == admin.id))).scalars().all()
-        if not passkeys:
-            raise HTTPException(status_code=404, detail="No passkey is registered for this account")
+    # A discoverable credential leaves the challenge unscoped until verification.
+    admin_id, passkeys = await _named_login_account(db, username) if username else (None, None)
     rp_id, _ = _rp_config(request)
     challenge = secrets.token_bytes(32)
     options = generate_authentication_options(
         rp_id=rp_id,
         challenge=challenge,
-        allow_credentials=(
-            [PublicKeyCredentialDescriptor(id=key.credential_id) for key in passkeys] if username else None
-        ),
+        allow_credentials=[PublicKeyCredentialDescriptor(id=key.credential_id) for key in passkeys] if username else None,
         user_verification=UserVerificationRequirement.PREFERRED,
     )
-    # A blank username uses a discoverable credential, so keep the challenge
-    # unscoped until the credential identifies the admin during verification.
-    await _save_challenge(db, challenge, "login", admin.id if admin else None)
+    await _save_challenge(db, challenge, "login", admin_id)
     return json.loads(options_to_json(options))
 
 
@@ -353,6 +345,22 @@ async def passkey_login_verify(body: PasskeyAuthenticationRequest, request: Requ
         raise HTTPException(status_code=401, detail=str(exc)) from exc
 
 
+def _registration_options(rp_id: str, account: Admin, existing, challenge: bytes):
+    return generate_registration_options(
+        rp_id=rp_id,
+        rp_name="WayLane",
+        user_name=account.username,
+        user_id=str(account.id).encode(),
+        user_display_name=account.username,
+        challenge=challenge,
+        authenticator_selection=AuthenticatorSelectionCriteria(
+            resident_key=ResidentKeyRequirement.REQUIRED,
+            user_verification=UserVerificationRequirement.PREFERRED,
+        ),
+        exclude_credentials=[PublicKeyCredentialDescriptor(id=key.credential_id) for key in existing],
+    )
+
+
 @router.post("/register/options")
 async def passkey_register_options(
     request: Request, admin: AdminDetails = Depends(get_current_session), db: AsyncSession = Depends(get_db)
@@ -363,19 +371,7 @@ async def passkey_register_options(
     rp_id, _ = _rp_config(request)
     existing = (await db.execute(select(AdminPasskey).where(AdminPasskey.admin_id == db_admin.id))).scalars().all()
     challenge = secrets.token_bytes(32)
-    options = generate_registration_options(
-        rp_id=rp_id,
-        rp_name="WayLane",
-        user_name=db_admin.username,
-        user_id=str(db_admin.id).encode(),
-        user_display_name=db_admin.username,
-        challenge=challenge,
-        authenticator_selection=AuthenticatorSelectionCriteria(
-            resident_key=ResidentKeyRequirement.REQUIRED,
-            user_verification=UserVerificationRequirement.PREFERRED,
-        ),
-        exclude_credentials=[PublicKeyCredentialDescriptor(id=key.credential_id) for key in existing],
-    )
+    options = _registration_options(rp_id, db_admin, existing, challenge)
     await _save_challenge(db, challenge, "register", db_admin.id)
     return json.loads(options_to_json(options))
 

@@ -7,7 +7,7 @@ import pytest
 
 from app import _scheduler_instance as scheduler_runtime
 from app.nats import leader
-from app.notification.nats_queue import NotificationDelivery
+from app.notification_delivery.adapters.nats_queue import NotificationDelivery
 from app.scheduler_shutdown import drain_owned_webhooks, finish_until
 
 

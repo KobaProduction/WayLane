@@ -14,7 +14,7 @@ from sqlalchemy import create_engine, insert, inspect, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app import node_binary_control as control
+from app.node_binary_transport import adapters as control
 from app.db.base import Base
 from app.db.crud.settings import write_blazecore_traffic_accounting
 from app.db.models import (
@@ -31,7 +31,7 @@ from app.db.models import (
 )
 from app.db.subscription_reconcile import subscription_reconcile_state
 from app.models.settings import TrafficAccountingSettings
-from app.node_blazecore_access import (
+from app.blazecore_usage.adapters import (
     BLAZE_ACCESS_CAPABILITY,
     LEASE_SECONDS,
     BlazeAccessReport,
@@ -39,14 +39,8 @@ from app.node_blazecore_access import (
     record_blaze_report,
     remember_issued_grants,
 )
-from app.node_blazecore_contract import (
-    BLAZE_CAPABILITY,
-    BLAZE_CORE_ID,
-    BLAZE_MANAGEMENT_CAPABILITY,
-    BLAZE_STABLE_IMAGE,
-    BlazeDesiredInput,
-    blaze_pilot_config,
-)
+from app.blazecore_control.domain.release import BLAZE_CAPABILITY, BLAZE_CORE_ID, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_STABLE_IMAGE, blaze_pilot_config
+from app.models.blazecore_release import BlazeDesiredInput
 from app.routers.node_registry import (
     BlazeGroupInput,
     get_blazecore_access,

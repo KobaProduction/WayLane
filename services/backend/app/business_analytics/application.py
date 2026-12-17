@@ -1,4 +1,6 @@
 from .domain import (
+    CATALOG_NODE_LIMIT,
+    CATALOG_SUBSCRIPTION_LIMIT,
     DEVICE_GROUP_LIMIT,
     HISTORY_LIMIT,
     MATRIX_LIMIT,
@@ -9,7 +11,7 @@ from .domain import (
     ReportWindow,
     SeriesPlan,
 )
-from .ports import AnalyticsReportsReader
+from .ports import AnalyticsCatalogReader, AnalyticsReportsReader
 
 
 async def read_usage_matrix(reader: AnalyticsReportsReader, plan: MatrixPlan) -> dict[str, object]:
@@ -59,4 +61,16 @@ async def read_usage_series(reader: AnalyticsReportsReader, plan: SeriesPlan) ->
         "rows": rows[:HISTORY_LIMIT],
         "truncated": len(rows) > HISTORY_LIMIT,
         "direction_available": False,
+    }
+
+
+async def read_catalog(reader: AnalyticsCatalogReader) -> dict[str, object]:
+    subscriptions = await reader.catalog_subscriptions(CATALOG_SUBSCRIPTION_LIMIT)
+    nodes = await reader.catalog_nodes(CATALOG_NODE_LIMIT)
+    return {
+        "subscriptions": subscriptions,
+        "nodes": nodes,
+        "catalog_truncated": (
+            len(subscriptions) == CATALOG_SUBSCRIPTION_LIMIT or len(nodes) == CATALOG_NODE_LIMIT
+        ),
     }

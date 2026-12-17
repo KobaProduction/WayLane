@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends
+import asyncio
+
+from fastapi import APIRouter, Depends, HTTPException
 
 from app.db import AsyncSession, get_db
 from app.db.crud.wireguard import get_subnet_usage
@@ -11,14 +13,26 @@ from app.models.system import (
     WireGuardSubnetUsage,
     WorkersHealth,
 )
-from app.operation import OperatorType
-from app.operation.system import SystemOperation
+from app.system_monitoring.adapters import (
+    read_inbound_details,
+    read_inbound_names,
+    read_resource_view,
+    read_subscription_view,
+    read_workers_view,
+)
+from app.system_monitoring.application import MetricsAdminNotFoundError
 from app.utils import responses
 
 from .authentication import require_permission
 
-system_operator = SystemOperation(operator_type=OperatorType.API)
 router = APIRouter(tags=["System"], prefix="/api", responses={401: responses._401})
+
+
+async def _subscription_view_or_404(db: AsyncSession, admin: AdminDetails, username: str | None):
+    try:
+        return await read_subscription_view(db, admin, username)
+    except MetricsAdminNotFoundError:
+        raise HTTPException(status_code=404, detail="Admin not found") from None
 
 
 @router.get("/system", response_model=SystemStats)
@@ -28,7 +42,10 @@ async def get_system_stats(
     admin: AdminDetails = Depends(require_permission("system", "read")),
 ):
     """Fetch system stats including memory, CPU, disk, and subscription metrics."""
-    return await system_operator.get_system_stats(db, admin=admin, admin_username=admin_username)
+    resource, subscriptions = await asyncio.gather(
+        read_resource_view(), _subscription_view_or_404(db, admin, admin_username),
+    )
+    return SystemStats(**resource.model_dump(), **subscriptions.model_dump())
 
 
 @router.get("/system/resources", response_model=SystemResourceStats)
@@ -36,7 +53,7 @@ async def get_system_resource_stats(
     _: AdminDetails = Depends(require_permission("system", "read")),
 ):
     """Fetch system resource stats without subscription metrics."""
-    return await system_operator.get_system_resource_stats()
+    return await read_resource_view()
 
 
 @router.get("/system/subscriptions", response_model=SystemSubscriptionsStats)
@@ -46,19 +63,19 @@ async def get_system_subscriptions_stats(
     admin: AdminDetails = Depends(require_permission("subscriptions", "read")),
 ):
     """Fetch subscription stats and traffic metrics without system resource stats."""
-    return await system_operator.get_system_subscriptions_stats(db, admin=admin, admin_username=admin_username)
+    return await _subscription_view_or_404(db, admin, admin_username)
 
 
 @router.get("/inbounds", response_model=list[str])
 async def get_inbounds(_: AdminDetails = Depends(require_permission("system", "read"))):
     """Retrieve inbound configurations grouped by protocol."""
-    return await system_operator.get_inbounds()
+    return await read_inbound_names()
 
 
 @router.get("/inbounds/details", response_model=list[InboundSummary])
 async def get_inbound_details(_: AdminDetails = Depends(require_permission("system", "read"))):
     """Retrieve lightweight inbound metadata for dashboard forms."""
-    return await system_operator.get_inbound_details()
+    return await read_inbound_details()
 
 
 @router.get("/wireguard/subnets", response_model=list[WireGuardSubnetUsage])
@@ -80,4 +97,4 @@ async def get_workers_health(
     A Node heartbeat is not a Node RPC health check; stale/absent heartbeat
     cannot be reported as a healthy live transport.
     """
-    return await system_operator.get_workers_health(db)
+    return await read_workers_view(db)

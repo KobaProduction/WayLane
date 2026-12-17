@@ -1,17 +1,78 @@
-from fastapi import APIRouter, Depends, status
+from contextlib import asynccontextmanager
+
+from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.db import AsyncSession, get_db
+from app.host_catalog.adapters import (
+    HostInputSnapshot,
+    RuntimeHostWrites,
+    SqlHostDeletion,
+    SqlHostEditing,
+    SqlHostStatus,
+    draft_from_input,
+    read_host,
+    read_hosts,
+)
+from app.host_catalog.application import HostDeletion, HostEditing, HostStatusChanges
+from app.host_catalog.domain import (
+    DownloadHostMissing,
+    EmptyHostSelection,
+    HostEditRejected,
+    HostMissing,
+    HostStillReferenced,
+    HostTemplateMissing,
+)
 from app.models.admin import AdminDetails
 from app.models.host import BaseHost, BulkHostsActionResponse, BulkHostSelection, CreateHost, RemoveHostsResponse
-from app.operation import OperatorType
-from app.operation.host import HostOperation
 from app.utils import responses
 
 from .authentication import require_permission
 from .dependencies import get_host_list_query
+from .inbound_validation import require_runtime_inbounds
 
-host_operator = HostOperation(operator_type=OperatorType.API)
 router = APIRouter(tags=["Host"], prefix="/api/host", responses={401: responses._401, 403: responses._403})
+
+
+@asynccontextmanager
+async def _host_request(db: AsyncSession):
+    try:
+        yield
+    except HostMissing as exc:
+        raise HTTPException(404, "Host not found") from exc
+    except HostTemplateMissing as exc:
+        raise HTTPException(404, "Client template not found") from exc
+    except EmptyHostSelection as exc:
+        raise HTTPException(400, "Host selection cannot be empty") from exc
+    except (DownloadHostMissing, HostEditRejected, HostStillReferenced) as exc:
+        await db.rollback()
+        raise HTTPException(_host_write_status(exc), str(exc)) from exc
+
+
+def _host_write_status(exc: DownloadHostMissing | HostEditRejected | HostStillReferenced) -> int:
+    if isinstance(exc, DownloadHostMissing):
+        return 404
+    return 409 if isinstance(exc, HostStillReferenced) else 400
+
+
+def _host_editor(db: AsyncSession, admin: AdminDetails) -> tuple[HostEditing[HostInputSnapshot], RuntimeHostWrites]:
+    store = SqlHostEditing(db, require_runtime_inbounds)
+    effects = RuntimeHostWrites(db, admin.username, store.row_for_effects)
+    return HostEditing(store, effects), effects
+
+
+def _host_deletion(db: AsyncSession, admin: AdminDetails) -> HostDeletion:
+    store = SqlHostDeletion(db)
+    return HostDeletion(store, RuntimeHostWrites(db, admin.username, lambda host_id: store.rows[host_id]))
+
+
+async def _bulk_host_status(
+    db: AsyncSession, bulk: BulkHostSelection, admin: AdminDetails, *, disabled: bool
+) -> BulkHostsActionResponse:
+    store = SqlHostStatus(db)
+    effects = RuntimeHostWrites(db, admin.username, lambda host_id: store.rows[host_id])
+    async with _host_request(db):
+        changed = await HostStatusChanges(store, effects).set_disabled(list(bulk.ids), is_disabled=disabled)
+    return BulkHostsActionResponse(hosts=[str(host_id) for host_id in changed], count=len(changed))
 
 
 @router.get("/{host_id}", response_model=BaseHost)
@@ -21,7 +82,10 @@ async def get_host(
     """
     get host by **id**
     """
-    return await host_operator.get_host(db=db, host_id=host_id)
+    view = await read_host(db, host_id)
+    if view is None:
+        raise HTTPException(404, "Host not found")
+    return view
 
 
 @router.get("s", response_model=list[BaseHost])
@@ -33,7 +97,7 @@ async def get_hosts(
     """
     Get proxy hosts.
     """
-    return await host_operator.get_hosts(db=db, query=query)
+    return await read_hosts(db, query)
 
 
 @router.post("/", response_model=BaseHost, status_code=status.HTTP_201_CREATED)
@@ -47,7 +111,10 @@ async def create_host(
 
     **inbound_tag** must be available in one of the configured cores
     """
-    return await host_operator.create_host(db, new_host=new_host, admin=admin)
+    editor, effects = _host_editor(db, admin)
+    async with _host_request(db):
+        host_id = await editor.create(draft_from_input(new_host))
+    return effects.views[host_id]
 
 
 @router.put("/{host_id}", response_model=BaseHost, responses={404: responses._404})
@@ -62,7 +129,10 @@ async def modify_host(
 
     **inbound_tag** must be available in one of the configured cores
     """
-    return await host_operator.modify_host(db, host_id=host_id, modified_host=modified_host, admin=admin)
+    editor, effects = _host_editor(db, admin)
+    async with _host_request(db):
+        await editor.modify(host_id, draft_from_input(modified_host))
+    return effects.views[host_id]
 
 
 @router.delete(
@@ -78,7 +148,8 @@ async def remove_host(
     """
     remove host by **id**
     """
-    await host_operator.remove_host(db, host_id=host_id, admin=admin)
+    async with _host_request(db):
+        await _host_deletion(db, admin).delete_one(host_id)
     return {}
 
 
@@ -91,7 +162,15 @@ async def modify_hosts(
     """
     Modify proxy hosts and update the configuration.
     """
-    return await host_operator.modify_hosts(db=db, modified_hosts=modified_hosts, admin=admin)
+    editor, effects = _host_editor(db, admin)
+    try:
+        drafts = [draft_from_input(host) for host in modified_hosts]
+    except Exception:
+        await db.rollback()
+        raise
+    async with _host_request(db):
+        await editor.modify_batch(drafts)
+    return effects.batch_views()
 
 
 @router.post(
@@ -105,7 +184,9 @@ async def bulk_delete_hosts(
     admin: AdminDetails = Depends(require_permission("hosts", "update")),
 ):
     """Delete selected hosts by ID."""
-    return await host_operator.bulk_remove_hosts(db, bulk_hosts, admin)
+    async with _host_request(db):
+        removed = await _host_deletion(db, admin).delete_selected(list(bulk_hosts.ids))
+    return RemoveHostsResponse(hosts=[str(host.id) for host in removed], count=len(removed))
 
 
 @router.post(
@@ -119,7 +200,7 @@ async def bulk_disable_hosts(
     admin: AdminDetails = Depends(require_permission("hosts", "update")),
 ):
     """Disable selected hosts by ID."""
-    return await host_operator.bulk_set_hosts_disabled(db, bulk_hosts, admin, is_disabled=True)
+    return await _bulk_host_status(db, bulk_hosts, admin, disabled=True)
 
 
 @router.post(
@@ -133,4 +214,4 @@ async def bulk_enable_hosts(
     admin: AdminDetails = Depends(require_permission("hosts", "update")),
 ):
     """Enable selected hosts by ID."""
-    return await host_operator.bulk_set_hosts_disabled(db, bulk_hosts, admin, is_disabled=False)
+    return await _bulk_host_status(db, bulk_hosts, admin, disabled=False)

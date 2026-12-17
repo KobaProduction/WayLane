@@ -2,7 +2,7 @@
 
 import asyncio
 
-from app.core_configs_catalog.preset_composition import NATIVE_BLOCK_KINDS
+from app.core_configs_catalog.domain.preset_composition import NATIVE_BLOCK_KINDS
 from app.routers.composable_presets import list_reusable_block_capabilities
 
 

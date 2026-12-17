@@ -10,18 +10,20 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from app.models.settings import SubRule, Subscription
 from app.models.subscription_response_policy import Locale, Notice, ResponsePolicy, ResponseRule
+from app.subscription.adapters.response_presets import Message, resolve_message
 from app.subscription.domain.delivery_policy import (
     LOCALES as _LOCALES,
+    RefusalPlan,
     accepts_browser_html as _accepts_browser_html,
     accepts_inert_text as _accepts_inert_text,
     choose_delivery,
     client_language as _client_language,
+    generic_failure_reason,
     is_happ as _is_happ,
     matching_refusal,
     plan_refusal,
     preferred_rule,
 )
-from app.subscription.presets import Message, resolve_message
 
 LOCALES = _LOCALES
 accepts_browser_html = _accepts_browser_html
@@ -66,8 +68,7 @@ def matching_rule(policy: ResponsePolicy, user_agent: str, reason: str) -> Respo
 def failure_reason(exc: HTTPException) -> str | None:
     if isinstance(exc, Denial):
         return exc.reason
-    return {403: "access_denied", 404: "invalid_link", 406: "unsupported_client",
-            429: "rate_limited", 503: "service_unavailable"}.get(exc.status_code)
+    return generic_failure_reason(exc.status_code)
 
 
 def notice_for_reason(policy: ResponsePolicy, reason: str, language: Locale) -> Notice | None:
@@ -138,25 +139,34 @@ def present(policy: ResponsePolicy, *, reason: str, user_agent: str, accept: str
         rule, reason=reason, happ=happ, accept=accept, format_name=client_format,
         use_default=reason in policy.defaults, status=status,
     )
+    response = _present_response(plan, message, locale, happ=happ)
+    if response is None:
+        return Presentation(None, rule, None, locale, None)
+    return Presentation(response, rule, message, locale, plan.wire)
+
+
+def _present_response(plan: RefusalPlan, message: Message, locale: Locale, *, happ: bool) -> Response | None:
     if plan.kind == "inert":
-        response = render_inert_notice(
-            message.notice, as_base64=plan.wire == "links_base64", response_headers=plan.headers,
-        )
-        if happ:
-            response.headers["sub-info-text"] = "base64:" + base64.b64encode(message.text.encode()).decode()
-        return Presentation(response, rule, message, locale, plan.wire)
+        return _inert_response(plan, message, happ=happ)
     if plan.kind == "html":
-        response = render_browser_refusal(
+        return render_browser_refusal(
             message.notice, status=plan.status, language=locale, response_headers=plan.headers,
         )
-        return Presentation(response, rule, message, locale, None)
     if plan.kind == "json":
         detail = "\n".join(dict.fromkeys([message.notice.title, message.text, *message.notice.lines]))
-        response = JSONResponse(
+        return JSONResponse(
             {"detail": detail}, status_code=plan.status, headers={**plan.headers, "Cache-Control": "no-store"},
         )
-        return Presentation(response, rule, message, locale, None)
-    return Presentation(None, rule, None, locale, None)
+    return None
+
+
+def _inert_response(plan: RefusalPlan, message: Message, *, happ: bool) -> Response:
+    response = render_inert_notice(
+        message.notice, as_base64=plan.wire == "links_base64", response_headers=plan.headers,
+    )
+    if happ:
+        response.headers["sub-info-text"] = "base64:" + base64.b64encode(message.text.encode()).decode()
+    return response
 
 
 def render_denial(policy: ResponsePolicy, **kwargs) -> Presentation:

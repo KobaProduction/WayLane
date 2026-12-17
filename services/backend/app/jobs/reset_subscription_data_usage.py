@@ -1,14 +1,15 @@
 import asyncio
 from datetime import UTC, datetime as dt, timedelta as td
 
-from app import notification, scheduler
+from app import scheduler
 from app.db import GetDB
 from app.db.crud.subscription import bulk_reset_subscription_data_usage, get_subscriptions_to_reset_data_usage
 from app.jobs.dependencies import SYSTEM_ADMIN
-from app.operation import OperatorType
-from app.operation.subscription_management import SubscriptionManagementOperation
-from app.subscription_delivery import sync_subscriptions
-from app.utils.logger import get_logger
+from app.notification_delivery.adapters import events as notification
+from app.observability.adapters.logging import get_logger
+from app.operator_context.adapters import OperatorType
+from app.subscription.adapters.delivery_runtime import sync_subscriptions
+from app.subscription.adapters.management import SubscriptionManagementOperation
 from config import job_settings, runtime_settings, usage_settings
 
 logger = get_logger("jobs")

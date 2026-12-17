@@ -1,8 +1,20 @@
+from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.db import AsyncSession, get_db
+from app.group_catalog.adapters import (
+    SqlGroupCommands,
+    emit_group_creation,
+    emit_group_modification,
+    emit_group_removal,
+    emit_group_status,
+    read_groups,
+    read_groups_simple,
+)
+from app.group_catalog.application import GroupCommands, GroupEditing
+from app.group_catalog.domain import GroupAllocationError, GroupAssigned, GroupDraft, GroupMissing
 from app.models.admin import AdminDetails
 from app.models.group import (
     BulkGroupsActionResponse,
@@ -16,15 +28,56 @@ from app.models.group import (
     GroupsSimpleResponse,
     RemoveGroupsResponse,
 )
-from app.operation import OperatorType
-from app.operation.group import GroupOperation
+from app.operation.permissions import apply_group_access
+from app.subscription.adapters.delivery_runtime import sync_subscriptions
 from app.utils import responses
 
 from .authentication import require_permission
 from .dependencies import get_group_list_query, get_group_simple_list_query
+from .inbound_validation import require_runtime_inbounds
 
 router = APIRouter(prefix="/api/group", tags=["Groups"], responses={401: responses._401, 403: responses._403})
-group_operator = GroupOperation(OperatorType.API)
+
+
+@asynccontextmanager
+async def _group_request(db: AsyncSession):
+    try:
+        yield
+    except GroupMissing as exc:
+        raise HTTPException(404, "Group not found") from exc
+    except GroupAssigned as exc:
+        await db.rollback()
+        raise HTTPException(409, "Cannot delete group assigned to a Core-managed subscription") from exc
+    except GroupAllocationError as exc:
+        await db.rollback()
+        raise HTTPException(400, str(exc)) from exc
+
+
+def _group_editor(db: AsyncSession) -> GroupEditing:
+    return GroupEditing(SqlGroupCommands(db, sync_subscriptions), require_runtime_inbounds)
+
+
+def _group_draft(group: GroupCreate | GroupModify) -> GroupDraft:
+    return GroupDraft(group.name, group.inbound_tags, group.is_disabled)
+
+
+def _may_read_group(admin: AdminDetails, group_id: int) -> bool:
+    allowed = apply_group_access(admin, [group_id])
+    return allowed is None or group_id in allowed
+
+
+async def _bulk_group_status(
+    db: AsyncSession, bulk: BulkGroupSelection, admin: AdminDetails, *, disabled: bool,
+) -> BulkGroupsActionResponse:
+    requested = list(bulk.ids)
+    allowed = apply_group_access(admin, requested)
+    store = SqlGroupCommands(db, sync_subscriptions)
+    async with _group_request(db):
+        changed = await GroupCommands(store).set_disabled(requested, allowed or [], is_disabled=disabled)
+    for entry in changed:
+        group = GroupResponse.model_validate(store.rows[entry.id])
+        emit_group_status(entry, group, admin.username, disabled=disabled)
+    return BulkGroupsActionResponse(groups=[entry.name for entry in changed], count=len(changed))
 
 
 @router.post(
@@ -56,7 +109,10 @@ async def create_group(
         401: Unauthorized - If not authenticated
         403: Forbidden - If not authorized admin
     """
-    return await group_operator.create_group(db, new_group, admin)
+    details = await _group_editor(db).create(_group_draft(new_group))
+    group = GroupResponse.model_validate(details)
+    emit_group_creation(group, admin.username)
+    return group
 
 
 @router.get(
@@ -88,7 +144,8 @@ async def get_all_groups(
     Raises:
         401: Unauthorized - If not authenticated
     """
-    return await group_operator.get_all_groups(db, query, admin)
+    query.ids = apply_group_access(admin, query.ids)
+    return await read_groups(db, query)
 
 
 @router.get(
@@ -103,7 +160,8 @@ async def get_groups_simple(
     admin: AdminDetails = Depends(require_permission("groups", "read_simple")),
 ):
     """Get lightweight group list with only id and name"""
-    return await group_operator.get_groups_simple(db=db, query=query, admin=admin)
+    query.ids = apply_group_access(admin, query.ids)
+    return await read_groups_simple(db, query)
 
 
 @router.get(
@@ -134,7 +192,9 @@ async def get_group(
     Raises:
         404: Not Found - If group doesn't exist
     """
-    return await group_operator._get_group_with_access(db, group_id, admin)
+    async with _group_request(db):
+        details = await _group_editor(db).get(group_id, accessible=_may_read_group(admin, group_id))
+    return GroupResponse.model_validate(details)
 
 
 @router.put(
@@ -168,7 +228,13 @@ async def modify_group(
         403: Forbidden - If not authorized admin
         404: Not Found - If group doesn't exist
     """
-    return await group_operator.modify_group(db, group_id, modified_group, admin)
+    async with _group_request(db):
+        details = await _group_editor(db).modify(
+            group_id, _group_draft(modified_group), accessible=_may_read_group(admin, group_id)
+        )
+    group = GroupResponse.model_validate(details)
+    emit_group_modification(group, admin.username)
+    return group
 
 
 @router.delete(
@@ -194,7 +260,10 @@ async def remove_group(
         403: Forbidden - If not authorized admin
         404: Not Found - If group doesn't exist
     """
-    await group_operator.remove_group(db, group_id, admin)
+    store = SqlGroupCommands(db, sync_subscriptions)
+    async with _group_request(db):
+        group = await GroupCommands(store).delete_one(group_id, accessible=_may_read_group(admin, group_id))
+    emit_group_removal(group, admin.username)
     return {}
 
 
@@ -209,7 +278,14 @@ async def bulk_delete_groups(
     admin: AdminDetails = Depends(require_permission("groups", "delete")),
 ):
     """Delete selected groups by ID."""
-    return await group_operator.bulk_remove_groups_by_id(db, bulk_groups, admin)
+    requested = list(bulk_groups.ids)
+    allowed = apply_group_access(admin, requested)
+    store = SqlGroupCommands(db, sync_subscriptions)
+    async with _group_request(db):
+        groups = await GroupCommands(store).delete_selected(requested, allowed or [])
+    for group in groups:
+        emit_group_removal(group, admin.username)
+    return RemoveGroupsResponse(groups=[group.name for group in groups], count=len(groups))
 
 
 @router.post(
@@ -223,7 +299,7 @@ async def bulk_disable_groups(
     admin: AdminDetails = Depends(require_permission("groups", "update")),
 ):
     """Disable selected groups by ID."""
-    return await group_operator.bulk_set_groups_disabled(db, bulk_groups, admin, is_disabled=True)
+    return await _bulk_group_status(db, bulk_groups, admin, disabled=True)
 
 
 @router.post(
@@ -237,4 +313,4 @@ async def bulk_enable_groups(
     admin: AdminDetails = Depends(require_permission("groups", "update")),
 ):
     """Enable selected groups by ID."""
-    return await group_operator.bulk_set_groups_disabled(db, bulk_groups, admin, is_disabled=False)
+    return await _bulk_group_status(db, bulk_groups, admin, disabled=False)

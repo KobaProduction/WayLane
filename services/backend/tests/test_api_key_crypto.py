@@ -1,6 +1,6 @@
 import hashlib
 
-from app.utils.crypto import (
+from app.admin_access.domain.api_key_crypto import (
     API_KEY_HASH_VERSION,
     API_KEY_SHA256_ALGORITHM,
     api_key_lookup_id,

@@ -11,11 +11,11 @@ from app.db.crud.subscription import begin_subscription_status_write
 from app.db.models import Subscription
 from app.models.admin import AdminDetails
 from app.models.subscription_models import BulkSubscriptionsSelection
-from app.operation import OperatorType
 from app.operation.permissions import PermissionDenied, enforce_permission, is_scope_all
-from app.operation.subscription_management import SubscriptionManagementOperation
+from app.operator_context.adapters import OperatorType
+from app.subscription.adapters.management import SubscriptionManagementOperation
 from app.subscription.application.public_batch import SubscriptionBatchAction, VisibleAccount
-from app.subscription.entitlements import is_core_managed
+from app.subscription.domain.entitlement import is_core_managed
 
 
 class SqlPublicBatch:

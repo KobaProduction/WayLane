@@ -14,9 +14,23 @@ from google.protobuf.json_format import MessageToDict
 from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app import node_binary_control as control
-from app.core_configs_catalog import application, apply_plan, repository
-from app.core_configs_catalog.document import is_document_source
+from app.blazecore_control.domain.release import (
+    BLAZE_CAPABILITY,
+    BLAZE_CORE_ID,
+    BLAZE_MANAGEMENT_CAPABILITY,
+    BLAZE_STABLE_IMAGE,
+    blaze_pilot_config,
+)
+from app.blazecore_native_gate.adapters import set_native_editor
+from app.blazecore_native_gate.adapters.document import (
+    BLAZE_DOCUMENT_CAPABILITY,
+    BLAZE_NATIVE_CAPABILITY,
+    BlazeNativeEditorInput,
+)
+from app.blazecore_profile.domain import BLAZE_PROFILE_CAPABILITY, BLAZE_SWAP_CAPABILITY
+from app.blazecore_usage.adapters import BLAZE_ACCESS_CAPABILITY, lock_running_blaze
+from app.core_configs_catalog.adapters import apply_plan, editor as application, repository
+from app.core_configs_catalog.adapters.document import is_document_source
 from app.core_editor_draft import adapters as draft_editor
 from app.db.base import Base
 from app.db.models import (
@@ -27,21 +41,8 @@ from app.db.models import (
     node_agent_blazecore_profiles,
     node_agent_registrations,
 )
-from app.node_blazecore_access import BLAZE_ACCESS_CAPABILITY, lock_running_blaze
-from app.node_blazecore_contract import (
-    BLAZE_CAPABILITY,
-    BLAZE_CORE_ID,
-    BLAZE_MANAGEMENT_CAPABILITY,
-    BLAZE_STABLE_IMAGE,
-    blaze_pilot_config,
-)
-from app.node_blazecore_native import (
-    BLAZE_DOCUMENT_CAPABILITY,
-    BLAZE_NATIVE_CAPABILITY,
-    BlazeNativeEditorInput,
-    set_native_editor,
-)
-from app.node_blazecore_profile import BLAZE_PROFILE_CAPABILITY, BLAZE_SWAP_CAPABILITY, BlazeProfileInput
+from app.models.blazecore_profile import BlazeProfileInput
+from app.node_binary_transport import adapters as control
 from app.routers.node_registry import set_blazecore_profile
 from app.routers.saved_core_configs import ConfirmedApply, assign_blazecore_config
 

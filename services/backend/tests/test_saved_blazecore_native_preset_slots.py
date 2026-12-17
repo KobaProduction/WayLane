@@ -13,12 +13,12 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.composable_presets import adapters as presets
 from app.composable_presets.domain import CompositionError
 from app.core_catalog_bindings.adapters import attach, detach, list_saved_bindings, preview_attach
-from app.core_configs_catalog import application as cores, repository as saved_repository
-from app.core_configs_catalog.egress import create_native_egress_group
-from app.core_configs_catalog.preset_bindings import compiled_saved_entries
-from app.core_configs_catalog.preset_overlays import assert_preserved_binding_targets
-from app.core_configs_catalog.preset_targets import public_native_preset_targets
-from app.core_configs_catalog.wireguard import change_wg_peer, new_wg_listener
+from app.core_configs_catalog.adapters import editor as cores, repository as saved_repository
+from app.core_configs_catalog.adapters.preset_bindings import compiled_saved_entries
+from app.core_configs_catalog.adapters.preset_overlays import assert_preserved_binding_targets
+from app.core_configs_catalog.domain.egress import create_native_egress_group
+from app.core_configs_catalog.domain.preset_targets import public_native_preset_targets
+from app.core_configs_catalog.domain.wireguard import change_wg_peer, new_wg_listener
 from app.core_editor_draft import adapters as draft_editor
 from app.db.base import Base
 from app.routers import core_catalog_fields_http as native_fields

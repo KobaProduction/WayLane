@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from app.core_catalog_bindings.domain import BindingConflict
-from app.core_configs_catalog import preset_bindings as adapter
+from app.core_configs_catalog.adapters import preset_bindings as adapter
 
 _SOURCE = [{"name": "wg-test"}]
 _POINTER = "/inbounds/wg-test/client_private_key"

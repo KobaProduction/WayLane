@@ -11,9 +11,10 @@ from cryptography.fernet import Fernet
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.core_configs_catalog import application, repository
+from app.blazecore_native_gate.adapters.document import BlazeNativeEditorInput
+from app.core_configs_catalog.adapters import editor as application, repository
 from app.core_configs_catalog.domain import public_native_routes
-from app.core_configs_catalog.egress import (
+from app.core_configs_catalog.domain.egress import (
     append_native_egress_path,
     change_native_egress_hop_endpoint,
     create_native_egress_group,
@@ -26,7 +27,6 @@ from app.core_configs_catalog.egress import (
 )
 from app.core_editor_draft import adapters as draft_editor
 from app.db.base import Base
-from app.node_blazecore_native import BlazeNativeEditorInput
 from app.routers import core_catalog_fields_http as native_fields
 from app.routers.saved_core_configs import (
     EditorDocumentInput,
@@ -179,7 +179,7 @@ def test_saved_egress_forms_revisioned_and_ciphertext_protected(tmp_path, monkey
 def test_wg_inbound_can_link_to_visual_reality_and_wireguard_egress_graphs():
     """Source graph is valid; this does not assert live Node packet delivery."""
     from app.core_configs_catalog.domain import linked_native_route
-    from app.core_configs_catalog.wireguard import new_wg_listener
+    from app.core_configs_catalog.domain.wireguard import new_wg_listener
 
     incoming = new_wg_listener(
         name="wg-inbound", bind_host="0.0.0.0", port=51821, private_key=wg_hop()["private_key"],

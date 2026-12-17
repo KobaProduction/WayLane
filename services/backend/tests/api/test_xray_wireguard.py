@@ -8,8 +8,8 @@ from uuid import UUID
 import pytest
 from sqlalchemy import select
 
+from app.core_runtime.adapters.keypair import generate_wireguard_keypair
 from app.db.models import Subscription
-from app.utils.crypto import generate_wireguard_keypair
 from tests.api import TestSession, client
 from tests.api.helpers import (
     auth_headers,

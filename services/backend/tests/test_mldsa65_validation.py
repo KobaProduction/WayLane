@@ -2,8 +2,8 @@ import base64
 
 import pytest
 
-from app.core.xray import XRayConfig
-from app.utils.crypto import (
+from app.core_runtime.adapters.xray import XRayConfig
+from app.core_runtime.domain.credentials import (
     MLDSA65_SEED_LENGTH,
     MLDSA65_VERIFY_LENGTH,
     validate_mldsa65_seed,

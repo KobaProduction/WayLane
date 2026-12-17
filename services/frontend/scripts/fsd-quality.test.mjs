@@ -4,9 +4,10 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { basename, dirname, join, relative } from 'node:path'
 import { tmpdir } from 'node:os'
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { Linter } from 'eslint'
 import { qualityConfig } from '../eslint.quality.config.mjs'
+import { withStagedFrontend } from './frontend-staged-source.mjs'
 
 const examplePath = 'src/features/quality-fixture/ui/example.tsx'
 const ruleId = 'quality/line-budget'
@@ -218,4 +219,35 @@ test('nested callables get independent cognitive budgets', () => {
   assert.equal(rejectedOutput.match(/lint\/complexity\/noExcessiveCognitiveComplexity/g)?.length, 1, rejectedOutput)
   assert.match(rejectedOutput, /complexity of 16\b/)
   assert.match(rejectedOutput, /calculateChild/)
+})
+
+test('staged quality scan uses Git index bytes, not the working copy', async () => {
+  const repository = mkdtempSync(join(realpathSync(tmpdir()), 'waylane-quality-'))
+  try {
+    const git = (...args) => {
+      const result = spawnSync('git', args, { cwd: repository, encoding: 'utf8' })
+      assert.equal(result.status, 0, result.stderr)
+    }
+    const frontend = join(repository, 'services/frontend')
+    git('init', '-q')
+    mkdirSync(frontend, { recursive: true })
+    copyFileSync(biomeConfig, join(frontend, 'biome.quality.json'))
+    writeFixture(frontend, sourcePath, 'export const staged = "ё";\n')
+    writeFixture(frontend, supportPath, 'export const ignored = true;\n')
+    git('add', '--', 'services/frontend')
+    writeFixture(frontend, sourcePath, 'export const unstaged = true;\n')
+    writeFixture(frontend, 'src/shared/session.ts', 'export const untracked = true;\n')
+    let temporary
+    await withStagedFrontend(frontend, (scanRoot, files) => {
+      temporary = scanRoot
+      assert.deepEqual(files, [sourcePath])
+      assert.equal(readFileSync(join(scanRoot, sourcePath), 'utf8'), 'export const staged = "ё";\n')
+      assert.equal(existsSync(join(scanRoot, supportPath)), false)
+      assert.equal(existsSync(join(scanRoot, 'src/shared/session.ts')), false)
+    })
+    assert.equal(existsSync(temporary), false)
+  } finally {
+    assert.match(basename(realpathSync(repository)), /^waylane-quality-[A-Za-z0-9]+$/)
+    rmSync(repository, { recursive: true })
+  }
 })

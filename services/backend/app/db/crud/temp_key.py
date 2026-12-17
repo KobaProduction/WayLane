@@ -57,6 +57,10 @@ async def consume_temp_key(db: AsyncSession, key: str, action: str, ip: str) -> 
         return
 
     await db.rollback()
+    await _raise_consume_failure(db, key, now)
+
+
+async def _raise_consume_failure(db: AsyncSession, key: str, now: datetime) -> None:
     temp_key = await get_temp_key(db, key)
     if temp_key is None:
         raise TempKeyConsumeError("invalid key")

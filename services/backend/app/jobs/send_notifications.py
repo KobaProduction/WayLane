@@ -10,17 +10,17 @@ from app import on_shutdown, scheduler
 from app.db import GetDB
 from app.db.models import NotificationReminder
 from app.models.settings import Webhook, WebhookInfo
-from app.notification.nats_queue import NotificationDelivery, NotificationQueue
-from app.notification.queue_manager import (
+from app.notification_delivery.adapters.http import create_outbound_http_session, send_webhook
+from app.notification_delivery.adapters.nats_queue import NotificationDelivery, NotificationQueue
+from app.notification_delivery.adapters.queue_manager import (
     WebhookNotification,
     get_webhook_queue,
     shutdown_webhook_queue,
 )
 from app.notification_delivery.application import collect_due_webhooks, dispatch_webhooks
 from app.notification_delivery.domain import WebhookEnvelope, WebhookRetryPolicy
+from app.observability.adapters.logging import get_logger
 from app.settings import webhook_settings
-from app.utils.http_client import create_outbound_http_session
-from app.utils.logger import get_logger
 from config import job_settings, runtime_settings
 
 logger = get_logger("send-notification")
@@ -29,19 +29,6 @@ logger = get_logger("send-notification")
 BATCH_SIZE = 50
 MAX_BATCHES_PER_RUN = 10
 WEBHOOK_CONCURRENCY = 8
-
-
-async def _send_webhook(client: aiohttp.ClientSession, webhook: WebhookInfo, payloads: list[dict]) -> bool:
-    headers = {"x-webhook-secret": webhook.secret} if webhook.secret else None
-    try:
-        async with client.post(webhook.url, json=payloads, headers=headers) as response:
-            if response.status in (200, 201, 202, 204):
-                return True
-            # Response bodies and URLs can contain credentials or unbounded data.
-            logger.warning("Webhook delivery failed with HTTP %s", response.status)
-    except (aiohttp.ClientError, TimeoutError):
-        logger.warning("Webhook delivery failed due to a connection error or timeout")
-    return False
 
 
 def _queue_payload(envelope: WebhookEnvelope) -> dict:
@@ -76,7 +63,7 @@ class _WebhookDispatch:
         self.destinations = destinations
 
     async def send(self, destination: str, payloads: list[dict]) -> bool:
-        return await _send_webhook(self.client, self.destinations[destination], payloads)
+        return await send_webhook(self.client, self.destinations[destination], payloads, logger=logger)
 
     def now(self) -> float:
         return dt.now(UTC).timestamp()

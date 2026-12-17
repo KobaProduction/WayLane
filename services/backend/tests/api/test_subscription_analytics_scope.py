@@ -8,8 +8,8 @@ import pytest
 
 from app.models.admin import AdminDetails, AdminRoleData
 from app.models.admin_role import PermissionScope, RolePermissions
-from app.operation import subscription_management as operations
 from app.routers.authentication import get_current
+from app.subscription.adapters import management as operations
 from tests.api import app, client
 
 ACTOR_ID = 173

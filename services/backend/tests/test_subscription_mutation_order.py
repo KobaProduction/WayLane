@@ -20,9 +20,9 @@ from app.db.crud.subscription import (
 )
 from app.db.models import Subscription, SubscriptionStatus
 from app.db.subscription_reconcile import subscription_reconcile_state
-from app.operation.subscription_management import SubscriptionManagementOperation
 from app.routers import subscriptions
 from app.subscription.adapters import single_lifecycle
+from app.subscription.adapters.management import SubscriptionManagementOperation
 
 
 @pytest_asyncio.fixture

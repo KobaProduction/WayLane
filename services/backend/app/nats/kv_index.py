@@ -12,7 +12,7 @@ from collections.abc import Callable
 
 from app.nats.kv_cas import CasKv, kv_list_keys
 from app.nats.kv_watch import watch_kv
-from app.utils.logger import get_logger
+from app.observability.adapters.logging import get_logger
 
 logger = get_logger("nats-kv-index")
 
@@ -103,56 +103,72 @@ class KvKeyIndex:
                 # A consumer's wakeup handler must not kill the shared watcher.
                 logger.exception("Node sync key-index wakeup failed")
 
+    def _begin_snapshot(self) -> None:
+        self._ready.clear()
+        self._keys.clear()
+        self._local_puts.clear()
+        self._last_revision = 0
+
+    def _finish_snapshot(self) -> None:
+        self._ready.set()
+        # Wake once per node prefix for keys written during a disruption.
+        for known in self._keys.values():
+            if known:
+                self._notify_put(next(iter(known)))
+
+    def _remove_watched_key(self, prefix: str, key: str) -> None:
+        keys = self._keys.get(prefix)
+        if keys is None:
+            return
+        keys.pop(key, None)
+        if not keys:
+            del self._keys[prefix]
+
+    def _apply_watch_entry(self, entry) -> None:
+        self._last_revision = max(self._last_revision, entry.revision)
+        if self._local_puts.get(entry.key, 0) > entry.revision:
+            return
+        self._local_puts.pop(entry.key, None)
+        prefix = entry.key.rpartition(".")[0] + "."
+        if entry.operation in ("DEL", "PURGE"):
+            self._remove_watched_key(prefix, entry.key)
+            return
+        self._keys.setdefault(prefix, {})[entry.key] = entry.revision
+        if self._ready.is_set():
+            self._notify_put(entry.key)
+
+    async def _close_watcher(self, watcher) -> None:
+        self._ready.clear()
+        if watcher is not None:
+            with contextlib.suppress(Exception):
+                await watcher.stop()
+
+    async def _watch_once(self, retry_delay: float) -> float:
+        watcher = None
+        try:
+            # Replay deletes too; retaining dead entries would defeat the index bound.
+            watcher = await watch_kv(self._kv, ">", inactive_threshold=30)
+            async for entry in watcher:
+                if entry is None:
+                    retry_delay = 0.5
+                    self._finish_snapshot()
+                else:
+                    self._apply_watch_entry(entry)
+            if not self._closed:
+                raise RuntimeError("NATS key watcher stopped")
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning("Node sync key index interrupted; rebuilding after backoff", exc_info=True)
+        finally:
+            await self._close_watcher(watcher)
+        return retry_delay
+
     async def _run(self) -> None:
         retry_delay = 0.5
         while not self._closed:
-            watcher = None
-            self._ready.clear()
-            self._keys.clear()
-            self._local_puts.clear()
-            self._last_revision = 0
-            try:
-                # Replay once, then consume changes. Do not ignore deletes:
-                # removing them from the index bounds memory by live work.
-                watcher = await watch_kv(self._kv, ">", inactive_threshold=30)
-                async for entry in watcher:
-                    if entry is None:
-                        self._ready.set()
-                        retry_delay = 0.5
-                        # After reconnect, initial snapshots include keys written
-                        # while the watcher was unavailable. Wake once per node
-                        # prefix rather than once per historical KV revision.
-                        for known in self._keys.values():
-                            if known:
-                                self._notify_put(next(iter(known)))
-                        continue
-                    self._last_revision = max(self._last_revision, entry.revision)
-                    if self._local_puts.get(entry.key, 0) > entry.revision:
-                        continue
-                    self._local_puts.pop(entry.key, None)
-                    prefix, _, _ = entry.key.rpartition(".")
-                    prefix += "."
-                    if entry.operation in ("DEL", "PURGE"):
-                        keys = self._keys.get(prefix)
-                        if keys is not None:
-                            keys.pop(entry.key, None)
-                            if not keys:
-                                del self._keys[prefix]
-                    else:
-                        self._keys.setdefault(prefix, {})[entry.key] = entry.revision
-                        if self._ready.is_set():
-                            self._notify_put(entry.key)
-                if not self._closed:
-                    raise RuntimeError("NATS key watcher stopped")
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                logger.warning("Node sync key index interrupted; rebuilding after backoff", exc_info=True)
-            finally:
-                self._ready.clear()
-                if watcher is not None:
-                    with contextlib.suppress(Exception):
-                        await watcher.stop()
+            self._begin_snapshot()
+            retry_delay = await self._watch_once(retry_delay)
             await asyncio.sleep(retry_delay)
             retry_delay = min(retry_delay * 2, 30)
 

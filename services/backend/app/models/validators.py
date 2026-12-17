@@ -6,7 +6,7 @@ from typing import Annotated, Any
 from pydantic import BeforeValidator
 
 from app.db.models import SubscriptionStatus, SubscriptionStatusCreate
-from app.utils.helpers import fix_datetime_timezone
+from app.reporting_period.domain import fix_datetime_timezone
 
 MAX_ON_HOLD_EXPIRE_DURATION_SECONDS = 2_147_483_647
 
@@ -134,39 +134,35 @@ class ListValidator:
         return sorted(set(normalized))
 
 
+_PASSWORD_CHARACTER_REQUIREMENTS = (
+    (r"\d", 2, "Password must contain at least 2 digits"),
+    (r"[A-Z]", 2, "Password must contain at least 2 uppercase letters"),
+    (r"[a-z]", 2, "Password must contain at least 2 lowercase letters"),
+    (r"[!@#$%^&*()\-_=+\[\]{}|;:,.<>?/~`]", 1, "Password must contain at least one special character"),
+)
+
+
+def _password_structure_errors(value: str) -> list[str]:
+    errors = []
+    if len(value.encode("utf-8")) > 72:
+        errors.append("Password too long: maximum 72 bytes when UTF-8 encoded")
+    if len(value) < 12:
+        errors.append("Password must be at least 12 characters long")
+    errors.extend(message for pattern, count, message in _PASSWORD_CHARACTER_REQUIREMENTS
+                  if len(re.findall(pattern, value)) < count)
+    return errors
+
+
 class PasswordValidator:
     @staticmethod
     def validate_password(value: str | None, check_username: str | None = None):
         if value is None:
-            return value  # Allow None for optional passwords
-
-        errors = []
-        encoded_len = len(value.encode("utf-8"))
-        if encoded_len > 72:
-            errors.append("Password too long: maximum 72 bytes when UTF-8 encoded")
-        # Length check
-        if len(value) < 12:
-            errors.append("Password must be at least 12 characters long")
-        # At least 2 digits
-        if len(re.findall(r"\d", value)) < 2:
-            errors.append("Password must contain at least 2 digits")
-        # At least 2 uppercase letters
-        if len(re.findall(r"[A-Z]", value)) < 2:
-            errors.append("Password must contain at least 2 uppercase letters")
-        # At least 2 lowercase letters
-        if len(re.findall(r"[a-z]", value)) < 2:
-            errors.append("Password must contain at least 2 lowercase letters")
-        # At least 1 special character
-        if not re.search(r"[!@#$%^&*()\-_=+\[\]{}|;:,.<>?/~`]", value):
-            errors.append("Password must contain at least one special character")
-        # Check if password contains the username
+            return value
+        errors = _password_structure_errors(value)
         if check_username and check_username.lower() in value.lower():
             errors.append("Password cannot contain the username")
-
-        # Check if password contains the duble quote
         if '"' in value:
             errors.append('Password cannot contain the double quote (") character')
-
         if errors:
             raise ValueError("; ".join(errors))
         return value

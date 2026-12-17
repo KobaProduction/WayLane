@@ -41,7 +41,7 @@ from app.models.admin import (
 )
 from app.models.admin_role import RoleLimits
 from app.models.stats import Period, SubscriptionUsageStat, SubscriptionUsageStatsList
-from app.utils.logger import get_logger
+from app.observability.adapters.logging import get_logger
 
 logger = get_logger("admin-crud")
 
@@ -70,35 +70,48 @@ def build_admin_details(
 ) -> AdminDetails:
     used_traffic = int(db_admin.used_traffic or 0)
     if include_loaded_metrics:
-        if total_users is None:
-            total_users = db_admin.total_users
-        if reseted_usage is None:
-            reseted_usage = db_admin.reseted_usage
+        total_users, reseted_usage = _loaded_admin_metrics(db_admin, total_users, reseted_usage)
+    role = _loaded_admin_role(db_admin)
+    return _admin_details(db_admin, used_traffic, total_users, reseted_usage, role)
 
-    role = None
-    if "role" in getattr(db_admin, "__dict__", {}):
-        try:
-            role = AdminRoleData.model_validate(db_admin.role) if db_admin.role is not None else None
-        except DetachedInstanceError, InvalidRequestError:
-            role = None
 
+def _loaded_admin_metrics(
+    admin: Admin, total_users: int | None, reseted_usage: int | None
+) -> tuple[int | None, int | None]:
+    users = admin.total_users if total_users is None else total_users
+    usage = admin.reseted_usage if reseted_usage is None else reseted_usage
+    return users, usage
+
+
+def _loaded_admin_role(admin: Admin) -> AdminRoleData | None:
+    if "role" not in getattr(admin, "__dict__", {}):
+        return None
+    try:
+        return AdminRoleData.model_validate(admin.role) if admin.role is not None else None
+    except DetachedInstanceError, InvalidRequestError:
+        return None
+
+
+def _admin_details(
+    admin: Admin, traffic: int, users: int | None, reseted_usage: int | None, role: AdminRoleData | None
+) -> AdminDetails:
     return AdminDetails(
-        id=db_admin.id,
-        username=db_admin.username,
-        total_users=int(total_users or 0),
-        used_traffic=used_traffic,
-        data_limit=db_admin.data_limit,
-        status=db_admin.status,
-        profile_title=db_admin.profile_title,
-        support_url=db_admin.support_url,
-        custom_variables=db_admin.custom_variables or [],
-        note=db_admin.note,
-        notification_enable=db_admin.notification_enable,
-        sub_template=db_admin.sub_template,
-        lifetime_used_traffic=None if reseted_usage is None else int(reseted_usage or 0) + used_traffic,
+        id=admin.id,
+        username=admin.username,
+        total_users=int(users or 0),
+        used_traffic=traffic,
+        data_limit=admin.data_limit,
+        status=admin.status,
+        profile_title=admin.profile_title,
+        support_url=admin.support_url,
+        custom_variables=admin.custom_variables or [],
+        note=admin.note,
+        notification_enable=admin.notification_enable,
+        sub_template=admin.sub_template,
+        lifetime_used_traffic=None if reseted_usage is None else int(reseted_usage or 0) + traffic,
         role=role,
-        permission_overrides=RoleLimits.model_validate(db_admin.permission_overrides)
-        if db_admin.permission_overrides
+        permission_overrides=RoleLimits.model_validate(admin.permission_overrides)
+        if admin.permission_overrides
         else None,
     )
 
@@ -187,22 +200,33 @@ async def update_admin(db: AsyncSession, db_admin: Admin, modified_admin: AdminM
     Returns:
         Admin: The updated admin object.
     """
+    await _apply_admin_status_and_limit(db, db_admin, modified_admin)
+    if modified_admin.password is not None:
+        db_admin.hashed_password = await hash_password(modified_admin.password)
+        db_admin.password_reset_at = datetime.now(UTC)
+    _apply_admin_profile(db_admin, modified_admin)
+
+    await db.commit()
+    await db.refresh(db_admin)
+    await load_admin_attrs(db_admin)
+    return db_admin
+
+
+async def _apply_admin_status_and_limit(db: AsyncSession, db_admin: Admin, modified_admin: AdminModify) -> None:
     if modified_admin.status is not None and modified_admin.status != db_admin.status:
         db_admin.status = modified_admin.status
         db_admin.last_status_change = datetime.now(UTC)
     if modified_admin.data_limit is not None:
-        change = change_limit(
-            requested=modified_admin.data_limit, used=db_admin.used_traffic, status=db_admin.status
-        )
+        change = change_limit(requested=modified_admin.data_limit, used=db_admin.used_traffic, status=db_admin.status)
         db_admin.data_limit = change.data_limit
         if db_admin.status != change.status:
             db_admin.status = AdminStatus(change.status)
             db_admin.last_status_change = datetime.now(UTC)
         # Re-arm warnings above current usage under the new ceiling.
         await delete_admin_notification_reminders(db, db_admin.id, ReminderType.data_usage, change.used_percent)
-    if modified_admin.password is not None:
-        db_admin.hashed_password = await hash_password(modified_admin.password)
-        db_admin.password_reset_at = datetime.now(UTC)
+
+
+def _apply_admin_profile(db_admin: Admin, modified_admin: AdminModify) -> None:
     if modified_admin.role_id is not None:
         db_admin.role_id = modified_admin.role_id
     if modified_admin.permission_overrides is not None:
@@ -219,11 +243,6 @@ async def update_admin(db: AsyncSession, db_admin: Admin, modified_admin: AdminM
         db_admin.note = modified_admin.note
     if modified_admin.notification_enable is not None:
         db_admin.notification_enable = modified_admin.notification_enable.model_dump()
-
-    await db.commit()
-    await db.refresh(db_admin)
-    await load_admin_attrs(db_admin)
-    return db_admin
 
 
 async def remove_admin(db: AsyncSession, dbadmin: Admin) -> None:
@@ -265,113 +284,94 @@ async def get_admins(
     include_owner: bool = True,
     load_role: bool = True,
 ) -> list[Admin] | tuple[list[Admin], int, int, int, int]:
-    """
-    Retrieves a list of admins with optional filters and pagination.
-
-    Args:
-        db (AsyncSession): Database session.
-        query: Structured admin list query.
-        return_with_count (bool): If True, returns tuple with (admins, total, active, disabled, limited).
-
-    Returns:
-        List[Admin] | tuple[list[Admin], int, int, int, int]:
-            A list of admin objects or tuple with counts (total, active, disabled, limited).
-    """
-    params = query
-    total = None
-    active = None
-    disabled = None
-
-    if return_with_count:
-        counts_stmt = select(
-            func.count(Admin.id).label("total"),
-            func.sum(case((Admin.status == AdminStatus.active, 1), else_=0)).label("active"),
-            func.sum(case((Admin.status == AdminStatus.disabled, 1), else_=0)).label("disabled"),
-            func.sum(case((Admin.status == AdminStatus.limited, 1), else_=0)).label("limited"),
-        )
-        if params.ids:
-            counts_stmt = counts_stmt.where(Admin.id.in_(params.ids))
-        if params.usernames:
-            counts_stmt = counts_stmt.where(Admin.username.in_(params.usernames))
-        if params.username:
-            counts_stmt = counts_stmt.where(Admin.username.ilike(f"%{params.username}%"))
-        if not include_owner:
-            counts_stmt = counts_stmt.where(Admin.role.has(AdminRole.is_owner.is_(False)))
-
-        result = await db.execute(counts_stmt)
-        row = result.one()
-        total = row.total or 0
-        active = row.active or 0
-        disabled = row.disabled or 0
-        limited = row.limited or 0
-
+    """Fetch one authorized admin page and optionally its unpaginated status counts."""
+    filters = _admin_directory_filters(query.ids, query.usernames, query.username, include_owner)
+    counts = await _admin_directory_counts(db, filters) if return_with_count else None
+    stmt = _admin_page_selection(compact=compact, load_role=load_role).where(*filters)
+    if query.sort:
+        stmt = stmt.order_by(*[_build_admin_sort_clause(option) for option in query.sort])
+    result = (await db.execute(_admin_page_window(stmt, query))).unique()
     if compact:
-        users_count_subq = (
-            select(Subscription.admin_id.label("admin_id"), func.count(Subscription.uuid).label("total_users"))
-            .group_by(Subscription.admin_id)
-            .subquery()
-        )
-        reset_usage_subq = (
-            select(
-                AdminUsageLogs.admin_id.label("admin_id"),
-                func.coalesce(func.sum(AdminUsageLogs.used_traffic_at_reset), 0).label("reseted_usage"),
-            )
-            .group_by(AdminUsageLogs.admin_id)
-            .subquery()
-        )
-
-        stmt = select(
-            Admin,
-            func.coalesce(users_count_subq.c.total_users, 0).label("total_users"),
-            func.coalesce(reset_usage_subq.c.reseted_usage, 0).label("reseted_usage"),
-        )
-        stmt = stmt.outerjoin(users_count_subq, users_count_subq.c.admin_id == Admin.id)
-        stmt = stmt.outerjoin(reset_usage_subq, reset_usage_subq.c.admin_id == Admin.id)
+        admins = [
+            build_admin_details(admin, total_users=users, reseted_usage=usage) for admin, users, usage in result.all()
+        ]
     else:
-        stmt = select(Admin)
+        admins = list(result.scalars().all())
+    return (admins, *counts) if counts is not None else admins
 
+
+def _admin_directory_filters(ids, usernames, search: str | None, include_owner: bool) -> list:
+    filters = []
+    if ids:
+        filters.append(Admin.id.in_(ids))
+    if usernames:
+        filters.append(Admin.username.in_(usernames))
+    if search:
+        filters.append(Admin.username.ilike(f"%{search}%"))
+    if not include_owner:
+        filters.append(Admin.role.has(AdminRole.is_owner.is_(False)))
+    return filters
+
+
+async def _admin_directory_counts(db: AsyncSession, conditions: list) -> tuple[int, int, int, int]:
+    stmt = select(
+        func.count(Admin.id).label("total"),
+        func.sum(case((Admin.status == AdminStatus.active, 1), else_=0)).label("active"),
+        func.sum(case((Admin.status == AdminStatus.disabled, 1), else_=0)).label("disabled"),
+        func.sum(case((Admin.status == AdminStatus.limited, 1), else_=0)).label("limited"),
+    ).where(*conditions)
+    row = (await db.execute(stmt)).one()
+    return row.total or 0, row.active or 0, row.disabled or 0, row.limited or 0
+
+
+def _admin_page_selection(*, compact: bool, load_role: bool):
+    stmt = _compact_admin_projection() if compact else select(Admin)
     if load_role:
         stmt = stmt.options(selectinload(Admin.role))
-
-    # For non-compact path, eagerly load users and usage_logs to avoid N+1 queries
     if not compact:
-        stmt = stmt.options(
-            selectinload(Admin.subscriptions),
-            selectinload(Admin.usage_logs),
+        stmt = stmt.options(selectinload(Admin.subscriptions), selectinload(Admin.usage_logs))
+    return stmt
+
+
+def _compact_admin_projection():
+    users = _admin_user_count_subquery()
+    usage = _admin_usage_reset_subquery()
+    return (
+        select(
+            Admin,
+            func.coalesce(users.c.total_users, 0).label("total_users"),
+            func.coalesce(usage.c.reseted_usage, 0).label("reseted_usage"),
         )
+        .outerjoin(users, users.c.admin_id == Admin.id)
+        .outerjoin(usage, usage.c.admin_id == Admin.id)
+    )
 
-    # Apply filters consistently
-    if params.ids:
-        stmt = stmt.where(Admin.id.in_(params.ids))
-    if params.usernames:
-        stmt = stmt.where(Admin.username.in_(params.usernames))
-    if params.username:
-        stmt = stmt.where(Admin.username.ilike(f"%{params.username}%"))
-    if not include_owner:
-        stmt = stmt.where(Admin.role.has(AdminRole.is_owner.is_(False)))
 
-    # Apply sorting
-    if params.sort:
-        stmt = stmt.order_by(*[_build_admin_sort_clause(sort_option) for sort_option in params.sort])
+def _admin_user_count_subquery():
+    return (
+        select(Subscription.admin_id.label("admin_id"), func.count(Subscription.uuid).label("total_users"))
+        .group_by(Subscription.admin_id)
+        .subquery()
+    )
 
-    # Apply pagination
-    if params.offset is not None:
-        stmt = stmt.offset(params.offset)
-    if params.limit is not None:
-        stmt = stmt.limit(params.limit)
 
-    if compact:
-        rows = (await db.execute(stmt)).unique().all()
-        admins = []
-        for admin, total_users, reseted_usage in rows:
-            admins.append(build_admin_details(admin, total_users=total_users, reseted_usage=reseted_usage))
-    else:
-        # users, usage_logs, and role already eagerly loaded via selectinload above
-        admins = list((await db.execute(stmt)).unique().scalars().all())
+def _admin_usage_reset_subquery():
+    return (
+        select(
+            AdminUsageLogs.admin_id,
+            func.coalesce(func.sum(AdminUsageLogs.used_traffic_at_reset), 0).label("reseted_usage"),
+        )
+        .group_by(AdminUsageLogs.admin_id)
+        .subquery()
+    )
 
-    if return_with_count:
-        return admins, total, active, disabled, limited
-    return admins
+
+def _admin_page_window(stmt, query: AdminSimpleListQuery | AdminListQuery):
+    if query.offset is not None:
+        stmt = stmt.offset(query.offset)
+    if query.limit is not None:
+        stmt = stmt.limit(query.limit)
+    return stmt
 
 
 async def get_admins_simple(
@@ -379,48 +379,14 @@ async def get_admins_simple(
     query: AdminSimpleListQuery,
     include_owner: bool = True,
 ) -> tuple[list[tuple[int, str]], int]:
-    """
-    Retrieves lightweight admin data with only id and username.
-
-    Args:
-        db: Database session.
-        query: Structured lightweight admin query.
-
-    Returns:
-        Tuple of (list of (id, username) tuples, total_count).
-    """
-    stmt = select(Admin.id, Admin.username)
-
-    if query.ids:
-        stmt = stmt.where(Admin.id.in_(query.ids))
-    if query.usernames:
-        stmt = stmt.where(Admin.username.in_(query.usernames))
-    if query.search:
-        stmt = stmt.where(Admin.username.ilike(f"%{query.search}%"))
-    if not include_owner:
-        stmt = stmt.where(Admin.role.has(AdminRole.is_owner.is_(False)))
-
+    """Fetch lightweight admin IDs with the authorized count before pagination."""
+    filters = _admin_directory_filters(query.ids, query.usernames, query.search, include_owner)
+    stmt = select(Admin.id, Admin.username).where(*filters)
     if query.sort:
-        stmt = stmt.order_by(*[_build_admin_simple_sort_clause(sort_option) for sort_option in query.sort])
-
-    # Get count BEFORE pagination (always)
-    count_stmt = select(func.count()).select_from(stmt.subquery())
-    total = (await db.execute(count_stmt)).scalar() or 0
-
-    # Apply pagination or safety limit
-    if not query.all:
-        if query.offset is not None:
-            stmt = stmt.offset(query.offset)
-        if query.limit is not None:
-            stmt = stmt.limit(query.limit)
-    else:
-        stmt = stmt.limit(10000)
-
-    # Execute and return
-    result = await db.execute(stmt)
-    rows = result.all()
-
-    return rows, total
+        stmt = stmt.order_by(*[_build_admin_simple_sort_clause(option) for option in query.sort])
+    total = (await db.execute(select(func.count()).select_from(stmt.subquery()))).scalar() or 0
+    stmt = stmt.limit(10000) if query.all else _admin_page_window(stmt, query)
+    return (await db.execute(stmt)).all(), total
 
 
 async def get_active_admins_with_data_limit(
@@ -456,16 +422,6 @@ async def get_usage_percentage_reached_admins(
     if admin_ids is not None and not admin_ids:
         return []
 
-    existing_reminder_subq = (
-        select(AdminNotificationReminder.admin_id)
-        .where(
-            AdminNotificationReminder.admin_id == Admin.id,
-            AdminNotificationReminder.type == ReminderType.data_usage,
-            AdminNotificationReminder.threshold == percentage,
-        )
-        .exists()
-    )
-
     stmt = (
         select(Admin)
         .options(selectinload(Admin.role))
@@ -474,7 +430,7 @@ async def get_usage_percentage_reached_admins(
             Admin.data_limit.isnot(None),
             Admin.data_limit > 0,
             (Admin.used_traffic * 100) >= (Admin.data_limit * percentage),
-            not_(existing_reminder_subq),
+            not_(_existing_usage_reminder(percentage)),
         )
     )
 
@@ -484,47 +440,50 @@ async def get_usage_percentage_reached_admins(
     return list((await db.execute(stmt)).scalars().all())
 
 
+def _existing_usage_reminder(percentage: int):
+    return (
+        select(AdminNotificationReminder.admin_id)
+        .where(
+            AdminNotificationReminder.admin_id == Admin.id,
+            AdminNotificationReminder.type == ReminderType.data_usage,
+            AdminNotificationReminder.threshold == percentage,
+        )
+        .exists()
+    )
+
+
 async def bulk_create_admin_notification_reminders(db: AsyncSession, reminder_data: list[dict]) -> list[dict]:
     """Bulk-insert admin reminder rows after successful sends."""
     if not reminder_data:
         return []
 
-    # De-duplicate input list to preserve only the first occurrence
-    seen_input = set()
-    unique_reminder_data = []
+    first = _unique_reminder_data(reminder_data)
+    existing = await _lock_and_load_existing_reminders(db, first)
+    inserted_data = [data for key, data in first.items() if key not in existing]
+    if inserted_data:
+        db.add_all([AdminNotificationReminder(**data) for data in inserted_data])
+        await db.commit()
+    return inserted_data
+
+
+def _unique_reminder_data(reminder_data: list[dict]) -> dict[tuple, dict]:
+    first = {}
     for data in reminder_data:
-        key = (data["admin_id"], data["type"], data["threshold"])
-        if key not in seen_input:
-            seen_input.add(key)
-            unique_reminder_data.append(data)
+        first.setdefault((data["admin_id"], data["type"], data["threshold"]), data)
+    return first
 
-    admin_ids = {d["admin_id"] for d in unique_reminder_data}
-    types = {d["type"] for d in unique_reminder_data}
 
-    # Lock the Admin rows to serialize reminder checks/creation for these admins
+async def _lock_and_load_existing_reminders(db: AsyncSession, reminders: dict[tuple, dict]) -> set[tuple]:
+    admin_ids = {key[0] for key in reminders}
+    types = {key[1] for key in reminders}
+    # Serialize reminder checks and insertion with other writers touching those admins.
     await db.execute(select(Admin.id).where(Admin.id.in_(list(admin_ids))).with_for_update())
-
-    # Fetch existing reminders that match these criteria
     stmt = select(AdminNotificationReminder).where(
         AdminNotificationReminder.admin_id.in_(list(admin_ids)),
         AdminNotificationReminder.type.in_(list(types)),
     )
     result = await db.execute(stmt)
-    existing = {(r.admin_id, r.type, r.threshold) for r in result.scalars().all()}
-
-    to_insert = []
-    inserted_data = []
-    for data in unique_reminder_data:
-        key = (data["admin_id"], data["type"], data["threshold"])
-        if key not in existing:
-            to_insert.append(AdminNotificationReminder(**data))
-            inserted_data.append(data)
-
-    if to_insert:
-        db.add_all(to_insert)
-        await db.commit()
-
-    return inserted_data
+    return {(r.admin_id, r.type, r.threshold) for r in result.scalars().all()}
 
 
 async def create_admin_notification_reminder_if_absent(
@@ -672,66 +631,54 @@ async def get_admin_usages(
     Returns:
         SubscriptionUsageStatsList: Aggregated usage data for each period.
     """
-    # Build truncation expression with timezone support
-    trunc_expr = _build_trunc_expression(db, period, NodeSubscriptionUsage.created_at, start=start)
+    truncation = _build_trunc_expression(db, period, NodeSubscriptionUsage.created_at, start=start)
+    conditions = _admin_usage_conditions(admin_id, node_id, start, end, period)
+    dialect = db.bind.dialect.name
+    stmt = _admin_usage_statement(truncation, conditions, group_by_node)
+    result = await db.execute(stmt)
+    fallback_node = -1 if node_id is None else node_id
+    stats = _group_admin_usage_rows(result.mappings(), fallback_node, start.tzinfo, dialect)
+    return SubscriptionUsageStatsList(period=period, start=start, end=end, stats=stats)
 
-    # Filter using UTC timestamps (DB stores naive UTC) from first complete bucket
-    start_utc = get_complete_period_start_for_filter(start, period)
-    end_utc = to_utc_for_filter(end)
+
+def _admin_usage_conditions(admin_id: int | None, node_id: int | None, start, end, period: Period):
+    # Filter naive UTC database timestamps from the first complete bucket.
     conditions = [
-        NodeSubscriptionUsage.created_at >= start_utc,
-        NodeSubscriptionUsage.created_at < end_utc,
+        NodeSubscriptionUsage.created_at >= get_complete_period_start_for_filter(start, period),
+        NodeSubscriptionUsage.created_at < to_utc_for_filter(end),
     ]
-
     if admin_id is not None:
         conditions.append(Subscription.admin_id == admin_id)
-
     if node_id is not None:
         conditions.append(NodeSubscriptionUsage.node_id == node_id)
-    else:
-        node_id = -1
+    return conditions
 
-    dialect = db.bind.dialect.name
 
+def _admin_usage_statement(truncation, conditions, group_by_node: bool):
+    columns = [truncation.label("period_start")]
+    groups = [truncation]
     if group_by_node:
-        stmt = (
-            select(
-                trunc_expr.label("period_start"),
-                func.coalesce(NodeSubscriptionUsage.node_id, 0).label("node_id"),
-                func.sum(NodeSubscriptionUsage.used_traffic).label("total_traffic"),
-            )
-            .select_from(NodeSubscriptionUsage)
-            .join(Subscription, Subscription.uuid == NodeSubscriptionUsage.subscription_uuid)
-            .where(and_(*conditions))
-            .group_by(trunc_expr, NodeSubscriptionUsage.node_id)
-            .order_by(trunc_expr)
-        )
-    else:
-        stmt = (
-            select(
-                trunc_expr.label("period_start"),
-                func.sum(NodeSubscriptionUsage.used_traffic).label("total_traffic"),
-            )
-            .select_from(NodeSubscriptionUsage)
-            .join(Subscription, Subscription.uuid == NodeSubscriptionUsage.subscription_uuid)
-            .where(and_(*conditions))
-            .group_by(trunc_expr)
-            .order_by(trunc_expr)
-        )
+        columns.append(func.coalesce(NodeSubscriptionUsage.node_id, 0).label("node_id"))
+        groups.append(NodeSubscriptionUsage.node_id)
+    columns.append(func.sum(NodeSubscriptionUsage.used_traffic).label("total_traffic"))
+    return (
+        select(*columns)
+        .select_from(NodeSubscriptionUsage)
+        .join(Subscription, Subscription.uuid == NodeSubscriptionUsage.subscription_uuid)
+        .where(and_(*conditions))
+        .group_by(*groups)
+        .order_by(truncation)
+    )
 
-    result = await db.execute(stmt)
+
+def _group_admin_usage_rows(rows, fallback_node: int, timezone, dialect: str) -> dict:
     stats = {}
-    for row in result.mappings():
-        row_dict = dict(row)
-        node_id_val = row_dict.pop("node_id", node_id)
-
-        # Attach timezone info to period_start
-        attach_timezone_to_period_start(row_dict, start.tzinfo, dialect)
-        if node_id_val not in stats:
-            stats[node_id_val] = []
-        stats[node_id_val].append(SubscriptionUsageStat(**row_dict))
-
-    return SubscriptionUsageStatsList(period=period, start=start, end=end, stats=stats)
+    for row in rows:
+        details = dict(row)
+        node_id = details.pop("node_id", fallback_node)
+        attach_timezone_to_period_start(details, timezone, dialect)
+        stats.setdefault(node_id, []).append(SubscriptionUsageStat(**details))
+    return stats
 
 
 async def update_owner_password(db: AsyncSession, owner: Admin, new_password: str) -> Admin:

@@ -1,6 +1,6 @@
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from ipaddress import IPv4Network, IPv6Network
+from ipaddress import IPv4Network, IPv6Network, ip_interface, ip_network
 
 type WireGuardNetwork = IPv4Network | IPv6Network
 type InterfaceLayout = tuple[tuple[WireGuardNetwork, ...], ...]
@@ -87,3 +87,34 @@ def validate_against_deployed(
                 f"WireGuard subnet {network} overlaps {other} "
                 f"of core '{deployed.core_name}' — use the identical CIDR or a disjoint subnet"
             )
+
+def interface_networks(addresses: Iterable[str] | None) -> list[WireGuardNetwork]:
+    """Unique interface networks in supplied order; ignore invalid address records."""
+    unique: dict[str, WireGuardNetwork] = {}
+    for entry in addresses or ():
+        try:
+            network = ip_interface(str(entry).strip()).network
+        except ValueError:
+            continue
+        unique.setdefault(str(network), network)
+    return list(unique.values())
+
+
+def parse_peer_network(entry: str) -> WireGuardNetwork | None:
+    try:
+        return ip_network(str(entry).strip(), strict=False)
+    except ValueError:
+        return None
+
+
+def pick_peer_ip_for_inbound(inbound_addresses: Iterable[str], peer_ips: Iterable[str]) -> list[str]:
+    """Select the stored peer entries belonging to this specific interface."""
+    networks = interface_networks(inbound_addresses)
+    if not networks:
+        return []
+    selected = []
+    for entry in peer_ips or ():
+        peer = parse_peer_network(entry)
+        if peer is not None and any(peer.network_address in network for network in networks):
+            selected.append(str(entry))
+    return selected

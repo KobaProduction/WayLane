@@ -8,8 +8,8 @@ from app.db.crud import api_key as records
 from app.db.crud.admin import build_admin_details, get_admin_by_id
 from app.models.admin_role import RolePermissions
 from app.models.api_key import APIKeyCreateResponse, APIKeyResponse
-from app.notification import create_api_key, modify_api_key, remove_api_key
-from app.utils.logger import get_logger
+from app.notification_delivery.adapters.events import create_api_key, modify_api_key, remove_api_key
+from app.observability.adapters.logging import get_logger
 
 logger = get_logger("AdminAPIKeys")
 

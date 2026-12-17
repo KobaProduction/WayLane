@@ -8,8 +8,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
-from app.utils import reality_scan as rs
-from app.utils.reality_scan import RealityScanError
+from app.reality_diagnostics import adapters as rs
+from app.reality_diagnostics.adapters import RealityScanError
 
 
 @pytest.mark.parametrize(

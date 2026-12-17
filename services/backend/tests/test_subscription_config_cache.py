@@ -3,7 +3,7 @@ from typing import ClassVar
 
 import pytest
 
-from app.subscription.config_cache import (
+from app.subscription.adapters.config_cache import (
     clear_sub_config_cache,
     get_or_create_sub_config,
     get_sub_config,
@@ -78,6 +78,7 @@ def test_cache_generation_invalidation_changes_keys():
 def test_subscription_cache_isolated_by_uuid_and_credentials():
     from types import SimpleNamespace
     from uuid import uuid4
+
     from app.models.proxy import ProxyTable
 
     common = dict(status="active", inbounds=["same"], data_limit=None, expire=None)

@@ -6,7 +6,7 @@ from pytest import MonkeyPatch
 
 from app.db.models import Admin, AdminRole, System
 from app.models.admin import hash_password as _hash_password
-from app.utils.system import CPUStat, DiskStat, MemoryStat
+from app.system_monitoring.domain import CPUStat, DiskStat, MemoryStat
 from tests.api import TestSession, client
 from tests.api.helpers import auth_headers, unique_name
 
@@ -16,10 +16,10 @@ def test_system(access_token, monkeypatch: MonkeyPatch):
     system_mock = AsyncMock()
     system_mock.return_value = system
     monkeypatch.setattr("app.system_monitoring.adapters.get_system_usage", system_mock)
-    monkeypatch.setattr("app.operation.system.memory_usage", lambda: MemoryStat(total=16_000, used=8_000, free=8_000))
-    monkeypatch.setattr("app.operation.system.cpu_usage", lambda: CPUStat(cores=8, percent=42.5))
-    monkeypatch.setattr("app.operation.system.disk_usage", lambda: DiskStat(total=100_000, used=40_000, free=60_000))
-    monkeypatch.setattr("app.operation.system.get_uptime", lambda: 123)
+    monkeypatch.setattr("app.system_monitoring.adapters.memory_usage", lambda: MemoryStat(total=16_000, used=8_000, free=8_000))
+    monkeypatch.setattr("app.system_monitoring.adapters.cpu_usage", lambda: CPUStat(cores=8, percent=42.5))
+    monkeypatch.setattr("app.system_monitoring.adapters.disk_usage", lambda: DiskStat(total=100_000, used=40_000, free=60_000))
+    monkeypatch.setattr("app.system_monitoring.adapters.get_uptime", lambda: 123)
 
     response = client.get(
         "/api/system",
@@ -33,10 +33,10 @@ def test_system(access_token, monkeypatch: MonkeyPatch):
 
 
 def test_system_resource_stats_excludes_user_metrics(access_token, monkeypatch: MonkeyPatch):
-    monkeypatch.setattr("app.operation.system.memory_usage", lambda: MemoryStat(total=16_000, used=8_000, free=8_000))
-    monkeypatch.setattr("app.operation.system.cpu_usage", lambda: CPUStat(cores=8, percent=42.5))
-    monkeypatch.setattr("app.operation.system.disk_usage", lambda: DiskStat(total=100_000, used=40_000, free=60_000))
-    monkeypatch.setattr("app.operation.system.get_uptime", lambda: 123)
+    monkeypatch.setattr("app.system_monitoring.adapters.memory_usage", lambda: MemoryStat(total=16_000, used=8_000, free=8_000))
+    monkeypatch.setattr("app.system_monitoring.adapters.cpu_usage", lambda: CPUStat(cores=8, percent=42.5))
+    monkeypatch.setattr("app.system_monitoring.adapters.disk_usage", lambda: DiskStat(total=100_000, used=40_000, free=60_000))
+    monkeypatch.setattr("app.system_monitoring.adapters.get_uptime", lambda: 123)
 
     response = client.get("/api/system/resources", headers=auth_headers(access_token))
 

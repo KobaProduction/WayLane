@@ -1,0 +1,1 @@
+"""Sanitized Node event history."""

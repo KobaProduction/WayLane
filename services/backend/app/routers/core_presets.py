@@ -7,7 +7,6 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.manager import core_manager
 from app.core_preset_management.adapters import SqlCorePresetBindingStore, SqlCorePresetCatalogStore
 from app.core_preset_management.application import CorePresetBindings, CorePresetCatalog
 from app.core_preset_management.domain import (
@@ -22,6 +21,7 @@ from app.core_preset_management.domain import (
     PresetNotFound,
     PresetRevisionConflict,
 )
+from app.core_runtime.adapters.registry import core_manager
 from app.db import get_db
 from app.db.core_presets import core_preset_bindings, core_presets
 from app.db.models import CoreConfig, CoreType
@@ -205,23 +205,20 @@ async def core_targets(
     _: AdminDetails = Depends(require_permission("cores", "read")),
 ):
     rows = (await db.execute(select(CoreConfig).order_by(CoreConfig.name))).scalars().all()
-    targets = []
-    for core in rows:
-        if core.type not in (None, CoreType.xray, "xray"):
-            continue
-        targets.append(
+    return [_xray_target(core) for core in rows if core.type in (None, CoreType.xray, "xray")]
+
+
+def _xray_target(core: CoreConfig) -> dict:
+    return {
+        "core_id": core.id,
+        "core_name": core.name,
+        "inbounds": [
             {
-                "core_id": core.id,
-                "core_name": core.name,
-                "inbounds": [
-                    {
-                        "tag": x.get("tag"),
-                        "protocol": x.get("protocol"),
-                        "security": (x.get("streamSettings") or {}).get("security"),
-                    }
-                    for x in core.config.get("inbounds", [])
-                    if x.get("tag")
-                ],
+                "tag": inbound.get("tag"),
+                "protocol": inbound.get("protocol"),
+                "security": (inbound.get("streamSettings") or {}).get("security"),
             }
-        )
-    return targets
+            for inbound in core.config.get("inbounds", [])
+            if inbound.get("tag")
+        ],
+    }

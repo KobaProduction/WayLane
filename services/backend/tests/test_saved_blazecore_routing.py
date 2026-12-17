@@ -10,13 +10,13 @@ from pydantic import ValidationError
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.core_configs_catalog import application, repository
+from app.blazecore_native_gate.adapters.document import BlazeNativeEditorInput, decode_native_entries
+from app.core_configs_catalog.adapters import editor as application, repository
 from app.core_configs_catalog.domain import linked_native_route, public_native_routes
 from app.db.base import Base
 from app.db.models import blazecore_saved_configs, node_agent_blazecore_profiles
-from app.node_blazecore_native import BlazeNativeEditorInput, decode_native_entries
-from app.operation.tls_presets import encrypt_private_key
 from app.routers.saved_core_configs import NativeRouteLinkInput, list_blazecore_routing_links
+from app.tls_material.adapters.vault import encrypt_private_key
 
 
 def native_route_fixture() -> list[dict]:

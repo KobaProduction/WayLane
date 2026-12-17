@@ -8,6 +8,22 @@ import contextlib
 from nats.js.api import AckPolicy, ConsumerConfig, DeliverPolicy
 from nats.js.kv import KV_DEL, KV_MARKER_REASON, KV_OP, KV_PURGE, KeyValue
 
+_IGNORE_ENTRY = object()
+
+
+def _entry_operation(headers):
+    if not headers:
+        return None
+    operation = headers.get(KV_OP)
+    if operation is not None or KV_MARKER_REASON not in headers:
+        return operation
+    return {"MaxAge": KV_PURGE, "Purge": KV_PURGE, "Remove": KV_DEL}.get(headers[KV_MARKER_REASON], _IGNORE_ENTRY)
+
+
+def _require_same_connection(nc, reconnects, phase: str) -> None:
+    if not nc.is_connected or nc.stats["reconnects"] != reconnects:
+        raise RuntimeError(f"NATS connection changed during {phase}")
+
 
 async def watch_kv(
     kv, pattern: str, *, ignore_deletes=False, inactive_threshold=30, snapshot_only=False, start_revision=None
@@ -52,18 +68,8 @@ class KvWatcher:
         return await self._iterator.__anext__()
 
     def _entry(self, msg):
-        operation = None
-        if msg.headers:
-            operation = msg.headers.get(KV_OP)
-            if operation is None and KV_MARKER_REASON in msg.headers:
-                reason = msg.headers[KV_MARKER_REASON]
-                if reason in ("MaxAge", "Purge"):
-                    operation = KV_PURGE
-                elif reason == "Remove":
-                    operation = KV_DEL
-                else:
-                    return None
-        if self._ignore_deletes and operation in (KV_DEL, KV_PURGE):
+        operation = _entry_operation(msg.headers)
+        if operation is _IGNORE_ENTRY or (self._ignore_deletes and operation in (KV_DEL, KV_PURGE)):
             return None
         meta = msg.metadata
         return KeyValue.Entry(
@@ -83,86 +89,101 @@ class KvWatcher:
             with contextlib.suppress(Exception):
                 await self._js.delete_consumer(self._stream, subscription._consumer)
 
+    def _snapshot_config(self) -> ConsumerConfig:
+        policy = DeliverPolicy.BY_START_SEQUENCE if self._start_revision is not None else DeliverPolicy.LAST_PER_SUBJECT
+        return ConsumerConfig(
+            deliver_policy=policy,
+            opt_start_seq=self._start_revision,
+            ack_policy=AckPolicy.NONE,
+            headers_only=True,
+            inactive_threshold=max(self._inactive_threshold, 60),
+        )
+
+    async def _start_snapshot(self) -> None:
+        self._snapshot = await self._js.pull_subscribe(
+            self._subject,
+            stream=self._stream,
+            config=self._snapshot_config(),
+            pending_msgs_limit=self.BATCH_SIZE * 2,
+            pending_bytes_limit=1024 * 1024,
+        )
+
+    async def _snapshot_batch(self, pending: int):
+        try:
+            return await self._snapshot.fetch(min(self.BATCH_SIZE, pending), timeout=5)
+        except TimeoutError:
+            return []
+
+    async def _snapshot_messages(self, nc, reconnects):
+        pending = (await self._snapshot.consumer_info()).num_pending
+        while pending:
+            messages = await self._snapshot_batch(pending)
+            # AckNone consumers may advance while a client is disconnected.
+            _require_same_connection(nc, reconnects, "KV snapshot")
+            for msg in messages:
+                yield msg
+            if messages:
+                pending = messages[-1].metadata.num_pending
+            else:
+                pending = (await self._snapshot.consumer_info()).num_pending
+        _require_same_connection(nc, reconnects, "KV snapshot")
+
+    async def _receive_live(self, msg) -> None:
+        entry = self._entry(msg)
+        if entry is not None:
+            await self._updates.put(entry)
+
+    async def _start_live(self, watermark: int) -> None:
+        self._live = await self._js.subscribe(
+            self._subject,
+            stream=self._stream,
+            config=ConsumerConfig(opt_start_seq=watermark + 1),
+            deliver_policy=DeliverPolicy.BY_START_SEQUENCE,
+            ordered_consumer=True,
+            headers_only=True,
+            inactive_threshold=self._inactive_threshold,
+            cb=self._receive_live,
+        )
+
+    async def _live_entries(self, nc, reconnects):
+        while True:
+            # Ordered push can stall after reconnect without delivering more.
+            _require_same_connection(nc, reconnects, "live KV watch")
+            try:
+                entry = await asyncio.wait_for(self._updates.get(), timeout=1.0)
+            except TimeoutError:
+                continue
+            _require_same_connection(nc, reconnects, "live KV watch")
+            yield entry
+
+    async def _initial_watermark(self) -> int:
+        return 0 if self._snapshot_only else (await self._js.stream_info(self._stream)).state.last_seq
+
+    async def _read_updates(self, nc, reconnects):
+        watermark = await self._initial_watermark()
+        await self._start_snapshot()
+        async for msg in self._snapshot_messages(nc, reconnects):
+            if not self._snapshot_only:
+                watermark = max(watermark, msg.metadata.sequence.stream)
+            entry = self._entry(msg)
+            if entry is not None:
+                yield entry
+        await self._close_subscription(self._snapshot)
+        self._snapshot = None
+        if not self._snapshot_only:
+            await self._start_live(watermark)
+        yield None
+        if not self._snapshot_only:
+            async for entry in self._live_entries(nc, reconnects):
+                yield entry
+
     async def _iterate(self):
         nc = self._js._nc
         reconnects = nc.stats["reconnects"]
         try:
-            watermark = 0 if self._snapshot_only else (await self._js.stream_info(self._stream)).state.last_seq
-            self._snapshot = await self._js.pull_subscribe(
-                self._subject,
-                stream=self._stream,
-                config=ConsumerConfig(
-                    deliver_policy=(
-                        DeliverPolicy.BY_START_SEQUENCE
-                        if self._start_revision is not None
-                        else DeliverPolicy.LAST_PER_SUBJECT
-                    ),
-                    opt_start_seq=self._start_revision,
-                    ack_policy=AckPolicy.NONE,
-                    headers_only=True,
-                    inactive_threshold=max(self._inactive_threshold, 60),
-                ),
-                pending_msgs_limit=self.BATCH_SIZE * 2,
-                pending_bytes_limit=1024 * 1024,
-            )
-            pending = (await self._snapshot.consumer_info()).num_pending
-            while pending:
-                try:
-                    messages = await self._snapshot.fetch(min(self.BATCH_SIZE, pending), timeout=5)
-                except TimeoutError:
-                    messages = []
-                # An interrupted snapshot must be rebuilt: an AckNone consumer
-                # may have advanced while its client was disconnected.
-                if not nc.is_connected or nc.stats["reconnects"] != reconnects:
-                    raise RuntimeError("NATS connection changed during KV snapshot")
-                for msg in messages:
-                    if not self._snapshot_only:
-                        watermark = max(watermark, msg.metadata.sequence.stream)
-                    entry = self._entry(msg)
-                    if entry is not None:
-                        yield entry
-                if messages:
-                    pending = messages[-1].metadata.num_pending
-                else:
-                    pending = (await self._snapshot.consumer_info()).num_pending
-            if not nc.is_connected or nc.stats["reconnects"] != reconnects:
-                raise RuntimeError("NATS connection changed during KV snapshot")
-            await self._close_subscription(self._snapshot)
-            self._snapshot = None
-            if self._snapshot_only:
-                yield None
-                return
-
-            async def receive(msg):
-                entry = self._entry(msg)
-                if entry is not None:
-                    await self._updates.put(entry)
-
-            self._live = await self._js.subscribe(
-                self._subject,
-                stream=self._stream,
-                config=ConsumerConfig(opt_start_seq=watermark + 1),
-                deliver_policy=DeliverPolicy.BY_START_SEQUENCE,
-                ordered_consumer=True,
-                headers_only=True,
-                inactive_threshold=self._inactive_threshold,
-                cb=receive,
-            )
-            yield None
-            while True:
-                # The NATS connection can reconnect without the ordered push
-                # consumer delivering another message. A live watcher waiting
-                # only on Queue.get() would then miss later writes forever.
-                # Rebuild from the current KV snapshot on any connection change.
-                if not nc.is_connected or nc.stats["reconnects"] != reconnects:
-                    raise RuntimeError("NATS connection changed during live KV watch")
-                try:
-                    entry = await asyncio.wait_for(self._updates.get(), timeout=1.0)
-                except TimeoutError:
-                    continue
-                if not nc.is_connected or nc.stats["reconnects"] != reconnects:
-                    raise RuntimeError("NATS connection changed during live KV watch")
-                yield entry
+            async with contextlib.aclosing(self._read_updates(nc, reconnects)) as updates:
+                async for entry in updates:
+                    yield entry
         finally:
             await self._close_subscription(self._snapshot)
             await self._close_subscription(self._live)

@@ -7,7 +7,7 @@ import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.core_configs_catalog import application, repository
+from app.core_configs_catalog.adapters import editor as application, repository
 from app.core_configs_catalog.domain import change_native_group_policy, public_native_routes
 from app.db.base import Base
 from app.routers import core_catalog_fields_http as native_fields

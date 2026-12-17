@@ -2,7 +2,7 @@
 
 **Status:** normative target contract for WayLane subscription delivery; implementation
 status and acceptance evidence are tracked below. **Owner:** WayLane Backend
-(`services/backend/app/operation/subscription.py`, `app/subscription/`,
+(`services/backend/app/subscription/adapters/public_feed.py`, `app/subscription/`,
 `app/models/settings.py`); browser/admin consumers are owned by WayLane
 Frontend (`services/frontend/src/features/subscriptions/` and
 `services/frontend/src/pages/`). The Backend OpenAPI owns the HTTP schema.
@@ -487,6 +487,15 @@ missing-font boxes in desktop and mobile screenshots, although DOM text and
 RU/EN/FA/ZH locale-key coverage tests passed. This is **not** evidence of a
 proper Chinese visual experience. Verify CJK font availability/rendering on
 an actual supported client before closing visual localization acceptance.
+
+**2026-12-17 local backend refactor evidence.** The curated SQLite suite
+passed 186 tests (one skipped), including test_subscription_access.py,
+test_legacy_links.py, test_subscription_uuid_access.py,
+test_subscription_analytics_scope.py, test_usage_stats_query_shapes.py
+and test_subscription_delivery_policy.py. The checks cover provider-first
+admission, scoped reads, browser/native and migration-link response paths,
+and the separation of permitted SQL statistics from client rendering.
+This was not another real-client, external receiver, or deployment test.
 
 ### Core-to-WayLane synchronization and provider readiness
 

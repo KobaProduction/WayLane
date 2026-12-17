@@ -1,7 +1,7 @@
 """Present role limit violations using the existing HTTP-facing human-readable units."""
 
 from app.subscription.domain.write_limits import LimitViolation
-from app.utils.system import readable_duration, readable_size
+from app.subscription_display.domain import readable_duration, readable_size
 
 
 def limit_message(error: LimitViolation) -> str:

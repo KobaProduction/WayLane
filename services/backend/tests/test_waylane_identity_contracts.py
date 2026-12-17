@@ -10,7 +10,7 @@ from google.protobuf import descriptor_pb2
 from app.controlpb import control_pb2
 from app.db.crud.api_key import API_KEY_PREFIX, _generate_api_key
 from app.routers import authentication
-from app.utils.crypto import hash_api_key, verify_api_key
+from app.admin_access.domain.api_key_crypto import hash_api_key, verify_api_key
 
 
 def test_new_keys_use_one_waylane_prefix_and_fit_existing_mask_column():

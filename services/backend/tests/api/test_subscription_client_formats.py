@@ -11,9 +11,9 @@ from uuid import UUID, uuid4
 from fastapi import status
 from sqlalchemy import select
 
+from app.core_runtime.adapters.keypair import generate_wireguard_keypair, get_wireguard_public_key
 from app.db.models import Subscription
 from app.settings import refresh_caches
-from app.utils.crypto import generate_wireguard_keypair, get_wireguard_public_key
 from tests.api import TestSession, client
 from tests.api.helpers import (
     auth_headers,

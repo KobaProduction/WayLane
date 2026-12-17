@@ -7,9 +7,9 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.admin_access.adapters import keys as key_adapter
+from app.admin_access.domain.api_key_crypto import verify_api_key
 from app.db.models import Admin, APIKey
 from app.models.admin import hash_password
-from app.utils.crypto import verify_api_key
 from tests.api import TestSession, client
 from tests.api.helpers import (
     auth_headers,

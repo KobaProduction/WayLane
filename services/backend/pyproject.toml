@@ -81,8 +81,16 @@ line-ending = "auto"
 docstring-code-format = false
 docstring-code-line-length = "dynamic"
 
+[tool.complexipy]
+max-complexity-allowed = 15
+no-ignore = true
+
+[tool.waylane.quality]
+max-function-body-lines = 20
+
 [dependency-groups]
 dev = [
+    "complexipy==9.0.0",
     "psycopg[binary]>=3.3.6",
     "pymysql>=1.2.3",
     "pytest>=9.1.1",

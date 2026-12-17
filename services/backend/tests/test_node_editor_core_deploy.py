@@ -10,13 +10,19 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db.base import Base
-from app.db.core_presets import core_presets, core_preset_bindings
+from app.db.core_presets import core_preset_bindings, core_presets
 from app.db.models import CoreConfig, CoreType, node_agent_registrations, node_agent_xray_desired
-from app.operation.tls_presets import encrypt_private_key
+from app.tls_material.adapters.vault import encrypt_private_key
 from app.routers.node_registry import (
-    EditorCoreDeployInput, XrayDesiredInput, XrayReport, agent_xray_desired,
-    agent_xray_report, create_classic_node, deploy_editor_core,
-    get_desired_xray, set_desired_xray,
+    EditorCoreDeployInput,
+    XrayDesiredInput,
+    XrayReport,
+    agent_xray_desired,
+    agent_xray_report,
+    create_classic_node,
+    deploy_editor_core,
+    get_desired_xray,
+    set_desired_xray,
 )
 
 
@@ -91,7 +97,8 @@ def test_save_core_deploy_rejects_stale_and_preserves_source(tmp_path):
 
 def test_bound_preset_secret_only_goes_to_agent_payload(tmp_path, monkeypatch):
     from google.protobuf.json_format import MessageToDict
-    from app import node_binary_control as control
+
+    from app.node_binary_transport import adapters as control
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 
     async def run():
@@ -192,7 +199,7 @@ def test_assigned_profile_cannot_be_deleted_without_reassigning(tmp_path, monkey
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
-    from app.operation import core as core_operation
+    from app.core_mutation.adapters import command as core_operation
     from app.routers import core as core_api
 
     monkeypatch.setattr(core_operation.core_manager, "remove_core", AsyncMock())
@@ -317,7 +324,8 @@ def test_saved_core_editor_save_and_restart_use_only_wss_generations(tmp_path):
 
 def test_registry_display_name_is_editable_without_touching_node_identity(tmp_path):
     from pydantic import ValidationError
-    from app.routers.node_registry import NodeNameUpdate, rename_registration, list_registrations
+
+    from app.routers.node_registry import NodeNameUpdate, list_registrations, rename_registration
 
     with pytest.raises(ValidationError):
         NodeNameUpdate(display_name='  ')

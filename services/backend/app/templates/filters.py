@@ -6,12 +6,15 @@ from uuid import UUID
 
 import yaml
 
-from app.utils.helpers import yml_uuid_representer
-from app.utils.system import readable_size
+from app.subscription_display.domain import readable_size
 
 _YAML_OPTIONS = {"allow_unicode": True, "indent": 2, "sort_keys": False}
 
-yaml.add_representer(UUID, yml_uuid_representer)
+def _represent_yaml_uuid(dumper, value):
+    return dumper.represent_scalar("tag:yaml.org,2002:str", str(value))
+
+
+yaml.add_representer(UUID, _represent_yaml_uuid)
 
 # libyaml's emitter is several times faster than PyYAML's pure-Python one, but it writes some input
 # differently: it escapes characters outside the Basic Multilingual Plane (emoji such as flags, common in
@@ -71,7 +74,7 @@ if yaml.__with_libyaml__:
             return placeholder
 
     _FastDumper.add_representer(str, _FastDumper.represent_str)
-    _FastDumper.add_representer(UUID, yml_uuid_representer)
+    _FastDumper.add_representer(UUID, _represent_yaml_uuid)
 
 
 def to_yaml(obj):

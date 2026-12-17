@@ -12,6 +12,7 @@ from sqlalchemy import event, func, insert, inspect as sa_inspect, select, updat
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
+from app.admin_access.adapters.directory_service import AdminOperation
 from app.db import base
 from app.db.crud.bulk import (
     reset_all_subscriptions_data_usage,
@@ -38,10 +39,9 @@ from app.group_catalog.adapters import load_selected_members
 from app.models.group import BulkGroupSelection, GroupListQuery, GroupResponse
 from app.models.proxy import ShadowsocksMethods
 from app.models.subscription_models import BulkSubscription, BulkSubscriptionsProxy, SubscriptionListQuery
-from app.operation import OperatorType
-from app.operation.admin import AdminOperation
-from app.operation.group import GroupOperation
-from app.operation.subscription_management import SubscriptionManagementOperation
+from app.operator_context.adapters import BaseOperation, OperatorType
+from app.routers import group as group_routes
+from app.subscription.adapters.management import SubscriptionManagementOperation
 
 USERS = 30
 
@@ -273,20 +273,19 @@ def _stub_node_sync(monkeypatch) -> list[Subscription]:
     async def fake_notify(*args):
         return None
 
-    monkeypatch.setattr("app.operation.group.sync_subscriptions", fake_sync_users)
-    monkeypatch.setattr("app.operation.group.notification", SimpleNamespace(remove_group=fake_notify))
+    monkeypatch.setattr("app.routers.group.sync_subscriptions", fake_sync_users)
+    monkeypatch.setattr("app.group_catalog.adapters.notification", SimpleNamespace(remove_group=fake_notify))
     return synced
 
 
 async def _remove_via_operation(session, how, names):
     ids = {await _group_id(session, name) for name in names}
     admin = SimpleNamespace(is_owner=True, role=None, username="tester")
-    operation = GroupOperation(OperatorType.API)
     if how == "remove_group":
         (group_id,) = ids
-        await operation.remove_group(session, group_id, admin)
+        await group_routes.remove_group(group_id, db=session, admin=admin)
     else:
-        await operation.bulk_remove_groups_by_id(session, BulkGroupSelection(ids=ids), admin)
+        await group_routes.bulk_delete_groups(BulkGroupSelection(ids=ids), db=session, admin=admin)
 
 
 @pytest.mark.asyncio
@@ -400,8 +399,8 @@ async def test_admin_bulk_activate_and_disable_sync_users_without_usage_logs_or_
     async def fake_sync_users(users):
         synced.extend(users)
 
-    monkeypatch.setattr("app.operation.admin.sync_subscriptions", fake_sync_users)
-    operation = AdminOperation(OperatorType.API)
+    monkeypatch.setattr("app.admin_access.adapters.directory_service.sync_subscriptions", fake_sync_users)
+    operation = AdminOperation(BaseOperation(OperatorType.API), lambda: SubscriptionManagementOperation(OperatorType.API))
     actor = SimpleNamespace(username="tester")
 
     # Admin lifecycle operations must not bypass VPN Core's subscription policy.

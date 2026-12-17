@@ -37,6 +37,7 @@ From `services/backend` with Python 3.14:
 python scripts/check_architecture.py
 python tests/test_architecture_boundaries.py
 ./scripts/verify.sh
+uv run --frozen --group dev python scripts/lint.py
 ```
 
 The backend CI workflow already calls `scripts/verify.sh`, which now runs
@@ -47,6 +48,22 @@ A real no-site-packages subprocess imports all migrated inner modules
 (including both packages and single modules) without loading ORM, HTTP,
 scheduler or app composition. Pure imports must stay cheap: importing
 `app` must not construct its scheduler or register the service.
+
+The configured lint command runs Ruff without applying fixes and checks each
+maintained Python application function for cognitive complexity (maximum 15)
+and physical body lines of code (maximum 20). Comments, blank lines, and
+docstrings do not count as code; executable multiline expressions do. Source
+with inline ignore markers still undergoes the function-quality check.
+The staged hook uses the same policy with the actual staged bytes; backend CI
+and pre-push check the full source scope.
+
+Published Alembic revisions are history, not mutable runtime code. The exact
+published main snapshot at `839607b50a8d1e285fc079e9ec044beec25dd596` accounts
+for the 160 inherited migration files and 42 already-published WayLane
+revisions. Lint verifies their archived bytes and does not apply the 15/20
+limits to those versions; the limits still apply to environment/runner code
+and every unpublished or new revision. Do not edit the manifests to quiet a
+finding or move runtime code under the archive.
 
 The import gate is not proof of good abstraction or runtime parity.
 For each migrated use case, exercise its real outer entry point, preserve
@@ -105,24 +122,19 @@ with their owning lifespan. The factory's instance plan does not mutate the
 standalone compatibility decorator registry. Existing SDK-global telemetry
 providers remain process-scoped, not independent per-app test resources.
 
-## Debt, not exclusions
+## No dependency debt allowance
 
-`scripts/architecture-debt.json` is a reviewed list of **module names and
-their exact edges**, not a count that permits one violation to replace another.
-Every mixed module is named even when it imports only the standard library.
-Old domain/application files with existing forbidden dependencies also have
-explicit entries. The baseline at `1ec3916` was 107 modules and 470 edges;
-the checked-in ledger is the current remainder. Outer adapters are counted
-separately, not automatically considered architecture debt.
+The former migration ledger was reduced from the 107 modules and 470 exact
+edges recorded at `1ec3916` to an empty canonical baseline. Any real
+unclassified runtime module, forbidden inward import, or nonempty canonical
+baseline fails verification. Inert package markers are reported separately
+from runtime code. Use `python scripts/check_architecture.py --inventory` to
+diagnose an edge, not to regenerate an allowance.
 
-A new unclassified module, forbidden import or stale entry fails. When a
-migration removes an old import, remove that exact ledger edge. When a
-module is actually converted or removed, remove its ledger entry. Use
-`python scripts/check_architecture.py --inventory` only to inspect the
-candidate; **do not regenerate the baseline to make CI green**. New
-contexts must have zero forbidden dependencies. Review package initializers,
-especially module-level composition and registrations; a parent package can
-otherwise load an entire backend before a pure child is imported.
+The three exact legacy import bridges for frozen migrations may re-export only
+their documented symbol(s). The checker validates their source shape; they
+are not exemptions for live application code. HTTP/CLI DTO projection and
+SQL/NATS/credentials belong to concrete adapters, not the domain.
 
 ## Ownership and sequence
 
@@ -337,14 +349,14 @@ The optional combined proto identity test needs `grpc_tools`, unavailable
 in the prepared local Python environment. ACME's existing post-commit `_apply`
 callback is absent from the TLS router: an offline issue/renewal preserves
 READY and both old/current bindings, but does not establish live deployment.
-The passkey registration-options
-call already uses an unsupported `subscription_uuid` keyword on the
-installed WebAuthn generator; tests of proof sequence, credential scope and
-replay do not establish end-to-end enrollment. Leave this existing issue
-separate from an architecture-only parity change. Existing explicit
+Local passkey HTTP tests exercise real WebAuthn option generation, scoped
+challenge persistence, 4xx mapping and replay rejection. Proof verification
+is stubbed where a hardware authenticator would be required, so these checks
+do not establish end-to-end enrollment. Existing explicit
 `ValueError` forms in strict receipt validation and Pydantic validators are
 deliberate public behavior; their TRY004 lint warnings are not evidence of
 new dependency violations.
 
-A green gate means no added dependency debt since the reviewed baseline. It
-does **not** mean all of the legacy contexts have already been converted.
+A green gate covers static module ownership and dependency direction, not
+runtime behavior, installed clients or live-node compatibility. Verify those
+separately where the change requires them.

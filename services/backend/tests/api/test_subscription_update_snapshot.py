@@ -11,7 +11,7 @@ from app.db.crud.subscription import (
 )
 from app.db.models import Subscription, SubscriptionUpdate
 from app.models.stats import Period
-from app.subscription import sub_update_buffer
+from app.subscription_update_history.adapters import runtime as sub_update_buffer
 from tests.api import TestSession, engine
 
 

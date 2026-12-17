@@ -6,6 +6,7 @@ from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import func, select
 
 from app.admin_access.adapters.credentials import SQLKeyAdmission, SQLLoginAdmission
+from app.admin_access.adapters.session_tokens import get_admin_payload, get_admin_token_binding
 from app.admin_access.adapters.sessions import SQLSessionDirectory
 from app.admin_access.application.sessions import resolve_api_key, resolve_credentials, resolve_session, validate_login
 from app.admin_access.domain.sessions import (
@@ -17,13 +18,13 @@ from app.admin_access.domain.sessions import (
     reset_allows_session,
     session_matches_name,
 )
+from app.credential_material.adapters.signing_key import get_secret_key
 from app.db import AsyncSession, get_db
 from app.db.crud.api_key import API_KEY_PREFIX, get_api_key_by_raw_key
 from app.db.models import Admin, AdminUsageLogs, Subscription
 from app.models.admin import AdminDetails, AdminRoleData, AdminValidationResult
 from app.models.admin_role import RoleAccess, RoleFeatures, RoleLimits, RolePermissions
 from app.operation.permissions import PermissionDenied, enforce_permission, is_scope_all
-from app.utils.jwt import get_admin_payload, get_admin_token_binding, get_secret_key
 from config import auth_settings, runtime_settings
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/admin/token", auto_error=False)

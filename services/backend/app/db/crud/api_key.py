@@ -5,9 +5,9 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.admin_access.domain.api_key_crypto import api_key_lookup_id, hash_api_key, verify_api_key
 from app.db.models import Admin, AdminStatus, APIKey, APIKeyStatus
 from app.models.api_key import APIKeyCreate
-from app.utils.crypto import api_key_lookup_id, hash_api_key, verify_api_key
 
 # Public API key format. Keep masked keys within APIKey.api_key_trimmed VARCHAR(16).
 API_KEY_PREFIX = "waylane_"

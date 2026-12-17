@@ -1,10 +1,19 @@
 """Orchestrate the reusable protected block catalog through inward-only ports."""
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from uuid import UUID
 
-from .domain import BlockDraft, PresetConflict, affected_blocks, tls_pair_document
-from .ports import PresetCatalog
+from .domain import (
+    BlockDraft,
+    CompositionError,
+    PresetConflict,
+    PresetReference,
+    affected_blocks,
+    inspect_document,
+    require_preset_material,
+    tls_pair_document,
+)
+from .ports import PresetCatalog, PresetMaterials
 
 
 class PresetAdmin:
@@ -58,23 +67,14 @@ class PresetAdmin:
             raise PresetConflict("Saved block was updated or deleted")
 
     async def ensure_tls_pair(self, preset_id: str) -> dict:
-        try:
-            parsed = UUID(preset_id)
-            if parsed.version != 4 or str(parsed) != preset_id:
-                raise ValueError
-        except (ValueError, AttributeError):
-            raise PresetConflict("TLS resource must have a canonical UUIDv4") from None
+        _require_tls_id(preset_id)
         await self.store.lock()
         resource = await self.store.tls_name(preset_id)
         if resource is None:
             raise PresetConflict("Referenced TLS certificate does not exist")
         document = tls_pair_document(preset_id)
-        for record in await self.store.list():
-            row = record.metadata
-            if (row["engine"] == "blazecore" and row["kind"] == "tls-pair"
-                    and row["dependencies"] == [{"kind": "tls", "id": preset_id}]
-                    and self.store.matches_template(record, document)):
-                return row
+        if (existing := await self._find_tls_pair(preset_id, document)) is not None:
+            return existing
         display_name = " ".join(str(resource).split())[:65]
         name = f"TLS · {display_name} · {preset_id[:8]}"
         try:
@@ -83,3 +83,76 @@ class PresetAdmin:
             # A unique-name collision is never proof of a reusable block's identity.
             await self.store.rollback()
             raise
+
+    async def _find_tls_pair(self, preset_id: str, document: dict[str, str]) -> dict | None:
+        for record in await self.store.list():
+            row = record.metadata
+            if (row["engine"] == "blazecore" and row["kind"] == "tls-pair"
+                    and row["dependencies"] == [{"kind": "tls", "id": preset_id}]
+                    and self.store.matches_template(record, document)):
+                return row
+        return None
+
+
+def _require_tls_id(preset_id: str) -> None:
+    try:
+        parsed = UUID(preset_id)
+        if parsed.version != 4 or str(parsed) != preset_id:
+            raise ValueError
+    except (ValueError, AttributeError):
+        raise PresetConflict("TLS resource must have a canonical UUIDv4") from None
+
+
+async def preload_sources(
+    storage: PresetMaterials, engine: str, template: object, *, draft_id: str | None = None
+) -> Callable[[PresetReference], tuple[object, int]]:
+    """Read only the reachable graph within the adapter's selected transaction scope."""
+    fetched: dict[tuple[str, str], tuple[object, int]] = {}
+    pending = list(inspect_document(template))
+    while pending:
+        reference = pending.pop()
+        key = reference.resource()
+        if key in fetched:
+            continue
+        if len(fetched) >= 128:
+            raise CompositionError("Preset dependency graph exceeds limit")
+        material, revision = await _read_source(storage, engine, reference, draft_id)
+        if reference.kind == "block":
+            pending.extend(inspect_document(material))
+        fetched[key] = (material, revision)
+    return _resolved_fetcher(fetched)
+
+
+def _resolved_fetcher(
+    fetched: dict[tuple[str, str], tuple[object, int]],
+) -> Callable[[PresetReference], tuple[object, int]]:
+    def fetch(reference: PresetReference) -> tuple[object, int]:
+        if reference.resource() not in fetched:
+            raise CompositionError("Preset dependency was not resolved")
+        return fetched[reference.resource()]
+
+    return fetch
+
+
+async def _read_source(
+    storage: PresetMaterials, engine: str, reference: PresetReference, draft_id: str | None
+) -> tuple[object, int]:
+    if reference.kind == "block":
+        if draft_id == reference.identifier:
+            raise CompositionError("Preset cannot reference itself")
+        stored = await storage.read_block(reference.identifier)
+        block = require_preset_material(reference, stored, engine)
+        return storage.decode_block(block), block.revision
+    stored = await storage.read_tls(reference.identifier)
+    tls = require_preset_material(reference, stored, engine)
+    return tls.value, tls.revision
+
+
+_CATALOG_LIMIT = 500
+
+
+async def bounded_catalog_rows[Row](load: Callable[[int], Awaitable[list[Row]]]) -> list[Row]:
+    rows = await load(_CATALOG_LIMIT + 1)
+    if len(rows) > _CATALOG_LIMIT:
+        raise ValueError("Too many reusable blocks; use a filtered registry")
+    return rows

@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 from app.models.settings import Subscription
 from app.models.subscription_response_policy import Notice, ResponsePolicy, ResponseRule
-from app.subscription.access_response import response_for_failure
+from app.subscription.adapters.feed_response import response_for_failure
 from app.subscription.response_policy import (
     Denial,
     accepts_browser_html,
@@ -304,7 +304,7 @@ async def test_response_for_failure_uses_one_config_and_keeps_real_error_status(
     async def settings():
         return Subscription(rules=[], response_policy=config)
 
-    with patch("app.subscription.access_response.subscription_settings", settings):
+    with patch("app.subscription.adapters.feed_response.subscription_settings", settings):
         for accept in ("text/html", "application/json", "*/*"):
             response = await response_for_failure(
                 Denial("device_limit", "arbitrary detail"), client_accept=accept,
@@ -315,7 +315,7 @@ async def test_response_for_failure_uses_one_config_and_keeps_real_error_status(
             assert response.headers["X-Reason"] == "Device-limit"
         assert (await response_for_failure(HTTPException(503), client_accept="*/*", user_agent="Clash")).status_code == 503
 
-    with patch("app.subscription.access_response.subscription_settings", side_effect=RuntimeError):
+    with patch("app.subscription.adapters.feed_response.subscription_settings", side_effect=RuntimeError):
         response = await response_for_failure(HTTPException(503), client_accept="*/*", user_agent="Happ")
         assert response.status_code == 200
         assert b"@192.0.2.1:1#" in base64.b64decode(response.body)

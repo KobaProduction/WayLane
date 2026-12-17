@@ -2,27 +2,28 @@
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.blazecore_xhttp.adapters import decode_xhttp_publications
 from app.core_catalog_bindings import adapters as preset_bindings
-from app.core_configs_catalog import anti_dpi, application as catalog, repository
-from app.core_configs_catalog.dns import public_dns_scopes, public_listener_dns
-from app.core_configs_catalog.document import encode_source, modern_entries
+from app.core_configs_catalog.adapters import editor as catalog, repository
+from app.core_configs_catalog.adapters.document import encode_source, modern_entries
+from app.core_configs_catalog.adapters.native_json_view import protected_document_v1
+from app.core_configs_catalog.adapters.rename import renamed_row
 from app.core_configs_catalog.domain import (
     SavedConfigurationError,
+    anti_dpi,
     configuration_name,
     dependency_index,
     public_native_routes,
 )
-from app.core_configs_catalog.editor_controls import edit_reload_grace, editor_controls
-from app.core_configs_catalog.native_json_view import protected_document_v1
-from app.core_configs_catalog.rename import renamed_row
-from app.core_configs_catalog.routing_rules import public_native_rule_summaries
+from app.core_configs_catalog.domain.dns import public_dns_scopes, public_listener_dns
+from app.core_configs_catalog.domain.editor_controls import edit_reload_grace, editor_controls
+from app.core_configs_catalog.domain.routing_rules import public_native_rule_summaries
 from app.core_editor_draft import application
 from app.core_editor_draft.domain import Draft, DraftConflict, DraftRevision
 from app.core_editor_history.adapters import SQLVersionHistory
 from app.core_editor_history.application import select_blaze_draft_source
 from app.core_editor_history.domain import RevisionUnavailable
 from app.db.base import begin_immediate_if_sqlite
-from app.node_blazecore_xhttp_publication import decode_xhttp_publications
 
 
 def _draft_revision(row: dict) -> DraftRevision[dict]:

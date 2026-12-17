@@ -8,10 +8,10 @@ from cryptography.fernet import Fernet
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.core_configs_catalog import application, repository
+from app.blazecore_native_gate.adapters.document import validate_native_entries
+from app.core_configs_catalog.adapters import editor as application, repository
 from app.core_configs_catalog.domain import append_native_operator_entries, public_native_routes
 from app.db.base import Base
-from app.node_blazecore_native import validate_native_entries
 from app.routers import core_catalog_fields_http as native_fields
 from app.routers.saved_core_configs import NativeEntriesAppendInput
 from tests.core_editor_fixtures import modern_draft, read_modern_entries

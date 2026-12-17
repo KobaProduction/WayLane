@@ -14,7 +14,7 @@ from app.db.crud.hwid import (
 )
 from app.db.models import Subscription
 from app.db.subscription_events import subscription_device_events
-from app.subscription import device_webhook
+from app.device_webhook_delivery.adapters import runtime as device_webhook
 
 
 @pytest.mark.asyncio

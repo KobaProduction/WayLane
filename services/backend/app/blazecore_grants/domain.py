@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+BLAZE_ACCESS_CAPABILITY = "blazecore.access.v1"
 MAX_GRANTS = 1024
 LEASE_SECONDS = 90
 
@@ -18,70 +19,88 @@ class GrantCandidate:
     expire: datetime | None
 
 
-def blaze_credentials(subject: UUID, settings: dict, protocols: set[str]) -> dict | None:
-    """The same normalized credential set is used for admission and export."""
+def _uuid_credential(settings: dict, protocol: str) -> UUID | None:
     try:
-        key = UUID(str(settings["vless"]["id"]))
+        return UUID(str(settings[protocol]["id"]))
     except (ValueError, KeyError, TypeError, AttributeError):
         return None
-    if key.version != 4 or subject.version != 4 or key == subject:
+
+
+def _trojan_credential(settings: dict, subject: UUID) -> dict | None:
+    trojan = settings.get("trojan")
+    password = trojan.get("password") if isinstance(trojan, dict) else None
+    if isinstance(password, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", password) and password != str(subject):
+        return {"protocol": "trojan", "password": password}
+    return None
+
+
+def blaze_credentials(subject: UUID, settings: dict, protocols: set[str]) -> dict | None:
+    """The same normalized credential set is used for admission and export."""
+    key = _uuid_credential(settings, "vless")
+    if key is None or key.version != 4 or subject.version != 4 or key == subject:
         return None
     grant = {"subscription_uuid": str(subject), "credential_uuid": str(key)}
     extras = []
-    if "vmess" in protocols:
-        try:
-            vmess = UUID(str(settings["vmess"]["id"]))
-        except (ValueError, KeyError, TypeError, AttributeError):
-            vmess = None
-        if vmess is not None and vmess.version == 4 and vmess != subject:
-            extras.append({"protocol": "vmess", "uuid": str(vmess)})
-    if "trojan" in protocols:
-        trojan = settings.get("trojan")
-        password = trojan.get("password") if isinstance(trojan, dict) else None
-        if isinstance(password, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", password) and password != str(subject):
-            extras.append({"protocol": "trojan", "password": password})
+    vmess = _uuid_credential(settings, "vmess") if "vmess" in protocols else None
+    if vmess is not None and vmess.version == 4 and vmess != subject:
+        extras.append({"protocol": "vmess", "uuid": str(vmess)})
+    trojan = _trojan_credential(settings, subject) if "trojan" in protocols else None
+    if trojan is not None:
+        extras.append(trojan)
     if extras:
         grant["credentials"] = extras
     return grant
 
 
+def _expires_at(now: datetime, expire: datetime | None) -> str | None:
+    end = now + timedelta(seconds=LEASE_SECONDS)
+    if expire is not None:
+        if expire.tzinfo is None:
+            expire = expire.replace(tzinfo=UTC)
+        end = min(end, expire)
+    seconds = int(end.timestamp())
+    return str(seconds) if seconds > int(now.timestamp()) else None
+
+
+class _ExtraCredentialLimits:
+    def __init__(self) -> None:
+        self.seen: set[tuple[str, str]] = set()
+        self.vmess = 0
+
+    def accept(self, credentials: list[dict]) -> bool:
+        for credential in credentials:
+            protocol = credential["protocol"]
+            identity = (protocol, credential.get("uuid") or credential.get("password"))
+            if identity in self.seen:
+                return False
+            self.seen.add(identity)
+            if protocol == "vmess":
+                self.vmess += 1
+                if self.vmess > 256:
+                    return False
+        return True
+
+
 def grant_projection(rows: list[GrantCandidate], now: datetime, protocols: set[str] | None) -> list[dict]:
-    # Do not silently truncate an eligible set or choose one of two colliding
-    # credentials. A bad group is denied until its configuration is corrected.
+    # No truncation or arbitrary choice between colliding grants.
     if len(rows) > MAX_GRANTS:
         return []
-    grants, seen = [], set()
-    extra_seen: set[tuple[str, str]] = set()
-    vmess_count = 0
+    grants, seen, extra = [], set(), _ExtraCredentialLimits()
     protocols = protocols or set()
     for candidate in rows:
-        subject, settings, expire = candidate.subject, candidate.settings, candidate.expire
-        grant = blaze_credentials(subject, settings, protocols)
+        grant = blaze_credentials(candidate.subject, candidate.settings, protocols)
         if grant is None:
             continue
         key = grant["credential_uuid"]
         if key in seen:
             return []
         seen.add(key)
-        end = now + timedelta(seconds=LEASE_SECONDS)
-        if expire is not None:
-            if expire.tzinfo is None:
-                expire = expire.replace(tzinfo=UTC)
-            end = min(end, expire)
-        if int(end.timestamp()) <= int(now.timestamp()):
+        expiry = _expires_at(now, candidate.expire)
+        if expiry is None:
             continue
-        grant["expires_at"] = str(int(end.timestamp()))
-        for credential in grant.get("credentials", []):
-            protocol = credential["protocol"]
-            identity = (protocol, credential.get("uuid") or credential.get("password"))
-            if identity in extra_seen:
-                return []
-            extra_seen.add(identity)
-            if protocol == "vmess":
-                vmess_count += 1
-                if vmess_count > 256:
-                    return []
-        grants.append(grant)
+        if not extra.accept(grant.get("credentials", [])):
+            return []
+        grants.append({**grant, "expires_at": expiry})
     return grants
 
 

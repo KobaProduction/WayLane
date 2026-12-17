@@ -37,41 +37,34 @@ def _build_client_template_simple_sort_clause(sort_option: ClientTemplateSimpleS
 
 async def get_client_template_values(db: AsyncSession) -> dict[str, str]:
     try:
-        rows = (
-            await db.execute(
-                select(
-                    ClientTemplate.id,
-                    ClientTemplate.template_type,
-                    ClientTemplate.content,
-                    ClientTemplate.is_default,
-                ).order_by(ClientTemplate.template_type.asc(), ClientTemplate.id.asc())
-            )
-        ).all()
+        rows = (await db.execute(_legacy_template_values_stmt())).all()
     except SQLAlchemyError:
         return {}
+    return _legacy_template_values(rows)
 
-    by_type: dict[str, list[tuple[int, str, bool]]] = defaultdict(list)
+
+def _legacy_template_values_stmt():
+    return select(
+        ClientTemplate.id,
+        ClientTemplate.template_type,
+        ClientTemplate.content,
+        ClientTemplate.is_default,
+    ).order_by(ClientTemplate.template_type.asc(), ClientTemplate.id.asc())
+
+
+def _legacy_template_values(rows) -> dict[str, str]:
+    by_type = defaultdict(list)
     for row in rows:
-        by_type[row.template_type].append((row.id, row.content, row.is_default))
+        by_type[row.template_type].append((row.content, row.is_default))
 
     values: dict[str, str] = {}
     for template_type, legacy_key in TEMPLATE_TYPE_TO_LEGACY_KEY.items():
-        type_rows = by_type.get(template_type.value, [])
+        type_rows = by_type.get(template_type.value)
         if not type_rows:
             continue
-
-        selected_content = ""
-        for _, content, is_default in type_rows:
-            if is_default:
-                selected_content = content
-                break
-
-        if not selected_content:
-            selected_content = type_rows[0][1]
-
-        if selected_content:
-            values[legacy_key] = selected_content
-
+        selected = next((content for content, is_default in type_rows if is_default), None) or type_rows[0][0]
+        if selected:
+            values[legacy_key] = selected
     return values
 
 
@@ -116,6 +109,13 @@ async def get_client_templates_simple(
     db: AsyncSession,
     query: ClientTemplateSimpleListQuery,
 ) -> tuple[list[tuple[int, str, str, bool]], int]:
+    stmt = _client_template_simple_query(query)
+    total = (await db.execute(select(func.count()).select_from(stmt.subquery()))).scalar() or 0
+    paginated = _paginate_client_template_results(stmt, query)
+    return (await db.execute(paginated)).all(), total
+
+
+def _client_template_simple_query(query: ClientTemplateSimpleListQuery):
     stmt = select(ClientTemplate.id, ClientTemplate.name, ClientTemplate.template_type, ClientTemplate.is_default)
 
     if query.ids:
@@ -131,18 +131,17 @@ async def get_client_templates_simple(
     else:
         stmt = stmt.order_by(ClientTemplate.template_type.asc(), ClientTemplate.id.asc())
 
-    total = (await db.execute(select(func.count()).select_from(stmt.subquery()))).scalar() or 0
+    return stmt
 
-    if not query.all:
-        if query.offset:
-            stmt = stmt.offset(query.offset)
-        if query.limit:
-            stmt = stmt.limit(query.limit)
-    else:
-        stmt = stmt.limit(10000)
 
-    rows = (await db.execute(stmt)).all()
-    return rows, total
+def _paginate_client_template_results(stmt, query: ClientTemplateSimpleListQuery):
+    if query.all:
+        return stmt.limit(10000)
+    if query.offset:
+        stmt = stmt.offset(query.offset)
+    if query.limit:
+        stmt = stmt.limit(query.limit)
+    return stmt
 
 
 async def count_client_templates_by_type(db: AsyncSession, template_type: ClientTemplateType) -> int:
@@ -171,9 +170,7 @@ async def get_first_template_by_type(
 
 
 async def set_default_template(db: AsyncSession, db_template: ClientTemplate) -> ClientTemplate:
-    await db.execute(
-        update(ClientTemplate).where(ClientTemplate.template_type == db_template.template_type).values(is_default=False)
-    )
+    await _clear_default_for_type(db, db_template.template_type)
     db_template.is_default = True
     await db.commit()
     await db.refresh(db_template)
@@ -212,11 +209,7 @@ async def create_client_template(db: AsyncSession, client_template: ClientTempla
     should_be_default, is_first_for_type = initial_flags(type_count, client_template.is_default)
 
     if should_be_default:
-        await db.execute(
-            update(ClientTemplate)
-            .where(ClientTemplate.template_type == client_template.template_type.value)
-            .values(is_default=False)
-        )
+        await _clear_default_for_type(db, client_template.template_type.value)
 
     db_template = ClientTemplate(
         name=client_template.name,
@@ -226,13 +219,7 @@ async def create_client_template(db: AsyncSession, client_template: ClientTempla
         is_system=is_first_for_type,
     )
     db.add(db_template)
-    try:
-        await db.commit()
-    except IntegrityError:
-        await db.rollback()
-        raise
-    await db.refresh(db_template)
-    return db_template
+    return await _commit_client_template(db, db_template)
 
 
 async def modify_client_template(
@@ -243,11 +230,7 @@ async def modify_client_template(
     template_data = modified_template.model_dump(exclude_none=True)
 
     if modified_template.is_default is True:
-        await db.execute(
-            update(ClientTemplate)
-            .where(ClientTemplate.template_type == db_template.template_type)
-            .values(is_default=False)
-        )
+        await _clear_default_for_type(db, db_template.template_type)
         db_template.is_default = True
 
     if "name" in template_data:
@@ -255,6 +238,16 @@ async def modify_client_template(
     if "content" in template_data:
         db_template.content = template_data["content"]
 
+    return await _commit_client_template(db, db_template)
+
+
+async def _clear_default_for_type(db: AsyncSession, template_type: str) -> None:
+    await db.execute(
+        update(ClientTemplate).where(ClientTemplate.template_type == template_type).values(is_default=False)
+    )
+
+
+async def _commit_client_template(db: AsyncSession, db_template: ClientTemplate) -> ClientTemplate:
     try:
         await db.commit()
     except IntegrityError:

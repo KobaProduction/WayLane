@@ -11,13 +11,13 @@ from sqlalchemy import select, text
 from sqlalchemy.dialects import mysql
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.core_mutation.adapters import command as operation
+from app.core_runtime.adapters.keypair import generate_wireguard_keypair
 from app.core_wireguard_deployment.adapters import SqlWireGuardSubnetInventory
 from app.db.base import Base
 from app.db.models import CoreConfig
 from app.models.core import CoreCreate
-from app.operation import core as operation
 from app.routers import core as routes
-from app.utils.crypto import generate_wireguard_keypair
 from tests.test_tls_preset_postgres import wait_for_lock
 
 ACTOR = SimpleNamespace(username="synthetic-wg-fixture")

@@ -3,7 +3,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.notification import connect_node, dedup as notification_dedup, recovered_node
+from app.notification_delivery.adapters import dedup as notification_dedup
+from app.notification_delivery.adapters.events import connect_node, recovered_node
 
 
 @pytest.fixture(autouse=True)
@@ -49,8 +50,8 @@ async def test_safe_notification_wrapper_emits_once(monkeypatch: pytest.MonkeyPa
 
         return _Settings()
 
-    monkeypatch.setattr("app.notification.notification_enable", _enabled)
-    monkeypatch.setattr("app.notification.wh.notify", record_panel_event)
+    monkeypatch.setattr("app.notification_delivery.adapters.events.notification_enable", _enabled)
+    monkeypatch.setattr("app.notification_delivery.adapters.events.wh.notify", record_panel_event)
 
     node = SimpleNamespace(id=3, name="Hetz Tunnel", node_version="0.5.4", xray_version="26.3.27")
     await connect_node(node)

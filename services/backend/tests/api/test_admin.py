@@ -8,9 +8,9 @@ import pytest
 from fastapi import status
 from sqlalchemy import delete, select
 
+from app.admin_access.adapters.session_tokens import get_admin_payload
 from app.db.models import Admin, AdminUsageLogs, NodeSubscriptionUsage, Subscription
 from app.models.admin import hash_password
-from app.utils.jwt import get_admin_payload
 from tests.api import TestSession, client
 from tests.api.helpers import (
     auth_headers,

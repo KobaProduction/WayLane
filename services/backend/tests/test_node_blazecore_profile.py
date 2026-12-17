@@ -15,7 +15,17 @@ from pydantic import ValidationError
 from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app import node_binary_control as control
+from app.blazecore_control.domain.release import (
+    BLAZE_CAPABILITY,
+    BLAZE_CORE_ID,
+    BLAZE_MANAGEMENT_CAPABILITY,
+    BLAZE_STABLE_IMAGE,
+)
+from app.blazecore_grants.adapters import confirmed_blazecore_endpoints
+from app.blazecore_native_gate.adapters.document import BLAZE_NATIVE_CAPABILITY
+from app.blazecore_profile.adapters import certificate_covers_host
+from app.blazecore_profile.domain import BLAZE_PROFILE_CAPABILITY
+from app.blazecore_usage.adapters import BLAZE_ACCESS_CAPABILITY
 from app.db.base import Base
 from app.db.crud.settings import read_blazecore_traffic_accounting, write_blazecore_traffic_accounting
 from app.db.crud.subscription import revoke_subscription_sub
@@ -28,25 +38,18 @@ from app.db.models import (
     subscriptions_groups_association,
 )
 from app.db.tls import tls_presets
+from app.models.blazecore_profile import BlazeProfileInput
+from app.models.blazecore_release import BlazeDesiredInput
 from app.models.settings import TrafficAccountingSettings
-from app.node_blazecore_access import BLAZE_ACCESS_CAPABILITY
-from app.node_blazecore_contract import (
-    BLAZE_CAPABILITY,
-    BLAZE_CORE_ID,
-    BLAZE_MANAGEMENT_CAPABILITY,
-    BLAZE_STABLE_IMAGE,
-    BlazeDesiredInput,
-)
-from app.node_blazecore_export import confirmed_blazecore_endpoints
-from app.node_blazecore_native import BLAZE_NATIVE_CAPABILITY
-from app.node_blazecore_profile import BLAZE_PROFILE_CAPABILITY, BlazeProfileInput, certificate_covers_host
-from app.operation.tls_presets import encrypt_private_key, validate_certificate_pair
+from app.node_binary_transport import adapters as control
 from app.routers.node_registry import (
     BlazeGroupInput,
     set_blazecore_access,
     set_blazecore_profile,
     set_desired_blazecore,
 )
+from app.tls_material.adapters.pems import validate_certificate_pair
+from app.tls_material.adapters.vault import encrypt_private_key
 
 HOST = "vpn.example.test"
 CAPS = [BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY,
@@ -307,16 +310,16 @@ def test_confirmed_native_xhttp_export_is_revision_and_lease_bound(tmp_path, mon
     """Native XHTTP is exported only through an explicitly enabled, applied mapping."""
     import json
 
+    from app.blazecore_usage.adapters import blaze_credential_digest, blaze_credentials
+    from app.blazecore_xhttp.adapters import XHTTPPublication, encode_xhttp_publications
     from app.db.models import (
         node_agent_blazecore_desired,
         node_agent_blazecore_groups,
         node_agent_blazecore_usage,
     )
-    from app.node_blazecore_access import blaze_credential_digest, blaze_credentials
-    from app.node_blazecore_xhttp_publication import XHTTPPublication, encode_xhttp_publications
-    from app.operation.tls_presets import encrypt_private_key
-    from app.subscription.links import StandardLinks
-    from app.subscription.xray import XrayConfiguration
+    from app.subscription.adapters.renderers.links import StandardLinks
+    from app.subscription.adapters.renderers.xray import XrayConfiguration
+    from app.tls_material.adapters.vault import encrypt_private_key
 
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
     async def exercise():

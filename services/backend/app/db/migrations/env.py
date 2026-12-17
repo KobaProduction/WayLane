@@ -47,52 +47,36 @@ def _compare_type(context, inspected_column, metadata_column, inspected_type, me
     BIGINT depending on how the table was originally created, which can produce
     false-positive autogenerate diffs.
     """
-    if context.dialect.name == "sqlite":
-        sqlite_bigint_equivalent = (
-            isinstance(inspected_type, BigInteger) and isinstance(metadata_type, SqliteCompatibleBigInteger)
-        ) or (isinstance(inspected_type, SqliteCompatibleBigInteger) and isinstance(metadata_type, BigInteger))
-        if sqlite_bigint_equivalent:
-            return False
-
-    # MySQL reflects WebAuthnBinary as TINYBLOB for challenges and BLOB for
-    # credential/public-key data. Both are intentional size-specific mappings.
-    if (
-        context.dialect.name == "mysql"
-        and isinstance(metadata_type, WebAuthnBinary)
-        and isinstance(inspected_type, (mysql.TINYBLOB, mysql.BLOB))
-    ):
+    dialect = context.dialect.name
+    if dialect == "sqlite" and _sqlite_bigint_equivalent(inspected_type, metadata_type):
         return False
-
-    if (
-        context.dialect.name == "mysql"
-        and isinstance(metadata_type, WebAuthnCredentialId)
-        and isinstance(inspected_type, mysql.VARBINARY)
-        and inspected_type.length == metadata_type.length
-    ):
+    if dialect == "mysql" and _mysql_webauthn_equivalent(inspected_type, metadata_type):
         return False
-
-    if (
-        context.dialect.name == "mysql"
-        and isinstance(metadata_type, WebAuthnChallenge)
-        and isinstance(inspected_type, mysql.VARBINARY)
-        and inspected_type.length == metadata_type.length
-    ):
+    if dialect == "postgresql" and _postgresql_json_equivalent(inspected_type, metadata_type):
         return False
-
-    # PostgreSQL reflection can report JSON with explicit astext_type while
-    # metadata often renders as bare JSON(), which is not a schema change.
-    # Keep JSON vs JSONB detection intact by only bypassing plain JSON pairs.
-    if context.dialect.name == "postgresql":
-        is_plain_json_pair = (
-            isinstance(inspected_type, JSON)
-            and isinstance(metadata_type, JSON)
-            and not isinstance(inspected_type, JSONB)
-            and not isinstance(metadata_type, JSONB)
-        )
-        if is_plain_json_pair:
-            return False
-
     return None
+
+
+def _sqlite_bigint_equivalent(inspected_type, metadata_type) -> bool:
+    return (isinstance(inspected_type, BigInteger) and isinstance(metadata_type, SqliteCompatibleBigInteger)) or (
+        isinstance(inspected_type, SqliteCompatibleBigInteger) and isinstance(metadata_type, BigInteger)
+    )
+
+
+def _mysql_webauthn_equivalent(inspected_type, metadata_type) -> bool:
+    # Drivers reflect binary data and length-specific WebAuthn fields differently.
+    if isinstance(metadata_type, WebAuthnBinary) and isinstance(inspected_type, (mysql.TINYBLOB, mysql.BLOB)):
+        return True
+    return (
+        isinstance(metadata_type, (WebAuthnCredentialId, WebAuthnChallenge))
+        and isinstance(inspected_type, mysql.VARBINARY)
+        and inspected_type.length == metadata_type.length
+    )
+
+
+def _postgresql_json_equivalent(inspected_type, metadata_type) -> bool:
+    # Ignore JSON reflection's astext_type; plain JSON and JSONB must remain distinct.
+    return all(isinstance(value, JSON) and not isinstance(value, JSONB) for value in (inspected_type, metadata_type))
 
 
 @contextmanager

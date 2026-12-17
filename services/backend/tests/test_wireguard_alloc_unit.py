@@ -3,6 +3,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.core_runtime.adapters.keypair import generate_wireguard_keypair, get_wireguard_public_key
+from app.core_wireguard_deployment.domain import pick_peer_ip_for_inbound
 from app.db.crud.wireguard import (
     _ensure_wireguard_keys,
     _give_back,
@@ -11,13 +13,11 @@ from app.db.crud.wireguard import (
     _usable_capacity,
     match_namespace,
     peer_host,
-    pick_peer_ip_for_inbound,
     render_peer_ip,
     wg_core_subnets,
     wg_namespaces,
 )
 from app.models.core import CoreType
-from app.utils.crypto import generate_wireguard_keypair, get_wireguard_public_key
 
 
 def core(interface_name, addresses):

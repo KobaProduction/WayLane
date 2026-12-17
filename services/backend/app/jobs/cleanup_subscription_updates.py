@@ -1,9 +1,9 @@
 from app import scheduler
 from app.db import GetDB
-from app.subscription.sub_update_buffer import flush_user_sub_updates
+from app.observability.adapters.logging import get_logger
 from app.subscription_update_history.adapters import SqlSubscriptionHistory
+from app.subscription_update_history.adapters.runtime import flush_user_sub_updates
 from app.subscription_update_history.application import prune_subscription_history
-from app.utils.logger import get_logger
 from config import job_settings, runtime_settings, subscription_env_settings
 
 logger = get_logger("jobs")

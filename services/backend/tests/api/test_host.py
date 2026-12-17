@@ -1,6 +1,6 @@
 from fastapi import status
 
-from app.utils.crypto import generate_wireguard_keypair
+from app.core_runtime.adapters.keypair import generate_wireguard_keypair
 from tests.api import client
 from tests.api.helpers import (
     auth_headers,

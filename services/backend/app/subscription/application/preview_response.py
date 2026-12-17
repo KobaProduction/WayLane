@@ -57,10 +57,16 @@ def plan_preview(draft: PreviewInput, context: PreviewContext, policy: DevicePol
         device=draft.device, explicit_limit=draft.explicit_limit, device_count=draft.device_count,
     )
     reason = preview_reason(facts, policy)
-    headers = {"sub-info-text": "0"} if not reason and is_happ(draft.user_agent) else {}
-    if not reason and context.client_headers is not None and not context.browser:
-        for group in (context.response_headers, context.client_headers):
-            for name, value in group.items():
-                if name.strip().lower() == "providerid" and value:
-                    headers["providerid"] = str(value).strip()
+    headers = _preview_success_headers(draft.user_agent, context) if not reason else {}
     return PreviewPlan(reason, internal_status(reason), headers)
+
+
+def _preview_success_headers(agent: str, context: PreviewContext) -> dict[str, str]:
+    headers = {"sub-info-text": "0"} if is_happ(agent) else {}
+    if context.client_headers is None or context.browser:
+        return headers
+    for group in (context.response_headers, context.client_headers):
+        for name, value in group.items():
+            if name.strip().lower() == "providerid" and value:
+                headers["providerid"] = str(value).strip()
+    return headers

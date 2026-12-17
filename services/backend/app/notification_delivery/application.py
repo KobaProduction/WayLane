@@ -1,16 +1,18 @@
 from asyncio import TaskGroup
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from .domain import ThresholdKind, WebhookEnvelope, WebhookRetryPolicy, notification_fingerprint
+from .domain import NotificationFlag, ThresholdKind, WebhookEnvelope, WebhookRetryPolicy, notification_fingerprint
 from .ports import (
     AdminUsageWarnings,
     ClaimAudit,
     ClaimSlots,
+    NotificationPreferences,
     ThresholdReminders,
     WebhookDispatch,
     WebhookIntake,
+    WebhookPublisher,
     WebhookReservation,
 )
 
@@ -167,3 +169,18 @@ async def collect_due_webhooks[Reservation](
             continue
         ready.append((reservation, envelope))
     return WebhookIntakeBatch(ready, exhausted=False)
+
+
+async def publish_configured_event(
+    flag: NotificationFlag, preferences: NotificationPreferences, publish: Callable[[], Awaitable[None]],
+) -> None:
+    if await preferences.enabled(flag):
+        await publish()
+
+
+async def publish_webhook_messages[Message](
+    messages: Sequence[Message], publisher: WebhookPublisher[Message],
+) -> None:
+    if await publisher.enabled():
+        for message in messages:
+            await publisher.enqueue(message)

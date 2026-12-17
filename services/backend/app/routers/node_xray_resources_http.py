@@ -4,13 +4,13 @@ from contextlib import contextmanager
 
 from fastapi import HTTPException
 
-from app.node_subscription_desired import MAX_MANAGED_INBOUNDS, SUPPORTED_PROTOCOLS
+from app.xray_admission_projection.domain import MAX_MANAGED_INBOUNDS, SUPPORTED_PROTOCOLS
+from app.xray_inbound_accounts.domain import replace_inbound_users
 from app.xray_resources.adapters import SQLCertificateBindings, SQLDocuments, SQLResources
 from app.xray_resources.application import XrayCertificates, XrayResources
 from app.xray_resources.domain import Conflict, InvalidResource, ResourceMissing, TLSBinding
 
 from .node_xray_resources import replace_routing, routing_from_editor
-from .xray_inbound_users import replace_inbound_users
 
 
 @contextmanager

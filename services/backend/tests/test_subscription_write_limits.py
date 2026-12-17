@@ -6,8 +6,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.operation import subscription_management as management
-from app.utils.system import readable_duration, readable_size
+from app.subscription.adapters import management
+from app.subscription_display.domain import readable_duration, readable_size
 
 
 class Rejection(Exception):

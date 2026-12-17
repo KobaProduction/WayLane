@@ -8,15 +8,15 @@ from pydantic import ValidationError
 from sqlalchemy import insert, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app import node_binary_control as control
 from app.db.base import Base
 from app.db.models import (
     Subscription,
     node_agent_xray_managed_inbounds,
     node_agent_xray_usage_cursors,
 )
-from app.node_traffic_reporting import XrayTrafficSnapshot
+from app.node_binary_transport import adapters as control
 from app.routers.node_registry import create_classic_node, read_node_xray_usage
+from app.xray_traffic.adapters import XrayTrafficSnapshot, record_usage_payload
 
 
 def packet(node_uuid: UUID, subscriber: UUID, epoch: datetime, uplink: int, downlink: int):
@@ -45,7 +45,7 @@ def test_authenticated_xray_traffic_idempotency_and_restart_epochs(tmp_path, mon
                     node_uuid=str(node_uuid), inbound_tag="private-vless", created_at=datetime.now(UTC)))
                 await db.commit()
 
-            session = control.AgentBinarySession(str(node_uuid), agent["node_token"])
+            session = control.AgentBinarySession(str(node_uuid), agent["node_token"], record_usage=record_usage_payload)
             await session.receive(control.new_message("hello", str(node_uuid)))
             assert (await session.outgoing.get()).kind == "hello_ack"
             old_epoch = datetime.now(UTC) - timedelta(hours=3)
@@ -96,7 +96,7 @@ def test_decreasing_counters_and_bad_usage_payload_fail_closed(tmp_path, monkeyp
                 await db.execute(insert(node_agent_xray_managed_inbounds).values(
                     node_uuid=str(uid), inbound_tag="private-vless", created_at=datetime.now(UTC)))
                 await db.commit()
-            session = control.AgentBinarySession(str(uid), agent["node_token"])
+            session = control.AgentBinarySession(str(uid), agent["node_token"], record_usage=record_usage_payload)
             await session.receive(control.new_message("hello", str(uid)))
             await session.outgoing.get()
             await session.receive(control.new_message("telemetry", str(uid), payload={
@@ -152,7 +152,7 @@ def test_unmanaged_node_traffic_is_ignored_without_disconnecting_wss(tmp_path, m
                 await db.flush()
                 sid = sub.uuid
                 await db.commit()
-            session = control.AgentBinarySession(str(uid), agent["node_token"])
+            session = control.AgentBinarySession(str(uid), agent["node_token"], record_usage=record_usage_payload)
             await session.receive(control.new_message("hello", str(uid)))
             await session.outgoing.get()
             await session.receive(control.new_message("telemetry", str(uid), payload={
@@ -186,7 +186,7 @@ def test_usage_requires_current_session_readonly_capability(tmp_path, monkeypatc
                 await db.execute(insert(node_agent_xray_managed_inbounds).values(
                     node_uuid=str(uid), inbound_tag="limited-qa", created_at=datetime.now(UTC)))
                 await db.commit()
-            session = control.AgentBinarySession(str(uid), agent["node_token"])
+            session = control.AgentBinarySession(str(uid), agent["node_token"], record_usage=record_usage_payload)
             await session.receive(control.new_message("hello", str(uid)))
             await session.outgoing.get()
             await session.receive(control.new_message("telemetry", str(uid), payload={

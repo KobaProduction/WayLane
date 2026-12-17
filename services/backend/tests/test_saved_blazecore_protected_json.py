@@ -13,14 +13,14 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.composable_presets import adapters as presets
 from app.core_catalog_bindings.adapters import attach
-from app.core_configs_catalog import application as cores, repository as saved_repository
-from app.core_configs_catalog.native_json_view import (
+from app.core_configs_catalog.adapters import editor as cores, repository as saved_repository
+from app.core_configs_catalog.adapters.native_json_view import (
     MARKER,
     NativeJsonEditError,
     apply_protected_json_document,
     protected_json_document,
 )
-from app.core_configs_catalog.preset_bindings import compiled_saved_entries
+from app.core_configs_catalog.adapters.preset_bindings import compiled_saved_entries
 from app.core_editor_draft import adapters as draft_editor
 from app.db.base import Base
 from app.routers.saved_core_configs import ProtectedNativeJsonInput
@@ -242,7 +242,7 @@ def reality_listener_multi_target():
     """The native BlazeCore SNI-keyed shape, not an Xray JSON translation."""
     from copy import deepcopy
 
-    from app.core_configs_catalog.reality import native_reality_entry
+    from app.core_configs_catalog.domain.reality import native_reality_entry
 
     original = native_reality_entry(
         name="reality-north", bind_host="127.0.0.1", port=29443,

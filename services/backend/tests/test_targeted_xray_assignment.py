@@ -12,10 +12,10 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import insert, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app import node_binary_control as control
 from app.db.base import Base, get_db
 from app.db.models import CoreConfig, CoreType, node_agent_operations, node_agent_registrations, node_agent_xray_desired
 from app.models.admin import AdminDetails, AdminRoleData
+from app.node_binary_transport import adapters as control
 from app.routers.authentication import get_current
 from app.routers.core import router as core_router
 from app.routers.node_registry import node_registry_router

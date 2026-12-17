@@ -11,20 +11,18 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.core.xray import XRayConfig
-from app.db import Base
-from app.db.models import CoreConfig, CoreType
-from app.operation.core_presets import (
-    ROUTING_TAG,
-    CorePresetError,
+from app.core_preset_management.adapters.material import (
     build_preset,
     hydrate_core_preset_config,
     project_bound_core_config,
-    project_public_config,
 )
-from app.operation.tls_presets import decrypt_private_key
+from app.core_preset_management.domain import ROUTING_TAG, CorePresetError, project_public_config
+from app.core_runtime.adapters.xray import XRayConfig
+from app.db import Base
+from app.db.models import CoreConfig, CoreType
 from app.routers import core_presets as api
 from app.routers.core_presets import BindingInput, PresetInput
+from app.tls_material.adapters.vault import decrypt_private_key
 
 
 def sample_private():
@@ -282,6 +280,7 @@ async def test_switch_reality_preset_back_to_manual_requires_valid_new_key(tmp_p
 @pytest.mark.asyncio
 async def test_rename_only_preserves_encrypted_secret_and_rejects_stale_revision(tmp_path, monkeypatch):
     from cryptography.fernet import Fernet
+
     from app.db.core_presets import core_presets
     from app.routers.core_presets import PresetRenameInput
 

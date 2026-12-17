@@ -9,7 +9,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.db.models import SubscriptionStatus
-from app.operation import BaseOperation, OperatorType
+from app.operator_context.adapters import BaseOperation, OperatorType
 
 
 @pytest.mark.parametrize(
@@ -40,8 +40,8 @@ def test_subscription_access_uses_current_provider_state(monkeypatch, status, is
             sub_revoked_at=None,
         )
 
-    monkeypatch.setattr("app.operation.subscription_from_token", verified_token)
-    monkeypatch.setattr("app.operation.get_subscription_by_uuid", lookup_user)
+    monkeypatch.setattr("app.operator_context.adapters.subscription_from_token", verified_token)
+    monkeypatch.setattr("app.operator_context.adapters.get_subscription_by_uuid", lookup_user)
     operation = BaseOperation(OperatorType.API)
 
     async def exercise():

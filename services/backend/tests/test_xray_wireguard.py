@@ -4,12 +4,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.core.wireguard import WireGuardConfig
-from app.core.xray import XRayConfig
+from app.core_runtime.adapters.keypair import generate_wireguard_keypair
+from app.core_runtime.adapters.wireguard import WireGuardConfig
+from app.core_runtime.adapters.xray import XRayConfig
 from app.db.crud.wireguard import wg_core_interfaces, wg_core_tags, wg_namespaces
 from app.models.core import CoreType
 from app.models.protocol import ProxyProtocol
-from app.utils.crypto import generate_wireguard_keypair
 
 
 def xray_config(secret, *, address=None):

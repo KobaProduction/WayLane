@@ -1,0 +1,29 @@
+"""Persistence for a single transaction of Xray usage observations."""
+
+from datetime import datetime
+from typing import Protocol
+from uuid import UUID
+
+from app.xray_traffic.domain import Bytes, Cursor
+
+
+class TrafficStore(Protocol):
+    async def lock_reporting_scope(self, subscriptions: tuple[UUID, ...]) -> tuple[bool, bool]:
+        """Return (billing enabled, managed inbounds exist), after locking required rows."""
+        ...
+
+    async def known_subscriptions(self, subscriptions: tuple[UUID, ...]) -> set[UUID]: ...
+
+    async def lock_cursors(self, subscriptions: tuple[UUID, ...]) -> dict[UUID, Cursor]: ...
+
+    async def billing_subscriptions(self, subscriptions: tuple[UUID, ...], now: datetime) -> set[UUID]: ...
+
+    async def charge_usage(self, subscription: UUID, charge: int, now: datetime) -> tuple[int, int | None]: ...
+
+    async def add_hourly_usage(self, subscription: UUID, observed: Bytes, now: datetime) -> None: ...
+
+    async def write_cursor(self, subscription: UUID, cursor: Cursor, now: datetime, existing: bool) -> None: ...
+
+    async def request_reconcile(self) -> None: ...
+
+    async def commit(self) -> None: ...
