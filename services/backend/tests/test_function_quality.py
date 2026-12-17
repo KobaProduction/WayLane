@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import unittest
@@ -25,7 +26,7 @@ from check_function_quality import (
     read_limits,
     verify_archived_files,
 )
-from check_ruff_regressions import lint as lint_ruff
+from check_ruff_regressions import lint as lint_ruff, lint_git_modes
 from lint import changed_files, changed_python, index, staged, write_snapshot
 
 
@@ -115,6 +116,15 @@ class FunctionQualityTests(unittest.TestCase):
 
 
 class StagedLintTests(unittest.TestCase):
+    def setUp(self):
+        names = subprocess.run(
+            ["git", "rev-parse", "--local-env-vars"], check=True, capture_output=True, text=True,
+        ).stdout.splitlines()
+        local_vars = set(names)
+        test_environment = {key: value for key, value in os.environ.items() if key not in local_vars}
+        # Fixture Git commands must not inherit the caller's repository or index.
+        self.enterContext(patch.dict(os.environ, test_environment, clear=True))
+
     def test_ruff_handles_more_paths_than_the_windows_command_line_limit(self):
         with TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -158,6 +168,76 @@ class StagedLintTests(unittest.TestCase):
             self.assertEqual(staged(repo), 1)
             self.git(repo, "add", ".")
             self.assertEqual(staged(repo), 0)
+
+    def test_mode_only_staged_changes_check_both_executable_rules(self):
+        cases = (
+            (b"#!/usr/bin/env python3\nvalue = 1\n", "+x", "-x", "EXE001"),
+            (b'text = """Example:\n#!/usr/bin/env python3\n"""\n', "-x", "+x", "EXE002"),
+        )
+        for content, valid_mode, invalid_mode, rule in cases:
+            with self.subTest(rule=rule), TemporaryDirectory() as repo_dir:
+                repo = Path(repo_dir)
+                self.git(repo, "init", "-q")
+                prefix = repo / "services/backend"
+                self.write_config(prefix)
+                name = "app/portable_script.py"
+                source, tracked = prefix / name, "services/backend/" + name
+                source.write_bytes(content)
+                self.git(repo, "add", ".")
+                self.git(repo, "update-index", f"--chmod={valid_mode}", tracked)
+                self.commit_fixture(repo)
+                original = index(repo)[name]
+                self.git(repo, "update-index", f"--chmod={invalid_mode}", tracked)
+                changed = index(repo)[name]
+                self.assertEqual(changed_files(repo), [name])
+                self.assertNotEqual(original[0], changed[0])
+                self.assertEqual(original[1], changed[1])
+                source.chmod(int(original[0][-3:], 8))
+                errors = StringIO()
+                with redirect_stderr(errors):
+                    self.assertEqual(staged(repo), 1)
+                self.assertIn(f"Git mode {name}: {rule}", errors.getvalue())
+
+                # Supply valid staged content and mode while leaving conflicting
+                # bytes and permissions in the worktree.
+                source.write_bytes(content + b"\n")
+                self.git(repo, "add", "--", tracked)
+                self.git(repo, "update-index", f"--chmod={valid_mode}", tracked)
+                self.assertEqual(changed_files(repo), [name])
+                source.write_bytes(b"value = 1\n" if valid_mode == "+x" else b"#!/usr/bin/env python3\n")
+                source.chmod(int(changed[0][-3:], 8))
+                self.assertEqual(staged(repo), 0)
+
+    def test_full_worktree_modes_use_ruff_scope_and_git_authority(self):
+        with TemporaryDirectory() as repo_dir:
+            repo = Path(repo_dir)
+            self.git(repo, "init", "-q")
+            prefix = repo / "services/backend"
+            self.write_config(prefix)
+            tracked = "app/check.py"
+            excluded = prefix / "app/db/migrations/versions/not_linted.py"
+            excluded.parent.mkdir(parents=True)
+            excluded.write_bytes(b"#!/usr/bin/env python3\n")
+            path = prefix / tracked
+            path.write_bytes(b"value = 1\n")
+            self.git(repo, "add", ".")
+            self.git(repo, "update-index", "--chmod=-x", "services/backend/" + tracked)
+            self.git(repo, "update-index", "--chmod=-x", excluded.relative_to(repo).as_posix())
+            modes = {name: mode for name, (mode, _) in index(repo).items()}
+            self.assertEqual(lint_git_modes(prefix.resolve(), None, modes), 0)
+
+            path.write_bytes(b"#!/usr/bin/env python3\nvalue = 1\n")
+            path.chmod(0o755)
+            errors = StringIO()
+            with redirect_stderr(errors):
+                self.assertEqual(lint_git_modes(prefix.resolve(), None, modes), 1)
+            self.assertIn(f"Git mode {tracked}: EXE001", errors.getvalue())
+            self.assertNotIn("not_linted.py", errors.getvalue())
+
+    @classmethod
+    def commit_fixture(cls, repo: Path):
+        cls.git(repo, "-c", "user.name=Lint Fixture", "-c", "user.email=lint@example.invalid",
+                "-c", "commit.gpgsign=false", "commit", "-qm", "Initial lint fixture")
 
     def test_cognitive_limit_blocks_small_staged_function(self):
         with TemporaryDirectory() as repo_dir:

@@ -83,13 +83,18 @@ def write_snapshot(repo: Path, root: Path, paths: list[str], entries: dict[str, 
             raise ValueError(f"{name}: staged path escapes the lint snapshot")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(blob)
+        # Native Ruff also needs to see the staged mode when the host supports it.
+        if os.name == "posix":
+            path.chmod(0o755 if entries[name][0] == "100755" else 0o644)
 
 
-def lint(root: Path, paths: list[str] | None = None) -> int:
+def lint(root: Path, entries: dict[str, tuple[str, str]], paths: list[str] | None = None) -> int:
     ruff = check_ruff_regressions.lint(root, paths)
+    modes = {name: mode for name, (mode, _) in entries.items()}
+    git_modes = check_ruff_regressions.lint_git_modes(root, paths, modes)
     app = [root / path for path in paths if path.startswith("app/")] if paths is not None else None
     quality = check_function_quality.lint(root, app)
-    return max(ruff, quality)
+    return max(ruff, git_modes, quality)
 
 
 def verify_staged_history(repo: Path, changed: list[str]) -> None:
@@ -113,14 +118,15 @@ def staged(repo: Path) -> int:
     with TemporaryDirectory(prefix="waylane-staged-lint-") as directory:
         root = Path(directory).resolve()
         write_snapshot(repo, root, paths, entries)
-        return lint(root, paths)
+        return lint(root, entries, paths)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--staged", action="store_true", help="Lint exact Git index bytes")
     args = parser.parse_args()
-    return staged(BACKEND.parents[1]) if args.staged else lint(BACKEND)
+    repo = BACKEND.parents[1]
+    return staged(repo) if args.staged else lint(BACKEND, index(repo))
 
 
 if __name__ == "__main__":

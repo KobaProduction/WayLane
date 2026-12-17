@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 import sys
+import tokenize
 from collections import Counter
 from collections.abc import Iterator
+from io import BytesIO
 from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -52,6 +55,46 @@ def ruff_commands(prefix: list[str], paths: list[str]) -> Iterator[list[str]]:
         count += cost
     if batch:
         yield [*prefix, *batch]
+
+
+def ruff_source_files(root: Path, paths: list[str] | None) -> Iterator[Path]:
+    prefix = [sys.executable, "-m", "ruff", "check", "--no-cache", "--force-exclude", "--show-files", "--"]
+    for argv in ruff_commands(prefix, ["."] if paths is None else paths):
+        result = subprocess.run(argv, cwd=root, capture_output=True, check=True)
+        for filename in result.stdout.splitlines():
+            yield root / os.fsdecode(filename)
+
+
+def has_shebang(content: bytes) -> bool:
+    if b"#!" not in content:
+        return False
+    try:
+        # Match Ruff's comment-token check, not examples inside Python strings.
+        tokens = tokenize.tokenize(BytesIO(content).readline)
+        return any(token.type == tokenize.COMMENT and token.string.startswith("#!") for token in tokens)
+    except (SyntaxError, UnicodeDecodeError, tokenize.TokenError):
+        # The unchanged native Ruff gate reports unparseable source.
+        return False
+
+
+def lint_git_modes(root: Path, paths: list[str] | None, modes: dict[str, str]) -> int:
+    """Check EXE001/EXE002 from Git modes even where Ruff cannot trust filesystem permissions."""
+    checked = failures = 0
+    for path in ruff_source_files(root, paths):
+        name = path.relative_to(root).as_posix()
+        mode = modes.get(name)
+        if path.suffix != ".py" or mode not in {"100644", "100755"}:
+            continue
+        checked += 1
+        shebang = has_shebang(path.read_bytes())
+        if shebang == (mode == "100755"):
+            continue
+        rule = "EXE001" if shebang else "EXE002"
+        problem = "shebang in non-executable Git file" if shebang else "executable Git file has no shebang"
+        print(f"Git mode {name}: {rule} {problem} ({mode})", file=sys.stderr)
+        failures += 1
+    print(f"Backend Git executable modes: {checked} checked, {failures} mismatches.")
+    return int(bool(failures))
 
 
 def lint(root: Path = BACKEND, paths: list[str] | None = None) -> int:

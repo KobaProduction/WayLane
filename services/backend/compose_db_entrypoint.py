@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Build the backend DSN and optionally initialize its own database.
 
 Deployment adapters may supply POSTGRES_* credentials and opt into owner-created
