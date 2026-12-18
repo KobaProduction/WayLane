@@ -2,7 +2,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import String, cast, func, select
 
 from app.db import AsyncSession
 from app.db.crud.group import (
@@ -29,12 +29,28 @@ from app.models.group import (
     GroupSimpleListQuery,
     GroupsResponse,
     GroupsSimpleResponse,
+    GroupSubscriptionPage,
 )
 from app.models.subscription_models import SubscriptionListQuery
 from app.notification_delivery.adapters import events as notification
 from app.observability.adapters.logging import get_logger
 
 logger = get_logger("group-operation")
+
+
+async def group_subscription_page(
+    db: AsyncSession, group_id: int, *, owner_id: int | None, assigned: bool, search: str, offset: int, limit: int,
+) -> GroupSubscriptionPage:
+    member = Subscription.groups.any(Group.id == group_id)
+    rows = select(Subscription.uuid).where(member if assigned else ~member)
+    if owner_id is not None:
+        rows = rows.where(Subscription.admin_id == owner_id)
+    if term := search.strip():
+        normalized = func.replace(func.lower(cast(Subscription.uuid, String)), "-", "")
+        rows = rows.where(normalized.contains(term.replace("-", "").lower(), autoescape=True))
+    count = (await db.execute(select(func.count()).select_from(rows.subquery()))).scalar_one()
+    uuids = (await db.execute(rows.order_by(Subscription.uuid).offset(offset).limit(limit))).scalars().all()
+    return GroupSubscriptionPage(uuids=list(uuids), total=count)
 
 
 async def read_groups(db: AsyncSession, query: GroupListQuery) -> GroupsResponse:

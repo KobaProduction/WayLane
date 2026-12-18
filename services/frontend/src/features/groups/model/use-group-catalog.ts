@@ -1,6 +1,6 @@
 import { useBulkDeleteGroups, useGetAllGroups, useModifyGroup } from '@/shared/api/generated'
 import { GroupResponse } from '@/shared/api/generated'
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { groupFormDefaultValues, groupFormSchema, type GroupFormValues } from './group-form'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -8,7 +8,8 @@ import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import { queryClient } from '@/shared/lib/query-client'
 import { useBulkEnabledSelection } from '@/shared/lib/use-bulk-enabled-selection'
-import { catalogEmptyState, filterCatalogRows } from '@/shared/lib/catalog-search'
+import { catalogEmptyState } from '@/shared/lib/catalog-search'
+import { useDebouncedSearch } from '@/shared/lib/use-debounced-search'
 import { usePersistedViewMode } from '@/shared/lib/use-persisted-view-mode'
 import { useBulkDisableGroups, useBulkEnableGroups } from '@/shared/api/generated'
 import { useAdmin } from '@/entities/administrator'
@@ -108,17 +109,20 @@ function useToggleGroup(t: Text, canUpdateGroups: boolean) {
 }
 
 function useGroupQuery() {
-  const [searchQuery, setSearchQuery] = useState('')
+  const { search: searchQuery, debouncedSearch, setSearch } = useDebouncedSearch()
+  const [offset, setOffset] = useState(0)
   const [viewMode, setViewMode] = usePersistedViewMode('view-mode:groups')
-  const { data: groupsData, isLoading, isFetching, refetch } = useGetAllGroups({})
-  const filteredGroups = useMemo(() => filterCatalogRows(groupsData?.groups, searchQuery, group => [group.name]), [groupsData?.groups, searchQuery])
+  const limit = 20
+  const params = { offset, limit, search: debouncedSearch || undefined }
+  const query = useGetAllGroups(params)
+  const groupsData = query.isSuccess ? query.data : undefined
+  const filteredGroups = groupsData?.groups
+  const isCurrentlyLoading = query.isPending
+  const empty = catalogEmptyState(filteredGroups, searchQuery, isCurrentlyLoading || query.isError)
+  const setSearchQuery = (text: string) => { setOffset(0); setSearch(text) }
+  return { groupsData, filteredGroups, handleRefresh: query.refetch, isCurrentlyLoading, isFetching: query.isFetching, isError: query.isError,
+    ...empty, searchQuery, setSearchQuery, setViewMode, viewMode, offset, limit, setOffset, total: groupsData?.total ?? 0 }
 
-  const handleRefresh = async () => {
-    await refetch()
-  }
-  const isCurrentlyLoading = isLoading || (isFetching && !groupsData)
-  const { isEmpty, isSearchEmpty } = catalogEmptyState(filteredGroups, searchQuery, isCurrentlyLoading)
-  return { groupsData, filteredGroups, handleRefresh, isCurrentlyLoading, isEmpty, isFetching, isSearchEmpty, searchQuery, setSearchQuery, setViewMode, viewMode }
 }
 
 function useBulkGroupMutations() {

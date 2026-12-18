@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 command -v bun >/dev/null || { echo "Bun is required" >&2; exit 2; }
 bun install --frozen-lockfile
 bun run lint:architecture
-bun test scripts/fsd-boundaries.test.mjs scripts/fsd-quality.test.mjs
+bun test scripts/fsd-boundaries.test.mjs scripts/fsd-quality.test.mjs scripts/check-operator-locales.test.mjs
 bun run lint:quality
 bun run build:vendor-kits
 bun test vendor/core-kit/tests vendor/wireguard-config-kit/tests vendor/xray-config-kit/tests

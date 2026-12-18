@@ -6,6 +6,7 @@ import { GroupStatus } from '@/entities/group'
 import GroupActionsMenu from './group-actions-menu'
 
 interface UseGroupsListColumnsProps {
+  onOpen?: (group: GroupResponse) => void
   onEdit: (group: GroupResponse) => void
   onToggleStatus: (group: GroupResponse) => Promise<void>
   canUpdate?: boolean
@@ -61,13 +62,13 @@ function actionsColumn(onEdit: Required<UseGroupsListColumnsProps>['onEdit'], on
   }
 }
 
-export const useGroupsListColumns = ({ onEdit, onToggleStatus, canUpdate = true, canDelete = true }: UseGroupsListColumnsProps) => {
+export const useGroupsListColumns = ({ onOpen, onEdit, onToggleStatus, canUpdate = true, canDelete = true }: UseGroupsListColumnsProps) => {
   const { t, i18n } = useTranslation()
   const language = i18n.resolvedLanguage
   return useMemo(() => [
-    nameColumn(t, canUpdate ? onEdit : undefined),
+    nameColumn(t, onOpen ?? (canUpdate ? onEdit : undefined)),
     inboundsColumn(t),
     subscriptionCountColumn(t, language),
     ...(canUpdate || canDelete ? [actionsColumn(onEdit, onToggleStatus, canUpdate, canDelete)] : []),
-  ], [t, language, onEdit, onToggleStatus, canUpdate, canDelete])
+  ], [t, language, onOpen, onEdit, onToggleStatus, canUpdate, canDelete])
 }

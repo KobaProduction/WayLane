@@ -271,7 +271,7 @@ function PresetKeyControls({ model }: { model: RealityContext }) {
               ? <span className="text-xs text-muted-foreground">{tr('alreadyBound')}</span>
               : selectedValue && <Button type="button" disabled={!ready || mismatch} size="sm" onClick={() => requestConfirmation(model, 'preset')}>{binding ? tr('replacePreset') : tr('bindPreset')}</Button>}
             <Button type="button" size="sm" variant="outline" onClick={() => void refresh()}>{tr('refresh')}</Button>
-            <Link className="text-xs text-primary underline" to="/nodes/presets?kind=reality" target="_blank" rel="noopener noreferrer">{tr('manage')}</Link>
+            <Link className="text-xs text-primary underline" to="/nodes/presets" target="_blank" rel="noopener noreferrer">{tr('manage')}</Link>
           </div>
 
         </div>

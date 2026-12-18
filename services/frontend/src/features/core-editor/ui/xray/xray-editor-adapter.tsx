@@ -1,12 +1,9 @@
 import { useLayoutEffect, useState, type ComponentProps } from 'react'
 import { useTranslation } from 'react-i18next'
 import { getCoreEditorAdapter } from '../../lib/core-editor-adapters'
-import { ArrowLeft } from 'lucide-react'
+import { CoreDocumentHeader } from '../shell/core-document-header'
 import { hasPermission, useAdmin } from '@/entities/administrator'
-import { cn } from '@/shared/lib/utils'
-import useDirDetection from '@/shared/lib/use-dir-detection'
 import { Alert, AlertDescription, AlertTitle } from '@/shared/ui/alert'
-import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import PageHeader from '@/shared/ui/page-header'
@@ -99,7 +96,6 @@ function useVisitedXrayAssignments(canRead: boolean, activeSection: EditorTab) {
 }
 
 function useXrayAdapterState(documentId: string) {
-  const dir = useDirDetection()
   const { t } = useTranslation()
   const { admin } = useAdmin()
   const document = useXrayEditorDocument(documentId)
@@ -114,59 +110,26 @@ function useXrayAdapterState(documentId: string) {
   const visitedAssignments = useVisitedXrayAssignments(canReadAssignments, activeSection)
   useLayoutEffect(() => { setHeaderAddEpoch(value => value + 1) }, [activeSection, kind])
   const issueHeaderAdd = () => setHeaderAddPulse(previous => ({ target: String(activeSection), n: previous.n + 1 }))
-  return { dir, t, document, canReadAssignments, canApplyAssignments, canOpenHistory, visitedAssignments,
+  return { t, document, canReadAssignments, canApplyAssignments, canOpenHistory, visitedAssignments,
     activeSection, headerAddPulse, headerAddEpoch, issueHeaderAdd }
 }
 
 type XrayAdapterProps = { model: ReturnType<typeof useXrayAdapterState> }
 
 function XrayEditorHeader({ model }: XrayAdapterProps) {
-  const { dir, t, document } = model
+  const { t, document } = model
   const { kind, coreName, handleBack, handleNameChange, nameRequiredMessage, showNameRequired, xrayImportWarnings } = document
-  return (
-    <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-      <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className={cn('mt-0.5 h-11 w-11 shrink-0 sm:mt-0', dir === 'rtl' && 'rotate-180')}
-          onClick={handleBack}
-          aria-label={t('back', { defaultValue: 'Back' })}
-        >
-          <ArrowLeft className="h-5 w-5" />
-        </Button>
-        <div className="min-w-0 flex-1 space-y-2">
-          <div className="grid max-w-2xl grid-cols-[1fr_auto] items-center gap-2 sm:gap-3">
-            <Input
-              value={coreName}
-              onChange={event => handleNameChange(event.target.value)}
-              isError={showNameRequired}
-              className="h-10 font-medium"
-              placeholder={showNameRequired ? nameRequiredMessage : t('coreConfigModal.namePlaceholder', { defaultValue: 'Core name' })}
-              aria-label={t('coreConfigModal.namePlaceholder')}
-              aria-invalid={showNameRequired}
-            />
-            <Badge variant="outline" aria-label={t('coreConfigModal.backendType', { defaultValue: 'Backend type' })}>
-              {kind === 'wg' ? 'AmneziaWG / WireGuard' : 'Xray'}
-            </Badge>
-          </div>
-          {kind === 'xray' && xrayImportWarnings.length > 0 && (
-            <Alert>
-              <AlertTitle>{t('coreEditor.importWarnings', { defaultValue: 'Import notes' })}</AlertTitle>
-              <AlertDescription>
-                <ul className="list-inside list-disc text-sm">
-                  {xrayImportWarnings.slice(0, 6).map((w, i) => (
-                    <li key={i}>{w}</li>
-                  ))}
-                </ul>
-              </AlertDescription>
-            </Alert>
-          )}
-        </div>
-      </div>
-    </div>
-  )
+  const notes = kind === 'xray' && xrayImportWarnings.length > 0 && <Alert>
+    <AlertTitle>{t('coreEditor.importWarnings')}</AlertTitle>
+    <AlertDescription><ul className="list-inside list-disc text-sm">
+      {xrayImportWarnings.slice(0, 6).map((w, index) => <li key={index}>{w}</li>)}
+    </ul></AlertDescription>
+  </Alert>
+  return <CoreDocumentHeader engine={kind === 'wg' ? 'AmneziaWG / WireGuard' : 'Xray'} back={handleBack} notes={notes}>
+    <Input value={coreName} onChange={event => handleNameChange(event.target.value)} isError={showNameRequired}
+      className="h-10 font-medium" placeholder={showNameRequired ? nameRequiredMessage : t('coreConfigModal.namePlaceholder')}
+      aria-label={t('coreConfigModal.namePlaceholder')} aria-invalid={showNameRequired} />
+  </CoreDocumentHeader>
 }
 
 type XrayRouteStage = 'loading' | 'error' | 'invalid' | 'unsupported' | 'hydrating' | 'ready'

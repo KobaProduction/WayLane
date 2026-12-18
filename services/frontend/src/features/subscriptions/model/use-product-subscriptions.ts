@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback, useState, type FormEvent } from 'react'
+import { useCallback, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { hasPermission, useAdmin } from '@/entities/administrator'
@@ -9,7 +9,8 @@ import {
   getProductSubscriptionLink, getProductSubscriptions, PRODUCT_SUBSCRIPTION_DEVICES,
   PRODUCT_SUBSCRIPTIONS, resetProductSubscriptionDevices, rotateSubscriptionAccess,
 } from '../api/product-subscriptions'
-import { selectionHasManagedSubscription, type PendingSubscriptionAction, type ProductSubscription, type SubscriptionBatchAction } from './product-subscriptions'
+import { selectionHasManagedSubscription, type PendingSubscriptionAction, type ProductSubscription, type SingleSubscriptionAction, type SubscriptionBatchAction } from './product-subscriptions'
+import { singleActionSelection } from './subscription-detail-actions'
 
 type Text = ReturnType<typeof useTranslation>['t']
 const pageSize = 30
@@ -82,11 +83,25 @@ function useProductDevices(canReadDevices: boolean) {
 
 type Refresh = () => Promise<unknown>
 
+function useSingleAction(t: Text, refresh: Refresh) {
+  return useMutation({
+    mutationFn: (command: { uuid: string; action: SingleSubscriptionAction }) =>
+      batchProductSubscriptions(singleActionSelection(command)),
+    retry: false,
+    onSuccess: async (result, command) => {
+      if (result.uuids.includes(command.uuid)) toast.success(t('operationSuccess'))
+      else toast.info(t('subscriptionOperator.noChanges'))
+      await refresh()
+    },
+    onError: () => toast.error(t('subscriptionRequestFailed')),
+  })
+}
+
 function useSubscriptionMutations(t: Text, refresh: Refresh, clearSelection: () => void) {
   const onError = () => toast.error(t('subscriptionRequestFailed'))
   const rotate = useMutation({
-    mutationFn: rotateSubscriptionAccess,
-    onSuccess: () => { toast.success(t('subscriptionCodeRotated')); void refresh() }, onError,
+    mutationFn: async (item: ProductSubscription) => { await rotateSubscriptionAccess(item) }, retry: false,
+    onSuccess: async () => { toast.success(t('subscriptionCodeRotated')); await refresh() }, onError,
   })
   const batch = useMutation({
     mutationFn: batchProductSubscriptions,
@@ -98,7 +113,7 @@ function useSubscriptionMutations(t: Text, refresh: Refresh, clearSelection: () 
       void refresh()
     }, onError,
   })
-  return { rotate, batch }
+  return { rotate, batch, single: useSingleAction(t, refresh) }
 }
 
 function useDeviceMutations(t: Text, refresh: Refresh) {
@@ -118,6 +133,7 @@ type ProductMutations = ReturnType<typeof useSubscriptionMutations> & ReturnType
 
 function runConfirmedOperation(pending: PendingSubscriptionAction, operations: ProductMutations) {
   switch (pending.kind) {
+    case 'single': operations.single.mutate({ action: pending.action, uuid: pending.uuid }); break
     case 'rotate': operations.rotate.mutate(pending.subscription); break
     case 'device-delete': operations.deleteDevice.mutate({ subscription: pending.subscription, hwid: pending.hwid }); break
     case 'devices-reset': operations.resetDevices.mutate(pending.subscription); break
@@ -141,12 +157,6 @@ function useActionConfirmation(operations: ProductMutations, selectedUuids: stri
 function useCopySubscription(t: Text) {
   const [copying, setCopying] = useState<string | null>(null)
   const failure = () => toast.error(t('subscriptionRequestFailed'))
-  const copyUuid = async (uuid: string) => {
-    try {
-      await navigator.clipboard.writeText(uuid)
-      toast.success(t('subscriptionUuidCopied'))
-    } catch { failure() }
-  }
   const copyLink = async (item: ProductSubscription) => {
     setCopying(item.uuid)
     try {
@@ -155,7 +165,14 @@ function useCopySubscription(t: Text) {
       toast.success(t('subscriptionLinkCopied'))
     } catch { failure() } finally { setCopying(null) }
   }
-  return { copying, copyUuid, copyLink }
+  return { copying, copyLink }
+}
+
+function useLinksDialog() {
+  const [linkId, setLinkId] = useState<string | null>(null)
+  const trigger = useRef<HTMLElement | null>(null)
+  const openLinks = (uuid: string, button: HTMLElement) => { trigger.current = button; setLinkId(uuid) }
+  return { linkId, setLinkId, openLinks, restoreLinksFocus: () => trigger.current?.focus() }
 }
 
 export function useProductSubscriptions() {
@@ -170,9 +187,9 @@ export function useProductSubscriptions() {
     ...useSubscriptionMutations(t, refresh, () => page.setSelectedUuids([])),
     ...useDeviceMutations(t, () => queryClient.invalidateQueries({ queryKey: PRODUCT_SUBSCRIPTION_DEVICES })),
   }
-  const [linkId, setLinkId] = useState<string | null>(null)
   return {
-    t, rights, page, creating, devices, batchPending: operations.batch.isPending, linkId, setLinkId,
+    t, rights, page, creating, devices, batchPending: operations.batch.isPending,
+    detailMutationPending: operations.single.isPending || operations.rotate.isPending, ...useLinksDialog(),
     ...useActionConfirmation(operations, page.selectedUuids), ...useCopySubscription(t),
   }
 }

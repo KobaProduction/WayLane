@@ -49,6 +49,11 @@ function useGroupInbounds({ form, isDialogOpen }: GroupModalProps) {
   return { inbounds, isLoadingInbounds }
 }
 
+function refreshGroupCatalog(id: number | false | undefined) {
+  void queryClient.invalidateQueries({ queryKey: ['/api/groups'] })
+  if (id) void queryClient.invalidateQueries({ queryKey: [`/api/group/${id}`] })
+}
+
 function useGroupSave({ form, editingGroup, editingGroupId, onOpenChange }: GroupModalProps) {
   const { t } = useTranslation()
   const handleError = useDynamicErrorHandler()
@@ -60,7 +65,7 @@ function useGroupSave({ form, editingGroup, editingGroupId, onOpenChange }: Grou
       if (updating) await modifyGroupMutation.mutateAsync({ groupId: updating, data: values })
       else await addGroupMutation.mutateAsync({ data: values })
       toast.success(t(updating ? 'group.editSuccess' : 'group.createSuccess', { name: values.name }))
-      void queryClient.invalidateQueries({ queryKey: ['/api/groups'] })
+      refreshGroupCatalog(updating)
       onOpenChange(false)
       form.reset()
     } catch (error) {

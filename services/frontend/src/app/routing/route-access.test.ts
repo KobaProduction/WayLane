@@ -42,6 +42,8 @@ test('unified access, read-only tabs and hosts/groups retain independent permiss
   assert.equal(canAccessRoute(subscriptions, '/subscriptions/access'), false)
   assert.equal(canAccessRoute(subscriptions, '/subscriptions/hosts'), false)
   assert.equal(canAccessRoute(directory, '/subscriptions/hosts'), true)
+  assert.equal(canAccessRoute(directory, '/subscriptions/hosts/balancers'), true)
+  assert.equal(canAccessRoute(subscriptions, '/subscriptions/hosts/balancers'), false)
   assert.equal(canAccessRoute(directory, '/subscriptions/groups'), true)
 })
 

@@ -1,8 +1,7 @@
 import type { ComponentProps } from 'react'
-import { ArrowLeft } from 'lucide-react'
+import { CoreDocumentHeader } from '../shell/core-document-header'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
-import { Badge } from '@/shared/ui/badge'
 import PageHeader from '@/shared/ui/page-header'
 import { NATIVE_TEMPLATE_TYPES } from '@/entities/core-config'
 import { getCoreEditorAdapter } from '../../lib/core-editor-adapters'
@@ -27,21 +26,11 @@ type BlazeEditorState = ReturnType<typeof useBlazeEditorState>
 
 function BlazeEditorHeader({ state }: { state: BlazeEditorState }) {
   const { t, tr, navigate, nameDraft, canEdit, savingDocument, saved, creating, nameTouched, setNameDraft } = state
-  return <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-    <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
-      <Button type="button" variant="ghost" size="icon" className="h-11 w-11 shrink-0" aria-label={t('back', { defaultValue: 'Назад' })}
-        onClick={() => navigate('/nodes/cores?engine=blazecore')}><ArrowLeft className="size-5" /></Button>
-      <div className="grid min-w-0 flex-1 max-w-2xl grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:gap-3">
-        <Input aria-label={t('coreConfigModal.namePlaceholder', { defaultValue: 'Название Core' })}
-          className="h-10 font-medium" value={nameDraft} maxLength={128} disabled={!canEdit || savingDocument || !saved}
-          placeholder={creating ? t('coreConfigModal.namePlaceholder') : saved?.name || tr('pageFallbackName')}
-          onChange={event => { nameTouched.current = event.target.value !== saved?.name; setNameDraft(event.target.value) }} />
-        <Badge variant="outline" className="h-10 shrink-0 px-3 text-xs">BlazeCore</Badge>
-      </div>
-    </div>
-  </div>
-
-
+  return <CoreDocumentHeader engine="BlazeCore" back={() => navigate('/nodes/cores?engine=blazecore')}>
+    <Input aria-label={t('coreConfigModal.namePlaceholder')} className="h-10 font-medium" value={nameDraft} maxLength={128}
+      disabled={!canEdit || savingDocument || !saved} placeholder={creating ? t('coreConfigModal.namePlaceholder') : saved?.name || tr('pageFallbackName')}
+      onChange={event => { nameTouched.current = event.target.value !== saved?.name; setNameDraft(event.target.value) }} />
+  </CoreDocumentHeader>
 }
 
 const sectionHeaders: Record<BlazeCoreSection, { title: string; description: string }> = {

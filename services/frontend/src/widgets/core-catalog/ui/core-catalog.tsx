@@ -13,6 +13,7 @@ import { AlertTriangle } from 'lucide-react'
 import BlazeCoreSavedCatalog from './blazecore-saved-catalog'
 import LegacyCoreCatalog from './legacy-core-catalog'
 import { isSavedBlazeCoreId, savedBlazeCoreEditorUrl } from '@/entities/core-config'
+import { activeCatalogEngines, catalogEngine, type ActiveCatalogEngine, type CatalogEngine } from '../model/catalog-engines'
 import { Button } from '@/shared/ui/button'
 import { useAdmin } from '@/entities/administrator'
 import { hasPermission } from '@/entities/administrator'
@@ -106,20 +107,18 @@ function CatalogDeleteDialog({ deletion }: { deletion: ReturnType<typeof useCata
   </AlertDialog>
 }
 
-type CatalogEngine = 'xray' | 'wg' | 'blazecore' | 'legacy'
-const catalogEngines: readonly CatalogEngine[] = ['xray', 'wg', 'blazecore', 'legacy']
 
 function catalogRedirect(engine: CatalogEngine, query: URLSearchParams) {
   const config = query.get('config')
   if (engine === 'blazecore' && config && isSavedBlazeCoreId(config)) return savedBlazeCoreEditorUrl(config)
   const preset = query.get('presets')
   if (!preset) return null
-  return '/nodes/presets?kind=' + (['reality', 'vless', 'routing'].includes(preset) ? preset : 'reality')
+  return '/nodes/presets'
 }
 
 function useCatalogEngine() {
   const [searchParams, setSearchParams] = useSearchParams()
-  const engine = catalogEngines.find(candidate => candidate === searchParams.get('engine')) ?? 'xray'
+  const engine = catalogEngine(searchParams.get('engine'))
   function setEngine(nextEngine: CatalogEngine) {
     setSearchParams(previous => {
       const next = new URLSearchParams(previous)
@@ -133,9 +132,9 @@ function useCatalogEngine() {
 
 function NumericCoreCatalog({ engine }: { engine: 'xray' | 'wg' }) {
   const { admin } = useAdmin()
-  const canCreate = hasPermission(admin, 'cores', 'create')
-  const canUpdate = hasPermission(admin, 'cores', 'update')
-  const canDelete = hasPermission(admin, 'cores', 'delete')
+  const canCreate = engine === 'xray' && hasPermission(admin, 'cores', 'create')
+  const canUpdate = engine === 'xray' && hasPermission(admin, 'cores', 'update')
+  const canDelete = engine === 'xray' && hasPermission(admin, 'cores', 'delete')
   const { data: coresData, isPending, isError, isFetching, refetch } = useQuery({
     queryKey: ['/api/cores', { type: engine }],
     queryFn: () => $fetch<CoreResponseList>('/api/cores', { query: { type: engine } }),
@@ -152,13 +151,12 @@ function NumericCoreCatalog({ engine }: { engine: 'xray' | 'wg' }) {
   </>
 }
 
-function EnginePicker({ engine, select }: { engine: CatalogEngine; select: (engine: CatalogEngine) => void }) {
+function EnginePicker({ engine, select }: { engine: CatalogEngine; select: (engine: ActiveCatalogEngine) => void }) {
   const { t } = useTranslation()
-  const labels = { xray: 'Xray', wg: 'WireGuard / AmneziaWG', blazecore: 'BlazeCore',
-    legacy: t('nodes.infrastructure.legacyCores', { defaultValue: 'Unsupported legacy' }) }
+  const labels: Record<ActiveCatalogEngine, string> = { xray: 'Xray', blazecore: 'BlazeCore' }
   return <div role="group" aria-label={t('nodes.infrastructure.catalogEngineNav', { defaultValue: 'Core configuration types' })}
     className="flex flex-wrap gap-2 border-b pb-3">
-    {catalogEngines.map(id => <Button key={id} variant={engine === id ? 'default' : 'outline'} size="sm"
+    {activeCatalogEngines.map(id => <Button key={id} variant={engine === id ? 'default' : 'outline'} size="sm"
       aria-pressed={engine === id} onClick={() => select(id)}>{labels[id]}</Button>)}
   </div>
 }

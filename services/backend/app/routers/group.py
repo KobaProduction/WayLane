@@ -1,7 +1,7 @@
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.db import AsyncSession, get_db
 from app.group_catalog.adapters import (
@@ -10,6 +10,7 @@ from app.group_catalog.adapters import (
     emit_group_modification,
     emit_group_removal,
     emit_group_status,
+    group_subscription_page,
     read_groups,
     read_groups_simple,
 )
@@ -26,9 +27,10 @@ from app.models.group import (
     GroupSimpleListQuery,
     GroupsResponse,
     GroupsSimpleResponse,
+    GroupSubscriptionPage,
     RemoveGroupsResponse,
 )
-from app.operation.permissions import apply_group_access
+from app.operation.permissions import apply_group_access, is_scope_all
 from app.subscription.adapters.delivery_runtime import sync_subscriptions
 from app.utils import responses
 
@@ -195,6 +197,25 @@ async def get_group(
     async with _group_request(db):
         details = await _group_editor(db).get(group_id, accessible=_may_read_group(admin, group_id))
     return GroupResponse.model_validate(details)
+
+
+@router.get(
+    "/{group_id}/subscriptions", response_model=GroupSubscriptionPage,
+    dependencies=[Depends(require_permission("subscriptions", "read"))],
+)
+async def group_subscriptions(
+    group_id: int,
+    assigned: bool = True,
+    search: str = Query(default="", max_length=36, pattern=r"^[a-fA-F0-9-]*$"),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+    admin: AdminDetails = Depends(require_permission("groups", "read")),
+):
+    async with _group_request(db):
+        await _group_editor(db).get(group_id, accessible=_may_read_group(admin, group_id))
+    owner_id = None if is_scope_all(admin, "subscriptions", "read") else admin.id
+    return await group_subscription_page(db, group_id, owner_id=owner_id, assigned=assigned, search=search, offset=offset, limit=limit)
 
 
 @router.put(

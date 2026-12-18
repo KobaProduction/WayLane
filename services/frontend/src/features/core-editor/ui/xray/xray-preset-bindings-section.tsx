@@ -253,7 +253,7 @@ export function XrayPresetBindingsSection({ onPendingChange }: { onPendingChange
     {loading && <p role="status" className="text-sm text-muted-foreground">{tx('loading')}</p>}
     {loadError && <p role="alert" className="text-sm text-destructive">{tx('loadFailed')}</p>}
     <BindingSelection model={model} />
-    <Link to={`/nodes/presets?kind=${kind}`} className="inline-block text-sm text-primary hover:underline">
+    <Link to="/nodes/presets" className="inline-block text-sm text-primary hover:underline">
       {t('coreEditor.presets.openCatalog')}
     </Link>
     <ConfirmBinding model={model} onPendingChange={onPendingChange} />

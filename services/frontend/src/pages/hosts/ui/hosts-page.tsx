@@ -1,5 +1,7 @@
 import PageHeader from '@/shared/ui/page-header'
-import { HostBalancerPanel } from '@/features/manage-host-balancer'
+import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router'
+import { Button } from '@/shared/ui/button'
 import { HostsList as MainSection } from '@/widgets/hosts'
 import { Separator } from '@/shared/ui/separator'
 import { BaseHost, getGetHostsQueryKey, getHosts } from '@/shared/api/generated'
@@ -11,12 +13,13 @@ import { useCommandCreate } from '@/shared/lib/use-command-create'
 import { useHostSubmission } from '@/features/manage-host'
 
 export default function HostsPage() {
+  const { t } = useTranslation()
   const { admin } = useAdmin()
   const canCreateHosts = hasPermission(admin, 'hosts', 'create')
   const canUpdateHosts = hasPermission(admin, 'hosts', 'update')
   const [isDialogOpen, setIsDialogOpen] = useState(false)
   const [editingHost, setEditingHost] = useState<BaseHost | null>(null)
-  const { data, refetch, isFetching } = useQuery({
+  const { data, refetch, isFetching, isError } = useQuery({
     queryKey: getGetHostsQueryKey(),
     queryFn: () => getHosts(),
   })
@@ -47,19 +50,20 @@ export default function HostsPage() {
         <PageHeader
           title="hosts"
           description="manageHosts"
-          buttonIcon={canCreateHosts ? Plus : undefined}
-          buttonText={canCreateHosts ? 'hostsDialog.addHost' : undefined}
-          onButtonClick={canCreateHosts ? handleCreateClick : undefined}
+          buttonIcon={canCreateHosts && !isError ? Plus : undefined}
+          buttonText={canCreateHosts && !isError ? 'hostsDialog.addHost' : undefined}
+          onButtonClick={canCreateHosts && !isError ? handleCreateClick : undefined}
         />
         <Separator />
       </div>
 
-      <div className="w-full px-4 pt-4">
-        <HostBalancerPanel hosts={data ?? []} canCreate={canCreateHosts} canUpdate={canUpdateHosts} />
-      </div>
-
       <div className="w-full p-4">
-        <MainSection
+        {isError ? <div role="alert" className="space-y-2">
+          <p>{t('hostBalancer.hostsFailed')}</p>
+          <Button type="button" size="sm" variant="outline" disabled={isFetching} onClick={() => void refetch()}>
+            {t('subscriptionOperator.refresh')}
+          </Button>
+        </div> : <MainSection
           data={data}
           isDialogOpen={isDialogOpen}
           onDialogOpenChange={handleDialogOpen}
@@ -71,7 +75,10 @@ export default function HostsPage() {
           isRefreshing={isFetching}
           canCreate={canCreateHosts}
           canUpdate={canUpdateHosts}
-        />
+        />}
+        <nav className="mt-4 border-t pt-3 text-sm">
+          <Link className="underline underline-offset-2" to="/subscriptions/hosts/balancers">{t('hostBalancer.title')}</Link>
+        </nav>
       </div>
     </div>
   )

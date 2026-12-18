@@ -12,7 +12,7 @@ import { getCoresListUseConfigModal } from '@/shared/lib/dashboardPreferenceStor
 
 const nodeSectionHeaders: Record<string, { title: string; description: string }> = {
   '/nodes/wireguard': { title: 'nodes.infrastructure.networks', description: 'nodes.wireguard.description' },
-  '/nodes/presets': { title: 'nodes.presets.title', description: 'nodes.presets.description' },
+  '/nodes/presets': { title: 'nodes.presets.blocks.catalogName', description: 'nodes.presets.blocks.description' },
   '/nodes/tokens': { title: 'nodes.infrastructure.invitations', description: 'nodes.infrastructure.invitationsHint' },
   '/nodes/registries': { title: 'nodes.infrastructure.registries', description: 'nodes.infrastructure.registriesHint' },
   '/nodes/logs': { title: 'nodes.logs.title', description: 'nodes.logs.description' },
@@ -31,7 +31,7 @@ interface CreateHeaderActions {
 
 function isNumericCoreCatalog(path: string, search: string) {
   const engine = new URLSearchParams(search).get('engine')
-  return path === '/nodes/cores' && engine !== 'blazecore' && engine !== 'legacy'
+  return path === '/nodes/cores' && (engine === null || engine === 'xray')
 }
 
 function nodePageHeader(path: string, search: string, actions: CreateHeaderActions) {
@@ -75,6 +75,12 @@ const Settings = () => {
 
   const handleCreateCore = useCallback(() => {
     if (!canCreateCores) return
+    const engine = new URLSearchParams(location.search).get('engine')
+    if (location.pathname === '/nodes/cores' && (engine === 'wg' || engine === 'legacy')) return
+    if (location.pathname === '/nodes/cores' && engine === 'blazecore') {
+      navigate('/nodes/cores/new?engine=blazecore')
+      return
+    }
     if (isNumericCoreCatalog(location.pathname, location.search) && getCoresListUseConfigModal()) {
       window.dispatchEvent(new CustomEvent('openCoreDialog'))
       return

@@ -1,3 +1,4 @@
+import re
 from uuid import UUID
 
 from sqlalchemy import delete, func, select
@@ -103,6 +104,14 @@ async def create_group(db: AsyncSession, group: GroupCreate) -> Group:
     return db_group
 
 
+def _group_name_matches(db: AsyncSession, term: str):
+    if db.get_bind().dialect.name == "sqlite":
+        # SQLite's lower()/NOCASE handle only ASCII. SQLAlchemy's SQLite
+        # REGEXP uses Unicode-aware Python re.search; the pattern is a bound literal.
+        return Group.name.regexp_match("(?i)" + re.escape(term))
+    return Group.name.icontains(term, autoescape=True)
+
+
 async def get_group(db: AsyncSession, query: GroupListQuery) -> tuple[list[Group], int]:
     """
     Retrieves a list of groups with optional pagination.
@@ -116,30 +125,17 @@ async def get_group(db: AsyncSession, query: GroupListQuery) -> tuple[list[Group
             - list[Group]: A list of Group objects
             - int: The total count of groups
     """
-    groups = select(Group).options(
-        with_expression(Group._total_users_query, Group.total_users), selectinload(Group.inbounds)
-    )
-    # ids=[] (e.g. none of the requested ids are in the admin's allowlist) must match nothing, not everything.
+    base = select(Group)
     if query.ids is not None:
-        groups = groups.where(Group.id.in_(query.ids))
-
-    # Build count on the base filter before adding pagination or eager loads
-    base_stmt = select(Group)
-    if query.ids is not None:
-        base_stmt = base_stmt.where(Group.id.in_(query.ids))
-    count_query = select(func.count()).select_from(base_stmt.subquery())
-
-    if query.offset:
-        groups = groups.offset(query.offset)
+        base = base.where(Group.id.in_(query.ids))
+    if query.search and (term := query.search.strip()):
+        base = base.where(_group_name_matches(db, term))
+    count = (await db.execute(select(func.count()).select_from(base.subquery()))).scalar_one()
+    groups = base.options(with_expression(Group._total_users_query, Group.total_users), selectinload(Group.inbounds))
+    groups = groups.order_by(func.lower(Group.name), Group.id).offset(query.offset)
     if query.limit:
         groups = groups.limit(query.limit)
-
-    count = (await db.execute(count_query)).scalar_one()
-
-    # inbounds are eagerly loaded and total_users is computed in SQL, so no Subscription rows are loaded
-    all_groups = (await db.execute(groups)).unique().scalars().all()
-
-    return all_groups, count
+    return (await db.execute(groups)).unique().scalars().all(), count
 
 
 async def get_groups_simple(

@@ -46,7 +46,7 @@ export default function CoreConfigModal(props: CoreConfigModalProps) {
               <div className="grid grid-cols-1 gap-4 md:h-full md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:gap-6">
                 <CoreJsonPane form={form} document={document} isDialogOpen={isDialogOpen} setIsCodeEditorFullscreen={setIsCodeEditorFullscreen} />
                 <div className="space-y-4">
-                  <CoreIdentityFields form={form} applyBackendTemplate={templates.applyBackendTemplate} />
+                  <CoreIdentityFields form={form} />
                   <CoreWireGuardOptions isXrayBackend={document.isXrayBackend} tools={tools} {...templates} />
                   {document.isXrayBackend && <>
                     <CoreXrayOptions form={form} document={document} />

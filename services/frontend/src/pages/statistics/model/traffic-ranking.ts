@@ -104,12 +104,21 @@ export function sharePercent(value: string, total: string) {
   return denominator > 0n ? Number(BigInt(value) * 10000n / denominator) / 100 : 0
 }
 
+function chartInterval(bucket: Bucket, from: number, to: number, duration: number) {
+  const start = Date.parse(bucket.period_start)
+  const left = Math.max(start, from)
+  const right = Math.min(start + duration, to)
+  if (!(right > left) || bucket.sample_count <= 0) return []
+  return [{ bucket, x: (left - from) / (to - from) * 100, width: (right - left) / (to - from) * 100 }]
+}
+
 export function chartBars(buckets: Bucket[], metric: Direction, start: string, end: string, period: Period) {
-  const closed = buckets.filter(b => !b.incomplete && b.sample_count > 0)
-  const max = closed.reduce((acc, b) => BigInt(b[metric]) > acc ? BigInt(b[metric]) : acc, 0n)
-  const from = Date.parse(start), range = Date.parse(end) - from
-  if (range <= 0) return []
-  const width = Math.min(100, 100 * HOUR * (period === 'day' ? 24 : 1) / range)
-  return closed.map(b => ({ key: b.period_start, value: b[metric], height: sharePercent(b[metric], String(max)), width,
-    x: (Date.parse(b.period_start) - from) / range * 100 }))
+  const from = Date.parse(start), to = Date.parse(end)
+  if (!(to > from)) return []
+  const points = buckets.flatMap(bucket => chartInterval(bucket, from, to, period === 'day' ? DAY : HOUR))
+  const max = points.reduce((largest, { bucket }) => BigInt(bucket[metric]) > largest ? BigInt(bucket[metric]) : largest, 0n)
+  return points.map(({ bucket, x, width }) => ({
+    key: bucket.period_start, value: bucket[metric], incomplete: bucket.incomplete,
+    height: sharePercent(bucket[metric], String(max)), x, width,
+  }))
 }

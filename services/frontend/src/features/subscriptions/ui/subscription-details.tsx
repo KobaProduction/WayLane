@@ -1,21 +1,35 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { getProductSubscription, patchProductSubscription, PRODUCT_SUBSCRIPTIONS } from '../api/product-subscriptions'
-import type { ProductSubscription } from '../model/product-subscriptions'
+import { subscriptionStatusKey, type ProductSubscription } from '../model/product-subscriptions'
 import {
   isSubscriptionDraftChanged, safeSubscriptionDetail, subscriptionEditDraft, subscriptionErrorStatus,
   subscriptionPatch, validSubscriptionLimit,
 } from '../model/subscription-edit'
 import { SubscriptionGroupPicker } from './subscription-group-picker'
 
-function SubscriptionReadDetails({ item }: { item: ProductSubscription }) {
+type DetailProps = {
+  uuid: string
+  close: () => void
+  restoreFocus: () => void
+  renderTools: (item: ProductSubscription) => ReactNode
+}
+
+function SubscriptionStateSummary({ item }: { item: ProductSubscription }) {
   const { t } = useTranslation()
   return <dl className="grid gap-3 text-sm sm:grid-cols-2">
     <div><dt>{t('subscriptionOperator.entitlementLabel')}</dt><dd>{t('subscriptionState_' + item.entitlement)}</dd></div>
+    <div><dt>{t('subscriptionOperator.technicalStatus')}</dt><dd>{t(subscriptionStatusKey(item.technical_status))}</dd></div>
+  </dl>
+}
+
+function SubscriptionReadDetails({ item }: { item: ProductSubscription }) {
+  const { t } = useTranslation()
+  return <dl className="grid gap-3 text-sm sm:grid-cols-2">
     <div><dt>{t('subscriptionExpiry')}</dt><dd>{item.expire_at ? new Date(item.expire_at).toLocaleString() : t('unlimited')}</dd></div>
     <div><dt>{t('subscriptionDevices')}</dt><dd>{item.effective_device_limit ?? t('unlimited')}</dd></div>
     <div><dt>{t('subscriptionOperator.trafficBytes')}</dt><dd>{item.traffic_limit?.toLocaleString() ?? t('unlimited')}</dd></div>
@@ -90,27 +104,33 @@ function SubscriptionEditForm({ item, version, close }: { item: ProductSubscript
   </form>
 }
 
-export function SubscriptionDetails({ uuid, close, restoreFocus }: { uuid: string; close: () => void; restoreFocus: () => void }) {
+export function SubscriptionDetails({ uuid, close, restoreFocus, renderTools }: DetailProps) {
+  const heading = useRef<HTMLHeadingElement | null>(null)
   const { t } = useTranslation()
   const snapshot = useQuery({
     queryKey: [...PRODUCT_SUBSCRIPTIONS, 'details', uuid],
     queryFn: ({ signal }) => getProductSubscription(uuid, signal), retry: false, gcTime: 0,
     refetchOnWindowFocus: false, refetchOnReconnect: false,
   })
-  const item = snapshot.data
+  const item = snapshot.isSuccess && snapshot.data.uuid.toLowerCase() === uuid.toLowerCase() ? snapshot.data : null
   const pendingWrite = useIsMutating({ mutationKey: subscriptionEditKey(uuid) }) > 0
   return <Dialog open onOpenChange={open => { if (!open && !pendingWrite) close() }}>
-    <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
+    <DialogContent className="max-h-[90dvh] max-w-[calc(100%-1rem)] overflow-y-auto sm:max-w-2xl"
+      onOpenAutoFocus={event => { event.preventDefault(); heading.current?.focus() }}
       onCloseAutoFocus={event => { event.preventDefault(); restoreFocus() }}>
       <DialogHeader>
-        <DialogTitle>{t(item?.edit_version ? 'subscriptionOperator.editDetails' : 'subscriptionOperator.detailsTitle')}</DialogTitle>
+        <DialogTitle ref={heading} tabIndex={-1}>{t('subscriptionOperator.detailsTitle')}</DialogTitle>
         <DialogDescription className="break-all">{uuid}</DialogDescription>
       </DialogHeader>
       {snapshot.isPending && <p role="status">{t('loading')}</p>}
-      {snapshot.isError && <p role="alert">{t('subscriptionOperator.readFailed')}</p>}
+      {!snapshot.isPending && !item && <p role="alert">{t('subscriptionOperator.readFailed')}</p>}
+      {item && <><SubscriptionStateSummary item={item} />{renderTools(item)}</>}
       {item?.managed && <p className="text-muted-foreground text-sm">{t('subscriptionOperator.managedReadOnly')}</p>}
       {item && (item.edit_version
-        ? <SubscriptionEditForm key={uuid} {...{ item, version: item.edit_version, close }} />
+        ? <section className="space-y-3 border-t pt-4" aria-label={t('subscriptionOperator.editDetails')}>
+            <h3 className="text-sm font-semibold">{t('subscriptionOperator.editDetails')}</h3>
+            <SubscriptionEditForm key={uuid} {...{ item, version: item.edit_version, close }} />
+          </section>
         : <SubscriptionReadDetails item={item} />)}
     </DialogContent>
   </Dialog>

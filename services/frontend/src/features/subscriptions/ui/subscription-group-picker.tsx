@@ -2,8 +2,9 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { useTranslation } from 'react-i18next'
-import { canReadResourcePage, hasPermission, useAdmin } from '@/entities/administrator'
+import { canReadResourcePage, useAdmin } from '@/entities/administrator'
 import { Button } from '@/shared/ui/button'
+import { BoundedPageNavigation } from '@/shared/ui/bounded-page-navigation'
 import { Checkbox } from '@/shared/ui/checkbox'
 import { Input } from '@/shared/ui/input'
 import { useDebouncedSearch } from '@/shared/lib/use-debounced-search'
@@ -30,7 +31,7 @@ type Options = ReturnType<typeof useGroupOptions>
 function GroupPickerHeader({ model }: { model: Options }) {
   const { t } = useTranslation()
   const { admin } = useAdmin()
-  const canCreate = hasPermission(admin, 'groups', 'create') && canReadResourcePage(admin, 'groups')
+  const canManage = canReadResourcePage(admin, 'groups')
   return <div className="flex flex-wrap items-end gap-2">
     <label className="min-w-36 flex-1 text-sm">
       {t('subscriptionOperator.groupSearch')}
@@ -39,23 +40,9 @@ function GroupPickerHeader({ model }: { model: Options }) {
     <Button type="button" size="sm" variant="outline" onClick={() => void model.result.refetch()} disabled={model.result.isFetching}>
       {t('subscriptionOperator.refresh')}
     </Button>
-    {canCreate && <Button asChild size="sm" variant="outline">
-      <Link to="/subscriptions/groups?create=1" target="_blank" rel="noopener">{t('subscriptionOperator.groupAddLink')}</Link>
+    {canManage && <Button asChild size="sm" variant="outline">
+      <Link to="/subscriptions/groups" target="_blank" rel="noopener">{t('subscriptionOperator.groupAddLink')}</Link>
     </Button>}
-  </div>
-}
-
-function GroupOptionsPagination({ model }: { model: Options }) {
-  const { t } = useTranslation()
-  const total = model.result.data?.total ?? 0
-  if (total <= limit && model.offset === 0) return null
-  const first = total > model.offset ? model.offset + 1 : 0
-  return <div className="flex items-center justify-between gap-2 text-sm">
-    <Button type="button" size="sm" variant="outline" disabled={!model.offset || model.result.isFetching}
-      onClick={() => model.setOffset(Math.max(0, model.offset - limit))}>{t('previous')}</Button>
-    <span aria-live="polite">{first}–{Math.min(model.offset + limit, total)} / {total}</span>
-    <Button type="button" size="sm" variant="outline" disabled={model.offset + limit >= total || model.result.isFetching}
-      onClick={() => model.setOffset(model.offset + limit)}>{t('next')}</Button>
   </div>
 }
 
@@ -102,7 +89,8 @@ export function SubscriptionGroupPicker({ selected, onSelect, initial }: PickerP
     <legend className="font-medium text-sm">{t('subscriptionOperator.groupAssignments')}</legend>
     <GroupPickerHeader model={model} />
     <GroupChoices {...{ model, selected, onSelect }} remember={(id, name) => setSeen(old => ({ ...old, [id]: name }))} />
-    <GroupOptionsPagination model={model} />
+    <BoundedPageNavigation offset={model.offset} limit={limit} total={model.result.data?.total ?? 0}
+      onOffset={model.setOffset} busy={model.result.isFetching} />
     <SelectedGroups {...{ selected, onSelect, names }} />
   </fieldset>
 }

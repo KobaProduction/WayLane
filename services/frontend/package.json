@@ -7,8 +7,9 @@
   },
   "scripts": {
     "dev": "vite dev",
-    "build": "vite build",
+    "build": "bun run lint:locales && vite build",
     "typecheck": "tsc -b",
+    "lint:locales": "node scripts/check-operator-locales.mjs",
     "lint:architecture": "node scripts/lint-architecture.mjs",
     "lint:quality": "node scripts/lint-quality.mjs",
     "preview": "vite preview",

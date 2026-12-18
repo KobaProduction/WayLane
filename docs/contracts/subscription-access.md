@@ -52,6 +52,35 @@ configuration owner, reverse proxy, bot check or fallback.
    credentials already distributed to a node. A deny-only/inert
    `HTTP 200` must never be treated as an entitlement grant.
 
+### Operator catalog and subscription details
+
+The catalog is for comparing subscriptions and selecting rows for bulk work.
+Opening a subscription from the table or cards leads to that subscription's
+details. The selection checkbox does not open the editor. Do not put
+per-subscription device, link, copy-ID or credential controls in each row.
+Bulk operations apply to the explicitly selected records; an action in
+details applies only to the open subscription, regardless of table selection.
+
+Offer device management, subscription links and copying the feed link inside
+details. Show mutations only for the corresponding operator permission
+and ownership policy. Opening details is not permission to change them.
+In particular, local VPN enable/disable, quota reset and editable fields
+must respect the standalone/Core boundary. Rotating a link and reissuing
+VPN credentials are different operations with different permissions and
+consequences. Confirm the affected operation before applying either.
+
+The details response for the **currently open UUID**, not a previous row's
+cached state, determines entitlement and available actions. Do not show
+actionable stale details while a different subscription is loading or when
+its read fails. Closing an auxiliary dialog returns to the same subscription.
+
+`payment_required` is a commercial entitlement reported by the billing
+owner, not an invoice, a checkout address or permission to settle a payment.
+Show **Pay** only with an authenticated, subscription-specific checkout
+destination from that owner. Without one, explain that payment is unavailable
+in the panel; never substitute a feed link, a guessed URL, a local entitlement
+change or enabling VPN access.
+
 ### Stable subscription URL
 
 WayLane issues a single primary feed URL, `/sub/{public_uuid}.{signature}`. Format selection

@@ -57,10 +57,18 @@ describe('honest history', () => {
   const bucket = (n: number, total: string, incomplete = false): Bucket => ({
     period_start: hour(n), total_bytes: total, upload: total, download: '0', sample_count: 1, incomplete,
   })
-  test('ranges and bar heights do not fabricate gaps, zero or unfinished buckets', () => {
+  test('observed partial buckets appear distinctly; unobserved gaps are not zero', () => {
     const bars = chartBars([bucket(0, '10'), bucket(2, '0'), bucket(3, '999', true)], 'upload', hour(0), hour(4), 'hour')
-    expect(bars.map(x => [x.x, x.value, x.height])).toEqual([[0, '10', 100], [50, '0', 0]])
+    expect(bars.map(x => [x.x, x.value, x.incomplete])).toEqual([[0, '10', false], [50, '0', false], [75, '999', true]])
+    expect(bars.map(x => x.height)).toEqual([1, 0, 100])
     expect(chartBars([{...bucket(0, '0'), sample_count: 0}], 'upload', hour(0), hour(1), 'hour')).toEqual([])
+  })
+  test('shows an observed daily bin clipped to both edges of an hourly window', () => {
+    const data = [{ ...bucket(0, '30', true), download: '11' }]
+    expect(chartBars(data, 'download', hour(2), hour(4), 'day')).toEqual([
+      { key: hour(0), value: '11', incomplete: true, height: 100, x: 0, width: 100 },
+    ])
+    expect(chartBars(data, 'download', hour(2), hour(4), 'hour')).toEqual([])
   })
   test('byte counts above JS safe integer are exact; shares stay bounded', () => {
     expect(byteLabel('9007199254740993').replace(/\D/g, '')).toBe('9007199254740993')

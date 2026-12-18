@@ -30,7 +30,7 @@ function infrastructureItems(admin: SidebarAdmin): NavItem[] {
       { title: 'navigationUX.autonomousNodes', url: '/nodes', icon: Server, matchPaths: ['/nodes/registry'] }),
     ...visible(canReadResourcePage(admin, 'cores'),
       { title: 'nodes.infrastructure.configurations', url: '/nodes/cores', icon: Cpu, matchPrefix: true },
-      { title: 'nodes.presets.title', url: '/nodes/presets', icon: FileCode2 },
+      { title: 'nodes.presets.blocks.catalogName', url: '/nodes/presets', icon: FileCode2 },
       { title: 'nodes.infrastructure.networks', url: '/nodes/wireguard', icon: Network },
       { title: 'nodes.tlsNav', url: '/tls-presets', icon: Lock }),
     ...visible(canReadResourcePage(admin, 'nodes'),

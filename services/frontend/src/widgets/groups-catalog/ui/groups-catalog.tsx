@@ -1,3 +1,9 @@
+import { useSearchParams } from 'react-router'
+import { useGetGroup, type GroupResponse } from '@/shared/api/generated'
+import { useAdmin, hasPermission } from '@/entities/administrator'
+import { GroupSubscriptionMembers } from '@/features/subscriptions'
+import { Button } from '@/shared/ui/button'
+import { BoundedPageNavigation } from '@/shared/ui/bounded-page-navigation'
 import { useTranslation } from 'react-i18next'
 import useDirDetection from '@/shared/lib/use-dir-detection'
 import { Skeleton } from '@/shared/ui/skeleton'
@@ -48,7 +54,8 @@ function CatalogBulkActions({ model }: { model: GroupCatalogModel }) {
 
 function CatalogEmptyStates({ model }: { model: GroupCatalogModel }) {
   const { t } = useTranslation()
-  const { isCurrentlyLoading, isEmpty, isSearchEmpty } = model
+  const { isCurrentlyLoading, isEmpty, isSearchEmpty, isError } = model
+  if (isError) return <p role="alert">{t('subscriptionRequestFailed')}</p>
   return <>
       {isEmpty && !isCurrentlyLoading && (
         <Card className="mb-12">
@@ -73,10 +80,10 @@ function CatalogEmptyStates({ model }: { model: GroupCatalogModel }) {
   </>
 }
 
-function CatalogRows({ model }: { model: GroupCatalogModel }) {
+function CatalogRows({ model, open }: { model: GroupCatalogModel; open: (group: GroupResponse) => void }) {
   const { canDeleteGroups, canUpdateGroups, canUseBulkSelection, filteredGroups, handleEdit, handleToggleStatus, isCurrentlyLoading, isEmpty, isSearchEmpty, selectedGroupIds, setSelectedGroupIds, viewMode } = model
   const listColumns = useGroupsListColumns({
-    onEdit: handleEdit,
+    onEdit: handleEdit, onOpen: open,
     onToggleStatus: handleToggleStatus,
     canUpdate: canUpdateGroups,
     canDelete: canDeleteGroups,
@@ -95,7 +102,7 @@ function CatalogRows({ model }: { model: GroupCatalogModel }) {
             selectedRowIds={selectedGroupIds}
             onSelectionChange={ids => setSelectedGroupIds(ids.map(id => Number(id)))}
             showEmptyState={false}
-            renderItem={group => <ManagedGroupCard group={group} onEdit={handleEdit} onToggleStatus={handleToggleStatus} canUpdate={canUpdateGroups} canDelete={canDeleteGroups} />}
+            renderItem={group => <ManagedGroupCard onOpen={open} group={group} onEdit={handleEdit} onToggleStatus={handleToggleStatus} canUpdate={canUpdateGroups} canDelete={canDeleteGroups} />}
             renderSkeleton={i => (
               <Card key={i} className="px-4 py-5">
                 <div className="flex items-center gap-2 sm:gap-3">
@@ -117,7 +124,7 @@ function CatalogRows({ model }: { model: GroupCatalogModel }) {
             isLoading={isCurrentlyLoading}
             loadingRows={6}
             className="gap-3"
-            onRowClick={canUpdateGroups ? handleEdit : undefined}
+            onRowClick={open}
             enableSelection={canUseBulkSelection}
             selectedRowIds={selectedGroupIds}
             onSelectionChange={ids => setSelectedGroupIds(ids.map(id => Number(id)))}
@@ -154,16 +161,56 @@ function CatalogDialogs({ model, isDialogOpen }: { model: GroupCatalogModel; isD
   </>
 }
 
+type GroupDisplay = { group: GroupResponse; onEdit?: (group: GroupResponse) => void }
+
+function GroupIdentity({ group, onEdit }: GroupDisplay) {
+  const { t } = useTranslation()
+  return <header className="flex flex-wrap items-center justify-between gap-2">
+    <div><h2 className="text-xl font-semibold">{group.name}</h2>
+      <p className="text-muted-foreground text-sm">{t(group.is_disabled ? 'groupCatalog.status.disabled' : 'groupCatalog.status.active')}</p></div>
+    {onEdit && <Button variant="outline" onClick={() => onEdit(group)}>{t('editGroup')}</Button>}
+  </header>
+}
+
+function GroupDetail({ id, back, onEdit }: { id: number; back: () => void; onEdit?: GroupDisplay['onEdit'] }) {
+  const { t } = useTranslation()
+  const { admin } = useAdmin()
+  const group = useGetGroup(id, { query: { retry: false } })
+  return <section className="space-y-4">
+    <Button variant="outline" onClick={back}>{t('groups')}</Button>
+    {group.isPending && <p role="status">{t('loading')}</p>}
+    {group.isError && <p role="alert">{t('subscriptionRequestFailed')}</p>}
+    {group.isSuccess && group.data.id === id && <>
+      <GroupIdentity group={group.data} onEdit={onEdit} />
+      {hasPermission(admin, 'subscriptions', 'read') &&
+        <GroupSubscriptionMembers group={group.data} canEdit={hasPermission(admin, 'subscriptions', 'update')} />}
+    </>}
+  </section>
+}
+
 export function GroupsCatalog({ isDialogOpen, onOpenChange }: GroupsListProps) {
   const dir = useDirDetection()
   const model = useGroupCatalog(onOpenChange)
-  return (
-    <div className={cn('w-full flex-1 space-y-4', dir === 'rtl' && 'rtl')}>
-        <SearchViewToolbar controls={model} onRefresh={model.handleRefresh} />
-        <CatalogBulkActions model={model} />
-        <CatalogEmptyStates model={model} />
-        <CatalogRows model={model} />
-      <CatalogDialogs model={model} isDialogOpen={isDialogOpen} />
-    </div>
-  )
+  const [query, setQuery] = useSearchParams()
+  const id = Number(query.get('group'))
+  const update = (key: number | null) => setQuery(previous => {
+    const next = new URLSearchParams(previous)
+    if (key) next.set('group', String(key)); else next.delete('group')
+    return next
+  })
+  const { offset, limit, total, setOffset, clearSelection } = model
+  const move = (offset: number) => { clearSelection(); setOffset(offset) }
+  const controls = { ...model, setSearchQuery: (term: string) => { clearSelection(); model.setSearchQuery(term) } }
+  return <div className={cn('w-full flex-1 space-y-4', dir === 'rtl' && 'rtl')}>
+    {Number.isSafeInteger(id) && id > 0
+      ? <GroupDetail key={id} id={id} back={() => update(null)} onEdit={model.canUpdateGroups ? model.handleEdit : undefined} />
+      : <>
+          <SearchViewToolbar controls={controls} onRefresh={model.handleRefresh} />
+          <CatalogBulkActions model={model} />
+          <CatalogEmptyStates model={model} />
+          <CatalogRows model={model} open={group => update(group.id)} />
+          <BoundedPageNavigation {...{ offset, limit, total }} busy={model.isFetching} onOffset={move} />
+        </>}
+    <CatalogDialogs model={model} isDialogOpen={isDialogOpen} />
+  </div>
 }

@@ -57,6 +57,7 @@ const routeRules: readonly RouteRule[] = [
   [exact('/subscriptions/access'), permit('settings', 'read')],
   [prefix('/subscriptions/access/'), permit('settings', 'read')],
   [exact('/subscriptions/hosts'), read('hosts')],
+  [exact('/subscriptions/hosts/balancers'), read('hosts')],
   [exact('/subscriptions/groups'), read('groups')],
   [prefix('/subscriptions'), permit('subscriptions', 'read')],
   [exact('/statistics'), isOwner],

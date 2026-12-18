@@ -1,235 +1,140 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { $fetch } from '@/shared/api/http'
-import type { BaseHost } from '@/shared/api/generated'
+import {
+  BalancerStrategy, createBalancer, deleteBalancer, getListBalancersQueryKey, listBalancers, updateBalancer,
+  type BalancerDetails, type BalancerInput, type BaseHost,
+} from '@/shared/api/generated'
 import { Button } from '@/shared/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Input } from '@/shared/ui/input'
 import { Checkbox } from '@/shared/ui/checkbox'
+import { balancerDraft, balancerPayload, probesHosts, selectMember, type BalancerDraft } from '../model/balancer-draft'
 
-type Strategy = 'roundRobin' | 'random' | 'leastPing' | 'leastLoad'
-type Balancer = {
-  id: number
-  name: string
-  host_ids: number[]
-  strategy: Strategy
-  probe_interval: number
-  hide_members: boolean
-  is_disabled: boolean
-}
-const endpoint = '/api/host-balancers'
-const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'Ошибка запроса'
+type Command = { kind: 'save'; id: number | null; body: BalancerInput } | { kind: 'delete'; id: number }
+type PanelProps = { hosts: BaseHost[]; canCreate: boolean; canUpdate: boolean }
+type EditorProps = { draft: BalancerDraft; change: (patch: Partial<BalancerDraft>) => void }
 
-interface DraftEditorProps {
-  hosts: BaseHost[]
-  canCreate: boolean
-  canUpdate: boolean
-  editingId: number | null
-  name: string
-  setName: (value: string) => void
-  memberIds: number[]
-  strategy: Strategy
-  setStrategy: (value: Strategy) => void
-  probeInterval: number
-  setProbeInterval: (value: number) => void
-  hideMembers: boolean
-  setHideMembers: (value: boolean) => void
-  disabled: boolean
-  setDisabled: (value: boolean) => void
-  busy: boolean
-  reset: () => void
-  toggleMember: (id: number, selected: boolean) => void
-  save: () => Promise<void>
+async function persist(command: Command) {
+  if (command.kind === 'delete') return void await deleteBalancer(command.id)
+  if (command.id === null) await createBalancer(command.body)
+  else await updateBalancer(command.id, command.body)
 }
 
-function BalancerDraftEditor(props: DraftEditorProps) {
-  const { hosts, canCreate, canUpdate, editingId, name, setName, memberIds, strategy,
-    setStrategy, probeInterval, setProbeInterval, hideMembers, setHideMembers, disabled, setDisabled,
-    busy, reset, toggleMember, save } = props
-  return (
-    <div className="space-y-3 rounded-md border p-4">
-      <div className="flex items-center justify-between">
-        <h3 className="font-medium">{editingId === null ? 'Новая группа' : 'Редактирование группы'}</h3>
-        {editingId !== null && <Button size="sm" variant="outline" onClick={reset}>Отмена</Button>}
-      </div>
-      <Input aria-label="Название балансировщика" placeholder="Например, Европа — автоматический выбор"
-        value={name} onChange={event => setName(event.target.value)} maxLength={120} />
-      <div>
-        <label htmlFor="host-balancer-strategy" className="mb-1 block text-sm">Алгоритм</label>
-        <select id="host-balancer-strategy" value={strategy}
-          onChange={event => setStrategy(event.target.value as Strategy)}
-          className="bg-background h-10 w-full rounded-md border px-3 text-sm">
-          <option value="roundRobin">По очереди (round-robin)</option>
-          <option value="random">Случайный (random)</option>
-          <option value="leastPing">Минимальный пинг (observatory)</option>
-          <option value="leastLoad">Наиболее стабильный (burstObservatory)</option>
-        </select>
-        <p className="mt-2 text-xs text-muted-foreground">
-          {strategy === 'roundRobin' || strategy === 'random'
-            ? 'Распределяет подключения без проверки доступности. Если один сервер отключится, часть новых подключений может завершиться ошибкой. Для автоматического обхода недоступного сервера используйте «Минимальный пинг».'
-            : strategy === 'leastPing'
-              ? 'Проверяет доступность серверов и переключает новые подключения на рабочий сервер по результатам проверок. Интервал влияет на скорость обнаружения отказа.'
-              : 'Выбирает наиболее стабильный сервер по серии проверок. Обнаружение отказа может занимать несколько минут; для быстрого переключения используйте «Минимальный пинг».'}
-        </p>
-      </div>
-      {(strategy === 'leastPing' || strategy === 'leastLoad') && (
-        <div>
-          <label htmlFor="host-balancer-interval" className="mb-1 block text-sm">Интервал проверки, секунд (30–3600)</label>
-          <Input id="host-balancer-interval" type="number" min={30} max={3600} value={probeInterval}
-            onChange={event => setProbeInterval(Number(event.target.value))} />
-        </div>
-      )}
-      <div>
-        <p className="mb-2 text-sm font-medium">Хосты-участники (минимум два)</p>
-        <div className="grid max-h-52 gap-2 overflow-y-auto sm:grid-cols-2">
-          {hosts.filter(host => host.id != null).map(host => (
-            <label key={host.id} className="flex items-center gap-2 rounded-md border p-2 text-sm">
-              <Checkbox checked={memberIds.includes(host.id!)}
-                onCheckedChange={checked => toggleMember(host.id!, checked === true)} />
-              <span>{host.remark || 'Хост #' + host.id}{host.is_disabled ? ' (отключён)' : ''}</span>
-            </label>
-          ))}
-        </div>
-      </div>
-      <label className="flex items-center gap-2 text-sm">
-        <Checkbox checked={hideMembers} onCheckedChange={checked => setHideMembers(checked === true)} />
-        Скрыть отдельные хосты из Xray-подписки
-      </label>
-      <label className="flex items-center gap-2 text-sm">
-        <Checkbox checked={disabled} onCheckedChange={checked => setDisabled(checked === true)} />
-        Отключить балансировщик
-      </label>
-      <Button disabled={busy || !(editingId === null ? canCreate : canUpdate) || memberIds.length < 2}
-        onClick={() => void save()}>
-        {editingId === null ? 'Создать балансировщик' : 'Сохранить изменения'}
-      </Button>
+function StrategyFields({ draft, change }: EditorProps) {
+  const { t } = useTranslation()
+  const hint = draft.strategy === 'leastPing' ? 'pingHint' : draft.strategy === 'leastLoad' ? 'loadHint' : 'simpleHint'
+  return <div className="space-y-2">
+    <label className="grid gap-1 text-sm">{t('hostBalancer.strategy')}
+      <select className="bg-background h-10 rounded-md border px-3" value={draft.strategy}
+        onChange={event => change({ strategy: event.target.value as BalancerStrategy })}>
+        {Object.values(BalancerStrategy).map(value => <option key={value} value={value}>{t('hostBalancer.' + value)}</option>)}
+      </select>
+    </label>
+    <p className="text-muted-foreground text-xs">{t('hostBalancer.' + hint)}</p>
+    {probesHosts(draft.strategy) && <label className="grid gap-1 text-sm">{t('hostBalancer.interval')}
+      <Input type="number" min={30} max={3600} required value={draft.probe_interval || ''}
+        onChange={event => change({ probe_interval: Number(event.target.value) })} />
+    </label>}
+  </div>
+}
+
+function MemberFields({ hosts, draft, change }: EditorProps & { hosts: BaseHost[] }) {
+  const { t } = useTranslation()
+  return <fieldset className="space-y-2"><legend className="text-sm font-medium">{t('hostBalancer.members')}</legend>
+    <div className="grid max-h-52 gap-2 overflow-y-auto sm:grid-cols-2">
+      {hosts.map(host => host.id == null ? null : <label key={host.id} className="flex items-center gap-2 rounded-md border p-2 text-sm">
+        <Checkbox checked={draft.host_ids.includes(host.id)} disabled={!draft.host_ids.includes(host.id) && draft.host_ids.length >= 32}
+          onCheckedChange={checked => change({ host_ids: selectMember(draft.host_ids, host.id!, checked === true) })} />
+        {host.remark || '#' + host.id}{host.is_disabled && ' (' + t('disabled') + ')'}
+      </label>)}
     </div>
-  )
+  </fieldset>
 }
 
-type BalancerWrite = Omit<Balancer, 'id'>
-
-function persistBalancer(editingId: number | null, body: BalancerWrite) {
-  return $fetch(editingId === null ? endpoint : endpoint + '/' + editingId, {
-    method: editingId === null ? 'POST' : 'PUT',
-    body,
-  })
-}
-
-function BalancerRow({ item, canUpdate, busy, edit, remove }: { item: Balancer; canUpdate: boolean; busy: boolean; edit: (item: Balancer) => void; remove: (item: Balancer) => Promise<void> }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3">
-      <div>
-        <p className="font-medium">{item.name}{item.is_disabled ? ' (отключён)' : ''}</p>
-        <p className="text-xs text-muted-foreground">
-          {item.host_ids.length} хоста · {item.strategy}{item.hide_members ? ' · участники скрыты в Xray' : ''}
-        </p>
-      </div>
-      {canUpdate && <div className="flex gap-2">
-        <Button size="sm" variant="outline" onClick={() => edit(item)}>Изменить</Button>
-        <Button size="sm" variant="destructive" disabled={busy} onClick={() => void remove(item)}>Удалить</Button>
-      </div>}
-    </div>
-  )
-}
-
-export default function HostBalancerPanel({ hosts, canCreate, canUpdate }: {
-  hosts: BaseHost[]
-  canCreate: boolean
-  canUpdate: boolean
+function DraftEditor({ hosts, draft, change, editing, reset, busy, save }: EditorProps & {
+  hosts: BaseHost[]; editing: boolean; reset: () => void; busy: boolean; save: () => void
 }) {
-  const [items, setItems] = useState<Balancer[]>([])
-  const [editingId, setEditingId] = useState<number | null>(null)
-  const [name, setName] = useState('')
-  const [memberIds, setMemberIds] = useState<number[]>([])
-  const [strategy, setStrategy] = useState<Strategy>('roundRobin')
-  const [probeInterval, setProbeInterval] = useState(60)
-  const [hideMembers, setHideMembers] = useState(true)
-  const [disabled, setDisabled] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const { t } = useTranslation()
+  return <form className="space-y-3 rounded-md border p-4" onSubmit={event => { event.preventDefault(); save() }}>
+    <h2 className="font-medium">{t(editing ? 'hostBalancer.editGroup' : 'hostBalancer.newGroup')}</h2>
+    <fieldset disabled={busy} className="space-y-3">
+      <label className="grid gap-1 text-sm">{t('hostBalancer.name')}
+        <Input required maxLength={120} value={draft.name} onChange={event => change({ name: event.target.value })} />
+      </label>
+      <StrategyFields {...{ draft, change }} /><MemberFields {...{ hosts, draft, change }} />
+      <label className="flex items-center gap-2 text-sm"><Checkbox checked={draft.hide_members}
+        onCheckedChange={value => change({ hide_members: value === true })} />{t('hostBalancer.hide')}</label>
+      <label className="flex items-center gap-2 text-sm"><Checkbox checked={draft.is_disabled}
+        onCheckedChange={value => change({ is_disabled: value === true })} />{t('hostBalancer.disable')}</label>
+      <div className="flex gap-2">
+        <Button type="submit" disabled={!balancerPayload(draft)}>{t(editing ? 'save' : 'hostBalancer.create')}</Button>
+        {editing && <Button type="button" variant="outline" onClick={reset}>{t('cancel')}</Button>}
+      </div>
+    </fieldset>
+  </form>
+}
 
-  const refresh = useCallback(async () => {
-    setItems(await $fetch<Balancer[]>(endpoint))
-  }, [])
+function BalancerRow({ item, canUpdate, busy, edit, remove }: {
+  item: BalancerDetails; canUpdate: boolean; busy: boolean; edit: () => void; remove: () => void
+}) {
+  const { t } = useTranslation()
+  return <li className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3">
+    <div><p className="font-medium">{item.name}{item.is_disabled && ' (' + t('disabled') + ')'}</p>
+      <p className="text-muted-foreground text-xs">{[
+        t('hostBalancer.count', { count: item.host_ids.length }), t('hostBalancer.' + (item.strategy ?? 'roundRobin')),
+        item.hide_members && t('hostBalancer.hidden'),
+      ].filter(Boolean).join(' · ')}</p>
+    </div>
+    {canUpdate && <div className="flex gap-2">
+      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={edit}>{t('edit')}</Button>
+      <Button type="button" size="sm" variant="destructive" disabled={busy} onClick={remove}>{t('delete')}</Button>
+    </div>}
+  </li>
+}
 
-  useEffect(() => {
-    void refresh().catch(error => toast.error(errorMessage(error)))
-  }, [refresh])
+function useBalancerCommands() {
+  const { t } = useTranslation()
+  const cache = useQueryClient()
+  const [id, setId] = useState<number | null>(null)
+  const [draft, setDraft] = useState(() => balancerDraft())
+  const select = (item?: BalancerDetails) => { setId(item?.id ?? null); setDraft(balancerDraft(item)) }
+  const mutation = useMutation({
+    mutationFn: persist, retry: false,
+    onSuccess: async (_, command) => {
+      if (command.kind === 'save' || command.id === id) select()
+      toast.success(t('operationSuccess'))
+      await cache.invalidateQueries({ queryKey: getListBalancersQueryKey() })
+    },
+    onError: () => toast.error(t('hostBalancer.requestFailed')),
+  })
+  const change = (patch: Partial<BalancerDraft>) => setDraft(value => ({ ...value, ...patch }))
+  return { id, draft, select, change, mutation }
+}
 
-  function reset() {
-    setEditingId(null)
-    setName('')
-    setMemberIds([])
-    setStrategy('roundRobin')
-    setProbeInterval(60)
-    setHideMembers(true)
-    setDisabled(false)
+export default function HostBalancerPanel({ hosts, canCreate, canUpdate }: PanelProps) {
+  const { t } = useTranslation()
+  const list = useQuery({ queryKey: getListBalancersQueryKey(), queryFn: ({ signal }) => listBalancers({ signal }), retry: false })
+  const { id, draft, select, change, mutation } = useBalancerCommands()
+  const canWrite = id === null ? canCreate : canUpdate
+  const save = () => {
+    const body = balancerPayload(draft)
+    if (canWrite && !mutation.isPending && body) mutation.mutate({ kind: 'save', id, body })
   }
-
-  function edit(item: Balancer) {
-    setEditingId(item.id)
-    setName(item.name)
-    setMemberIds([...item.host_ids])
-    setStrategy(item.strategy)
-    setProbeInterval(item.probe_interval)
-    setHideMembers(item.hide_members)
-    setDisabled(item.is_disabled)
+  const remove = (item: BalancerDetails) => {
+    if (canUpdate && !mutation.isPending && window.confirm(t('hostBalancer.confirmDelete', { name: item.name })))
+      mutation.mutate({ kind: 'delete', id: item.id })
   }
-
-  function toggleMember(id: number, selected: boolean) {
-    setMemberIds(current => selected ? [...current, id] : current.filter(item => item !== id))
-  }
-
-  async function save() {
-    if (!name.trim() || memberIds.length < 2) {
-      toast.error('Укажите название и минимум два хоста.')
-      return
-    }
-    setBusy(true)
-    try {
-      await persistBalancer(editingId, { name: name.trim(), host_ids: memberIds, strategy, probe_interval: probeInterval,
-        hide_members: hideMembers, is_disabled: disabled })
-      await refresh()
-      reset()
-      toast.success('Балансировщик сохранён.')
-    } catch (error) {
-      toast.error(errorMessage(error))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function remove(item: Balancer) {
-    if (!window.confirm('Удалить балансировщик «' + item.name + '»? Сами хосты сохранятся.')) return
-    setBusy(true)
-    try {
-      await $fetch(endpoint + '/' + item.id, { method: 'DELETE' })
-      await refresh()
-      if (editingId === item.id) reset()
-      toast.success('Балансировщик удалён.')
-    } catch (error) {
-      toast.error(errorMessage(error))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Балансировка хостов Xray</CardTitle>
-        <p className="text-sm text-muted-foreground">
-          Один клиентский профиль из нескольких существующих хостов. Поддерживается Xray JSON, без вложенных групп.
-        </p>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {items.map(item => <BalancerRow key={item.id} {...{ item, canUpdate, busy, edit, remove }} />)}
-        {(canCreate || canUpdate) && (
-          <BalancerDraftEditor {...{ hosts, canCreate, canUpdate, editingId, name, setName, memberIds, strategy,
-            setStrategy, probeInterval, setProbeInterval, hideMembers, setHideMembers, disabled, setDisabled,
-            busy, reset, toggleMember, save }} />
-        )}
-      </CardContent>
-    </Card>
-  )
+  if (list.isPending) return <p role="status">{t('loading')}</p>
+  if (list.isError) return <div role="alert" className="space-y-2"><p>{t('hostBalancer.requestFailed')}</p>
+    <Button type="button" size="sm" variant="outline" disabled={list.isFetching} onClick={() => void list.refetch()}>
+      {t('subscriptionOperator.refresh')}
+    </Button></div>
+  return <div className="space-y-4">
+    {!list.data.length && <p className="text-muted-foreground text-sm">{t('hostBalancer.empty')}</p>}
+    <ul className="space-y-2">{list.data.map(item => <BalancerRow key={item.id} item={item} canUpdate={canUpdate}
+      busy={mutation.isPending} edit={() => select(item)} remove={() => remove(item)} />)}</ul>
+    {canWrite && <DraftEditor hosts={hosts} draft={draft} change={change} busy={mutation.isPending}
+      editing={id !== null} save={save} reset={() => select()} />}
+  </div>
 }

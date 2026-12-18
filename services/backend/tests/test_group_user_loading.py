@@ -105,6 +105,39 @@ async def test_get_group_counts_users_in_sql_without_loading_them(db_session):
     assert not any("FROM users " in s or "JOIN users " in s for s in statements)
 
 
+async def _assert_literal_unicode_group_search(session):
+    marker = Group(name="КлиЕНты [a.%_]", inbounds=[])
+    similar = Group(name="Клиенты [axZ0]", inbounds=[])
+    hidden = Group(name="КЛИЕНТЫ [a.%_] скрытая", inbounds=[])
+    session.add_all((marker, similar, hidden))
+    await session.flush()
+    scope = [marker.id, similar.id]
+    first, count = await get_group(session, GroupListQuery(ids=scope, search="  кЛиЕнТы  ", limit=1))
+    second, second_count = await get_group(session, GroupListQuery(ids=scope, search="КЛИЕНТЫ", limit=1, offset=1))
+    assert count == second_count == 2
+    assert {first[0].id, second[0].id} == set(scope)
+    for term in ("[A.%_]", "клиЕНТЫ [A.%_]", ".", "%", "_"):
+        results, total = await get_group(session, GroupListQuery(ids=scope, search=term))
+        assert total == 1
+        assert [row.id for row in results] == [marker.id]
+    results, total = await get_group(session, GroupListQuery(ids=[], search="клИ"))
+    assert not results and total == 0
+
+
+@pytest.mark.asyncio
+async def test_sqlite_group_search_folds_cyrillic_and_matches_literals(db_session):
+    await _assert_literal_unicode_group_search(db_session)
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
+async def test_postgres_group_search_folds_cyrillic_and_matches_literals(postgres_engine, postgres_sessions):
+    async with postgres_engine.begin() as conn:
+        await conn.run_sync(base.Base.metadata.create_all)
+    async with postgres_sessions() as session:
+        await _assert_literal_unicode_group_search(session)
+
+
 @pytest.mark.asyncio
 async def test_get_group_by_id_and_load_group_attrs_do_not_load_users(db_session):
     group_id = (await db_session.execute(select(Group.id).where(Group.name == "big"))).scalar_one()

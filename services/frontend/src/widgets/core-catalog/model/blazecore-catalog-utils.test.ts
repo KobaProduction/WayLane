@@ -1,7 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { hasPermission } from '@/entities/administrator'
+import { createElement, Fragment } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { createInstance } from 'i18next'
+import { I18nextProvider } from 'react-i18next'
+import { DocumentIdentity, DocumentRowActions, savedCatalogPermissions } from '../ui/blazecore-saved-catalog'
 import type { AdminDetails } from '@/shared/api/generated'
 import { filterSavedDocuments, isSavedBlazeCoreId, savedBlazeCoreEditorUrl, selectSavedDocument } from '@/entities/core-config'
 
@@ -27,24 +30,43 @@ test('saved editor direct links preserve engine context when switching documents
   assert.equal(before.get('config'), 'old')
 })
 
-test('read-only catalog shows safe metadata without navigating into update-protected editor APIs', () => {
-  const viewer = { status: 'active', role: { is_owner: false, permissions: {
-    cores: { read: true },
-  } } } as unknown as AdminDetails
-  assert.equal(hasPermission(viewer, 'cores', 'read'), true)
-  assert.equal(hasPermission(viewer, 'cores', 'update'), false)
+function coreOperator(permissions: { read?: boolean; update?: boolean }) {
+  return { status: 'active', role: { is_owner: false, permissions: { cores: permissions } } } as unknown as AdminDetails
+}
 
-  const catalog = readFileSync('src/widgets/core-catalog/ui/blazecore-saved-catalog.tsx', 'utf8')
-  assert.ok(catalog.includes("const canEdit = canRead && hasPermission(admin, 'cores', 'update')"))
-  assert.ok(catalog.includes("const modern = item.editor_format === 'json-v1'"))
-  assert.ok(catalog.includes('const canOpen = canEdit && modern'))
-  assert.ok(catalog.includes('!canOpen && <details'))
-  assert.ok(catalog.includes('item.native_summary.names?.map'))
-  assert.ok(catalog.includes("const canOpen = canEdit && item.editor_format === 'json-v1'"))
-  assert.ok(catalog.includes('{canOpen && <Button'))
-  assert.ok(catalog.includes('{canReadNodes && canOpen && <DropdownMenuItem onSelect={onUsage}>'))
-  assert.ok(catalog.includes("if (canEdit && created.editor_format === 'json-v1') openSavedConfig(navigate, created.id)"))
-  assert.ok(catalog.includes("if (result && canEdit && action.item.editor_format === 'json-v1') openSavedConfig(navigate, result.id)"))
+test('read-only catalog shows safe metadata without navigating into update-protected editor APIs', async () => {
+  const i18n = createInstance()
+  await i18n.init({ lng: 'en', resources: { en: { translation: { details: 'Details' } } } })
+  const noop = () => {}
+  const fixture = {
+    id: 'legacy-id', name: 'Safe record', revision: 3, updated_at: '',
+    native_summary: { listener_count: 1, names: ['safe-listener'] },
+  }
+  function render(admin: AdminDetails, editor_format: 'json-v1' | 'unsupported') {
+    const rights = savedCatalogPermissions(admin)
+    const item = { ...fixture, editor_format }
+    const identity = createElement(DocumentIdentity, { item, canEdit: rights.canEdit, onOpen: noop })
+    const actions = createElement(DocumentRowActions, { item, ...rights, onOpen: noop, onUsage: noop, onNewDraft: noop, onAction: noop })
+    return renderToStaticMarkup(createElement(I18nextProvider, { i18n, children: createElement(Fragment, null, identity, actions) }))
+  }
+
+  for (const admin of [coreOperator({ read: true }), coreOperator({ update: true })]) {
+    const html = render(admin, 'json-v1')
+    assert.match(html, /<details[\s\S]*safe-listener/)
+    assert.doesNotMatch(html, /<button\b/)
+    assert.doesNotMatch(html, /href=/)
+  }
+
+  const editor = coreOperator({ read: true, update: true })
+  const modern = render(editor, 'json-v1')
+  assert.match(modern, /<button[^>]*>Safe record<\/button>/)
+  assert.match(modern, /<button[^>]*>Открыть редактор<\/button>/)
+  assert.doesNotMatch(modern, /<details\b/)
+
+  const legacy = render(editor, 'unsupported')
+  assert.match(legacy, /<details[\s\S]*safe-listener/)
+  assert.doesNotMatch(legacy, /<button[^>]*>Safe record<\/button>/)
+  assert.doesNotMatch(legacy, /Открыть редактор/)
 })
 
 test('canonical shared Core editor dispatch accepts only native UUID document IDs', () => {

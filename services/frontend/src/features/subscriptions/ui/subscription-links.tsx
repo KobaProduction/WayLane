@@ -17,7 +17,7 @@ type Links = {
   legacy_last_used_at: string | null
 }
 
-type Props = { uuid: string; editable: boolean; close: () => void }
+type Props = { uuid: string; editable: boolean; close: () => void; restoreFocus?: () => void }
 
 function localTime(value: string | null) {
   if (!value) return ''
@@ -25,24 +25,26 @@ function localTime(value: string | null) {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 }
 
-export function SubscriptionLinks({ uuid, editable, close }: Props) {
+export function SubscriptionLinks({ uuid, editable, close, restoreFocus }: Props) {
   const { t } = useTranslation()
   const path = '/api/subscriptions/' + uuid + '/links'
   const query = useQuery({
     queryKey: ['subscription-links', uuid],
-    queryFn: () => fetcher<Links>(path),
+    queryFn: ({ signal }) => fetcher<Links>(path, { signal }),
     gcTime: 0,
     refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     retry: false,
   })
   return (
     <Dialog open onOpenChange={open => { if (!open) close() }}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
+        onCloseAutoFocus={event => { if (restoreFocus) { event.preventDefault(); restoreFocus() } }}>
         <DialogHeader>
           <DialogTitle>{t('subscriptionLinks.title')}</DialogTitle>
           <DialogDescription className="break-all font-mono">{uuid}</DialogDescription>
         </DialogHeader>
-        {query.data ? <LinksForm initial={query.data} path={path} editable={editable} close={close} />
+        {query.isSuccess ? <LinksForm initial={query.data} path={path} editable={editable} close={close} />
           : <p role="status">{t(query.isError ? (query.error as { status?: number }).status === 503 ? 'subscriptionLinks.unavailable' : 'subscriptionRequestFailed' : 'loading')}</p>}
       </DialogContent>
     </Dialog>
@@ -62,7 +64,7 @@ function LegacyLinkFields({ initial, alias, editable, keep, expiry, copy, setLeg
 }) {
   return (
       <div className="space-y-2 border-t pt-4">
-        <label htmlFor="legacy-url" className="text-sm font-medium">Legacy URL · PasarGuard</label>
+        <label htmlFor="legacy-url" className="text-sm font-medium">{t('subscriptionLinks.legacyAddress')}</label>
         <div className="flex gap-2">
           <Input id="legacy-url" type="url" dir="ltr" autoComplete="off" spellCheck={false} readOnly={!editable || keep}
             value={alias} onChange={e => setLegacy(e.target.value)} placeholder="https://old.example.com/sub/…" />
@@ -84,8 +86,9 @@ function LegacyLinkFields({ initial, alias, editable, keep, expiry, copy, setLeg
   )
 }
 
-function LinksForm({ initial, path, editable, close }: Omit<Props, 'uuid'> & { initial: Links; path: string }) {
+function LinksForm({ initial: loaded, path, editable, close }: Omit<Props, 'uuid'> & { initial: Links; path: string }) {
   const { t } = useTranslation()
+  const [initial] = useState(loaded)
   const [id, setId] = useState(initial.public_uuid)
   const [legacy, setLegacy] = useState(initial.legacy_url ?? '')
   const [expiry, setExpiry] = useState(localTime(initial.legacy_expires_at))
@@ -95,7 +98,7 @@ function LinksForm({ initial, path, editable, close }: Omit<Props, 'uuid'> & { i
   const alias = keep ? initial.url : legacy
   const dirty = changing || legacy.trim() !== (initial.legacy_url ?? '') || expiry !== localTime(initial.legacy_expires_at)
   const save = useMutation({
-    mutationFn: () => fetcher<Links>(path, { method: 'PUT', body: {
+    mutationFn: () => fetcher<Links>(path, { method: 'PUT', retry: 0, body: {
       public_uuid: id.trim(),
       generation: initial.generation,
       legacy_url: keep ? null : legacy.trim() || null,

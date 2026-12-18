@@ -1,11 +1,13 @@
-import { useRef, useState } from 'react'
-import { CircleCheck, CircleMinus, Copy, Fingerprint, KeyRound, Link2, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Link, useLocation } from 'react-router'
+import { ChevronRight, CircleCheck, CircleMinus, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import {
-  safeSubscriptionDetail, SubscriptionDetails, SubscriptionGroupPicker, SubscriptionLinks, submitProductSubscription,
+  safeSubscriptionDetail, SubscriptionDetails, SubscriptionGroupPicker, SubscriptionLinks, SubscriptionPaymentAction, subscriptionStatusKey, submitProductSubscription,
   useProductSubscriptions, type PendingSubscriptionAction, type ProductSubscription, type ProductSubscriptionsModel, type SubscriptionBatchAction,
 } from '@/features/subscriptions'
 import PageHeader from '@/shared/ui/page-header'
 import { Button } from '@/shared/ui/button'
+import { BoundedPageNavigation } from '@/shared/ui/bounded-page-navigation'
 import { Input } from '@/shared/ui/input'
 import { Badge } from '@/shared/ui/badge'
 import { Separator } from '@/shared/ui/separator'
@@ -16,9 +18,13 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import ViewToggle, { type ViewMode } from '@/shared/ui/view-toggle'
 import { useIsMobile } from '@/shared/lib/use-mobile'
 
+import { openFromRow, useCatalogDialogFocus, useSubscriptionDetailNavigation } from '../model/use-subscription-detail-navigation'
+import { subscriptionDetailSearch } from '../model/subscription-detail-location'
+import { SubscriptionDetailActions } from './subscription-detail-actions'
+
 type ModelProps = { model: ProductSubscriptionsModel }
 type Text = ProductSubscriptionsModel['t']
-type OpenItem = { openItem: (uuid: string, trigger: HTMLElement) => void }
+type OpenItem = { remember: (trigger: HTMLElement) => void }
 type ItemProps = ModelProps & OpenItem & { item: ProductSubscription }
 const viewModeKey = 'view-mode:subscriptions'
 
@@ -40,19 +46,21 @@ function CatalogBulkActions({ model }: ModelProps) {
   if (!canBulk || !data?.items.length) return null
   const togglePageSelection = () => setSelectedUuids(selectedUuids.length === data.items.length ? [] : data.items.map(item => item.uuid))
   return (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-muted-foreground text-sm">{t('subscriptionOperator.selected', { count: selectedUuids.length })}</span>
             <Button type="button" variant="outline" size="sm" disabled={batchPending} onClick={togglePageSelection}>
               {selectedUuids.length === data.items.length ? t('deselectAll') : t('subscriptionOperator.selectPage')}
             </Button>
+            {!!selectedUuids.length && <>
             {canUpdate && !selectedHasCoreManaged ? <>
-              <Button type="button" variant="outline" size="sm" disabled={!selectedUuids.length || batchPending} onClick={() => askBatch('disable')}>{t('subscriptionOperator.actions.disable')}</Button>
-              <Button type="button" variant="outline" size="sm" disabled={!selectedUuids.length || batchPending} onClick={() => askBatch('enable')}>{t('subscriptionOperator.actions.enable')}</Button>
+              <Button type="button" variant="outline" size="sm" disabled={batchPending} onClick={() => askBatch('disable')}>{t('subscriptionOperator.actions.disable')}</Button>
+              <Button type="button" variant="outline" size="sm" disabled={batchPending} onClick={() => askBatch('enable')}>{t('subscriptionOperator.actions.enable')}</Button>
             </> : null}
-            {canResetUsage && !selectedHasCoreManaged ? <Button type="button" variant="outline" size="sm" disabled={!selectedUuids.length || batchPending} onClick={() => askBatch('reset_usage')}>{t('subscriptionOperator.actions.resetUsage')}</Button> : null}
-            {canReissue ? <Button type="button" variant="outline" size="sm" disabled={!selectedUuids.length || batchPending} onClick={() => askBatch('reissue')}>{t('subscriptionOperator.actions.reissue')}</Button> : null}
+            {canResetUsage && !selectedHasCoreManaged ? <Button type="button" variant="outline" size="sm" disabled={batchPending} onClick={() => askBatch('reset_usage')}>{t('subscriptionOperator.actions.resetUsage')}</Button> : null}
+            {canReissue ? <Button type="button" variant="outline" size="sm" disabled={batchPending} onClick={() => askBatch('reissue')}>{t('subscriptionOperator.actions.reissue')}</Button> : null}
             {selectedHasCoreManaged ? <span className="text-muted-foreground text-xs">{t('subscriptionOperator.managedSelection')}</span> : null}
-            {canDelete ? <Button type="button" variant="destructive" size="sm" disabled={!selectedUuids.length || batchPending} onClick={() => askBatch('delete')}>{t('subscriptionOperator.actions.delete')}</Button> : null}
+            {canDelete ? <Button type="button" variant="destructive" size="sm" disabled={batchPending} onClick={() => askBatch('delete')}>{t('subscriptionOperator.actions.delete')}</Button> : null}
+            </>}
           </div>
   )
 }
@@ -70,12 +78,6 @@ function trafficLimit(item: ProductSubscription, t: Text) {
   return t('subscriptionOperator.units.' + units[order], { amount })
 }
 
-function technicalStatus(item: ProductSubscription, t: Text) {
-  const key = item.technical_status || 'unknown'
-  const supported = ['active', 'disabled', 'on_hold', 'limited', 'expired']
-  return t('subscriptionOperator.technicalStates.' + (supported.includes(key) ? key : 'unknown'))
-}
-
 function EntitlementBadge({ model: { t }, item }: Pick<ItemProps, 'model' | 'item'>) {
   const active = item.entitlement === 'active'
   const Icon = active ? CircleCheck : CircleMinus
@@ -89,37 +91,21 @@ function CatalogItemCheck({ model: { t, page }, item }: Pick<ItemProps, 'model' 
     onCheckedChange={checked => page.toggleSelection(item.uuid, checked === true)} aria-label={`${t('subscriptions')} ${item.uuid}`} />
 }
 
-function CatalogItemIdentity({ model: { t, copyUuid }, item, openItem }: ItemProps) {
-  return <div className="flex min-w-0 items-center gap-1">
-    <button className="min-w-0 break-all text-start font-mono text-xs underline underline-offset-2" type="button"
-      onClick={event => openItem(item.uuid, event.currentTarget)} aria-label={t('subscriptionOperator.openDetails') + ': ' + item.uuid}>{item.uuid}</button>
-    <Button aria-label={t('subscriptionCopyUuid')} size="icon" variant="ghost" className="shrink-0"
-      onClick={() => void copyUuid(item.uuid)}><Copy aria-hidden="true" className="size-4" /></Button>
-  </div>
-}
-
-function CatalogItemActions({ model, item, openItem }: ItemProps) {
-  const { t, rights: { canReadDevices, canUpdate }, devices, setPending, setLinkId, copyLink, copying } = model
-  return <div className="flex flex-wrap items-center gap-2">
-    <Button type="button" variant="outline" size="sm" onClick={event => openItem(item.uuid, event.currentTarget)}>{t('subscriptionOperator.openDetails')}</Button>
-    {canReadDevices && <Button type="button" variant="outline" size="sm" onClick={() => devices.setDeviceSubscription(item)}>
-      <Fingerprint aria-hidden="true" className="size-4" />{t('subscriptionManageDevices')}
-    </Button>}
-    <Button type="button" variant="outline" size="sm" onClick={() => void copyLink(item)} disabled={copying === item.uuid}>
-      <Copy aria-hidden="true" className="size-4" />{t('subscriptionCopyLink')}
-    </Button>
-    <Button type="button" variant="outline" size="sm" onClick={() => setLinkId(item.uuid)}>
-      <Link2 aria-hidden="true" className="size-4" />{t('subscriptionLinks.title')}
-    </Button>
-    {canUpdate && <Button type="button" variant="outline" size="sm" onClick={() => setPending({ kind: 'rotate', subscription: item })}>
-      <KeyRound aria-hidden="true" className="size-4" />{t('subscriptionRotateCode')}
-    </Button>}
-  </div>
+function CatalogItemIdentity({ model: { t }, item, remember }: ItemProps) {
+  const { search } = useLocation()
+  return <Link to={{ search: subscriptionDetailSearch(search, item.uuid) }} preventScrollReset
+    state={{ subscriptionDetailFromList: true }} data-subscription-link={item.uuid}
+    onClick={event => remember(event.currentTarget)} aria-haspopup="dialog"
+    aria-label={t('subscriptionOperator.openDetails') + ': ' + item.uuid}
+    className="text-primary inline-flex max-w-full items-center gap-1 rounded-sm text-start font-mono text-xs font-medium underline-offset-2 hover:underline focus-visible:outline-2">
+    <bdi className="min-w-0 break-all">{item.uuid}</bdi>
+    <ChevronRight className="size-4 shrink-0 rtl:rotate-180" aria-hidden="true" />
+  </Link>
 }
 
 function SubscriptionCard(props: ItemProps) {
   const { model: { t, rights }, item } = props
-  return <article className="bg-card space-y-3 rounded-lg border p-4 shadow-xs">
+  return <article className="bg-card hover:border-primary/40 cursor-pointer space-y-3 rounded-lg border p-4 shadow-xs" onClick={openFromRow}>
     <div className="flex flex-wrap items-center gap-2">
       {rights.canBulk && <CatalogItemCheck {...props} />}
       <CatalogueIdentity {...props} />
@@ -129,9 +115,8 @@ function SubscriptionCard(props: ItemProps) {
       <div><dt className="text-muted-foreground text-xs">{t('subscriptionExpiry')}</dt><dd>{expiry(item, t)}</dd></div>
       <div><dt className="text-muted-foreground text-xs">{t('subscriptionDevices')}</dt><dd>{productDeviceLimit(item, t)}</dd></div>
       <div><dt className="text-muted-foreground text-xs">{t('subscriptionTraffic')}</dt><dd>{trafficLimit(item, t)}</dd></div>
-      <div><dt className="text-muted-foreground text-xs">{t('subscriptionOperator.technicalStatus')}</dt><dd>{technicalStatus(item, t)}</dd></div>
+      <div><dt className="text-muted-foreground text-xs">{t('subscriptionOperator.technicalStatus')}</dt><dd>{t(subscriptionStatusKey(item.technical_status))}</dd></div>
     </dl>
-    <div className="border-t pt-3"><CatalogItemActions {...props} /></div>
   </article>
 }
 
@@ -145,47 +130,33 @@ function expiry(item: ProductSubscription, t: Text) {
 
 function SubscriptionTableRow(props: ItemProps) {
   const { model: { t, rights }, item } = props
-  return <TableRow>
-    {rights.canBulk && <TableCell><CatalogItemCheck {...props} /></TableCell>}
+  return <TableRow onClick={openFromRow} className="cursor-pointer">
+    {rights.canBulk && <TableCell data-selection-cell><CatalogItemCheck {...props} /></TableCell>}
     <TableCell><CatalogItemIdentity {...props} /></TableCell>
     <TableCell><EntitlementBadge {...props} /></TableCell>
-    <TableCell>{technicalStatus(item, t)}</TableCell>
+    <TableCell>{t(subscriptionStatusKey(item.technical_status))}</TableCell>
     <TableCell>{expiry(item, t)}</TableCell>
     <TableCell>{productDeviceLimit(item, t)}</TableCell>
     <TableCell>{trafficLimit(item, t)}</TableCell>
-    <TableCell><CatalogItemActions {...props} /></TableCell>
   </TableRow>
 }
 
-function SubscriptionTable({ model, openItem }: ModelProps & OpenItem) {
+function SubscriptionTable({ model, remember }: ModelProps & OpenItem) {
   const { t, rights, page } = model
   return <div className="rounded border">
     <Table className="min-w-[760px]" aria-label={t('subscriptions')}>
       <TableHeader><TableRow>
         {rights.canBulk && <TableHead scope="col"><span className="sr-only">{t('subscriptionOperator.selectPage')}</span></TableHead>}
         {['subscriptionUuid', 'subscriptionOperator.entitlementLabel', 'subscriptionOperator.technicalStatus',
-          'subscriptionExpiry', 'subscriptionDevices', 'subscriptionTraffic', 'actions'].map(key =>
+          'subscriptionExpiry', 'subscriptionDevices', 'subscriptionTraffic'].map(key =>
           <TableHead scope="col" key={key}>{t(key)}</TableHead>)}
       </TableRow></TableHeader>
-      <TableBody>{page.list.data?.items.map(item => <SubscriptionTableRow key={item.uuid} {...{ item, model, openItem }} />)}</TableBody>
+      <TableBody>{page.list.data?.items.map(item => <SubscriptionTableRow key={item.uuid} {...{ item, model, remember }} />)}</TableBody>
     </Table>
   </div>
 }
 
-function CatalogPagination({ model }: ModelProps) {
-  const { t, page: { pageSize, offset, list, changePage } } = model
-  if (!list.data || list.data.total <= pageSize) return null
-  const { total } = list.data
-  return (
-    <nav className="flex items-center justify-between gap-3" aria-label={t('subscriptions')}>
-      <Button type="button" variant="outline" disabled={offset === 0} onClick={() => changePage(Math.max(0, offset - pageSize))}>{t('previous')}</Button>
-      <span className="text-muted-foreground text-sm">{Math.min(offset + 1, total)}–{Math.min(offset + pageSize, total)} / {total}</span>
-      <Button type="button" variant="outline" disabled={offset + pageSize >= total} onClick={() => changePage(offset + pageSize)}>{t('next')}</Button>
-    </nav>
-  )
-}
-
-function CatalogRows({ model, openItem }: ModelProps & OpenItem) {
+function CatalogRows({ model, remember }: ModelProps & OpenItem) {
   const { t, page: { list } } = model
   const { mode, choose } = useCatalogViewMode()
   return (
@@ -203,11 +174,12 @@ function CatalogRows({ model, openItem }: ModelProps & OpenItem) {
       {list.isPending ? <p className="text-muted-foreground text-sm">{t('loading')}</p> : null}
       {list.isError ? <p role="alert" className="text-destructive text-sm">{t('subscriptionRequestFailed')}</p> : null}
       {list.data?.items.length === 0 ? <div className="text-muted-foreground rounded-lg border p-6 text-center text-sm">{t('subscriptionEmpty')}</div> : null}
-      {!!list.data?.items.length && (mode === 'list' ? <SubscriptionTable {...{ model, openItem }} /> :
+      {!!list.data?.items.length && (mode === 'list' ? <SubscriptionTable {...{ model, remember }} /> :
         <div className="grid gap-3 xl:grid-cols-2">
-          {list.data.items.map(item => <SubscriptionCard key={item.uuid} {...{ model, item, openItem }} />)}
+          {list.data.items.map(item => <SubscriptionCard key={item.uuid} {...{ model, item, remember }} />)}
         </div>)}
-      <CatalogPagination model={model} />
+      <BoundedPageNavigation limit={model.page.pageSize} offset={model.page.offset} total={list.data?.total ?? 0}
+        onOffset={model.page.changePage} busy={list.isFetching} />
     </div>
   )
 }
@@ -236,21 +208,23 @@ function CreateSubscriptionDialog({ model }: ModelProps) {
 }
 
 function SubscriptionDevicesDialog({ model }: ModelProps) {
+  const focus = useCatalogDialogFocus()
   const { t, rights: { canManageDevices }, devices: state, setPending } = model
   const { devices, deviceSubscription, setDeviceSubscription } = state
+  const data = devices.isSuccess ? devices.data : undefined
   return (
 
       <Dialog open={deviceSubscription !== null} onOpenChange={open => { if (!open) setDeviceSubscription(null) }}>
-        <DialogContent className="max-h-[85vh] overflow-y-auto">
+        <DialogContent {...focus} className="max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{t('subscriptionManageDevices')}</DialogTitle>
             <DialogDescription>{deviceSubscription?.uuid}</DialogDescription>
           </DialogHeader>
           {devices.isPending ? <p className="text-muted-foreground text-sm">{t('loading')}</p> : null}
           {devices.isError ? <p role="alert" className="text-destructive text-sm">{t('subscriptionRequestFailed')}</p> : null}
-          {devices.data?.devices.length === 0 ? <p className="text-muted-foreground text-sm">{t('subscriptionNoDevices')}</p> : null}
+          {data?.devices.length === 0 ? <p className="text-muted-foreground text-sm">{t('subscriptionNoDevices')}</p> : null}
           <div className="space-y-2">
-            {devices.data?.devices.map(device => <div key={device.hwid} className="flex items-start justify-between gap-3 rounded-lg border p-3">
+            {data?.devices.map(device => <div key={device.hwid} className="flex items-start justify-between gap-3 rounded-lg border p-3">
               <div className="min-w-0 space-y-1 text-sm">
                 <div className="font-medium break-words">{device.device_model || device.device_os || t('subscriptionUnknownDevice')}</div>
                 <p className="text-muted-foreground break-all font-mono text-xs">{device.hwid}</p>
@@ -259,7 +233,7 @@ function SubscriptionDevicesDialog({ model }: ModelProps) {
               {canManageDevices && deviceSubscription ? <Button type="button" size="icon" variant="ghost" aria-label={t('subscriptionDeleteDevice')} onClick={() => setPending({ kind: 'device-delete', subscription: deviceSubscription, hwid: device.hwid })}><Trash2 className="size-4" /></Button> : null}
             </div>)}
           </div>
-          {canManageDevices && deviceSubscription && !!devices.data?.count ? <DialogFooter>
+          {canManageDevices && deviceSubscription && !!data?.count ? <DialogFooter>
             <Button type="button" variant="destructive" onClick={() => setPending({ kind: 'devices-reset', subscription: deviceSubscription })}>{t('subscriptionResetDevices')}</Button>
           </DialogFooter> : null}
         </DialogContent>
@@ -272,11 +246,13 @@ const batchActions: Record<SubscriptionBatchAction, string> = {
 }
 
 function confirmationTitle(pending: PendingSubscriptionAction | null, t: Text) {
+  if (pending?.kind === 'single') return t('subscriptionOperator.actions.' + batchActions[pending.action])
   if (pending?.kind === 'batch') return t('bulk.reviewAndApply', { defaultValue: 'Confirm bulk operation' })
   return pending?.kind === 'rotate' ? t('subscriptionRotateCode') : t('subscriptionManageDevices')
 }
 
 function confirmationDescription(pending: PendingSubscriptionAction | null, t: Text) {
+  if (pending?.kind === 'single') return t('subscriptionOperator.singleConfirm.' + batchActions[pending.action])
   if (pending?.kind === 'batch') {
     const action = batchActions[pending.action]
     const message = t('subscriptionOperator.confirmAction', { action: t('subscriptionOperator.actions.' + action) })
@@ -287,10 +263,11 @@ function confirmationDescription(pending: PendingSubscriptionAction | null, t: T
 }
 
 function CatalogConfirmation({ model }: ModelProps) {
+  const focus = useCatalogDialogFocus()
   const { t, pending, setPending, confirm } = model
   return (
     <AlertDialog open={pending !== null} onOpenChange={open => { if (!open) setPending(null) }}>
-      <AlertDialogContent>
+      <AlertDialogContent {...focus}>
         <AlertDialogHeader>
           <AlertDialogTitle>{confirmationTitle(pending, t)}</AlertDialogTitle>
           <AlertDialogDescription>{confirmationDescription(pending, t)}</AlertDialogDescription>
@@ -301,23 +278,38 @@ function CatalogConfirmation({ model }: ModelProps) {
   )
 }
 
+function SelectedSubscription({ model, uuid, close, restoreFocus }: ModelProps & {
+  uuid: string; close: () => void; restoreFocus: () => void
+}) {
+  const { setLinkId, devices: { setDeviceSubscription }, setPending } = model
+  useEffect(() => () => {
+    setLinkId(null)
+    setDeviceSubscription(null)
+    setPending(null)
+  }, [setLinkId, setDeviceSubscription, setPending])
+  return <SubscriptionDetails uuid={uuid} close={close} restoreFocus={restoreFocus}
+    renderTools={item => <>
+      <SubscriptionPaymentAction item={item} />
+      <SubscriptionDetailActions item={item} model={model} />
+      {model.linkId === uuid && <SubscriptionLinks uuid={uuid} editable={model.rights.canUpdate}
+        restoreFocus={model.restoreLinksFocus} close={() => setLinkId(null)} />}
+      {model.rights.canReadDevices && model.devices.deviceSubscription?.uuid === uuid && <SubscriptionDevicesDialog model={model} />}
+      <CatalogConfirmation model={model} />
+    </>} />
+}
+
 export function SubscriptionCatalog() {
   const model = useProductSubscriptions()
-  const { linkId, setLinkId, rights: { canUpdate, canCreate }, creating: { openCreate } } = model
-  const [detailUuid, setDetailUuid] = useState<string | null>(null)
-  const detailTrigger = useRef<HTMLElement | null>(null)
-  const openItem = (uuid: string, trigger: HTMLElement) => { detailTrigger.current = trigger; setDetailUuid(uuid) }
+  const { rights: { canCreate }, creating: { openCreate } } = model
+  const { uuid, listRoot, close, restoreFocus, remember } = useSubscriptionDetailNavigation()
   return (
-    <div className="flex w-full flex-col gap-3">
+    <div className="flex w-full flex-col gap-3" ref={listRoot} tabIndex={-1}>
       <PageHeader title="subscriptions" description="subscriptionsDescription" buttonText={canCreate ? 'createSubscription' : undefined} buttonIcon={Plus} onButtonClick={canCreate ? openCreate : undefined} />
       <Separator />
-      <CatalogRows {...{ model, openItem }} />
-      {detailUuid && <SubscriptionDetails uuid={detailUuid} close={() => setDetailUuid(null)}
-        restoreFocus={() => detailTrigger.current?.focus()} />}
-      {linkId && <SubscriptionLinks uuid={linkId} editable={canUpdate} close={() => setLinkId(null)} />}
+      <CatalogRows {...{ model, remember }} />
+      {uuid && <SelectedSubscription key={uuid} {...{ model, uuid, close, restoreFocus }} />}
       <CreateSubscriptionDialog model={model} />
-      <SubscriptionDevicesDialog model={model} />
-      <CatalogConfirmation model={model} />
+      {!uuid && <CatalogConfirmation model={model} />}
     </div>
   )
 }

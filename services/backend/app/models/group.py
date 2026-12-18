@@ -1,4 +1,5 @@
 from enum import Enum
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -82,9 +83,15 @@ class GroupSimpleSortOption(str, Enum):
 
 
 class GroupListQuery(BaseModel):
+    search: str | None = Field(default=None, max_length=128)
     ids: list[int] | None = None
     offset: int | None = None
     limit: int | None = None
+
+
+class GroupSubscriptionPage(BaseModel):
+    uuids: list[UUID]
+    total: int
 
 
 class GroupSimpleListQuery(BaseModel):

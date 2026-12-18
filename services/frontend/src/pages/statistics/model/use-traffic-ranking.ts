@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { readTrafficRanking, type TrafficRanking } from '../api/traffic-ranking'
 import { loadHidden, noExclusions } from './traffic-ranking'
 
-type Result = { query: string; data?: TrafficRanking; error?: string }
+type Result = { query: string; revision: number; data?: TrafficRanking; error?: string }
 const storageKey = 'waylane:node-usage-hidden-v1'
 
 export function useHiddenGroups() {
@@ -29,13 +29,12 @@ export function useTrafficRanking(query: string | null, revision: number) {
   useEffect(() => {
     if (!query) return
     const controller = new AbortController()
-    setResult(undefined)
     readTrafficRanking(query, controller.signal).then(data => {
-      if (!controller.signal.aborted) setResult({ query, data })
+      if (!controller.signal.aborted) setResult({ query, revision, data })
     }, error => {
-      if (!controller.signal.aborted) setResult({ query, error: rankingError(error) })
+      if (!controller.signal.aborted) setResult({ query, revision, error: rankingError(error) })
     })
     return () => controller.abort()
   }, [query, revision])
-  return query && result?.query === query ? result : undefined
+  return query && result?.query === query && result.revision === revision ? result : undefined
 }

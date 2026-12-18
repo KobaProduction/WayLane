@@ -54,7 +54,7 @@ function AdminRoleInput({ roles, selectedRoleId, isOwnerAdmin, value, onChange }
         <SelectContent>
           {isOwnerAdmin && (
             <SelectItem value="1" disabled>
-              {t('adminRoles.names.owner', { defaultValue: 'Owner' })}
+              {t('adminRoles.ownerRole')}
             </SelectItem>
           )}
           {!selectedRoleExists && !isOwnerAdmin && selectedRoleId != null && (

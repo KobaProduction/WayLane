@@ -7,9 +7,8 @@ import { queryClient } from '@/shared/lib/query-client'
 import useDirDetection from '@/shared/lib/use-dir-detection'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Card } from '@/shared/ui/card'
-import { Input } from '@/shared/ui/input'
 import { Button } from '@/shared/ui/button'
-import { RefreshCw, Search, X } from 'lucide-react'
+import { CoreCatalogToolbar } from './core-catalog-toolbar'
 import { cn } from '@/shared/lib/utils'
 import ViewToggle from '@/shared/ui/view-toggle'
 import { ListGenerator } from '@/shared/ui/list-generator'
@@ -227,38 +226,10 @@ type SearchControls = {
 }
 
 function CatalogSearchToolbar(props: SearchControls) {
-  const { searchQuery, setSearchQuery, viewMode, setViewMode, dir, t, handleRefreshClick, isFetching } = props
-  return <div className="flex items-center gap-2 md:gap-3">
-        <div className="relative min-w-0 flex-1 md:w-[calc(100%/3-10px)] md:flex-none" dir={dir}>
-          <Search className={cn('absolute', dir === 'rtl' ? 'right-2' : 'left-2', 'text-muted-foreground top-1/2 h-4 w-4 -translate-y-1/2')} />
-          <Input placeholder={t('search')} aria-label={t('search')} value={searchQuery} onChange={e => setSearchQuery(e.target.value)} className={cn('pr-10 pl-8', dir === 'rtl' && 'pr-8 pl-10')} />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              aria-label={t('clear')}
-              className={cn('absolute', dir === 'rtl' ? 'left-2' : 'right-2', 'text-muted-foreground hover:text-foreground top-1/2 -translate-y-1/2')}
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
-        </div>
-        <div className="flex flex-shrink-0 items-center gap-2">
-          <Button
-            type="button"
-            size="icon-md"
-            variant="ghost"
-            onClick={handleRefreshClick}
-            disabled={isFetching}
-            className={cn('h-9 w-9 rounded-lg border', isFetching && 'opacity-70')}
-            aria-label={t('autoRefresh.refreshNow')}
-            title={t('autoRefresh.refreshNow')}
-          >
-            <RefreshCw className={cn('h-4 w-4', isFetching && 'animate-spin')} />
-          </Button>
-          <ViewToggle value={viewMode} onChange={setViewMode} />
-        </div>
-      </div>
+  const { searchQuery, setSearchQuery, viewMode, setViewMode, handleRefreshClick, isFetching } = props
+  return <CoreCatalogToolbar query={searchQuery} setQuery={setSearchQuery} refresh={handleRefreshClick} refreshing={isFetching}>
+    <ViewToggle value={viewMode} onChange={setViewMode} />
+  </CoreCatalogToolbar>
 }
 
 type ResultsProps = Pick<CoresProps, 'onDeleteCore' | 'onDuplicateCore'> & {

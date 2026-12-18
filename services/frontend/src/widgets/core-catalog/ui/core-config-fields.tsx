@@ -3,8 +3,6 @@ import { Button } from '@/shared/ui/button'
 import { FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/shared/ui/form'
 import { Input } from '@/shared/ui/input'
 import { LoaderButton } from '@/shared/ui/loader-button'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
-import { type CoreBackendType } from '@/entities/core-config'
 import { useTranslation } from 'react-i18next'
 import { type CoreForm } from '../model/core-modal-model'
 import { type CoreDocument } from '../model/use-core-document'
@@ -65,54 +63,15 @@ function CoreNameField({ form }: { form: CoreForm }) {
   )
 }
 
-function BackendPicker({ value, onChange }: { value?: CoreBackendType; onChange: (value: string) => void }) {
+export function CoreIdentityFields({ form }: { form: CoreForm }) {
   const { t } = useTranslation()
-  return (
-  <Select
-    value={value ?? 'xray'}
-    onValueChange={onChange}
-  >
-    <SelectTrigger>
-      <SelectValue placeholder={t('coreConfigModal.backendType', { defaultValue: 'Type' })} />
-    </SelectTrigger>
-    <SelectContent>
-      <SelectItem value="xray">Xray</SelectItem>
-      <SelectItem value="wg">WireGuard / AmneziaWG 3.1</SelectItem>
-    </SelectContent>
-  </Select>
-  )
-}
-
-function CoreBackendField({ form, applyBackendTemplate }: { form: CoreForm; applyBackendTemplate: (type: CoreBackendType) => void }) {
-  const { t } = useTranslation()
-  function changeBackend(value: string, change: (type: CoreBackendType) => void) {
-    const next = value as CoreBackendType
-    change(next)
-    form.setValue('fallback_id', [], { shouldDirty: true })
-    form.setValue('excluded_inbound_ids', [], { shouldDirty: true })
-    applyBackendTemplate(next)
-  }
-  return (
-<FormField
-  control={form.control}
-  name="type"
-  render={({ field }) => (
-    <FormItem>
-      <FormLabel>{t('coreConfigModal.backendType', { defaultValue: 'Type' })}</FormLabel>
-      <FormControl>
-        <BackendPicker value={field.value} onChange={value => changeBackend(value, field.onChange)} />
-      </FormControl>
-      <FormMessage />
-    </FormItem>
-  )}
-/>
-  )
-}
-
-export function CoreIdentityFields({ form, applyBackendTemplate }: { form: CoreForm; applyBackendTemplate: (type: CoreBackendType) => void }) {
+  const engine = form.watch('type')
   return <>
     <CoreNameField form={form} />
-    <CoreBackendField form={form} applyBackendTemplate={applyBackendTemplate} />
+    <div className="space-y-1">
+      <span className="text-sm font-medium">{t('coreConfigModal.backendType')}</span>
+      <p>{engine === 'wg' ? 'WireGuard / AmneziaWG' : 'Xray'}</p>
+    </div>
   </>
 }
 

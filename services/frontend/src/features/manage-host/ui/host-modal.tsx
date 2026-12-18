@@ -1,10 +1,11 @@
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router'
 import { Accordion } from '@/shared/ui/accordion'
 import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Form } from '@/shared/ui/form'
 import { LoaderButton } from '@/shared/ui/loader-button'
-import { Loader2, Pencil, ListTodo } from 'lucide-react'
+import { ExternalLink, Loader2, Pencil, ListTodo } from 'lucide-react'
 import type { HostModalProps } from '../model/host-modal-model'
 import { useHostAccordion } from '../model/use-host-accordion'
 import { useDefaultHostForm, useHostInbound } from '../model/use-host-inbound'
@@ -81,6 +82,13 @@ export default function HostModal({ isDialogOpen, onOpenChange, onSubmit, editin
                   <HostRoutingFields form={form} />
                 </Accordion>
               )}
+              {isInboundModeResolved && !shouldRenderWireGuardLayout && <p className="space-y-1 border-t pt-3 text-sm">
+                <Link to="/subscriptions/hosts/balancers" target="_blank" rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 underline underline-offset-2">
+                  {t('hostBalancer.openFromHost')} <ExternalLink aria-hidden="true" className="size-3.5" />
+                </Link>
+                <span className="text-muted-foreground block">{t('hostBalancer.description')}</span>
+              </p>}
             </div>
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => handleModalOpenChange(false)}>

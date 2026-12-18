@@ -19,6 +19,7 @@ export default function LegacyCoreCatalog() {
     <p className="text-sm text-muted-foreground">{t('nodes.infrastructure.legacyCoresDescription', {
       defaultValue: 'These saved types have no WayLane editor. Only metadata is shown.',
     })}</p>
+    <p className="text-sm text-muted-foreground">{t('nodes.infrastructure.legacyCleanupUnavailable')}</p>
     <LegacyRows {...{ data, isPending, isError, reload: () => { void refetch() } }} />
     {data && data.total > legacyPageSize && <div className="flex gap-2">
       <Button variant="outline" disabled={offset === 0} onClick={() => setOffset(offset - legacyPageSize)}>{t('previous', { defaultValue: 'Previous' })}</Button>

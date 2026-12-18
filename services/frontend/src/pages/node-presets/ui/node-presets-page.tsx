@@ -1,6 +1,6 @@
 import { CorePresetsPanel } from '@/widgets/core-presets'
 import { ComposablePresetsPanel } from '@/widgets/core-presets'
-import { Button } from '@/shared/ui/button'
+import { Link } from 'react-router'
 import { useSearchParams } from 'react-router'
 import { useAdmin } from '@/entities/administrator'
 import { hasPermission } from '@/entities/administrator'
@@ -9,29 +9,20 @@ import { useTranslation } from 'react-i18next'
 export default function PresetsPage() {
   const { admin } = useAdmin()
   const { t } = useTranslation()
-  const [params, setParams] = useSearchParams()
-  const blocks = params.get('section') === 'blocks'
+  const [params] = useSearchParams()
+  const projection = params.get('section') !== 'blocks' && Boolean(params.get('preset'))
   const canRead = hasPermission(admin, 'cores', 'read')
   if (!canRead) return <p role="alert" className="px-4 py-6 text-sm text-muted-foreground">{t('nodes.presets.workspace.noAccess')}</p>
 
   return (
     <div className="w-full space-y-3 px-4 py-2">
-      <div className="flex flex-wrap gap-2 border-b pb-3" role="group" aria-label={t('nodes.presets.blocks.catalogName')}>
-        <Button type="button" size="sm" aria-pressed={!blocks} variant={!blocks ? 'default' : 'outline'}
-          onClick={() => setParams(current => { const next = new URLSearchParams(current); next.delete('section'); return next })}>
-          {t('nodes.presets.blocks.legacyTab')}
-        </Button>
-        <Button type="button" size="sm" aria-pressed={blocks} variant={blocks ? 'default' : 'outline'}
-          onClick={() => setParams(current => { const next = new URLSearchParams(current); next.set('section','blocks'); return next })}>
-          {t('nodes.presets.blocks.tab')}
-        </Button>
-      </div>
-      {blocks ? <ComposablePresetsPanel
+      {projection && <Link className="text-sm text-primary underline" to="/nodes/presets">{t('nodes.presets.blocks.catalogName')}</Link>}
+      {!projection ? <ComposablePresetsPanel
         canCreate={hasPermission(admin, 'cores', 'create')}
         canUpdate={hasPermission(admin, 'cores', 'update')}
         canDelete={hasPermission(admin, 'cores', 'delete')}
       /> : <CorePresetsPanel
-        canCreate={hasPermission(admin, 'cores', 'create')}
+        canCreate={false}
         canUpdate={hasPermission(admin, 'cores', 'update')}
         canDelete={hasPermission(admin, 'cores', 'delete')}
         canReadNodes={hasPermission(admin, 'nodes', 'read')}
