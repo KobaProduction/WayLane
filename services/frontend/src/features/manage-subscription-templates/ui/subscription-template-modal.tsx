@@ -1,6 +1,9 @@
 import { GroupsSelector } from '@/entities/group'
 import { DecimalInput } from '@/shared/ui/decimal-input'
 import { TimeUnitSelect, TIME_UNIT_SECONDS, type TimeUnit } from '@/shared/ui/time-unit-select'
+import { useDraftExit } from '@/shared/lib/use-draft-exit'
+import { useGuardedFormSubmit } from '@/shared/lib/use-guarded-form-submit'
+import { DraftExitConfirmation } from '@/shared/ui/draft-exit-confirmation'
 import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/shared/ui/form'
@@ -383,15 +386,19 @@ function TemplateGroupFields({ form, canManageGroups }: { form: TemplateForm; ca
 }
 
 export default function SubscriptionTemplateModal(props: SubscriptionTemplateEditorProps) {
-  const { isDialogOpen, onOpenChange, form, editingSubscriptionTemplate } = props
+  const { isDialogOpen, onSaved, form, editingSubscriptionTemplate } = props
   const { admin } = useAdmin()
   const { t } = useTranslation()
   const canUseResetStrategy = admin?.role?.features?.can_use_reset_strategy !== false
   const editor = useSubscriptionTemplateEditor(props, canUseResetStrategy)
-  const { loading, onSubmit, status } = editor
-  return (
-    <Dialog open={isDialogOpen} onOpenChange={onOpenChange}>
-      <DialogContent className="h-auto max-w-[1000px]" onOpenAutoFocus={e => e.preventDefault()}>
+  const { onSubmit: save, status } = editor
+  const { isPending: loading, onSubmit, isSaving } = useGuardedFormSubmit(form, save)
+  const exit = useDraftExit({ open: isDialogOpen, dirty: form.formState.isDirty, busy: loading, isSaving, finishClose: onSaved })
+  return <>
+    <Dialog open={isDialogOpen} onOpenChange={open => { if (!open) exit.requestClose() }}>
+      <DialogContent className="h-auto max-w-[1000px]" showCloseButton={!loading}
+        onOpenAutoFocus={event => { event.preventDefault(); form.setFocus('name') }}
+        onCloseAutoFocus={event => { event.preventDefault(); props.restoreFocus() }}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             {editingSubscriptionTemplate ? <Pencil className="h-5 w-5" /> : <FileUser className="h-5 w-5" />}
@@ -401,8 +408,8 @@ export default function SubscriptionTemplateModal(props: SubscriptionTemplateEdi
         </DialogHeader>
 
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="flex flex-col">
-            <div className="-mr-4 flex max-h-[80dvh] flex-col items-start gap-4 overflow-y-auto px-2 pr-4 pb-6 sm:max-h-[75dvh] sm:flex-row">
+          <form onSubmit={onSubmit} className="flex flex-col">
+            <fieldset disabled={loading} className="-mr-4 flex min-w-0 max-h-[80dvh] flex-col items-start gap-4 overflow-y-auto px-2 pr-4 pb-6 sm:max-h-[75dvh] sm:flex-row">
               <div className="w-full flex-1 space-y-4">
                 <TemplateIdentityFields form={form} />
                 <TemplateDataLimitField form={form} />
@@ -412,9 +419,9 @@ export default function SubscriptionTemplateModal(props: SubscriptionTemplateEdi
                 <TemplateTimeoutField form={form} status={status} units={editor} />
               </div>
               <TemplateGroupFields form={form} canManageGroups={hasPermission(admin, 'groups', 'create')} />
-            </div>
+            </fieldset>
             <div className="mt-4 flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+              <Button type="button" variant="outline" onClick={exit.requestClose} disabled={loading}>
                 {t('cancel')}
               </Button>
               <LoaderButton type="submit" isLoading={loading} loadingText={editingSubscriptionTemplate ? t('modifying', { defaultValue: 'Modifying...' }) : t('creating')}>
@@ -425,5 +432,6 @@ export default function SubscriptionTemplateModal(props: SubscriptionTemplateEdi
         </Form>
       </DialogContent>
     </Dialog>
-  )
+    <DraftExitConfirmation exit={exit} />
+  </>
 }

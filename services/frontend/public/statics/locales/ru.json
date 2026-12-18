@@ -5492,5 +5492,20 @@
   "nodes.tokens.lastChanged": "Последнее изменение",
   "nodes.tokens.readPackagesHint": "Для скачивания нужен GitHub PAT classic с правом read:packages и доступом к нужному пакету. Токен не публикуется в образах и не передаётся другим сервисам."
 ,
-  "nodes.tokens.extendExpiry": "Продлить срок"
+  "nodes.tokens.extendExpiry": "Продлить срок",
+  "listControls": {
+    "unnamedTemplate": "Шаблон без названия №{{id}}",
+    "clearSearch": "Очистить поиск",
+    "expand": "Раскрыть подробности",
+    "collapse": "Свернуть подробности",
+    "reorder": "Перетащите для изменения порядка"
+  },
+  "draftExit": {
+    "discardTitle": "Отклонить несохранённые изменения шаблона?",
+    "discardDescription": "Изменения в этом шаблоне будут потеряны.",
+    "stay": "Продолжить редактирование",
+    "discard": "Отклонить изменения",
+    "savingTitle": "Шаблон сохраняется",
+    "savingDescription": "Дождитесь окончания сохранения, прежде чем выйти из редактора."
+  }
 }

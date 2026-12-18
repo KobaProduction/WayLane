@@ -1,3 +1,5 @@
+import { subscriptionTemplateTitle } from '../model/subscription-template-title'
+import { EditableTitleButton } from '@/shared/ui/editable-title-button'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Infinity } from 'lucide-react'
@@ -23,15 +25,9 @@ function nameColumn(t: Text, onEdit: Required<UseSubscriptionTemplatesListColumn
     header: t('name', { defaultValue: 'Name' }),
     width: '3fr',
     cell: template => (
-      <div
-        className={cn('flex min-w-0 items-center gap-2', canUpdate && 'cursor-pointer')}
-        onClick={event => {
-          event.stopPropagation()
-          if (canUpdate) onEdit(template)
-        }}
-      >
+      <div className="flex min-w-0 items-center gap-2">
         <span className={cn('h-2 w-2 shrink-0 rounded-full', template.is_disabled ? 'bg-red-500' : 'bg-green-500')} />
-        <span className="truncate font-medium">{template.name}</span>
+        <EditableTitleButton title={subscriptionTemplateTitle(template, t)} onEdit={canUpdate ? () => onEdit(template) : undefined} />
       </div>
     ),
   }

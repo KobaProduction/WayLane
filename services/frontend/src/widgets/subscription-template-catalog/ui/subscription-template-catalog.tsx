@@ -139,12 +139,13 @@ function CatalogRows({ model }: { model: SubscriptionTemplateCatalogModel }) {
 }
 
 function CatalogDialogs({ model }: { model: SubscriptionTemplateCatalogModel }) {
-  const { bulkAction, canCreateTemplates, canUpdateTemplates, changeFormOpen, editingSubscriptionTemplate, form, isDialogOpen, setBulkAction, activeBulkActionConfig } = model
+  const { bulkAction, canCreateTemplates, canUpdateTemplates, finishClose, editingSubscriptionTemplate, form, isDialogOpen, setBulkAction, activeBulkActionConfig } = model
   return <>
       {(canCreateTemplates || canUpdateTemplates) && (
         <SubscriptionTemplateModal
           isDialogOpen={isDialogOpen}
-          onOpenChange={changeFormOpen}
+          onSaved={finishClose}
+          restoreFocus={model.restoreFocus}
           form={form}
           editingSubscriptionTemplate={!!editingSubscriptionTemplate}
           editingSubscriptionTemplateId={editingSubscriptionTemplate?.id}
@@ -167,10 +168,12 @@ function CatalogDialogs({ model }: { model: SubscriptionTemplateCatalogModel }) 
 }
 
 export function SubscriptionTemplateCatalog({ model }: { model: SubscriptionTemplateCatalogModel }) {
+  const { t } = useTranslation()
+  const create = model.canCreateTemplates ? { label: t('templates.addTemplate'), onClick: model.openCreate } : undefined
   return (
     <div className="flex w-full flex-col items-start gap-2">
       <div className="w-full flex-1 space-y-4 px-4">
-        <SearchViewToolbar controls={model} onRefresh={model.refetch} topPadding />
+        <SearchViewToolbar controls={model} onRefresh={model.refetch} action={create} topPadding />
         <CatalogBulkActions model={model} />
         <CatalogRows model={model} />
         <CatalogEmptyStates model={model} />

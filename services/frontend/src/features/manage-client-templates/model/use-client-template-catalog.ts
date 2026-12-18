@@ -5,6 +5,7 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useTranslation } from 'react-i18next'
 import { catalogEmptyState, filterCatalogRows } from '@/shared/lib/catalog-search'
+import { useDialogOpener } from '@/shared/lib/use-dialog-opener'
 import { usePersistedViewMode } from '@/shared/lib/use-persisted-view-mode'
 import { toast } from 'sonner'
 import { queryClient } from '@/shared/lib/query-client'
@@ -89,23 +90,22 @@ function useClientFormState() {
 
 function useClientTemplateDialog({ canCreateTemplates, canUpdateTemplates }: ReturnType<typeof useClientPermission>) {
   const { form, reset, isDialogOpen, setIsDialogOpen, editingTemplate, setEditingTemplate } = useClientFormState()
+  const opener = useDialogOpener()
   const handleEdit = (template: ClientTemplateResponse) => {
-    if (!canUpdateTemplates) return
+    if (!canUpdateTemplates || isDialogOpen) return
+    opener.capture()
     setEditingTemplate(template)
     form.reset(clientTemplateValues(template))
     setIsDialogOpen(true)
   }
   const openCreate = useCallback(() => {
-    if (!canCreateTemplates) return
+    if (!canCreateTemplates || isDialogOpen) return
+    opener.capture()
     reset()
     setIsDialogOpen(true)
-  }, [canCreateTemplates, reset])
-  const changeFormOpen = (open: boolean) => {
-    if (open && !(editingTemplate ? canUpdateTemplates : canCreateTemplates)) return
-    if (!open) reset()
-    setIsDialogOpen(open)
-  }
-  return { form, isDialogOpen, editingTemplate, handleEdit, openCreate, changeFormOpen }
+  }, [canCreateTemplates, isDialogOpen, opener.capture, reset])
+  const finishClose = () => { reset(); setIsDialogOpen(false) }
+  return { form, isDialogOpen, editingTemplate, handleEdit, openCreate, finishClose, restoreFocus: opener.restore }
 }
 
 export function useClientTemplateCatalog() {

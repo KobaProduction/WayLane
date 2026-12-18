@@ -1,3 +1,5 @@
+import { subscriptionTemplateTitle } from '../model/subscription-template-title'
+import { EditableTitleButton } from '@/shared/ui/editable-title-button'
 import { Card } from '@/shared/ui/card'
 import { Infinity } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -42,7 +44,7 @@ const SubscriptionTemplate = ({
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 items-center gap-x-2">
               <div className={cn('min-h-2 min-w-2 shrink-0 rounded-full', template.is_disabled ? 'bg-red-500' : 'bg-green-500')} />
-              <span className="truncate font-medium">{template.name}</span>
+              <EditableTitleButton title={subscriptionTemplateTitle(template, t)} onEdit={canUpdate ? () => onEdit(template) : undefined} />
             </div>
             <div className="text-muted-foreground mt-2 flex flex-col gap-y-1 text-sm">
               <p className="flex items-center gap-x-1">

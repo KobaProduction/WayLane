@@ -19,7 +19,8 @@ import { subscriptionTemplateFormDefaultValues, type SubscriptionTemplatesFromVa
 
 export interface SubscriptionTemplateEditorProps {
   isDialogOpen: boolean
-  onOpenChange: (open: boolean) => void
+  restoreFocus: () => void
+  onSaved: () => void
   form: UseFormReturn<SubscriptionTemplatesFromValueInput>
   editingSubscriptionTemplate: boolean
   editingSubscriptionTemplateId?: number
@@ -143,11 +144,10 @@ async function commitTemplate(mutations: TemplateMutations, templateId: number |
   }
 }
 
-function completeTemplateSave({ onOpenChange, form }: SubscriptionTemplateEditorProps) {
+function completeTemplateSave({ onSaved }: SubscriptionTemplateEditorProps) {
   void queryClient.invalidateQueries({ queryKey: getGetSubscriptionTemplatesQueryKey() })
   void queryClient.invalidateQueries({ queryKey: getGetSubscriptionTemplatesSimpleQueryKey() })
-  onOpenChange(false)
-  form.reset()
+  onSaved()
 }
 
 function templateSubmission(props: SubscriptionTemplateEditorProps, values: SubscriptionTemplatesFromValueInput, canUseResetStrategy: boolean) {
@@ -163,20 +163,16 @@ function useTemplateSubmit(props: SubscriptionTemplateEditorProps, canUseResetSt
   const add = useCreateSubscriptionTemplate()
   const modify = useModifySubscriptionTemplate()
   const handleError = useDynamicErrorHandler()
-  const [loading, setLoading] = useState(false)
   const onSubmit = async (values: SubscriptionTemplatesFromValueInput) => {
-    setLoading(true)
     try {
       const { data, templateId } = templateSubmission(props, values, canUseResetStrategy)
       await commitTemplate({ add, modify }, templateId, data, t)
       completeTemplateSave(props)
     } catch (error) {
       handleError({ error, fields: templateFields, form: props.form, contextKey: 'groups' })
-    } finally {
-      setLoading(false)
     }
   }
-  return { onSubmit, loading }
+  return { onSubmit }
 }
 
 export function useSubscriptionTemplateEditor(props: SubscriptionTemplateEditorProps, canUseResetStrategy: boolean) {

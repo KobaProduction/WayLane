@@ -209,7 +209,7 @@ type ListRowProps<T> = ListRowContext<T> & { rowId: RowId; item: T; index: numbe
 type ListRowContentProps<T> = ListRowProps<T> & { drag?: SortableRowBindings; isExpanded: boolean; canSelectRow: boolean; isSelected: boolean }
 
 function ListRowMobileActions<T>(props: ListRowContentProps<T>) {
-  const { hasMobileTrailingWidth, dir, mobileDetailActionColumns, rowId, item, hasMobileExpandableDetails, setExpandedRowId, isExpanded } = props
+  const { hasMobileTrailingWidth, dir, mobileDetailActionColumns, rowId, item, hasMobileExpandableDetails, setExpandedRowId, isExpanded, t } = props
   if (!hasMobileTrailingWidth) return null
   return (
     <div className={cn('flex items-center justify-end gap-1 md:hidden', dir === 'rtl' && 'justify-start')}>
@@ -226,7 +226,8 @@ function ListRowMobileActions<T>(props: ListRowContentProps<T>) {
             event.stopPropagation()
             setExpandedRowId(prev => (prev === rowId ? null : rowId))
           }}
-          aria-label={isExpanded ? 'Collapse details' : 'Expand details'}
+          aria-label={t(isExpanded ? 'listControls.collapse' : 'listControls.expand')}
+          aria-expanded={isExpanded}
         >
           <ChevronDown className={cn('h-4 w-4 transition-transform', isExpanded && 'rotate-180')} />
         </button>
@@ -286,10 +287,9 @@ function ListRowContent<T>(props: ListRowContentProps<T>) {
           disabled={sortingDisabled}
           {...(!sortingDisabled ? drag?.attributes : {})}
           {...(!sortingDisabled ? drag?.listeners : {})}
-          aria-label="Drag to reorder"
+          aria-label={t('listControls.reorder')}
         >
           <GripVertical className="size-5 shrink-0" />
-          <span className="sr-only">Drag to reorder</span>
         </button>
       )}
       {enableSelection && (

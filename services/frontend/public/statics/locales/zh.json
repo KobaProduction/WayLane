@@ -5363,5 +5363,20 @@
     "closeBanner": "关闭更新通知",
     "needsUpdate": "需要更新"
   },
-  "waylane": "WayLane"
+  "waylane": "WayLane",
+  "listControls": {
+    "unnamedTemplate": "未命名模板 #{{id}}",
+    "clearSearch": "清除搜索",
+    "expand": "展开详情",
+    "collapse": "收起详情",
+    "reorder": "拖动以调整顺序"
+  },
+  "draftExit": {
+    "discardTitle": "放弃未保存的模板更改？",
+    "discardDescription": "对该模板所做的更改将丢失。",
+    "stay": "继续编辑",
+    "discard": "放弃更改",
+    "savingTitle": "正在保存模板",
+    "savingDescription": "请等待保存完成后再离开编辑器。"
+  }
 }

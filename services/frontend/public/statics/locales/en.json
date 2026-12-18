@@ -5528,5 +5528,20 @@
   "nodes.tokens.lastChanged": "Last changed",
   "nodes.tokens.readPackagesHint": "GHCR private image pulls require a classic GitHub PAT with read:packages and access to the relevant package. This token is not published in images or shared with other services."
 ,
-  "nodes.tokens.extendExpiry": "Update expiry"
+  "nodes.tokens.extendExpiry": "Update expiry",
+  "listControls": {
+    "unnamedTemplate": "Untitled template #{{id}}",
+    "clearSearch": "Clear search",
+    "expand": "Expand details",
+    "collapse": "Collapse details",
+    "reorder": "Drag to reorder"
+  },
+  "draftExit": {
+    "discardTitle": "Discard unsaved template changes?",
+    "discardDescription": "The changes to this template will be lost.",
+    "stay": "Keep editing",
+    "discard": "Discard changes",
+    "savingTitle": "Template is saving",
+    "savingDescription": "Wait until saving finishes before leaving the editor."
+  }
 }

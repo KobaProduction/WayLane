@@ -112,12 +112,13 @@ function CatalogRows({ model }: { model: ClientTemplateCatalogModel }) {
 
 function CatalogDialogs({ model }: { model: ClientTemplateCatalogModel }) {
   const { t } = useTranslation()
-  const { bulkAction, canCreateTemplates, canDeleteTemplates, canUpdateTemplates, changeFormOpen, editingTemplate, form, isDialogOpen, selectedTemplateIds, setBulkAction, bulkDeletePending, handleBulkDelete } = model
+  const { bulkAction, canCreateTemplates, canDeleteTemplates, canUpdateTemplates, finishClose, editingTemplate, form, isDialogOpen, selectedTemplateIds, setBulkAction, bulkDeletePending, handleBulkDelete } = model
   return <>
       {(canCreateTemplates || canUpdateTemplates) && (
         <ClientTemplateModal
           isDialogOpen={isDialogOpen}
-          onOpenChange={changeFormOpen}
+          onSaved={finishClose}
+          restoreFocus={model.restoreFocus}
           form={form}
           editingTemplate={!!editingTemplate}
           editingTemplateId={editingTemplate?.id}
@@ -142,10 +143,12 @@ function CatalogDialogs({ model }: { model: ClientTemplateCatalogModel }) {
 }
 
 export function ClientTemplateCatalog({ model }: { model: ClientTemplateCatalogModel }) {
+  const { t } = useTranslation()
+  const create = model.canCreateTemplates ? { label: t('clientTemplates.addTemplate'), onClick: model.openCreate } : undefined
   return (
     <div className="flex w-full flex-col items-start gap-2">
       <div className="w-full flex-1 space-y-4 px-4">
-        <SearchViewToolbar controls={model} onRefresh={model.refetch} topPadding />
+        <SearchViewToolbar controls={model} onRefresh={model.refetch} action={create} topPadding />
         <CatalogBulkActions model={model} />
         <CatalogRows model={model} />
         <CatalogEmptyStates model={model} />

@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import { useBulkEnabledSelection } from '@/shared/lib/use-bulk-enabled-selection'
 import { catalogEmptyState, filterCatalogRows } from '@/shared/lib/catalog-search'
+import { useDialogOpener } from '@/shared/lib/use-dialog-opener'
 import { usePersistedViewMode } from '@/shared/lib/use-persisted-view-mode'
 import { bytesToFormGigabytes } from '@/shared/lib/formatByte'
 import { hasPermission, useAdmin } from '@/entities/administrator'
@@ -78,23 +79,22 @@ function useTemplateFormState(t: Text) {
 
 function useTemplateDialog(t: Text, { canCreateTemplates, canUpdateTemplates }: ReturnType<typeof useTemplatePermissions>) {
   const { form, reset, isDialogOpen, setIsDialogOpen, editingSubscriptionTemplate, setEditingSubscriptionTemplate } = useTemplateFormState(t)
+  const opener = useDialogOpener()
   const handleEdit = (template: SubscriptionTemplateResponse) => {
-    if (!canUpdateTemplates) return
+    if (!canUpdateTemplates || isDialogOpen) return
+    opener.capture()
     setEditingSubscriptionTemplate(template)
     form.reset(toTemplateValues(template))
     setIsDialogOpen(true)
   }
   const openCreate = useCallback(() => {
-    if (!canCreateTemplates) return
+    if (!canCreateTemplates || isDialogOpen) return
+    opener.capture()
     reset()
     setIsDialogOpen(true)
-  }, [canCreateTemplates, reset])
-  const changeFormOpen = (open: boolean) => {
-    if (open && !(editingSubscriptionTemplate ? canUpdateTemplates : canCreateTemplates)) return
-    if (!open) reset()
-    setIsDialogOpen(open)
-  }
-  return { form, isDialogOpen, editingSubscriptionTemplate, handleEdit, openCreate, changeFormOpen }
+  }, [canCreateTemplates, isDialogOpen, opener.capture, reset])
+  const finishClose = () => { reset(); setIsDialogOpen(false) }
+  return { form, isDialogOpen, editingSubscriptionTemplate, handleEdit, openCreate, finishClose, restoreFocus: opener.restore }
 }
 
 function toggledTemplatePayload(template: SubscriptionTemplateResponse) {

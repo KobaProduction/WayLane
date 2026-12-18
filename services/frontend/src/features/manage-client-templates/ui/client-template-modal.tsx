@@ -1,6 +1,9 @@
 import { CodeEditorPanel } from '@/shared/ui/code-editor-panel'
 import type { ClientTemplateFormValues } from '../model/client-template-form'
 import { DEFAULT_TEMPLATE_CONTENT } from '../model/client-template-form'
+import { useDraftExit } from '@/shared/lib/use-draft-exit'
+import { useGuardedFormSubmit } from '@/shared/lib/use-guarded-form-submit'
+import { DraftExitConfirmation } from '@/shared/ui/draft-exit-confirmation'
 import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/shared/ui/form'
@@ -13,7 +16,7 @@ import { cn } from '@/shared/lib/utils'
 import { ClientTemplateType, useCreateClientTemplate, useModifyClientTemplate } from '@/shared/api/generated'
 import { queryClient } from '@/shared/lib/query-client'
 import { Pencil, FileCode2 } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { UseFormReturn } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -35,10 +38,11 @@ interface ValidationResult {
 
 interface ClientTemplateModalProps {
   isDialogOpen: boolean
-  onOpenChange: (open: boolean) => void
+  onSaved: () => void
   form: UseFormReturn<ClientTemplateFormValues>
   editingTemplate: boolean
   editingTemplateId?: number
+  restoreFocus: () => void
 }
 
 type Translate = ReturnType<typeof useTranslation>['t']
@@ -60,14 +64,15 @@ function validateClientContent(value: string, isYaml: boolean, t: Translate): Va
 
 function useClientEditor(props: ClientTemplateModalProps) {
   const { t } = useTranslation()
-  const { isDialogOpen, editingTemplate, form } = props
+  const { isDialogOpen, form } = props
   const [isCodeEditorFullscreen, setIsCodeEditorFullscreen] = useState(false)
   const [validation, setValidation] = useState<ValidationResult>({ isValid: true })
   const templateType = form.watch('template_type')
   const isYaml = isYamlType(templateType)
   const { validateContent, handleEditorValidation } = useEditorValidation(form, isYaml, t, setValidation)
-  useEditorReset({ form, editingTemplate, isDialogOpen, templateType }, setValidation, setIsCodeEditorFullscreen)
-  return { isCodeEditorFullscreen, setIsCodeEditorFullscreen, validation, setValidation, isYaml, validateContent, handleEditorValidation }
+  useEditorReset(isDialogOpen, templateType, setValidation, setIsCodeEditorFullscreen)
+  const types = useClientTypeDrafts(form, isDialogOpen, templateType)
+  return { isCodeEditorFullscreen, setIsCodeEditorFullscreen, validation, setValidation, isYaml, validateContent, handleEditorValidation, ...types }
 }
 
 function useEditorValidation(form: ClientForm, isYaml: boolean, t: Translate, setValidation: (value: ValidationResult) => void) {
@@ -85,16 +90,11 @@ function useEditorValidation(form: ClientForm, isYaml: boolean, t: Translate, se
 }
 
 function useEditorReset(
-  { form, editingTemplate, isDialogOpen, templateType }: Pick<ClientTemplateModalProps, 'form' | 'editingTemplate' | 'isDialogOpen'> & { templateType: ClientTemplateType },
+  isDialogOpen: boolean, templateType: ClientTemplateType,
   setValidation: (value: ValidationResult) => void,
   setIsCodeEditorFullscreen: (value: boolean) => void,
 ) {
-  useEffect(() => {
-    setValidation({ isValid: true })
-    if (!editingTemplate) {
-      form.setValue('content', DEFAULT_TEMPLATE_CONTENT[templateType as ClientTemplateType] ?? '')
-    }
-  }, [editingTemplate, form, setValidation, templateType])
+  useEffect(() => { setValidation({ isValid: true }) }, [setValidation, templateType])
 
   useEffect(() => {
     if (!isDialogOpen) {
@@ -102,6 +102,20 @@ function useEditorReset(
       setValidation({ isValid: true })
     }
   }, [isDialogOpen, setIsCodeEditorFullscreen, setValidation])
+}
+
+function useClientTypeDrafts(form: ClientForm, open: boolean, type: ClientTemplateType) {
+  const drafts = useRef(new Map<ClientTemplateType, string>())
+  useEffect(() => { if (!open) drafts.current.clear() }, [open])
+  const changeType = (next: ClientTemplateType) => {
+    const current = form.getValues('template_type')
+    if (next === current) return
+    drafts.current.set(current, form.getValues('content'))
+    form.setValue('template_type', next, { shouldDirty: true })
+    form.setValue('content', drafts.current.get(next) ?? DEFAULT_TEMPLATE_CONTENT[next], { shouldDirty: true })
+  }
+  const hasAlternateDraft = [...drafts.current].some(([key, value]) => key !== type && value !== DEFAULT_TEMPLATE_CONTENT[key])
+  return { changeType, hasAlternateDraft }
 }
 
 function formatClientContent(values: ClientTemplateFormValues, editor: ClientEditor, t: Translate) {
@@ -147,27 +161,26 @@ async function commitClientTemplate(mutations: ClientMutations, values: ClientTe
 }
 
 function useClientSubmit(props: ClientTemplateModalProps, editor: ClientEditor, t: Translate) {
-  const { form, editingTemplate, editingTemplateId, onOpenChange } = props
+  const { form, editingTemplate, editingTemplateId, onSaved } = props
   const create = useCreateClientTemplate()
   const modify = useModifyClientTemplate()
-  const handleSubmit = form.handleSubmit(async values => {
+  return useGuardedFormSubmit(form, async values => {
     const content = formatClientContent(values, editor, t)
     if (content === null) return
     try {
       await commitClientTemplate({ create, modify }, values, content, editingTemplate ? editingTemplateId : undefined, t)
       void queryClient.invalidateQueries({ queryKey: ['/api/client_templates'] })
-      onOpenChange(false)
+      onSaved()
     } catch (error) {
       reportSaveFailure(t, error)
     }
   })
-  return { handleSubmit, isPending: create.isPending || modify.isPending }
 }
 
-function ClientEditorField({ form, editor, isDialogOpen }: { form: ClientForm; editor: ClientEditor; isDialogOpen: boolean }) {
+function ClientEditorField({ form, editor, isDialogOpen, readOnly }: { form: ClientForm; editor: ClientEditor; isDialogOpen: boolean; readOnly: boolean }) {
   const { isYaml, validateContent, handleEditorValidation, setIsCodeEditorFullscreen, validation } = editor
   return (
-      <div className="flex flex-col">
+      <div className="flex flex-col md:order-first">
         <div className="flex flex-col space-y-4 md:h-full">
           <FormField
             control={form.control}
@@ -183,7 +196,7 @@ function ClientEditorField({ form, editor, isDialogOpen }: { form: ClientForm; e
                       validateContent(value)
                     }}
                     onValidate={handleEditorValidation}
-                    enableFullscreen
+                    readOnly={readOnly} enableFullscreen={!readOnly}
                     dialogOpen={isDialogOpen}
                     onFullscreenChange={setIsCodeEditorFullscreen}
                     embeddedContainerClassName="h-[calc(50vh-1rem)] sm:h-[calc(55vh-1rem)] md:min-h-[450px]"
@@ -198,7 +211,7 @@ function ClientEditorField({ form, editor, isDialogOpen }: { form: ClientForm; e
   )
 }
 
-function ClientTemplateFields({ form, editingTemplate }: { form: ClientForm; editingTemplate: boolean }) {
+function ClientTemplateFields({ form, editingTemplate, changeType }: { form: ClientForm; editingTemplate: boolean; changeType: ClientEditor['changeType'] }) {
   const { t } = useTranslation()
   return (
       <div className="space-y-4">
@@ -222,7 +235,7 @@ function ClientTemplateFields({ form, editingTemplate }: { form: ClientForm; edi
           render={({ field }) => (
             <FormItem>
               <FormLabel>{t('clientTemplates.templateType', { defaultValue: 'Template Type' })}</FormLabel>
-              <Select onValueChange={field.onChange} value={field.value} disabled={editingTemplate}>
+              <Select onValueChange={changeType} value={field.value} disabled={editingTemplate}>
                 <FormControl>
                   <SelectTrigger>
                     <SelectValue placeholder={t('clientTemplates.selectType', { defaultValue: 'Select type' })} />
@@ -261,17 +274,21 @@ function ClientTemplateFields({ form, editingTemplate }: { form: ClientForm; edi
 }
 
 export default function ClientTemplateModal(props: ClientTemplateModalProps) {
-  const { isDialogOpen, onOpenChange, form, editingTemplate } = props
+  const { isDialogOpen, onSaved, form, editingTemplate } = props
   const { t } = useTranslation()
   const dir = useDirDetection()
   const editor = useClientEditor(props)
-  const { handleSubmit, isPending } = useClientSubmit(props, editor, t)
+  const { onSubmit, isPending, isSaving } = useClientSubmit(props, editor, t)
+  const exit = useDraftExit({ open: isDialogOpen, dirty: form.formState.isDirty || editor.hasAlternateDraft, busy: isPending, isSaving, finishClose: onSaved })
   const { isCodeEditorFullscreen, validation } = editor
   const title = editingTemplate ? t('clientTemplates.editTemplate', { defaultValue: 'Edit Client Template' }) : t('clientTemplates.addTemplate', { defaultValue: 'Add Client Template' })
 
-  return (
-    <Dialog open={isDialogOpen} onOpenChange={onOpenChange}>
-      <DialogContent className={cn('h-full w-full max-w-5xl md:h-auto', dir === 'rtl' && 'rtl')}>
+  return <>
+    <Dialog open={isDialogOpen} onOpenChange={open => { if (!open) exit.requestClose() }}>
+      <DialogContent className={cn('h-full w-full max-w-5xl md:h-auto', dir === 'rtl' && 'rtl')}
+        showCloseButton={!isPending}
+        onOpenAutoFocus={event => { event.preventDefault(); form.setFocus('name') }}
+        onCloseAutoFocus={event => { event.preventDefault(); props.restoreFocus() }}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             {editingTemplate ? <Pencil className="h-5 w-5" /> : <FileCode2 className="h-5 w-5" />}
@@ -281,17 +298,17 @@ export default function ClientTemplateModal(props: ClientTemplateModalProps) {
         </DialogHeader>
 
         <Form {...form}>
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={onSubmit} className="space-y-4">
             <div className="-mr-4 max-h-[80dvh] space-y-4 overflow-y-auto px-2 pr-4 pb-2 sm:max-h-[75dvh]">
-              <div className="grid grid-cols-1 gap-4 md:h-full md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:gap-6">
-                <ClientEditorField form={form} editor={editor} isDialogOpen={isDialogOpen} />
-                <ClientTemplateFields form={form} editingTemplate={editingTemplate} />
-              </div>
+              <fieldset disabled={isPending} className="grid min-w-0 grid-cols-1 gap-4 md:h-full md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:gap-6">
+                <ClientTemplateFields form={form} editingTemplate={editingTemplate} changeType={editor.changeType} />
+                <ClientEditorField form={form} editor={editor} readOnly={isPending} isDialogOpen={isDialogOpen} />
+              </fieldset>
             </div>
 
             {!isCodeEditorFullscreen && (
               <div className="flex justify-end gap-2">
-                <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={isPending}>
+                <Button type="button" variant="outline" onClick={exit.requestClose} disabled={isPending}>
                   {t('cancel')}
                 </Button>
                 <LoaderButton type="submit" isLoading={isPending} disabled={!validation.isValid || isPending} loadingText={t('saving', { defaultValue: 'Saving...' })}>
@@ -303,5 +320,6 @@ export default function ClientTemplateModal(props: ClientTemplateModalProps) {
         </Form>
       </DialogContent>
     </Dialog>
-  )
+    <DraftExitConfirmation exit={exit} />
+  </>
 }

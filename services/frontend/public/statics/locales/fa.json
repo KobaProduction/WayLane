@@ -5327,5 +5327,20 @@
     "closeBanner": "بستن اعلان به‌روزرسانی",
     "needsUpdate": "نیاز به به‌روزرسانی"
   },
-  "waylane": "WayLane"
+  "waylane": "WayLane",
+  "listControls": {
+    "unnamedTemplate": "قالب بدون نام شمارهٔ {{id}}",
+    "clearSearch": "پاک کردن جستجو",
+    "expand": "نمایش جزئیات",
+    "collapse": "پنهان کردن جزئیات",
+    "reorder": "برای تغییر ترتیب بکشید"
+  },
+  "draftExit": {
+    "discardTitle": "تغییرات ذخیره‌نشدهٔ قالب کنار گذاشته شود؟",
+    "discardDescription": "تغییرات این قالب از بین می‌رود.",
+    "stay": "ادامهٔ ویرایش",
+    "discard": "کنار گذاشتن تغییرات",
+    "savingTitle": "در حال ذخیرهٔ قالب",
+    "savingDescription": "پیش از خروج از ویرایشگر، صبر کنید ذخیره کامل شود."
+  }
 }

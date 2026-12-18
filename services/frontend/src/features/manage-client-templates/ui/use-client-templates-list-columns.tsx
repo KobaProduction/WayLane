@@ -1,3 +1,4 @@
+import { EditableTitleButton } from '@/shared/ui/editable-title-button'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ListColumn } from '@/shared/ui/list-generator'
@@ -30,14 +31,8 @@ function nameColumn(t: Text, onEdit: Required<UseClientTemplatesListColumnsProps
     header: t('name', { defaultValue: 'Name' }),
     width: '2.5fr',
     cell: template => (
-      <div
-        className={`flex min-w-0 items-center gap-2 ${canUpdate ? 'cursor-pointer' : ''}`}
-        onClick={event => {
-          event.stopPropagation()
-          if (canUpdate) onEdit(template)
-        }}
-      >
-        <span className="truncate font-medium">{template.name}</span>
+      <div className="flex min-w-0 items-center gap-2">
+        <EditableTitleButton title={template.name} onEdit={canUpdate ? () => onEdit(template) : undefined} />
         <ClientTemplateMarkers isDefault={template.is_default} isSystem={template.is_system} />
       </div>
     ),

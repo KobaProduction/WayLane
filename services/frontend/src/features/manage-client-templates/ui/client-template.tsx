@@ -1,3 +1,4 @@
+import { EditableTitleButton } from '@/shared/ui/editable-title-button'
 import { Card } from '@/shared/ui/card'
 import { ClientTemplateResponse } from '@/shared/api/generated'
 import ClientTemplateActionsMenu from './client-template-actions-menu'
@@ -36,7 +37,7 @@ const ClientTemplate = ({
         <div className="flex min-w-0 flex-1 items-start gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 items-center gap-2">
-              <div className="min-w-0 truncate font-medium">{template.name}</div>
+              <EditableTitleButton title={template.name} onEdit={canUpdate ? () => onEdit(template) : undefined} />
               <ClientTemplateMarkers isDefault={template.is_default} isSystem={template.is_system} />
             </div>
             <div className="text-muted-foreground min-w-0 truncate text-sm capitalize">{templateTypeLabel}</div>
