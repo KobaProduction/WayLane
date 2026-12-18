@@ -2,7 +2,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from uuid import UUID
 
-from sqlalchemy import String, cast, func, select
+from sqlalchemy import Select, String, cast, func, select
 
 from app.db import AsyncSession
 from app.db.crud.group import (
@@ -21,10 +21,12 @@ from app.db.crud.wireguard import sync_users_allocations
 from app.db.models import Group, Subscription, subscriptions_groups_association
 from app.group_catalog.domain import (
     GroupAllocationError,
+    GroupCountScope,
     GroupDetails,
     GroupDraft,
     GroupEntry,
     GroupMemberPage,
+    GroupMemberScope,
     GroupSelection,
 )
 from app.models.group import (
@@ -44,13 +46,16 @@ from app.observability.adapters.logging import get_logger
 logger = get_logger("group-operation")
 
 
+def _visible_subscription_ids(owner_id: int | None) -> Select[tuple[UUID]]:
+    rows = select(Subscription.uuid)
+    return rows if owner_id is None else rows.where(Subscription.admin_id == owner_id)
+
+
 async def group_subscription_page(
     db: AsyncSession, group_id: int, *, owner_id: int | None, assigned: bool, search: str, offset: int, limit: int,
 ) -> GroupMemberPage:
     member = Subscription.groups.any(Group.id == group_id)
-    rows = select(Subscription.uuid).where(member if assigned else ~member)
-    if owner_id is not None:
-        rows = rows.where(Subscription.admin_id == owner_id)
+    rows = _visible_subscription_ids(owner_id).where(member if assigned else ~member)
     if term := search.strip():
         normalized = func.replace(func.lower(cast(Subscription.uuid, String)), "-", "")
         rows = rows.where(normalized.contains(term.replace("-", "").lower(), autoescape=True))
@@ -59,9 +64,9 @@ async def group_subscription_page(
     return GroupMemberPage(tuple(uuids), count)
 
 
-async def read_groups(db: AsyncSession, query: GroupListQuery) -> GroupsResponse:
+async def read_groups(db: AsyncSession, query: GroupListQuery, scope: GroupMemberScope) -> GroupsResponse:
     groups, count = await get_group(db, query)
-    return GroupsResponse(groups=groups, total=count)
+    return GroupsResponse(groups=await scoped_group_responses(db, [_details(row) for row in groups], scope), total=count)
 
 
 async def read_groups_simple(db: AsyncSession, query: GroupSimpleListQuery) -> GroupsSimpleResponse:
@@ -113,10 +118,41 @@ def _details(row: Group) -> GroupDetails:
     return GroupDetails(row.id, row.name, row.inbound_tags, row.is_disabled, row.total_users)
 
 
-def group_response(details: GroupDetails) -> GroupResponse:
-    # Keep the existing API field while using subscription terminology internally.
-    return GroupResponse(id=details.id, name=details.name, inbound_tags=details.inbound_tags,
-                         is_disabled=details.is_disabled, total_users=details.total_subscriptions)
+def group_response(details: GroupDetails, *, scope: GroupCountScope, count: int) -> GroupResponse:
+    return GroupResponse(
+        id=details.id, name=details.name, inbound_tags=details.inbound_tags, is_disabled=details.is_disabled,
+        total_users=0 if scope is GroupCountScope.unavailable else count, count_scope=scope,
+    )
+
+
+async def _owned_group_counts(db: AsyncSession, ids: list[int], owner_id: int) -> dict[int, int]:
+    visible = _visible_subscription_ids(owner_id).subquery()
+    members = subscriptions_groups_association
+    counts: dict[int, int] = {}
+    for start in range(0, len(ids), 10_000):
+        statement = (
+            select(members.c.groups_id, func.count())
+            .select_from(members.join(visible, members.c.subscription_uuid == visible.c.uuid))
+            .where(members.c.groups_id.in_(ids[start : start + 10_000]))
+            .group_by(members.c.groups_id)
+        )
+        counts.update((group_id, count) for group_id, count in (await db.execute(statement)).tuples())
+    return counts
+
+
+async def scoped_group_responses(
+    db: AsyncSession, groups: list[GroupDetails], audience: GroupMemberScope,
+) -> list[GroupResponse]:
+    counts = {} if audience.owner_id is None else await _owned_group_counts(
+        db, [group.id for group in groups], audience.owner_id,
+    )
+    return [
+        group_response(
+            group, scope=audience.scope,
+            count=group.total_subscriptions if audience.scope is GroupCountScope.all else counts.get(group.id, 0),
+        )
+        for group in groups
+    ]
 
 
 class SqlEditableGroup:

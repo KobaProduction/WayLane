@@ -44,6 +44,8 @@ export type NodeWssSummary = {
 type NodeTelemetry = NodeWssObservation & {
   display_name: string
   status: string
+  /** Panel receipt, if independently recorded. Not a device sampling time. */
+  machine_metrics_received_at?: string | null
   cpu_logical_count: number | null
   memory_total_bytes: number | null
   memory_available_bytes: number | null

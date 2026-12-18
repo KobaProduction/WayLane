@@ -19,3 +19,4 @@ class CatalogFilter:
     groups: tuple[int, ...] | None
     status: str | None
     order: CatalogOrder
+    owner_id: int | None = None

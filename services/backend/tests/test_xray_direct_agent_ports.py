@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db.base import Base
+from app.db.models import node_agent_xray_desired
 from app.routers.node_registry import (
     XrayDesiredInput,
     XrayReport,
@@ -105,6 +106,37 @@ def test_direct_helpers_check_credentials_and_preserve_report_sql_contract(tmp_p
                 status = await get_desired_xray(node, db=db, _=object())
                 assert status["applied_generation"] == 1 and status["last_error"] == message
                 assert "config" not in status and "tls_certificates" not in status
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_legacy_direct_xray_cannot_read_or_ack_manual_sync(tmp_path):
+    async def run():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'direct-manual-sync.db'}")
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            async with sessions() as db:
+                reg = await create_classic_node(db, _=object())
+                node, secret = UUID(reg["node_uuid"]), reg["node_token"]
+                config = {"inbounds": [], "outbounds": []}
+                await set_desired_xray(node, XrayDesiredInput(action="deploy", config=config), db=db, _=object())
+                table = node_agent_xray_desired
+                await db.execute(table.update().where(table.c.node_uuid == str(node)).values(
+                    generation=2, applied_generation=1, action="sync_users", runtime_status="pending",
+                ))
+                await db.commit()
+                with pytest.raises(HTTPException) as deliver:
+                    await agent_xray_desired(node, secret, db)
+                assert deliver.value.status_code == 409
+                with pytest.raises(HTTPException) as acknowledge:
+                    await agent_xray_report(XrayReport(node_uuid=node, generation=2, status="running"), secret, db)
+                assert acknowledge.value.status_code == 409
+                row = (await db.execute(table.select())).mappings().one()
+                assert (row["runtime_status"], row["applied_generation"]) == ("pending", 1)
         finally:
             await engine.dispose()
 

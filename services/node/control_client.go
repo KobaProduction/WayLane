@@ -148,6 +148,9 @@ func controlDesiredFromPayload(payload *structpb.Struct) (xrayDesired, error) {
 }
 func controlTelemetryPayload(state string) (map[string]any, error) {
 	capabilities := []string{"docker.rootless.inspect", "xray.protobuf.binary", "xray.stats.readonly"}
+	if xraySubscriptionSyncSupported() {
+		capabilities = append(capabilities, xraySubscriptionSyncCapability)
+	}
 	if client, err := agentReleaseClient(); err == nil {
 		client.CloseIdleConnections()
 		check, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -515,6 +518,9 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 			}
 			result.Status = outcome.Status
 			result.ErrorCode = outcome.ErrorCode
+			if reply.CoreID == "xray/default" && reply.Operation == xraySubscriptionSync {
+				result.Operation = xraySubscriptionSync
+			}
 			if err := send(result); err != nil {
 				return err
 			}

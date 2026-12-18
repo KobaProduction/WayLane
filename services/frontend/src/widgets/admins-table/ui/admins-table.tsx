@@ -11,7 +11,7 @@ import { useAdmin } from '@/entities/administrator'
 import { BulkActionItem, BulkActionsBar } from '@/shared/ui/bulk-actions-bar'
 import { BulkActionAlertDialog } from '@/shared/ui/bulk-action-alert-dialog'
 import { Power, PowerOff, RefreshCw, Trash2 } from 'lucide-react'
-import { hasPermission } from '@/entities/administrator'
+import { canPreviewAdminSubscriptions, hasPermission } from '@/entities/administrator'
 import type { AdminsResponse } from '@/shared/api/generated'
 import { adminSelectedIds, type AdminBulkAction, type AdminBulkIntent } from '../model/admin-selection'
 
@@ -29,22 +29,22 @@ const bulkActionCopy = {
   delete: {
     title: 'admins.bulkDeleteTitle', titleDefault: 'Delete Selected Admins',
     prompt: 'admins.bulkDeletePrompt', promptDefault: 'Are you sure you want to delete {{count}} selected admins? This action cannot be undone.',
-    label: 'delete', icon: Trash2,
+    label: 'adminSubscriptionPreview.accountsDelete', icon: Trash2,
   },
   reset: {
     title: 'admins.bulkResetTitle', titleDefault: 'Reset Usage for Selected Admins',
     prompt: 'admins.bulkResetPrompt', promptDefault: 'Are you sure you want to reset usage for {{count}} selected admins?',
-    label: 'admins.reset', icon: RefreshCw,
+    label: 'adminSubscriptionPreview.accountsReset', icon: RefreshCw,
   },
   enable: {
     title: 'admins.bulkEnableTitle', titleDefault: 'Enable Selected Admins',
     prompt: 'admins.bulkEnablePrompt', promptDefault: 'Are you sure you want to enable {{count}} selected admins?',
-    label: 'enable', icon: Power,
+    label: 'adminSubscriptionPreview.accountsEnable', icon: Power,
   },
   disable: {
     title: 'admins.bulkDisableTitle', titleDefault: 'Disable Selected Admins',
     prompt: 'admins.bulkDisablePrompt', promptDefault: 'Are you sure you want to disable {{count}} selected admins?',
-    label: 'disable', icon: PowerOff,
+    label: 'adminSubscriptionPreview.accountsDisable', icon: PowerOff,
   },
 } as const
 
@@ -53,7 +53,10 @@ function useAdminTablePermissions() {
   const canUpdate = hasPermission(admin, 'admins', 'update')
   const canDelete = hasPermission(admin, 'admins', 'delete')
   const canReset = hasPermission(admin, 'admins', 'reset_usage')
-  return { canUpdate, canDelete, canReset, canSelect: canUpdate || canDelete || canReset, username: admin?.username }
+  return {
+    canUpdate, canDelete, canReset, canSelect: canUpdate || canDelete || canReset, username: admin?.username,
+    canPreviewSubscriptions: (id: number | null | undefined) => canPreviewAdminSubscriptions(admin, id),
+  }
 }
 
 function useAdminTablePaging() {
@@ -218,6 +221,7 @@ export default function AdminsTable(props: AdminsTableProps) {
   const columns = setupColumns({
     t, handleSort: pageActions.sort, filters: paging.filters, currentAdminUsername: permissions.username,
     onEdit: row.edit, onDelete: row.deleteAdmin, toggleStatus: row.toggleStatus, onResetUsage: row.resetUsage,
+    canPreviewSubscriptions: permissions.canPreviewSubscriptions,
   })
   const itemsPerPage = paging.filters.limit
   return (
@@ -225,7 +229,7 @@ export default function AdminsTable(props: AdminsTableProps) {
       <Filters filters={paging.filters} onSearch={pageActions.search} handleSort={pageActions.sort} refetch={data.refetch} />
       {permissions.canSelect && <BulkActionsBar selectedCount={selection.count} onClear={selection.clearSelection} actions={bulk.actions} />}
       <DataTable columns={columns} data={data.admins} onEdit={row.edit} onDelete={row.deleteAdmin}
-        onToggleStatus={row.toggleStatus} onResetUsage={row.resetUsage}
+        onToggleStatus={row.toggleStatus} onResetUsage={row.resetUsage} canPreviewSubscriptions={permissions.canPreviewSubscriptions}
         onSelectionChange={permissions.canSelect ? selection.accept : undefined}
         selectedIds={selection.ids.delete} currentAdminUsername={permissions.username} enableSelection={permissions.canSelect}
         setStatusToggleDialogOpen={row.status.setOpen} isLoading={data.isLoading} isFetching={data.isPageLoading} />

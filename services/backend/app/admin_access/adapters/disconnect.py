@@ -1,12 +1,11 @@
 """SQL/member-dispatch adapters for administrator-owned disconnection policies."""
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from uuid import UUID
 
 from app.admin_access.domain.disconnect import DisconnectRules
 from app.db import AsyncSession
 from app.db.crud.admin import get_active_to_limited_admins, update_admin_status
-from app.db.crud.subscription import get_admin_subscriptions_for_node_sync, get_role_subscriptions_for_node_sync
+from app.db.crud.subscription import get_admin_subscriptions_for_node_sync
 from app.db.models import Admin, AdminStatus, Subscription, SubscriptionStatus
 
 
@@ -29,10 +28,6 @@ class MemberDispatch:
     @property
     def size(self) -> int:
         return len(self.rows)
-
-    @property
-    def last_uuid(self) -> UUID:
-        return self.rows[-1].uuid
 
     async def dispatch(self, *, blocked: bool, wait: bool) -> None:
         send = self.remove if blocked else self.restore
@@ -60,24 +55,6 @@ class SQLAdminMembers:
             )
         else:
             rows = await get_admin_subscriptions_for_node_sync(self.db, self.admin.id)
-        return MemberDispatch(rows, self.remove, self.restore)
-
-
-@dataclass
-class SQLRoleMembers:
-    db: AsyncSession
-    role_id: int
-    remove: Callable
-    restore: Callable
-
-    async def page(self, statuses: list[str], after: UUID | None, limit: int) -> MemberDispatch:
-        rows = await get_role_subscriptions_for_node_sync(
-            self.db,
-            self.role_id,
-            [AdminStatus(status) for status in statuses],
-            after_subscription_uuid=after,
-            limit=limit,
-        )
         return MemberDispatch(rows, self.remove, self.restore)
 
 

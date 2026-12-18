@@ -1,23 +1,10 @@
-import { useMemo, useState } from 'react'
-import {
-  nodeOperationCanConfirm, prepareNodeOperation, readNodeReleaseOperation, sendNodeReleaseOperation,
-  type NodeOperationAction, type NodeOperationIntent, type NodeReleaseOperation,
-  OFFICIAL_NODE_REPOSITORY, approvedNodeReleaseImage, withNodeReleaseRepository,
-} from '@/entities/node'
+import { useState, type Dispatch, type SetStateAction } from 'react'
+import { OFFICIAL_NODE_REPOSITORY, approvedNodeReleaseImage, withNodeReleaseRepository,
+  type NodeOperationAction, type NodeRegistration } from '@/entities/node'
 import { type NodeRegistryProfile, type RegistryDraft } from '@/features/manage-node-credentials'
 import { $fetch } from '@/shared/api/http'
 import { toast } from 'sonner'
-import { createReleaseObservationTracker, preferNewerReleaseObservation } from './release-observation'
-
-function useReleaseState() {
-  const [releaseTarget, setReleaseTarget] = useState<string | null>(null)
-  const [releaseTargets, setReleaseTargets] = useState<Record<string, string>>({})
-  const [releaseStates, setReleaseStates] = useState<Record<string, NodeReleaseOperation>>({})
-  const [releaseBusy, setReleaseBusy] = useState(false)
-  const [releaseConfirmation, setReleaseConfirmation] = useState<NodeOperationIntent | null>(null)
-  const [beginObservation] = useState(createReleaseObservationTracker)
-  return { beginObservation, releaseTarget, setReleaseTarget, releaseTargets, setReleaseTargets, releaseStates, setReleaseStates, releaseBusy, setReleaseBusy, releaseConfirmation, setReleaseConfirmation }
-}
+import { useNodeReleaseWorkflow } from './use-node-release-workflow'
 
 function useRegistryState() {
   const [registryProfiles, setRegistryProfiles] = useState<Record<string, NodeRegistryProfile[]>>({})
@@ -27,24 +14,13 @@ function useRegistryState() {
   return { registryProfiles, setRegistryProfiles, registryDraft, setRegistryDraft, registryBusy, setRegistryBusy, registryConfirmation, setRegistryConfirmation }
 }
 
-type LifecycleContext = ReturnType<typeof useReleaseState> & ReturnType<typeof useRegistryState> & { canApprove: boolean; canReconnect: boolean }
+type LifecycleContext = ReturnType<typeof useNodeReleaseWorkflow> & ReturnType<typeof useRegistryState> & {
+  canApprove: boolean; canReconnect: boolean; releaseTargets: Record<string, string>
+  setReleaseTargets: Dispatch<SetStateAction<Record<string, string>>>
+}
 type RegistryRefresh = (uuid: string) => Promise<void>
 
-function bindLoadNodeLifecycle({ setReleaseStates, beginObservation }: Pick<LifecycleContext, 'setReleaseStates' | 'beginObservation'>) {
-  return async (uuid: string) => {
-    const isCurrent = beginObservation(uuid)
-    try {
-      const state = await readNodeReleaseOperation(uuid)
-      if (isCurrent()) setReleaseStates(previous => ({ ...previous, [uuid]: preferNewerReleaseObservation(previous[uuid], state) }))
-    } catch (error) {
-      if (!isCurrent()) return
-      setReleaseStates(previous => { const next = { ...previous }; delete next[uuid]; return next })
-      toast.error(error instanceof Error ? error.message : 'Не удалось прочитать операцию узла')
-    }
-  }
-}
-
-function bindRequestNodeLifecycle({ releaseTargets, releaseStates, releaseBusy, setReleaseConfirmation, registryProfiles, canApprove, canReconnect }: Pick<LifecycleContext, 'releaseTargets' | 'releaseStates' | 'releaseBusy' | 'setReleaseConfirmation' | 'registryProfiles' | 'canApprove' | 'canReconnect'>) {
+function bindRequestNodeLifecycle({ releaseTargets, releaseBusy, requestRelease, registryProfiles, canApprove, canReconnect }: Pick<LifecycleContext, 'releaseTargets' | 'releaseBusy' | 'requestRelease' | 'registryProfiles' | 'canApprove' | 'canReconnect'>) {
   return async (uuid: string, action: NodeOperationAction) => {
     if (!(action === 'update' ? canApprove : canReconnect) || releaseBusy) return
     const image = releaseTargets[uuid]?.trim() ?? ''
@@ -53,34 +29,7 @@ function bindRequestNodeLifecycle({ releaseTargets, releaseStates, releaseBusy, 
       toast.error('Выберите образ с digest из разрешённого GHCR или собственного реестра')
       return
     }
-    const intent = prepareNodeOperation(uuid, releaseStates[uuid], action, image)
-    if (intent) setReleaseConfirmation(intent)
-  }
-}
-
-async function submitConfirmedOperation(intent: NodeOperationIntent, reload: RegistryRefresh) {
-  try {
-    await sendNodeReleaseOperation(intent)
-    toast.success(intent.action === 'update' ? 'Обновление узла поставлено в очередь Agent' : 'Переподключение WSS запрошено')
-  } catch (error) {
-    toast.error(error instanceof Error ? error.message : 'Не удалось запросить операцию узла')
-  }
-  await reload(intent.uuid)
-}
-
-function bindConfirmNodeLifecycle({ releaseBusy, setReleaseBusy, releaseConfirmation, releaseStates, setReleaseConfirmation, canApprove, canReconnect }: Pick<LifecycleContext, 'releaseBusy' | 'setReleaseBusy' | 'releaseConfirmation' | 'releaseStates' | 'setReleaseConfirmation' | 'canApprove' | 'canReconnect'>, loadNodeLifecycle: RegistryRefresh) {
-  return async () => {
-    if (!releaseConfirmation || !(releaseConfirmation.action === 'update' ? canApprove : canReconnect) || releaseBusy) return
-    setReleaseConfirmation(null)
-    if (!nodeOperationCanConfirm(releaseConfirmation, releaseStates[releaseConfirmation.uuid])) {
-      toast.error('Состояние узла изменилось. Проверьте его и подтвердите операцию заново.')
-      await loadNodeLifecycle(releaseConfirmation.uuid)
-      return
-    }
-    setReleaseBusy(true)
-    try {
-      await submitConfirmedOperation(releaseConfirmation, loadNodeLifecycle)
-    } finally { setReleaseBusy(false) }
+    requestRelease(uuid, action, image)
   }
 }
 
@@ -178,19 +127,15 @@ function bindConfirmRegistryDelete({ setReleaseTargets, registryBusy, setRegistr
   }
 }
 
-export function useNodeLifecycle(canApprove: boolean, canReconnect: boolean) {
-  const release = useReleaseState()
+export function useNodeLifecycle(canApprove: boolean, canReconnect: boolean, node?: NodeRegistration) {
+  const release = useNodeReleaseWorkflow({ node, update: canApprove, reconnect: canReconnect })
   const registry = useRegistryState()
-  const context = { ...release, ...registry, canApprove, canReconnect }
-  const { beginObservation, setReleaseStates } = release
-  const loadNodeLifecycle = useMemo(() => bindLoadNodeLifecycle({ beginObservation, setReleaseStates }), [beginObservation, setReleaseStates])
+  const [releaseTargets, setReleaseTargets] = useState<Record<string, string>>({})
+  const context = { ...release, ...registry, canApprove, canReconnect, releaseTargets, setReleaseTargets }
   const loadNodeRegistries = bindLoadNodeRegistries(context)
   return {
-    ...release,
-    ...registry,
-    loadNodeLifecycle, loadNodeRegistries,
+    ...release, ...registry, releaseTargets, setReleaseTargets, loadNodeRegistries,
     requestNodeLifecycle: bindRequestNodeLifecycle(context),
-    confirmNodeLifecycle: bindConfirmNodeLifecycle(context, loadNodeLifecycle),
     saveNodeRegistry: bindSaveNodeRegistry(context, loadNodeRegistries),
     setDefaultNodeRegistry: bindSetDefaultNodeRegistry(context, loadNodeRegistries),
     deleteNodeRegistry: bindDeleteNodeRegistry(context),

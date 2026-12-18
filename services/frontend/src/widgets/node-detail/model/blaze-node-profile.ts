@@ -20,8 +20,8 @@ export function blazeReleaseImage(selection: BlazeReleaseSelection, customImage:
 export const PROTOCOLS = ['vless', 'vmess', 'trojan'] as const
 export type Protocol = typeof PROTOCOLS[number]
 export type Ports = Partial<Record<Protocol, number>>
-export type Lifecycle = { configured: boolean; generation: number; applied_generation?: number; image?: string; status?: string; error_code?: string | null }
-export type Profile = { configured: boolean; revision: number; applied_revision?: number; host?: string | null; preset_id?: string | null; ports: Ports; status?: string; last_error?: string | null; source_config_id?: string | null; source_config_revision?: number | null }
+export type Lifecycle = { configured: boolean; generation: number; applied_generation?: number | null; reported_at?: string | null; image?: string; status?: string; error_code?: string | null }
+export type Profile = { configured: boolean; revision: number; applied_revision?: number | null; generation?: number | null; reported_at?: string | null; host?: string | null; preset_id?: string | null; ports: Ports; status?: string; last_error?: string | null; source_config_id?: string | null; source_config_revision?: number | null }
 export type Access = { group_id: number | null; generation: number | null; billing: boolean }
 export type Usage = { epoch: string; subscription_uuid: string; uplink: string; downlink: string; observed_at: string; lease_expires_at: string | null }
 export type Choices = { id: number; name: string; is_disabled: boolean }

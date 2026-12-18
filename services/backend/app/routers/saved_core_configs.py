@@ -22,7 +22,7 @@ from app.core_catalog_records.domain import (
 from app.core_configs_catalog.adapters import editor as application, inbound_queries, repository
 from app.core_configs_catalog.domain import SavedConfigurationError
 from app.core_editor_draft import adapters as draft_editor
-from app.core_editor_draft.domain import Draft
+from app.core_editor_draft.domain import Draft, DraftIntegrityConflict
 from app.db.base import get_db
 from app.models.admin import AdminDetails
 from app.routers import core_catalog_fields_http as native_fields
@@ -1582,11 +1582,7 @@ async def create_blazecore_editor_document(
 ):
     if not body.name or not body.name.strip() or body.expected_revision != 1:
         raise HTTPException(422, "A new document requires a name and initial revision")
-    try:
-        return await _save_editor_document("new", body, db)
-    except Exception:
-        await db.rollback()
-        raise
+    return await _save_editor_document("new", body, db)
 
 
 @router.put("/{config_id}/editor-document")
@@ -1598,18 +1594,19 @@ async def save_blazecore_editor_document(
     return await _save_editor_document(str(config_id), body, db)
 
 
-def _editor_change_payloads(body: EditorDocumentInput) -> dict:
-    return {
-        "inbound_changes": [item.model_dump(mode="python") for item in body.inbound_changes],
-        "egress_changes": [_editor_egress_change_payload(item) for item in body.egress_changes],
-        "anti_dpi_changes": [item.model_dump(mode='python') for item in body.anti_dpi_changes],
-        "preset_binding_changes": [item.model_dump(mode='python') for item in body.preset_binding_changes],
-        "entry_changes": [item.model_dump() for item in body.entry_changes],
-        "routing_links": [item.model_dump() for item in body.routing_links],
-        "group_policies": [item.model_dump() for item in body.group_policies],
-        "dns_changes": [item.model_dump() for item in body.dns_changes],
-        "rule_changes": [item.model_dump() for item in body.rule_changes],
-    }
+def _editor_draft(config_id: str, body: EditorDocumentInput, *, name: str | None = None) -> Draft:
+    return Draft(
+        config_id, body.expected_revision, name=name, protected_document=body.protected_document,
+        inbound_changes=[item.model_dump(mode="python") for item in body.inbound_changes],
+        egress_changes=[_editor_egress_change_payload(item) for item in body.egress_changes],
+        anti_dpi_changes=[item.model_dump(mode="python") for item in body.anti_dpi_changes],
+        preset_binding_changes=[item.model_dump(mode="python") for item in body.preset_binding_changes],
+        entry_changes=[item.model_dump() for item in body.entry_changes],
+        routing_links=[item.model_dump() for item in body.routing_links],
+        group_policies=[item.model_dump() for item in body.group_policies],
+        dns_changes=[item.model_dump() for item in body.dns_changes],
+        rule_changes=[item.model_dump() for item in body.rule_changes],
+    )
 
 
 def _raise_native_editor_error(exc) -> None:
@@ -1622,15 +1619,10 @@ async def _save_editor_document(config_id: str, body: EditorDocumentInput, db: A
     from app.core_configs_catalog.adapters.native_json_view import NativeJsonEditError
 
     try:
-        result = await draft_editor.save_draft(db, Draft(
-            config_id, body.expected_revision, name=body.name,
-            protected_document=body.protected_document,
-            **_editor_change_payloads(body),
-        ))
+        result = await draft_editor.save_panel_draft(db, _editor_draft(config_id, body, name=body.name))
         return {**result, "editor_format": "json-v1"}
-    except IntegrityError:
-        await db.rollback()
-        raise HTTPException(409, "Saved document or preset binding conflict") from None
+    except DraftIntegrityConflict as exc:
+        raise HTTPException(409, str(exc)) from None
     except application.SavedConfigurationError as exc:
         raise HTTPException(409, str(exc)) from exc
     except NativeJsonEditError as exc:
@@ -1648,10 +1640,7 @@ async def preview_blazecore_editor_document(
     from app.core_configs_catalog.adapters.native_json_view import NativeJsonEditError
 
     try:
-        return await draft_editor.preview_saved_editor_document(
-            db, str(config_id), body.expected_revision, protected_document=body.protected_document,
-            **_editor_change_payloads(body),
-        )
+        return await draft_editor.preview_draft(db, _editor_draft(str(config_id), body))
     except application.SavedConfigurationError as exc:
         raise HTTPException(409, str(exc)) from exc
     except NativeJsonEditError as exc:

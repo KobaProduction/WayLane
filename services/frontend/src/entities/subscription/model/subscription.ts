@@ -18,7 +18,13 @@ export interface Subscription {
   device_limit: number | null
 }
 
-export type SubscriptionPage = { items: Subscription[]; total: number; limit: number; offset: number }
+export type SubscriptionPage = {
+  items: Subscription[]
+  total: number
+  limit: number
+  offset: number
+  owner_scope_id?: number
+}
 
 export function subscriptionStatusKey(status: Subscription['technical_status']) {
   const values = ['active', 'disabled', 'on_hold', 'limited', 'expired']

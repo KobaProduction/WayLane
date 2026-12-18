@@ -17,3 +17,4 @@ export {
   type NodeOperationAction, type NodeOperationIntent, type NodeReleaseOperation,
 } from './model/node-lifecycle-operation'
 export { readNodeReleaseOperation, sendNodeReleaseOperation } from './api/release-operation'
+export { nodeResourceSnapshot } from './model/node-resource-snapshot'

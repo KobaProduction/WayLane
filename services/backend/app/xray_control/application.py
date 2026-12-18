@@ -64,6 +64,8 @@ class XrayAgent:
         desired = await self.exchange.desired(node)
         if desired is None:
             return {"configured": False}
+        if desired.action == "sync_users":
+            raise StateConflict("Managed Xray subscription sync requires negotiated binary control")
         config = await self.exchange.compose_config(node, desired)
         certificates = await self.exchange.certificates(node)
         return desired.effective(config, certificates)

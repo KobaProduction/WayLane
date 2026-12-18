@@ -3,7 +3,7 @@ import { Input } from '@/shared/ui/input'
 import { Textarea } from '@/shared/ui/textarea'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/shared/ui/alert-dialog'
 
-export type XrayCommand = 'deploy' | 'update' | 'restart' | 'stop' | 'reconfigure'
+import type { XrayCommand } from '../model/node-xray-runtime-command'
 
 type Props = {
   imageVersion: string

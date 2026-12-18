@@ -5,6 +5,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.db.base import begin_immediate_if_sqlite
 from app.db.models import node_agent_registrations as nodes, node_discovery_invitations as invites
+from app.db.node_machine_metrics import read_machine_metrics, stored_machine_metrics
 
 from .domain import Invitation, RegisteredNode, RegistrationCollision
 
@@ -54,7 +55,10 @@ class SQLRegistry:
         return dict(row) if row is not None else None
 
     async def record_heartbeat(self, node, changes):
-        await self.db.execute(update(nodes).where(nodes.c.node_uuid == node).values(**changes))
+        values = dict(changes)
+        if "machine_metrics" in values:
+            values["machine_metrics"] = stored_machine_metrics(values["machine_metrics"], values["last_seen_at"])
+        await self.db.execute(update(nodes).where(nodes.c.node_uuid == node).values(**values))
 
     async def prior(self, node):
         row = (await self.db.execute(select(nodes.c.invitation_id, nodes.c.secret_hash,
@@ -95,7 +99,7 @@ class SQLRegistry:
                   "reported_ipv4", "reported_ipv6", "capabilities", "machine_metrics", "invitation_id")
         columns = [nodes.c[name] for name in fields]
         rows = (await self.db.execute(select(*columns).order_by(nodes.c.created_at.desc()))).mappings()
-        return [dict(row) for row in rows]
+        return [dict(row, machine_metrics=read_machine_metrics(row["machine_metrics"])[0]) for row in rows]
 
     async def commit(self):
         await self.db.commit()

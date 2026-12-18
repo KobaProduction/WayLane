@@ -4,6 +4,7 @@ import { cn } from '@/shared/lib/utils'
 import useDirDetection from '@/shared/lib/use-dir-detection'
 import { useState, memo, useCallback, type MouseEvent } from 'react'
 import { ChevronDown, Edit2, Power, PowerOff, RefreshCw, Trash2, UserRound, UserRoundKey, MoreVertical, Ticket } from 'lucide-react'
+import { AdminSubscriptionPreviewMenuItem } from './admin-subscription-preview-menu-item'
 import { Button } from '@/shared/ui/button'
 import { getAdminStatus, type AdminDetails } from '@/entities/administrator'
 import { useTranslation } from 'react-i18next'
@@ -17,6 +18,7 @@ interface DataTableProps<TData extends AdminDetails> {
   columns: ColumnDef<TData, any>[]
   data: TData[]
   currentAdminUsername?: string
+  canPreviewSubscriptions: (id: number | null | undefined) => boolean
   onEdit?: (admin: AdminDetails) => void
   onDelete?: (admin: AdminDetails) => void
   onToggleStatus?: (admin: AdminDetails) => void
@@ -29,23 +31,33 @@ interface DataTableProps<TData extends AdminDetails> {
   isFetching?: boolean
 }
 
-type ExpandedAdminProps = Pick<DataTableProps<AdminDetails>, 'onEdit' | 'onDelete' | 'onToggleStatus' | 'onResetUsage' | 'currentAdminUsername'>
+type ExpandedAdminProps = Pick<DataTableProps<AdminDetails>, 'onEdit' | 'onDelete' | 'onToggleStatus' | 'onResetUsage' | 'currentAdminUsername' | 'canPreviewSubscriptions'>
 
-function MobileAdminMenu({ row, onDelete, onToggleStatus, onResetUsage, currentAdminUsername }: ExpandedAdminProps & { row: AdminDetails }) {
-  const { t } = useTranslation()
+type AdminMenuProps = ExpandedAdminProps & { row: AdminDetails }
+
+function mobileAdminMenuState({ row, onDelete, onToggleStatus, onResetUsage, currentAdminUsername, canPreviewSubscriptions }: AdminMenuProps) {
   const canAlterOther = !isOwner(row) && row.username !== currentAdminUsername
   const canToggle = canAlterOther && !!onToggleStatus
   const canDeleteAdmin = canAlterOther && !!onDelete
+  const preview = row.id && canPreviewSubscriptions(row.id) ? row.id : null
+  return { canToggle, canDeleteAdmin, preview, visible: Boolean(canToggle || onResetUsage || canDeleteAdmin || preview) }
+}
+
+function MobileAdminMenu(props: AdminMenuProps) {
+  const { row, onDelete, onToggleStatus, onResetUsage } = props
+  const { t } = useTranslation()
+  const { canToggle, canDeleteAdmin, preview, visible } = mobileAdminMenuState(props)
   const isDisabled = getAdminStatus(row) === 'disabled'
-  if (!(canToggle || onResetUsage || canDeleteAdmin)) return null
+  if (!visible) return null
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button type="button" variant="ghost" size="icon" className="h-8 w-8">
+        <Button type="button" variant="ghost" size="icon" className="h-8 w-8" aria-label={t('adminSubscriptionPreview.actions', { name: row.username })}>
           <MoreVertical className="!h-3.5 !w-3.5" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
+        <AdminSubscriptionPreviewMenuItem adminId={preview} />
         {canToggle && onToggleStatus && (
           <DropdownMenuItem
             onSelect={e => {
@@ -55,7 +67,7 @@ function MobileAdminMenu({ row, onDelete, onToggleStatus, onResetUsage, currentA
             }}
           >
             {isDisabled ? <Power className="mr-2 h-4 w-4" /> : <PowerOff className="mr-2 h-4 w-4" />}
-            {isDisabled ? t('enable') : t('disable')}
+            {t(isDisabled ? 'adminSubscriptionPreview.accountsEnable' : 'adminSubscriptionPreview.accountsDisable')}
           </DropdownMenuItem>
         )}
         {onResetUsage && (
@@ -67,12 +79,12 @@ function MobileAdminMenu({ row, onDelete, onToggleStatus, onResetUsage, currentA
             }}
           >
             <RefreshCw className="mr-2 h-4 w-4" />
-            {t('admins.reset')}
+            {t('adminSubscriptionPreview.accountsReset')}
           </DropdownMenuItem>
         )}
         {canDeleteAdmin && (
           <>
-            {(canToggle || onResetUsage) && <DropdownMenuSeparator />}
+            {(canToggle || onResetUsage || preview) && <DropdownMenuSeparator />}
             <DropdownMenuItem
               className="text-destructive"
               onSelect={e => {
@@ -82,7 +94,7 @@ function MobileAdminMenu({ row, onDelete, onToggleStatus, onResetUsage, currentA
               }}
             >
               <Trash2 className="mr-2 h-4 w-4" />
-              {t('delete')}
+              {t('adminSubscriptionPreview.accountsDelete')}
             </DropdownMenuItem>
           </>
         )}
@@ -302,7 +314,8 @@ function AdminTableDataRow<TData extends AdminDetails>({ row, props, controller,
     {expanded && <TableRow className="border-b border-transparent md:hidden" data-state={selection}>
       <TableCell colSpan={props.columns.length} className="p-0 text-sm">
         <ExpandedRowContent row={row.original} onEdit={props.onEdit} onDelete={props.onDelete}
-          onResetUsage={props.onResetUsage} onToggleStatus={props.onToggleStatus} currentAdminUsername={props.currentAdminUsername} />
+          onResetUsage={props.onResetUsage} onToggleStatus={props.onToggleStatus} currentAdminUsername={props.currentAdminUsername}
+          canPreviewSubscriptions={props.canPreviewSubscriptions} />
       </TableCell>
     </TableRow>}
   </>

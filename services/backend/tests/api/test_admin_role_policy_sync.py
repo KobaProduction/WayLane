@@ -1,16 +1,10 @@
 """Role disconnect-policy edits and the node reconciliation they trigger."""
 
-import asyncio
-from uuid import UUID, uuid4
-
 from fastapi import status
-from sqlalchemy import update
 
-from app.admin_access.adapters import role_reconciliation as admin_sync
-from app.db.models import Admin, AdminRole, AdminStatus, Subscription, SubscriptionStatus
 from app.routers import admin_role as admin_role_operation
-from tests.api import GetTestDB, TestSession, client
-from tests.api.helpers import auth_headers, strong_password, unique_name
+from tests.api import client
+from tests.api.helpers import auth_headers, unique_name
 
 
 def _role_payload(*, blocks: bool) -> dict:
@@ -48,79 +42,19 @@ def _create_role(access_token: str, payload: dict) -> int:
     return response.json()["id"]
 
 
-def _create_disabled_admin_with_users(
-    access_token: str, role_id: int, statuses: list[SubscriptionStatus]
-) -> list[UUID]:
-    response = client.post(
-        "/api/admin",
-        headers=auth_headers(access_token),
-        json={"username": unique_name("policy_admin"), "password": strong_password("PolicyAdmin"), "role_id": role_id},
-    )
-    assert response.status_code == status.HTTP_201_CREATED, response.text
-    admin_id = response.json()["id"]
-    subscription_uuids = [uuid4() for _ in statuses]
-
-    async def assign():
-        async with TestSession() as session:
-            session.add_all(
-                [
-                    Subscription(
-                        uuid=subscription_uuid,
-                        admin_id=admin_id,
-                        status=subscription_status,
-                        entitlement="active",
-                        proxy_settings={},
-                    )
-                    for subscription_uuid, subscription_status in zip(subscription_uuids, statuses, strict=True)
-                ]
-            )
-            await session.execute(update(Admin).where(Admin.id == admin_id).values(status=AdminStatus.disabled))
-            await session.commit()
-
-    asyncio.run(assign())
-    return subscription_uuids
-
-
-def _set_disabled_policy(role_id: int, blocks: bool) -> None:
-    async def run():
-        async with TestSession() as session:
-            await session.execute(
-                update(AdminRole).where(AdminRole.id == role_id).values(disconnect_users_when_disabled=blocks)
-            )
-            await session.commit()
-
-    asyncio.run(run())
-
-
-def _record_schedules(monkeypatch) -> list[tuple[int, list[AdminStatus]]]:
+def _record_schedules(monkeypatch) -> list[str]:
     calls = []
     monkeypatch.setattr(
         admin_role_operation,
-        "schedule_role_users_block_sync",
-        lambda role_id, statuses: calls.append((role_id, list(statuses))),
+        "wake_committed_role_refreshes",
+        lambda: calls.append("scoped retry"),
     )
     return calls
-
-
-def _record_dispatches(monkeypatch) -> dict[str, list[list[UUID]]]:
-    batches = {"remove": [], "sync": []}
-
-    def recorder(kind):
-        async def dispatch(users, *, await_dispatch=False):
-            assert await_dispatch is True
-            batches[kind].append([user.uuid for user in users])
-
-        return dispatch
-
-    monkeypatch.setattr(admin_sync, "sync_remove_subscriptions", recorder("remove"))
-    monkeypatch.setattr(admin_sync, "sync_subscriptions", recorder("sync"))
-    return batches
 
 
 def test_role_save_without_policy_change_does_not_dispatch(access_token, monkeypatch):
     payload = _role_payload(blocks=True)
     role_id = _create_role(access_token, payload)
-    _create_disabled_admin_with_users(access_token, role_id, [SubscriptionStatus.active])
     calls = _record_schedules(monkeypatch)
 
     response = client.put(
@@ -133,7 +67,7 @@ def test_role_save_without_policy_change_does_not_dispatch(access_token, monkeyp
     assert calls == []
 
 
-def test_role_policy_change_schedules_only_the_changed_status(access_token, monkeypatch):
+def test_role_policy_change_wakes_the_durable_retry_ledger(access_token, monkeypatch):
     payload = _role_payload(blocks=True)
     role_id = _create_role(access_token, payload)
     calls = _record_schedules(monkeypatch)
@@ -146,58 +80,4 @@ def test_role_policy_change_schedules_only_the_changed_status(access_token, monk
 
     assert response.status_code == status.HTTP_200_OK, response.text
     assert response.json()["disconnect_users_when_disabled"] is False
-    assert calls == [(role_id, [AdminStatus.disabled])]
-
-
-def test_role_policy_sync_follows_current_policy_in_bounded_batches(access_token, monkeypatch):
-    role_id = _create_role(access_token, _role_payload(blocks=True))
-    subscription_uuids = _create_disabled_admin_with_users(
-        access_token,
-        role_id,
-        [SubscriptionStatus.active, SubscriptionStatus.on_hold, SubscriptionStatus.active, SubscriptionStatus.expired],
-    )
-    connectable = sorted(subscription_uuids[:3])
-    monkeypatch.setattr(admin_sync, "GetDB", GetTestDB)
-    monkeypatch.setattr(admin_sync, "_role_sync_locks", {})
-    monkeypatch.setattr(admin_sync, "ROLE_SYNC_BATCH_SIZE", 2)
-    batches = _record_dispatches(monkeypatch)
-
-    # The role blocks users of disabled admins: connectable users are removed, in ID order.
-    assert asyncio.run(admin_sync.apply_role_users_block_sync(role_id, [AdminStatus.disabled])) == 3
-    assert batches == {"remove": [connectable[:2], connectable[2:]], "sync": []}
-
-    # The task reads the policy again when it runs, so the latest edit wins.
-    _set_disabled_policy(role_id, False)
-    batches["remove"].clear()
-    assert asyncio.run(admin_sync.apply_role_users_block_sync(role_id, [AdminStatus.disabled])) == 3
-    assert batches == {"remove": [], "sync": [connectable[:2], connectable[2:]]}
-
-    # A status whose policy did not change is left alone.
-    batches["sync"].clear()
-    assert asyncio.run(admin_sync.apply_role_users_block_sync(role_id, [AdminStatus.limited])) == 0
-    assert batches == {"remove": [], "sync": []}
-
-
-def test_role_policy_sync_tolerates_an_unreachable_node(access_token, monkeypatch):
-    role_id = _create_role(access_token, _role_payload(blocks=True))
-    _create_disabled_admin_with_users(access_token, role_id, [SubscriptionStatus.active])
-    monkeypatch.setattr(admin_sync, "GetDB", GetTestDB)
-    monkeypatch.setattr(admin_sync, "_role_sync_locks", {})
-
-    removed = asyncio.run(admin_sync.apply_role_users_block_sync(role_id, [AdminStatus.disabled]))
-    _set_disabled_policy(role_id, False)
-    restored = asyncio.run(admin_sync.apply_role_users_block_sync(role_id, [AdminStatus.disabled]))
-
-    assert (removed, restored) == (1, 1)
-
-
-def test_role_policy_sync_failure_is_logged_not_raised(monkeypatch):
-    async def broken_get_role(db, role_id):
-        raise RuntimeError("database unavailable")
-
-    monkeypatch.setattr(admin_sync, "GetDB", GetTestDB)
-    monkeypatch.setattr(admin_sync, "_role_sync_locks", {})
-    monkeypatch.setattr(admin_sync, "get_role", broken_get_role)
-
-    # The background task has no caller to report to: a failure is logged and swallowed.
-    assert asyncio.run(admin_sync.apply_role_users_block_sync(1, [AdminStatus.disabled])) == 0
+    assert calls == ["scoped retry"]

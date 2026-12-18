@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from enum import StrEnum
 from uuid import UUID
 
 
@@ -29,6 +30,22 @@ class GroupDetails:
     inbound_tags: list[str]
     is_disabled: bool
     total_subscriptions: int
+
+
+class GroupCountScope(StrEnum):
+    all = "all"
+    own = "own"
+    unavailable = "unavailable"
+
+
+@dataclass(frozen=True, slots=True)
+class GroupMemberScope:
+    scope: GroupCountScope
+    owner_id: int | None = None
+
+    def __post_init__(self) -> None:
+        if (self.scope is GroupCountScope.own) != (self.owner_id is not None):
+            raise ValueError("Own membership scope requires exactly one owner")
 
 
 @dataclass(frozen=True, slots=True)

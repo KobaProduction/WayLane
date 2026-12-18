@@ -3,7 +3,16 @@
 from dataclasses import dataclass
 from typing import Literal
 
-from .domain import Draft, DraftConflict, DraftRevision, check_revision, rename_result, unchanged
+from .domain import (
+    Draft,
+    DraftConflict,
+    DraftCreated,
+    DraftRevision,
+    DraftWriteReceipt,
+    check_revision,
+    rename_result,
+    unchanged,
+)
 from .ports import DraftReader, DraftWriter
 
 
@@ -42,7 +51,9 @@ async def preview[Snapshot](reader: DraftReader[Snapshot], draft: Draft) -> dict
     return await reader.presentation(prepared.document, prepared.original, prepared.updated, prepared.bindings, draft)
 
 
-async def save[Snapshot](reader: DraftReader[Snapshot], writer: DraftWriter[Snapshot], draft: Draft) -> dict:
+async def save[Snapshot](
+    reader: DraftReader[Snapshot], writer: DraftWriter[Snapshot], draft: Draft,
+) -> DraftWriteReceipt:
     if draft.preset_binding_changes or draft.creating:
         await writer.lock()
     created = await writer.create(writer.name(draft.name or "")) if draft.creating else None
@@ -68,8 +79,8 @@ async def _load_save_entries[Snapshot](reader: DraftReader[Snapshot], draft: Dra
 
 async def _finish_unchanged_draft[Snapshot](
     writer: DraftWriter[Snapshot], draft: Draft, document: DraftRevision[Snapshot], name: str | None,
-    created: dict | None,
-) -> dict:
+    created: DraftCreated | None,
+) -> DraftWriteReceipt:
     if created is not None:
         await writer.finish_empty()
         return created

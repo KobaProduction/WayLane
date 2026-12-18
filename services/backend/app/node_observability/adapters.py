@@ -11,7 +11,13 @@ from app.db.models import (
     node_agent_xray_usage_cursors as cursors,
     node_agent_xray_usage_hours as hours,
 )
+from app.db.node_machine_metrics import read_machine_metrics
 from app.db.xray_assignment_view import xray_assignment_control_fields
+
+
+def _registration_observation(row):
+    metrics, received_at = read_machine_metrics(row["machine_metrics"])
+    return dict(row, machine_metrics=metrics, machine_metrics_received_at=received_at)
 
 
 class SQLObservations:
@@ -37,8 +43,9 @@ class SQLObservations:
             .order_by(events.c.created_at.desc(), events.c.event_uuid.desc()).limit(limit))
 
     async def registrations(self, limit):
-        return await self._rows(select(nodes.c.node_uuid, nodes.c.display_name, nodes.c.status,
+        rows = await self._rows(select(nodes.c.node_uuid, nodes.c.display_name, nodes.c.status,
             nodes.c.last_seen_at, nodes.c.machine_metrics).order_by(nodes.c.display_name).limit(limit))
+        return [_registration_observation(row) for row in rows]
 
     async def counters(self, limit):
         return await self._rows(select(cursors.c.node_uuid, cursors.c.total_uplink, cursors.c.total_downlink)

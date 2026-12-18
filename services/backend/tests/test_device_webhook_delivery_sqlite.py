@@ -84,7 +84,8 @@ async def test_manual_delivery_bypasses_delay_but_cannot_overwrite_a_newer_attem
 
 @pytest.mark.asyncio
 async def test_restart_after_recipient_acceptance_reuses_durable_event_id(tmp_path, monkeypatch):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'device-recovery.sqlite3'}")
+    url = f"sqlite+aiosqlite:///{(tmp_path / 'device-recovery.sqlite3').as_posix()}"
+    engine = create_async_engine(url)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     clock = [datetime.now(UTC)]
     attempts = []
@@ -126,6 +127,14 @@ async def test_restart_after_recipient_acceptance_reuses_durable_event_id(tmp_pa
         assert event_id
         with pytest.raises(ConnectionAbortedError):
             await device_webhook.deliver_device_event(event_id)
+        async with sessions() as db:
+            unconfirmed = (await db.execute(select(subscription_device_events))).mappings().one()
+            assert unconfirmed["id"] == event_id and unconfirmed["status"] == "sending"
+            assert unconfirmed["attempts"] == 1 and unconfirmed["delivered_at"] is None
+            original_payload = unconfirmed["payload"]
+        await engine.dispose()
+        engine = create_async_engine(url)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
         assert (await device_webhook.retry_due_device_events())["selected"] == 0
         clock[0] += timedelta(seconds=16)
         assert await device_webhook.retry_due_device_events() == {"selected": 1, "delivered": 1, "failed": 0}
@@ -134,6 +143,8 @@ async def test_restart_after_recipient_acceptance_reuses_durable_event_id(tmp_pa
         async with sessions() as db:
             row = (await db.execute(select(subscription_device_events))).mappings().one()
             assert row["attempts"] == 2 and row["status"] == "delivered"
+            assert row["id"] == event_id and row["payload"] == original_payload
+            assert row["delivered_at"] is not None and row["delivery_token"] is None
         assert (await device_webhook.retry_due_device_events())["selected"] == 0
     finally:
         await engine.dispose()

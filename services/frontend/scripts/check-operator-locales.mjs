@@ -5,8 +5,8 @@ import { createInstance } from 'i18next'
 import ts from 'typescript'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const namespaces = new Set(['subscriptionsTable', 'subscriptionOperator', 'subscriptionBrowse', 'catalogFeedback', 'managementReview', 'groupCatalog', 'hostBalancer', 'trafficHistory', 'listControls', 'draftExit', 'adminRoles', 'workersHealth'])
-const nestedNamespaces = ['nodes.infrastructure', 'nodes.controlJournal']
+const namespaces = new Set(['subscriptionsTable', 'subscriptionOperator', 'subscriptionBrowse', 'catalogFeedback', 'managementReview', 'groupCatalog', 'hostBalancer', 'trafficHistory', 'listControls', 'draftExit', 'adminRoles', 'workersHealth', 'nodeReleaseOperation', 'adminSubscriptionPreview'])
+const nestedNamespaces = ['nodes.infrastructure', 'nodes.controlJournal', 'nodes.subscriptionSync']
 const languages = ['en', 'ru', 'fa', 'zh']
 const operatorCopyPath = /^src\/(?:widgets\/admins-table|features\/(?:admins|register-node)|pages\/(?:admins|settings-general))\//
 const sourceKey = /^[\w-]+(?:\.[\w-]+)*$/

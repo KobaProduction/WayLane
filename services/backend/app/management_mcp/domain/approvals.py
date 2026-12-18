@@ -11,6 +11,23 @@ from .changes import GraceValue
 
 Decision = Literal["approve", "decline"]
 State = Literal["pending", "applied", "declined", "stale", "expired"]
+ACTIVE_REVIEW_LIMIT = 64
+RETAINED_CONFIG_LIMIT = 2048
+RETAINED_ACTOR_LIMIT = 512
+
+
+@dataclass(frozen=True)
+class ReviewCapacity:
+    config_id: UUID
+    active: int
+    retained: int
+
+    def owner_view(self) -> dict[str, int | str]:
+        return {
+            "config_id": str(self.config_id), "active": self.active, "active_limit": ACTIVE_REVIEW_LIMIT,
+            "retained": self.retained, "retained_limit": RETAINED_CONFIG_LIMIT,
+            "actor_retained_limit": RETAINED_ACTOR_LIMIT,
+        }
 
 
 def identity_tag(*parts: str) -> str:

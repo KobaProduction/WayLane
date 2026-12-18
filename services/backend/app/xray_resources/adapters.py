@@ -16,6 +16,7 @@ from app.db.models import (
 )
 from app.db.tls import agent_tls_bindings, tls_presets
 from app.db.xray_desired import compare_write
+from app.node_subscription_sync.domain import manual_sync_unsettled
 from app.xray_admission_projection.adapters import managed_inbound_tags
 from app.xray_admission_projection.domain import ManagedSubscriptionError, _inbound_map
 from app.xray_control.ports import AgentExchange
@@ -45,7 +46,9 @@ async def node_facing_editor_core_json(db: AsyncSession, core_id: int, public_co
     return config
 
 
-async def materialize_node_xray_config(db: AsyncSession, node_uuid: str, desired: dict) -> dict | None:
+async def materialize_node_xray_config(
+    db: AsyncSession, node_uuid: str, desired: dict, *, managed_tags: list[str] | None = None,
+) -> dict | None:
     """Prepare the transient Xray WSS configuration from public source state.
 
     Encrypted preset secrets and eligible subscription credentials are
@@ -58,7 +61,7 @@ async def materialize_node_xray_config(db: AsyncSession, node_uuid: str, desired
         return None
     if desired["source_core_id"] is not None:
         config = await node_facing_editor_core_json(db, desired["source_core_id"], config)
-    return await inject_managed_subscriptions(db, node_uuid, config)
+    return await inject_managed_subscriptions(db, node_uuid, config, managed_tags=managed_tags)
 
 
 async def agent_tls_material(db: AsyncSession, uuid: str) -> list[dict]:
@@ -226,9 +229,15 @@ class _SQLRuntimeRefresh:
     async def refresh_candidate(self, node: str) -> RefreshCandidate | None:
         fields = node_agent_xray_desired.c
         row = (await self.db.execute(
-            select(fields.generation, fields.config, fields.runtime_status, fields.action).where(fields.node_uuid == node)
+            select(fields.generation, fields.config, fields.runtime_status, fields.action,
+                   fields.applied_generation).where(fields.node_uuid == node)
         )).one_or_none()
-        return RefreshCandidate(row.generation, bool(row.config), row.runtime_status, row.action) if row is not None else None
+        return None if row is None else RefreshCandidate(
+            row.generation, bool(row.config), row.runtime_status, row.action,
+            manual_sync_blocked=manual_sync_unsettled(
+                row.action, row.runtime_status, row.generation, row.applied_generation,
+            ),
+        )
 
     async def queue_refresh(self, node: str, current: RefreshCandidate, change: Refresh) -> bool:
         return await compare_write(self.db, node, current.generation, change.values(),

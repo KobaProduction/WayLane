@@ -221,8 +221,14 @@ The new frontend requires the additive Backend route
 route and its callers remain unchanged. The new frontend does **not** retry
 using the old eager catalog read if the paged route is missing.
 
-For an explicitly authorized release, keep the two commits in order on the
-same branch. Do not send both together as an ordinary automatic DEV push:
+For an explicitly authorized release, prefer Backend-first whenever an
+independent deployment can be scheduled. One validated main update may let
+the two DEV resources roll independently only if the release acceptance has
+proved all mixed-version cases: missing, legacy-shaped or oversized page
+responses show the catalog as unavailable with no rows, no stale cached
+rows and no request to the old eager route. A valid bounded page must still
+work. If that acceptance is missing or fails, keep the two commits in order
+on the same branch and use the explicit Backend-first procedure:
 
 1. Publish only through the Backend commit: the paged route, its tests and
    this runbook. Leave the existing frontend in place. Wait for the Backend

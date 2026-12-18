@@ -152,3 +152,24 @@ async def test_stage_deduplicates_concurrent_retries_and_bounds_active_requests(
         await db.commit()
         with pytest.raises(ToolRejected, match="not_available"):
             await _stage(db, config, 43)
+
+@pytest.mark.asyncio
+async def test_owner_capacity_separates_active_from_retained_history(sessions):
+    async with sessions() as db:
+        config = await saved_document(db)
+        first = await _stage(db, config, 17)
+        second = await _stage(db, config, 29)
+        await _decide(db, first, decision="decline")
+        await db.commit()
+        store = SqlReviews(db)
+        listed = await store.list(CLOCK)
+        [current] = await store.owner_capacities(listed, CLOCK)
+        assert current.config_id == config and current.active == 1 and current.retained == 2
+
+        at_expiry = second["expires_at_unix"]
+        [expired] = await store.owner_capacities(await store.list(at_expiry), at_expiry)
+        assert expired.active == 0 and expired.retained == 2
+        assert (await store.get(UUID(first["proposal_id"]))).state == "declined"
+        pending = await store.get(UUID(second["proposal_id"]))
+        assert pending.state == "pending" and pending.view(at_expiry)["state"] == "expired"
+        assert not await store.owner_capacities([], at_expiry)

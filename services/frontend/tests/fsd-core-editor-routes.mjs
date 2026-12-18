@@ -2,8 +2,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
-import { createServer } from 'vite'
-import { captureVisual, setupVisualPage } from './fsd-visual-parity.mjs'
+import { captureVisual, openFixtureServer, setupVisualPage } from './fsd-visual-parity.mjs'
 
 process.env.VITE_BASE_API = '/'
 process.env.WAYLANE_LOCAL_DEV_API = ''
@@ -14,14 +13,28 @@ const blazeId = '93b1f024-0e22-4367-8901-d4c2ed44f2bd'
 const unsupportedId = 'b7dd19a8-9d1c-4e27-ba41-44c688862b16'
 const untaggedId = '5ad66e3a-6a1e-4e1b-83c9-92d9f9aeb8db'
 const nodeId = 'cffdb921-0815-4530-901f-cb8ed94515ea'
-const blazeApi = '/api/core-configurations/blazecore/' + blazeId
+const blazeCatalogApi = '/api/core-configurations/blazecore'
+const boundedCatalogApi = blazeCatalogApi + '/catalog-page'
+const blazeApi = blazeCatalogApi + '/' + blazeId
 const blaze = { id: blazeId, name: 'FSD Blaze fixture', revision: 7, editor_format: 'json-v1', native_summary: { listener_count: 0, names: [] } }
 const xray = {
   id: 17, type: 'xray', revision: 9, name: 'FSD Xray fixture', created_at: '2026-01-01T00:00:00Z',
   config: { log: { loglevel: 'warning' }, inbounds: [], outbounds: [{ tag: 'DIRECT', protocol: 'freedom' }] },
   exclude_inbound_tags: [], fallbacks_inbound_tags: [],
 }
-const secondXray = { ...xray, id: 18, revision: 6, name: 'FSD second fixture' }
+const tlsMetadataPath = '/api/tls-presets/metadata'
+const tlsMetadata = { id: '448834e7-4321-43b7-97ac-13272420a585', name: 'Synthetic Node TLS metadata', revision: 3 }
+const tlsInboundTag = 'fixture-tls-inbound'
+const secondXray = {
+  ...xray, id: 18, revision: 6, name: 'FSD second fixture',
+  config: { ...xray.config, inbounds: [{
+    tag: tlsInboundTag, port: 4443, protocol: 'vless', settings: { clients: [], decryption: 'none' },
+    streamSettings: { network: 'tcp', security: 'tls', tlsSettings: {
+      serverName: 'example.invalid', certificates: [{ certificateFile: '/fixture/cert.pem', keyFile: '/fixture/key.pem' }],
+      echSockopt: { forceQuery: 'none' },
+    } },
+  }] },
+}
 const savedWg = {
   ...xray, id: 19, type: 'wg', name: 'FSD legacy WireGuard fixture',
   config: { interface_name: 'wg0', private_key: Buffer.alloc(32, 1).toString('base64'),
@@ -61,11 +74,13 @@ const responses = new Map([
   ['/api/cores/simple', [xray, secondXray, savedWg]],
   ['/api/core/17', xray],
   ['/api/core/18', secondXray],
+  [tlsMetadataPath, [tlsMetadata]],
   ['/api/core/19', savedWg],
   ['/api/node-registry/cores/17/assignments', { assignments: legacyAssignments }],
   ['/api/node-registry/cores/18/assignments', { assignments: [] }],
   ['/api/core-presets/bindings', []],
-  ['/api/core-configurations/blazecore', { items: [blaze] }],
+  [blazeCatalogApi, { items: [blaze] }],
+  [boundedCatalogApi, { items: [blaze], next_offset: null }],
   [blazeApi, blaze],
   ['/api/core-configurations/blazecore/' + unsupportedId, { id: unsupportedId, name: 'Historical saved configuration', revision: 2, editor_format: 'unsupported' }],
   ['/api/core-configurations/blazecore/' + untaggedId, { id: untaggedId, name: 'Untagged original configuration', revision: 1 }],
@@ -84,7 +99,7 @@ const responses = new Map([
 
 const en = JSON.parse(await readFile(new URL('../public/statics/locales/en.json', import.meta.url), 'utf8'))
 const label = key => en[key] ?? key.split('.').reduce((value, part) => value?.[part], en) ?? key
-const server = await createServer({
+const server = await openFixtureServer({
   server: { host: '127.0.0.1', port: 0, strictPort: true, open: false, hmr: false, watch: null },
   logLevel: 'error',
 })
@@ -99,7 +114,7 @@ try {
     return chromium.launch({ channel: 'msedge' })
   })
 
-  async function fixture(user, size, blockedLegacy = false) {
+  async function fixture(user, size, blockedLegacy = false, catalogReply) {
     // Use the real, bundled phone-sized Ace editor; no CDN or remote backend.
     const page = await browser.newPage({ viewport: { width: 720, height: 900 }, locale: 'en-US', serviceWorkers: 'block' })
     await setupVisualPage(page, size ?? 'tablet')
@@ -123,6 +138,7 @@ try {
       reads.add(url.pathname)
       readCounts.set(url.pathname, (readCounts.get(url.pathname) ?? 0) + 1)
       if (url.pathname === '/api/admin') return route.fulfill({ json: user })
+      if (url.pathname === boundedCatalogApi && catalogReply) return route.fulfill(catalogReply)
       if (blockedLegacy && url.pathname === blazeApi + '/assignments') {
         return route.fulfill({ json: { items: [], count: 0, targets: [], blocked: [blockedLegacyTarget] } })
       }
@@ -148,6 +164,27 @@ try {
     assert.deepEqual(writes, [], stage + ': no API mutations')
   }
 
+  stage = 'Blaze catalog refuses old API and oversized pages without eager fallback'
+  for (const reply of [
+    { status: 404, json: { detail: 'The bounded route is not deployed' } },
+    { json: { items: [blaze], count: 1 } },
+    { json: { items: Array.from({ length: 51 }, () => blaze), next_offset: null } },
+  ]) {
+    const mixed = await fixture(admin, undefined, false, reply)
+    await goto(mixed.page, catalog + '?engine=blazecore')
+    await mixed.page.getByText(label('nodes.infrastructure.configurationLoadError'), { exact: true }).waitFor()
+    assert.equal(await mixed.page.getByText(blaze.name, { exact: true }).count(), 0)
+    assert.ok(mixed.reads.has(boundedCatalogApi) && !mixed.reads.has(blazeCatalogApi))
+    clean(mixed)
+    await mixed.page.close()
+  }
+  stage = 'Blaze catalog reads a legitimate bounded page'
+  const bounded = await fixture(admin)
+  await goto(bounded.page, catalog + '?engine=blazecore')
+  await bounded.page.getByText(blaze.name, { exact: true }).waitFor()
+  assert.ok(bounded.reads.has(boundedCatalogApi) && !bounded.reads.has(blazeCatalogApi))
+  clean(bounded)
+  await bounded.page.close()
   const owner = await fixture(admin)
   const { page, reads } = owner
   stage = 'stored Xray document beats stale URL hints'
@@ -190,6 +227,21 @@ try {
   const second = workspace(page, 'xray', 18)
   await second.waitFor()
   assert.equal(await nameInput(second).inputValue(), secondXray.name)
+
+  stage = 'Xray TLS editor reads one metadata catalog and keeps native certificates separate'
+  assert.equal(owner.readCounts.get(tlsMetadataPath), undefined, 'opening the core alone must not request the TLS catalog')
+  await second.getByText(tlsInboundTag, { exact: true }).filter({ visible: true }).first().click()
+  const tlsDialog = page.getByRole('dialog', { name: label('coreEditor.inbound.dialogTitleEdit'), exact: true })
+  await tlsDialog.getByRole('heading', { name: label('coreEditor.tlsResources.title'), exact: true }).waitFor()
+  await tlsDialog.getByText(tlsMetadata.name, { exact: false }).waitFor()
+  assert.equal(await tlsDialog.getByPlaceholder('/path/fullchain.pem').inputValue(), '/fixture/cert.pem')
+  assert.equal(await tlsDialog.getByPlaceholder('/path/key.pem').inputValue(), '/fixture/key.pem')
+  assert.equal(await tlsDialog.getByRole('button', { name: label('coreEditor.inbound.ech.sectionTitle'), exact: true }).count(), 1)
+  await button(tlsDialog, 'cancel').click()
+  await tlsDialog.waitFor({ state: 'hidden' })
+  assert.equal(owner.readCounts.get(tlsMetadataPath), 1)
+  clean(owner)
+
   await goto(page, catalog + '/19?engine=xray')
   const wg = workspace(page, 'wg', 19)
   await nameInput(wg).waitFor()

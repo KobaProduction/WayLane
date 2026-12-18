@@ -56,6 +56,10 @@ async def nudge_subscription_reconcile() -> None:
 
 async def retry_subscription_reconcile() -> None:
     await nudge_subscription_reconcile()
+    await retry_deferred_subscription_reconcile()
+
+
+async def retry_deferred_subscription_reconcile() -> None:
     try:
         async with GetDB() as db:
             await process_deferred_intents(SqlReconcileIntents(db), datetime.now(UTC))

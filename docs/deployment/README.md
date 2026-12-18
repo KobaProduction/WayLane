@@ -43,3 +43,5 @@ Production releases, migration, node runtime and data recovery retain their
 own acceptance boundaries. See
 [Node deployment](../../deploy/node/README.md) and
 [Compose alternatives](../../deploy/compose/README.md).
+
+For disposable local acceptance, see the [two-image ingress rehearsal](local-image-pair-rehearsal.md).

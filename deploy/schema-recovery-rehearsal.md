@@ -19,8 +19,19 @@ Alembic upgrade to head, against the copies. It checks that:
 - The matching current bundle can reopen the restored copy without changing
   those records or the revision, and the original remains untouched.
 
-This is a test of migration and restore boundaries, not a PostgreSQL backup,
-a whole-image startup test or a compatibility claim about a historical image.
+The required disposable PostgreSQL suite also includes
+[the PostgreSQL clone rehearsal](../services/backend/tests/test_mcp_restore_rehearsal_postgres.py).
+It uses only the explicit loopback CI database and role; the role needs to be
+able to create fresh fixture databases. It allocates a generated empty database
+from template0, clones only its own closed synthetic database, and repeats the
+migration phase and recovery assertions on that clone. It compares revision,
+schema/index definitions, the saved encrypted configuration and pending/applied
+receipts using read-only canary queries. Cleanup drops only databases created
+by the fixture and does not use a forced drop.
+
+The automation tests the migration boundary and database-clone continuity.
+It does not test a PostgreSQL dump/restore archive, whole-image startup, or
+compatibility of an actual historical image. Those are separate operator checks.
 
 ## PostgreSQL and image acceptance, outside the live resources
 

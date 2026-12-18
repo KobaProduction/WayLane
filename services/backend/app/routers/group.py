@@ -10,13 +10,21 @@ from app.group_catalog.adapters import (
     emit_group_modification,
     emit_group_removal,
     emit_group_status,
-    group_response,
     group_subscription_page,
     read_groups,
     read_groups_simple,
+    scoped_group_responses,
 )
 from app.group_catalog.application import GroupCommands, GroupEditing
-from app.group_catalog.domain import GroupAllocationError, GroupAssigned, GroupDraft, GroupMissing
+from app.group_catalog.domain import (
+    GroupAllocationError,
+    GroupAssigned,
+    GroupCountScope,
+    GroupDetails,
+    GroupDraft,
+    GroupMemberScope,
+    GroupMissing,
+)
 from app.models.admin import AdminDetails
 from app.models.group import (
     BulkGroupsActionResponse,
@@ -31,7 +39,7 @@ from app.models.group import (
     GroupSubscriptionPage,
     RemoveGroupsResponse,
 )
-from app.operation.permissions import apply_group_access, is_scope_all
+from app.operation.permissions import PermissionDenied, apply_group_access, enforce_permission, is_scope_all
 from app.subscription.adapters.delivery_runtime import sync_subscriptions
 from app.utils import responses
 
@@ -69,6 +77,23 @@ def _may_read_group(admin: AdminDetails, group_id: int) -> bool:
     return allowed is None or group_id in allowed
 
 
+def _group_member_scope(admin: AdminDetails) -> GroupMemberScope:
+    try:
+        enforce_permission(admin, "subscriptions", "read")
+    except PermissionDenied:
+        return GroupMemberScope(GroupCountScope.unavailable)
+    if is_scope_all(admin, "subscriptions", "read"):
+        return GroupMemberScope(GroupCountScope.all)
+    if admin.id is not None:
+        return GroupMemberScope(GroupCountScope.own, admin.id)
+    return GroupMemberScope(GroupCountScope.unavailable)
+
+
+async def _group_response(db: AsyncSession, details: GroupDetails, admin: AdminDetails) -> GroupResponse:
+    response, = await scoped_group_responses(db, [details], _group_member_scope(admin))
+    return response
+
+
 async def _bulk_group_status(
     db: AsyncSession, bulk: BulkGroupSelection, admin: AdminDetails, *, disabled: bool,
 ) -> BulkGroupsActionResponse:
@@ -77,8 +102,8 @@ async def _bulk_group_status(
     store = SqlGroupCommands(db, sync_subscriptions)
     async with _group_request(db):
         changed = await GroupCommands(store).set_disabled(requested, allowed or [], is_disabled=disabled)
-    for details in changed:
-        emit_group_status(group_response(details), admin.username, disabled=disabled)
+    for group in await scoped_group_responses(db, changed, _group_member_scope(admin)):
+        emit_group_status(group, admin.username, disabled=disabled)
     return BulkGroupsActionResponse(groups=[entry.name for entry in changed], count=len(changed))
 
 
@@ -105,14 +130,14 @@ async def create_group(
     Returns:
         GroupResponse: The created group data with additional fields:
             - **id**: Unique identifier for the group
-            - **total_users**: Number of users in this group
+            - **total_users**: Subscription count for the returned count_scope
 
     Raises:
         401: Unauthorized - If not authenticated
         403: Forbidden - If not authorized admin
     """
     details = await _group_editor(db).create(_group_draft(new_group))
-    group = group_response(details)
+    group = await _group_response(db, details, admin)
     emit_group_creation(group, admin.username)
     return group
 
@@ -137,7 +162,7 @@ async def get_all_groups(
         - **name**: Group name
         - **inbound_tags**: List of allowed inbound tags
         - **is_disabled**: Group status
-        - **total_users**: Number of users in group
+        - **total_users**: Subscription count for the returned count_scope
     - **total**: Total count of groups
 
     Returns:
@@ -147,7 +172,7 @@ async def get_all_groups(
         401: Unauthorized - If not authenticated
     """
     query.ids = apply_group_access(admin, query.ids)
-    return await read_groups(db, query)
+    return await read_groups(db, query, _group_member_scope(admin))
 
 
 @router.get(
@@ -186,7 +211,7 @@ async def get_group(
     - **name**: Group name (3-64 chars, a-z, 0-9)
     - **inbound_tags**: List of allowed inbound tags
     - **is_disabled**: Group status
-    - **total_users**: Number of users in group
+    - **total_users**: Subscription count for the returned count_scope
 
     Returns:
         GroupResponse: The requested group data
@@ -196,7 +221,7 @@ async def get_group(
     """
     async with _group_request(db):
         details = await _group_editor(db).get(group_id, accessible=_may_read_group(admin, group_id))
-    return group_response(details)
+    return await _group_response(db, details, admin)
 
 
 @router.get(
@@ -214,9 +239,11 @@ async def group_subscriptions(
 ):
     async with _group_request(db):
         await _group_editor(db).get(group_id, accessible=_may_read_group(admin, group_id))
-    owner_id = None if is_scope_all(admin, "subscriptions", "read") else admin.id
+    audience = _group_member_scope(admin)
+    if audience.scope is GroupCountScope.unavailable:
+        raise HTTPException(403, "Permission denied: subscriptions.read")
     page = await group_subscription_page(
-        db, group_id, owner_id=owner_id, assigned=assigned, search=search, offset=offset, limit=limit,
+        db, group_id, owner_id=audience.owner_id, assigned=assigned, search=search, offset=offset, limit=limit,
     )
     return GroupSubscriptionPage(uuids=list(page.subscription_ids), total=page.total)
 
@@ -245,7 +272,7 @@ async def modify_group(
     Returns:
         GroupResponse: The modified group data with additional fields:
             - **id**: Unique identifier for the group
-            - **total_users**: Number of users in this group
+            - **total_users**: Subscription count for the returned count_scope
 
     Raises:
         401: Unauthorized - If not authenticated
@@ -256,7 +283,7 @@ async def modify_group(
         details = await _group_editor(db).modify(
             group_id, _group_draft(modified_group), accessible=_may_read_group(admin, group_id)
         )
-    group = group_response(details)
+    group = await _group_response(db, details, admin)
     emit_group_modification(group, admin.username)
     return group
 

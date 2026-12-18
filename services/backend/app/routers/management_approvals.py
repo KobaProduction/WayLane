@@ -53,7 +53,13 @@ class ReviewDecision(BaseModel):
 @router.get("")
 async def list_reviews(db: AsyncSession = Depends(get_db), _: AdminDetails = Depends(require_review_owner)):
     now = int(time.time())
-    return {"items": [receipt.view(now) for receipt in await SqlReviews(db).list(now)]}
+    store = SqlReviews(db)
+    listed = await store.list(now)
+    capacity = await store.owner_capacities(listed, now)
+    return {
+        "items": [receipt.view(now) for receipt in listed],
+        "capacity": [config.owner_view() for config in capacity],
+    }
 
 
 @router.get("/{proposal_id}")

@@ -86,7 +86,7 @@ async def _catalog(engine, monkeypatch):
         joined = filters + [("group_ids", str(group)) for group in groups]
         response = await client.get("/api/subscriptions", params=[*joined, ("limit", "1")])
         assert response.status_code == 200, response.text
-        assert response.json()["total"] == 2
+        assert response.json()["total"] == 2 and "owner_scope_id" not in response.json()
         row, = response.json()["items"]
         assert row["uuid"] == str(VISIBLE[1]) and row["used_traffic"] == 13
         second = (await client.get("/api/subscriptions", params=[*joined, ("limit", "1"), ("offset", "1")])).json()
@@ -103,6 +103,56 @@ async def _catalog(engine, monkeypatch):
         assert matching.status_code == 200 and matching.json()["total"] == 1
         assert (await client.get("/api/subscriptions/group-options")).status_code == 403
         assert (await client.get("/api/subscriptions", params={"uuid_search": "*"})).status_code == 422
+
+
+def _owner_reader(actor, *, subscription_scope: int, read_admins: bool):
+    return AdminDetails(id=actor.id, username=actor.username, role={
+        "id": actor.role.id,
+        "permissions": {"subscriptions": {"read": {"scope": subscription_scope}}, "admins": {"read": read_admins}},
+    })
+
+
+async def _owner_preview_request(sessions, actor, owner_id):
+    async with AsyncClient(transport=ASGITransport(app=_app(sessions, actor)), base_url="http://synthetic") as client:
+        return await client.get("/api/subscriptions", params={"owner_id": owner_id})
+
+
+async def _assert_owner_scope(sessions, actor, other_id):
+    own = await _owner_preview_request(sessions, actor, actor.id)
+    assert own.status_code == 200 and own.json()["total"] == len(VISIBLE)
+    assert own.json()["owner_scope_id"] == actor.id
+    admin_reader = _owner_reader(actor, subscription_scope=1, read_admins=True)
+    subscriptions_reader = _owner_reader(actor, subscription_scope=2, read_admins=False)
+    for reader in (actor, admin_reader, subscriptions_reader):
+        hidden = await _owner_preview_request(sessions, reader, other_id)
+        absent = await _owner_preview_request(sessions, reader, other_id + 1_000)
+        assert hidden.status_code == absent.status_code == 403
+        assert hidden.json() == absent.json()
+
+
+async def _assert_visible_owner_page(sessions, actor, other_id):
+    reader = _owner_reader(actor, subscription_scope=2, read_admins=True)
+    scoped = await _owner_preview_request(sessions, reader, other_id)
+    assert scoped.status_code == 200 and scoped.json()["total"] == 1
+    assert scoped.json()["owner_scope_id"] == other_id
+    row, = scoped.json()["items"]
+    assert row["uuid"] == str(OUTSIDE) and "admin_id" not in row and "owner_id" not in row
+    empty = await _owner_preview_request(sessions, reader, other_id + 1_000)
+    assert empty.status_code == 200 and empty.json()["items"] == []
+    assert empty.json()["owner_scope_id"] == other_id + 1_000
+    invalid = await _owner_preview_request(sessions, reader, 0)
+    assert invalid.status_code == 422
+
+
+async def _owner_preview(engine, monkeypatch):
+    await _create_all(engine)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    actor, _, _ = await _seed(sessions)
+    monkeypatch.setattr(subscriptions, "hwid_settings", AsyncMock(return_value=HWIDSettings()))
+    async with sessions() as db:
+        other_id = await db.scalar(select(Admin.id).where(Admin.username == "qa-other"))
+    await _assert_owner_scope(sessions, actor, other_id)
+    await _assert_visible_owner_page(sessions, actor, other_id)
 
 
 async def _host_order(engine, monkeypatch):
@@ -133,7 +183,7 @@ async def _host_order(engine, monkeypatch):
             assert [row.id for row in rows] == [a.id]
 
 
-@pytest.mark.parametrize("scenario", [_catalog, _host_order])
+@pytest.mark.parametrize("scenario", [_catalog, _host_order, _owner_preview])
 async def test_catalog_workflows_sqlite(tmp_path, monkeypatch, scenario):
     engine = create_async_engine("sqlite+aiosqlite:///" + str(tmp_path / "catalog-test.db"))
     try:
@@ -143,6 +193,6 @@ async def test_catalog_workflows_sqlite(tmp_path, monkeypatch, scenario):
 
 
 @pytest.mark.postgres
-@pytest.mark.parametrize("scenario", [_catalog, _host_order])
+@pytest.mark.parametrize("scenario", [_catalog, _host_order, _owner_preview])
 async def test_catalog_workflows_postgres(postgres_engine, monkeypatch, scenario):
     await scenario(postgres_engine, monkeypatch)

@@ -11,6 +11,7 @@ class RefreshCandidate:
     has_configuration: bool
     runtime_status: str
     action: str = ""
+    manual_sync_blocked: bool = False
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,8 @@ def refresh_generation(candidate: RefreshCandidate | None) -> int | None:
     if candidate.runtime_status == "stopped" or candidate.action == "stop":
         return None
     if candidate.runtime_status == "pending" and candidate.action in {"deploy", "update", "restart"}:
+        return None
+    if candidate.manual_sync_blocked:
         return None
     return candidate.generation + 1
 

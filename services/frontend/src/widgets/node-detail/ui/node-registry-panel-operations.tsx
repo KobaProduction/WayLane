@@ -124,10 +124,10 @@ export function NodeRegistryOperations({ node, detailTab, canApprove, canReconne
 }
 
 export function NodeRegistryConfirmations({ lifecycle, t }: { lifecycle: RegistryLifecycle; t: RegistryTranslate }) {
-  const { releaseConfirmation, setReleaseConfirmation, releaseBusy, confirmNodeLifecycle, registryConfirmation, setRegistryConfirmation, registryBusy, confirmRegistryDelete } = lifecycle
+  const { releaseConfirmation, clearReleaseConfirmation, releaseBusy, confirmNodeLifecycle, registryConfirmation, setRegistryConfirmation, registryBusy, confirmRegistryDelete } = lifecycle
   return (
     <>
-    <AlertDialog open={releaseConfirmation !== null} onOpenChange={open => { if (!open) setReleaseConfirmation(null) }}>
+    <AlertDialog open={releaseConfirmation !== null} onOpenChange={open => { if (!open) clearReleaseConfirmation() }}>
       <AlertDialogContent><AlertDialogHeader>
         <AlertDialogTitle>{t('nodes.workspace.' + (releaseConfirmation?.action === 'update' ? 'confirmUpdate' : 'confirmReconnect'))}</AlertDialogTitle>
         <AlertDialogDescription>{t('nodes.workspace.' + (releaseConfirmation?.action === 'update' ? 'updateWarning' : 'reconnectWarning'))}</AlertDialogDescription>

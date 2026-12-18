@@ -48,6 +48,7 @@ export const ToggleAdminStatusModal = ({ admin, isOpen, onClose, onConfirm }: { 
                 }),
               }}
             />
+            {' '}{t('adminSubscriptionPreview.accountStatusHint')}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

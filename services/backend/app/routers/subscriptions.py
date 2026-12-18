@@ -107,6 +107,7 @@ class SubscriptionPage(BaseModel):
     total: int
     limit: int
     offset: int
+    owner_scope_id: int | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class SubscriptionEntitlementChange(BaseModel):
@@ -374,6 +375,14 @@ def _catalog_groups(admin: AdminDetails, groups: list[int] | None) -> tuple[int,
     return tuple(groups if allowed is None else allowed)
 
 
+def _catalog_owner(admin: AdminDetails, owner_id: int | None) -> int | None:
+    if owner_id is None or owner_id == admin.id:
+        return owner_id
+    if not is_scope_all(admin, "subscriptions", "read") or not is_scope_all(admin, "admins", "read"):
+        raise HTTPException(403, "Administrator subscription preview is outside the read scope")
+    return owner_id
+
+
 @router.get("", response_model=SubscriptionPage)
 async def list_subscriptions(
     limit: int = Query(default=30, ge=1, le=100),
@@ -382,14 +391,19 @@ async def list_subscriptions(
     technical_status: SubscriptionStatus | None = None,
     sort: CatalogOrder = CatalogOrder.newest,
     group_ids: Annotated[list[Annotated[int, Field(gt=0)]] | None, Query(max_length=100)] = None,
+    owner_id: Annotated[int | None, Query(ge=1, le=2_147_483_647)] = None,
     db: AsyncSession = Depends(get_db),
     admin: AdminDetails = Depends(require_permission("subscriptions", "read")),
 ):
     filters = CatalogFilter(
         uuid_search, _catalog_groups(admin, group_ids), technical_status.value if technical_status else None, sort,
+        owner_id=_catalog_owner(admin, owner_id),
     )
     rows, total = await read_catalog(db, _scoped_statement(admin), filters, limit=limit, offset=offset)
-    return SubscriptionPage(items=[await _summary(row) for row in rows], total=total, limit=limit, offset=offset)
+    return SubscriptionPage(
+        items=[await _summary(row) for row in rows], total=total, limit=limit, offset=offset,
+        owner_scope_id=filters.owner_id,
+    )
 
 
 async def require_core_usage_key(

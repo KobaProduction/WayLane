@@ -42,3 +42,36 @@ test document. Verify canonical HTTPS metadata and the unauthorized challenge,
 then inspect that synthetic document only. Check both frontend and backend
 build identities. Do not enable MCP on DEV, or use live subscriptions or
 nodes, merely to reproduce the local browser scenario.
+
+### Disabled ingress proof on a disposable local frontend and backend
+
+Run the paired-build checker with both expected full SHAs and the
+`--mcp-disabled-local` flag only against an already prepared isolated
+`http://127.0.0.1:<port>` ingress. The flag is not an authorized DEV probe.
+The checker first exercises the ordinary read-only build-info endpoints. It
+then sends an empty unauthenticated POST to exactly `/mcp` and an unauthenticated
+GET to exactly `/.well-known/oauth-protected-resource/mcp`. Both must return a
+direct backend JSON 404 with `Cache-Control: no-store`. A login redirect, HTML
+fallback, exposed discovery response or missing cache policy leaves the check
+unverified. Requests never follow redirects and never use an environment
+proxy for loopback. The fixture tests are synthetic and use only loopback.
+
+```sh
+python scripts/check-deployed-pair.py "$LOCAL_INGRESS" \
+  --backend "$EXPECTED_BACKEND_SHA" --frontend "$EXPECTED_FRONTEND_SHA" --mcp-disabled-local
+```
+
+This checks route wiring and the disabled state, not SDK authentication,
+proposal handling or live traffic. The separate SDK/browser fixture covers
+the authorized synthetic flow.
+
+## Approval capacity versus retained history
+
+The owner queue shows separate active and retained counts only for the
+configurations present in its bounded result. Expired and decided proposals
+consume retention, not the active count. Per-agent limits and the existing
+generic agent rejection are unchanged; capacity does not expose per-agent
+counts or additional configuration identifiers. Do not silently purge
+receipts to unblock a capped queue. Separating storage for retained receipts
+requires an approved audit and retention policy; old receipts must remain
+addressable for replay and recovery.

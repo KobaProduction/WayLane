@@ -31,7 +31,24 @@ func (d *xrayCoreDriver) ApplyDesired(ctx context.Context, envelope *controlEnve
 	defer d.mu.Unlock()
 	desired, err := controlDesiredFromPayload(envelope.Payload)
 	if err != nil {
+		if envelope.Operation == xraySubscriptionSync {
+			return xraySyncError(xraySyncInvalid), nil
+		}
 		return coreApplyResult{}, err
+	}
+	if envelope.Operation == xraySubscriptionSync || desired.Action == xraySubscriptionSync {
+		if envelope.Operation != xraySubscriptionSync || desired.Action != xraySubscriptionSync ||
+			uint64(desired.Generation) != envelope.Generation {
+			return xraySyncError(xraySyncInvalid), nil
+		}
+		local, err := readXrayState(d.stateDir)
+		if err != nil {
+			return coreApplyResult{}, err
+		}
+		return d.applySubscriptionSync(ctx, local, desired)
+	}
+	if desired.ManagedInboundTags != nil {
+		return coreApplyResult{}, errors.New("unexpected Xray subscription sync tags")
 	}
 	if uint64(desired.Generation) != envelope.Generation {
 		return coreApplyResult{}, errors.New("desired generation mismatch")

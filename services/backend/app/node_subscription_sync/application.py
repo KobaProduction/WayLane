@@ -1,7 +1,19 @@
 """Choose and enqueue at most one generation per authorized locked target."""
 
-from .domain import ReconcileConflict
-from .ports import ReconcileStore
+from datetime import datetime
+
+from .domain import (
+    ManualQueued,
+    ManualReadiness,
+    ManualSyncConfirmationRequired,
+    ManualSyncConflict,
+    ManualSyncRequest,
+    ReconcileConflict,
+    Target,
+    manual_readiness,
+    prepare_manual_sync,
+)
+from .ports import ManualSyncStore, ReconcileStore
 
 
 async def enqueue_changes(store: ReconcileStore, *, commit: bool, max_targets: int) -> int:
@@ -13,11 +25,40 @@ async def enqueue_changes(store: ReconcileStore, *, commit: bool, max_targets: i
     targets = await store.lock_targets(max_targets + 1)
     if len(targets) > max_targets:
         raise ReconcileConflict("Too many Nodes for one subscription reconcile")
-    for current in targets:
+    count, deferred = await _stage_automatic_targets(store, targets)
+    if (count or deferred) and commit:
+        await store.commit()
+    return count
+
+
+async def _stage_automatic_targets(store: ReconcileStore, targets: list[Target]) -> tuple[int, bool]:
+    deferred = [current.node for current in targets if current.manual_sync_unsettled()]
+    if deferred:
+        await store.defer_manual(deferred)
+    applicable = [current for current in targets if not current.manual_sync_unsettled()]
+    for current in applicable:
         if not await store.compare_and_enqueue(current, current.next_action()):
             # A partial batch must never escape, even when the caller owns the transaction.
             await store.rollback()
             raise ReconcileConflict("Concurrent subscription reconcile; retry with current state")
-    if targets and commit:
-        await store.commit()
-    return len(targets)
+    return len(applicable), bool(deferred)
+
+
+async def read_manual_sync(store: ManualSyncStore, node: str, now: datetime) -> ManualReadiness:
+    return manual_readiness(node, await store.current(node), now)
+
+
+async def queue_manual_sync(
+    store: ManualSyncStore, node: str, request: ManualSyncRequest, now: datetime,
+) -> ManualQueued:
+    if not request.confirmed:
+        raise ManualSyncConfirmationRequired("Confirm synchronization for this Node and generation")
+    try:
+        receipt = prepare_manual_sync(node, await store.current(node, lock=True), request, now)
+        if not await store.queue(node, request.expected_generation, now):
+            raise ManualSyncConflict("Xray state changed while queuing subscription synchronization")
+    except ManualSyncConflict:
+        await store.rollback()
+        raise
+    await store.commit()
+    return receipt

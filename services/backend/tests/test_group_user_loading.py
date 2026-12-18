@@ -39,7 +39,7 @@ from app.db.models import (
 from app.group_catalog import adapters as group_store
 from app.group_catalog.adapters import load_selected_members
 from app.models.admin import AdminDetails, AdminRoleData
-from app.models.group import BulkGroupSelection, GroupListQuery, GroupResponse
+from app.models.group import BulkGroupSelection, GroupListQuery
 from app.models.proxy import ShadowsocksMethods
 from app.models.subscription_models import BulkSubscription, BulkSubscriptionsProxy, SubscriptionListQuery
 from app.operator_context.adapters import BaseOperation, OperatorType
@@ -132,7 +132,7 @@ async def test_get_group_counts_users_in_sql_without_loading_them(db_session):
     groups, total = await get_group(db_session, GroupListQuery())
 
     assert total == 3
-    assert {g.name: GroupResponse.model_validate(g).total_users for g in groups} == {
+    assert {g.name: g.total_users for g in groups} == {
         "big": USERS,
         "other": (USERS + 1) // 2,
         "empty": 0,
@@ -179,7 +179,7 @@ async def test_get_group_by_id_and_load_group_attrs_do_not_load_users(db_session
     group_id = (await db_session.execute(select(Group.id).where(Group.name == "big"))).scalar_one()
 
     group = await get_group_by_id(db_session, group_id)
-    assert GroupResponse.model_validate(group).total_users == USERS
+    assert group.total_users == USERS
     assert "subscriptions" in sa_inspect(group).unloaded
 
     await load_group_attrs(db_session, group)

@@ -135,7 +135,7 @@ class SQLAgentExchange:
     async def previous_report(self, node):
         fields = node_agent_xray_desired.c
         row = (await self.db.execute(select(fields.generation, fields.applied_generation).where(
-            fields.node_uuid == node,
+            fields.node_uuid == node, fields.action != "sync_users",
         ))).one_or_none()
         return (row.generation, row.applied_generation) if row is not None else None
 

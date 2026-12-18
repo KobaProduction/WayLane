@@ -4,12 +4,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.admin_access.adapters.role_reconciliation import schedule_role_users_block_sync
+from app.admin_access.adapters.role_reconciliation import wake_committed_role_refreshes
 from app.admin_access.adapters.roles import SQLRoles
 from app.admin_access.application.roles import Roles
 from app.admin_access.domain.roles import Failure, RoleFailure
 from app.db import AsyncSession, get_db
-from app.db.models import AdminStatus
 from app.models.admin import AdminDetails
 from app.models.admin_role import (
     AdminRoleCreate,
@@ -153,7 +152,7 @@ async def _modify_role(
     async with _lifecycle(db) as (roles, store):
         role, changed = await roles.modify(role_id, data.model_dump(exclude_unset=True))
         if changed:
-            schedule_role_users_block_sync(role.id, [AdminStatus(status) for status in changed])
+            wake_committed_role_refreshes()
         response = store.view(role.id)
     logger.info(f'Role "{role.name}" modified by admin "{admin.username}"')
     asyncio.create_task(notification.modify_admin_role(response, admin.username))

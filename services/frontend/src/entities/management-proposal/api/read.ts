@@ -8,10 +8,15 @@ export type Proposal = {
   current: Grace; proposed: Grace; applied_revision: number | null
 }
 
+export type ProposalCapacity = {
+  config_id: string; active: number; active_limit: number; retained: number; retained_limit: number
+  actor_retained_limit: number
+}
+
 const path = '/api/management-approvals'
 
 export function listProposals(signal: AbortSignal) {
-  return $fetch<{ items: Proposal[] }>(path, { signal, retry: 0 })
+  return $fetch<{ items: Proposal[]; capacity?: ProposalCapacity[] }>(path, { signal, retry: 0 })
 }
 export function readProposal(id: string) {
   return $fetch<Proposal>(path + '/' + encodeURIComponent(id), { retry: 0 })

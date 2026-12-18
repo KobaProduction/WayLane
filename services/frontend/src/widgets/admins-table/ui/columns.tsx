@@ -1,5 +1,6 @@
 import { ColumnDef, Row, Table } from '@tanstack/react-table'
 import { ChevronDown, MoreVertical, Pen, Power, PowerOff, RefreshCw, Trash2, Ticket, UserRound, UserRoundKey } from 'lucide-react'
+import { AdminSubscriptionPreviewMenuItem } from './admin-subscription-preview-menu-item'
 import { Button } from '@/shared/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu'
 import { AdminStatusBadge, getAdminStatus, type AdminDetails } from '@/entities/administrator'
@@ -13,6 +14,7 @@ interface ColumnSetupProps {
   handleSort: (column: string) => void
   filters: { sort?: string }
   currentAdminUsername?: string
+  canPreviewSubscriptions: (id: number | null | undefined) => boolean
   onEdit?: (admin: AdminDetails) => void
   onDelete?: (admin: AdminDetails) => void
   toggleStatus?: (admin: AdminDetails) => void
@@ -140,8 +142,13 @@ function AdminUsedTrafficCell({ admin }: { admin: AdminDetails }) {
 function adminStatusActions(admin: AdminDetails, options: ColumnSetupProps) {
   const owner = isOwner(admin)
   const canChangeStatus = !owner && admin.username !== options.currentAdminUsername && !!options.toggleStatus
-  const nonDestructiveActionCount = Number(!!options.onEdit) + Number(!!options.onResetUsage) + Number(canChangeStatus)
+  const nonDestructiveActionCount = Number(!!options.onEdit) + Number(!!options.onResetUsage) + Number(canChangeStatus) +
+    Number(subscriptionPreviewTarget(admin, options) !== null)
   return { canChangeStatus, nonDestructiveActionCount, canDeleteAdmin: !owner && admin.username !== options.currentAdminUsername && !!options.onDelete }
+}
+
+function subscriptionPreviewTarget(admin: AdminDetails, options: ColumnSetupProps) {
+  return admin.id && options.canPreviewSubscriptions(admin.id) ? admin.id : null
 }
 
 function DesktopAdminMenu({ admin, options }: { admin: AdminDetails; options: ColumnSetupProps }) {
@@ -153,11 +160,12 @@ function DesktopAdminMenu({ admin, options }: { admin: AdminDetails; options: Co
     <div className="flex items-center justify-center gap-2">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button type="button" variant="ghost" size="icon">
+          <Button type="button" variant="ghost" size="icon" aria-label={t('adminSubscriptionPreview.actions', { name: admin.username })}>
             <MoreVertical className="h-4 w-4" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
+          <AdminSubscriptionPreviewMenuItem adminId={subscriptionPreviewTarget(admin, options)} />
           {onEdit && (
             <DropdownMenuItem
               onSelect={e => {
@@ -179,7 +187,7 @@ function DesktopAdminMenu({ admin, options }: { admin: AdminDetails; options: Co
               }}
             >
               <RefreshCw className="mr-2 h-4 w-4" />
-              {t('admins.reset')}
+              {t('adminSubscriptionPreview.accountsReset')}
             </DropdownMenuItem>
           )}
           {canChangeStatus && toggleStatus && (
@@ -191,7 +199,7 @@ function DesktopAdminMenu({ admin, options }: { admin: AdminDetails; options: Co
               }}
             >
               {isDisabled ? <Power className="mr-2 h-4 w-4" /> : <PowerOff className="mr-2 h-4 w-4" />}
-              {isDisabled ? t('enable') : t('disable')}
+              {t(isDisabled ? 'adminSubscriptionPreview.accountsEnable' : 'adminSubscriptionPreview.accountsDisable')}
             </DropdownMenuItem>
           )}
           {canDeleteAdmin && (
@@ -206,7 +214,7 @@ function DesktopAdminMenu({ admin, options }: { admin: AdminDetails; options: Co
                 }}
               >
                 <Trash2 className="mr-2 h-4 w-4" />
-                {t('delete')}
+                {t('adminSubscriptionPreview.accountsDelete')}
               </DropdownMenuItem>
             </>
           )}

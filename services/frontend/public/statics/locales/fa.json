@@ -2,7 +2,7 @@
   "workersHealth": {"title":"وضعیت سرویس‌های پس‌زمینه","subtitle":"وضعیت زمان‌بند و تازه‌بودن داده‌های گره‌ها","toggle":"نمایش یا پنهان‌کردن جزئیات","scheduler":"زمان‌بند","node":"داده‌های گره‌ها","error":"دریافت وضعیت سرویس‌های پس‌زمینه ممکن نشد.","retry":"تلاش دوباره","natsDisabled":"NATS غیرفعال است. بررسی وضعیت زمان‌بند در دسترس نیست.","status":{"healthy":"سالم","running":"در حال اجرا","available":"در دسترس","degraded":"عملکرد محدود","warning":"هشدار","unavailable":"در دسترس نیست","error":"خطا","down":"از دسترس خارج","disabled":"غیرفعال","partial":"تا حدی فعال","unknown":"نامشخص"}},
   "catalogFeedback": {"loadError": "بارگیری فهرست انجام نشد.", "retry": "تلاش دوباره", "permissionLoadFailed": "مجوزهای مدیر بارگیری نشدند. تغییری در کلید اعمال نشده است."},
   "subscriptionBrowse": {"uuid": "شناسه اشتراک", "order": "مرتب‌سازی", "traffic": "مصرف / محدودیت", "groups": "فیلتر بر اساس گروه", "groupsSummary": "گروه‌های انتخاب‌شده: {{count}}", "reset": "پاک کردن فیلترها", "filters": "فیلترهای اشتراک", "unknown": "داده‌ای موجود نیست", "trafficPair": "مصرف: {{used}}. محدودیت: {{limit}}", "orders": {"-created_at": "جدیدترین ابتدا", "created_at": "قدیمی‌ترین ابتدا", "expire_at": "نزدیک‌ترین انقضا", "-expire_at": "دورترین انقضا", "used_traffic": "کمترین مصرف", "-used_traffic": "بیشترین مصرف"}},
-  "managementReview": {
+  "managementReview": {"capacityTitle":"ظرفیت صف پیشنهادها","capacityNote":"فقط پیکربندی‌های همین فهرست. موارد نگهداری‌شده شامل پیشنهادهای پایان‌یافته و منقضی هستند؛ مشاهده، تاریخچه را حذف نمی‌کند. هر عامل می‌تواند حداکثر {{actorLimit}} پیشنهاد برای هر پیکربندی نگه دارد.","capacityCounts":"فعال {{active}}/{{activeLimit}}، نگهداری‌شده {{retained}}/{{retainedLimit}}",
     "disabled": "مدیریت MCP روی این سرور غیرفعال است.",
     "title": "پیشنهادهای MCP",
     "back": "بازگشت به پیکربندی‌ها",
@@ -67,6 +67,12 @@
     "invalid": "یک نام وارد کنید، ۲ تا ۳۲ میزبان را انتخاب کنید و فاصلهٔ بررسی معتبری بنویسید."
   },
   "trafficHistory": {
+    "nodeResourceAvailability": "تاریخچهٔ پردازنده و حافظه در دسترس نیست. مقادیر از آخرین گزارش دستگاه‌اند؛ تعداد هسته‌ها نشان‌دهندهٔ بار پردازنده نیست.",
+    "nodeLogicalCores": "هسته‌های منطقی",
+    "nodeMemoryAvailable": "حافظهٔ در دسترس",
+    "nodeMemoryTotal": "کل حافظه",
+    "nodeMachineReportReceived": "زمان دریافت گزارش منابع در پنل",
+    "nodeLastHeartbeat": "آخرین سیگنال اتصال",
     "archivePointsNote": "نقطه‌ها فقط بازه‌های گزارش‌شده به وقت UTC را نشان می‌دهند؛ بازه‌های بدون داده پر نمی‌شوند.",
     "archiveChartLimit": "نمودار: {{shown}} مجموعه با بیشترین حجم از میان {{count}} مجموعه. برای دیدن بقیه، انتخاب را محدود کنید.",
     "archiveComparison": "ترافیک اندازه‌گیری‌شده به تفکیک گره",
@@ -87,6 +93,8 @@
   "groupCatalog": {
     "management": "مدیریت گروه‌های اشتراک",
     "subscriptionCount": "اشتراک‌ها",
+    "subscriptionCountVisible": "قابل مشاهده",
+    "subscriptionCountUnavailable": "تعداد اشتراک‌ها در دسترس نیست",
     "status": {
       "unknown": "نامشخص",
       "active": "فعال",
@@ -2394,9 +2402,11 @@
     "loadingReleases": "در حال بارگذاری نسخه‌ها..."
   },
   "nodes": {
+    "subscriptionSync": {"title":"همگام‌سازی اشتراک‌ها","description":"اشتراک‌های مدیریت‌شده توسط WayLane را برای این گره به‌روز می‌کند، بدون راه‌اندازی مجدد یا اتصال دوبارهٔ گره.","action":"همگام‌سازی اشتراک‌ها","refresh":"تازه‌سازی وضعیت همگام‌سازی","loading":"در حال دریافت وضعیت همگام‌سازی…","submitting":"در حال ارسال درخواست تأییدشده…","queued":"درخواست در صف قرار گرفت. گره هنوز اعمال تغییرات را تأیید نکرده است.","alreadyCurrent":"گره آخرین همگام‌سازی اشتراک‌ها را تأیید کرده است.","unsupported":"همگام‌سازی اشتراک‌ها برای این گره یا هسته در دسترس نیست.","needsRefresh":"گره یا نمایه تغییر کرده است. وضعیت را تازه‌سازی و دوباره تأیید کنید.","applied":"گره اعمال تغییرات اشتراک‌ها را تأیید کرد.","unknownResult":"نتیجه تأیید نشد. پیش از تلاش دوباره وضعیت را تازه‌سازی کنید.","unavailable":"دریافت وضعیت همگام‌سازی اشتراک‌ها ممکن نبود.","node":"گره","engine":"هسته","profile":"نمایه","generation":"نسل","confirmTitle":"اشتراک‌های این گره همگام‌سازی شوند؟","confirmDescription":"WayLane فقط اشتراک‌های مدیریت‌شدهٔ گره و نمایهٔ مشخص‌شده را به‌روز می‌کند.","confirm":"تأیید همگام‌سازی","cancel":"لغو","localProfile":"پیکربندی اجرایی بدون پیوند","failed":"گره خطایی در همگام‌سازی اشتراک‌ها گزارش کرد."},
     "workspace": {"cores":"هسته‌های VPN","settings":"تنظیمات","coresHint":"هسته‌های مستقل سرور. وضعیت از آخرین گزارش است، نه آزمون زنده ترافیک.","refresh":"به‌روزرسانی","core":"هسته","protocols":"پروتکل‌ها","state":"وضعیت","reportedAt":"آخرین گزارش","action":"عملیات","loading":"بارگیری…","unavailable":"داده در دسترس نیست","notConfigured":"تنظیم نشده","unsupported":"نیاز به ارتقا","reportedRunning":"در حال اجرا طبق گزارش","pending":"در حال اعمال","stopped":"متوقف","error":"خطا","unknown":"نامشخص","manage":"تنظیم","wireguardSettings":"زیرشبکه‌های WireGuard","checkedAt":"زمان بررسی","serverInfo":"منابع سرور","cpu":"هسته‌های CPU","memory":"حافظه","load":"میانگین بار (۱ دقیقه)","coreConfiguration":"تنظیم هسته","updates":"به‌روزرسانی‌ها","imageRegistry":"مخزن ایمیج","registration":"ثبت","registrationMode":"روش ثبت","reportedVersion":"نسخه گزارش‌شده نرم‌افزار","confirmUpdate":"نرم‌افزار نود به‌روزرسانی شود؟","updateWarning":"فقط نود داخلی جایگزین می‌شود. Agent و هسته‌ها نصب می‌مانند. ارتباط موقتاً قطع می‌شود؛ امکان بازگشت وجود دارد.","confirmReconnect":"نود دوباره متصل شود؟","reconnectWarning":"اتصال مدیریتی جدید بدون راه‌اندازی مجدد Agent، Node و هسته‌ها.","confirmRegistryDelete":"تنظیمات مخزن حذف شود؟","listHint":"مدیریت سرورها، هسته‌های VPN و به‌روزرسانی‌ها. وضعیت اتصال بر اساس آخرین بررسی است.","connectionLabel":"اتصال","connection":{"recent":"پاسخ اخیر","stale":"بدون پاسخ تازه","unknown":"بررسی نشده"}},
     "eventTable": {"table":"تاریخچه رویدادها","time":"زمان","event":"رویداد","core":"هسته","result":"نتیجه","details":"جزئیات","eventCode":"کد رویداد","statusCode":"کد نتیجه","generation":"نسل","recent":"تغییرات اخیر","fullHistory":"رویدادهای اخیر","noChanges":"در تاریخچه بارگیری‌شده تغییری نیست.","previewHint":"حداکثر ۵ نتیجه متفاوت از ۵۰ رویداد اخیر؛ دفتر رویداد فقط رویدادهای اخیر را نشان می‌دهد.","server":"بازگشت به سرور","window":"حداکثر ۵۰۰ رویداد اخیر · موارد فیلترشده","pageSize":"ردیف در صفحه","categoryLabel":"نوع رویداد","selectServer":"انتخاب سرور","nodeId":"شناسه UUID نود","nodeIdHint":"برای باز کردن دفتر رویداد، UUID نود را وارد کنید. نقش شما اجازه مرور فهرست نودها را ندارد.","nodeIdInvalid":"یک UUID معتبر وارد کنید.","noServers":"هیچ نودی ثبت نشده است.","serverUnavailable":"سرور در دسترس نیست. از فهرست سرور انتخاب کنید.","coreNotRunning":"تنظیمات اتصال پس از راه‌اندازی و تأیید هسته در دسترس است.","traffic":"ترافیک و تاریخچه","kind":{"connected":"اتصال","disconnected":"قطع اتصال","approved":"ثبت تأیید شد","revoked":"ثبت لغو شد","desired_queued":"فرمان در صف","xray_result":"نتیجه تنظیمات","awg_result":"نتیجه تنظیمات","blazecore_result":"نتیجه تنظیمات","node_error":"خطای نود"},"status":{"running":"اجرا طبق گزارش","stopped":"متوقف","pending":"در انتظار","error":"خطا","requires_restart":"نیاز به راه‌اندازی مجدد","accepted":"پذیرفته شد","connected":"متصل","disconnected":"قطع اتصال"},"category":{"changes":"تغییرات","all":"همه رویدادها","connection":"اتصال‌ها","errors":"خطاها"}},
     "infrastructure": {
+      "blazeReconciliation": {"title":"مقایسهٔ گزارش BlazeCore","description":"وضعیت درخواستی با آخرین گزارش گره مقایسه می‌شود؛ این بخش گره را تغییر نمی‌دهد یا همگام نمی‌کند.","runtime":"نسل هسته","profile":"بازبینی پروفایل","desired":"درخواستی","applied":"اعمال‌شده طبق گزارش","unconfigured":"پیکربندی نشده","pending":"در انتظار گزارش","confirmed":"مطابق آخرین گزارش","mismatch":"متفاوت با وضعیت درخواستی","error":"خطا گزارش شده","unknown":"اعمال شدن تأیید نشده"},
       "newBlankDraft": "پیش‌نویس خالی جدید",
       "newBlankDraftHint": "یک سند خالی و جداگانهٔ BlazeCore ساخته می‌شود. سند اصلی و انتساب آن به گره‌ها تغییر نخواهد کرد.","removalCheck":"در حال بررسی انتساب گره‌ها…","removalCheckFailed":"بررسی انتساب‌ها ناموفق بود. حذف امکان‌پذیر نیست.","removalRequiresNodeRead":"برای بررسی انتساب‌ها پیش از حذف، مجوز مشاهدهٔ گره‌ها لازم است.","removalAssigned":"این پیکربندی به گره‌های زیر اختصاص یافته است. پیش از حذف، انتساب‌ها را بررسی و پروفایل را جایگزین کنید. هیچ گرهی تغییر نکرده است.","removalUnassigned":"هیچ گرهی از این پیکربندی استفاده نمی‌کند. فقط همین نسخهٔ ذخیره‌شده حذف می‌شود.","legacyCleanupUnavailable":"بایگانی امکان حذف یا تبدیل این رکوردها با بررسی نسخه را ندارد. تغییری اعمال نمی‌شود.","catalogEngineNav":"انواع پیکربندی هسته","legacyCores":"قدیمی و پشتیبانی‌نشده","legacyCoresDescription":"WayLane برای این نوع‌های ذخیره‌شده ویرایشگر ندارد. فقط فراداده نمایش داده می‌شود.","legacyCoresEmpty":"پیکربندی پشتیبانی‌نشده‌ای وجود ندارد","legacyCoresLoadFailed":"بارگیری پیکربندی‌های پشتیبانی‌نشده ناموفق بود","legacyDocumentUnsupported":"سند قدیمی: ویرایش در JSON v1 ممکن نیست","legacyDocumentReadOnly":"در اینجا فقط می‌توانید این سند قدیمی را مشاهده کنید","catalogDocumentV1":"JSON v1","title":"زیرساخت","configurations":"تنظیمات VPN","configurationsHint":"تنظیمات ذخیره‌شده VPN؛ نمونه‌های در حال اجرا در صفحه سرور مدیریت می‌شوند.","networks":"منابع شبکه","invitations":"دعوت‌نامه‌های سرور","invitationsHint":"ثبت سرورهای جدید و سیاست تأیید آن‌ها.","registries":"مخازن ایمیج","registriesHint":"دسترسی مشترک به ایمیج نود؛ تنظیمات اختصاصی در صفحه سرور هستند.","approval":"تأیید","refresh":"به‌روزرسانی","registryScope":"دامنه و الزامات","registryChangeWarning":"دسترسی مشترک GHCR برای سرورهای بدون اعتبارنامه اختصاصی تغییر می‌کند؛ کانتینرهای فعال راه‌اندازی مجدد نمی‌شوند.","createConfiguration":"ایجاد پیکربندی","configurationType":"نوع","configurationTypeUnknown":"مشخص نشده","configurationActions":"عملیات برای {{name}}","configurationLoadError":"بارگیری پیکربندی‌های VPN ناموفق بود. دوباره تلاش کنید.","configurationEmpty":"هنوز پیکربندی VPN ذخیره نشده است.","configurationNoMatches":"هیچ پیکربندی مطابق جستجو یافت نشد.","configurationMissing":"این پیکربندی دیگر در فهرست نیست. ویرایشگر را بدون ذخیره ببندید."},
     "blazecore": {
@@ -5420,5 +5430,47 @@
   "settings.general.loadFailed": "بارگیری تنظیمات عمومی ناموفق بود.",
   "settings.general.nodeManagement.title": "گره‌های مستقل",
   "settings.general.nodeManagement.description": "راه‌اندازی مجدد، پیکربندی Xray و وضعیت اتصال WSS را برای هر گره جداگانه مدیریت کنید. فرمانی برای اتصال مجدد همهٔ سرورها وجود ندارد.",
-  "settings.general.nodeManagement.openRegistry": "باز کردن فهرست گره‌ها"
+  "settings.general.nodeManagement.openRegistry": "باز کردن فهرست گره‌ها",
+  "adminSubscriptionPreview": {
+    "title": "اشتراک‌های مدیر",
+    "description": "فقط خواندنی است. اقدام‌های مربوط به حساب جدا هستند. برای مدیریت اشتراک‌ها از فهرست عادی با مجوزهای فعلی خود استفاده کنید.",
+    "target": "حساب مدیر شمارهٔ {{id}}",
+    "navigation": "پیمایش پیش‌نمایش اشتراک‌ها",
+    "backToAdmins": "بازگشت به مدیران",
+    "openCatalog": "باز کردن فهرست اشتراک‌ها",
+    "empty": "هیچ اشتراک قابل مشاهده‌ای برای این حساب وجود ندارد.",
+    "unavailable": "این پیش‌نمایش در محدودهٔ خواندن شما در دسترس نیست.",
+    "view": "مشاهدهٔ اشتراک‌ها (فقط خواندنی)",
+    "actions": "اقدام‌های حساب مدیر «{{name}}»",
+    "accountsDelete": "حذف حساب‌های مدیران",
+    "accountsReset": "بازنشانی مصرف مدیران",
+    "accountsEnable": "فعال کردن حساب‌های مدیران",
+    "accountsDisable": "غیرفعال کردن حساب‌های مدیران",
+    "accountStatusHint": "این اقدام وضعیت حساب مدیر را تغییر می‌دهد. دسترسی VPN اشتراک‌های او ممکن است به سیاست نقش مدیر بستگی داشته باشد."
+  },
+  "nodeReleaseOperation": {
+    "notLoaded": "وضعیت عملیات هنوز بارگیری نشده است.",
+    "idle": "هنوز عملیاتی انجام نشده است.",
+    "status": {
+      "pending": "در انتظار اجرا",
+      "queued": "در صف",
+      "running": "در حال اجرا",
+      "succeeded": "طبق گزارش، عملیات تکمیل شد",
+      "failed": "عملیات با خطا پایان یافت",
+      "rolledBack": "طبق گزارش، بازگشت به نسخهٔ قبلی انجام شد"
+    },
+    "action": {
+      "update": "به‌روزرسانی نرم‌افزار",
+      "reconnect": "اتصال دوباره",
+      "generic": "عملیات گره"
+    },
+    "phase": "مرحله: {{phase}}",
+    "progressLabel": "پیشرفت مرحله‌های عملیات گره",
+    "progressValue": "{{percent}} از مراحل تکمیل شده است",
+    "details": "جزئیات عملیات",
+    "generation": "نسل {{generation}}",
+    "targetImage": "هدف: {{image}}",
+    "previousImage": "ایمیج قبلی: {{image}}",
+    "errorCode": "کد خطا: {{code}}"
+  }
 }

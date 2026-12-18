@@ -3,8 +3,25 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { useAdmin } from '@/entities/administrator'
 import { Button } from '@/shared/ui/button'
-import { listProposals, useReviewCapability } from '@/entities/management-proposal'
+import { listProposals, useReviewCapability, type ProposalCapacity } from '@/entities/management-proposal'
 import { ProposalCard } from '@/features/review-management-proposal'
+
+function CapacityDetails({ capacity }: { capacity: ProposalCapacity[] }) {
+  const { t } = useTranslation()
+  const [first] = capacity
+  if (!first) return null
+  return <details className="space-y-2 rounded border p-3 text-sm">
+    <summary className="cursor-pointer font-medium">{t('managementReview.capacityTitle')}</summary>
+    <p className="text-muted-foreground">{t('managementReview.capacityNote', { actorLimit: first.actor_retained_limit })}</p>
+    <ul className="space-y-1">
+      {capacity.map(row => <li key={row.config_id} className="break-all">
+        <code>{row.config_id}</code>{' '}{t('managementReview.capacityCounts', {
+          active: row.active, activeLimit: row.active_limit, retained: row.retained, retainedLimit: row.retained_limit,
+        })}
+      </li>)}
+    </ul>
+  </details>
+}
 
 function OwnerReviews() {
   const { t } = useTranslation()
@@ -17,6 +34,7 @@ function OwnerReviews() {
     {query.isLoading && <p role="status">{t('managementReview.loading')}</p>}
     {query.isError && <p role="alert">{t('managementReview.loadError')}</p>}
     {!query.isError && query.data?.items.length === 0 && <p>{t('managementReview.empty')}</p>}
+    {!query.isError && query.data?.capacity && <CapacityDetails capacity={query.data.capacity} />}
     {!query.isError && query.data?.items.map(proposal =>
       <ProposalCard key={proposal.proposal_id} proposal={proposal} />)}
   </main>

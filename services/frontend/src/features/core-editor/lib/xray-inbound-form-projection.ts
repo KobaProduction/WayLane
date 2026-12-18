@@ -121,7 +121,7 @@ function inboundSniffingFormValues(row: Inbound) {
   }
 }
 
-function inboundTunnelFormValues(row: Inbound) {
+export function inboundTunnelFormValues(row: Inbound) {
   if (!isTunnelInboundProtocol(row.protocol)) {
     return {
       tunnelRewriteAddress: '',
@@ -183,7 +183,7 @@ function inboundBasicFormValues(row: Inbound, mode: 'manual' | 'preset') {
   }
 }
 
-function inboundTunFormValues(row: Inbound) {
+export function inboundTunFormValues(row: Inbound) {
   const value = row.protocol === 'tun' ? row as { name?: unknown; mtu?: unknown } : undefined
   return {
     tunName: typeof value?.name === 'string' ? String(value.name) : '',
@@ -191,7 +191,7 @@ function inboundTunFormValues(row: Inbound) {
   }
 }
 
-function inboundWireguardFormValues(row: Inbound, current: { mtu: string; reserved: string } | undefined) {
+export function inboundWireguardFormValues(row: Inbound, current: { mtu: string; reserved: string } | undefined) {
   const texts = wireguardInboundFormTexts(row, current)
   const secretKey = row.protocol === 'wireguard' ? (row as { secretKey?: unknown }).secretKey : undefined
   return {
@@ -201,15 +201,22 @@ function inboundWireguardFormValues(row: Inbound, current: { mtu: string; reserv
   }
 }
 
-function hydrateSecurityFormFields(next: Partial<InboundDialogFormValues>, row: Inbound, caps: InboundFormCapabilities): void {
+type InboundFormFieldValue = { name: string; value: string }
+
+export function inboundSecurityReseedValues(row: Inbound, caps: InboundFormCapabilities): InboundFormFieldValue[] {
   const security = getInboundSecurityRecord(row)
   const type = security?.type
-  if (!security || typeof type !== 'string') return
-  for (const key of getInboundSecurityFieldOrder(caps, type)) {
+  if (!security || typeof type !== 'string') return []
+  return getInboundSecurityFieldOrder(caps, type).flatMap(key => {
     const def = getInboundSecurityFieldDefinition(caps, type, key)
-    if (def) next[securityFieldName(key)] = outboundSettingToString(security[key], def)
-  }
-  if (type !== 'tls' || !security.echSockopt) return
+    return def ? [{ name: securityFieldName(key), value: outboundSettingToString(security[key], def) }] : []
+  })
+}
+
+function hydrateSecurityFormFields(next: Partial<InboundDialogFormValues>, row: Inbound, caps: InboundFormCapabilities): void {
+  for (const { name, value } of inboundSecurityReseedValues(row, caps)) next[name] = value
+  const security = getInboundSecurityRecord(row)
+  if (security?.type !== 'tls' || !security.echSockopt) return
   const ech = security.echSockopt as Record<string, unknown>
   const values = { echServerKeys: ech.serverKeys, echConfigList: ech.configList, echForceQuery: ech.forceQuery }
   for (const [key, value] of Object.entries(values)) {
@@ -217,28 +224,45 @@ function hydrateSecurityFormFields(next: Partial<InboundDialogFormValues>, row: 
   }
 }
 
+/** Receives read access to an existing draft, never the concrete form or a setter. */
 type TransportHydration = {
   mode: 'add' | 'edit'
   readDraftValue: (key: string) => string | undefined
   caps: InboundFormCapabilities
 }
 
-function hydrateTransportFormFields(next: Partial<InboundDialogFormValues>, row: Inbound, context: TransportHydration): void {
-  const type = 'transport' in row && row.transport ? row.transport.type : null
-  if (!type) return
-  const { caps, readDraftValue, mode } = context
-  const transport = getInboundTransportRecord(row)
-  for (const key of caps.transportSettingsFieldOrderByType[type] ?? []) {
-    const def = caps.transportSettingsFieldDefinitions[type]?.[key]
-    if (!def) continue
-    const name = transportFieldName(key)
-    if (mode === 'add' && isJsonRawMessageField(def)) {
-      const current = readDraftValue(name)
-      next[name] = typeof current === 'string' && current.trim() !== '' ? current : ''
-    } else {
-      next[name] = outboundSettingToString(readInboundTransportField(transport, type, key), def)
-    }
+type InboundTransportFieldValue = InboundFormFieldValue & { preserveDraft: boolean }
+
+function projectTransportField(
+  transport: Record<string, unknown>, type: string, key: string, context: TransportHydration,
+): InboundTransportFieldValue | undefined {
+  const definition = context.caps.transportSettingsFieldDefinitions[type]?.[key]
+  if (!definition) return undefined
+  const name = transportFieldName(key)
+  if (context.mode === 'add' && isJsonRawMessageField(definition)) {
+    const current = context.readDraftValue(name)
+    if (typeof current === 'string' && current.trim() !== '') return { name, value: current, preserveDraft: true }
+    return { name, value: '', preserveDraft: false }
   }
+  const value = outboundSettingToString(readInboundTransportField(transport, type, key), definition)
+  return { name, value, preserveDraft: false }
+}
+
+/** Reset copies an in-progress raw value into the snapshot; reseeding skips touching that control. */
+export function inboundTransportReseedValues(row: Inbound, context: TransportHydration): InboundTransportFieldValue[] {
+  const transport = getInboundTransportRecord(row)
+  const type = transport?.type
+  if (!transport || typeof type !== 'string' || type === '') return []
+  const fields: InboundTransportFieldValue[] = []
+  for (const key of context.caps.transportSettingsFieldOrderByType[type] ?? []) {
+    const field = projectTransportField(transport, type, key, context)
+    if (field) fields.push(field)
+  }
+  return fields
+}
+
+function hydrateTransportFormFields(next: Partial<InboundDialogFormValues>, row: Inbound, context: TransportHydration): void {
+  for (const { name, value } of inboundTransportReseedValues(row, context)) next[name] = value
 }
 
 function readWireguardDraft(readDraftValue: TransportHydration['readDraftValue']) {

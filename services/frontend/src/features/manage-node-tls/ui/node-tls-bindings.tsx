@@ -2,21 +2,7 @@ import { Link } from 'react-router'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 
-export type AgentTLSBinding = {
-  inbound_tag: string
-  preset_id: string
-  preset_name: string
-  revision: number
-  fingerprint_sha256: string
-  not_after: string
-}
-
-export type TLSPresetSummary = {
-  id: string
-  name: string
-  revision: number
-  fingerprint_sha256: string
-}
+import type { AgentTLSBinding, TLSPresetSummary } from '../model/node-tls-binding'
 
 type Props = {
   bindings: AgentTLSBinding[]

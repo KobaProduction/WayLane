@@ -1,5 +1,5 @@
 """Lifecycle operations; notifications and node dispatch follow a committed result."""
-from app.admin_access.domain.roles import Failure, Role, RoleFailure
+from app.admin_access.domain.roles import DisconnectStatus, Failure, Role, RoleFailure, RoleRefreshImpact
 from app.admin_access.ports import RoleStore
 
 
@@ -22,11 +22,15 @@ class Roles:
     async def create(self, fields: dict) -> Role:
         return await self.store.create(fields)
 
-    async def modify(self, role_id: int, fields: dict) -> tuple[Role, tuple[str, ...]]:
-        before = await self.get(role_id)
+    async def modify(self, role_id: int, fields: dict) -> tuple[Role, tuple[DisconnectStatus, ...]]:
+        before = await self.store.lock_for_update(role_id)
+        if before is None:
+            raise RoleFailure(Failure.MISSING, "Role not found")
         before.allow_update()
         updated = await self.store.update(role_id, fields)
-        return updated, before.disconnect.changed(updated.disconnect)
+        changed = before.disconnect.changed(updated.disconnect)
+        await self.store.commit_update(RoleRefreshImpact(role_id, changed) if changed else None)
+        return updated, changed
 
     async def delete(self, role_id: int) -> Role:
         role = await self.get(role_id)

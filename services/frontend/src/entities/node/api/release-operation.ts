@@ -37,6 +37,19 @@ export async function readNodeReleaseOperation(uuid: string) {
   return decodeNodeReleaseSnapshot(uuid, await $fetch<unknown>(nodeOperationUrl(uuid)))
 }
 
-export function sendNodeReleaseOperation(intent: NodeOperationIntent) {
-  return $fetch(nodeOperationUrl(intent.uuid), { method: 'POST', body: nodeOperationRequestBody(intent), retry: 0 })
+export function decodeNodeReleaseReceipt(intent: NodeOperationIntent, value: unknown): NodeReleaseOperation {
+  const snapshot = decodeNodeReleaseSnapshot(intent.uuid, value)
+  const expectedImage = intent.action === 'update' ? intent.image : null
+  if (snapshot.action !== intent.action || snapshot.generation !== intent.expectedGeneration + 1 ||
+      snapshot.status !== 'pending' || !snapshot.operation_id || snapshot.image !== expectedImage) {
+    throw new Error('Постановка операции в очередь не подтверждена')
+  }
+  return snapshot
+}
+
+export async function sendNodeReleaseOperation(intent: NodeOperationIntent) {
+  const result = await $fetch<unknown>(nodeOperationUrl(intent.uuid), {
+    method: 'POST', body: nodeOperationRequestBody(intent), retry: 0,
+  })
+  return decodeNodeReleaseReceipt(intent, result)
 }

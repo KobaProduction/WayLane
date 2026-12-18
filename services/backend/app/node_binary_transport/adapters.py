@@ -57,6 +57,7 @@ from app.db.models import (
     node_agent_registrations,
     node_agent_xray_desired,
 )
+from app.db.node_machine_metrics import stored_machine_metrics
 from app.db.tls import tls_presets
 from app.models.blazecore_profile import BlazeProfileResult
 from app.models.node_telemetry import Heartbeat
@@ -64,13 +65,20 @@ from app.node_core_results.adapters import SQLResultStore
 from app.node_core_results.application import accept_result
 from app.node_core_results.domain import CoreResult
 from app.node_enrollment.domain import classic_hostname_adoption
+from app.node_subscription_sync.domain import MANUAL_SYNC_ACTION, MANUAL_SYNC_CAPABILITY
 from app.observability.operations import emit
+from app.xray_admission_projection.adapters import MAX_MANAGED_INBOUNDS, managed_inbound_tags
 from app.xray_control.domain import AgentDesired
 from app.xray_control.ports import AgentExchange
 
 PROTOCOL_VERSION = 1
 MAX_BINARY_FRAME = 2_000_000
 CORE_ID = "xray/default"
+_XRAY_SYNC_CAPABILITIES = frozenset({"xray.protobuf.binary", MANUAL_SYNC_CAPABILITY})
+_XRAY_SYNC_ERRORS = frozenset({
+    "xray_sync_invalid", "xray_sync_stale", "xray_sync_not_live",
+    "xray_sync_unconfirmed", "xray_sync_failed",
+})
 _DOCUMENT_CAPABILITIES = frozenset({BLAZE_DOCUMENT_CAPABILITY, BLAZE_SWAP_CAPABILITY})
 logger = logging.getLogger(__name__)
 
@@ -179,6 +187,7 @@ class AgentBinarySession:
         self._report_xray_state = True
         self._last_xray_state = None
         self._last_sent_generation = 0
+        self._last_sent_xray_sync = 0
         self._xray_preparation_retry_generation: int | None = None
         self._reset_blaze_and_awg_delivery()
         self._last_sent_operation_generation = 0
@@ -287,7 +296,8 @@ class AgentBinarySession:
             "last_seen_at": datetime.now(UTC),
         }
         if body.machine_metrics:
-            changes["machine_metrics"] = body.machine_metrics.model_dump()
+            metrics = body.machine_metrics.model_dump()
+            changes["machine_metrics"] = stored_machine_metrics(metrics, changes["last_seen_at"])
             adoption = classic_hostname_adoption(self.node_uuid, body.machine_metrics.hostname)
             if adoption is not None:
                 # Test the expected name in the write so a concurrent operator rename wins.
@@ -445,12 +455,29 @@ class AgentBinarySession:
     async def _receive_result(self, message: pb.Envelope) -> None:
         self._validate_core_result(message)
         core = {CORE_ID: "xray", "awg/default": "awg", BLAZE_CORE_ID: "blazecore"}[message.core_id]
-        result = CoreResult(self.node_uuid, core, message.core_id, message.generation, message.status, message.error_code)
+        if message.operation == MANUAL_SYNC_ACTION and not self._matches_manual_xray_report(message):
+            await self._send_result_ack(message, core, "stale")
+            return
+        error = self._core_error_code(message)
+        result = CoreResult(self.node_uuid, core, message.core_id, message.generation, message.status,
+                            error, message.operation)
         async with SessionLocal() as db:
             if not await accept_result(SQLResultStore(db), result):
                 await self._send_result_ack(message, core, "stale")
                 return
         await self._send_result_ack(message, core, "accepted")
+
+    def _matches_manual_xray_report(self, message: pb.Envelope) -> bool:
+        return (message.core_id == CORE_ID and _XRAY_SYNC_CAPABILITIES <= self._session_capabilities
+                and message.generation == self._last_sent_xray_sync
+                and message.status in {"running", "error", "requires_restart"}
+                and not (message.status == "running" and message.error_code))
+
+    @staticmethod
+    def _core_error_code(message: pb.Envelope) -> str:
+        if message.operation != MANUAL_SYNC_ACTION or message.status == "running":
+            return message.error_code
+        return message.error_code if message.error_code in _XRAY_SYNC_ERRORS else "xray_sync_failed"
 
     async def _send_result_ack(self, message: pb.Envelope, core: str, status: str) -> None:
         outcome = "stale" if status == "stale" else message.status
@@ -767,11 +794,20 @@ class AgentBinarySession:
         retrying = generation == self._xray_preparation_retry_generation
         if not retrying:
             self._xray_preparation_retry_generation = None
-        if xray and generation > self._last_sent_generation:
+        if self._may_publish_xray(xray, generation):
             await self._publish_xray(db, xray, generation, retrying)
+
+    def _may_publish_xray(self, xray, generation: int) -> bool:
+        if xray is None or generation <= self._last_sent_generation:
+            return False
+        return xray["action"] != MANUAL_SYNC_ACTION or (
+            xray["runtime_status"] == "pending" and _XRAY_SYNC_CAPABILITIES <= self._session_capabilities
+        )
 
     async def _prepare_xray_desired(self, db, xray) -> dict:
         exchange = self._xray_exchange(db)
+        if xray["action"] == MANUAL_SYNC_ACTION:
+            return await self._prepare_manual_xray_desired(db, xray, exchange)
         desired = AgentDesired(
             xray["generation"], xray["applied_generation"], xray["action"], xray["image_version"],
             xray["region"], xray["source_core_id"], xray["config"],
@@ -781,6 +817,25 @@ class AgentBinarySession:
             "configured": True, "generation": xray["generation"], "applied_generation": xray["applied_generation"],
             "action": xray["action"], "image_version": xray["image_version"], "region": xray["region"] or "",
             "config": runtime_config, "tls_certificates": await exchange.certificates(self.node_uuid),
+        }
+
+    async def _prepare_manual_xray_desired(self, db, xray, exchange: AgentExchange) -> dict:
+        from app.xray_resources.adapters import materialize_node_xray_config
+
+        tags = sorted(await managed_inbound_tags(db, self.node_uuid))
+        if not 1 <= len(tags) <= MAX_MANAGED_INBOUNDS or not all(tag.strip() for tag in tags):
+            raise ValueError("Managed Xray subscription sync has no valid inbound scope")
+        applied = xray["applied_generation"]
+        if applied <= 0 or xray["generation"] != applied + 1:
+            raise ValueError("Managed Xray subscription sync has no exact running baseline")
+        config = await materialize_node_xray_config(db, self.node_uuid, xray, managed_tags=tags)
+        if config is None:
+            raise ValueError("Managed Xray subscription sync has no configuration")
+        return {
+            "configured": True, "generation": xray["generation"], "applied_generation": applied,
+            "action": MANUAL_SYNC_ACTION, "image_version": xray["image_version"], "region": xray["region"] or "",
+            "config": config, "tls_certificates": await exchange.certificates(self.node_uuid),
+            "managed_inbound_tags": tags,
         }
 
     async def _record_xray_preparation_failure(self, db, xray, generation, retrying, exc) -> bool:
@@ -794,7 +849,9 @@ class AgentBinarySession:
         if not retrying and _retryable_xray_preparation_error(exc, dialect):
             self._xray_preparation_retry_generation = generation
             return True
-        changed = await SQLResultStore(db).fail_xray_preparation(self.node_uuid, generation, xray["runtime_status"])
+        changed = await SQLResultStore(db).fail_xray_preparation(
+            self.node_uuid, generation, xray["runtime_status"], manual_sync=xray["action"] == MANUAL_SYNC_ACTION,
+        )
         if changed:
             await db.commit()
             emit("node.xray.delivery", node_uuid=self.node_uuid, generation=generation, outcome="prepare_failed")
@@ -810,20 +867,42 @@ class AgentBinarySession:
         except Exception as exc:
             retry_later = await self._record_xray_preparation_failure(db, xray, generation, retrying, exc)
         else:
-            frame = new_message("desired", self.node_uuid, core_id=CORE_ID, generation=generation,
-                                operation=xray["action"], payload=prepared)
-            if retrying:
-                # Release this read transaction before rechecking authorization and generation.
-                await db.rollback()
-                if not await self._xray_retry_is_current(generation, xray["action"]):
-                    frame = None
+            frame = await self._ready_xray_frame(db, generation, xray["action"], prepared, retrying)
+        manual = xray["action"] == MANUAL_SYNC_ACTION
         if frame is not None:
+            if manual:
+                self._last_sent_xray_sync = generation
             await self.outgoing.put(frame)
-        if not retry_later:
+            emit("node.xray.delivery", node_uuid=self.node_uuid, generation=generation, outcome="queued")
+        if not retry_later and (not manual or frame is not None):
             self._last_sent_generation = generation
             self._xray_preparation_retry_generation = None
-        if frame is not None:
-            emit("node.xray.delivery", node_uuid=self.node_uuid, generation=generation, outcome="queued")
+
+    async def _ready_xray_frame(self, db, generation, action, prepared, retrying):
+        if retrying or action == MANUAL_SYNC_ACTION:
+            # Release the hydration transaction before checking current identity and scope.
+            await db.rollback()
+            if action == MANUAL_SYNC_ACTION:
+                if not await self._manual_xray_is_current(generation, prepared):
+                    return None
+            elif not await self._xray_retry_is_current(generation, action):
+                return None
+        return new_message("desired", self.node_uuid, core_id=CORE_ID, generation=generation,
+                           operation=action, payload=prepared)
+
+    async def _manual_xray_is_current(self, generation: int, prepared: dict) -> bool:
+        fields = node_agent_xray_desired.c
+        async with SessionLocal() as db:
+            current = (await db.execute(select(
+                fields.generation, fields.applied_generation, fields.action, fields.runtime_status,
+            ).where(fields.node_uuid == self.node_uuid))).one_or_none()
+            if current is None or tuple(current) != (generation, prepared["applied_generation"],
+                                                     MANUAL_SYNC_ACTION, "pending"):
+                return False
+            if sorted(await managed_inbound_tags(db, self.node_uuid)) != prepared["managed_inbound_tags"]:
+                return False
+        await check_agent(self.node_uuid, self._secret)
+        return _XRAY_SYNC_CAPABILITIES <= self._session_capabilities
 
     def _should_publish_operation(self, operation) -> bool:
         if operation is None or operation["status"] not in {"pending", "queued", "running"}:

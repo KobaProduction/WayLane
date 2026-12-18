@@ -2,7 +2,7 @@
   "workersHealth": {"title":"Workers Health","subtitle":"Scheduler status and recent node telemetry","toggle":"Toggle details","scheduler":"Scheduler","node":"Node telemetry","error":"Unable to load worker health.","retry":"Retry","natsDisabled":"NATS is disabled. Scheduler health checks are unavailable.","status":{"healthy":"Healthy","running":"Running","available":"Available","degraded":"Degraded","warning":"Warning","unavailable":"Unavailable","error":"Error","down":"Down","disabled":"Disabled","partial":"Partly active","unknown":"Unknown"}},
   "catalogFeedback": {"loadError": "Could not load the catalog.", "retry": "Retry", "permissionLoadFailed": "The administrator permissions could not be loaded. This key has not been changed."},
   "subscriptionBrowse": {"uuid": "Subscription ID", "order": "Sort by", "traffic": "Used / limit", "groups": "Filter by groups", "groupsSummary": "Groups selected: {{count}}", "reset": "Clear filters", "filters": "Subscription filters", "unknown": "Unavailable", "trafficPair": "Used: {{used}}. Limit: {{limit}}", "orders": {"-created_at": "Newest first", "created_at": "Oldest first", "expire_at": "Earliest expiry", "-expire_at": "Latest expiry", "used_traffic": "Lowest usage", "-used_traffic": "Highest usage"}},
-  "managementReview": {
+  "managementReview": {"capacityTitle":"Proposal capacity","capacityNote":"Only configurations shown here. Retained includes completed and expired proposals; reviewing them does not erase history. A single agent can retain at most {{actorLimit}} proposals per configuration.","capacityCounts":"Active {{active}}/{{activeLimit}}, retained {{retained}}/{{retainedLimit}}",
     "disabled": "MCP management is disabled on this server.",
     "title": "MCP proposals",
     "back": "Back to configurations",
@@ -66,6 +66,12 @@
     "invalid": "Enter a name, select 2–32 hosts, and use a valid probe interval."
   },
   "trafficHistory": {
+    "nodeResourceAvailability": "CPU/RAM history is unavailable. These resource values come only from the last machine report; CPU shows logical cores, not load.",
+    "nodeLogicalCores": "Logical cores",
+    "nodeMemoryAvailable": "RAM available",
+    "nodeMemoryTotal": "Total RAM",
+    "nodeMachineReportReceived": "Machine report received by panel",
+    "nodeLastHeartbeat": "Last heartbeat",
     "archivePointsNote": "Dots show reported UTC intervals only; missing intervals are not filled.",
     "archiveChartLimit": "Chart: {{shown}} highest observed series out of {{count}}. Narrow the selection to see other series.",
     "archiveComparison": "Observed traffic by node",
@@ -167,6 +173,8 @@
     "subscriptionSearchHint": "Search by all or part of the subscription UUID.",
     "management": "Manage subscription groups",
     "subscriptionCount": "Subscriptions",
+    "subscriptionCountVisible": "visible",
+    "subscriptionCountUnavailable": "Subscription count unavailable",
     "status": {
       "unknown": "Unknown",
       "active": "Active",
@@ -335,9 +343,11 @@
   "alltime": "All time",
   "today": "Today",
   "nodes": {
+    "subscriptionSync": {"title":"Subscription sync","description":"Reconcile subscriptions managed by WayLane for this node. This does not reconnect or restart the node.","action":"Sync subscriptions","refresh":"Refresh sync status","loading":"Reading the current sync status…","submitting":"Submitting the confirmed sync…","queued":"Sync queued. The node has not confirmed application yet.","alreadyCurrent":"The node has already acknowledged its latest subscription sync.","unsupported":"Subscription sync is not available for this node or engine.","needsRefresh":"The node or profile changed. Refresh its status and confirm again.","applied":"The node confirmed applying the subscription sync.","unknownResult":"The outcome could not be confirmed. Refresh the status before trying again.","unavailable":"Could not read the node’s subscription sync status.","node":"Node","engine":"Engine","profile":"Profile","generation":"Generation","confirmTitle":"Sync subscriptions on this node?","confirmDescription":"WayLane will reconcile managed subscriptions only for this exact node and profile.","confirm":"Confirm sync","cancel":"Cancel","localProfile":"Unlinked runtime configuration","failed":"The node reported a subscription sync failure."},
     "workspace": {"cores":"VPN cores","settings":"Settings","coresHint":"Independent cores on this server. State reflects the last report, not a live VPN traffic test.","refresh":"Refresh","core":"Core","protocols":"Protocols","state":"State","reportedAt":"Last report","action":"Action","loading":"Loading…","unavailable":"Unavailable","notConfigured":"Not configured","unsupported":"Update required","reportedRunning":"Reported running","pending":"Applying","stopped":"Stopped","error":"Error","unknown":"Unknown","manage":"Configure","wireguardSettings":"WireGuard subnets","checkedAt":"Checked at","serverInfo":"Server resources","cpu":"CPU cores","memory":"Memory","load":"Load average (1 min)","coreConfiguration":"Core configuration","updates":"Updates","imageRegistry":"Image registry","registration":"Registration","registrationMode":"Registration mode","reportedVersion":"Reported software version","confirmUpdate":"Update node software?","updateWarning":"Only the inner Node is replaced. Agent and VPN cores remain installed. The management connection briefly reconnects; rollback is possible.","confirmReconnect":"Reconnect node?","reconnectWarning":"Request a management connection without restarting Agent, Node or VPN cores.","confirmRegistryDelete":"Remove image registry settings?","listHint":"Manage servers, VPN cores and updates. Connection reflects the last check.","connectionLabel":"Connection","connection":{"recent":"Responded recently","stale":"No recent response","unknown":"Not checked"}},
     "eventTable": {"table":"Event history","time":"Time","event":"Event","core":"Core","result":"Result","details":"Details","eventCode":"Event code","statusCode":"Result code","generation":"Generation","recent":"Recent changes","fullHistory":"Recent events","noChanges":"No changes in the loaded history.","previewHint":"Up to 5 distinct results from the latest 50 events; the event journal shows a limited recent window.","server":"Back to server","window":"Latest 500 events (maximum) · filtered records","pageSize":"Rows per page","categoryLabel":"Event type","selectServer":"Select server","nodeId":"Node UUID","nodeIdHint":"Enter the node UUID to open its event journal. Your role cannot browse the node inventory.","nodeIdInvalid":"Enter a valid node UUID.","noServers":"No nodes are registered.","serverUnavailable":"The requested server is unavailable. Select a server from the list.","coreNotRunning":"Connection settings become available after the core is started and confirmed.","traffic":"Traffic and history","kind":{"connected":"Connected","disconnected":"Disconnected","approved":"Registration approved","revoked":"Registration revoked","desired_queued":"Command queued","xray_result":"Configuration result","awg_result":"Configuration result","blazecore_result":"Configuration result","node_error":"Node error"},"status":{"running":"Reported running","stopped":"Stopped","pending":"Pending","error":"Error","requires_restart":"Restart required","accepted":"Accepted","connected":"Connected","disconnected":"Disconnected"},"category":{"changes":"Changes","all":"All events","connection":"Connections","errors":"Errors"}},
     "infrastructure": {
+      "blazeReconciliation": {"title":"BlazeCore report comparison","description":"Compares desired state with the last Node report; this view does not change or resync the node.","runtime":"Core generation","profile":"Profile revision","desired":"Desired","applied":"Applied per report","unconfigured":"Not configured","pending":"Waiting for a report","confirmed":"Matches the last report","mismatch":"Does not match desired state","error":"Error reported","unknown":"Application not confirmed"},
       "newBlankDraft": "New blank draft",
       "newBlankDraftHint": "Creates a separate blank BlazeCore document. The original and its node assignments stay unchanged.",
       "removalCheck": "Checking node assignments…",
@@ -5602,5 +5612,47 @@
   "nodes.onboardingNodeId": "Node ID: {{uuid}}",
   "settings.general.nodeManagement.title": "Autonomous nodes",
   "settings.general.nodeManagement.description": "Manage restarts, Xray configuration and the WSS connection for each node separately. There is no global command to reconnect all servers.",
-  "settings.general.nodeManagement.openRegistry": "Open node registry"
+  "settings.general.nodeManagement.openRegistry": "Open node registry",
+  "adminSubscriptionPreview": {
+    "title": "Administrator subscriptions",
+    "description": "Read-only view. Account actions are separate. To manage subscriptions, use the standard catalogue with your existing permissions.",
+    "target": "Administrator account #{{id}}",
+    "navigation": "Subscription preview navigation",
+    "backToAdmins": "Back to administrators",
+    "openCatalog": "Open subscription catalogue",
+    "empty": "No subscriptions are visible for this account.",
+    "unavailable": "This subscription preview is not available in your read scope.",
+    "view": "View subscriptions (read-only)",
+    "actions": "Administrator account actions for {{name}}",
+    "accountsDelete": "Delete administrator accounts",
+    "accountsReset": "Reset administrator usage",
+    "accountsEnable": "Enable administrator accounts",
+    "accountsDisable": "Disable administrator accounts",
+    "accountStatusHint": "This changes the administrator account status. Subscription VPN access may depend on the administrator role’s policy."
+  },
+  "nodeReleaseOperation": {
+    "notLoaded": "Operation status has not been loaded yet.",
+    "idle": "No operations have been performed yet.",
+    "status": {
+      "pending": "Awaiting execution",
+      "queued": "Queued",
+      "running": "In progress",
+      "succeeded": "Reported complete",
+      "failed": "Operation failed",
+      "rolledBack": "Rollback reported complete"
+    },
+    "action": {
+      "update": "Software update",
+      "reconnect": "Reconnect",
+      "generic": "Node operation"
+    },
+    "phase": "Stage: {{phase}}",
+    "progressLabel": "Node operation stage progress",
+    "progressValue": "{{percent}} of stages completed",
+    "details": "Operation details",
+    "generation": "generation {{generation}}",
+    "targetImage": "Target: {{image}}",
+    "previousImage": "Previous image: {{image}}",
+    "errorCode": "Error code: {{code}}"
+  }
 }

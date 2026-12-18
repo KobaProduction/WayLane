@@ -33,7 +33,6 @@ from app.db.base import begin_immediate_if_sqlite
 from app.db.compiles_types import DateDiff
 from app.db.models import (
     Admin,
-    AdminStatus,
     DataLimitResetStrategy,
     Group,
     NextPlan,
@@ -366,45 +365,9 @@ async def get_admin_subscriptions_for_node_sync(
     statuses: Sequence[SubscriptionStatus] | None = None,
 ) -> list[Subscription]:
     """Load an admin's users for node dispatch, without response-only fields or history."""
-    return await _get_subscriptions_for_node_sync(db, Subscription.admin_id == admin_id, statuses=statuses)
-
-
-async def get_role_subscriptions_for_node_sync(
-    db: AsyncSession,
-    role_id: int,
-    admin_statuses: Sequence[AdminStatus],
-    *,
-    after_subscription_uuid: UUID | None = None,
-    limit: int = 500,
-) -> list[Subscription]:
-    """Load one UUID-ordered batch of Core-authorized subscriptions of affected admins."""
-    admin_ids = select(Admin.id).where(Admin.role_id == role_id, Admin.status.in_(admin_statuses))
-    return await _get_subscriptions_for_node_sync(
-        db,
-        Subscription.admin_id.in_(admin_ids),
-        statuses=[SubscriptionStatus.active, SubscriptionStatus.on_hold],
-        after_subscription_uuid=after_subscription_uuid,
-        limit=limit,
-    )
-
-
-async def _get_subscriptions_for_node_sync(
-    db: AsyncSession,
-    admin_filter: ColumnElement[bool],
-    *,
-    statuses: Sequence[SubscriptionStatus] | None = None,
-    after_subscription_uuid: UUID | None = None,
-    limit: int | None = None,
-) -> list[Subscription]:
-    """Load node-dispatch state, optionally as a UUID-ordered page."""
-    stmt = _node_subscription_select(admin_filter)
+    stmt = _node_subscription_select(Subscription.admin_id == admin_id)
     if statuses is not None:
         stmt = stmt.where(Subscription.status.in_(statuses))
-    if limit is not None:
-        # A null cursor starts from the first UUID on SQLite and PostgreSQL.
-        if after_subscription_uuid is not None:
-            stmt = stmt.where(Subscription.uuid > after_subscription_uuid)
-        stmt = stmt.order_by(Subscription.uuid).limit(limit)
     return list((await db.scalars(stmt)).all())
 
 

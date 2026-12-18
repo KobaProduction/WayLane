@@ -47,6 +47,7 @@ from .node_oci_settings_http import (
     save_node_registry,
     select_default_registry,
 )
+from .node_subscription_sync_http import router as manual_subscription_sync_router
 from .node_xray_http import agent_report, desired_change as xray_desired_change, editor_deploy, xray_agent, xray_control
 from .node_xray_resources_http import tls_binding, xray_certificates, xray_resources
 
@@ -828,3 +829,6 @@ async def agent_xray_report(
     await valid_agent(db, body.node_uuid, x_node_secret)
     with xray_agent(db) as service:
         return await service.report(agent_report(body))
+
+
+node_registry_router.include_router(manual_subscription_sync_router)

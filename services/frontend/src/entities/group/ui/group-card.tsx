@@ -4,6 +4,7 @@ import { GroupResponse } from '@/shared/api/generated'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/shared/lib/utils'
 import { GroupStatus } from './group-status'
+import { GroupSubscriptionCount } from './group-subscription-count'
 
 interface Props {
   group: GroupResponse
@@ -14,7 +15,7 @@ interface Props {
 }
 
 export function GroupCard({ group, onEdit, selectionControl, actions, selected = false }: Props) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   return (
     <Card
       className={cn('group relative px-4 py-5 transition-colors', onEdit && 'hover:bg-accent cursor-pointer', selected && 'border-primary/50 bg-accent/30')}
@@ -34,7 +35,7 @@ export function GroupCard({ group, onEdit, selectionControl, actions, selected =
               </div>
               <div className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-3 text-sm">
                 <GroupStatus disabled={group.is_disabled} />
-                <span>{t('groupCatalog.subscriptionCount')}: {(group.total_users ?? 0).toLocaleString(i18n.resolvedLanguage)}</span>
+                <span>{t('groupCatalog.subscriptionCount')}: <GroupSubscriptionCount group={group} /></span>
               </div>
             </div>
           {actions}

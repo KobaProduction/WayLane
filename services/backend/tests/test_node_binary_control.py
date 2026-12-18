@@ -1,7 +1,8 @@
 """Binary WebSocket Node control regressions (no secrets logged)."""
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from sqlite3 import SQLITE_BUSY, SQLITE_ERROR, SQLITE_LOCKED, OperationalError as SQLiteOperationalError
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI, HTTPException
@@ -12,8 +13,15 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from starlette.websockets import WebSocketDisconnect
 
 from app.db.base import Base
-from app.db.models import node_agent_registrations, node_agent_xray_desired
+from app.db.models import (
+    node_agent_events,
+    node_agent_registrations,
+    node_agent_xray_desired,
+    node_agent_xray_managed_inbounds,
+)
+from app.db.node_machine_metrics import read_machine_metrics
 from app.node_binary_transport import adapters as control
+from app.node_subscription_sync.domain import MANUAL_SYNC_ACTION, MANUAL_SYNC_CAPABILITY
 from app.routers.node_control_ws import router as ws_router
 
 NODE_UUID="0192b532-184f-41bc-9952-78e15b14cc55"
@@ -338,10 +346,13 @@ def test_wss_injected_xray_exchange_preserves_generation_and_sanitizes_failure(r
 
 
 
-def test_classic_node_uses_host_machine_name_only_when_not_customized(runtime):
+def test_classic_node_uses_host_machine_name_only_when_not_customized(runtime, monkeypatch):
     node, factory = runtime
+    now = datetime(2026, 12, 18, 10, tzinfo=UTC)
+    monkeypatch.setattr(control, "datetime", SimpleNamespace(now=lambda _tz: now))
 
     async def check():
+        nonlocal now
         async with factory() as db:
             await db.execute(
                 node_agent_registrations.update()
@@ -367,12 +378,14 @@ def test_classic_node_uses_host_machine_name_only_when_not_customized(runtime):
                 .where(node_agent_registrations.c.node_uuid == node)
             )).mappings().one()
             assert stored["display_name"] == "eu-test-host-01"
+            assert read_machine_metrics(stored["machine_metrics"]) == (machine, now)
             await db.execute(
                 node_agent_registrations.update()
                 .where(node_agent_registrations.c.node_uuid == node)
                 .values(display_name="Operator's name")
             )
             await db.commit()
+        now += timedelta(seconds=16)
         machine["hostname"] = "new-machine-host"
         await session.receive(control.new_message("telemetry", node, payload={
             "node_version": "0.1.0", "capabilities": [], "machine_metrics": machine
@@ -380,6 +393,14 @@ def test_classic_node_uses_host_machine_name_only_when_not_customized(runtime):
         async with factory() as db:
             stored = (await db.execute(node_agent_registrations.select())).mappings().one()
             assert stored["display_name"] == "Operator's name"
+            assert read_machine_metrics(stored["machine_metrics"]) == (machine, now)
+            reported_at = now
+        now += timedelta(seconds=13)
+        await session.receive(control.new_message("telemetry", node, payload={"node_version": "0.1.1"}))
+        async with factory() as db:
+            stored = (await db.execute(node_agent_registrations.select())).mappings().one()
+            assert stored["last_seen_at"].replace(tzinfo=UTC) == now
+            assert read_machine_metrics(stored["machine_metrics"]) == (machine, reported_at)
         await session.close()
 
     asyncio.run(check())
@@ -418,5 +439,209 @@ def test_reject_obsolete_credential_even_if_its_hash_matches(runtime):
         with pytest.raises(HTTPException) as exc:
             await control.check_agent(node, obsolete)
         assert exc.value.status_code == 401
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(("status", "code", "applied", "expected_error"), [
+    ("running", "", 2, None),
+    ("requires_restart", "xray_sync_not_live", 1, "xray_sync_not_live"),
+    ("error", "raw-untrusted-fixture-message", 1, "xray_sync_failed"),
+])
+def test_manual_xray_sync_fences_binary_delivery_and_typed_receipt(runtime, status, code, applied, expected_error):
+    node, sessions = runtime
+    managed = ["alpha", "zulu"]
+    config = {"inbounds": [
+        {"tag": tag, "protocol": "vless", "settings": {"clients": []}} for tag in managed
+    ], "outbounds": [{"tag": "direct", "protocol": "freedom"}]}
+    fields = node_agent_xray_desired.c
+
+    async def stage():
+        async with sessions.begin() as db:
+            await db.execute(node_agent_xray_desired.update().where(fields.node_uuid == node).values(
+                generation=2, applied_generation=1, action=MANUAL_SYNC_ACTION, config=config, runtime_status="pending",
+            ))
+            await db.execute(node_agent_xray_managed_inbounds.insert(), [
+                {"node_uuid": node, "inbound_tag": tag, "created_at": datetime.now(UTC)} for tag in reversed(managed)
+            ])
+
+    async def row_and_events():
+        async with sessions() as db:
+            row = (await db.execute(node_agent_xray_desired.select())).mappings().one()
+            events = (await db.execute(node_agent_events.select())).mappings().all()
+            return row, events
+
+    async def run():
+        await stage()
+        agent = control.AgentBinarySession(node, SECRET)
+        await agent.receive(control.new_message("hello", node))
+        assert agent.outgoing.get_nowait().kind == "hello_ack"
+
+        async def capabilities(*names):
+            await agent.receive(control.new_message("telemetry", node, payload={
+                "node_version": "test-version", "capabilities": list(names),
+            }))
+
+        async def receipt(action, receipt_status="running", *, generation=2, error=""):
+            await agent.receive(control.new_message("result", node, core_id=control.CORE_ID,
+                generation=generation, operation=action, status=receipt_status, error_code=error))
+            ack = agent.outgoing.get_nowait()
+            assert (ack.kind, ack.core_id, ack.generation) == ("ack", control.CORE_ID, generation)
+            return ack.status
+
+        await capabilities("xray.protobuf.binary")
+        await agent.push_desired()
+        assert agent.outgoing.empty()
+        assert await receipt(MANUAL_SYNC_ACTION) == "stale"
+        await capabilities("xray.protobuf.binary", MANUAL_SYNC_CAPABILITY)
+        assert await receipt(MANUAL_SYNC_ACTION) == "stale"  # Not yet sent on this session.
+
+        await agent.push_desired()
+        frame = agent.outgoing.get_nowait()
+        payload = control.MessageToDict(frame.payload, preserving_proto_field_name=True)
+        assert (frame.kind, frame.core_id, frame.generation, frame.operation) == (
+            "desired", control.CORE_ID, 2, MANUAL_SYNC_ACTION,
+        )
+        assert (payload["action"], payload["applied_generation"], payload["managed_inbound_tags"]) == (
+            MANUAL_SYNC_ACTION, 1, managed,
+        )
+        assert payload["config"] == config
+        for wrong in ("", "reconfigure"):
+            assert await receipt(wrong) == "stale"
+        assert await receipt(MANUAL_SYNC_ACTION, generation=1) == "stale"
+        assert await receipt(MANUAL_SYNC_ACTION, "stopped") == "stale"
+        before, events = await row_and_events()
+        assert (before["runtime_status"], before["applied_generation"], events) == ("pending", 1, [])
+
+        assert await receipt(MANUAL_SYNC_ACTION, status, error=code) == "accepted"
+        assert await receipt(MANUAL_SYNC_ACTION, "error", error="xray_sync_failed") == "stale"
+        final, events = await row_and_events()
+        assert (final["runtime_status"], final["applied_generation"], final["last_error"]) == (
+            status, applied, expected_error,
+        )
+        assert [(event["kind"], event["status"], event["generation"]) for event in events] == [
+            ("xray_result", status, 2),
+        ]
+        await agent.close()
+
+    asyncio.run(run())
+
+
+def test_manual_xray_sync_requires_fresh_websocket_delivery_before_exact_confirmation(runtime, monkeypatch):
+    """Use the authenticated ASGI route and binary frames, with test-controlled publish timing."""
+    from contextlib import asynccontextmanager
+
+    from app.routers import node_control_ws
+
+    node, sessions = runtime
+    app = FastAPI()
+    app.include_router(ws_router)
+    opened = asyncio.Queue()
+    desired = node_agent_xray_desired
+    managed = ["managed-first", "managed-second"]
+    config = {"inbounds": [
+        {"tag": tag, "protocol": "vless", "settings": {"clients": []}} for tag in managed
+    ]}
+
+    async def hold_publisher(agent):
+        await opened.put(agent)
+        await agent.stopped.wait()
+
+    monkeypatch.setattr(control.AgentBinarySession, "publisher", hold_publisher)
+    monkeypatch.setattr(node_control_ws, "SessionLocal", sessions)
+
+    async def stage_candidate():
+        async with sessions.begin() as db:
+            await db.execute(desired.update().where(desired.c.node_uuid == node).values(
+                action=MANUAL_SYNC_ACTION, generation=2, applied_generation=1, config=config, runtime_status="pending",
+            ))
+            await db.execute(node_agent_xray_managed_inbounds.insert(), [
+                {"node_uuid": node, "inbound_tag": tag, "created_at": datetime.now(UTC)} for tag in reversed(managed)
+            ])
+
+    async def recorded_state():
+        async with sessions() as db:
+            row = (await db.execute(desired.select().where(desired.c.node_uuid == node))).mappings().one()
+            events = await db.execute(node_agent_events.select().where(node_agent_events.c.kind == "xray_result"))
+            return row["runtime_status"], row["applied_generation"], [event.generation for event in events]
+
+    @asynccontextmanager
+    async def connect():
+        inbound, outbound = asyncio.Queue(), asyncio.Queue()
+        path = "/api/node-control/control/ws"
+        scope = {
+            "type": "websocket", "asgi": {"version": "3.0"}, "path": path, "raw_path": path.encode(),
+            "query_string": f"node_uuid={node}".encode(), "scheme": "ws",
+            "headers": [(b"sec-websocket-protocol", b"waylane.pb.v1"), (b"x-node-secret", SECRET.encode())],
+            "subprotocols": ["waylane.pb.v1"], "server": ("fixture", 80), "client": ("127.0.0.1", 12345),
+            "root_path": "", "state": {},
+        }
+
+        async def send(frame):
+            await inbound.put({"type": "websocket.receive", "bytes": frame.SerializeToString()})
+
+        async def read():
+            envelope = await asyncio.wait_for(outbound.get(), timeout=5)
+            assert envelope["type"] == "websocket.send" and envelope.get("text") is None
+            return control.decode_frame(envelope["bytes"])
+
+        task = asyncio.create_task(app(scope, inbound.get, outbound.put))
+        try:
+            await inbound.put({"type": "websocket.connect"})
+            opening = await asyncio.wait_for(outbound.get(), timeout=5)
+            assert opening["type"] == "websocket.accept" and opening["subprotocol"] == "waylane.pb.v1"
+            agent = await asyncio.wait_for(opened.get(), timeout=5)
+            await send(control.new_message("hello", node))
+            assert (await read()).kind == "hello_ack"
+            await send(control.new_message("telemetry", node, payload={"node_version": "fixture",
+                "capabilities": ["xray.protobuf.binary", MANUAL_SYNC_CAPABILITY]}))
+            await send(control.new_message("ping", node))
+            assert (await read()).kind == "pong"  # Earlier telemetry handled on this same connection.
+            yield agent, send, read
+        finally:
+            await inbound.put({"type": "websocket.disconnect", "code": 1000})
+            await asyncio.wait_for(task, timeout=5)
+
+    async def report(send, read, operation=MANUAL_SYNC_ACTION, *, generation=2, status="running", error=""):
+        await send(control.new_message("result", node, core_id=control.CORE_ID,
+            generation=generation, operation=operation, status=status, error_code=error))
+        ack = await read()
+        assert (ack.kind, ack.core_id, ack.generation) == ("ack", control.CORE_ID, generation)
+        return ack.status
+
+    def scoped_payload(frame):
+        assert (frame.kind, frame.operation, frame.core_id, frame.generation) == (
+            "desired", MANUAL_SYNC_ACTION, control.CORE_ID, 2,
+        )
+        payload = control.MessageToDict(frame.payload, preserving_proto_field_name=True)
+        assert payload["managed_inbound_tags"] == managed and payload["applied_generation"] == 1
+        return payload
+
+    async def run():
+        await stage_candidate()
+        async with connect() as (first, _, read):
+            await first.push_desired()
+            delivered = await read()
+            first_payload = scoped_payload(delivered)
+        assert await recorded_state() == ("pending", 1, [])
+
+        async with connect() as (second, send, read):
+            assert second is not first
+            # A perfect-looking prior receipt is insufficient without delivery on this socket.
+            assert await report(send, read) == "stale"
+            assert await recorded_state() == ("pending", 1, [])
+            await second.push_desired()
+            redelivered = await read()
+            assert redelivered.message_id != delivered.message_id
+            assert scoped_payload(redelivered) == first_payload
+            assert await report(send, read, "") == "stale"
+            assert await report(send, read, "reconfigure") == "stale"
+            assert await report(send, read, generation=1) == "stale"
+            assert await report(send, read, status="stopped") == "stale"
+            assert await report(send, read, error="xray_sync_failed") == "stale"
+            assert await recorded_state() == ("pending", 1, [])
+            assert await report(send, read) == "accepted"
+            assert await report(send, read) == "stale"
+        assert await recorded_state() == ("running", 2, [2])
 
     asyncio.run(run())

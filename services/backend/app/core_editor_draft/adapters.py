@@ -1,5 +1,6 @@
 """Adapt the existing catalog codecs, protected renderer, preset compiler and SQL session."""
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.blazecore_xhttp.adapters import decode_xhttp_publications
@@ -22,7 +23,15 @@ from app.core_configs_catalog.domain.editor_controls import edit_reload_grace, e
 from app.core_configs_catalog.domain.inbounds import inbound_inventory
 from app.core_configs_catalog.domain.routing_rules import public_native_rule_summaries
 from app.core_editor_draft import application
-from app.core_editor_draft.domain import Draft, DraftConflict, DraftRevision
+from app.core_editor_draft.domain import (
+    Draft,
+    DraftConflict,
+    DraftCreated,
+    DraftIntegrityConflict,
+    DraftRevision,
+    DraftSaved,
+    DraftWriteReceipt,
+)
 from app.core_editor_history.adapters import SQLVersionHistory
 from app.core_editor_history.application import select_blaze_draft_source
 from app.core_editor_history.domain import RevisionUnavailable
@@ -121,8 +130,11 @@ class CatalogDraftWriter:
     def name(self, value):
         return configuration_name(value)
 
-    async def create(self, name):
-        return await repository.create_empty_saved(self.db, name, encode_source([]), commit=False)
+    async def create(self, name: str) -> DraftCreated:
+        result = await repository.create_empty_saved(self.db, name, encode_source([]), commit=False)
+        return {"id": result["id"], "name": result["name"], "revision": result["revision"],
+                "native_summary": result["native_summary"], "created_at": result["created_at"],
+                "updated_at": result["updated_at"]}
 
     async def finish_empty(self):
         await self.db.commit()
@@ -130,16 +142,23 @@ class CatalogDraftWriter:
     async def rename(self, document: DraftRevision[dict], revision: int, name: str) -> bool:
         return await repository.rename_saved(self.db, document.id, revision, name)
 
-    async def save(self, document: DraftRevision[dict], entries, name, skip_archive, bindings):
+    async def save(
+        self, document: DraftRevision[dict], entries: list[dict], name: str | None,
+        skip_archive: bool, bindings: dict | None,
+    ) -> DraftSaved:
         options = {} if bindings is None else {"binding_changes": bindings["normalized"],
                                                "retained_bindings": bindings["retained"]}
-        return await repository.write_native_document(
+        result = await repository.write_native_document(
             self.db, document.snapshot, entries, name=name, skip_archive=skip_archive, document_v1=True,
             expected_revision=document.revision, commit=self.commit, **options,
         )
+        return {"id": result["id"], "name": result["name"], "revision": result["revision"],
+                "native_summary": result["native_summary"]}
 
 
-async def update_saved_protected_json(db: AsyncSession, config_id: str, revision: int, edited: dict) -> dict:
+async def update_saved_protected_json(
+    db: AsyncSession, config_id: str, revision: int, edited: dict,
+) -> DraftWriteReceipt:
     return await update_saved_editor_document(db, config_id, revision, protected_document=edited)
 
 
@@ -156,14 +175,18 @@ async def preview_saved_editor_document(
     entry_changes: list[dict] | None = None,
     protected_document: dict | None = None,
 ) -> dict:
-    """Return the same native document after staged adapter operations, without writing it."""
+    return await preview_draft(db, Draft(
+        config_id, revision, inbound_changes=inbound_changes, egress_changes=egress_changes,
+        anti_dpi_changes=anti_dpi_changes, preset_binding_changes=preset_binding_changes,
+        routing_links=routing_links, group_policies=group_policies, dns_changes=dns_changes,
+        rule_changes=rule_changes, entry_changes=entry_changes, protected_document=protected_document,
+    ))
+
+
+async def preview_draft(db: AsyncSession, draft: Draft) -> dict:
+    """Preview an assembled draft with the existing read-only revision ports."""
     try:
-        return await application.preview(CatalogDraftReader(db), Draft(
-            config_id, revision, inbound_changes=inbound_changes, egress_changes=egress_changes,
-            anti_dpi_changes=anti_dpi_changes, preset_binding_changes=preset_binding_changes,
-            routing_links=routing_links, group_policies=group_policies, dns_changes=dns_changes,
-            rule_changes=rule_changes, entry_changes=entry_changes, protected_document=protected_document,
-        ))
+        return await application.preview(CatalogDraftReader(db), draft)
     except DraftConflict as exc:
         raise SavedConfigurationError(str(exc)) from exc
 
@@ -181,7 +204,7 @@ async def update_saved_editor_document(
     rule_changes: list[dict] | None = None,
     entry_changes: list[dict] | None = None,
     protected_document: dict | None = None,
-) -> dict:
+) -> DraftWriteReceipt:
     """Apply one editor Draft under a single CAS and revision increment.
 
     Only typed native operations and guarded JSON replacements are accepted.
@@ -197,8 +220,21 @@ async def update_saved_editor_document(
     ))
 
 
-async def save_draft(db: AsyncSession, draft: Draft) -> dict:
+async def save_draft(db: AsyncSession, draft: Draft) -> DraftWriteReceipt:
     try:
         return await application.save(CatalogDraftReader(db), CatalogDraftWriter(db), draft)
     except DraftConflict as exc:
         raise SavedConfigurationError(str(exc)) from exc
+
+
+async def save_panel_draft(db: AsyncSession, draft: Draft) -> DraftWriteReceipt:
+    """Own the panel transaction; a rejected new draft must not reserve its name."""
+    try:
+        return await save_draft(db, draft)
+    except IntegrityError:
+        await db.rollback()
+        raise DraftIntegrityConflict("Saved document or preset binding conflict") from None
+    except Exception:
+        if draft.creating:
+            await db.rollback()
+        raise

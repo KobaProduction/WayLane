@@ -2,7 +2,8 @@ import { validRegistrationFilter, type NodeRegistration, type NodeWssObservation
 import { NodeBlazeCorePanel } from './node-blazecore-panel'
 import { useTranslation } from 'react-i18next'
 import { Link, useSearchParams } from 'react-router'
-import { useAdmin, hasPermission } from '@/entities/administrator'
+import { useAdmin, hasPermission, hasScopeAll } from '@/entities/administrator'
+import { NodeSubscriptionSync } from '@/features/manage-node-subscription-sync'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent } from '@/shared/ui/card'
 import { useNodeLifecycle } from '../model/use-node-lifecycle'
@@ -67,6 +68,8 @@ function NodeRegistryEntry(props: RegistryEntryProps) {
         {isRegistryOperationTab(detailTab) && approved && (canApprove || (detailTab === 'operations' && canReconnect)) && <NodeRegistryOperations {...{ node, detailTab, canApprove, canReconnect, lifecycle, t }} />}
         {detailTab === 'diagnostics' && <NodeRegistryDiagnostics {...{ node, canReadEvents, t, observations, wssCheckedAt }} />}
       </div>
+      {detailTab === 'operations' && approved && canManageXray && hasScopeAll(admin, 'subscriptions', 'read') &&
+        <NodeSubscriptionSync key={node.node_uuid} nodeUuid={node.node_uuid} nodeName={node.display_name} t={t} />}
       {isRegistryXrayTab(detailTab) && canManageXray && approved && <NodeRegistryXraySection {...{ node, detailTab, canBindTLS, xray }} />}
       {detailTab === 'blazecore' && approved && canRead && <RegistryBlazeSection {...{ node, admin, access, receipts }} />}
       {overview && canApprove && node.status === 'pending' && (
@@ -90,9 +93,10 @@ export default function NodeDiscoveryPanel({ detailNodeUuid }: { detailNodeUuid:
   const receipts = useUnresolvedNodeAssignments()
   const renaming = useNodeRenaming(canApprove, refresh)
   const decisions = useNodeDecision(canApprove, refresh)
-  const lifecycle = useNodeLifecycle(canApprove, canReconnect)
-  const xray = useNodeXrayRuntime(canManageXray)
   const currentNode = entries.find(node => node.node_uuid === detailNodeUuid)
+  const operationNode = canRead && detailTab === 'operations' ? currentNode : undefined
+  const lifecycle = useNodeLifecycle(canApprove, canReconnect, operationNode)
+  const xray = useNodeXrayRuntime(canManageXray)
   const returnUrl = returnStatus === 'all' ? '/nodes' : '/nodes?status=' + returnStatus
 
   useRefreshRegistryListing(canRead, canReadWss, refresh)

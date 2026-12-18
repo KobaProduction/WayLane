@@ -25,14 +25,15 @@ const xrayDefaultVersion = "26.10.21"
 var xrayTagRE = regexp.MustCompile(`^\d{2}\.\d{1,2}\.\d{1,2}$`)
 
 type xrayDesired struct {
-	Configured        bool              `json:"configured"`
-	Generation        int               `json:"generation"`
-	AppliedGeneration int               `json:"applied_generation"`
-	Action            string            `json:"action"`
-	ImageVersion      string            `json:"image_version"`
-	Region            string            `json:"region"`
-	Config            json.RawMessage   `json:"config"`
-	TLSCertificates   []xrayTLSMaterial `json:"tls_certificates"`
+	Configured         bool              `json:"configured"`
+	Generation         int               `json:"generation"`
+	AppliedGeneration  int               `json:"applied_generation"`
+	Action             string            `json:"action"`
+	ImageVersion       string            `json:"image_version"`
+	Region             string            `json:"region"`
+	Config             json.RawMessage   `json:"config"`
+	TLSCertificates    []xrayTLSMaterial `json:"tls_certificates"`
+	ManagedInboundTags []string          `json:"managed_inbound_tags,omitempty"`
 }
 
 type xrayTLSMaterial struct {
@@ -43,11 +44,12 @@ type xrayTLSMaterial struct {
 }
 
 type xrayLocalState struct {
-	Generation   int             `json:"generation"`
-	ImageVersion string          `json:"image_version"`
-	Config       json.RawMessage `json:"config"`
-	Status       string          `json:"status"`
-	Error        string          `json:"error,omitempty"`
+	Generation      int             `json:"generation"`
+	ImageVersion    string          `json:"image_version"`
+	Config          json.RawMessage `json:"config"`
+	Status          string          `json:"status"`
+	Error           string          `json:"error,omitempty"`
+	SyncFingerprint string          `json:"sync_fingerprint,omitempty"`
 }
 
 func xrayImage(version string) (string, error) {
@@ -98,6 +100,18 @@ func writePrivateFile(path string, content []byte) error {
 // state JSON and the admin API NEVER contain the injected private key.
 func materializeXrayTLS(dir string, generation int, raw json.RawMessage,
 	materials []xrayTLSMaterial, address string) (json.RawMessage, error) {
+	return mapXrayTLS(dir, generation, raw, materials, address, installXrayTLS)
+}
+
+func installXrayTLS(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	return writePrivateFile(path, data)
+}
+
+func mapXrayTLS(dir string, generation int, raw json.RawMessage, materials []xrayTLSMaterial,
+	address string, materialFile func(string, []byte) error) (json.RawMessage, error) {
 	// Agent owns the internal gRPC control API. It is available only from
 	// within the Xray child container through its private Unix socket.
 	// Even cores with no TLS bindings need this for live routing/user updates.
@@ -117,9 +131,6 @@ func materializeXrayTLS(dir string, generation int, raw json.RawMessage,
 	}
 	path, err := privateXrayFile(dir, "certificates")
 	if err != nil {
-		return nil, err
-	}
-	if err := os.MkdirAll(path, 0700); err != nil {
 		return nil, err
 	}
 	seen := make(map[string]bool)
@@ -163,16 +174,13 @@ func materializeXrayTLS(dir string, generation int, raw json.RawMessage,
 		// keep the same TLS filenames and do not replace a healthy inbound.
 		directoryName := "material-" + hex.EncodeToString(materialID[:12])
 		release := filepath.Join(path, directoryName)
-		if err := os.MkdirAll(release, 0700); err != nil {
-			return nil, err
-		}
 		name := hex.EncodeToString(fingerprint[:12])
 		certificateName := name + ".pem"
 		keyName := name + ".key"
-		if err := writePrivateFile(filepath.Join(release, certificateName), []byte(material.Certificate)); err != nil {
+		if err := materialFile(filepath.Join(release, certificateName), []byte(material.Certificate)); err != nil {
 			return nil, err
 		}
-		if err := writePrivateFile(filepath.Join(release, keyName), []byte(material.PrivateKey)); err != nil {
+		if err := materialFile(filepath.Join(release, keyName), []byte(material.PrivateKey)); err != nil {
 			return nil, err
 		}
 		settings, ok := stream["tlsSettings"].(map[string]any)
@@ -262,6 +270,7 @@ func startXrayContainer(ctx context.Context, socket, image, configFile string) e
 func applyXrayDesired(ctx context.Context, socket, dir string, current xrayLocalState, desired xrayDesired) (xrayLocalState, error) {
 	next := current
 	next.Generation = desired.Generation
+	next.SyncFingerprint = ""
 	next.Status = "error"
 	next.Error = ""
 	if desired.Action == "stop" {

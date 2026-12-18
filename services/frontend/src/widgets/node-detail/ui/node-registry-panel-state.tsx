@@ -230,7 +230,7 @@ export function useOpenedRegistrySection({ detailNodeUuid, detailTab, canManageX
   useEffect(() => {
     lifecycle.setRegistryDraft({ repository: '', username: '', password: '' })
     lifecycle.setRegistryConfirmation(null)
-    lifecycle.setReleaseConfirmation(null)
+    lifecycle.clearReleaseConfirmation()
   }, [detailNodeUuid, detailTab])
 
   // Load only the currently opened Node section; no prefetch or additional watcher.

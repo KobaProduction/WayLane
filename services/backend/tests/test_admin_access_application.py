@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from app.admin_access.application.keys import Keys
 from app.admin_access.application.roles import Roles
 from app.admin_access.domain.keys import Actor, Key, KeyFailure, Kind, NewKey
-from app.admin_access.domain.roles import Failure, Policy, Role, RoleFailure
+from app.admin_access.domain.roles import Failure, Policy, Role, RoleFailure, RoleRefreshImpact
 
 
 class MemoryRoles:
@@ -15,6 +15,12 @@ class MemoryRoles:
 
     async def lookup(self, _):
         return self.role
+
+    async def lock_for_update(self, _):
+        return self.role
+
+    async def commit_update(self, impact):
+        self.events.append(impact)
 
     async def assigned(self, _):
         self.events.append("count")
@@ -36,6 +42,7 @@ class RoleCases(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(statuses, ())
         _, statuses = await roles.modify(4, {"limited": False, "disabled": True})
         self.assertEqual(statuses, ("limited", "disabled"))
+        self.assertEqual(store.events, ["update", None, "update", RoleRefreshImpact(4, statuses)])
 
     async def test_builtin_delete_fails_before_count_or_write(self):
         store = MemoryRoles(Role(1, "owner", True, True, Policy(True, True)))

@@ -146,6 +146,12 @@ def _disposable_postgres_url(*, required=False):
     return url
 
 
+@pytest.fixture
+def postgres_disposable_url():
+    """Use only the dedicated local CI connection for explicit DB-clone rehearsals."""
+    return _disposable_postgres_url()
+
+
 @pytest_asyncio.fixture
 async def postgres_engine():
     """Give each test an empty private schema and never use the application's database settings."""

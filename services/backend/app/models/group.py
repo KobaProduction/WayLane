@@ -3,6 +3,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.group_catalog.domain import GroupCountScope
+
 from .validators import ListValidator
 
 
@@ -32,7 +34,8 @@ class GroupModify(Group):
 
 class GroupResponse(Group):
     id: int
-    total_users: int = 0
+    total_users: int = Field(default=0, description="Count in count_scope; zero is a placeholder if unavailable.")
+    count_scope: GroupCountScope
 
     model_config = ConfigDict(from_attributes=True)
 

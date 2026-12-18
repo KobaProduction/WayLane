@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ListColumn } from '@/shared/ui/list-generator'
 import { GroupResponse } from '@/shared/api/generated'
-import { GroupStatus } from '@/entities/group'
+import { GroupStatus, GroupSubscriptionCount } from '@/entities/group'
 import GroupActionsMenu from './group-actions-menu'
 
 interface UseGroupsListColumnsProps {
@@ -41,12 +41,12 @@ function inboundsColumn(t: Text): ListColumn<GroupResponse> {
   }
 }
 
-function subscriptionCountColumn(t: Text, language?: string): ListColumn<GroupResponse> {
+function subscriptionCountColumn(t: Text): ListColumn<GroupResponse> {
   return {
     id: 'subscriptionCount',
     header: t('groupCatalog.subscriptionCount'),
     width: '1fr',
-    cell: group => <span className="text-muted-foreground truncate text-xs">{(group.total_users ?? 0).toLocaleString(language)}</span>,
+    cell: group => <span className="text-muted-foreground truncate text-xs"><GroupSubscriptionCount group={group} /></span>,
     hideOnMobile: true,
   }
 }
@@ -63,12 +63,11 @@ function actionsColumn(onEdit: Required<UseGroupsListColumnsProps>['onEdit'], on
 }
 
 export const useGroupsListColumns = ({ onOpen, onEdit, onToggleStatus, canUpdate = true, canDelete = true }: UseGroupsListColumnsProps) => {
-  const { t, i18n } = useTranslation()
-  const language = i18n.resolvedLanguage
+  const { t } = useTranslation()
   return useMemo(() => [
     nameColumn(t, onOpen ?? (canUpdate ? onEdit : undefined)),
     inboundsColumn(t),
-    subscriptionCountColumn(t, language),
+    subscriptionCountColumn(t),
     ...(canUpdate || canDelete ? [actionsColumn(onEdit, onToggleStatus, canUpdate, canDelete)] : []),
-  ], [t, language, onOpen, onEdit, onToggleStatus, canUpdate, canDelete])
+  ], [t, onOpen, onEdit, onToggleStatus, canUpdate, canDelete])
 }

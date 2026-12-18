@@ -17,6 +17,8 @@ def _uuid_match(term: str):
 
 
 def _filtered(statement: Select, filters: CatalogFilter) -> Select:
+    if filters.owner_id is not None:
+        statement = statement.where(Subscription.admin_id == filters.owner_id)
     if filters.uuid_search:
         statement = statement.where(_uuid_match(filters.uuid_search))
     if filters.status is not None:

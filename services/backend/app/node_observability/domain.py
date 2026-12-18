@@ -55,7 +55,8 @@ def _summary_row(row, totals, cutoff):
     metrics = row["machine_metrics"] if isinstance(row["machine_metrics"], dict) else {}
     return {"node_uuid": row["node_uuid"], "display_name": row["display_name"], "status": row["status"],
             "wss_fresh": row["status"] == "approved" and seen is not None and seen >= cutoff,
-            "last_seen_at": seen, "cpu_logical_count": metrics.get("cpu_logical_count"),
+            "last_seen_at": seen, "machine_metrics_received_at": row.get("machine_metrics_received_at"),
+            "cpu_logical_count": metrics.get("cpu_logical_count"),
             "memory_total_bytes": metrics.get("memory_total_bytes"),
             "memory_available_bytes": metrics.get("memory_available_bytes"), "uptime_seconds": metrics.get("uptime_seconds"),
             "total_uplink": str(totals[0]), "total_downlink": str(totals[1])}

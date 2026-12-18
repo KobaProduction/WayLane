@@ -22,11 +22,13 @@ class SQLResultStore:
 
     async def current(self, result):
         fields = TABLES[result.core].c
-        query = select(fields.generation, fields.applied_generation, fields.action).where(fields.node_uuid == result.node)
+        query = select(fields.generation, fields.applied_generation, fields.action, fields.runtime_status).where(
+            fields.node_uuid == result.node,
+        )
         if result.core == "blazecore":
             query = query.with_for_update()
         row = (await self.db.execute(query)).one_or_none()
-        return Current(row.generation, row.applied_generation, row.action) if row is not None else None
+        return Current(*row) if row is not None else None
 
     async def write(self, result, applied):
         values = {"applied_generation": applied.generation, "runtime_status": result.status,
@@ -35,15 +37,19 @@ class SQLResultStore:
             if result.status not in {"running", "stopped"}:
                 # A nonterminal report cannot roll back a same-generation success.
                 values.pop("applied_generation")
-            return await compare_write(self.db, result.node, result.generation, values)
+            return await compare_write(self.db, result.node, result.generation, values,
+                                       expected_runtime_status="pending" if result.operation == "sync_users" else None)
         table = TABLES[result.core]
         stmt = update(table).where(table.c.node_uuid == result.node, table.c.generation == result.generation)
         return (await self.db.execute(stmt.values(**values))).rowcount == 1
 
-    async def fail_xray_preparation(self, node: str, generation: int, observed_status: str) -> bool:
+    async def fail_xray_preparation(self, node: str, generation: int, observed_status: str, *,
+                                    manual_sync: bool = False) -> bool:
+        error = ("Managed Xray subscription sync could not be prepared"
+                 if manual_sync else "Saved Xray Core preset cannot be prepared; reapply after repair")
         return await compare_write(self.db, node, generation, {
             "runtime_status": "error",
-            "last_error": "Saved Xray Core preset cannot be prepared; reapply after repair",
+            "last_error": error,
             "reported_at": datetime.now(UTC),
         }, expected_runtime_status=observed_status)
 

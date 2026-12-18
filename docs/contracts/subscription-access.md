@@ -579,6 +579,12 @@ applied its desired generation. WayLane's own Node reconciliation and
 applied-generation state remain separate. The provider continues to enforce
 its local status, expiry, measured traffic quota and HWID/device admission.
 
+For an approved and compatible Xray Node, operators can explicitly queue a
+[manual refresh of its managed subscription projection](node-maintenance.md#manual-synchronization-of-managed-xray-subscriptions).
+This only reconciles the already-committed admission state on the selected
+Node. It does not change subscription entitlements, the saved profile or
+access policy; UI acknowledgement is not proof of client connectivity.
+
 ### Handoff rule
 
 A follow-up agent must review this contract **before changing subscription
@@ -587,3 +593,22 @@ to the IDs above, update evidence and unresolved gaps **in the same commit**,
 and not silently treat an architecture aspiration as already shipped.
 This is the product meaning of Subscription Access, not a local progress
 report or an independent replacement for Backend OpenAPI.
+
+### Device event recovery and retained receipts
+
+Device webhook delivery is at least once. The durable event ID is independent
+of a sender's attempt and lease token. If the receiver accepted a delivery but
+the sender lost the result, reopening the database lets the next attempt use
+the same event ID and unchanged sanitized payload. Receivers must make that
+ID idempotent and preserve their receipt across their own restarts. A receiver
+that forgets IDs cannot be promised an exactly-once effect. Inspecting receipts
+does not enqueue or replay a delivery.
+
+Older rows may still contain protected device material. The journal's bounded
+view is not a storage-retention rule. Do not remove payloads, receipts or
+pending rows on the basis of age without defining sender and receiver dedupe
+windows, archive visibility and treatment of outstanding retries. The
+synthetic recovery scenario closes the first database engine, reopens the same
+durable outbox, recovers one expired lease and verifies the already-delivered
+receipt still prevents another attempt. It does not configure a live receiver
+or enable a cleanup policy.

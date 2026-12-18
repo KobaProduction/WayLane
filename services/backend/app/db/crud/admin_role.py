@@ -17,8 +17,11 @@ def _sort_clause(sort_option):
     return col.desc() if sort_option.is_desc else col.asc()
 
 
-async def get_role(db: AsyncSession, role_id: int) -> AdminRole | None:
-    return (await db.execute(select(AdminRole).where(AdminRole.id == role_id))).scalar_one_or_none()
+async def get_role(db: AsyncSession, role_id: int, *, for_update: bool = False) -> AdminRole | None:
+    query = select(AdminRole).where(AdminRole.id == role_id)
+    if for_update:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    return (await db.execute(query)).scalar_one_or_none()
 
 
 async def get_role_by_name(db: AsyncSession, name: str) -> AdminRole | None:

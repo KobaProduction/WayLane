@@ -1,8 +1,6 @@
 import { StringArrayPopoverInput } from '@/shared/ui/string-array-popover-input'
-import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/shared/ui/accordion'
 import { AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/shared/ui/alert-dialog'
 import { Button } from '@/shared/ui/button'
-import { Checkbox } from '@/shared/ui/checkbox'
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/shared/ui/form'
 import { Input } from '@/shared/ui/input'
 import { LoaderButton } from '@/shared/ui/loader-button'
@@ -10,11 +8,8 @@ import { PasswordInput } from '@/shared/ui/password-input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Separator } from '@/shared/ui/separator'
 import { Switch } from '@/shared/ui/switch'
-import { Tabs, TabsList, TabsTrigger } from '@/shared/ui/tabs'
-import { Textarea } from '@/shared/ui/textarea'
 import { CoreEditorDataTable } from '../shared/core-editor-data-table'
 import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
-import { CoreTlsResourceList } from '../shared/core-tls-resource-catalog'
 import { useCoreTlsResourceCatalog } from '../../model/use-core-tls-resource-catalog'
 import { TcpHeaderObfuscationForm } from '../shared/tcp-header-obfuscation-form'
 import { VlessAdvancedGenerationModal } from '../shared/vless-advanced-generation-modal'
@@ -26,19 +21,26 @@ import { replaceInboundSockopt } from '../../lib/xray-stream-sockopt'
 import { InboundFallbacksEditor } from './inbound-fallbacks-editor'
 import { HysteriaInboundSettings } from './hysteria-inbound-settings'
 import { XhttpInboundSettings } from './xhttp-inbound-settings'
+import { InboundStreamSecuritySettings, InboundTlsFlags, type InboundRealityActionsModel, type InboundSecurityPanelModel } from './xray-inbound-security-settings'
+import type { InboundEchSettingsModel } from './xray-inbound-tls-ech'
 import { InboundSniffingFields } from './inbound-sniffing-fields'
 import { MasqueSettingsFields } from './masque-settings-fields'
 import { RealityScanDialog } from './reality-scan-dialog'
-import { RealityPresetModeSelector } from './reality-preset-mode-selector'
 import { FieldMessages } from './stream-form-inputs'
 import { guardStreamFormsCommit } from './stream-form-validity'
 import { WireguardInboundFields } from './wireguard-inbound-fields'
 import { XdriveSettingsFields } from './xdrive-settings-fields'
 import { useSectionHeaderAddPulseEffect, type SectionHeaderAddPulse } from '../../model/use-section-header-add-pulse'
 import { useXrayPersistModifyGuard } from '../../model/use-xray-persist-modify-guard'
+import {
+  useInboundFormInstance,
+  useRealityFormRevalidation,
+  useXrayInboundFormHydration,
+  useXrayInboundFormReseeding,
+  type InboundForm,
+} from '../../model/use-xray-inbound-form'
 import { commitEditedInbound, commitNewInbound, replaceProfileInbound } from '../../model/xray-inbound-commit'
 import {
-  createInboundDialogSchema,
   INBOUND_FORM_FIELD_SEC_MLDSA65_SEED,
   INBOUND_FORM_FIELD_SEC_MLDSA65_VERIFY,
   realityInboundZodTriggerFieldNames,
@@ -57,7 +59,6 @@ import {
   classifyWireguardAddresses,
   parseWireguardInboundPort,
   wireguardInboundAddresses,
-  wireguardInboundFormTexts,
 } from '../../lib/wireguard-xray-fields'
 import { vlessFlowSelectValues, vlessVisionFlowHintShown, withXdriveInboundFlowIssue } from '../../lib/xdrive-fields'
 import { coerceVerifyPeerCertByNameList, inferParityFieldMode, outboundSettingToString, parseOutboundSettingValue, stringifyJsonFormRecord } from '../../lib/xray-parity-value'
@@ -95,11 +96,10 @@ import {
   type HysteriaServerPatch,
   type TlsEchFormPatch,
 } from '../../lib/xray-inbound-draft'
+import { readTlsCertificateDrafts, writeTlsCertificateDrafts, type TlsCertificateDraft } from '../../lib/xray-inbound-tls-certificates'
 import {
-  buildInboundFormSnapshot,
   CORE_EDITOR_SHADOWSOCKS_ENCRYPTION_METHODS,
   REALITY_XVER_FIELD,
-  getInboundSecurityFieldDefinition,
   getInboundSecurityFieldOrder,
   getInboundSecurityRecord,
   getInboundTransportRecord,
@@ -118,10 +118,6 @@ import {
   buildTunnelInboundPatch,
   isTunnelInboundProtocol,
   readTunnelPortMapRowsFromInbound,
-  tunnelAddressForForm,
-  tunnelFollowRedirectForForm,
-  tunnelNetworkSelectValue,
-  tunnelTargetPortForForm,
   type TunnelPatchFields,
 } from '../../lib/xray-inbound-tunnel'
 import {
@@ -137,20 +133,17 @@ import {
   getXhttpExtraRecord,
   migrateInboundXhttpRootMetadata,
   normalizeTransportMetaKey,
-  readInboundTransportField,
   resolveTransportMetaKey,
   xhttpDefaultPaddingBytes,
 } from '../../lib/xray-inbound-xhttp'
 import { arrayMove } from '@dnd-kit/sortable'
-import { zodResolver } from '@hookform/resolvers/zod'
 import type { Fallback, Inbound, InboundPort, Profile, Security, ShadowsocksMethod, Transport, XrayGeneratedFormField } from '@waylane/xray-config-kit'
 import { createDefaultInbound, getInboundFieldVisibility, getInboundFormCapabilities } from '@waylane/xray-config-kit'
 import type { ColumnDef } from '@tanstack/react-table'
 import type { TFunction } from 'i18next'
-import { Cable, Copy, Dices, KeyRound, Pencil, Plus, Shield, Trash2 } from 'lucide-react'
+import { Cable, Copy, Dices, Pencil, Plus, Shield, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router'
-import { useForm, type ControllerFieldState, type ControllerRenderProps, type Resolver } from 'react-hook-form'
+import type { ControllerFieldState, ControllerRenderProps } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -163,35 +156,6 @@ const INBOUND_TLS_BOOLEAN_GRID_KEYS = new Set<string>(['allowInsecure', 'enableS
 
 /** Matches outbound DNS-rules / fallback sub-accordion chrome. */
 const INBOUND_SECURITY_SUBACCORDION_ITEM_CLASS = 'rounded-sm border px-4 [&_[data-state=closed]]:no-underline [&_[data-state=open]]:no-underline'
-const INBOUND_SECURITY_ACTION_GRID_ITEM_CLASS = 'flex w-full min-w-0 self-end'
-
-/** Plain English only — Xray REALITY / TLS / ECH field hints (not i18n). */
-const INBOUND_SECURITY_PARITY_PLACEHOLDER: Readonly<Record<string, string>> = {
-  dest: 'host:port for REALITY handshake target (e.g. www.microsoft.com:443)',
-  serverName: 'TLS SNI (e.g. www.example.com)',
-  serverNames: 'One allowed SNI per line',
-  privateKey: 'REALITY X25519 private key (base64)',
-  publicKey: 'REALITY X25519 public key (base64)',
-  shortId: '8 hex chars (optional shortId)',
-  shortIds: 'One 8-hex shortId per line',
-  fingerprint: 'uTLS fingerprint: chrome, firefox, safari, ios, …',
-  spiderX: 'First HTTP request path (often /)',
-  minClientVer: 'Minimum Xray-core version string (e.g. 25.9.11)',
-  maxTimeDiff: 'Max client time skew in ms (0 = do not check)',
-  xver: 'REALITY xver: 0 or 1',
-  mldsa65Seed: 'ML-DSA-65 seed (PQ REALITY)',
-  mldsa65Verify: 'ML-DSA-65 verify public key',
-  pinnedPeerCertificateChainSha256: 'SHA256 fingerprints of peer cert chain (base64, one per line)',
-  verifyPeerCertByName: 'Certificate SAN/CN names to verify (comma-separated)',
-  verifyPeerCertInNames: 'Certificate SAN/CN names to verify (comma-separated)',
-  echServerKeys: 'ECH server keys (PEM or base64 per Xray)',
-  echConfigList: 'ECH ECHConfigList (base64)',
-}
-
-function inboundSecurityParityPlaceholder(jsonKey: string): string | undefined {
-  return INBOUND_SECURITY_PARITY_PLACEHOLDER[jsonKey]
-}
-
 /** Plain English — common stream settings with VLESS + TLS/REALITY / Vision. */
 const INBOUND_TRANSPORT_PARITY_PLACEHOLDER: Readonly<Record<string, string>> = {
   host: 'Host header / WS Host (e.g. cdn.example.com)',
@@ -272,17 +236,6 @@ function vlessInboundFlowIncompatible(input: { securityType: string | undefined;
   return !vlessInboundFlowAllowed(input)
 }
 
-interface TlsCertificateUiItem {
-  mode: 'path' | 'content'
-  certificateFile: string
-  keyFile: string
-  certificate: string
-  key: string
-  ocspStapling: string
-  /** WayLane / Xray: cert material stays on the node; control plane skips loading for SNI. */
-  serveOnNode: boolean
-}
-
 const DEFAULT_ECH_SERVER_KEY = 'ACB5YddkGL+db6EvQ8s7E9Z5mb/hwVtBNeRRUHVv88yNHwBT/g0ATwAAIAAgSmNiGX1uHfFDZp8dardrjx4/XiNC3V1lQWLwQBARhGwAJAABAAEAAQACAAEAAwACAAEAAgACAAIAAwADAAEAAwACAAMAAwAAAAA='
 const DEFAULT_ECH_CONFIG = 'AFP+DQBPAAAgACBKY2IZfW4d8UNmnx1qt2uPHj9eI0LdXWVBYvBAEBGEbAAkAAEAAQABAAIAAQADAAIAAQACAAIAAgADAAMAAQADAAIAAwADAAAAAA=='
 
@@ -302,31 +255,6 @@ function mutateBase64Seed(seed: string): string {
   } catch {
     return seed
   }
-}
-
-function textFromCertificateContent(value: unknown): string {
-  if (Array.isArray(value)) return value.map(part => String(part)).join('\n')
-  return typeof value === 'string' ? value : ''
-}
-
-function certificateFieldsForUi(item: Record<string, unknown>): TlsCertificateUiItem {
-  const certificate = textFromCertificateContent(item.certificate)
-  const key = textFromCertificateContent(item.key)
-  const hasContent = ['certificate', 'key'].some(name => Object.prototype.hasOwnProperty.call(item, name))
-  return {
-    mode: hasContent || certificate || key ? 'content' : 'path',
-    certificateFile: typeof item.certificateFile === 'string' ? item.certificateFile : '',
-    keyFile: typeof item.keyFile === 'string' ? item.keyFile : '',
-    certificate,
-    key,
-    ocspStapling: item.ocspStapling == null ? '' : String(item.ocspStapling),
-    serveOnNode: item.serveOnNode === true,
-  }
-}
-
-function tlsCertificatesForUi(value: unknown): TlsCertificateUiItem[] {
-  if (!Array.isArray(value)) return []
-  return value.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object')).map(certificateFieldsForUi)
 }
 
 function isTcpHttpObfuscationEnabled(raw: unknown): boolean {
@@ -485,8 +413,6 @@ interface XrayInboundsSectionProps {
   headerAddEpoch?: number
 }
 
-type InboundForm = ReturnType<typeof useForm<InboundDialogFormValues>>
-
 function readInboundWireguardFields(form: InboundForm) {
   return { mtu: form.getValues('wgMtu') ?? '', reserved: form.getValues('wgReserved') ?? '' }
 }
@@ -558,38 +484,6 @@ function makeRealityShortIdUpdate(caps: InboundFormCapabilities, form: InboundFo
   const text = parts.join('\n')
   const legacy = key === 'shortIds' || parts.length !== 1 ? parts : parts[0] ?? newId
   return { key, fieldName, text, patchValue: () => def ? parseOutboundSettingValue(def, text) : legacy }
-}
-
-function pemContentLines(text: string): string[] {
-  return text.trim().split(/\r?\n/).map(line => line.trim()).filter(Boolean)
-}
-
-function tlsCertificateFromForm(item: TlsCertificateUiItem) {
-  const ocsp = item.ocspStapling.trim()
-  const seconds = ocsp === '' ? undefined : Number(ocsp)
-  const base = {
-    ...(seconds !== undefined && Number.isFinite(seconds) ? { ocspStapling: seconds } : {}),
-    serveOnNode: item.serveOnNode,
-  }
-  if (item.mode === 'content') {
-    return { ...base, certificate: pemContentLines(item.certificate), key: pemContentLines(item.key) }
-  }
-  return { ...base, certificateFile: item.certificateFile.trim(), keyFile: item.keyFile.trim() }
-}
-
-function syncInboundTransportField(
-  inbound: Inbound, type: string, key: string, context: { mode: DialogMode; caps: InboundFormCapabilities; form: InboundForm }, options: Parameters<InboundForm['setValue']>[2],
-): void {
-  const { mode, caps, form } = context
-  const def = caps.transportSettingsFieldDefinitions[type]?.[key]
-  if (!def) return
-  const name = transportFieldName(key)
-  if (mode === 'add' && isJsonRawMessageField(def)) {
-    const current = form.getValues(name)
-    if (typeof current !== 'string' || current.trim() === '') form.setValue(name, '', options)
-    return
-  }
-  form.setValue(name, outboundSettingToString(readInboundTransportField(getInboundTransportRecord(inbound), type, key), def), options)
 }
 
 function buildGeneratedInboundTag(protocol: string, network?: string, security?: string, port?: string): string {
@@ -669,44 +563,6 @@ async function openPreparedInboundDraft(profile: Profile, target: NewInboundDraf
   } finally {
     inFlight.current = false
   }
-}
-
-const INBOUND_ADDRESS_FORM_DEFAULTS = {
-  protocol: 'vless',
-  tag: '',
-  listen: '',
-  port: '',
-}
-
-const INBOUND_PROTOCOL_FORM_DEFAULTS = {
-  vlessEncryptionMethod: 'none',
-  encryption: 'none',
-  decryption: '',
-  vlessFlow: '',
-  shadowsocksMethod: CORE_EDITOR_SHADOWSOCKS_ENCRYPTION_METHODS[0].value,
-  shadowsocksPassword: '',
-  shadowsocksNetwork: 'tcp,udp',
-}
-
-const INBOUND_LOCAL_LINK_FORM_DEFAULTS = {
-  tunnelRewriteAddress: '',
-  tunnelRewritePort: '',
-  tunnelAllowedNetwork: 'tcp,udp',
-  tunnelFollowRedirect: 'true',
-  tunName: '',
-  tunMtu: '',
-  wgSecretKey: '',
-  wgMtu: '',
-  wgReserved: '',
-}
-
-const INBOUND_ADVANCED_FORM_DEFAULTS = {
-  transport: 'tcp',
-  security: 'none',
-  realityKeyMode: 'manual',
-  hysteriaObfsEnabled: 'false',
-  hysteriaObfsPassword: '',
-  hysteriaObfsPacketSize: '',
 }
 
 function useInboundWorkspace() {
@@ -896,158 +752,9 @@ function useSelectedRealityPreset(input: UseSelectedRealityPresetInput) {
   return { realityPresetId }
 }
 
-type UseInboundFormInstanceInput =
-  Pick<ReturnType<typeof useInboundProtocolChoices>, 'caps'> &
-  Pick<ReturnType<typeof useInboundWorkspace>, 't'>
-
-function useInboundFormInstance(input: UseInboundFormInstanceInput) {
-  const { caps, t } = input
-  const inboundDialogSchema = useMemo(() => createInboundDialogSchema(caps, t), [caps, t])
-  const form = useForm<InboundDialogFormValues>({
-    resolver: zodResolver(inboundDialogSchema) as unknown as Resolver<InboundDialogFormValues>,
-    defaultValues: {
-      ...INBOUND_ADDRESS_FORM_DEFAULTS,
-      ...INBOUND_PROTOCOL_FORM_DEFAULTS,
-      ...INBOUND_LOCAL_LINK_FORM_DEFAULTS,
-      ...INBOUND_ADVANCED_FORM_DEFAULTS,
-    },
-    // `onSubmit`: REALITY rules use `superRefine` on the whole form — with `onTouched`, focusing
-    // e.g. Security runs the resolver once and surfaces every REALITY field error at once. With
-    // `onSubmit`, errors appear when saving; then `reValidateMode: 'onChange'` clears them as values are fixed.
-    mode: 'onSubmit',
-    reValidateMode: 'onChange',
-  })
-  const syncOpts = { shouldValidate: false, shouldDirty: false } as const
-  return { inboundDialogSchema, form, syncOpts }
-}
-
-type UseRealityFormRevalidationInput =
-  Pick<ReturnType<typeof useInboundFormInstance>, 'form'>
-
-function useRealityFormRevalidation(input: UseRealityFormRevalidationInput) {
-  const { form } = input
-  /** `reValidateMode: 'onChange'` only runs after `isSubmitted`; we use `trigger()` on save, not `handleSubmit`, so re-run REALITY checks when those fields change. */
-  const revalidateRealityInboundForm = useCallback(() => {
-    if (form.getValues('security') !== 'reality') return
-    void form.trigger(realityInboundZodTriggerFieldNames())
-  }, [form])
-  return { revalidateRealityInboundForm }
-}
-
-type UseTunnelFormReseedingInput =
-  Pick<ReturnType<typeof useInboundFormInstance>, 'form' | 'syncOpts'>
-
-function useTunnelFormReseeding(input: UseTunnelFormReseedingInput) {
-  const { form, syncOpts } = input
-  const syncTunnelFormFieldsFromInbound = useCallback(
-    (nextIb: Inbound) => {
-      if (!isTunnelInboundProtocol(nextIb.protocol)) {
-        form.setValue('tunnelRewriteAddress', '', syncOpts)
-        form.setValue('tunnelRewritePort', '', syncOpts)
-        form.setValue('tunnelAllowedNetwork', 'tcp,udp', syncOpts)
-        form.setValue('tunnelFollowRedirect', 'true', syncOpts)
-        return
-      }
-      form.setValue('tunnelRewriteAddress', tunnelAddressForForm(nextIb), syncOpts)
-      form.setValue('tunnelRewritePort', tunnelTargetPortForForm(nextIb), syncOpts)
-      form.setValue('tunnelAllowedNetwork', tunnelNetworkSelectValue(nextIb), syncOpts)
-      form.setValue('tunnelFollowRedirect', tunnelFollowRedirectForForm(nextIb), syncOpts)
-    },
-    [form],
-  )
-  return { syncTunnelFormFieldsFromInbound }
-}
-
-type UseTunFormReseedingInput =
-  Pick<ReturnType<typeof useInboundFormInstance>, 'form' | 'syncOpts'>
-
-function useTunFormReseeding(input: UseTunFormReseedingInput) {
-  const { form, syncOpts } = input
-  const syncTunFormFieldsFromInbound = useCallback(
-    (nextIb: Inbound) => {
-      if (nextIb.protocol !== 'tun') {
-        form.setValue('tunName', '', syncOpts)
-        form.setValue('tunMtu', '', syncOpts)
-        return
-      }
-      form.setValue('tunName', typeof (nextIb as { name?: unknown }).name === 'string' ? String((nextIb as { name?: unknown }).name) : '', syncOpts)
-      form.setValue('tunMtu', typeof (nextIb as { mtu?: unknown }).mtu === 'number' ? String((nextIb as { mtu?: number }).mtu) : '', syncOpts)
-    },
-    [form],
-  )
-  return { syncTunFormFieldsFromInbound }
-}
-
-type UseWireguardFormReseedingInput =
-  Pick<ReturnType<typeof useInboundFormInstance>, 'form' | 'syncOpts'>
-
-function useWireguardFormReseeding(input: UseWireguardFormReseedingInput) {
-  const { form, syncOpts } = input
-  const syncWireguardFormFieldsFromInbound = useCallback(
-    (nextIb: Inbound) => {
-      if (nextIb.protocol !== 'wireguard') {
-        form.setValue('wgSecretKey', '', syncOpts)
-        form.setValue('wgMtu', '', syncOpts)
-        form.setValue('wgReserved', '', syncOpts)
-        return
-      }
-      form.setValue('wgSecretKey', typeof (nextIb as { secretKey?: unknown }).secretKey === 'string' ? String((nextIb as { secretKey?: unknown }).secretKey) : '', syncOpts)
-      const wgTexts = wireguardInboundFormTexts(nextIb, { mtu: form.getValues('wgMtu') ?? '', reserved: form.getValues('wgReserved') ?? '' })
-      form.setValue('wgMtu', wgTexts.mtu, syncOpts)
-      form.setValue('wgReserved', wgTexts.reserved, syncOpts)
-    },
-    [form],
-  )
-  return { syncWireguardFormFieldsFromInbound }
-}
-
-type UseSelectedProfileReferencesInput =
-  Pick<ReturnType<typeof useInboundWorkspace>, 'profile'>
-
-function useSelectedProfileReferences(input: UseSelectedProfileReferencesInput) {
-  const { profile } = input
-  const profileRef = useRef(profile)
-  profileRef.current = profile
-  /** `dialogMode:selected` of the open dialog, so the reset below can tell a patch of the same row from a newly opened one. */
-  const formRowKeyRef = useRef<string | null>(null)
-  return { profileRef, formRowKeyRef }
-}
-
-type UseHydrateInboundFormInput =
-  Pick<ReturnType<typeof useInboundProtocolChoices>, 'caps'> &
-  Pick<ReturnType<typeof useInboundNavigationState>, 'detailOpen' | 'dialogMode' | 'draftInbound' | 'selected'> &
-  Pick<ReturnType<typeof useInboundFormInstance>, 'form'> &
-  Pick<ReturnType<typeof useSelectedProfileReferences>, 'formRowKeyRef' | 'profileRef'> &
-  Pick<ReturnType<typeof useSelectedRealityPreset>, 'realityPresetId'>
-
-function hydrateFocusedInboundForm(input: UseHydrateInboundFormInput): void {
-  const { caps, detailOpen, dialogMode, draftInbound, form, formRowKeyRef, profileRef, realityPresetId, selected } = input
-  if (!detailOpen) {
-    formRowKeyRef.current = null
-    return
-  }
-  const profile = profileRef.current
-  const row = draftInbound ?? profile?.inbounds[selected]
-  if (!profile || !row || row.protocol === 'unmanaged') return
-  const rowKey = `${dialogMode}:${selected}`
-  const sameRow = formRowKeyRef.current === rowKey
-  formRowKeyRef.current = rowKey
-  const wgErrors = sameRow ? WIREGUARD_INBOUND_FORM_FIELDS.filter(name => form.getFieldState(name).error) : []
-  const context = { mode: dialogMode, readDraftValue: (key: string) => form.getValues(key), caps }
-  const next = buildInboundFormSnapshot(row, context, sameRow, realityPresetId ? 'preset' : 'manual')
-  form.reset(next, { keepErrors: false, keepTouched: false, keepDirty: false })
-  if (wgErrors.length > 0) void form.trigger(wgErrors)
-}
-
-function useHydrateInboundForm(input: UseHydrateInboundFormInput) {
-  const { caps, detailOpen, selected, dialogMode, draftInbound } = input
-  // Reset only when the active row changes, not when the form object rerenders.
-  useEffect(() => hydrateFocusedInboundForm(input), [caps, detailOpen, selected, dialogMode, draftInbound])
-}
-
 type UseClearUnselectedTunnelRowsInput =
   Pick<ReturnType<typeof useInboundNavigationState>, 'detailOpen' | 'dialogMode' | 'draftInbound' | 'selected'> &
-  Pick<ReturnType<typeof useSelectedProfileReferences>, 'profileRef'> &
+  Pick<ReturnType<typeof useXrayInboundFormHydration>, 'profileRef'> &
   Pick<ReturnType<typeof useTunnelPendingMappings>, 'setTunnelBlankPortMapRows'>
 
 function useClearUnselectedTunnelRows(input: UseClearUnselectedTunnelRowsInput) {
@@ -1124,39 +831,6 @@ function useInboundDraftCreation(input: UseInboundDraftCreationInput) {
   return { beginAddInbound }
 }
 
-type UseInboundStreamFormReseedingInput =
-  Pick<ReturnType<typeof useInboundProtocolChoices>, 'caps'> &
-  Pick<ReturnType<typeof useInboundNavigationState>, 'dialogMode'> &
-  Pick<ReturnType<typeof useInboundFormInstance>, 'form' | 'syncOpts'>
-
-function reseedInboundSecurity(input: UseInboundStreamFormReseedingInput, row: Inbound): void {
-  const { caps, form, syncOpts } = input
-  const security = getInboundSecurityRecord(row)
-  const type = security?.type
-  if (typeof type !== 'string') return
-  for (const key of getInboundSecurityFieldOrder(caps, type)) {
-    const definition = getInboundSecurityFieldDefinition(caps, type, key)
-    if (definition) form.setValue(securityFieldName(key), outboundSettingToString(security?.[key], definition), syncOpts)
-  }
-}
-
-function reseedInboundTransport(input: UseInboundStreamFormReseedingInput, row: Inbound): void {
-  const { form, caps, dialogMode, syncOpts } = input
-  const type = getInboundTransportRecord(row)?.type
-  if (typeof type !== 'string') return
-  const context = { mode: dialogMode, form, caps }
-  for (const key of caps.transportSettingsFieldOrderByType[type] ?? []) {
-    syncInboundTransportField(row, type, key, context, syncOpts)
-  }
-}
-
-function useInboundStreamFormReseeding(input: UseInboundStreamFormReseedingInput) {
-  return {
-    syncSecurityFormFields: (row: Inbound) => reseedInboundSecurity(input, row),
-    syncTransportFormFields: (row: Inbound) => reseedInboundTransport(input, row),
-  }
-}
-
 type UseStoredInboundSecurityInput =
   Pick<ReturnType<typeof useEffectiveInboundSelection>, 'inbound'>
 
@@ -1203,7 +877,7 @@ type UseInboundTlsCatalogInput =
 function useInboundTlsCatalog(input: UseInboundTlsCatalogInput) {
   const { detailOpen, inboundSecurity, inboundSecurityType } = input
   const tlsCertificates = useMemo(
-    () => (inboundSecurityType === 'tls' ? tlsCertificatesForUi((inboundSecurity as Record<string, unknown> | null)?.certificates) : []),
+    () => (inboundSecurityType === 'tls' ? readTlsCertificateDrafts((inboundSecurity as Record<string, unknown> | null)?.certificates) : []),
     [inboundSecurityType, inboundSecurity],
   )
   // Read only catalog metadata here. Xray TLS catalog bindings belong to an assigned Node,
@@ -1615,7 +1289,7 @@ function createInboundEditGuard(input: CreateInboundEditGuardInput) {
 
 type CreateReconcileCommittedInboundInput =
   Pick<ReturnType<typeof useInboundFormInstance>, 'form'> &
-  Pick<ReturnType<typeof useInboundStreamFormReseeding>, 'syncSecurityFormFields' | 'syncTransportFormFields'>
+  Pick<ReturnType<typeof useXrayInboundFormReseeding>, 'syncSecurityFormFields' | 'syncTransportFormFields'>
 
 function createReconcileCommittedInbound(input: CreateReconcileCommittedInboundInput) {
   const { form, syncSecurityFormFields, syncTransportFormFields } = input
@@ -2019,11 +1693,9 @@ type CreateInboundTlsCertificatePatchInput =
 
 function createInboundTlsCertificatePatch(input: CreateInboundTlsCertificatePatchInput) {
   const { inboundSecurity, inboundSecurityType, patchInbound } = input
-  const setTlsCertificates = (next: TlsCertificateUiItem[]) => {
+  const setTlsCertificates = (next: TlsCertificateDraft[]) => {
     if (!inboundSecurity || inboundSecurityType !== 'tls') return
-    const merged = { ...inboundSecurity } as Record<string, unknown>
-    if (next.length === 0) delete merged.certificates
-    else merged.certificates = next.map(tlsCertificateFromForm)
+    const merged = writeTlsCertificateDrafts(inboundSecurity, next)
     patchInbound({ security: merged as Security } as Partial<Inbound>)
   }
   return { setTlsCertificates }
@@ -2075,20 +1747,15 @@ function useInboundDraftFoundation(props: XrayInboundsSectionProps) {
 
 function useInboundFormController(context: ReturnType<typeof useInboundDraftFoundation>) {
   const realityFormRevalidation = useRealityFormRevalidation(context)
-  const tunnelFormReseeding = useTunnelFormReseeding(context)
-  const tunFormReseeding = useTunFormReseeding(context)
-  const wireguardFormReseeding = useWireguardFormReseeding(context)
-  const selectedProfileReferences = useSelectedProfileReferences(context)
-  useHydrateInboundForm({ ...context, ...selectedProfileReferences })
+  const inboundFormReseeding = useXrayInboundFormReseeding(context)
+  const selectedProfileReferences = useXrayInboundFormHydration(context)
   useClearUnselectedTunnelRows({ ...context, ...selectedProfileReferences })
   const generatedInboundTag = useGeneratedInboundTag(context)
   const inboundTable = useInboundTable(context)
   const inboundDraftCreation = useInboundDraftCreation(context)
-  const inboundStreamFormReseeding = useInboundStreamFormReseeding(context)
   return {
-    ...context, ...realityFormRevalidation, ...tunnelFormReseeding, ...tunFormReseeding,
-    ...wireguardFormReseeding, ...selectedProfileReferences, ...generatedInboundTag, ...inboundTable,
-    ...inboundDraftCreation, ...inboundStreamFormReseeding
+    ...context, ...realityFormRevalidation, ...inboundFormReseeding, ...selectedProfileReferences,
+    ...generatedInboundTag, ...inboundTable, ...inboundDraftCreation,
   }
 }
 
@@ -2986,475 +2653,6 @@ function VlessInboundFlowField({ model }: InboundViewProps) {
   )
 }
 
-function InboundTlsResourceCatalog({ model }: InboundViewProps) {
-  const { t, tlsCatalog } = model
-  return (
-    <div className="space-y-2 rounded-md border p-3">
-    <h5 className="text-sm font-medium">{t('coreEditor.tlsResources.title')}</h5>
-    <p className="text-xs text-muted-foreground">{t('coreEditor.tlsResources.xrayHint')}</p>
-    {tlsCatalog.loading && <p role="status" className="text-xs text-muted-foreground">{t('coreEditor.tlsResources.loading')}</p>}
-    {tlsCatalog.error && <p role="alert" className="text-xs text-destructive">{t('coreEditor.tlsResources.failed')}</p>}
-    {!tlsCatalog.loading && !tlsCatalog.error && tlsCatalog.resources.length === 0 &&
-      <p role="status" className="text-xs text-muted-foreground">{t('coreEditor.tlsResources.empty')}</p>}
-    {tlsCatalog.resources.length > 0 && <CoreTlsResourceList resources={tlsCatalog.resources} />}
-    <Link to="/tls-presets?tab=bindings" className="text-xs text-primary hover:underline">
-      {t('coreEditor.tlsResources.manageXray')}
-    </Link>
-  </div>
-  )
-}
-
-const EMPTY_INBOUND_TLS_CERTIFICATE: TlsCertificateUiItem = {
-  mode: 'path', certificateFile: '', keyFile: '', certificate: '', key: '', ocspStapling: '', serveOnNode: false,
-}
-
-type CertificateValueInputProps = {
-  label: string
-  placeholder: string
-  value: string
-  onCommit: (value: string) => void
-  content?: boolean
-}
-
-function CertificateValueInput({ label, placeholder, value, onCommit, content }: CertificateValueInputProps) {
-  const update = (next: string) => { if (next !== value) onCommit(next) }
-  return (
-    <div className="space-y-1">
-      <FormLabel className="text-muted-foreground text-[11px] font-medium">{label}</FormLabel>
-      {content ? (
-        <Textarea dir="ltr" rows={5} className="text-xs" placeholder={placeholder} defaultValue={value} onBlur={event => update(event.target.value)} />
-      ) : (
-        <Input dir="ltr" className="text-xs" placeholder={placeholder} defaultValue={value} onBlur={event => update(event.target.value)} />
-      )}
-    </div>
-  )
-}
-
-type InboundTlsCertificateRowProps = InboundViewProps & { cert: TlsCertificateUiItem; index: number }
-
-function InboundTlsCertificateTextFields({ model, cert, index }: InboundTlsCertificateRowProps) {
-  const { t } = model
-  const patch = (field: keyof TlsCertificateUiItem) => (value: string) => updateInboundTlsCertificate(model, index, { [field]: value })
-  return (
-    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-      {cert.mode === 'path' ? (
-        <>
-          <CertificateValueInput
-            label={t('coreEditor.inbound.tlsCertificates.certificateFile', { defaultValue: 'Certificate file' })}
-            placeholder="/path/fullchain.pem" value={cert.certificateFile} onCommit={patch('certificateFile')}
-          />
-          <CertificateValueInput
-            label={t('coreEditor.inbound.tlsCertificates.keyFile', { defaultValue: 'Key file' })}
-            placeholder="/path/key.pem" value={cert.keyFile} onCommit={patch('keyFile')}
-          />
-        </>
-      ) : (
-        <>
-          <CertificateValueInput content
-            label={t('coreEditor.inbound.tlsCertificates.certificateContent', { defaultValue: 'Certificate content' })}
-            placeholder="-----BEGIN CERTIFICATE-----" value={cert.certificate} onCommit={patch('certificate')}
-          />
-          <CertificateValueInput content
-            label={t('coreEditor.inbound.tlsCertificates.keyContent', { defaultValue: 'Key content' })}
-            placeholder="-----BEGIN PRIVATE KEY-----" value={cert.key} onCommit={patch('key')}
-          />
-        </>
-      )}
-      <div className="space-y-1 sm:col-span-2">
-        <FormLabel className="text-muted-foreground text-[11px] font-medium">
-          {t('coreEditor.inbound.tlsCertificates.ocspStapling', { defaultValue: 'OCSP stapling' })}
-        </FormLabel>
-        <Input dir="ltr" className="h-9 w-full text-xs" type="number" inputMode="numeric" placeholder="3600"
-          defaultValue={cert.ocspStapling} onBlur={event => {
-            if (event.target.value !== cert.ocspStapling) patch('ocspStapling')(event.target.value)
-          }}
-        />
-      </div>
-    </div>
-  )
-}
-
-function updateInboundTlsCertificate(model: InboundEditorView, index: number, patch: Partial<TlsCertificateUiItem>): void {
-  const next = [...model.tlsCertificates]
-  next[index] = { ...next[index], ...patch }
-  model.setTlsCertificates(next)
-}
-
-function InboundTlsCertificateRow({ model, cert, index }: InboundTlsCertificateRowProps) {
-  const { t, tlsCertificates, setTlsCertificates } = model
-  const checkboxId = `inbound-tls-cert-serve-on-node-${index}`
-  return (
-    <div className="space-y-2 rounded-md border p-2">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-muted-foreground text-xs font-medium">
-          {t('coreEditor.inbound.tlsCertificates.certIndex', { index: index + 1, defaultValue: `Certificate #${index + 1}` })}
-        </span>
-        <Button type="button" variant="ghost" size="icon"
-          className="size-9 shrink-0 border-red-500/20 transition-colors hover:border-red-500 hover:bg-red-50 dark:hover:bg-red-950/20"
-          onClick={() => setTlsCertificates(tlsCertificates.filter((_, current) => current !== index))}
-        >
-          <Trash2 className="text-red-500" />
-        </Button>
-      </div>
-      <Tabs value={cert.mode} onValueChange={value => {
-        const mode = value === 'content' ? 'content' : 'path'
-        if (mode !== cert.mode) updateInboundTlsCertificate(model, index, { mode })
-      }}>
-        <TabsList className="grid w-full grid-cols-2">
-          <TabsTrigger value="path">{t('coreEditor.inbound.tlsCertificates.filePathTab', { defaultValue: 'File path' })}</TabsTrigger>
-          <TabsTrigger value="content">{t('coreEditor.inbound.tlsCertificates.fileContentTab', { defaultValue: 'File content' })}</TabsTrigger>
-        </TabsList>
-      </Tabs>
-      <div className="flex items-start gap-2 rounded-md border border-dashed px-2 py-2">
-        <Checkbox id={checkboxId} checked={cert.serveOnNode}
-          onCheckedChange={checked => updateInboundTlsCertificate(model, index, { serveOnNode: checked === true })}
-        />
-        <div className="grid gap-0.5 leading-tight">
-          <label htmlFor={checkboxId} className="cursor-pointer text-xs font-medium">
-            {t('coreEditor.inbound.tlsCertificateServeOnNode', { defaultValue: 'Serve on node' })}
-          </label>
-          <p className="text-muted-foreground text-[11px]">
-            {t('coreEditor.inbound.tlsCertificateServeOnNodeHint', {
-              defaultValue: 'Certificate files are only used on the node; the server will not read them for SNI.',
-            })}
-          </p>
-        </div>
-      </div>
-      <InboundTlsCertificateTextFields model={model} cert={cert} index={index} />
-    </div>
-  )
-}
-
-function InboundTlsCertificateSettings({ model }: InboundViewProps) {
-  const { t, setTlsCertificates, tlsCertificates } = model
-  return (
-    <div className="space-y-2 sm:col-span-2">
-      <InboundTlsResourceCatalog model={model} />
-      <div className="flex items-center justify-between">
-        <FormLabel className="text-xs font-medium">{t('coreEditor.inbound.tlsCertificates.sectionLabel', { defaultValue: 'Certificates' })}</FormLabel>
-        <Button type="button" variant="outline" size="icon" className="size-7"
-          onClick={() => setTlsCertificates([...tlsCertificates, { ...EMPTY_INBOUND_TLS_CERTIFICATE }])}
-        >
-          <Plus className="size-4" />
-        </Button>
-      </div>
-      {tlsCertificates.length === 0 ? (
-        <div className="text-muted-foreground rounded-md border border-dashed px-3 py-2 text-xs">
-          {t('coreEditor.inbound.tlsCertificates.emptyHint', { defaultValue: 'No certificates yet. Click + to add one.' })}
-        </div>
-      ) : (
-        <div className="space-y-2">
-          {tlsCertificates.map((cert, index) => <InboundTlsCertificateRow key={`tls-cert-${index}`} model={model} cert={cert} index={index} />)}
-        </div>
-      )}
-    </div>
-  )
-}
-
-type EchForceQueryControlProps = InboundViewProps & { value: string; onChange: (value: string) => void }
-
-function EchForceQueryControl({ model, value, onChange }: EchForceQueryControlProps) {
-  const { applyTlsEchPatch, t } = model
-  return (
-    <FormItem className="w-full min-w-0">
-      <FormLabel className="text-muted-foreground text-xs font-medium">{t('coreEditor.inbound.ech.forceQuery', { defaultValue: 'ECH force query' })}</FormLabel>
-      <Select value={value && String(value).trim() !== '' ? value : '__default'} onValueChange={choice => {
-        const next = choice === '__default' ? '' : choice
-        onChange(next)
-        applyTlsEchPatch({ echForceQuery: next })
-      }}>
-        <FormControl>
-          <SelectTrigger className="h-10 w-full min-w-0"><SelectValue /></SelectTrigger>
-        </FormControl>
-        <SelectContent>
-          <SelectItem value="__default">{t('coreEditor.inbound.ech.forceQueryDefault', { defaultValue: 'Default' })}</SelectItem>
-          <SelectItem value="none">none</SelectItem>
-          <SelectItem value="half">half</SelectItem>
-          <SelectItem value="full">full</SelectItem>
-        </SelectContent>
-      </Select>
-      <FormMessage />
-    </FormItem>
-  )
-}
-
-type EchTextFieldProps = InboundViewProps & {
-  name: 'echServerKeys' | 'echConfigList'
-  label: string
-  placeholder: string
-}
-
-function EchTextControl({ model, name, label, placeholder, value, onChange }: EchTextFieldProps & {
-  value: string; onChange: (value: string) => void
-}) {
-  return (
-    <FormItem className="w-full min-w-0 sm:col-span-2">
-      <FormLabel className="text-muted-foreground text-xs font-medium">{label}</FormLabel>
-      <FormControl>
-        <Textarea dir="ltr" rows={3} className="min-h-[72px] w-full min-w-0 resize-y text-xs"
-          placeholder={placeholder} defaultValue={value ?? ''} onBlur={event => {
-            const next = event.target.value
-            onChange(next)
-            model.applyTlsEchPatch({ [name]: next })
-          }}
-        />
-      </FormControl>
-      <FormMessage />
-    </FormItem>
-  )
-}
-
-function EchTextField(props: EchTextFieldProps) {
-  return <FormField control={props.model.form.control} name={securityFieldName(props.name)} render={({ field }) => (
-    <EchTextControl {...props} value={field.value} onChange={field.onChange} />
-  )} />
-}
-
-function EchUsageOption({ model }: InboundViewProps) {
-  const { echUsageOption, setEchUsageOption, t } = model
-  return (
-    <FormItem className="w-full min-w-0">
-      <FormLabel className="text-muted-foreground text-xs font-medium">{t('coreEditor.inbound.ech.usageOption', { defaultValue: 'Usage option' })}</FormLabel>
-      <Select value={echUsageOption} onValueChange={value => setEchUsageOption(value as typeof echUsageOption)}>
-        <FormControl>
-          <SelectTrigger className="h-10 w-full min-w-0"><SelectValue /></SelectTrigger>
-        </FormControl>
-        <SelectContent>
-          <SelectItem value="default">{t('coreEditor.inbound.ech.usageDefault', { defaultValue: 'Default' })}</SelectItem>
-          <SelectItem value="preferred">{t('coreEditor.inbound.ech.usagePreferred', { defaultValue: 'Preferred' })}</SelectItem>
-          <SelectItem value="required">{t('coreEditor.inbound.ech.usageRequired', { defaultValue: 'Required' })}</SelectItem>
-        </SelectContent>
-      </Select>
-    </FormItem>
-  )
-}
-
-function InboundTlsEchSettings({ model }: InboundViewProps) {
-  const { form, handleGenerateEchCertificate, t } = model
-  return (
-    <Accordion type="single" collapsible className="w-full min-w-0 sm:col-span-2">
-      <AccordionItem value="ech" className={INBOUND_SECURITY_SUBACCORDION_ITEM_CLASS}>
-        <AccordionTrigger>
-          <div className="flex min-w-0 items-center gap-2">
-            <KeyRound className="text-muted-foreground h-4 w-4 shrink-0" aria-hidden />
-            <span className="truncate text-left">{t('coreEditor.inbound.ech.sectionTitle', { defaultValue: 'ECH (Encrypted Client Hello)' })}</span>
-          </div>
-        </AccordionTrigger>
-        <AccordionContent className="space-y-4 px-2 pb-4">
-          <p className="text-muted-foreground text-xs leading-relaxed">
-            {t('coreEditor.inbound.ech.sectionHint', {
-              defaultValue: 'Configure ECH server keys, config list, and force-query behavior. Generate fills key material according to the usage option.',
-            })}
-          </p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <EchUsageOption model={model} />
-            <FormField control={form.control} name={securityFieldName('echForceQuery')} render={({ field }) => (
-              <EchForceQueryControl model={model} value={field.value} onChange={field.onChange} />
-            )} />
-            <EchTextField model={model} name="echServerKeys"
-              label={t('coreEditor.inbound.ech.echKey', { defaultValue: 'ECH key' })}
-              placeholder="ECH server keys (PEM or base64 per Xray TLS ECH docs)"
-            />
-            <EchTextField model={model} name="echConfigList"
-              label={t('coreEditor.inbound.ech.echConfig', { defaultValue: 'ECH config' })}
-              placeholder="ECH ECHConfigList (base64 per Xray docs)"
-            />
-          </div>
-          <LoaderButton type="button" onClick={handleGenerateEchCertificate}
-            className="h-10 w-full text-sm font-medium transition-all hover:shadow-md sm:h-11" isLoading={false}
-          >
-            <span className="flex items-center gap-2 truncate">{t('coreEditor.inbound.ech.generateCert', { defaultValue: 'Generate ECH certificate' })}</span>
-          </LoaderButton>
-        </AccordionContent>
-      </AccordionItem>
-    </Accordion>
-  )
-}
-
-function InboundRealityPresetMode({ model }: InboundViewProps) {
-  const { coreId, detailOpen, dialogMode, finalizeDetailClose, form, hasActualChanges, inbound, realityPresetId, watchedRealityKeyMode } = model
-  if (!inbound || inbound.protocol === 'unmanaged' || inbound.protocol === 'wireguard' || !('transport' in inbound) || !('security' in inbound)) return null
-  return (
-    <RealityPresetModeSelector
-      open={detailOpen}
-      coreId={coreId}
-      inboundSaved={dialogMode === 'edit'}
-      inboundTag={inbound.tag}
-      initialPresetId={realityPresetId}
-      hasUnsavedChanges={hasActualChanges}
-      mode={watchedRealityKeyMode}
-      onModeChange={mode => {
-        form.setValue('realityKeyMode', mode)
-        form.clearErrors(['sec_privateKey', 'sec_mldsa65Seed', 'sec_mldsa65Verify'])
-      }}
-      onApplied={() => finalizeDetailClose()}
-    />
-  )
-}
-
-function InboundRealityActions({ model, jsonKey }: InboundViewProps & { jsonKey: string }) {
-  const {
-    form, generateRealityKeys, generateShortId, handleGenerateMldsa65, isGeneratingMldsa65, isGeneratingRealityKeyPair,
-    isGeneratingRealityShortId, realityPresetId, setIsRealityScanOpen, setRealityScanTarget, t, watchedRealityKeyMode,
-  } = model
-  const allowsManualKeyActions = watchedRealityKeyMode === 'manual' && !realityPresetId
-  return (
-    <>
-      {allowsManualKeyActions && jsonKey === 'serverNames' && (
-      <div className="sm:col-span-2">
-        <LoaderButton
-          type="button"
-          onClick={() => void generateRealityKeys()}
-          className="h-10 w-full text-sm font-medium transition-all hover:shadow-md sm:h-11"
-          isLoading={isGeneratingRealityKeyPair}
-          loadingText={t('coreConfigModal.generatingKeyPair')}
-        >
-          <span className="flex items-center gap-2 truncate">{t('coreConfigModal.generateKeyPair')}</span>
-        </LoaderButton>
-      </div>
-    )}
-    {allowsManualKeyActions && jsonKey === 'publicKey' && (
-      <div className="sm:col-span-2">
-        <LoaderButton
-          type="button"
-          onClick={() => void generateShortId()}
-          className="h-10 w-full text-sm font-medium transition-all hover:shadow-md sm:h-11"
-          isLoading={isGeneratingRealityShortId}
-          loadingText={t('coreConfigModal.generatingShortId')}
-        >
-          <span className="flex items-center gap-2 truncate">{t('coreConfigModal.generateShortId')}</span>
-        </LoaderButton>
-      </div>
-    )}
-    {allowsManualKeyActions && jsonKey === 'fingerprint' && (
-      <div className="w-full min-w-0 space-y-2 sm:col-span-2">
-        <LoaderButton
-          type="button"
-          onClick={() => void handleGenerateMldsa65()}
-          className="h-10 w-full text-sm font-medium transition-all hover:shadow-md sm:h-11"
-          isLoading={isGeneratingMldsa65}
-          loadingText={t('coreConfigModal.generatingMldsa65')}
-        >
-          <span className="flex items-center gap-2 truncate">{t('coreConfigModal.generateMldsa65')}</span>
-        </LoaderButton>
-        <p className="text-muted-foreground text-xs leading-relaxed">
-          {t('coreConfigModal.mldsa65DestCertHint', {
-            defaultValue:
-              'Optional. Requires a matching seed+verify pair. The REALITY target should use a large (typically RSA) certificate — ECDSA targets often fail silently with no useful client/server logs.',
-          })}
-        </p>
-      </div>
-    )}
-    {jsonKey === 'target' && (
-      <div className={INBOUND_SECURITY_ACTION_GRID_ITEM_CLASS}>
-        <LoaderButton
-          type="button"
-          variant="outline"
-          onClick={() => {
-            const destValue = form.getValues(securityFieldName('target'))
-            setRealityScanTarget(typeof destValue === 'string' ? destValue : '')
-            setIsRealityScanOpen(true)
-          }}
-          className="h-10 w-full text-sm font-medium transition-all hover:shadow-md sm:h-11"
-          isLoading={false}
-        >
-          <span className="flex items-center gap-2 truncate">{t('coreConfigModal.scanRealityTarget', { defaultValue: 'Scan target' })}</span>
-        </LoaderButton>
-      </div>
-    )}
-    </>
-  )
-}
-
-const REALITY_PRESET_FIELDS = new Set(['privateKey', 'publicKey', 'shortIds', 'shortId', 'mldsa65Seed', 'mldsa65Verify'])
-const HYSTERIA_OWNED_TLS_FIELDS = new Set(['minVersion', 'maxVersion'])
-const ECH_OWNED_TLS_FIELDS = new Set(['echServerKeys', 'echConfigList', 'echForceQuery'])
-
-type SecurityMetadataFieldProps = InboundViewProps & { type: string; jsonKey: string }
-type SecurityMetadataControlProps = SecurityMetadataFieldProps & {
-  definition: MetadataFieldDefinition
-  value: string
-  onChange: (value: string) => void
-}
-
-function showInboundGenericSecurityField({ model, type, jsonKey }: SecurityMetadataFieldProps): boolean {
-  const managedReality = type === 'reality' && (model.watchedRealityKeyMode === 'preset' || Boolean(model.realityPresetId))
-  if (managedReality && REALITY_PRESET_FIELDS.has(jsonKey)) return false
-  if (model.inbound?.protocol === 'masque' && jsonKey === 'alpn') return false
-  if (type !== 'tls') return true
-  if (model.inbound?.protocol === 'hysteria' && HYSTERIA_OWNED_TLS_FIELDS.has(jsonKey)) return false
-  return !ECH_OWNED_TLS_FIELDS.has(jsonKey)
-}
-
-function patchSecurityMetadata(model: InboundEditorView, field: string, definition: MetadataFieldDefinition, value: string): void {
-  try {
-    model.patchSecurity({ [field]: parseOutboundSettingValue(definition, value) })
-  } catch {
-    /* invalid JSON fragment — wait for valid input */
-  }
-  model.revalidateRealityInboundForm()
-}
-
-function InboundSecurityMetadataControl({ model, type, jsonKey, definition, value, onChange }: SecurityMetadataControlProps) {
-  const isBoolean = isBooleanParityField(definition)
-  const wide = inferParityFieldMode(definition) !== 'scalar' || isBoolean ||
-    ['xver', 'serverName', 'serverNames'].includes(jsonKey) || (type === 'reality' && jsonKey === 'fingerprint')
-  return (
-    <FormItem className={cn('w-full min-w-0', wide && 'sm:col-span-2')}>
-      {!isBoolean && <FormLabel className="text-xs font-medium">{transportParityFieldLabel(definition, model.t)}</FormLabel>}
-      <XrayParityFormControl
-        field={definition} value={value ?? ''} placeholder={inboundSecurityParityPlaceholder(jsonKey)}
-        renderBooleanAsToggleRow={isBoolean} disabled={type === 'reality' && jsonKey === 'publicKey'}
-        onChange={next => {
-          onChange(next)
-          patchSecurityMetadata(model, jsonKey, definition, next)
-        }}
-      />
-      <FormMessage />
-    </FormItem>
-  )
-}
-
-function InboundSecurityMetadataField(props: SecurityMetadataFieldProps) {
-  const { model, type, jsonKey } = props
-  if (!showInboundGenericSecurityField(props)) return null
-  const definition = getInboundSecurityFieldDefinition(model.caps, type, jsonKey)
-  if (!definition) return null
-  return (
-    <>
-      {jsonKey !== 'echSockopt' && (
-        <FormField control={model.form.control} name={securityFieldName(jsonKey)} render={({ field }) => (
-          <InboundSecurityMetadataControl {...props} definition={definition} value={field.value} onChange={field.onChange} />
-        )} />
-      )}
-      {type === 'tls' && jsonKey === 'echSockopt' && <InboundTlsEchSettings model={model} />}
-      {type === 'reality' && <InboundRealityActions model={model} jsonKey={jsonKey} />}
-    </>
-  )
-}
-
-function InboundStreamSecuritySettings({ model }: InboundViewProps) {
-  const { displaySecurityFieldOrderMain, inbound, inboundSecurityType, securityFieldOrder, t } = model
-  if (!inbound || !inboundSecurityType || securityFieldOrder.length === 0) return null
-  return (
-    <>
-      <Separator className="my-2 sm:col-span-2" />
-      <div className="sm:col-span-2">
-        <h4 className="text-muted-foreground mb-3 text-xs font-semibold tracking-wide uppercase">
-          {t('coreEditor.inbound.securityAdvanced.title', { defaultValue: 'Security settings' })}
-        </h4>
-        <div className="grid gap-3 sm:grid-cols-2">
-          {inboundSecurityType === 'tls' && <InboundTlsCertificateSettings model={model} />}
-          {inboundSecurityType === 'reality' && <InboundRealityPresetMode model={model} />}
-          {displaySecurityFieldOrderMain.map(jsonKey => (
-            <InboundSecurityMetadataField key={jsonKey} model={model} type={inboundSecurityType} jsonKey={jsonKey} />
-          ))}
-        </div>
-      </div>
-    </>
-  )
-}
-
 function StreamInboundFallbacks({ model }: InboundViewProps) {
   const {
     inbound, inboundFallbacks, patchInbound, showFallbacksEditor,
@@ -3469,47 +2667,37 @@ function StreamInboundFallbacks({ model }: InboundViewProps) {
   )
 }
 
-type InboundTlsFlagControlProps = InboundViewProps & {
-  definition: MetadataFieldDefinition
-  jsonKey: string
-  value: string
-  onChange: (value: string) => void
+function inboundRealityActionsModel(model: InboundEditorView): InboundRealityActionsModel {
+  const {
+    watchedRealityKeyMode, realityPresetId, coreId, detailOpen, dialogMode, hasActualChanges, finalizeDetailClose,
+    generateRealityKeys, generateShortId, handleGenerateMldsa65, isGeneratingRealityKeyPair,
+    isGeneratingRealityShortId, isGeneratingMldsa65, setIsRealityScanOpen, setRealityScanTarget,
+  } = model
+  return {
+    watchedRealityKeyMode, realityPresetId, coreId, detailOpen, dialogMode, hasActualChanges, finalizeDetailClose,
+    generateRealityKeys, generateShortId, handleGenerateMldsa65, isGeneratingRealityKeyPair,
+    isGeneratingRealityShortId, isGeneratingMldsa65, setIsRealityScanOpen, setRealityScanTarget,
+  }
 }
 
-function InboundTlsFlagControl({ model, definition, jsonKey, value, onChange }: InboundTlsFlagControlProps) {
-  return (
-    <FormItem className="w-full min-w-0">
-      <XrayParityFormControl field={definition} value={value ?? ''} renderBooleanAsToggleRow onChange={next => {
-        onChange(next)
-        try {
-          model.patchSecurity({ [jsonKey]: parseOutboundSettingValue(definition, next) })
-        } catch {
-          /* invalid JSON fragment — wait for valid input */
-        }
-      }} />
-      <FormMessage />
-    </FormItem>
-  )
+function inboundEchSettingsModel(model: InboundEditorView): InboundEchSettingsModel {
+  const { echUsageOption, setEchUsageOption, applyTlsEchPatch, handleGenerateEchCertificate, form, t } = model
+  return { echUsageOption, setEchUsageOption, applyTlsEchPatch, handleGenerateEchCertificate, control: form.control, t,
+    itemClassName: INBOUND_SECURITY_SUBACCORDION_ITEM_CLASS }
 }
 
-function InboundTlsFlagField({ model, jsonKey }: InboundViewProps & { jsonKey: string }) {
-  const definition = model.caps.securityFieldDefinitions.tls?.[jsonKey]
-  if (!definition) return null
-  return <FormField control={model.form.control} name={securityFieldName(jsonKey)} render={({ field }) => (
-    <InboundTlsFlagControl model={model} jsonKey={jsonKey} definition={definition} value={field.value} onChange={field.onChange} />
-  )} />
-}
-
-function InboundTlsFlags({ model }: InboundViewProps) {
-  const { inboundSecurityType, inboundTlsBooleanGridFieldOrder } = model
-  if (inboundSecurityType !== 'tls' || inboundTlsBooleanGridFieldOrder.length === 0) return null
-  return (
-    <div className="sm:col-span-2">
-      <div className="grid gap-3 sm:grid-cols-2">
-        {inboundTlsBooleanGridFieldOrder.map(jsonKey => <InboundTlsFlagField key={jsonKey} model={model} jsonKey={jsonKey} />)}
-      </div>
-    </div>
-  )
+function inboundSecurityPanelModel(model: InboundEditorView): InboundSecurityPanelModel {
+  const {
+    inbound, form, t, caps, inboundSecurityType, securityFieldOrder, displaySecurityFieldOrderMain,
+    inboundTlsBooleanGridFieldOrder, patchSecurity, revalidateRealityInboundForm, tlsCatalog, tlsCertificates, setTlsCertificates,
+  } = model
+  return {
+    inbound, form, t, caps, inboundSecurityType, securityFieldOrder, displaySecurityFieldOrderMain,
+    inboundTlsBooleanGridFieldOrder, patchSecurity, revalidateRealityInboundForm,
+    certificates: { t, tlsCatalog, tlsCertificates, setTlsCertificates },
+    ech: inboundEchSettingsModel(model),
+    reality: inboundRealityActionsModel(model),
+  }
 }
 
 function StreamInboundFields({ model }: InboundViewProps) {
@@ -3518,6 +2706,7 @@ function StreamInboundFields({ model }: InboundViewProps) {
     t, patchHysteriaServerSettings, hysteriaMasqueradeType,
   } = model
   const hysteriaSettings = { form, t, patchHysteriaServerSettings, hysteriaMasqueradeType, generatePassword }
+  const securityPanel = inboundSecurityPanelModel(model)
   return (
     inbound && inbound.protocol !== 'unmanaged' && inbound.protocol !== 'wireguard' && 'transport' in inbound && 'security' in inbound && (
       <Form {...form}>
@@ -3551,9 +2740,9 @@ function StreamInboundFields({ model }: InboundViewProps) {
 
             <VlessInboundFlowField model={model} />
 
-            <InboundStreamSecuritySettings model={model} />
+            <InboundStreamSecuritySettings model={securityPanel} />
             <StreamInboundFallbacks model={model} />
-            <InboundTlsFlags model={model} />
+            <InboundTlsFlags model={securityPanel} />
             {renderInboundSockopt()}
             {renderInboundFinalmask()}
             {inbound.protocol !== 'hysteria' ? sniffingFields : null}

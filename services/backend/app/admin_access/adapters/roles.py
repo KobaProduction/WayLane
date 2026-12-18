@@ -3,7 +3,9 @@ from contextlib import asynccontextmanager
 
 from sqlalchemy.exc import IntegrityError
 
-from app.admin_access.domain.roles import Failure, Policy, Role, RoleFailure
+from app.admin_access.adapters.role_refresh_intents import stage_role_refresh
+from app.admin_access.domain.roles import Failure, Policy, Role, RoleFailure, RoleRefreshImpact
+from app.db.base import begin_immediate_if_sqlite
 from app.db.crud import admin_role as db_roles
 from app.models.admin_role import AdminRoleCreate, AdminRoleListQuery, AdminRoleModify, AdminRoleResponse
 
@@ -38,6 +40,11 @@ class SQLRoles:
             return None
         return self.record(row)
 
+    async def lock_for_update(self, role_id: int) -> Role | None:
+        await begin_immediate_if_sqlite(self.db)
+        row = await db_roles.get_role(self.db, role_id, for_update=True)
+        return self.record(row) if row is not None else None
+
     @asynccontextmanager
     async def unique_name(self):
         try:
@@ -58,10 +65,15 @@ class SQLRoles:
         async with self.unique_name():
             try:
                 row = await db_roles.modify_role(self.db, self.loaded[role_id], data)
-                await self.db.commit()
             except ValueError as exc:
                 raise RoleFailure(Failure.PROTECTED, str(exc)) from exc
         return self.record(row)
+
+    async def commit_update(self, impact: RoleRefreshImpact | None) -> None:
+        async with self.unique_name():
+            if impact is not None:
+                await stage_role_refresh(self.db, impact)
+            await self.db.commit()
 
     async def assigned(self, role_id):
         return await db_roles.count_admins_by_role(self.db, role_id)

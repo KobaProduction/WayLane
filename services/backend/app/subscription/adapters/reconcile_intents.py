@@ -6,6 +6,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import begin_immediate_if_sqlite
+from app.db.models import node_agent_registrations, node_agent_xray_managed_inbounds
 from app.db.subscription_reconcile import (
     subscription_reconcile_deferred as deferred,
     subscription_reconcile_state as state,
@@ -41,6 +42,15 @@ class SqlReconcileIntents:
     async def target(self, node_uuid: str) -> RefreshTarget | None:
         rows = await lock_refreshable_targets(self.db, node_uuid=node_uuid, limit=1)
         return _target(rows[0]) if rows else None
+
+    async def is_opted_in(self, node_uuid: str) -> bool:
+        # A stopped/failed desired state is temporary; the registration and opt-in decide retirement.
+        registration, bindings = node_agent_registrations.c, node_agent_xray_managed_inbounds.c
+        bound = select(1).where(bindings.node_uuid == node_uuid).exists()
+        query = select(registration.node_uuid).where(
+            registration.node_uuid == node_uuid, registration.status == "approved", bound,
+        )
+        return await self.db.scalar(query) is not None
 
     async def queue(self, target: RefreshTarget) -> bool:
         return await stage_subscription_refresh(self.db, target.node_uuid, target.generation, target.action)

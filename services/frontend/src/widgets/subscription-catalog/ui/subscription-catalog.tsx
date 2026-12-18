@@ -1,6 +1,8 @@
 import { type Subscription, subscriptionStatusKey } from '@/entities/subscription'
+import { canPreviewAdminSubscriptions, useAdmin } from '@/entities/administrator'
+import { readSubscriptionOwnerId } from '@/shared/lib/subscription-owner-location'
 import { useEffect, useState } from 'react'
-import { Link, useLocation } from 'react-router'
+import { Link, useLocation, useSearchParams } from 'react-router'
 import { ChevronRight, CircleCheck, CircleMinus, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import {
   safeSubscriptionDetail, SubscriptionCatalogFilters, SubscriptionDetails, SubscriptionGroupPicker, SubscriptionLinks, SubscriptionPaymentAction, SubscriptionTrafficUsage, submitProductSubscription, useProductSubscriptions, type PendingSubscriptionAction, type ProductSubscriptionsModel, type SubscriptionBatchAction,
@@ -20,6 +22,7 @@ import ViewToggle, { type ViewMode } from '@/shared/ui/view-toggle'
 import { openFromRow, useCatalogDialogFocus, useSubscriptionDetailNavigation } from '../model/use-subscription-detail-navigation'
 import { subscriptionDetailSearch } from '../model/subscription-detail-location'
 import { SubscriptionDetailActions } from './subscription-detail-actions'
+import { SubscriptionOwnerPreview } from './subscription-owner-preview'
 
 type ModelProps = { model: ProductSubscriptionsModel }
 type Text = ProductSubscriptionsModel['t']
@@ -297,6 +300,16 @@ function SelectedSubscription({ model, uuid, close, restoreFocus }: ModelProps &
 }
 
 export function SubscriptionCatalog() {
+  const [params] = useSearchParams()
+  const { admin } = useAdmin()
+  if (!params.has('owner')) return <ProductSubscriptionCatalog />
+  const owners = params.getAll('owner')
+  const id = owners.length === 1 ? readSubscriptionOwnerId(owners[0]) : null
+  const allowed = canPreviewAdminSubscriptions(admin, id)
+  return <SubscriptionOwnerPreview ownerId={allowed ? id : null} />
+}
+
+function ProductSubscriptionCatalog() {
   const model = useProductSubscriptions()
   const { rights: { canCreate }, creating: { openCreate } } = model
   const { uuid, listRoot, close, restoreFocus, remember } = useSubscriptionDetailNavigation()

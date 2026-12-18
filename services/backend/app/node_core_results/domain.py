@@ -14,6 +14,7 @@ class CoreResult:
     generation: int
     status: str
     error: str = field(repr=False)
+    operation: str = ""
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,7 @@ class Current:
     generation: int
     applied_generation: int
     action: str
+    runtime_status: str | None = None
 
 
 @dataclass(frozen=True)
@@ -29,8 +31,19 @@ class Applied:
     last_error: str | None = field(repr=False)
 
 
+def matches_xray_result(result: CoreResult, current: Current) -> bool:
+    manual = result.operation == "sync_users"
+    if manual != (current.action == "sync_users"):
+        return False
+    return not manual or (
+        current.runtime_status == "pending" and result.status in {"running", "error", "requires_restart"}
+    )
+
+
 def reconcile(result: CoreResult, current: Current | None) -> Applied | None:
     if current is None or current.generation != result.generation:
+        return None
+    if result.core == "xray" and not matches_xray_result(result, current):
         return None
     if result.core == "blazecore" and result.status != "error":
         expected = {"deploy": "running", "stop": "stopped"}.get(current.action)

@@ -81,7 +81,7 @@ def xray_assignment_available(row, now: datetime) -> bool:
             and seen is not None and seen >= now - timedelta(seconds=90)
             and "xray.protobuf.binary" in (row["capabilities"] or ())
             and row["runtime_status"] == "running"
-            and row["action"] in {"deploy", "update", "reconfigure", "restart"}
+            and row["action"] in {"deploy", "update", "reconfigure", "restart", "sync_users"}
             and row["generation"] == row["applied_generation"]
             and not row["lifecycle_active"])
 

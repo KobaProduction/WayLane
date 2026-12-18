@@ -141,6 +141,8 @@ class _SQLAdmissionProjection:
              client_bindings=client_bindings, candidate_bindings=candidate_bindings)
 
 
-async def inject_managed_subscriptions(db: AsyncSession, node_uuid: str, config: dict) -> dict:
+async def inject_managed_subscriptions(
+    db: AsyncSession, node_uuid: str, config: dict, *, managed_tags: list[str] | None = None,
+) -> dict:
     """Build an in-memory WSS payload. Never write the result into desired state."""
-    return await materialize(_SQLAdmissionProjection(db), node_uuid, config)
+    return await materialize(_SQLAdmissionProjection(db), node_uuid, config, managed_tags=managed_tags)

@@ -1,5 +1,4 @@
 """Disconnect decisions for administrator role protection and usage state."""
-from collections.abc import Sequence
 from dataclasses import dataclass
 
 
@@ -14,10 +13,3 @@ class DisconnectRules:
         if status == "disabled":
             return self.disabled
         return False
-
-    def buckets(self, selected: Sequence[str]) -> tuple[list[str], list[str]]:
-        blocked, allowed = [], []
-        for status in ("limited", "disabled"):
-            if status in selected:
-                (blocked if self.blocks(status) else allowed).append(status)
-        return blocked, allowed

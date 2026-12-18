@@ -174,3 +174,35 @@ def test_modern_draft_http_keeps_archive_acl_and_cas_without_applying(tmp_path, 
             await engine.dispose()
 
     asyncio.run(exercise())
+
+def test_new_draft_rolls_back_reserved_name_and_keeps_distinct_save_receipts(tmp_path, monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+
+    async def exercise():
+        prefix = "/api/core-configurations/blazecore"
+        body = {"expected_revision": 1, "name": "Reusable name"}
+        async with node_http(tmp_path, extra_routers=[router]) as http:
+            rejected = await http.post(prefix + "/new/editor-document", json={
+                **body, "routing_links": [{"name": "missing", "mode": "group", "group_name": "absent"}],
+            })
+            assert rejected.status_code == 422
+            listing = await http.get(prefix)
+            assert listing.status_code == 200 and listing.json() == {"items": [], "count": 0}
+            created = await http.post(prefix + "/new/editor-document", json=body)
+            assert created.status_code == 201 and created.json()["revision"] == 1
+            duplicate = await http.post(prefix + "/new/editor-document", json=body)
+            assert duplicate.status_code == 409
+            assert duplicate.json() == {"detail": "Saved document or preset binding conflict"}
+            config_id = created.json()["id"]
+            path = prefix + "/" + config_id
+            editor = await http.put(path + "/editor-document", json={"expected_revision": 1})
+            protected = await http.get(path + "/protected-json")
+            assert protected.status_code == 200
+            raw = await http.put(path + "/protected-json",
+                                 json={"expected_revision": 1, "document": protected.json()["document"]})
+            receipt = {"id": config_id, "name": "Reusable name", "revision": 1, "unchanged": True}
+            assert editor.status_code == raw.status_code == 200
+            assert editor.json() == {**receipt, "editor_format": "json-v1"}
+            assert raw.json() == receipt
+
+    asyncio.run(exercise())

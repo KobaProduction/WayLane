@@ -14,7 +14,17 @@ from app.db.base import begin_immediate_if_sqlite
 from app.db.models import blazecore_saved_configs, management_mcp_proposals as proposals
 
 from ..domain.access import Principal, ToolRejected
-from ..domain.approvals import Receipt, Review, ReviewConflict, State, identity_tag
+from ..domain.approvals import (
+    ACTIVE_REVIEW_LIMIT,
+    RETAINED_ACTOR_LIMIT,
+    RETAINED_CONFIG_LIMIT,
+    Receipt,
+    Review,
+    ReviewCapacity,
+    ReviewConflict,
+    State,
+    identity_tag,
+)
 from ..domain.changes import GraceChange, GraceValue
 from .changes import SqlChangePreview, grace_draft
 
@@ -64,11 +74,15 @@ class SqlReviews:
 
     async def _enforce_capacity(self, review: Review, now: int) -> None:
         c = proposals.c
-        fresh = (c.state == "pending") & (c.expires > now)
+        fresh = _pending_review(now)
         query = select(func.count(), func.sum(case((c.actor == review.actor, 1), else_=0)),
                        func.sum(case((fresh, 1), else_=0))).where(c.config_id == str(review.config_id))
         retained, per_actor, active = (await self.db.execute(query)).one()
-        if retained >= 2048 or (per_actor or 0) >= 512 or (active or 0) >= 64:
+        if (
+            retained >= RETAINED_CONFIG_LIMIT
+            or (per_actor or 0) >= RETAINED_ACTOR_LIMIT
+            or (active or 0) >= ACTIVE_REVIEW_LIMIT
+        ):
             raise ToolRejected("not_available")
 
     async def _insert(self, review: Review) -> None:
@@ -84,10 +98,23 @@ class SqlReviews:
         return _receipt(row) if row is not None else None
 
     async def list(self, now: int) -> list[Receipt]:
-        actionable = (proposals.c.state == "pending") & (proposals.c.expires > now)
+        actionable = _pending_review(now)
         query = select(proposals).order_by(case((actionable, 0), else_=1), proposals.c.expires.desc(),
                                            proposals.c.proposal_id).limit(50)
         return [_receipt(row) for row in (await self.db.execute(query)).mappings()]
+
+    async def owner_capacities(self, listed: list[Receipt], now: int) -> list[ReviewCapacity]:
+        ids = sorted({str(entry.review.config_id) for entry in listed})
+        if not ids:
+            return []
+        c = proposals.c
+        query = select(c.config_id, func.count(), func.sum(case((_pending_review(now), 1), else_=0))).where(
+            c.config_id.in_(ids)
+        ).group_by(c.config_id).order_by(c.config_id)
+        return [
+            ReviewCapacity(UUID(config_id), active or 0, retained)
+            for config_id, retained, active in await self.db.execute(query)
+        ]
 
     async def lock(self, proposal_id: UUID) -> Receipt | None:
         await begin_immediate_if_sqlite(self.db)
@@ -102,6 +129,10 @@ class SqlReviews:
         ).values(state=state, operator=operator, decided_at=now, applied_revision=revision))
         if result.rowcount != 1:
             raise ReviewConflict("Review changed or was already decided")
+
+
+def _pending_review(now: int):
+    return (proposals.c.state == "pending") & (proposals.c.expires > now)
 
 
 def _for_id(proposal_id: UUID):

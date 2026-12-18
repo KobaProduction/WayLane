@@ -11,6 +11,7 @@ import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { BLAZE_IMAGE_PREFIX, PROTOCOLS, type BlazeReleaseSelection, type Lifecycle, type Profile, type Access, type Usage } from '../model/blaze-node-profile'
 import { useBlazeNodePanel, type BlazeNodePanelState, type BlazeNodePanelProps } from '../model/use-blaze-node-panel'
+import { BlazeReconciliationSummary } from './blaze-reconciliation-summary'
 import { NodeBlazeCoreNativeEditor } from './node-blazecore-native-editor'
 
 export type { UnresolvedNodeAssignment } from '../model/use-blaze-node-panel'
@@ -46,8 +47,7 @@ function BlazeReleaseControls({ state }: { state: BlazeNodePanelState }) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Badge variant="outline">{tr(lifecycle.status ?? 'unconfigured')}</Badge>
-        {lifecycle.configured && <span className="text-xs text-muted-foreground">{tr('generation')}: {lifecycle.applied_generation ?? 0}/{lifecycle.generation}</span>}
+        {lifecycle.status && <Badge variant="outline">{tr(lifecycle.status)}</Badge>}
       </div>
       {lifecycle.error_code && <p className="break-all text-xs text-destructive">{lifecycle.error_code}</p>}
       {canManage && supported && <div className="space-y-2">
@@ -90,7 +90,6 @@ function BlazePublicProfile({ state, profile, lifecycle }: PublicProfileProps) {
         <h3 className="text-sm font-semibold">{tr('profileTitle')}</h3>
         <p className="text-xs text-muted-foreground">{tr('profileDescription')}</p>
       </div>
-      <p className="text-sm">{tr('revision')}: {profile.applied_revision ?? 0}/{profile.revision} · {tr(profile.status ?? 'unconfigured')}</p>
       {profile.last_error && <p className="break-all text-xs text-destructive">{editor(assignmentError(profile.last_error))}</p>}
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="min-w-0 space-y-1 text-sm"><span>{tr('hostname')}</span>
@@ -273,6 +272,7 @@ export function NodeBlazeCorePanel(props: BlazeNodePanelProps) {
     </p> : null}
     {error && <p role="alert" className="text-sm text-destructive">{tr('loadFailed')}</p>}
     <BlazeReceiptNotices state={state} />
+    {lifecycle && !error && <BlazeReconciliationSummary lifecycle={lifecycle} profile={state.profile} />}
     <BlazeReleaseControls state={state} />
     {managed && supported && lifecycle && !running && <p className="text-sm text-muted-foreground">{t('nodes.eventTable.coreNotRunning')}</p>}
     <RunningBlazeConfiguration state={state} />

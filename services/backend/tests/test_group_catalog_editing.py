@@ -4,7 +4,7 @@ import pytest
 
 from app.group_catalog.adapters import group_response
 from app.group_catalog.application import GroupEditing
-from app.group_catalog.domain import GroupAllocationError, GroupDetails, GroupDraft, GroupMissing
+from app.group_catalog.domain import GroupAllocationError, GroupCountScope, GroupDetails, GroupDraft, GroupMissing
 from app.group_catalog.ports import EditableGroup, GroupEditingStore, GroupReconciliation
 
 
@@ -23,8 +23,11 @@ async def test_group_create_validates_inbounds_before_persisting():
 
 
 def test_group_wire_response_keeps_existing_count_name():
-    response = group_response(GroupDetails(1, "example", ["native"], False, 6)).model_dump()
+    response = group_response(
+        GroupDetails(1, "example", ["native"], False, 6), scope=GroupCountScope.all, count=6,
+    ).model_dump(mode="json")
     assert response["total_users"] == 6 and "total_subscriptions" not in response
+    assert response["count_scope"] == "all"
 
 
 @pytest.mark.asyncio

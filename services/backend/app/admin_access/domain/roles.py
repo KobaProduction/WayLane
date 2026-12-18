@@ -1,6 +1,10 @@
 """Policy facts detached from mutable ORM rows and HTTP response models."""
 from dataclasses import dataclass
 from enum import Enum
+from typing import Literal
+
+type DisconnectStatus = Literal["limited", "disabled"]
+_STATUSES: tuple[DisconnectStatus, ...] = ("limited", "disabled")
 
 
 class Failure(Enum):
@@ -20,8 +24,18 @@ class Policy:
     limited: bool
     disabled: bool
 
-    def changed(self, newer: Policy) -> tuple[str, ...]:
-        return tuple(name for name in ("limited", "disabled") if getattr(self, name) != getattr(newer, name))
+    def changed(self, newer: Policy) -> tuple[DisconnectStatus, ...]:
+        return tuple(name for name in _STATUSES if getattr(self, name) != getattr(newer, name))
+
+
+@dataclass(frozen=True, slots=True)
+class RoleRefreshImpact:
+    role_id: int
+    statuses: tuple[DisconnectStatus, ...]
+
+    def __post_init__(self) -> None:
+        if not self.statuses or any(status not in _STATUSES for status in self.statuses):
+            raise ValueError("A role refresh requires changed disconnect policy statuses")
 
 
 @dataclass(frozen=True)

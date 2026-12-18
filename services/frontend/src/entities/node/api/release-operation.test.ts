@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { decodeNodeReleaseSnapshot, nodeOperationRequestBody } from './release-operation'
+import { decodeNodeReleaseReceipt, decodeNodeReleaseSnapshot, nodeOperationRequestBody } from './release-operation'
 import { nodeOperationCanConfirm, prepareNodeOperation } from '../model/node-lifecycle-operation'
 
 const id = 'a4e712f6-072f-4c88-bd18-de30196adf00'
@@ -29,4 +29,15 @@ test('update and reconnect use only the confirmed generation; no phantom zero or
   expect(nodeOperationCanConfirm(reconnect, observed)).toBe(true)
   expect(nodeOperationCanConfirm(reconnect, { ...observed, generation: 18 })).toBe(false)
   expect(nodeOperationCanConfirm(reconnect, { ...observed, status: 'running' })).toBe(false)
+})
+
+test('queue receipts match the submitted Node, action and next generation before reporting acceptance', () => {
+  const observed = decodeNodeReleaseSnapshot(id, { node_uuid: id, generation: 17, status: 'idle' })
+  const intent = prepareNodeOperation(id, observed, 'reconnect', '')!
+  const receipt = { node_uuid: id, status: 'pending', operation_id: 'fixture-operation', generation: 18, action: 'reconnect' }
+  expect(decodeNodeReleaseReceipt(intent, receipt).generation).toBe(18)
+  for (const mismatch of [{ node_uuid: 'wrong' }, { generation: 19 }, { operation_id: null },
+    { action: 'update' }, { image: pinned }, { status: 'idle' }]) {
+    expect(() => decodeNodeReleaseReceipt(intent, { ...receipt, ...mismatch })).toThrow()
+  }
 })

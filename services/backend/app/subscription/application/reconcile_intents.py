@@ -35,9 +35,9 @@ async def _retry_targets(store: IntentStore, now: datetime, cursor: str | None) 
     due = await store.due_deferred(now, cursor, DEFERRED_LIMIT)
     for item in sorted(due, key=lambda item: item.node_uuid):
         target = await store.target(item.node_uuid)
-        if target is None:
+        if target is None and not await store.is_opted_in(item.node_uuid):
             await store.drop_deferred(item.node_uuid)
-        elif not target.runtime_transition_pending and await store.queue(target):
+        elif target is not None and not target.runtime_transition_pending and await store.queue(target):
             await store.drop_deferred(item.node_uuid)
             count += 1
         else:

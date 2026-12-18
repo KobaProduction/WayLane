@@ -33,6 +33,12 @@ export const hasScopeAll = (admin: AdminDetails | null | undefined, resource: st
   return value === true || isScopeAllValue(value)
 }
 
+export function canPreviewAdminSubscriptions(viewer: AdminDetails | null | undefined, targetId: number | null | undefined) {
+  if (!targetId || !Number.isSafeInteger(targetId) || targetId <= 0 || !hasPermission(viewer, 'subscriptions', 'read')) return false
+  return viewer?.id === targetId ||
+    (hasScopeAll(viewer, 'subscriptions', 'read') && hasScopeAll(viewer, 'admins', 'read'))
+}
+
 /**
  * Full dashboard pages are exposed by the resource `read` permission only.
  * Simple read permissions are reserved for selector/dropdown endpoints and do
