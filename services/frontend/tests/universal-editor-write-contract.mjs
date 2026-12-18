@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
-import { createServer } from 'vite'
 import { testBlazeRuntimeControls } from './blaze-runtime-controls.mjs'
+import { openFixtureServer } from './fsd-visual-parity.mjs'
 
 process.env.VITE_BASE_API = '/'
 process.env.WAYLANE_LOCAL_DEV_API = ''
@@ -81,7 +81,7 @@ function ruleSetSnapshot(staged = false) {
 }
 const policyGraph = { ...graph(2), policies: [referencesPolicy, mixedPolicy, namedRuleSet(alpha), namedRuleSet(beta)] }
 
-const server = await createServer({
+const server = await openFixtureServer({
   server: { host: '127.0.0.1', port: 0, strictPort: true, open: false, hmr: false, watch: null },
   logLevel: 'error',
 })
