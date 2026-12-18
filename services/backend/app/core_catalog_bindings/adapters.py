@@ -23,9 +23,12 @@ from .domain import (
     AttachRequest,
     BindingConflict,
     BindingListing,
+    BindingWorkspace,
     CandidateListing,
     ExpandedBlock,
     Placement,
+    PresetTarget,
+    PresetTargetSlot,
     SavedDocument,
 )
 from .ports import NativeEntries
@@ -108,8 +111,8 @@ class SqlPresetBindings:
     async def candidates(self) -> list[CandidateListing]:
         return [_choice(row) for row in await list_protected_blocks(self.db)]
 
-    def public_targets(self, entries: NativeEntries) -> list[dict]:
-        return public_native_preset_targets(entries)
+    def public_targets(self, entries: NativeEntries) -> list[PresetTarget]:
+        return [_target_summary(target) for target in public_native_preset_targets(entries)]
 
     def native_append_kinds(self) -> AbstractSet[str]:
         return NATIVE_BLOCK_KINDS
@@ -138,6 +141,28 @@ class SqlPresetBindings:
         )
 
 
+def _slot_summary(slot: dict) -> PresetTargetSlot:
+    # Only public position metadata belongs in the workspace contract.
+    summary: PresetTargetSlot = {
+        "pointer": slot["pointer"], "field": slot["field"], "shape": slot["shape"],
+        "path_name": slot["path_name"], "hop_index": slot["hop_index"],
+    }
+    if "peer_index" in slot:
+        summary["peer_index"] = slot["peer_index"]
+    if "target_index" in slot:
+        summary["target_index"] = slot["target_index"]
+    if "target_kind" in slot:
+        summary["target_kind"] = slot["target_kind"]
+    if "portable_only" in slot:
+        summary["portable_only"] = slot["portable_only"]
+    return summary
+
+
+def _target_summary(target: dict) -> PresetTarget:
+    return {"index": target["index"], "pointer": target["pointer"], "name": target["name"],
+            "kind": target["kind"], "slots": [_slot_summary(slot) for slot in target["slots"]]}
+
+
 def _binding(row: dict) -> AttachedBinding[dict]:
     return AttachedBinding(row["block_id"], row["target_pointer"], row)
 
@@ -161,7 +186,7 @@ def _choice(row: dict) -> CandidateListing:
     )
 
 
-async def list_saved_bindings(db: AsyncSession, config_id: str) -> dict:
+async def list_saved_bindings(db: AsyncSession, config_id: str) -> BindingWorkspace:
     return await application.list_saved_bindings(SqlPresetBindings(db), config_id)
 
 

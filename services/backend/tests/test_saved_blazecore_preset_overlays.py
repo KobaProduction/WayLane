@@ -18,7 +18,7 @@ from app.core_configs_catalog.adapters.preset_bindings import BindingConflict, c
 from app.core_configs_catalog.adapters.preset_overlays import apply_overlay, check_overlay, pointer_tokens
 from app.db.base import Base
 from app.routers import core_catalog_fields_http as native_fields
-from app.routers.saved_core_configs import PresetBindingAttachInput
+from app.routers.saved_core_preset_workspace_http import PresetBindingAttachInput
 from tests.core_editor_fixtures import modern_draft, read_modern_entries
 
 
@@ -347,7 +347,7 @@ def test_preset_bindings_read_does_not_expose_decryption_errors(monkeypatch):
     from fastapi import HTTPException
 
     from app.core_catalog_bindings import adapters as preset_bindings
-    from app.routers.saved_core_configs import list_blazecore_preset_bindings
+    from app.routers.saved_core_preset_workspace_http import list_blazecore_preset_bindings
 
     async def unavailable(_db, _id):
         raise ValueError("synthetic secret from unusable saved ciphertext")

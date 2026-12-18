@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Set as AbstractSet
 from dataclasses import dataclass, field
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 
 class BindingConflict(ValueError):
@@ -57,6 +57,69 @@ def check_unique_target[Binding](
         raise BindingConflict("Target already contains a protected preset overlay")
 
 
+type CandidateOverlayBlocker = Literal["already_bound", "engine_mismatch", "unsupported_target"]
+type CandidateAppendBlocker = Literal["already_bound", "engine_mismatch", "unsupported_kind"]
+
+
+class PublicBinding(TypedDict):
+    block_id: str
+    name: str
+    kind: str
+    engine: str
+    pinned_revision: int | None
+    current_revision: int
+    stale: bool
+    insertion_mode: str
+    target_pointer: str | None
+
+
+class PublicCandidate(TypedDict):
+    id: str
+    name: str
+    kind: str
+    engine: str
+    revision: int
+    value_shape: str
+    compatible: bool
+    overlay_compatible: bool
+    overlay_reason: CandidateOverlayBlocker | None
+    reason: CandidateAppendBlocker | None
+    required_slot: NotRequired[str]
+    required_mode: NotRequired[str]
+
+
+type PresetTargetKind = Literal["listener", "egress", "pem"]
+type PresetValueShape = Literal["string", "boolean", "number", "object", "array", "null"]
+
+
+class PresetTargetSlot(TypedDict):
+    pointer: str
+    field: str
+    shape: PresetValueShape
+    path_name: str | None
+    hop_index: int | None
+    peer_index: NotRequired[int]
+    target_index: NotRequired[int]
+    target_kind: NotRequired[Literal["tls", "reality"]]
+    portable_only: NotRequired[bool]
+
+
+class PresetTarget(TypedDict):
+    index: int
+    pointer: str
+    name: str
+    kind: PresetTargetKind
+    slots: list[PresetTargetSlot]
+
+
+class BindingWorkspace(TypedDict):
+    config_id: str
+    revision: int
+    targets: list[PresetTarget]
+    bindings: list[PublicBinding]
+    candidates: list[PublicCandidate]
+
+
 @dataclass(frozen=True)
 class BindingListing:
     block_id: str
@@ -68,7 +131,7 @@ class BindingListing:
     mode: str
     pointer: str | None
 
-    def public(self) -> dict:
+    def public(self) -> PublicBinding:
         return {
             "block_id": self.block_id, "name": self.name, "kind": self.kind, "engine": self.engine,
             "pinned_revision": self.pinned_revision, "current_revision": self.current_revision,
@@ -87,7 +150,7 @@ class CandidateListing:
     value_shape: Callable[[], str] = field(repr=False)
     placement: tuple[str, str] | None = None
 
-    def public(self, attached_ids: AbstractSet[str], kinds: AbstractSet[str], *, slot_fields: AbstractSet[str]) -> dict:
+    def public(self, attached_ids: AbstractSet[str], kinds: AbstractSet[str], *, slot_fields: AbstractSet[str]) -> PublicCandidate:
         bound = self.id in attached_ids
         native_engine = self.engine in {"any", "blazecore"}
         overlay_engine = native_engine or (self.engine == "wg" and any(field.startswith("wg.") for field in slot_fields))
@@ -103,7 +166,7 @@ class CandidateListing:
         }
 
 
-    def overlay_blocker(self, bound: bool, supported: bool, slot_fields: AbstractSet[str]) -> str | None:
+    def overlay_blocker(self, bound: bool, supported: bool, slot_fields: AbstractSet[str]) -> CandidateOverlayBlocker | None:
         if bound:
             return "already_bound"
         if not supported:
@@ -115,7 +178,7 @@ class CandidateListing:
 
 @dataclass(frozen=True)
 class DraftBindingPlan[Binding]:
-    workspace: dict
+    workspace: BindingWorkspace
     preview: dict | None
     normalized: list[dict]
     retained: list[AttachedBinding[Binding]] = field(repr=False)

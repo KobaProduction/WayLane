@@ -6,6 +6,7 @@ from .domain import (
     AttachedBinding,
     AttachRequest,
     BindingConflict,
+    BindingWorkspace,
     BoundReference,
     CandidateListing,
     DraftBindingPlan,
@@ -119,7 +120,7 @@ def _workspace[Recorded, Binding](
     entries: NativeEntries,
     bindings: list[AttachedBinding[Binding]],
     choices: list[CandidateListing],
-) -> dict:
+) -> BindingWorkspace:
     targets = ports.public_targets(entries)
     slot_fields = {slot["field"] for target in targets for slot in target["slots"]}
     attached_ids = {item.block_id for item in bindings}
@@ -136,7 +137,7 @@ def _workspace[Recorded, Binding](
 async def list_saved_bindings[Recorded, Binding](
     ports: PresetWorkspace[Recorded, Binding],
     config_id: str,
-) -> dict:
+) -> BindingWorkspace:
     saved = await ports.load_document(config_id)
     if saved is None:
         raise BindingConflict("Saved BlazeCore configuration does not exist")

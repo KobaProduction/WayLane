@@ -40,7 +40,7 @@ def test_preview_is_read_only_and_attach_rolls_back_atomically(tmp_path, monkeyp
         app.include_router(router)
         reader = AdminDetails(username="reader", role=AdminRoleData(permissions={"cores": {"read": True}}))
         owner = AdminDetails(username="owner", role=AdminRoleData(is_owner=True))
-        actor = reader
+        actor = AdminDetails(username="unscoped", role=AdminRoleData())
 
         async def db_override():
             async with sessions() as db:
@@ -62,6 +62,13 @@ def test_preview_is_read_only_and_attach_rolls_back_atomically(tmp_path, monkeyp
             url = f"/api/core-configurations/blazecore/{core_id}/preset-bindings"
 
             async with AsyncClient(transport=ASGITransport(app=app), base_url="http://fixture") as http:
+                assert (await http.get(url)).status_code == 403
+                assert (await http.post(url + "/preview", json=body)).status_code == 403
+                actor = reader
+                workspace = await http.get(url)
+                assert workspace.status_code == 200 and _SECRET not in workspace.text
+                assert set(workspace.json()) == {"config_id", "revision", "targets", "bindings", "candidates"}
+                assert workspace.json()["revision"] == 1 and workspace.json()["bindings"] == []
                 preview = await http.post(url + "/preview", json=body)
                 assert preview.status_code == 200 and _SECRET not in preview.text
                 assert preview.json()["runtime_state"] == "not_queued"

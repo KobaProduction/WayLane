@@ -17,7 +17,7 @@ from app.core_configs_catalog.adapters import editor as cores, repository as sav
 from app.core_configs_catalog.adapters.preset_bindings import BindingConflict, compiled_saved_entries
 from app.db.base import Base
 from app.routers import core_catalog_fields_http as native_fields
-from app.routers.saved_core_configs import PresetBindingAttachInput
+from app.routers.saved_core_preset_workspace_http import PresetBindingAttachInput
 from tests.core_editor_fixtures import modern_draft, read_modern_entries
 
 

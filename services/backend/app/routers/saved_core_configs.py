@@ -27,6 +27,11 @@ from app.db.base import get_db
 from app.models.admin import AdminDetails
 from app.routers import core_catalog_fields_http as native_fields
 from app.routers.authentication import require_permission
+from app.routers.saved_core_preset_workspace_http import (
+    PresetBindingAttachFields,
+    PresetBindingAttachInput,
+    router as preset_workspace_router,
+)
 
 router = APIRouter(prefix="/api/core-configurations/blazecore", tags=["Core configurations"])
 
@@ -316,19 +321,6 @@ class NativeRealityCreateInput(NativeRealityUpdateInput):
     private_key: str = Field(min_length=43, max_length=43)
     short_id: str = Field(min_length=2, max_length=16)
     vless_user_id: UUID
-
-
-class PresetBindingAttachFields(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    block_id: UUID
-    expected_block_revision: int = Field(strict=True, ge=1)
-    pin: bool = True
-    insertion_mode: Literal["append", "replace", "merge", "concat"] = "append"
-    target_pointer: str | None = Field(default=None, max_length=256)
-
-
-class PresetBindingAttachInput(PresetBindingAttachFields):
-    expected_revision: int = Field(strict=True, ge=1)
 
 
 class EditorPresetBindingAttach(PresetBindingAttachFields):
@@ -957,40 +949,7 @@ async def patch_blazecore_local_proxy(
         raise HTTPException(422, str(exc)) from exc
 
 
-@router.get("/{config_id}/preset-bindings")
-async def list_blazecore_preset_bindings(
-    config_id: UUID | Literal["new"], db: AsyncSession = Depends(get_db),
-    _: AdminDetails = Depends(require_permission("cores", "read")),
-):
-    from app.core_catalog_bindings.adapters import list_saved_bindings
-    from app.core_catalog_bindings.domain import BindingConflict
-
-    try:
-        return await list_saved_bindings(db, str(config_id))
-    except BindingConflict as exc:
-        raise HTTPException(404, str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(409, "Protected native configuration is unavailable") from exc
-
-
-@router.post("/{config_id}/preset-bindings/preview")
-async def preview_blazecore_preset_binding(
-    config_id: UUID, body: PresetBindingAttachInput,
-    db: AsyncSession = Depends(get_db),
-    _: AdminDetails = Depends(require_permission("cores", "read")),
-):
-    from app.composable_presets.domain import CompositionError
-    from app.core_catalog_bindings.adapters import preview_attach
-    from app.core_catalog_bindings.domain import BindingConflict
-
-    try:
-        return await preview_attach(db, str(config_id), body.expected_revision,
-                                    str(body.block_id), body.expected_block_revision,
-                                    insertion_mode=body.insertion_mode, target_pointer=body.target_pointer)
-    except BindingConflict as exc:
-        raise HTTPException(409, str(exc)) from exc
-    except (ValueError, CompositionError) as exc:
-        raise HTTPException(422, str(exc)) from exc
+router.include_router(preset_workspace_router)
 
 
 @router.post("/{config_id}/preset-bindings", status_code=201)
