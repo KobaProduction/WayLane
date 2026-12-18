@@ -84,3 +84,32 @@ class RecordNotFound(ValueError):
 
 class RecordConflict(ValueError):
     """An expected ownership, runtime state or revision precondition failed."""
+
+
+@dataclass(frozen=True)
+class CatalogPageQuery:
+    limit: int
+    offset: int = 0
+    search: str = ""
+
+    @property
+    def needle(self) -> str:
+        return self.search.strip().lower()
+
+
+class CatalogFormatUnavailable(RuntimeError):
+    """The encrypted format cannot be verified with the current vault."""
+
+
+type EditorFormat = Literal["json-v1", "unsupported"]
+
+
+class CatalogPage(TypedDict):
+    items: list[Metadata]
+    next_offset: int | None
+
+
+def catalog_match(name: str, summary: dict, needle: str) -> bool:
+    names = summary.get("names", [])
+    listeners = " ".join(value for value in names if isinstance(value, str)) if isinstance(names, list) else ""
+    return needle in f"{name} {listeners}".lower()

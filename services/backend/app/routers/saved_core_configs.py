@@ -3,16 +3,22 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.blazecore_apply.domain import ApplyConflict, RevisionKey
 from app.blazecore_native_gate.domain import Conflict as NativeProfileConflict, InvalidDocument
-from app.core_catalog_records.adapters import SqlCatalogRecords, saved_catalog
+from app.core_catalog_records.adapters import SqlCatalogRecords, read_catalog_page, saved_catalog
 from app.core_catalog_records.application import inventory
-from app.core_catalog_records.domain import RecordConflict, RecordNotFound
+from app.core_catalog_records.domain import (
+    CatalogFormatUnavailable,
+    CatalogPage,
+    CatalogPageQuery,
+    RecordConflict,
+    RecordNotFound,
+)
 from app.core_configs_catalog.adapters import editor as application, inbound_queries, repository
 from app.core_configs_catalog.domain import SavedConfigurationError
 from app.core_editor_draft import adapters as draft_editor
@@ -865,6 +871,22 @@ async def list_blazecore_configs(
 ):
     items = await saved_catalog(db, include_editor_format=include_editor_format).list()
     return {"items": items, "count": len(items)}
+
+
+@router.get("/catalog-page")
+async def list_blazecore_catalog_page(
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0,
+    search: Annotated[str, Query(max_length=1024)] = "",
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "read")),
+) -> CatalogPage:
+    try:
+        return await read_catalog_page(db, CatalogPageQuery(limit=limit, offset=offset, search=search))
+    except RecordConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except CatalogFormatUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @router.post("", status_code=201)

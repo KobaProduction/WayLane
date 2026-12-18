@@ -9,10 +9,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core_configs_catalog.adapters import repository
 from app.core_configs_catalog.adapters.document import is_document_source
 from app.core_configs_catalog.domain import configuration_name
-from app.db.models import core_editor_history as history
+from app.db.models import blazecore_saved_configs, core_editor_history as history
+from app.tls_material.domain import TlsPresetError
 
 from .application import SavedCatalog
-from .domain import DeleteOutcome, Metadata, NodeCapture, RecordDetail
+from .domain import (
+    CatalogFormatUnavailable,
+    CatalogPage,
+    CatalogPageQuery,
+    DeleteOutcome,
+    EditorFormat,
+    Metadata,
+    NodeCapture,
+    RecordConflict,
+    RecordDetail,
+    catalog_match,
+)
 
 
 def _metadata(row: Mapping[str, Any]) -> Metadata:
@@ -89,3 +101,66 @@ class SqlCatalogRecords:
 
 def saved_catalog(db: AsyncSession, *, include_editor_format: bool = False) -> SavedCatalog[dict]:
     return SavedCatalog(SqlCatalogRecords(db, include_editor_format=include_editor_format), configuration_name)
+
+
+_CATALOG_COLUMNS = blazecore_saved_configs.c
+
+
+def _ordered_metadata():
+    c = _CATALOG_COLUMNS
+    return select(c.id, c.name, c.revision, c.native_summary, c.created_at, c.updated_at).order_by(c.name, c.id)
+
+
+async def _search_metadata(db: AsyncSession, query: CatalogPageQuery) -> list[Metadata]:
+    selected: list[Metadata] = []
+    skipped = 0
+    needle = query.needle
+    cursor = await db.stream(_ordered_metadata().execution_options(yield_per=100))
+    try:
+        async for row in cursor.mappings():
+            if not catalog_match(row["name"], row["native_summary"], needle):
+                continue
+            if skipped < query.offset:
+                skipped += 1
+                continue
+            selected.append(_metadata(row))
+            if len(selected) > query.limit:
+                break
+    finally:
+        await cursor.close()
+    return selected
+
+
+async def _metadata_window(db: AsyncSession, query: CatalogPageQuery) -> list[Metadata]:
+    if query.needle:
+        return await _search_metadata(db, query)
+    stmt = _ordered_metadata().offset(query.offset).limit(query.limit + 1)
+    return [_metadata(row) for row in (await db.execute(stmt)).mappings()]
+
+
+def _format(ciphertext: str) -> EditorFormat:
+    try:
+        return "json-v1" if is_document_source(ciphertext) else "unsupported"
+    except TlsPresetError:
+        raise CatalogFormatUnavailable("Unable to verify saved configuration formats") from None
+    except (TypeError, ValueError, KeyError):
+        return "unsupported"
+
+
+async def _attach_formats(db: AsyncSession, selected: list[Metadata]) -> None:
+    if not selected:
+        return
+    c = _CATALOG_COLUMNS
+    stmt = select(c.id, c.revision, c.encrypted_native_config).where(c.id.in_([item["id"] for item in selected]))
+    source = {config_id: (revision, ciphertext) for config_id, revision, ciphertext in (await db.execute(stmt))}
+    if any(source.get(item["id"], (None, None))[0] != item["revision"] for item in selected):
+        raise RecordConflict("A configuration changed while loading the page; refresh and try again")
+    for item in selected:
+        item["editor_format"] = _format(source[item["id"]][1])
+
+
+async def read_catalog_page(db: AsyncSession, query: CatalogPageQuery) -> CatalogPage:
+    window = await _metadata_window(db, query)
+    selected = window[:query.limit]
+    await _attach_formats(db, selected)
+    return {"items": selected, "next_offset": query.offset + query.limit if len(window) > query.limit else None}

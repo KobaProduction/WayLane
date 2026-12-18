@@ -214,6 +214,34 @@ Once both expected resources finish deploying:
    stale cache, HTML fallback, authorization failure or differing expected SHA
    leaves deployment unverified; investigate rather than changing data.
 
+## Rollout: paginated saved BlazeCore catalog
+
+The new frontend requires the additive Backend route
+`GET /api/core-configurations/blazecore/catalog-page`. The existing list
+route and its callers remain unchanged. The new frontend does **not** retry
+using the old eager catalog read if the paged route is missing.
+
+For an explicitly authorized release, keep the two commits in order on the
+same branch. Do not send both together as an ordinary automatic DEV push:
+
+1. Publish only through the Backend commit: the paged route, its tests and
+   this runbook. Leave the existing frontend in place. Wait for the Backend
+   checks and deployment, verify the expected Backend SHA, and read the paged
+   route with a scoped synthetic account that has `cores.read`. Verify that
+   the request succeeds with the expected page shape and that a request
+   without that permission is rejected; do not record credentials or bodies.
+2. Only then publish the frontend commit that consumes the route. Verify
+   both expected versions and a read-only catalog interaction using the
+   acceptance steps above. It is normal for the frontend and backend to
+   report different expected commit SHAs after the two separate deployments.
+3. If Backend verification fails, stop before frontend publication. If the
+   frontend must be rolled back, restore the frontend first and keep the
+   additive route available. The feature makes no schema change and needs no
+   data rollback.
+
+A deployment setup that cannot guarantee this order must wait for an approved
+ordered rollout; a green build or healthy container alone is not enough.
+
 ## Schema-aware rollback and data continuity
 
 - Before any schema promotion, take a consistent database backup containing
