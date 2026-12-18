@@ -20,7 +20,8 @@ const Dashboard = () => {
   const { admin: currentAdmin } = useAdmin()
   const canReadAllUsers = hasScopeAll(currentAdmin, 'subscriptions', 'read')
   const canCreateSubscriptions = hasPermission(currentAdmin, 'subscriptions', 'create')
-  const canReadNodeStats = hasPermission(currentAdmin, 'nodes', 'stats')
+  const canReadSystem = hasPermission(currentAdmin, 'system', 'read')
+  const canReadSubscriptions = hasPermission(currentAdmin, 'subscriptions', 'read')
 
   const [selectedAdmin, setSelectedAdmin] = useState<DashboardAdmin | undefined>(totalAdmin)
 
@@ -62,6 +63,7 @@ const Dashboard = () => {
 
   const { data: systemUsersStatsData } = useGetSystemSubscriptionsStats(systemUsersStatsParams, {
     query: {
+      enabled: canReadSubscriptions,
       refetchInterval: 5000,
     },
   })
@@ -75,10 +77,10 @@ const Dashboard = () => {
 
       <div className="w-full px-3 pt-2 sm:px-4">
         <div className="flex flex-col gap-4 sm:gap-6">
-          <DashboardStatistics usersData={systemUsersStatsData} />
-          {canReadNodeStats && <WorkersHealthCard />}
-          <Separator className="my-4" />
-          {canReadAllUsers ? (
+          {canReadSubscriptions && <DashboardStatistics usersData={systemUsersStatsData} />}
+          {canReadSystem && <WorkersHealthCard />}
+          {canReadSubscriptions && <Separator className="my-4" />}
+          {canReadSubscriptions && (canReadAllUsers ? (
             <>
               <AdminFilterCombobox
                 value={selectedAdmin?.username === 'Total' ? 'all' : (selectedAdmin?.username ?? 'all')}
@@ -105,7 +107,7 @@ const Dashboard = () => {
             </>
           ) : (
             <AdminStatisticsCard showAdminInfo={false} admin={currentAdmin ?? undefined} systemStats={systemUsersStatsData} currentAdmin={currentAdmin ?? undefined} skipStatsFetch />
-          )}
+          ))}
         </div>
       </div>
 
