@@ -4,7 +4,7 @@
  * Never transmit error.message, stack traces, href, hash, credentials,
  * arbitrary URLs, text from the page or a full user identifier.
  */
-import { $fetch } from '@/shared/api/http'
+import { backgroundFetch } from '@/shared/api/http'
 import { getAuthToken } from './authStorage'
 
 export type BrowserDiagnosticKind = 'uncaught_error' | 'unhandled_rejection' | 'chunk_load_error' | 'render_error'
@@ -60,7 +60,7 @@ export function createBrowserDiagnosticReporter(
 const send = createBrowserDiagnosticReporter(
   () => Boolean(getAuthToken()),
   () => classifyRouteHash(window.location.hash),
-  body => $fetch('/api/telemetry/browser', {
+  body => backgroundFetch('/api/telemetry/browser', {
     method: 'POST',
     body,
     retry: 0,

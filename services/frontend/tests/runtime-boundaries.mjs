@@ -1,0 +1,155 @@
+// Run from services/frontend after VITE_BASE_API=/ bun run build.
+import assert from 'node:assert/strict'
+import { readdir, readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { chromium } from 'playwright'
+import { preview } from 'vite'
+
+const root = new URL('../build/', import.meta.url)
+const files = await readdir(new URL('statics/', root))
+const scriptNames = files.filter(name => name.endsWith('.js'))
+const managementAssets = scriptNames.filter(name => /^management-approvals-(?:page-)?[\w-]+[.]js$/.test(name))
+const editorAssets = scriptNames.filter(name => /^(?:core-editor|editor-command-items)-[\w-]+[.]js$/.test(name))
+assert.ok(scriptNames.length && managementAssets.length && editorAssets.length, 'Expected one freshly built production SPA')
+
+const server = await preview({
+  configFile: false, build: { outDir: fileURLToPath(root) },
+  logLevel: 'error', preview: { host: '127.0.0.1', port: 0, strictPort: true, open: false },
+})
+const origin = 'http://127.0.0.1:' + server.httpServer.address().port
+const app = path => origin + '/#' + path
+const token = 'synthetic-runtime-browser-token'
+const owner = { id: 1, username: 'Synthetic owner', status: 'active', role: { id: 1, is_owner: true, permissions: {} } }
+const operator = { ...owner, username: 'Synthetic operator', role: { ...owner.role, is_owner: false } }
+const locale = JSON.parse(await readFile(new URL('../public/statics/locales/en.json', import.meta.url), 'utf8'))
+const title = key => locale[key] ?? key.split('.').reduce((value, part) => value?.[part], locale)
+let browser
+
+const proposal = {
+  proposal_id: '00000000-0000-4000-8000-000000000033', config_id: '00000000-0000-4000-8000-000000000034',
+  expected_revision: 7, actor_tag: 'synthetic', review_fingerprint: 'a'.repeat(64), expires_at_unix: 1900000000,
+  current: { mode: 'default', seconds: 5 }, proposed: { mode: 'explicit', seconds: 7 }, state: 'pending', applied_revision: null,
+}
+const approvalPath = '/api/management-approvals/' + proposal.proposal_id
+
+async function fixture(admin, { capabilityStatus = 200, failManagementAsset = false, approvalReceipt } = {}) {
+  const page = await browser.newPage({ locale: 'en-US', serviceWorkers: 'block' })
+  page.setDefaultTimeout(20000)
+  const reads = new Set()
+  const assets = new Set()
+  const documents = { count: 0 }
+  await page.addInitScript(value => {
+    localStorage.setItem('token', value)
+    localStorage.setItem('i18nextLng', 'en')
+  }, token)
+  await page.routeWebSocket('**/*', socket => socket.close())
+  await page.route('**/*', route => {
+    const req = route.request()
+    const { origin: received, pathname } = new URL(req.url())
+    if (received !== origin) return route.abort()
+    if (req.resourceType() === 'document') documents.count++
+    if (pathname.startsWith('/statics/')) {
+      const name = pathname.split('/').at(-1)
+      assets.add(name)
+      if (failManagementAsset && managementAssets.includes(name)) return route.fulfill({ status: 404 })
+    }
+    if (pathname === '/api/telemetry/browser' && req.method() === 'POST') return route.fulfill({ status: 204 })
+    if (approvalReceipt && pathname === approvalPath + '/decision' && req.method() === 'POST') {
+      approvalReceipt.sent.push(req.postDataJSON())
+      approvalReceipt.confirmation = req.headers()['x-waylane-approval']
+      return route.abort('failed') // Simulate a lost response after the fixture's single saved revision.
+    }
+    if (!['GET', 'HEAD'].includes(req.method())) return route.abort()
+    if (!pathname.startsWith('/api/')) return route.continue()
+    reads.add(pathname)
+    if (pathname === '/api/admin' && req.headers().authorization === 'Bearer ' + token) return route.fulfill({ json: admin })
+    if (pathname === '/api/admin') return route.fulfill({ status: 401, json: { detail: 'Synthetic session expired' } })
+    if (pathname === '/api/management-capabilities') {
+      return route.fulfill({ status: capabilityStatus, json: capabilityStatus === 200
+        ? { proposal_review: Boolean(approvalReceipt) } : { detail: 'Synthetic capability unavailable' } })
+    }
+    if (approvalReceipt && pathname === '/api/management-approvals') return route.fulfill({ json: { items: [proposal] } })
+    if (approvalReceipt && pathname === approvalPath) {
+      approvalReceipt.checked++
+      return route.fulfill({ json: { ...proposal, state: 'applied', applied_revision: proposal.expected_revision + 1 } })
+    }
+    if (pathname.includes('cores/simple') || pathname.includes('tls-presets')) return route.fulfill({ json: [] })
+    return route.fulfill({ json: {} })
+  })
+  return { page, reads, assets, documents }
+}
+
+async function editorIsolation() {
+  const { page, assets } = await fixture(owner)
+  await page.goto(app('/settings/theme'))
+  await page.getByText(title('theme.title'), { exact: true }).first().waitFor()
+  await page.keyboard.press('Control+k')
+  await page.getByRole('dialog').waitFor()
+  assert.deepEqual(editorAssets.filter(name => assets.has(name)), [], 'dashboard/palette fetched editor code')
+  await page.keyboard.press('Escape')
+  await page.goto(app('/nodes/cores/new?engine=xray'))
+  await page.locator('[data-core-engine="xray"]').waitFor()
+  await page.keyboard.press('Control+k')
+  await page.getByText(title('coreEditor.command.sections') ?? 'Sections', { exact: true }).first().waitFor()
+  assert.ok(editorAssets.some(name => assets.has(name)), 'editor route did not load its palette')
+  await page.close()
+}
+
+async function sessionAndRouteContract() {
+  const denied = await fixture(operator)
+  await denied.page.goto(app('/nodes/cores/approvals'))
+  await denied.page.waitForURL(app('/settings/theme'))
+  assert.ok(!denied.reads.has('/api/management-capabilities'), 'owner-only subtree mounted before redirect')
+  await denied.page.close()
+
+  const forbidden = await fixture(owner, { capabilityStatus: 403 })
+  await forbidden.page.goto(app('/nodes/cores/approvals'))
+  await forbidden.page.getByText(title('managementReview.loadError'), { exact: true }).waitFor()
+  assert.equal(new URL(forbidden.page.url()).hash, '#/nodes/cores/approvals')
+  assert.equal(await forbidden.page.evaluate(() => localStorage.getItem('token')), token)
+  await forbidden.page.close()
+
+  const expired = await fixture(owner, { capabilityStatus: 401 })
+  await expired.page.goto(app('/nodes/cores/approvals'))
+  await expired.page.waitForURL(app('/login'))
+  assert.equal(await expired.page.evaluate(() => localStorage.getItem('token')), null)
+  await expired.page.close()
+}
+
+async function lostApprovalReceipt() {
+  const receipt = { sent: [], checked: 0 }
+  const { page } = await fixture(owner, { approvalReceipt: receipt })
+  await page.goto(app('/nodes/cores/approvals'))
+  const approve = page.getByRole('button', { name: title('managementReview.approve'), exact: true })
+  await approve.click()
+  await page.getByText(/Saved in panel.*Revision 8/).waitFor()
+  assert.equal(await approve.count(), 0)
+  assert.deepEqual(receipt.sent, [{ decision: 'approve', fingerprint: proposal.review_fingerprint }])
+  assert.equal(receipt.confirmation, 'confirm')
+  assert.equal(receipt.checked, 1)
+  await page.close()
+}
+
+async function singleChunkRecovery() {
+  const { page, documents } = await fixture(owner, { failManagementAsset: true })
+  await page.goto(app('/nodes/cores/approvals'))
+  await page.getByRole('button', { name: title('errorPage.actions.tryAgain') }).waitFor()
+  assert.equal(documents.count, 2, 'missing route chunk must trigger one automatic reload before the local error view')
+  assert.match(await page.locator('pre').first().textContent(), /dynamically imported|module script|chunk/i)
+  await page.close()
+}
+
+try {
+  browser = await chromium.launch().catch(error => {
+    if (process.platform !== 'win32') throw error
+    return chromium.launch({ channel: 'msedge' })
+  })
+  await editorIsolation()
+  await sessionAndRouteContract()
+  await lostApprovalReceipt()
+  await singleChunkRecovery()
+  console.log('PASS production SPA: lazy editor, mounted route guard, current-session 401 vs 403, one-shot approval receipt, one stale-chunk reload')
+} finally {
+  await browser?.close()
+  await new Promise((resolve, reject) => server.httpServer.close(error => error ? reject(error) : resolve()))
+}

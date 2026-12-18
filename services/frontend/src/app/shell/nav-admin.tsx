@@ -8,8 +8,7 @@ import { ChevronsUpDown, LogOut, UserRoundKey, UserCircle, UserRound } from 'luc
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
 import { Badge } from '@/shared/ui/badge'
-import { removeAuthToken } from '@/shared/lib/authStorage'
-import { queryClient } from '@/shared/lib/query-client'
+import { clearPanelSession } from '@/app/routing/session'
 import { ThemeToggle } from '@/shared/ui/theme-toggle'
 import { Language } from '@/shared/ui/language'
 import { isOwner, roleLabel } from '@/entities/administrator'
@@ -130,9 +129,7 @@ export function NavAdmin({ username, admin }: { username: { name: string }; admi
   const navigate = useNavigate()
   const logout = (event: MouseEvent) => {
     event.preventDefault()
-    void queryClient.cancelQueries()
-    removeAuthToken()
-    queryClient.clear()
+    clearPanelSession()
     navigate('/login', { replace: true })
   }
   const Account = state === 'collapsed' && !isMobile ? CollapsedAccount : ExpandedAccount

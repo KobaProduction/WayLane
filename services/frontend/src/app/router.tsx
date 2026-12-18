@@ -1,8 +1,9 @@
 import { Suspense, type ReactElement } from 'react'
 import { useAdmin } from '@/entities/administrator'
-import { getCurrentAdmin } from '@/shared/api/generated'
+import { getCurrentAdmin, getGetCurrentAdminQueryKey, type AdminDetails } from '@/shared/api/generated'
+import { queryClient } from '@/shared/lib/query-client'
 import { hasPermission } from '@/entities/administrator'
-import { createHashRouter, Navigate, type RouteObject } from 'react-router'
+import { createHashRouter, Navigate, redirect, type LoaderFunctionArgs, type RouteObject } from 'react-router'
 import { LoadingSpinner } from '@/shared/ui/loading-spinner'
 import { RouteErrorPage } from '@/app/routing/error-page'
 import { TabbedRouteSuspenseFallback } from '@/app/routing/tabbed-route-suspense-fallback'
@@ -61,13 +62,14 @@ function TemplatesIndex() {
   return <Navigate to={defaultPath} replace />
 }
 
-const fetchAdminLoader = async (): Promise<any> => {
+async function fetchAdminLoader({ request }: LoaderFunctionArgs): Promise<AdminDetails> {
   try {
-    const response = await getCurrentAdmin()
-    return response
+    const admin = await getCurrentAdmin({ signal: request.signal })
+    if (!request.signal.aborted) queryClient.setQueryData(getGetCurrentAdminQueryKey(), admin)
+    return admin
   } catch (error) {
     if (isAuthenticationError(error)) {
-      throw Response.redirect('/login')
+      throw redirect('/login')
     }
 
     throw error

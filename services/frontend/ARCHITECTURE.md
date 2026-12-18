@@ -6,7 +6,7 @@ Keep the React/Vite SPA, route URLs, public backend contracts and local-only ver
 
 - **App** owns initialisation, router, access policies, dashboard chrome and navigation models.
 - **Pages** are lazy route entries. They compose **widgets** and lower APIs; business requests and mutations belong in a **feature**, stable read models/types in an **entity**.
-- **Shared** owns neutral UI/presentation utilities, locale/theme infrastructure and transport. A module exports values from its public entry. Keep an FSD slice's internals behind `index.ts`; optional `types.ts` exports types only. Do not import a peer slice, a higher layer, a private segment, or the slice's own index from inside that slice.
+- **Shared** owns neutral UI/presentation utilities, locale/theme infrastructure and transport. A module exports values from its public entry. Keep an FSD slice's internals behind `index.ts`; optional `types.ts` exports types only. Do not import a peer slice, a higher layer, a private segment, or the slice's own index from inside that slice. Inside a slice, production model, API and library modules do not import the UI segment, even for types; contract tests may assemble both.
 - The generated Orval client under `src/service/api` is generator-owned; consume it from `@/shared/api/generated`. The generator's mutator location `src/service/http.ts` is a forwarding adapter, and application callers use `@/shared/api/http`. Neither is a general legacy escape hatch.
 
 ## Scope and ownership
@@ -24,6 +24,8 @@ There are no deferred frontend areas. The App imports public page indexes. The C
 ## Complexity reductions
 
 The shell's sidebar now gets its permission-filtered navigation from a pure model and its touch handling from a hook (509 → 208 screen lines). The command palette separates search/filter/creation policy and its editor-only view (265 → 136 screen lines). The account menu delegates passkey I/O to its feature model and its dialog to the feature UI (371 → 239 menu lines). Numbers count module lines, not a claimed Sonar score; separation keeps rendering, branching, and I/O independently testable.
+
+Dashboard commands load the core-editor palette only on an editor route when the palette is opened. The App seeds the typed administrator query from the protected-route loader; the API client reports a 401 for the still-current bearer, and only the App decides to clear the session and navigate. Background diagnostics do not drive navigation.
 
 The earlier wave split settings update flow, auth actions, infrastructure routes, and subscription/group/template workflows. The editor wave separates native preset route intent, editor document operations, assignment eligibility and status, and the node's preflight/apply/rollback workflow. Public APIs expose a capability rather than a component bag; route loaders and arbiter access rules stay in App.
 

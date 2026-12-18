@@ -1,33 +1,39 @@
 import { getAuthToken } from '@/shared/lib/authStorage'
 import { dateUtils } from '@/shared/lib/dateFormatter'
-import { isUnauthorizedError } from '@/shared/lib/error-utils'
-import { FetchError, FetchOptions, $fetch as ofetch } from 'ofetch'
+import { $fetch as ofetch, type FetchError, type FetchOptions } from 'ofetch'
 
-export const $fetch = ofetch.create({
+const requestDefaults: FetchOptions = {
   baseURL: import.meta.env.VITE_BASE_API,
   onRequest({ options }) {
     const token = getAuthToken()
     options.headers.set('X-Client-Timezone', dateUtils.getSystemTimeZone())
     options.headers.set('X-Client-Timezone-Offset-Minutes', String(-new Date().getTimezoneOffset()))
-    if (token) {
-      options.headers.set('Authorization', `Bearer ${getAuthToken()}`)
+    if (token) options.headers.set('Authorization', 'Bearer ' + token)
+  },
+}
+
+let onUnauthorized: (() => void) | undefined
+
+export function setApiUnauthorizedHandler(handler: () => void): void {
+  onUnauthorized = handler
+}
+
+export function rejectsCurrentApiSession(status: number, authorization: string | null, currentToken: string | null): boolean {
+  return status === 401 && Boolean(currentToken) && authorization === 'Bearer ' + currentToken
+}
+
+export const $fetch = ofetch.create({
+  ...requestDefaults,
+  onResponseError({ options, response }) {
+    if (rejectsCurrentApiSession(response.status, options.headers.get('Authorization'), getAuthToken())) {
+      onUnauthorized?.()
     }
   },
 })
 
-export const fetcher = <T>(url: string, ops: FetchOptions<'json'> = {}) => {
-  return $fetch<T>(url, ops).catch(e => {
-    if (isUnauthorizedError(e)) {
-      const url = new URL(window.location.href)
-      if (url.hash !== '#/login') {
-        url.hash = '#/login'
-        window.location.href = url.href
-      }
-    }
-    throw e
-  })
-}
-
+// Background diagnostics still carry the session header, but can't expire the panel session.
+export const backgroundFetch = ofetch.create(requestDefaults)
+export const fetcher = $fetch
 export const fetch = fetcher
 
 export type ErrorType<Error> = FetchError<{ detail: Error }>

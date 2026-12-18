@@ -100,11 +100,11 @@ const Dashboard = () => {
                 className="relative mb-3 w-full max-w-xs sm:mb-4 sm:max-w-sm lg:max-w-md"
               />
               <div className="flex flex-col gap-3 sm:gap-4">
-                {selectedAdmin && <AdminStatisticsCard key={selectedAdmin.username} admin={selectedAdmin} systemStats={systemUsersStatsData} currentAdmin={currentAdmin} skipStatsFetch />}
+                {selectedAdmin && <AdminStatisticsCard key={selectedAdmin.username} admin={selectedAdmin} systemStats={systemUsersStatsData} currentAdmin={currentAdmin ?? undefined} skipStatsFetch />}
               </div>
             </>
           ) : (
-            <AdminStatisticsCard showAdminInfo={false} admin={currentAdmin} systemStats={systemUsersStatsData} currentAdmin={currentAdmin} skipStatsFetch />
+            <AdminStatisticsCard showAdminInfo={false} admin={currentAdmin ?? undefined} systemStats={systemUsersStatsData} currentAdmin={currentAdmin ?? undefined} skipStatsFetch />
           )}
         </div>
       </div>

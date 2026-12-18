@@ -22,7 +22,7 @@ const wgSections: { id: WgCoreSection; labelKey: string; defaultLabel: string }[
 
 const blazeSections = ['inbounds', 'outbounds', 'routing', 'dns', 'presets', 'advanced', 'assignments'] as const
 
-export function EditorCommandItems({ close }: { close: () => void }) {
+export default function EditorCommandItems({ close }: { close: () => void }) {
   const { t } = useTranslation()
   const blaze = useBlazeCommands(state => state.current)
   const kind = useCoreEditorStore(s => s.kind)

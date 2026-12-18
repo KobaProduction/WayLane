@@ -3,6 +3,7 @@ import { lazy, type ComponentType } from 'react'
 
 const CHUNK_RELOAD_KEY = 'waylane:chunk-reload-at'
 const CHUNK_RELOAD_WINDOW_MS = 30_000
+let reloadPending = false
 
 function getErrorText(error: unknown): string {
   if (typeof error === 'string') {
@@ -58,31 +59,26 @@ export async function clearBrowserBuildCaches(): Promise<void> {
   await Promise.all(deletions)
 }
 
-function canReloadForChunkError(): boolean {
+function reserveChunkReload(): boolean {
   try {
-    const lastReloadAt = Number(window.sessionStorage.getItem(CHUNK_RELOAD_KEY) || 0)
-
-    return Date.now() - lastReloadAt > CHUNK_RELOAD_WINDOW_MS
-  } catch {
+    const now = Date.now()
+    const previous = Number(window.sessionStorage.getItem(CHUNK_RELOAD_KEY) || 0)
+    if (now - previous <= CHUNK_RELOAD_WINDOW_MS) return false
+    window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(now))
     return true
-  }
-}
-
-function markChunkReloadAttempt(): void {
-  try {
-    window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()))
   } catch {
-    // Ignore storage failures; the reload is still the best recovery path.
+    // When storage is unavailable, an automatic reload cannot be bounded across pages.
+    return false
   }
 }
 
 export function recoverFromChunkLoadError(error: unknown): boolean {
-  if (!isChunkLoadError(error) || !canReloadForChunkError()) {
-    return false
-  }
+  if (!isChunkLoadError(error)) return false
+  if (reloadPending) return true
+  if (!reserveChunkReload()) return false
 
+  reloadPending = true
   reportChunkLoadFailure()
-  markChunkReloadAttempt()
   void clearBrowserBuildCaches().finally(() => {
     window.location.reload()
   })
@@ -90,12 +86,13 @@ export function recoverFromChunkLoadError(error: unknown): boolean {
   return true
 }
 
+export function handleVitePreloadError(event: Event, recover = recoverFromChunkLoadError): void {
+  const error = 'payload' in event ? event.payload : (event as CustomEvent<unknown>).detail
+  if (recover(error ?? event)) event.preventDefault()
+}
+
 export function installChunkLoadRecovery(): void {
-  window.addEventListener('vite:preloadError', event => {
-    event.preventDefault()
-    const preloadError = 'payload' in event ? (event as Event & { payload: unknown }).payload : (event as CustomEvent<unknown>).detail
-    recoverFromChunkLoadError(preloadError ?? event)
-  })
+  window.addEventListener('vite:preloadError', event => handleVitePreloadError(event))
 
   window.addEventListener('unhandledrejection', event => {
     if (recoverFromChunkLoadError(event.reason)) {
@@ -104,13 +101,18 @@ export function installChunkLoadRecovery(): void {
   })
 }
 
+const pendingReload = <T>() => new Promise<T>(() => undefined)
+
 export function lazyWithChunkRecovery<T extends ComponentType<any>>(importer: () => Promise<{ default: T }>) {
   return lazy(async () => {
     try {
-      return await importer()
+      const module = await importer()
+      // A prevented Vite preload error resolves the generated import with undefined.
+      if (!module && reloadPending) return pendingReload<{ default: T }>()
+      return module
     } catch (error) {
       if (recoverFromChunkLoadError(error)) {
-        return new Promise<{ default: T }>(() => undefined)
+        return pendingReload<{ default: T }>()
       }
 
       throw error

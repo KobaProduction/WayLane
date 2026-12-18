@@ -2,12 +2,14 @@ import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, C
 import { useCommandPaletteStore } from '@/shared/lib/use-command-palette-store'
 import { useAdmin } from '@/entities/administrator'
 import useDirDetection from '@/shared/lib/use-dir-detection'
-import { useCallback, useEffect, useMemo } from 'react'
+import { Suspense, useCallback, useEffect, useMemo } from 'react'
+import { lazyWithChunkRecovery } from '@/shared/lib/chunk-recovery'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate } from 'react-router'
 import { commandCreation, commandNavigation, createRoutes, searchValue, type CommandCreateTarget } from './command-model'
-import { EditorCommandItems } from './editor-command-items'
 import { ThemeCommandGroup } from './theme-command-group'
+
+const EditorCommandItems = lazyWithChunkRecovery(() => import('./editor-command-items'))
 
 export function CommandPalette() {
   const { t } = useTranslation()
@@ -18,7 +20,7 @@ export function CommandPalette() {
   const open = useCommandPaletteStore(s => s.open)
   const setOpen = useCommandPaletteStore(s => s.setOpen)
   const requestCreate = useCommandPaletteStore(s => s.requestCreate)
-  const isCoreEditor = /^\/nodes\/cores\/[^/]+/.test(location.pathname)
+  const isCoreEditor = /^\/nodes\/cores\/(?!approvals\/?$)[^/]+\/?$/.test(location.pathname)
   const navItems = useMemo(() => commandNavigation(admin), [admin])
   const createItems = useMemo(() => commandCreation(admin), [admin])
 
@@ -87,7 +89,7 @@ export function CommandPalette() {
           )}
           <CommandSeparator />
           <ThemeCommandGroup go={go} close={() => setOpen(false)} />
-          {isCoreEditor && <EditorCommandItems close={() => setOpen(false)} />}
+          {open && isCoreEditor && <Suspense fallback={null}><EditorCommandItems close={() => setOpen(false)} /></Suspense>}
         </CommandList>
       </div>
       <div className="text-muted-foreground flex items-center justify-end border-t px-3 py-2 text-xs">

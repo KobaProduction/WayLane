@@ -3,16 +3,16 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/shared/ui/tooltip'
 import { useClipboard } from '@/shared/lib/use-clipboard'
 import useDirDirection from '@/shared/lib/use-dir-detection'
 import { cn } from '@/shared/lib/utils'
-import { getErrorMessage, getErrorStack, getErrorStatus, getSerializableError } from '@/shared/lib/error-utils'
+import { getErrorMessage, getErrorStatus } from '@/shared/lib/error-utils'
+import { routeSupportReport } from './error-report'
 import { AlertTriangle, ArrowLeft, Check, Copy, LogIn, RefreshCw } from 'lucide-react'
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { isRouteErrorResponse, useRouteError } from 'react-router'
 import { toast } from 'sonner'
 
 type ErrorPageProps = {
   error?: unknown
-  componentStack?: string
   resetError?: () => void
 }
 
@@ -38,7 +38,7 @@ function getErrorCopyKey(error: unknown) {
   return 'generic'
 }
 
-export function ErrorPage({ error, componentStack, resetError }: ErrorPageProps) {
+export function ErrorPage({ error, resetError }: ErrorPageProps) {
   const { t } = useTranslation(undefined, { useSuspense: false })
   const dir = useDirDirection()
   const isRtl = dir === 'rtl'
@@ -51,28 +51,12 @@ export function ErrorPage({ error, componentStack, resetError }: ErrorPageProps)
   const description = t(`errorPage.${copyKey}.description`)
   const message = getErrorMessage(error)
   const showLoginAction = getErrorStatus(error) === 401
-  const stack = getErrorStack(error)
-  const serializedError = getSerializableError(error)
-  const errorReport = useMemo(() => {
-    return [
-      `URL: ${window.location.href}`,
-      `Time: ${new Date().toISOString()}`,
-      status ? `Status: ${status}` : undefined,
-      `Title: ${title}`,
-      `Message: ${message}`,
-      stack ? `Stack:\n${stack}` : undefined,
-      componentStack ? `React component stack:\n${componentStack}` : undefined,
-      serializedError ? `Raw error:\n${serializedError}` : undefined,
-    ]
-      .filter(Boolean)
-      .join('\n\n')
-  }, [componentStack, message, serializedError, stack, status, title])
   const goToHashRoute = (path: string) => {
     window.location.hash = path
   }
   const handleCopyError = async () => {
     shouldShowCopyToast.current = true
-    await copy(errorReport)
+    await copy(routeSupportReport(error, window.location.hash))
   }
 
   useEffect(() => {
