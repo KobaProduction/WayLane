@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { useTranslation } from 'react-i18next'
@@ -66,18 +66,19 @@ function GroupChoices({ model, selected, onSelect, remember, catalog }: PickerPr
 }) {
   const { t } = useTranslation()
   const { result } = model
+  const groupId = useId()
   if (result.isPending) return <p role="status" className="text-sm">{t('loading')}</p>
   if (result.isError) return <p role="alert" className="text-destructive text-sm">{
     t(subscriptionErrorStatus(result.error) === 403 ? 'subscriptionOperator.groupsDenied' : 'subscriptionOperator.groupsFailed')
   }</p>
   if (!result.data.groups.length) return <p className="text-muted-foreground text-sm">{t('subscriptionOperator.groupEmpty')}</p>
-  return <ul className="max-h-36 overflow-auto rounded border">{result.data.groups.map(group => <li key={group.id}>
-    <label className="flex min-h-9 items-center gap-2 px-2 py-1 text-sm">
-      <Checkbox disabled={catalog && selected.length >= catalogGroupLimit && !selected.includes(group.id)} checked={selected.includes(group.id)} onCheckedChange={checked => {
+  return <ul className="max-h-36 overflow-auto rounded border">{result.data.groups.map(group => <li key={group.id}
+    className="flex min-h-9 items-center gap-2 px-2 py-1 text-sm">
+      <Checkbox id={groupId + '-' + group.id} aria-label={group.name} disabled={catalog && selected.length >= catalogGroupLimit && !selected.includes(group.id)} checked={selected.includes(group.id)} onCheckedChange={checked => {
         remember(group.id, group.name)
         onSelect(checked === true ? [...selected, group.id] : selected.filter(value => value !== group.id))
-      }} />{group.name}
-    </label>
+      }} />
+      <label htmlFor={groupId + '-' + group.id}>{group.name}</label>
   </li>)}</ul>
 }
 

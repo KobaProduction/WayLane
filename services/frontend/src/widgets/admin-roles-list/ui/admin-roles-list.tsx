@@ -6,6 +6,9 @@ import { Button } from '@/shared/ui/button'
 import { Card, CardContent } from '@/shared/ui/card'
 import { Input } from '@/shared/ui/input'
 import { Skeleton } from '@/shared/ui/skeleton'
+import { CatalogReadFailure } from '@/shared/ui/catalog-read-failure'
+import { BoundedPageNavigation } from '@/shared/ui/bounded-page-navigation'
+import { useDebouncedSearch } from '@/shared/lib/use-debounced-search'
 
 import ViewToggle from '@/shared/ui/view-toggle'
 import { ListGenerator } from '@/shared/ui/list-generator'
@@ -151,15 +154,40 @@ function AdminRoleResults({
         )
 }
 
+const rolePageSize = 25
+
+function roleCatalogLookup(term: string, t: ReturnType<typeof useTranslation>['t']) {
+  const trimmed = term.trim()
+  const builtin = ['administrator', 'operator'].find(role => t('adminRoles.names.' + role).toLowerCase() === trimmed.toLowerCase())
+  return builtin ?? trimmed
+}
+
+function useAdminRoleDirectory(t: ReturnType<typeof useTranslation>['t']) {
+  const { search: searchQuery, debouncedSearch, setSearch } = useDebouncedSearch()
+  const [offset, setOffset] = useState(0)
+  const search = roleCatalogLookup(debouncedSearch ?? '', t)
+  const query = useGetRoles({ limit: rolePageSize, offset, sort: 'created_at,id', search: search || undefined })
+  const rolesData = query.isSuccess ? query.data : undefined
+  const filteredRoles = rolesData?.roles || []
+  const isCurrentlyLoading = query.isPending
+  const empty = !!rolesData && filteredRoles.length === 0
+  const setSearchQuery = (text: string) => { setOffset(0); setSearch(text) }
+  return {
+    query, rolesData, filteredRoles, searchQuery, setSearchQuery, offset, setOffset,
+    isCurrentlyLoading, isEmpty: empty && !search && !offset, isSearchEmpty: empty && !!search,
+  }
+}
+
 export default function AdminRolesList({ isDialogOpen, onOpenChange }: AdminRolesListProps) {
   const { t } = useTranslation()
   const dir = useDirDetection()
-  const [searchQuery, setSearchQuery] = useState('')
   const [viewMode, setViewMode] = usePersistedViewMode('view-mode:admin-roles')
   const [selectedRoleIds, setSelectedRoleIds] = useState<number[]>([])
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false)
 
-  const { data: rolesData, isLoading, isFetching, refetch } = useGetRoles({ limit: 100, offset: 0, sort: 'created_at' })
+  const model = useAdminRoleDirectory(t)
+  const { rolesData, filteredRoles, offset, setOffset, isEmpty, isSearchEmpty, isCurrentlyLoading } = model
+  const { isError, isFetching, refetch } = model.query
 
   const { form, editingRole, isReadOnly, handleEdit, handleDuplicate, handleDialogChange, handleBulkDelete, isDeletingRoles } = useAdminRoleActions({
     roles: rolesData?.roles,
@@ -169,24 +197,6 @@ export default function AdminRolesList({ isDialogOpen, onOpenChange }: AdminRole
   const handleRefresh = async () => {
     await refetch()
   }
-
-  const filteredRoles = useMemo(() => {
-    const list = rolesData?.roles || []
-    const query = searchQuery.toLowerCase().trim()
-    const filtered = query
-      ? list.filter(role => {
-          const localized = t(`adminRoles.names.${role.name}`, { defaultValue: role.name }).toLowerCase()
-          return role.name.toLowerCase().includes(query) || localized.includes(query)
-        })
-      : list
-
-    return [...filtered].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
-  }, [rolesData?.roles, searchQuery, t])
-
-  const isCurrentlyLoading = isLoading || (isFetching && !rolesData)
-  const hasSearch = searchQuery.trim() !== ''
-  const isEmpty = !isCurrentlyLoading && filteredRoles.length === 0 && !hasSearch
-  const isSearchEmpty = !isCurrentlyLoading && filteredRoles.length === 0 && hasSearch
 
   const listColumns = useAdminRolesListColumns({ onEdit: handleEdit, onDuplicate: handleDuplicate })
 
@@ -216,20 +226,24 @@ export default function AdminRolesList({ isDialogOpen, onOpenChange }: AdminRole
 
   return (
     <div className={cn('w-full flex-1 space-y-4', dir === 'rtl' && 'rtl')}>
-      <AdminRolesToolbar {...{ dir, searchQuery, setSearchQuery, handleRefresh, isFetching, viewMode, setViewMode }} />
+      <AdminRolesToolbar {...{ dir, handleRefresh, isFetching, viewMode, setViewMode }} searchQuery={model.searchQuery}
+        setSearchQuery={text => { clearSelection(); setConfirmBulkDelete(false); model.setSearchQuery(text) }} />
 
       <BulkActionsBar selectedCount={deletableSelectedIds.length} onClear={clearSelection} actions={bulkActions} />
 
+      {isError && <CatalogReadFailure retry={handleRefresh} busy={isFetching} />}
       <AdminRoleEmptyResults isEmpty={isEmpty} isSearchEmpty={isSearchEmpty} />
 
-      {(isCurrentlyLoading || (!isEmpty && !isSearchEmpty)) && <AdminRoleResults
+      {!isError && (isCurrentlyLoading || filteredRoles.length > 0) && <AdminRoleResults
         {...{ viewMode, filteredRoles, isCurrentlyLoading, selectedRoleIds, setSelectedRoleIds, handleEdit, handleDuplicate, listColumns }}
       />}
 
+      <BoundedPageNavigation limit={rolePageSize} offset={offset} total={rolesData?.total ?? 0}
+        onOffset={value => { clearSelection(); setConfirmBulkDelete(false); setOffset(value) }} busy={isFetching} />
       <AdminRoleModal isDialogOpen={isDialogOpen} onOpenChange={handleDialogChange} form={form} editingRole={!!editingRole} editingRoleId={editingRole?.id} readOnly={isReadOnly} />
 
       <BulkActionAlertDialog
-        open={confirmBulkDelete}
+        open={confirmBulkDelete && !isError && deletableSelectedIds.length > 0}
         onOpenChange={setConfirmBulkDelete}
         title={t('adminRoles.bulkDeleteTitle', { defaultValue: 'Delete selected roles' })}
         description={t('adminRoles.bulkDeletePrompt', {

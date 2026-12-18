@@ -63,19 +63,29 @@ function useApiKeyFilters() {
   }
 }
 
+const keyPageSize = 30
+
+function useApiKeyPage(search: string, filters: Filters) {
+  const scope = JSON.stringify([search, filters.status?.[0], filters.key_id])
+  const [page, setPage] = useState({ scope, offset: 0 })
+  const offset = page.scope === scope ? page.offset : 0
+  return { offset, limit: keyPageSize, move: (offset: number) => setPage({ scope, offset }) }
+}
+
 function useApiKeyResults(filters: Filters) {
   const { search, debouncedSearch, setSearch } = useDebouncedSearch('', 300)
-  const { data: response, isLoading, isFetching, refetch } = useListApiKeys({
+  const page = useApiKeyPage(debouncedSearch ?? '', filters)
+  const result = useListApiKeys({
     name: debouncedSearch || undefined, status: filters.status?.[0], key_id: filters.key_id,
+    limit: page.limit, offset: page.offset,
   })
-  const apiKeys = response?.api_keys || []
-  const activeSearch = (search || '').trim() !== '' || (debouncedSearch || '').trim() !== ''
-  const activeFilters = !!filters.status?.length || filters.key_id !== undefined
-  const isCurrentlyLoading = isLoading || (isFetching && !response)
-  const empty = !isCurrentlyLoading && apiKeys.length === 0
+  const response = result.isSuccess ? result.data : undefined
+  const searching = Boolean(search.trim() || debouncedSearch?.trim() || filters.status?.length || filters.key_id !== undefined)
+  const empty = !!response && response.api_keys.length === 0 && !page.offset
   return {
-    apiKeys, isCurrentlyLoading, isFetching, refetch, search, setSearch,
-    isEmpty: empty && !activeSearch && !activeFilters, isSearchEmpty: empty && (activeSearch || activeFilters),
+    apiKeys: response?.api_keys ?? [], search, setSearch, page, total: response?.total ?? 0,
+    isCurrentlyLoading: result.isPending, isFetching: result.isFetching, isError: result.isError, refetch: result.refetch,
+    isEmpty: empty && !searching, isSearchEmpty: empty && searching,
   }
 }
 

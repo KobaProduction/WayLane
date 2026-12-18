@@ -1,3 +1,4 @@
+import { CatalogReadFailure } from '@/shared/ui/catalog-read-failure'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Card, CardContent } from '@/shared/ui/card'
 import { useTranslation } from 'react-i18next'
@@ -9,9 +10,9 @@ import { BulkActionAlertDialog } from '@/shared/ui/bulk-action-alert-dialog'
 import { ClientTemplateCard, ClientTemplateModal, useClientTemplatesListColumns, type ClientTemplateCatalogModel } from '@/features/manage-client-templates'
 
 function CatalogBulkActions({ model }: { model: ClientTemplateCatalogModel }) {
-  const { canDeleteTemplates, clearSelection, selectedTemplateIds, setBulkAction } = model
+  const { isError, canDeleteTemplates, clearSelection, selectedTemplateIds, setBulkAction } = model
   return <>
-        {canDeleteTemplates && (
+        {!isError && canDeleteTemplates && (
           <BulkActionsBar selectedCount={selectedTemplateIds.length} onClear={clearSelection} onDelete={selectedTemplateIds.length > 0 ? () => setBulkAction('delete') : undefined} />
         )}
   </>
@@ -19,7 +20,8 @@ function CatalogBulkActions({ model }: { model: ClientTemplateCatalogModel }) {
 
 function CatalogEmptyStates({ model }: { model: ClientTemplateCatalogModel }) {
   const { t } = useTranslation()
-  const { isCurrentlyLoading, isEmpty, isSearchEmpty } = model
+  const { isCurrentlyLoading, isEmpty, isSearchEmpty, isError, refetch, isFetching } = model
+  if (isError) return <CatalogReadFailure retry={() => void refetch()} busy={isFetching} />
   return <>
         {isEmpty && !isCurrentlyLoading && (
           <Card className="mb-12">

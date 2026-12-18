@@ -1,4 +1,5 @@
 {
+  "catalogFeedback": {"loadError": "بارگیری فهرست انجام نشد.", "retry": "تلاش دوباره", "permissionLoadFailed": "مجوزهای مدیر بارگیری نشدند. تغییری در کلید اعمال نشده است."},
   "subscriptionBrowse": {"uuid": "شناسه اشتراک", "order": "مرتب‌سازی", "traffic": "مصرف / محدودیت", "groups": "فیلتر بر اساس گروه", "groupsSummary": "گروه‌های انتخاب‌شده: {{count}}", "reset": "پاک کردن فیلترها", "filters": "فیلترهای اشتراک", "unknown": "داده‌ای موجود نیست", "trafficPair": "مصرف: {{used}}. محدودیت: {{limit}}", "orders": {"-created_at": "جدیدترین ابتدا", "created_at": "قدیمی‌ترین ابتدا", "expire_at": "نزدیک‌ترین انقضا", "-expire_at": "دورترین انقضا", "used_traffic": "کمترین مصرف", "-used_traffic": "بیشترین مصرف"}},
   "managementReview": {
     "disabled": "مدیریت MCP روی این سرور غیرفعال است.",

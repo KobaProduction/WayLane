@@ -1,4 +1,5 @@
 {
+  "catalogFeedback": {"loadError": "Could not load the catalog.", "retry": "Retry", "permissionLoadFailed": "The administrator permissions could not be loaded. This key has not been changed."},
   "subscriptionBrowse": {"uuid": "Subscription ID", "order": "Sort by", "traffic": "Used / limit", "groups": "Filter by groups", "groupsSummary": "Groups selected: {{count}}", "reset": "Clear filters", "filters": "Subscription filters", "unknown": "Unavailable", "trafficPair": "Used: {{used}}. Limit: {{limit}}", "orders": {"-created_at": "Newest first", "created_at": "Oldest first", "expire_at": "Earliest expiry", "-expire_at": "Latest expiry", "used_traffic": "Lowest usage", "-used_traffic": "Highest usage"}},
   "managementReview": {
     "disabled": "MCP management is disabled on this server.",

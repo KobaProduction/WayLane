@@ -8,6 +8,8 @@ import { BulkActionsBar } from '@/shared/ui/bulk-actions-bar'
 import { BulkActionAlertDialog } from '@/shared/ui/bulk-action-alert-dialog'
 import { Card, CardContent } from '@/shared/ui/card'
 import PageHeader from '@/shared/ui/page-header'
+import { BoundedPageNavigation } from '@/shared/ui/bounded-page-navigation'
+import { CatalogReadFailure } from '@/shared/ui/catalog-read-failure'
 import { Separator } from '@/shared/ui/separator'
 import { useApiKeyDirectory } from '../model/use-api-key-directory'
 
@@ -17,7 +19,7 @@ export default function ApiKeysPage() {
   const {
     apiKeys, bulkActions, canCreateApiKeys, canDeleteApiKeys, canUpdateApiKeys,
     clearSelection, filters, handleClearAdvanceSearch, handleEdit, isCurrentlyLoading, isEmpty, isFetching, isSearchEmpty,
-    openCreate, refetch, search, selectedApiKeyIds, selectedCount, setFilters, setIsAdvanceSearchOpen,
+    openCreate, refetch, search, page, total, isError, selectedApiKeyIds, selectedCount, setFilters, setIsAdvanceSearchOpen,
     setKeyToDelete, setKeyToRevoke, setSearch, setSelectedApiKeyIds, setViewMode, viewMode,
   } = directory
 
@@ -40,7 +42,7 @@ export default function ApiKeysPage() {
         >
           <ApiKeyFilters
             search={search}
-            onSearchChange={setSearch}
+            onSearchChange={value => { clearSelection(); page.move(0); setSearch(value) }}
             isFetching={isFetching}
             onRefresh={() => refetch()}
             viewMode={viewMode}
@@ -49,6 +51,8 @@ export default function ApiKeysPage() {
               status: filters.status?.[0],
             }}
             onFilterChange={(newFilters) => {
+              clearSelection()
+              page.move(0)
               if (!Object.keys(newFilters).length) {
                 handleClearAdvanceSearch()
               } else {
@@ -58,8 +62,9 @@ export default function ApiKeysPage() {
             onAdvanceSearchOpen={() => setIsAdvanceSearchOpen(true)}
           />
 
-          {canDeleteApiKeys && <BulkActionsBar selectedCount={selectedCount} onClear={clearSelection} actions={bulkActions} />}
+          {canDeleteApiKeys && !isError && <BulkActionsBar selectedCount={selectedCount} onClear={clearSelection} actions={bulkActions} />}
 
+          {isError && <CatalogReadFailure retry={() => void refetch()} busy={isFetching} />}
           {(isCurrentlyLoading || apiKeys.length > 0) && (
             <ApiKeysTable
               onEdit={handleEdit}
@@ -76,6 +81,8 @@ export default function ApiKeysPage() {
             />
           )}
 
+          <BoundedPageNavigation limit={page.limit} offset={page.offset} total={total}
+            onOffset={value => { clearSelection(); page.move(value) }} busy={isFetching} />
           {isEmpty && (
             <Card className="mb-12">
               <CardContent className="p-8 text-center">
@@ -130,7 +137,7 @@ function ApiKeyDirectoryDialogs({ directory }: { directory: ReturnType<typeof us
       isDialogOpen={isAdvanceSearchOpen}
       onOpenChange={setIsAdvanceSearchOpen}
       form={advanceSearchForm}
-      onSubmit={handleAdvanceSearchSubmit}
+      onSubmit={values => { directory.clearSelection(); directory.page.move(0); handleAdvanceSearchSubmit(values) }}
     />
 
     <ApiKeyDeleteDialog

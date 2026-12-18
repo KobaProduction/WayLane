@@ -151,7 +151,7 @@ function ApiKeyBasics({ model, editingApiKey }: { model: ApiKeyModalModel; editi
   )
 }
 
-function ApiKeyPermissionSection({ form, inheritPermissions, visiblePermissionsValue, visiblePermissionCeiling }: ApiKeyModalModel) {
+function ApiKeyPermissionSection({ form, inheritPermissions, permissionState, visiblePermissionsValue, visiblePermissionCeiling }: ApiKeyModalModel) {
   const { t } = useTranslation()
   return (
     <Accordion type="single" collapsible className="!mt-0 flex w-full flex-col gap-y-3">
@@ -160,7 +160,7 @@ function ApiKeyPermissionSection({ form, inheritPermissions, visiblePermissionsV
           <div className="flex items-center gap-2">
             <KeyRound className="h-4 w-4" />
             <span>{t('adminRoles.permissions', { defaultValue: 'Permissions' })}</span>
-            {!inheritPermissions && <PermissionCountBadge permissions={visiblePermissionsValue} />}
+            {!inheritPermissions && permissionState === 'ready' && <PermissionCountBadge permissions={visiblePermissionsValue} />}
           </div>
         </AccordionTrigger>
         <AccordionContent className="px-1 pt-1">
@@ -184,7 +184,7 @@ function ApiKeyPermissionSection({ form, inheritPermissions, visiblePermissionsV
                 </FormItem>
               )}
             />
-            {!inheritPermissions && (
+            {!inheritPermissions && permissionState === 'ready' && (
               <PermissionEditor
                 permissions={visiblePermissionsValue}
                 onPermissionsChange={next => form.setValue('permissions', next, { shouldDirty: true })}
@@ -219,20 +219,32 @@ function ApiKeyNoteField({ form }: Pick<ApiKeyModalModel, 'form'>) {
   )
 }
 
+function PermissionLookupNotice({ permissionState, retryPermissions }: ApiKeyModalModel) {
+  const { t } = useTranslation()
+  if (permissionState === 'ready') return null
+  return permissionState === 'loading' ? <p role="status">{t('loading')}</p> : (
+    <div role="alert" className="space-y-2 text-sm text-destructive">
+      <p>{t('catalogFeedback.permissionLoadFailed')}</p>
+      <Button type="button" variant="outline" onClick={() => void retryPermissions()}>{t('catalogFeedback.retry')}</Button>
+    </div>
+  )
+}
+
 function ApiKeyEditorForm({ model, editingApiKey }: { model: ApiKeyModalModel; editingApiKey: ApiKeyModalProps['editingApiKey'] }) {
   const { t } = useTranslation()
-  const { form, onSubmit, handleOpenChange, isSaving, isLoadingPermissionCeiling } = model
+  const { form, onSubmit, handleOpenChange, isSaving, permissionState } = model
   return (
     <Form {...form}>
       <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
         <div className="-mr-4 max-h-[75dvh] space-y-4 overflow-y-auto px-2 pr-4 sm:max-h-[70dvh]">
           <ApiKeyBasics model={model} editingApiKey={editingApiKey} />
           <ApiKeyPermissionSection {...model} />
+          <PermissionLookupNotice {...model} />
           <ApiKeyNoteField form={form} />
         </div>
         <div className="flex justify-end gap-2 pt-2">
-          <Button type="button" variant="outline" onClick={() => handleOpenChange(false)}>{t('cancel')}</Button>
-          <LoaderButton type="submit" isLoading={isSaving} loadingText={editingApiKey ? t('modifying') : t('creating')} disabled={isLoadingPermissionCeiling}>
+          <Button type="button" variant="outline" disabled={isSaving} onClick={() => handleOpenChange(false)}>{t('cancel')}</Button>
+          <LoaderButton type="submit" isLoading={isSaving} loadingText={editingApiKey ? t('modifying') : t('creating')} disabled={permissionState !== 'ready'}>
             {editingApiKey ? t('modify') : t('create')}
           </LoaderButton>
         </div>
@@ -246,8 +258,8 @@ export default function ApiKeyModal(props: ApiKeyModalProps) {
   const model = useApiKeyModal(props)
   const { isDialogOpen, editingApiKey } = props
   return (
-    <Dialog open={isDialogOpen} onOpenChange={model.handleOpenChange}>
-      <DialogContent className="h-auto max-w-[640px]" onOpenAutoFocus={e => e.preventDefault()}>
+    <Dialog open={isDialogOpen} onOpenChange={open => { if (!model.isSaving) model.handleOpenChange(open) }}>
+      <DialogContent className="h-auto max-w-[640px]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             {editingApiKey ? <Pencil className="h-5 w-5" /> : <KeyRound className="h-5 w-5" />}

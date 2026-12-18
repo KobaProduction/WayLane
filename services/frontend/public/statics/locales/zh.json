@@ -1,4 +1,5 @@
 {
+  "catalogFeedback": {"loadError": "无法加载列表。", "retry": "重试", "permissionLoadFailed": "无法加载管理员权限。密钥未更改。"},
   "subscriptionBrowse": {"uuid": "订阅 ID", "order": "排序方式", "traffic": "已用 / 限额", "groups": "按组筛选", "groupsSummary": "已选组数：{{count}}", "reset": "清除筛选", "filters": "订阅筛选", "unknown": "无数据", "trafficPair": "已用：{{used}}。限额：{{limit}}", "orders": {"-created_at": "最新优先", "created_at": "最早优先", "expire_at": "最早到期", "-expire_at": "最晚到期", "used_traffic": "用量最低", "-used_traffic": "用量最高"}},
   "managementReview": {
     "disabled": "此服务器未启用 MCP 管理。",

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useForm, type UseFormReturn } from 'react-hook-form'
@@ -26,6 +26,12 @@ type ApiKeyForm = UseFormReturn<ApiKeyFormValuesInput, unknown, ApiKeyFormValues
 type CurrentAdmin = ReturnType<typeof useAdmin>['admin']
 const EMPTY_PERMISSION_MAP: RolePermissionFormMap = {}
 
+export function keyPermissionState(required: boolean, loading: boolean, failed: boolean, exactTarget: boolean) {
+  if (!required) return 'ready'
+  if (loading) return 'loading'
+  return failed || !exactTarget ? 'unavailable' : 'ready'
+}
+
 const arePermissionMapsEqual = (a?: RolePermissionFormMap | null, b?: RolePermissionFormMap | null) =>
   JSON.stringify(a || {}) === JSON.stringify(b || {})
 
@@ -50,7 +56,11 @@ function keyFormDefaults(editing: APIKeyResponse | null, admin: CurrentAdmin): A
 
 function useKeyFormReset(form: ApiKeyForm, props: ApiKeyModalProps, admin: CurrentAdmin, clearSecret: (key: null) => void) {
   const { editingApiKey, isDialogOpen } = props
+  const boundary = useRef<string | null>(null)
   useEffect(() => {
+    const next = isDialogOpen && admin ? admin.username + ':' + (editingApiKey?.id ?? 'new') : null
+    if (boundary.current === next) return
+    boundary.current = next
     form.reset(keyFormDefaults(editingApiKey, admin))
     clearSecret(null)
   }, [editingApiKey, form, isDialogOpen, admin, clearSecret])
@@ -61,29 +71,30 @@ function useTargetAdmin(form: ApiKeyForm, admin: CurrentAdmin, open: boolean) {
   const targetAdminId = form.watch('admin_id')
   const readTarget = admin?.role?.is_owner === true && open && !inheritPermissions && !!targetAdminId && targetAdminId !== admin?.id
   const query = useGetAdmins(readTarget && targetAdminId ? { ids: [targetAdminId] } : undefined, { query: { enabled: readTarget } })
-  const targetAdmin = readTarget ? query.data?.admins?.[0] : admin
+  const targetAdmin = readTarget ? query.data?.admins?.find(item => item.id === targetAdminId) : admin
+  const permissionState = keyPermissionState(readTarget, query.isPending || query.isFetching, query.isError, !!targetAdmin)
   const permissionCeiling = useMemo(() => {
-    if (readTarget && !targetAdmin) return EMPTY_PERMISSION_MAP
+    if (permissionState !== 'ready') return EMPTY_PERMISSION_MAP
     if (targetAdmin?.role?.is_owner) return undefined
     return sanitizeRolePermissions(targetAdmin?.role?.permissions)
-  }, [readTarget, targetAdmin])
-  return { permissionCeiling, inheritPermissions, isLoadingPermissionCeiling: readTarget && query.isLoading }
+  }, [permissionState, targetAdmin])
+  return { permissionCeiling, inheritPermissions, permissionState, retryPermissions: query.refetch }
 }
 
 function useKeyPermissionEditor(form: ApiKeyForm, admin: CurrentAdmin, open: boolean) {
   const permissionsValue = form.watch('permissions') as RolePermissionFormMap
   const target = useTargetAdmin(form, admin, open)
-  const { permissionCeiling, inheritPermissions, isLoadingPermissionCeiling } = target
-  const visiblePermissionCeiling = isLoadingPermissionCeiling ? EMPTY_PERMISSION_MAP : permissionCeiling
+  const { permissionCeiling, inheritPermissions, permissionState } = target
+  const visiblePermissionCeiling = permissionCeiling
   const visiblePermissionsValue = useMemo(
     () => limitRolePermissionsToAllowed(permissionsValue, visiblePermissionCeiling),
     [permissionsValue, visiblePermissionCeiling],
   )
   useEffect(() => {
-    if (inheritPermissions || isLoadingPermissionCeiling) return
+    if (inheritPermissions || permissionState !== 'ready') return
     const limited = limitRolePermissionsToAllowed(permissionsValue, permissionCeiling)
     if (!arePermissionMapsEqual(permissionsValue, limited)) form.setValue('permissions', limited, { shouldDirty: true })
-  }, [form, inheritPermissions, isLoadingPermissionCeiling, permissionCeiling, permissionsValue])
+  }, [form, inheritPermissions, permissionState, permissionCeiling, permissionsValue])
   return { ...target, visiblePermissionCeiling, visiblePermissionsValue }
 }
 
@@ -142,8 +153,8 @@ async function persistApiKey(values: ApiKeyFormValues, context: SaveKeyContext) 
 function createKeySubmit(context: SaveKeyContext) {
   const { access, t, props } = context
   return async (values: ApiKeyFormValues) => {
-    if (!values.inherit_permissions && access.isLoadingPermissionCeiling) {
-      toast.info(t('loading', { defaultValue: 'Loading...' }))
+    if (!values.inherit_permissions && access.permissionState !== 'ready') {
+      toast.info(t(access.permissionState === 'loading' ? 'loading' : 'catalogFeedback.permissionLoadFailed'))
       return
     }
     try { await persistApiKey(values, context) }

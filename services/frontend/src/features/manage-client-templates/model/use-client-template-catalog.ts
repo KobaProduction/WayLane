@@ -23,12 +23,12 @@ function useClientPermission() {
 function useClientList() {
   const [searchQuery, setSearchQuery] = useState('')
   const [viewMode, setViewMode] = usePersistedViewMode('view-mode:client-templates')
-  const { data, isLoading, isFetching, refetch } = useGetClientTemplates()
-  const filteredTemplates = useMemo(() => filterCatalogRows(data?.templates || [], searchQuery, template => [template.name, template.template_type]), [data, searchQuery])
+  const { data, isError, isLoading, isFetching, refetch } = useGetClientTemplates()
+  const filteredTemplates = useMemo(() => filterCatalogRows(isError ? [] : data?.templates || [], searchQuery, template => [template.name, template.template_type]), [data, isError, searchQuery])
   const isCurrentlyLoading = isLoading || (isFetching && !data)
-  const { isEmpty, isSearchEmpty } = catalogEmptyState(filteredTemplates, searchQuery, isCurrentlyLoading)
+  const { isEmpty, isSearchEmpty } = catalogEmptyState(filteredTemplates, searchQuery, isCurrentlyLoading || isError)
   return { searchQuery, setSearchQuery, viewMode, setViewMode, filteredTemplates, refetch,
-    isCurrentlyLoading, isEmpty, isFetching, isSearchEmpty }
+    isCurrentlyLoading, isEmpty, isFetching, isSearchEmpty, isError }
 }
 
 function bulkClientError(t: Text, error: unknown) {

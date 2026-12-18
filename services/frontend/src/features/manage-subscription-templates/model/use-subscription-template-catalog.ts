@@ -139,12 +139,13 @@ function useToggleTemplate(t: Text, canUpdateTemplates: boolean) {
 function useTemplateQuery() {
   const [searchQuery, setSearchQuery] = useState('')
   const [viewMode, setViewMode] = usePersistedViewMode('view-mode:templates')
-  const { data: subscriptionTemplates, isLoading, isFetching, refetch } = useGetSubscriptionTemplates()
+  const { data: result, isError, isLoading, isFetching, refetch } = useGetSubscriptionTemplates()
+  const subscriptionTemplates = isError ? undefined : result
   const filteredTemplates = useMemo(() => filterCatalogRows(subscriptionTemplates, searchQuery, template => [template.name]), [subscriptionTemplates, searchQuery])
   const isCurrentlyLoading = isLoading || (isFetching && !subscriptionTemplates)
-  const { isEmpty, isSearchEmpty } = catalogEmptyState(filteredTemplates, searchQuery, isCurrentlyLoading)
+  const { isEmpty, isSearchEmpty } = catalogEmptyState(filteredTemplates, searchQuery, isCurrentlyLoading || isError)
   return { subscriptionTemplates, searchQuery, setSearchQuery, viewMode, setViewMode, filteredTemplates, refetch,
-    isCurrentlyLoading, isEmpty, isFetching, isSearchEmpty }
+    isCurrentlyLoading, isEmpty, isFetching, isSearchEmpty, isError }
 }
 
 function useBulkTemplateMutations() {

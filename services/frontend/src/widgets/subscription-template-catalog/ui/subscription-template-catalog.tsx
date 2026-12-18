@@ -1,3 +1,4 @@
+import { CatalogReadFailure } from '@/shared/ui/catalog-read-failure'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Card, CardContent } from '@/shared/ui/card'
 import { useTranslation } from 'react-i18next'
@@ -31,16 +32,17 @@ function useBulkActions(model: SubscriptionTemplateCatalogModel): BulkActionItem
 }
 
 function CatalogBulkActions({ model }: { model: SubscriptionTemplateCatalogModel }) {
-  const { canUseBulkSelection, clearSelection, selectedCount } = model
+  const { isError, canUseBulkSelection, clearSelection, selectedCount } = model
   const bulkActions = useBulkActions(model)
   return <>
-        {canUseBulkSelection && <BulkActionsBar selectedCount={selectedCount} onClear={clearSelection} actions={bulkActions} />}
+        {!isError && canUseBulkSelection && <BulkActionsBar selectedCount={selectedCount} onClear={clearSelection} actions={bulkActions} />}
   </>
 }
 
 function CatalogEmptyStates({ model }: { model: SubscriptionTemplateCatalogModel }) {
   const { t } = useTranslation()
-  const { isCurrentlyLoading, isEmpty, isSearchEmpty } = model
+  const { isCurrentlyLoading, isEmpty, isSearchEmpty, isError, refetch, isFetching } = model
+  if (isError) return <CatalogReadFailure retry={() => void refetch()} busy={isFetching} />
   return <>
         {isEmpty && !isCurrentlyLoading && (
           <Card className="mb-12">

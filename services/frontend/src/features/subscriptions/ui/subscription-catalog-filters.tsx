@@ -29,13 +29,13 @@ function OrderAndStatus({ filters, onChange }: Omit<Props, 'canFilterGroups'>) {
   const { t } = useTranslation()
   return <>
     <label className="min-w-36 text-sm">{t('subscriptionOperator.technicalStatus')}
-      <select className={selectClass} value={filters.status} onChange={event => onChange({ status: event.target.value as CatalogStatus | '' })}>
+      <select className={selectClass} aria-label={t("subscriptionOperator.technicalStatus")} value={filters.status} onChange={event => onChange({ status: event.target.value as CatalogStatus | '' })}>
         <option value="">{t('allStatuses')}</option>
         {catalogStatuses.map(status => <option value={status} key={status}>{t(subscriptionStatusKey(status))}</option>)}
       </select>
     </label>
     <label className="min-w-40 text-sm">{t('subscriptionBrowse.order')}
-      <select className={selectClass} value={filters.sort} onChange={event => onChange({ sort: event.target.value as CatalogSort })}>
+      <select className={selectClass} aria-label={t("subscriptionBrowse.order")} value={filters.sort} onChange={event => onChange({ sort: event.target.value as CatalogSort })}>
         {catalogSorts.map(sort => <option value={sort} key={sort}>{t('subscriptionBrowse.orders.' + sort)}</option>)}
       </select>
     </label>

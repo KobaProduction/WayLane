@@ -73,9 +73,12 @@ try {
   await page.getByLabel('Sort by', { exact: true }).selectOption('-used_traffic')
   await sorted
   await page.getByText('Groups selected: 0', { exact: true }).click()
-  await page.getByRole('checkbox', { name: 'Fixture Alpha' }).check()
+  const byAlpha = waitForCatalog('group_ids', '4')
+  await page.getByRole('checkbox', { name: 'Fixture Alpha' }).click()
+  await byAlpha
+  await page.getByRole('checkbox', { name: 'Fixture Alpha', checked: true }).waitFor()
   const byGroup = waitForCatalog('group_ids', '6')
-  await page.getByRole('checkbox', { name: 'Fixture Beta' }).check()
+  await page.getByRole('checkbox', { name: 'Fixture Beta' }).click()
   const groupedRequest = new URL((await byGroup).url())
   assert.deepEqual(groupedRequest.searchParams.getAll('group_ids'), ['4', '6'])
   const identity = table.getByRole('link', { name: new RegExp(uuid) })
