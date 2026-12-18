@@ -80,3 +80,60 @@ async def test_manual_delivery_bypasses_delay_but_cannot_overwrite_a_newer_attem
                 assert current["delivery_token"] is None and current["delivered_at"] is not None
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_restart_after_recipient_acceptance_reuses_durable_event_id(tmp_path, monkeypatch):
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'device-recovery.sqlite3'}")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    clock = [datetime.now(UTC)]
+    attempts = []
+    accepted = set()
+
+    @asynccontextmanager
+    async def get_test_db():
+        async with sessions() as db:
+            yield db
+
+    async def settings():
+        return {"webhook_enabled": True, "webhook_url": "https://fixture.invalid"}
+
+    async def accepting_send(payload, _config, _secret):
+        event_id = payload["id"]
+        attempts.append(event_id)
+        if event_id not in accepted:
+            accepted.add(event_id)
+            raise ConnectionAbortedError("synthetic process exit before sender can commit its receipt")
+        return SendOutcome(True, None)
+
+    monkeypatch.setattr(device_webhook, "GetDB", get_test_db)
+    monkeypatch.setattr(device_webhook, "load_device_settings", settings)
+    monkeypatch.setattr(device_webhook, "_send_signed", accepting_send)
+    monkeypatch.setattr(device_webhook, "_utc_now", lambda: clock[0])
+    monkeypatch.setenv("WAYLANE_DEVICE_WEBHOOK_SECRET", "test-only-device-signing-secret-for-mocks")
+
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with sessions() as db:
+            subscription = Subscription(uuid=uuid4())
+            db.add(subscription)
+            await db.flush()
+            event_id = await device_webhook.enqueue_device_event(
+                db, "device.added", subscription.uuid, "synthetic-hwid",
+            )
+            await db.commit()
+        assert event_id
+        with pytest.raises(ConnectionAbortedError):
+            await device_webhook.deliver_device_event(event_id)
+        assert (await device_webhook.retry_due_device_events())["selected"] == 0
+        clock[0] += timedelta(seconds=16)
+        assert await device_webhook.retry_due_device_events() == {"selected": 1, "delivered": 1, "failed": 0}
+        assert attempts == [event_id, event_id]
+        assert accepted == {event_id}
+        async with sessions() as db:
+            row = (await db.execute(select(subscription_device_events))).mappings().one()
+            assert row["attempts"] == 2 and row["status"] == "delivered"
+        assert (await device_webhook.retry_due_device_events())["selected"] == 0
+    finally:
+        await engine.dispose()
