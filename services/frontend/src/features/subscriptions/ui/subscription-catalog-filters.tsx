@@ -1,9 +1,9 @@
+import { subscriptionStatusKey } from '@/entities/subscription'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { catalogSorts, catalogStatuses, type CatalogFilters, type CatalogSort, type CatalogStatus } from '../model/catalog-filters'
-import { subscriptionStatusKey } from '../model/product-subscriptions'
 import { SubscriptionGroupPicker } from './subscription-group-picker'
 
 type Props = { filters: CatalogFilters; onChange: (changes: Partial<CatalogFilters>) => void; canFilterGroups: boolean }

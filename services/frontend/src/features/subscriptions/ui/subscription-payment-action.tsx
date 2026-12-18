@@ -1,7 +1,7 @@
+import { type Subscription } from '@/entities/subscription'
 import { useTranslation } from 'react-i18next'
-import type { ProductSubscription } from '../model/product-subscriptions'
 
-export function SubscriptionPaymentAction({ item }: { item: Pick<ProductSubscription, 'entitlement'> }) {
+export function SubscriptionPaymentAction({ item }: { item: Pick<Subscription, 'entitlement'> }) {
   const { t } = useTranslation()
   if (item.entitlement !== 'payment_required') return null
   return <p className="text-sm text-muted-foreground">{t('subscriptionOperator.paymentUnavailable')}</p>

@@ -1,4 +1,5 @@
-import type { ProductSubscription, ProductSubscriptionPatch } from './product-subscriptions'
+import { type Subscription } from '@/entities/subscription'
+import type { ProductSubscriptionPatch } from './product-subscriptions'
 
 export type SubscriptionEditDraft = { groups: number[]; expiresAt: string; traffic: string; devices: string }
 
@@ -7,7 +8,7 @@ function localMinute(value: string) {
   return new Date(instant.getTime() - instant.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
 }
 
-export function subscriptionEditDraft(item: ProductSubscription): SubscriptionEditDraft {
+export function subscriptionEditDraft(item: Subscription): SubscriptionEditDraft {
   return {
     groups: item.group_ids,
     expiresAt: item.expire_at ? localMinute(item.expire_at) : '',

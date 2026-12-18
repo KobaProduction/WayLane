@@ -1,7 +1,8 @@
+import { type Subscription } from '@/entities/subscription'
 import { expect, test } from 'bun:test'
 import { accessFormDefaults, findOverlappingAccessRules, subscriptionAccessPayload } from './access-form-values'
 import { subscriptionSchema } from './subscription-settings-schema'
-import { selectionHasManagedSubscription, type ProductSubscription } from './product-subscriptions'
+import { selectionHasManagedSubscription } from './product-subscriptions'
 
 test('draft payload normalizes headers and chooses one recommended client per platform and HWID profile', () => {
   const app = { name: ' First ', platform: 'android' as const, recommended: true, download_links: [{ name: ' APK ', url: 'https://example.test/app', language: 'en' as const }] }
@@ -21,7 +22,7 @@ test('shadowed client rules hold current order and record only earlier overlappi
   expect(findOverlappingAccessRules([{ pattern: 'Happ', target: 'xray' }, { pattern: '.*', target: 'links' }, { pattern: 'Client', target: 'xray' }])).toEqual([{ index: 2, pattern: 'Client' }])
 })
 
-const subscription: ProductSubscription = {
+const subscription: Subscription = {
   uuid: 'local', managed: false, entitlement: 'active', entitlement_revision: 1, technical_status: null,
   expire_at: null, traffic_limit: null, effective_device_limit: null, device_tracking: false, device_limit: null, group_ids: [],
 }

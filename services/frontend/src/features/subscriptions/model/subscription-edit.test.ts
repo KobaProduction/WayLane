@@ -1,8 +1,8 @@
+import { type Subscription } from '@/entities/subscription'
 import { expect, test } from 'bun:test'
-import type { ProductSubscription } from './product-subscriptions'
 import { isSubscriptionDraftChanged, subscriptionEditDraft, subscriptionPatch, validSubscriptionLimit } from './subscription-edit'
 
-const item: ProductSubscription = {
+const item: Subscription = {
   uuid: '10000000-0000-4000-8000-000000000001', managed: false, entitlement: 'payment_required',
   entitlement_revision: 0, technical_status: 'active', expire_at: null, traffic_limit: 12, effective_device_limit: null,
   device_tracking: true, device_limit: null, group_ids: [8, 2],

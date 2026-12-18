@@ -1,3 +1,4 @@
+import { SUBSCRIPTION_QUERY_KEY, type Subscription } from '@/entities/subscription'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -5,11 +6,9 @@ import { toast } from 'sonner'
 import { hasPermission, useAdmin } from '@/entities/administrator'
 import { useCommandCreate } from '@/shared/lib/use-command-create'
 import {
-  batchProductSubscriptions, createProductSubscription, deleteProductSubscriptionDevice, getProductSubscriptionDevices,
-  getProductSubscriptionLink, PRODUCT_SUBSCRIPTION_DEVICES,
-  PRODUCT_SUBSCRIPTIONS, resetProductSubscriptionDevices, rotateSubscriptionAccess,
+  batchProductSubscriptions, createProductSubscription, deleteProductSubscriptionDevice, getProductSubscriptionDevices, getProductSubscriptionLink, PRODUCT_SUBSCRIPTION_DEVICES, resetProductSubscriptionDevices, rotateSubscriptionAccess,
 } from '../api/product-subscriptions'
-import { type PendingSubscriptionAction, type ProductSubscription, type SingleSubscriptionAction, type SubscriptionBatchAction } from './product-subscriptions'
+import { type PendingSubscriptionAction, type SingleSubscriptionAction, type SubscriptionBatchAction } from './product-subscriptions'
 import { singleActionSelection } from './subscription-detail-actions'
 import { useCatalogSelection } from './use-catalog-selection'
 
@@ -59,7 +58,7 @@ export function submitProductSubscription(event: FormEvent, model: CreateModel) 
 }
 
 function useProductDevices(canReadDevices: boolean) {
-  const [deviceSubscription, setDeviceSubscription] = useState<ProductSubscription | null>(null)
+  const [deviceSubscription, setDeviceSubscription] = useState<Subscription | null>(null)
   const devices = useQuery({
     queryKey: [...PRODUCT_SUBSCRIPTION_DEVICES, deviceSubscription?.uuid],
     queryFn: () => getProductSubscriptionDevices(deviceSubscription!.uuid),
@@ -87,7 +86,7 @@ function useSingleAction(t: Text, refresh: Refresh) {
 function useSubscriptionMutations(t: Text, refresh: Refresh, clearSelection: () => void) {
   const onError = () => toast.error(t('subscriptionRequestFailed'))
   const rotate = useMutation({
-    mutationFn: async (item: ProductSubscription) => { await rotateSubscriptionAccess(item) }, retry: false,
+    mutationFn: async (item: Subscription) => { await rotateSubscriptionAccess(item) }, retry: false,
     onSuccess: async () => { toast.success(t('subscriptionCodeRotated')); await refresh() }, onError,
   })
   const batch = useMutation({
@@ -144,7 +143,7 @@ function useActionConfirmation(operations: ProductMutations, selectedUuids: stri
 function useCopySubscription(t: Text) {
   const [copying, setCopying] = useState<string | null>(null)
   const failure = () => toast.error(t('subscriptionRequestFailed'))
-  const copyLink = async (item: ProductSubscription) => {
+  const copyLink = async (item: Subscription) => {
     setCopying(item.uuid)
     try {
       const link = await getProductSubscriptionLink(item)
@@ -167,7 +166,7 @@ export function useProductSubscriptions() {
   const rights = useSubscriptionRights()
   const queryClient = useQueryClient()
   const page = useCatalogSelection()
-  const refresh = () => queryClient.invalidateQueries({ queryKey: PRODUCT_SUBSCRIPTIONS })
+  const refresh = () => queryClient.invalidateQueries({ queryKey: SUBSCRIPTION_QUERY_KEY })
   const creating = useProductCreate(t, rights.canCreate, () => { page.setOffset(0); void refresh() })
   const devices = useProductDevices(rights.canReadDevices)
   const operations = {

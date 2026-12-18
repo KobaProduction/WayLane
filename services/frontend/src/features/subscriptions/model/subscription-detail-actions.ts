@@ -1,4 +1,5 @@
-import type { ProductSubscription, SingleSubscriptionAction } from './product-subscriptions'
+import { type Subscription } from '@/entities/subscription'
+import type { SingleSubscriptionAction } from './product-subscriptions'
 
 type DetailRights = { canUpdate: boolean; canResetUsage: boolean; canReissue: boolean }
 
@@ -6,7 +7,7 @@ const statusAction = new Map<string, 'enable' | 'disable'>([
   ['active', 'disable'], ['disabled', 'enable'], ['on_hold', 'disable'], ['limited', 'disable'], ['expired', 'disable'],
 ])
 
-export function detailActionOptions(item: Pick<ProductSubscription, 'managed' | 'technical_status'>, rights: DetailRights) {
+export function detailActionOptions(item: Pick<Subscription, 'managed' | 'technical_status'>, rights: DetailRights) {
   const options: SingleSubscriptionAction[] = []
   const toggle = item.technical_status && statusAction.get(item.technical_status)
   if (!item.managed && rights.canUpdate && toggle) options.push(toggle)

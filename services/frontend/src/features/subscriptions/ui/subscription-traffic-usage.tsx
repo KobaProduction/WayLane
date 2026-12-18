@@ -1,5 +1,5 @@
+import { type Subscription } from '@/entities/subscription'
 import { useTranslation } from 'react-i18next'
-import type { ProductSubscription } from '../model/product-subscriptions'
 
 const units = ['bytes', 'kibibytes', 'mebibytes', 'gibibytes', 'tebibytes', 'pebibytes']
 
@@ -8,7 +8,7 @@ function trafficAmount(bytes: number, format: Intl.NumberFormat, t: ReturnType<t
   return t('subscriptionOperator.units.' + units[order], { amount: format.format(bytes / (1024 ** order)) })
 }
 
-export function SubscriptionTrafficUsage({ item }: { item: Pick<ProductSubscription, 'used_traffic' | 'traffic_limit'> }) {
+export function SubscriptionTrafficUsage({ item }: { item: Pick<Subscription, 'used_traffic' | 'traffic_limit'> }) {
   const { t, i18n } = useTranslation()
   const format = new Intl.NumberFormat(i18n.resolvedLanguage, { maximumFractionDigits: 2 })
   const used = item.used_traffic == null ? t('subscriptionBrowse.unknown') : trafficAmount(item.used_traffic, format, t)

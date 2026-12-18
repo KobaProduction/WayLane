@@ -1,6 +1,7 @@
 // Run using an actual production build: WAYLANE_VISUAL_BUILD=build node tests/operator-catalog.mjs
 // All HTTP and websocket traffic is intercepted outside the isolated SPA origin.
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
 import { openFixtureServer } from './fsd-visual-parity.mjs'
 
@@ -20,6 +21,10 @@ const record = {
 }
 const actor = { id: 21, username: 'operator-test', status: 'active', role: { id: 1, name: 'Owner', is_owner: true, permissions: {} } }
 const groups = [{ id: 4, name: 'Fixture Alpha' }, { id: 6, name: 'Fixture Beta' }]
+const english = JSON.parse(await readFile(new URL('../public/statics/locales/en.json', import.meta.url), 'utf8'))
+const title = key => english[key] ?? key.split('.').reduce((value, part) => value?.[part], english)
+const alternate = 'a1100000-0000-4000-8000-000000000002'
+
 const urlFor = (origin, path) => origin + '/#' + path
 
 try {
@@ -33,6 +38,8 @@ try {
   page.setDefaultTimeout(12000)
   await page.addInitScript(() => localStorage.setItem('i18nextLng', 'en'))
   await page.routeWebSocket('**/*', socket => socket.close())
+  let session = actor
+  let wrongDetail = false
   const writes = []
   const fatal = []
   page.on('pageerror', error => fatal.push(error.message))
@@ -46,10 +53,10 @@ try {
       return route.abort()
     }
     const responses = {
-      '/api/admin': actor,
+      '/api/admin': session,
       '/api/subscriptions': { total: 1, limit: 30, offset: 0, items: [record] },
       '/api/subscriptions/group-options': { groups, total: groups.length },
-      ['/api/subscriptions/' + uuid]: record,
+      ['/api/subscriptions/' + uuid]: wrongDetail ? { ...record, uuid: alternate } : record,
     }
     return route.fulfill({ json: responses[url.pathname] ?? {} })
   })
@@ -92,9 +99,49 @@ try {
   assert.equal(restored.get('uuid'), 'a110')
   assert.equal(restored.get('status'), 'disabled')
   assert.deepEqual(restored.getAll('group'), ['4', '6'])
+  await page.getByLabel(title('gridView'), { exact: true }).click()
+  const card = page.getByRole('article').filter({ has: page.getByRole('link', { name: new RegExp(uuid) }) })
+  await card.getByText('1 GiB / 2 GiB', { exact: true }).waitFor()
+  const gridIdentity = card.getByRole('link', { name: new RegExp(uuid) })
+  await gridIdentity.focus()
+  await page.keyboard.press('Enter')
+  const detail = page.getByRole('dialog')
+  const technical = detail.locator('dl > div').filter({
+    has: page.getByText(title('subscriptionOperator.technicalStatus'), { exact: true }),
+  }).getByText(title('subscriptionOperator.technicalStates.disabled'), { exact: true })
+  await technical.waitFor()
+  await page.keyboard.press('Escape')
+  await gridIdentity.waitFor()
+  await page.waitForFunction(() => document.activeElement?.hasAttribute('data-subscription-link'))
+
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.getByLabel(title('listView'), { exact: true }).click()
+  const row = table.getByRole('row').nth(1)
+  await row.getByText('1 GiB / 2 GiB', { exact: true }).click()
+  await detail.getByText(uuid, { exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await row.waitFor()
+
+  session = { ...actor, id: 22, username: 'read-only fixture', role: { id: 2, is_owner: false, permissions: { subscriptions: { read: true } } } }
+  await page.reload()
+  const visibleRecord = table.getByRole('link', { name: new RegExp(uuid) })
+  await visibleRecord.click()
+  await technical.waitFor()
+  assert.equal(await detail.getByRole('button', { name: title('subscriptionRotateCode'), exact: true }).count(), 0)
+  assert.equal(await detail.getByRole('button', { name: title('subscriptionOperator.actions.enable'), exact: true }).count(), 0)
+  await page.keyboard.press('Escape')
+  await visibleRecord.waitFor()
+  wrongDetail = true
+  await visibleRecord.click()
+  const readFailure = detail.getByText(title('subscriptionOperator.readFailed'), { exact: true })
+  await readFailure.waitFor()
+  assert.equal(await readFailure.getAttribute('role'), 'alert')
+  assert.equal(await detail.getByText(alternate, { exact: true }).count(), 0)
+  assert.equal(await detail.getByRole('button', { name: title('subscriptionCopyLink'), exact: true }).count(), 0)
+
   assert.deepEqual(writes, [])
   assert.deepEqual(fatal, [])
-  console.log('Operator catalog: compact mobile table, actual used/quota, UUID/status/order/two-group wire filters, keyboard detail and focus restoration passed.')
+  console.log('Operator catalog: compact mobile table, actual used/quota, UUID/status/order/two-group wire filters, mobile grid and desktop list, restored keyboard focus, read-only ACL, detail ID fence passed.')
 } finally {
   await browser?.close()
   await server.close()

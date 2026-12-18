@@ -1,8 +1,9 @@
+import { type Subscription } from '@/entities/subscription'
 import { Copy, Fingerprint, KeyRound, Link2 } from 'lucide-react'
-import { detailActionOptions, type ProductSubscription, type ProductSubscriptionsModel } from '@/features/subscriptions'
+import { detailActionOptions, type ProductSubscriptionsModel } from '@/features/subscriptions'
 import { Button } from '@/shared/ui/button'
 
-type Props = { item: ProductSubscription; model: ProductSubscriptionsModel }
+type Props = { item: Subscription; model: ProductSubscriptionsModel }
 
 function DetailReadActions({ item, model }: Props) {
   const { t, rights, devices, openLinks, copyLink, copying } = model

@@ -1,10 +1,10 @@
+import { type CommercialEntitlement } from '@/entities/subscription'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { createInstance } from 'i18next'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { I18nextProvider } from 'react-i18next'
-import type { CommercialEntitlement } from '../model/product-subscriptions'
 import { SubscriptionPaymentAction } from './subscription-payment-action'
 
 for (const lng of ['ru', 'en', 'fa', 'zh']) {

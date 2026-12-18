@@ -1,11 +1,11 @@
+import { SUBSCRIPTION_QUERY_KEY, type Subscription, readSubscription, subscriptionStatusKey } from '@/entities/subscription'
 import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
-import { getProductSubscription, patchProductSubscription, PRODUCT_SUBSCRIPTIONS } from '../api/product-subscriptions'
-import { subscriptionStatusKey, type ProductSubscription } from '../model/product-subscriptions'
+import { patchProductSubscription } from '../api/product-subscriptions'
 import {
   isSubscriptionDraftChanged, safeSubscriptionDetail, subscriptionEditDraft, subscriptionErrorStatus,
   subscriptionPatch, validSubscriptionLimit,
@@ -17,10 +17,10 @@ type DetailProps = {
   uuid: string
   close: () => void
   restoreFocus: () => void
-  renderTools: (item: ProductSubscription) => ReactNode
+  renderTools: (item: Subscription) => ReactNode
 }
 
-function SubscriptionStateSummary({ item }: { item: ProductSubscription }) {
+function SubscriptionStateSummary({ item }: { item: Subscription }) {
   const { t } = useTranslation()
   return <dl className="grid gap-3 text-sm sm:grid-cols-2">
     <div><dt>{t('subscriptionOperator.entitlementLabel')}</dt><dd>{t('subscriptionState_' + item.entitlement)}</dd></div>
@@ -28,7 +28,7 @@ function SubscriptionStateSummary({ item }: { item: ProductSubscription }) {
   </dl>
 }
 
-function SubscriptionReadDetails({ item }: { item: ProductSubscription }) {
+function SubscriptionReadDetails({ item }: { item: Subscription }) {
   const { t } = useTranslation()
   return <dl className="grid gap-3 text-sm sm:grid-cols-2">
     <div><dt>{t('subscriptionExpiry')}</dt><dd>{item.expire_at ? new Date(item.expire_at).toLocaleString() : t('unlimited')}</dd></div>
@@ -41,10 +41,10 @@ function SubscriptionReadDetails({ item }: { item: ProductSubscription }) {
 type EditState = ReturnType<typeof useEditForm>
 
 function subscriptionEditKey(uuid: string) {
-  return [...PRODUCT_SUBSCRIPTIONS, 'edit', uuid]
+  return [...SUBSCRIPTION_QUERY_KEY, 'edit', uuid]
 }
 
-function useEditForm(item: ProductSubscription, version: string, close: () => void) {
+function useEditForm(item: Subscription, version: string, close: () => void) {
   const [initial] = useState(() => subscriptionEditDraft(item))
   const [pinnedVersion] = useState(version)
   const [initialGroupNames] = useState(() => Object.fromEntries((item.edit_group_options ?? []).map(group => [group.id, group.name])))
@@ -53,7 +53,7 @@ function useEditForm(item: ProductSubscription, version: string, close: () => vo
   const write = useMutation({
     mutationKey: subscriptionEditKey(item.uuid),
     mutationFn: () => patchProductSubscription(item.uuid, subscriptionPatch(pinnedVersion, initial, draft)),
-    onSuccess: () => { void cache.invalidateQueries({ queryKey: PRODUCT_SUBSCRIPTIONS }); close() },
+    onSuccess: () => { void cache.invalidateQueries({ queryKey: SUBSCRIPTION_QUERY_KEY }); close() },
     retry: false,
   })
   const stale = subscriptionErrorStatus(write.error) === 409
@@ -91,7 +91,7 @@ function EditFailure({ state }: { state: EditState }) {
   return <p role="alert" className="text-destructive text-sm">{t('subscriptionOperator.editFailed')}{detail ? ': ' + detail : '.'}</p>
 }
 
-function SubscriptionEditForm({ item, version, close }: { item: ProductSubscription; version: string; close: () => void }) {
+function SubscriptionEditForm({ item, version, close }: { item: Subscription; version: string; close: () => void }) {
   const { t } = useTranslation()
   const state = useEditForm(item, version, close)
   return <form className="space-y-3" onSubmit={state.submit}>
@@ -109,11 +109,11 @@ export function SubscriptionDetails({ uuid, close, restoreFocus, renderTools }: 
   const heading = useRef<HTMLHeadingElement | null>(null)
   const { t } = useTranslation()
   const snapshot = useQuery({
-    queryKey: [...PRODUCT_SUBSCRIPTIONS, 'details', uuid],
-    queryFn: ({ signal }) => getProductSubscription(uuid, signal), retry: false, gcTime: 0,
+    queryKey: [...SUBSCRIPTION_QUERY_KEY, 'details', uuid],
+    queryFn: ({ signal }) => readSubscription(uuid, signal), retry: false, gcTime: 0,
     refetchOnWindowFocus: false, refetchOnReconnect: false,
   })
-  const item = snapshot.isSuccess && snapshot.data.uuid.toLowerCase() === uuid.toLowerCase() ? snapshot.data : null
+  const item = snapshot.isSuccess ? snapshot.data : null
   const pendingWrite = useIsMutating({ mutationKey: subscriptionEditKey(uuid) }) > 0
   return <Dialog open onOpenChange={open => { if (!open && !pendingWrite) close() }}>
     <DialogContent className="max-h-[90dvh] max-w-[calc(100%-1rem)] overflow-y-auto sm:max-w-2xl"

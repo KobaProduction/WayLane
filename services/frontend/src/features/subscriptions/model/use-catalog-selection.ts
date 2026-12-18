@@ -1,7 +1,7 @@
+import { SUBSCRIPTION_QUERY_KEY, listSubscriptions } from '@/entities/subscription'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router'
-import { getProductSubscriptions, PRODUCT_SUBSCRIPTIONS } from '../api/product-subscriptions'
 import { catalogApiQuery, catalogPageSize, readCatalogLocation, updateCatalogLocation, type CatalogFilters } from './catalog-filters'
 import { selectionHasManagedSubscription } from './product-subscriptions'
 
@@ -18,7 +18,7 @@ export function useCatalogSelection() {
   const { filters, changeFilters, setOffset } = useCatalogNavigation()
   const scope = catalogApiQuery(filters)
   const [selection, select] = useState<{ scope: string; ids: string[] } | null>(null)
-  const list = useQuery({ queryKey: [...PRODUCT_SUBSCRIPTIONS, scope], queryFn: ({ signal }) => getProductSubscriptions(scope, signal) })
+  const list = useQuery({ queryKey: [...SUBSCRIPTION_QUERY_KEY, scope], queryFn: ({ signal }) => listSubscriptions(scope, signal) })
   const selectedUuids = list.data?.items.filter(item => selection?.scope === scope && selection.ids.includes(item.uuid)).map(item => item.uuid) ?? []
   const setSelectedUuids = (ids: string[]) => select({ scope, ids })
   const toggleSelection = (uuid: string, checked: boolean) =>

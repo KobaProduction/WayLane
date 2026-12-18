@@ -1,9 +1,9 @@
+import { type Subscription, subscriptionStatusKey } from '@/entities/subscription'
 import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router'
 import { ChevronRight, CircleCheck, CircleMinus, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import {
-  safeSubscriptionDetail, SubscriptionCatalogFilters, SubscriptionDetails, SubscriptionGroupPicker, SubscriptionLinks, SubscriptionPaymentAction, SubscriptionTrafficUsage, subscriptionStatusKey, submitProductSubscription,
-  useProductSubscriptions, type PendingSubscriptionAction, type ProductSubscription, type ProductSubscriptionsModel, type SubscriptionBatchAction,
+  safeSubscriptionDetail, SubscriptionCatalogFilters, SubscriptionDetails, SubscriptionGroupPicker, SubscriptionLinks, SubscriptionPaymentAction, SubscriptionTrafficUsage, submitProductSubscription, useProductSubscriptions, type PendingSubscriptionAction, type ProductSubscriptionsModel, type SubscriptionBatchAction,
 } from '@/features/subscriptions'
 import PageHeader from '@/shared/ui/page-header'
 import { Button } from '@/shared/ui/button'
@@ -24,7 +24,7 @@ import { SubscriptionDetailActions } from './subscription-detail-actions'
 type ModelProps = { model: ProductSubscriptionsModel }
 type Text = ProductSubscriptionsModel['t']
 type OpenItem = { remember: (trigger: HTMLElement) => void }
-type ItemProps = ModelProps & OpenItem & { item: ProductSubscription }
+type ItemProps = ModelProps & OpenItem & { item: Subscription }
 const viewModeKey = 'view-mode:subscriptions'
 
 function useCatalogViewMode() {
@@ -63,7 +63,7 @@ function CatalogBulkActions({ model }: ModelProps) {
   )
 }
 
-function productDeviceLimit(item: ProductSubscription, t: Text) {
+function productDeviceLimit(item: Subscription, t: Text) {
   if (!item.device_tracking) return t('accessEditor.disabled')
   return [item.device_limit === null ? t('accessEditor.inherited') : '', item.effective_device_limit || t('unlimited')].filter(Boolean).join(' · ')
 }
@@ -114,7 +114,7 @@ function CatalogueIdentity(props: ItemProps) {
   return <div className="min-w-0 flex-1"><CatalogItemIdentity {...props} /></div>
 }
 
-function expiry(item: ProductSubscription, t: Text) {
+function expiry(item: Subscription, t: Text) {
   return item.expire_at ? new Date(item.expire_at).toLocaleDateString() : t('unlimited')
 }
 

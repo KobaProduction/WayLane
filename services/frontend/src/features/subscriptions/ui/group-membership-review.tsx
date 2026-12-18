@@ -1,25 +1,25 @@
+import { SUBSCRIPTION_QUERY_KEY, type Subscription, readSubscription } from '@/entities/subscription'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
-import { getProductSubscription, patchProductSubscription, PRODUCT_SUBSCRIPTIONS } from '../api/product-subscriptions'
+import { patchProductSubscription } from '../api/product-subscriptions'
 import { GROUP_MEMBERSHIPS } from '../api/group-memberships'
 import { groupMembershipChange } from '../model/group-membership'
 import { subscriptionErrorStatus } from '../model/subscription-edit'
-import type { ProductSubscription } from '../model/product-subscriptions'
 
 type Review = { uuid: string; assign: boolean; group: { id: number; name: string; is_disabled?: boolean }; close: () => void; restoreFocus: () => void }
 
-function MembershipDecision({ item, group, uuid, assign, close }: Review & { item: ProductSubscription }) {
+function MembershipDecision({ item, group, uuid, assign, close }: Review & { item: Subscription }) {
   const { t } = useTranslation()
   const cache = useQueryClient()
   const [change] = useState(() => groupMembershipChange(item, uuid, group.id, assign))
   const write = useMutation({
     mutationFn: (patch: NonNullable<typeof change>) => patchProductSubscription(uuid, patch), retry: false,
     onSuccess: () => {
-      for (const queryKey of [GROUP_MEMBERSHIPS, PRODUCT_SUBSCRIPTIONS, ['/api/groups'], [`/api/group/${group.id}`]]) {
+      for (const queryKey of [GROUP_MEMBERSHIPS, SUBSCRIPTION_QUERY_KEY, ['/api/groups'], [`/api/group/${group.id}`]]) {
         void cache.invalidateQueries({ queryKey })
       }
       toast.success(t('groupCatalog.membershipSaved')); close()
@@ -42,8 +42,8 @@ function MembershipDecision({ item, group, uuid, assign, close }: Review & { ite
 export function GroupMembershipReview(props: Review) {
   const { t } = useTranslation()
   const snapshot = useQuery({
-    queryKey: [...PRODUCT_SUBSCRIPTIONS, 'group-membership-review', props.uuid],
-    queryFn: ({ signal }) => getProductSubscription(props.uuid, signal), gcTime: 0, retry: false,
+    queryKey: [...SUBSCRIPTION_QUERY_KEY, 'group-membership-review', props.uuid],
+    queryFn: ({ signal }) => readSubscription(props.uuid, signal), gcTime: 0, retry: false,
     refetchOnWindowFocus: false, refetchOnReconnect: false,
   })
   const item = snapshot.isSuccess && snapshot.data.uuid === props.uuid ? snapshot.data : null
