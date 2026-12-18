@@ -27,6 +27,13 @@ jobs:
         with:
           bun-version: "1.4.4"
       - run: ./scripts/verify.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Install Chromium from the pinned Playwright package
+        run: node node_modules/playwright/cli.js install --with-deps chromium
+      - name: Check runtime boundaries in the built operator application
+        run: node tests/runtime-boundaries.mjs
   image:
     needs: verify
     runs-on: ubuntu-latest
