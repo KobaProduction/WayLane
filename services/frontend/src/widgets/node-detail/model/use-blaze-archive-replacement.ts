@@ -1,43 +1,14 @@
-import { useRef, useState } from 'react'
-import { postConfirmReplacement, postPrepareReplacement } from './blaze-archive-replacement-api'
+import { useState } from 'react'
+import { useAdmin } from '@/entities/administrator'
+import { installBaseline, type InstallChoice } from './blaze-archive-install-intent'
 import {
-  confirmableReplacement, confirmedArchiveRuntime, prepareReplacement, replacementFence, replacementReadback, samePrepare,
-  type ArchiveRelease, type BlazeReplacement, type PrepareReplacement,
+  confirmedArchiveRuntime, prepareReplacement, replacementFence, replacementReadback,
+  type BlazeReplacement,
 } from './blaze-archive-replacement'
 import { confirmedBlazeRuntime } from './blaze-release-catalog'
 import { useBlazeReplacementReads } from './use-blaze-replacement-reads'
+import { useBlazeOneInstall, type ArchiveAttempt } from './use-blaze-one-install'
 import type { BlazeNodePanelState } from './use-blaze-node-panel'
-
-export type ArchiveReview =
-  | { kind: 'prepare'; selection: ArchiveRelease; command: PrepareReplacement }
-  | { kind: 'confirm'; receipt: BlazeReplacement }
-type WriteResult = 'idle' | 'stale' | 'unknown' | 'rejected'
-
-function failure(reason: unknown): WriteResult {
-  const status = reason && typeof reason === 'object' && 'status' in reason ? reason.status : null
-  if (status === 409 || status === 410) return 'stale'
-  return typeof status !== 'number' || status >= 500 || status === 408 ? 'unknown' : 'rejected'
-}
-
-function useReplacementWrite(base: string, nodeUuid: string, accept: (op: BlazeReplacement) => void) {
-  const running = useRef(false)
-  const [busy, setBusy] = useState(false)
-  const [result, setResult] = useState<WriteResult>('idle')
-  const [attempt, setAttempt] = useState<ArchiveReview | null>(null)
-  const send = async (review: ArchiveReview) => {
-    if (running.current) return
-    running.current = true
-    setBusy(true)
-    setResult('idle')
-    setAttempt(review)
-    try {
-      const scope = { base, nodeUuid }
-      const op = await (review.kind === 'prepare' ? postPrepareReplacement(scope, review.command) : postConfirmReplacement(scope, review.receipt))
-      accept(op)
-    } catch (reason) { setResult(failure(reason)) } finally { running.current = false; setBusy(false) }
-  }
-  return { busy, result, send, setResult, attempt }
-}
 
 export function archiveNodeCapable(state: BlazeNodePanelState) {
   return state.node.capabilities.includes('blazecore.replacement.v1')
@@ -52,13 +23,14 @@ type SourceFence = ReturnType<typeof replacementFence>
 function nextPrepare(reads: ReturnType<typeof useBlazeReplacementReads>, selectedId: string, fence: SourceFence, activeDigest: string | null) {
   const { catalog, operation } = reads
   if (!catalog.value || catalog.pending || catalog.failed || !fence || activeReplacementTransaction(operation.value)) return null
-  const command = prepareReplacement(catalog.value, selectedId, fence)
+  const command = prepareReplacement(catalog.value, selectedId, {
+    expected_generation: fence.expected_generation, expected_profile_revision: fence.expected_profile_revision,
+  })
   return command?.expected_digest !== activeDigest ? command : null
 }
 
-function formEnabled(state: BlazeNodePanelState, reads: ReturnType<typeof useBlazeReplacementReads>, write: ReturnType<typeof useReplacementWrite>) {
-  return state.canManage && !state.error && !state.busy && !state.unresolved && archiveNodeCapable(state)
-    && !reads.operation.pending && !reads.operation.failed && !write.busy && write.result === 'idle'
+function canInstallOnNode(state: BlazeNodePanelState) {
+  return state.canManage && !state.error && !state.unresolved && archiveNodeCapable(state)
 }
 
 function beforeArchiveCutover(phase: BlazeReplacement['phase']) {
@@ -75,47 +47,56 @@ function baselineReport(state: BlazeNodePanelState, current: BlazeReplacement | 
     current: operationVerified && beforeArchiveCutover(current.phase), isArchive: archive !== null }
 }
 
-function reviewableWrite(state: BlazeNodePanelState, reads: ReturnType<typeof useBlazeReplacementReads>, write: ReturnType<typeof useReplacementWrite>, releaseId: string) {
+function runtimeEvidence(state: BlazeNodePanelState, reads: ReturnType<typeof useBlazeReplacementReads>) {
   const fence = replacementFence(state.lifecycle, state.profile)
   const current = reads.operation.value
   const activeDigest = confirmedArchiveRuntime(state.lifecycle)?.image ?? null
-  const enabled = formEnabled(state, reads, write)
-  const preparation = enabled ? nextPrepare(reads, releaseId, fence, activeDigest) : null
-  const confirmation = enabled && current && current.archive_digest !== activeDigest
-    && confirmableReplacement(current, fence, Date.now()) ? current : null
   const operationVerified = !reads.operation.failed
   const accepted = operationVerified && current !== null && replacementReadback(current, state.lifecycle, state.profile)
   const baseline = baselineReport(state, current, fence, operationVerified)
   const rollbackConfirmed = current?.phase === 'rolled_back' && baseline?.current === true
   const archiveConfirmed = accepted || (baseline?.current === true && baseline.isArchive)
-  return { current, preparation, confirmation, accepted, archiveConfirmed, rollbackConfirmed, activeDigest, baseline }
+  return { current, accepted, archiveConfirmed, rollbackConfirmed, activeDigest, baseline }
+}
+
+function installContext(state: BlazeNodePanelState, reads: ReturnType<typeof useBlazeReplacementReads>, selectedId: string, actor: number | null) {
+  const { catalog, operation } = reads
+  return { scope: { base: state.base, nodeUuid: state.node.node_uuid }, actor, allowed: canInstallOnNode(state),
+    selected: catalog.value?.releases.find(row => row.id === selectedId), catalogRevision: catalog.value?.catalog_revision ?? null,
+    baseline: installBaseline(state.lifecycle, state.profile, state.access), operation: operation.value,
+    pending: operation.pending, failed: operation.failed, accept: operation.accept }
+}
+
+function eligibleChoice(context: ReturnType<typeof installContext>, state: BlazeNodePanelState,
+  reads: ReturnType<typeof useBlazeReplacementReads>, write: ReturnType<typeof useBlazeOneInstall>, activeDigest: string | null): InstallChoice | null {
+  if (!context.allowed || !context.actor || !context.baseline || !context.selected || context.pending || context.failed) return null
+  if (state.busy || write.busy || write.result !== 'idle') return null
+  const command = nextPrepare(reads, context.selected.id, context.baseline, activeDigest)
+  return command ? { command, release: context.selected, baseline: context.baseline, previousId: context.operation?.operation_id ?? null } : null
 }
 
 export function useBlazeArchiveReplacement(state: BlazeNodePanelState) {
+  const { admin } = useAdmin()
   const reads = useBlazeReplacementReads(state.base, state.node.node_uuid, state.refresh)
-  const write = useReplacementWrite(state.base, state.node.node_uuid, reads.operation.accept)
   const [selectedId, setSelectedId] = useState('')
-  const [review, setReview] = useState<ArchiveReview | null>(null)
-  const selected = reads.catalog.value?.releases.find(row => row.id === selectedId)
-  const reviewable = reviewableWrite(state, reads, write, selectedId)
-  return { reads, write, selectedId, setSelectedId, selected, review, setReview, ...reviewable }
+  const context = installContext(state, reads, selectedId, admin?.id ?? null)
+  const write = useBlazeOneInstall(context)
+  const runtime = runtimeEvidence(state, reads)
+  const choice = eligibleChoice(context, state, reads, write, runtime.activeDigest)
+  function select(id: string) {
+    if (id !== selectedId) write.cancel()
+    setSelectedId(id)
+  }
+  return { reads, write, selectedId, select, choice, ...runtime }
 }
 
-export function archiveReviewCurrent(review: ArchiveReview | null, view: ReturnType<typeof useBlazeArchiveReplacement>) {
-  if (!review) return false
-  if (review.kind === 'prepare') return samePrepare(review.command, view.preparation)
-  const latest = view.confirmation
-  return latest !== null && latest.operation_id === review.receipt.operation_id && latest.fingerprint === review.receipt.fingerprint
-    && Date.parse(latest.expires_at) > Date.now()
-}
-
-
-export function replacementWriteObserved(attempt: ArchiveReview | null, operation: BlazeReplacement | null) {
+export function replacementWriteObserved(attempt: ArchiveAttempt | null, operation: BlazeReplacement | null) {
   if (!attempt || !operation) return false
   if (attempt.kind === 'confirm') {
     return operation.operation_id === attempt.receipt.operation_id && !['preparing', 'prepared'].includes(operation.phase)
   }
   const { command } = attempt
-  return operation.release_id === command.release_id && operation.archive_digest === command.expected_digest
+  return operation.operation_id !== attempt.previousId && operation.release_id === command.release_id
+    && operation.archive_digest === command.expected_digest
     && operation.base_generation === command.expected_generation && operation.base_profile_revision === command.expected_profile_revision
 }

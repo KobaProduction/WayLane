@@ -44,14 +44,14 @@ const legacy = { configured: true, image: legacyImage, status: 'running', action
 const actual = { ...legacy, image: null, archive_digest: archiveDigest, execution_provider: provider,
   reported_version: archive.version, generation: 12, applied_generation: 12 }
 const priorRuntime = { ...actual, generation: 11, applied_generation: 11, archive_digest: priorArchiveDigest, reported_version: priorArchive.version }
-const priorReceipt = { ...result, phase: 'running', version: priorArchive.version, release_id: priorArchive.id,
+const priorReceipt = { ...result, operation_id: '77777777-2222-4333-8444-555555555555', phase: 'running', version: priorArchive.version, release_id: priorArchive.id,
   archive_digest: priorArchiveDigest, base_generation: 10, result_generation: 11, result_profile_revision: 3, result_epoch: 'fixture-epoch-11' }
 const legacyProfile = { configured: true, status: 'applied', generation: 11, revision: 3, applied_revision: 3,
   host: 'synthetic.invalid', ports: { vless: 24443 }, preset_id: null, reported_at: time }
 const actor = { id: 21, username: 'Synthetic operator', status: 'active', role: { id: 1, name: 'Owner', is_owner: true, permissions: {} } }
 
 function initial() {
-  return { capabilities, runtime: legacy, profile: legacyProfile, operation: null, writes: [], reads: [], outside: [], errors: [], stale: false }
+  return { capabilities, runtime: legacy, profile: legacyProfile, operation: null, writes: [], reads: [], outside: [], errors: [], stale: false, unknownConfirm: false }
 }
 function nodeRegistration(state) {
   return { node_uuid: uuid, display_name: nodeName, capabilities: state.capabilities, status: 'approved',
@@ -82,6 +82,7 @@ function writes(route, path, state) {
   const input = request.postDataJSON()
   state.writes.push({ path, input })
   if (state.stale) return route.fulfill({ status: 409, json: { detail: 'Synthetic expired preview' } })
+  if (state.unknownConfirm && path === scope) return route.fulfill({ status: 503, json: { detail: 'Synthetic reply unavailable' } })
   state.operation = path === replacement ? receipt : { ...prepared, phase: 'confirming' }
   return route.fulfill({ status: 202, json: state.operation })
 }
@@ -128,16 +129,11 @@ const waitForRead = (page, path) => page.waitForResponse(response =>
   response.request().method() === 'GET' && new URL(response.url()).pathname === path)
 
 
-async function review(page, label) {
-  await button(page, label).click()
-  const modal = page.getByRole('alertdialog', { name: label, exact: true })
-  await modal.getByText(archiveDigest, { exact: true }).waitFor()
-  return modal
-}
-
-async function prepare(page) {
+async function install(page) {
   await version(page).selectOption(archive.id)
-  return review(page, labels.archiveReplacementPrepare)
+  await text(page, labels.archiveInstallDisclosure).waitFor()
+  await button(page, labels.archiveInstall).click()
+  assert.equal(await page.getByRole('alertdialog').count(), 0, 'Install is the only intentional action')
 }
 
 async function exactReplacement({ page, state, goto }) {
@@ -147,8 +143,7 @@ async function exactReplacement({ page, state, goto }) {
     const activeOption = version(page).getByRole('option', { name: priorArchive.tag, exact: true })
     assert.ok(await activeOption.isDisabled(), 'The current immutable artifact is not a replacement choice')
   }
-  const plan = await prepare(page)
-  await plan.getByRole('button', { name: labels.confirm, exact: true }).click()
+  await install(page)
   await text(page, labels.archiveReplacementPreparing).waitFor()
   const host = page.getByRole('textbox', { name: labels.hostname, exact: true })
   const group = page.getByRole('combobox', { name: labels.group, exact: true })
@@ -156,15 +151,8 @@ async function exactReplacement({ page, state, goto }) {
   assert.equal(await group.inputValue(), '7')
   assert.deepEqual(state.writes, [{ path: replacement, input: prepareBody }])
 
-  state.operation = { ...prepared, activation_ready: false }
-  await page.reload({ waitUntil: 'domcontentloaded' })
-  await text(page, labels.archiveReplacementActivationBlocked).waitFor()
-  assert.ok(await button(page, labels.archiveReplacementConfirm).isDisabled())
+  assert.ok(await button(page, labels.archiveInstall).isDisabled(), 'One approval cannot start a second request')
   state.operation = prepared
-  await refresh(page)
-  const activate = await review(page, labels.archiveReplacementConfirm)
-  await activate.getByText(labels.archiveReplacementDisruption, { exact: true }).waitFor()
-  await activate.getByRole('button', { name: labels.confirm, exact: true }).click()
   await text(page, labels.archiveReplacementConfirming).waitFor()
   await text(page, labels.releaseCatalogLastReport).waitFor()
   assert.deepEqual(state.writes[1], { path: scope, input: { expected_fingerprint: prepared.fingerprint, confirm_disruption: true } })
@@ -213,25 +201,80 @@ async function unavailableAndStale({ page, state, goto }) {
   state.capabilities = capabilities.filter(value => value !== 'blazecore.replacement.v1')
   await goto()
   await text(page, labels.archiveReplacementUnsupported).waitFor()
-  assert.ok(await button(page, labels.archiveReplacementPrepare).isDisabled())
+  assert.ok(await button(page, labels.archiveInstall).isDisabled())
   assert.equal(state.writes.length, 0)
   state.capabilities = capabilities
   await page.reload({ waitUntil: 'domcontentloaded' })
-  const plan = await prepare(page)
-  await plan.getByRole('button', { name: labels.cancel, exact: true }).click()
-  assert.equal(state.writes.length, 0)
   state.stale = true
-  const stalePlan = await prepare(page)
-  await stalePlan.getByRole('button', { name: labels.confirm, exact: true }).click()
+  await install(page)
   await text(page, labels.releaseCatalogStale).waitFor()
   assert.equal(state.writes.length, 1)
-  assert.ok(await button(page, labels.archiveReplacementPrepare).isDisabled())
+  assert.ok(await button(page, labels.archiveInstall).isDisabled())
 }
 
 async function repeatArchiveReplacement(fixture) {
   fixture.state.runtime = priorRuntime
   fixture.state.operation = priorReceipt
   await exactReplacement(fixture)
+}
+
+async function noResumeAfterReload({ page, state, goto }) {
+  await goto()
+  await install(page)
+  await text(page, labels.archiveReplacementPreparing).waitFor()
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await text(page, labels.archiveReplacementPreparing).waitFor()
+  state.operation = prepared
+  await text(page, labels.archiveInstallNotArmed).waitFor()
+  assert.ok(await button(page, labels.archiveInstall).isDisabled())
+  assert.equal(state.writes.length, 1, 'A prepared receipt after reload is observation only')
+}
+
+async function cancelAndChangeSelection({ page, state, goto }) {
+  await goto()
+  await install(page)
+  await text(page, labels.archiveReplacementPreparing).waitFor()
+  await button(page, labels.archiveInstallCancel).click()
+  await version(page).selectOption(priorArchive.id)
+  state.operation = prepared
+  await text(page, labels.archiveInstallCancelled).waitFor()
+  await text(page, labels.archiveInstallNotArmed).waitFor()
+  assert.ok(await button(page, labels.archiveInstall).isDisabled())
+  assert.equal(state.writes.length, 1)
+}
+
+async function staleBaseline({ page, state, goto }) {
+  await goto()
+  await install(page)
+  await text(page, labels.archiveReplacementPreparing).waitFor()
+  state.profile = { ...legacyProfile, revision: 4, applied_revision: 4 }
+  state.operation = prepared
+  await text(page, labels.releaseCatalogStale).waitFor()
+  assert.equal(state.writes.length, 1, 'No Confirm using a changed serving profile')
+}
+
+async function unknownConfirmation({ page, state, goto }) {
+  state.unknownConfirm = true
+  await goto()
+  await install(page)
+  await text(page, labels.archiveReplacementPreparing).waitFor()
+  state.operation = prepared
+  await text(page, labels.operationUnknown).waitFor()
+  assert.equal(state.writes.length, 2)
+  await refresh(page)
+  await text(page, labels.archiveInstallNotArmed).waitFor()
+  assert.ok(await button(page, labels.archiveInstall).isDisabled())
+  assert.equal(state.writes.length, 2, 'The consumed authorization never retries an unknown Confirm')
+}
+
+async function sessionChanged({ page, state, goto }) {
+  await goto()
+  await install(page)
+  await text(page, labels.archiveReplacementPreparing).waitFor()
+  await page.evaluate(() => localStorage.setItem('token', 'synthetic-only-replaced-session'))
+  state.operation = prepared
+  await text(page, labels.archiveInstallCancelled).waitFor()
+  assert.equal(state.writes.length, 1, 'Different session cannot dispatch Confirm')
 }
 
 async function rollbackProof({ page, state, goto }) {
@@ -241,7 +284,7 @@ async function rollbackProof({ page, state, goto }) {
   await text(page, labels.archiveReplacementRollbackUnknown).waitFor()
   await text(page, labels.releaseCatalogLastReport).waitFor()
   assert.equal(await text(page, labels.releaseCatalogActive).count(), 0)
-  assert.ok(await button(page, labels.archiveReplacementPrepare).isDisabled())
+  assert.ok(await button(page, labels.archiveInstall).isDisabled())
   assert.equal(await section(page).getByText(priorArchive.version, { exact: true }).count(), 1)
 
   // A journal acknowledgement is useful, but a stale or mismatched profile must not look current.
@@ -271,9 +314,14 @@ try {
   const origin = 'http://127.0.0.1:' + server.httpServer.address().port
   browser = await chromium.launch({ executablePath: process.env.WAYLANE_QA_CHROMIUM_BINARY || undefined })
   const allScenarios = [
-    ['oci-source', 'prepare and reload, exact explicit cutover, then separate runtime/profile proof', exactReplacement],
-    ['archive-source', 'repeat replacement from an active archive without choosing its own digest', repeatArchiveReplacement],
-    ['stale-source', 'unsupported/cancel/stale cannot enqueue twice', unavailableAndStale],
+    ['oci-source', 'one Install gesture, exact automatic Confirm, then separate runtime/profile proof', exactReplacement],
+    ['archive-source', 'one-click repeat replacement from an active archive without choosing its own digest', repeatArchiveReplacement],
+    ['stale-source', 'unsupported and stale catalog cannot enqueue twice', unavailableAndStale],
+    ['reload', 'prepared state after reload never resumes a previous Install gesture', noResumeAfterReload],
+    ['cancel', 'cancelling and changing selected version cannot send Confirm', cancelAndChangeSelection],
+    ['baseline', 'the fresh serving profile must match the one reviewed at Install', staleBaseline],
+    ['unknown-confirm', 'an unknown Confirm is never submitted again after a read', unknownConfirmation],
+    ['session', 'changing sessions prevents automatic Confirm', sessionChanged],
     ['rollback-proof', 'uncertain and acknowledged rollback require exact prior profile readback', rollbackProof],
   ]
   const scenarios = process.argv[2] ? allScenarios.filter(([key]) => key === process.argv[2]) : allScenarios

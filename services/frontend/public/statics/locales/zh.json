@@ -340,6 +340,11 @@
       "newBlankDraft": "新建空白草稿",
       "newBlankDraftHint": "创建单独的 BlazeCore 空白文档。原配置及其节点分配保持不变。","removalCheck":"正在检查节点分配…","removalCheckFailed":"无法验证分配情况，禁止删除。","removalRequiresNodeRead":"删除前需要节点读取权限来验证分配情况。","removalAssigned":"下列节点正在使用此配置。请在删除前检查分配并明确替换配置。未更改任何节点。","removalUnassigned":"没有节点使用此配置。只会删除此已保存版本。","legacyCleanupUnavailable":"此存档不支持基于版本校验的删除或转换操作，不会更改任何记录。","catalogEngineNav":"内核配置类型","legacyCores":"不受支持的旧版配置","legacyCoresDescription":"WayLane 不提供这些已保存类型的编辑器，仅显示元数据。","legacyCoresEmpty":"没有不受支持的配置","legacyCoresLoadFailed":"无法加载不受支持的配置","legacyDocumentUnsupported":"旧版文档：无法在 JSON v1 模式下编辑","legacyDocumentReadOnly":"此处只能查看此旧版文档","catalogDocumentV1":"JSON v1","title":"基础设施","configurations":"VPN 配置","configurationsHint":"已保存的 VPN 配置。运行中的实例在服务器详情中管理。","networks":"网络资源","invitations":"服务器邀请","invitationsHint":"注册新服务器并管理审批策略。","registries":"镜像仓库","registriesHint":"Node 镜像的共享访问。单服务器覆盖设置位于服务器详情。","approval":"审批","refresh":"刷新","registryScope":"适用范围与要求","registryChangeWarning":"将更改未配置独立凭据的服务器的共享 GHCR 访问凭据。运行中的容器不会重启。","createConfiguration":"创建配置","configurationType":"类型","configurationTypeUnknown":"未指定","configurationActions":"{{name}} 的操作","configurationLoadError":"无法加载 VPN 配置，请重试。","configurationEmpty":"暂无已保存的 VPN 配置。","configurationNoMatches":"没有符合搜索条件的配置。","configurationMissing":"此配置已不在目录中，请关闭编辑器且不要保存。"},
     "blazecore": {
+      "archiveInstall": "安装所选版本",
+      "archiveInstallCancel": "取消自动替换",
+      "archiveInstallDisclosure": "系统会先验证所选归档。同一节点就绪后将自动切换，连接会短暂中断。离开页面或重新加载后，不会自动继续替换。",
+      "archiveInstallCancelled": "已在此标签页取消自动替换。节点可能继续准备归档，但不会发送新的切换命令。",
+      "archiveInstallNotArmed": "本次准备没有自动替换授权。请等待准备过期后再开始新的安装。",
       "archiveReplacementProvider": "稳定版归档 · Linux amd64",
       "archiveReplacementVersion": "归档版本",
       "archiveReplacementPrepare": "准备归档",

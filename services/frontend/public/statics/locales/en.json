@@ -366,6 +366,11 @@
       "catalogDocumentV1": "JSON v1",
 "title":"Infrastructure","configurations":"VPN configurations","configurationsHint":"Saved VPN configurations. Manage running instances in the server detail.","networks":"Network resources","invitations":"Server invitations","invitationsHint":"Enroll new servers and manage approval policy.","registries":"Image registries","registriesHint":"Shared access to Node images. Per-server overrides are in server settings.","approval":"Approval","refresh":"Refresh","registryScope":"Scope and requirements","registryChangeWarning":"Shared GHCR credentials will change for servers without individual credentials. Running containers are not restarted.","createConfiguration":"Create configuration","configurationType":"Type","configurationTypeUnknown":"Not specified","configurationActions":"Actions for {{name}}","configurationLoadError":"Could not load VPN configurations. Retry to see current data.","configurationEmpty":"No saved VPN configurations.","configurationNoMatches":"No configurations match your search.","configurationMissing":"This configuration is no longer in the catalog. Close the editor without saving."},
     "blazecore": {
+      "archiveInstall": "Install selected version",
+      "archiveInstallCancel": "Cancel automatic switch",
+      "archiveInstallDisclosure": "Installing first verifies the selected archive. If the same node is ready, it switches automatically and briefly interrupts connections. No switch resumes from another tab or after a reload.",
+      "archiveInstallCancelled": "Automatic switching cancelled in this tab. The node may still finish preparing the archive; no new switch will be sent.",
+      "archiveInstallNotArmed": "No automatic switch is authorized for this preparation. Let it expire before starting a new installation.",
       "archiveReplacementProvider": "Stable archive · Linux amd64",
       "archiveReplacementVersion": "Archive version",
       "archiveReplacementPrepare": "Prepare archive",
