@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -11,11 +12,12 @@ import { ListGeneratorGrid } from './list-generator-grid'
 import { StringArrayPopoverInput } from './string-array-popover-input'
 import { StringTagPicker } from './string-tag-picker'
 
+const { listControls } = JSON.parse(readFileSync(new URL('../../../public/statics/locales/en.json', import.meta.url), 'utf8'))
 const testI18n = createInstance()
 await testI18n.init({
   lng: 'en',
   fallbackLng: 'en',
-  resources: { en: { translation: {} } },
+  resources: { en: { translation: { listControls } } },
   react: { useSuspense: false },
 })
 
@@ -85,7 +87,7 @@ test('list and grid keep distinct selected rows, visible counts, and accessible 
   ]
   const list = renderFixture(<ListGenerator {...shared} columns={columns} />)
   assert.match(list, /aria-label="Select all"/)
-  assert.match(list, /aria-label="Expand details"/)
+  assert.match(list, /aria-label="Expand details" aria-expanded="false"/)
   assert.match(list, /--list-cols-mobile/)
   assert.match(list, /--list-cols-desktop/)
 })
