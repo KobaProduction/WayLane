@@ -1,4 +1,4 @@
-import { classifyRouteHash } from '@/shared/lib/browser-diagnostics'
+import { classifyRouteHash } from '../browser/browser-diagnostics'
 import { getErrorStatus } from '@/shared/lib/error-utils'
 
 /** Public support text: no raw error, stack, bearer, URL, or user/resource identifiers. */

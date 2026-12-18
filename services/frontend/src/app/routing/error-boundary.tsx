@@ -1,5 +1,5 @@
 import { ErrorPage } from './error-page'
-import { reportReactRenderFailure } from '@/shared/lib/browser-diagnostics'
+import { reportReactRenderFailure } from '../browser/browser-diagnostics'
 import { Component, type ReactNode } from 'react'
 
 type ErrorBoundaryProps = {

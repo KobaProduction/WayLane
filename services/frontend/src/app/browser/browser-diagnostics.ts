@@ -5,7 +5,7 @@
  * arbitrary URLs, text from the page or a full user identifier.
  */
 import { backgroundFetch } from '@/shared/api/http'
-import { getAuthToken } from './authStorage'
+import { getAuthToken } from '@/shared/lib/authStorage'
 
 export type BrowserDiagnosticKind = 'uncaught_error' | 'unhandled_rejection' | 'chunk_load_error' | 'render_error'
 export type BrowserRouteGroup = 'login' | 'dashboard' | 'settings' | 'other'

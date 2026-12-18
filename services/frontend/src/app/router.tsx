@@ -7,7 +7,7 @@ import { createHashRouter, Navigate, redirect, type LoaderFunctionArgs, type Rou
 import { LoadingSpinner } from '@/shared/ui/loading-spinner'
 import { RouteErrorPage } from '@/app/routing/error-page'
 import { TabbedRouteSuspenseFallback } from '@/app/routing/tabbed-route-suspense-fallback'
-import { lazyWithChunkRecovery } from '@/shared/lib/chunk-recovery'
+import { lazyWithChunkRecovery } from './browser/chunk-recovery'
 import { isAuthenticationError } from '@/shared/lib/error-utils'
 // Replace direct imports with lazy imports for route-level components
 const CoresLayout = lazyWithChunkRecovery(() => import('@/pages/cores-layout'))
