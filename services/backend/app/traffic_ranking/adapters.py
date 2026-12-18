@@ -1,11 +1,13 @@
 """SQL read model for autonomous Xray only; the historic matrix and quota counters are unrelated."""
 
+from datetime import UTC, datetime
+
 from sqlalchemy import DateTime, cast, func, literal, null, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Subscription, node_agent_registrations, node_agent_xray_usage_hours
 
-from .domain import Filters, Ranking
+from .domain import Filters, RankedEntity, Ranking, Sort, TrafficBucket, TrafficCounts, TrafficSnapshot, TrafficSummary
 
 HOURS = node_agent_xray_usage_hours
 NODES = node_agent_registrations
@@ -125,22 +127,43 @@ def snapshot(plan: Ranking, dialect: str):
     return union_all(*parts)
 
 
-def ranked_key(row: dict, sort: str) -> tuple[int, str]:
-    value = int(row["upload"]) + int(row["download"]) if sort == "total_bytes" else int(row[sort])
-    return -value, str(row["entity_id"])
+def _ranked_key(row: RankedEntity, sort: Sort) -> tuple[int, str]:
+    values = {"total_bytes": row.counts.total, "upload": row.counts.upload, "download": row.counts.download}
+    return -values[sort], row.id
+
+
+def _timestamp(value: datetime | str) -> datetime:
+    parsed = datetime.fromisoformat(value) if isinstance(value, str) else value
+    return parsed.astimezone(UTC) if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def _counts(row) -> TrafficCounts:
+    return TrafficCounts(int(row["upload"] or 0), int(row["download"] or 0), int(row["samples"] or 0))
+
+
+def _ranked_entity(row) -> RankedEntity:
+    key = str(row["entity_id"])
+    return RankedEntity(key, row["name"] or key, row["status"], _counts(row))
+
+
+def _summary(row) -> TrafficSummary:
+    first, last = row["first_observed"], row["last_observed"]
+    return TrafficSummary(row["total_groups"], _counts(row), _timestamp(first) if first is not None else None,
+                          _timestamp(last) if last is not None else None)
 
 
 class SqlTrafficReader:
     def __init__(self, db: AsyncSession):
         self.db = db
 
-    async def read(self, plan: Ranking) -> tuple[list[dict], dict, list[dict]]:
+    async def read(self, plan: Ranking) -> TrafficSnapshot:
         # One statement sees a single snapshot, even at PostgreSQL's default READ COMMITTED isolation.
         results = (await self.db.execute(snapshot(plan, self.db.get_bind().dialect.name))).mappings()
         sections = {"row": [], "bucket": [], "summary": []}
         for item in results:
-            sections[item["section"]].append(dict(item))
+            sections[item["section"]].append(item)
         # The SQL page is chosen before UNION ALL; union iteration order alone is not guaranteed.
-        sections["row"].sort(key=lambda row: ranked_key(row, plan.sort))
-        sections["bucket"].sort(key=lambda row: row["period_start"])
-        return sections["row"], sections["summary"][0], sections["bucket"]
+        rows = sorted((_ranked_entity(row) for row in sections["row"]), key=lambda row: _ranked_key(row, plan.sort))
+        buckets = [TrafficBucket(_timestamp(row["period_start"]), _counts(row)) for row in sections["bucket"]]
+        buckets.sort(key=lambda bucket: bucket.start)
+        return TrafficSnapshot(tuple(rows), _summary(sections["summary"][0]), tuple(buckets))

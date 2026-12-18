@@ -37,6 +37,46 @@ class Ranking:
     offset: int
 
 
+@dataclass(frozen=True, slots=True)
+class TrafficCounts:
+    upload: int
+    download: int
+    samples: int
+
+    @property
+    def total(self) -> int:
+        return self.upload + self.download
+
+
+@dataclass(frozen=True, slots=True)
+class RankedEntity:
+    id: str
+    name: str
+    status: Status | None
+    counts: TrafficCounts
+
+
+@dataclass(frozen=True, slots=True)
+class TrafficSummary:
+    total_groups: int
+    counts: TrafficCounts
+    first_observed: datetime | None
+    last_observed: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class TrafficBucket:
+    start: datetime
+    counts: TrafficCounts
+
+
+@dataclass(frozen=True, slots=True)
+class TrafficSnapshot:
+    rows: tuple[RankedEntity, ...]
+    summary: TrafficSummary
+    buckets: tuple[TrafficBucket, ...]
+
+
 def hour_boundary(value: datetime) -> datetime:
     if value.utcoffset() is None:
         raise ValueError("A timezone offset is required on each boundary")
