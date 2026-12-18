@@ -6,20 +6,7 @@ import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import { DocumentIdentity, DocumentRowActions, savedCatalogPermissions } from '../ui/blazecore-saved-catalog'
 import type { AdminDetails } from '@/shared/api/generated'
-import { filterSavedDocuments, isSavedBlazeCoreId, savedBlazeCoreEditorUrl, selectSavedDocument } from '@/entities/core-config'
-
-const docs = [
-  { id: 'a', name: 'Netherlands', native_summary: { names: ['home-mixed', 'vless-xhttp'] } },
-  { id: 'b', name: 'Latvia', native_summary: { names: ['edge-reality'] } },
-  { id: 'c', name: 'Russia' },
-]
-
-test('saved document filter covers name and safe listener labels without changing their order', () => {
-  assert.deepEqual(filterSavedDocuments(docs, '  VLESS-XHTTP  '), [docs[0]])
-  assert.deepEqual(filterSavedDocuments(docs, 'latVIA'), [docs[1]])
-  assert.deepEqual(filterSavedDocuments(docs, 'not-present'), [])
-  assert.deepEqual(filterSavedDocuments(docs, ''), docs)
-})
+import { isSavedBlazeCoreId, savedBlazeCoreEditorUrl, selectSavedDocument } from '@/entities/core-config'
 
 test('saved editor direct links preserve engine context when switching documents and returning', () => {
   const before = new URLSearchParams('engine=blazecore&config=old&origin=node')

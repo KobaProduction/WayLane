@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Copy, EllipsisVertical, Pencil, Plus, Server, Trash2, Users } from 'lucide-react'
 import { toast } from 'sonner'
-import { filterSavedDocuments, savedBlazeCoreEditorUrl } from '@/entities/core-config'
+import { savedBlazeCoreEditorUrl } from '@/entities/core-config'
 import { ListGenerator, type ListColumn } from '@/shared/ui/list-generator'
+import { Pagination, PaginationContent, PaginationItem, PaginationNext, PaginationPrevious } from '@/shared/ui/pagination'
 import { blankBlazeCoreBody, suggestBlankBlazeCoreName } from '../model/blank-blazecore-draft'
+import { useSavedCatalogPage, type SavedCoreDocument as Saved } from '../model/use-saved-catalog-page'
 import { CoreCatalogToolbar } from './core-catalog-toolbar'
 import { catalogIdentityColumn } from './core-catalog-columns'
 import { SavedRemovalStatus, useSavedRemovalGuard } from './saved-removal-guard'
@@ -17,14 +19,6 @@ import { useAdmin } from '@/entities/administrator'
 import { useTranslation } from 'react-i18next'
 import { hasPermission, type AdminDetails } from '@/entities/administrator'
 
-type Saved = {
-  id: string
-  name: string
-  revision: number
-  native_summary: { listener_count?: number; names?: string[] }
-  updated_at: string
-  editor_format?: 'json-v1' | 'unsupported'
-}
 type NodeChoice = { node_uuid: string; display_name: string; status: string }
 type CreateMode = 'blank' | 'from-node'
 type DocumentAction = { kind: 'copy' | 'rename' | 'delete'; item: Saved }
@@ -99,11 +93,7 @@ export function savedCatalogPermissions(admin: AdminDetails | null | undefined) 
   const canDelete = hasPermission(admin, 'cores', 'delete')
   const canCapture = canCreate && canReadNodes
 
-  return { canCreate, canReadNodes, canEdit, canCopy, canDelete, canCapture }
-}
-
-function readSavedCatalog() {
-  return $fetch<{ items: Saved[] }>(library, { query: { include_editor_format: true } })
+  return { canCreate, canRead, canReadNodes, canEdit, canCopy, canDelete, canCapture }
 }
 
 function useCatalogNodeChoices(allowed: boolean) {
@@ -126,26 +116,6 @@ function useCatalogNodeChoices(allowed: boolean) {
   return { nodes, nodesFailed, retryNodes: () => retry(previous => previous + 1) }
 }
 
-function useCatalogDocuments(canCapture: boolean) {
-  const [items, setItems] = useState<Saved[]>([])
-  const choices = useCatalogNodeChoices(canCapture)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(false)
-  const load = useCallback(async () => {
-    setLoading(true)
-    setError(false)
-    try {
-      const configs = await readSavedCatalog()
-      setItems(configs.items)
-    } catch { setError(true) }
-    finally { setLoading(false) }
-  }, [])
-  useEffect(() => { void load() }, [load])
-
-
-  return { items, ...choices, loading, error, load }
-}
-
 async function createSavedDocument({ createMode, name, nodeId }: { createMode: CreateMode; name: string; nodeId: string }) {
   const body = createMode === 'blank' ? blankBlazeCoreBody(name) : { node_uuid: nodeId, name: name.trim() }
   return $fetch<{ id: string; editor_format?: 'json-v1' }>(createMode === 'blank' ? library : `${library}/from-node`, { method: 'POST', body })
@@ -164,20 +134,19 @@ function openSavedConfig(navigate: ReturnType<typeof useNavigate>, id: string, t
 }
 
 function useSavedCatalogDrafts() {
-  const [search, setSearch] = useState('')
   const [createMode, setCreateMode] = useState<CreateMode | null>(null)
   const [nodeId, setNodeId] = useState('')
   const [name, setName] = useState('')
   const [saving, setSaving] = useState(false)
   const [action, setAction] = useState<DocumentAction | null>(null)
   const [actionName, setActionName] = useState('')
-  return { search, setSearch, createMode, setCreateMode, nodeId, setNodeId, name, setName, saving, setSaving,
+  return { createMode, setCreateMode, nodeId, setNodeId, name, setName, saving, setSaving,
     action, setAction, actionName, setActionName }
 }
 
 type SavedCatalogDrafts = ReturnType<typeof useSavedCatalogDrafts>
 type CatalogPermissions = ReturnType<typeof savedCatalogPermissions>
-type CatalogDocuments = ReturnType<typeof useCatalogDocuments>
+type CatalogDocuments = ReturnType<typeof useSavedCatalogPage> & ReturnType<typeof useCatalogNodeChoices>
 type CatalogContext = SavedCatalogDrafts & CatalogPermissions & CatalogDocuments & { navigate: ReturnType<typeof useNavigate> }
 
 async function createDocument(state: CatalogContext) {
@@ -270,16 +239,29 @@ function savedCatalogColumns(catalog: CatalogView, t: ReturnType<typeof useTrans
   }]
 }
 
+function CatalogPageNavigation({ loading, offset, previous, nextOffset, setOffset }: CatalogDocuments) {
+  const { t } = useTranslation()
+  if (!offset && nextOffset === null) return null
+  return <Pagination aria-label={t('previous') + ' / ' + t('next')}>
+    <PaginationContent>
+      <PaginationItem><PaginationPrevious aria-label={t('previous')} disabled={!offset || loading} onClick={previous} /></PaginationItem>
+      <PaginationItem><PaginationNext aria-label={t('next')} disabled={nextOffset === null || loading}
+        onClick={() => { if (nextOffset !== null) setOffset(nextOffset) }} /></PaginationItem>
+    </PaginationContent>
+  </Pagination>
+}
+
 function SavedCatalogDocuments({ catalog }: CatalogContentProps) {
   const { t } = useTranslation()
-  const { search, setSearch, error, loading, items, canEdit, openConfig } = catalog
-  const visible = useMemo(() => filterSavedDocuments(items, search), [items, search])
+  const { search, setSearch, error, loading, items, canEdit, openConfig, offset } = catalog
+  const emptyLabel = search.trim() || offset ? 'nodes.infrastructure.configurationNoMatches' : 'nodes.infrastructure.configurationEmpty'
   return <>
     <CoreCatalogToolbar query={search} setQuery={setSearch} refresh={() => void catalog.load()} refreshing={loading} />
     {error ? <p role="alert">{t('nodes.infrastructure.configurationLoadError')}</p>
-      : <ListGenerator data={visible} columns={savedCatalogColumns(catalog, t)} getRowId={item => item.id}
+      : <ListGenerator data={items} columns={savedCatalogColumns(catalog, t)} getRowId={item => item.id}
           onRowClick={canEdit ? item => { if (canOpenSavedDocument(canEdit, item.editor_format)) openConfig(item.id) } : undefined}
-          className="gap-3" isLoading={loading} emptyState={<p className="p-5 text-muted-foreground">{t(items.length ? 'nodes.infrastructure.configurationNoMatches' : 'nodes.infrastructure.configurationEmpty')}</p>} />}
+          className="gap-3" isLoading={loading} emptyState={<p className="p-5 text-muted-foreground">{t(emptyLabel)}</p>} />}
+    <CatalogPageNavigation {...catalog} />
   </>
 }
 
@@ -360,9 +342,10 @@ export default function BlazeCoreSavedCatalog() {
   const navigate = useNavigate()
   const { admin } = useAdmin()
   const permissions = savedCatalogPermissions(admin)
-  const documents = useCatalogDocuments(permissions.canCapture)
+  const documents = useSavedCatalogPage(permissions.canRead)
+  const choices = useCatalogNodeChoices(permissions.canCapture)
   const drafts = useSavedCatalogDrafts()
-  const state = { navigate, ...permissions, ...documents, ...drafts }
+  const state = { navigate, ...permissions, ...documents, ...choices, ...drafts }
   const catalog = { ...state, ...createCommands(state), ...catalogDocumentActions(state) }
   return <section className="min-w-0 space-y-4" aria-label="Каталог конфигураций BlazeCore">
     <SavedCatalogToolbar catalog={catalog} />
