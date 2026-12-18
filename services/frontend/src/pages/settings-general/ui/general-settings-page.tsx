@@ -60,24 +60,24 @@ function DefaultMethodField({ value, onChange }: { value?: string; onChange: (va
   return (
     <FormItem className="space-y-2">
       <FormLabel className="flex items-center gap-2 text-xs font-medium sm:text-sm">{t('settings.general.defaultMethod.title')}</FormLabel>
-      <FormControl>
-        <Select value={value} onValueChange={onChange}>
+      <Select value={value} onValueChange={onChange}>
+        <FormControl>
           <SelectTrigger className="text-xs sm:text-sm">
             <SelectValue />
           </SelectTrigger>
-          <SelectContent>
-            {Object.values(ShadowsocksMethods)
-              .filter(Boolean)
-              .map(flow => {
-                return (
-                  <SelectItem value={flow} key={flow} className="text-xs sm:text-sm">
-                    {flow}
-                  </SelectItem>
-                )
-              })}
-          </SelectContent>
-        </Select>
-      </FormControl>
+        </FormControl>
+        <SelectContent>
+          {Object.values(ShadowsocksMethods)
+            .filter(Boolean)
+            .map(flow => {
+              return (
+                <SelectItem value={flow} key={flow} className="text-xs sm:text-sm">
+                  {flow}
+                </SelectItem>
+              )
+            })}
+        </SelectContent>
+      </Select>
       <FormDescription className="text-muted-foreground text-xs sm:text-sm">{t('settings.general.defaultMethod.description')}</FormDescription>
       <FormMessage />
     </FormItem>
@@ -89,24 +89,24 @@ function HoldTimeoutField({ value, onChange }: { value?: string; onChange: (valu
   return (
     <FormItem className="space-y-2">
       <FormLabel className="flex items-center gap-2 text-xs font-medium sm:text-sm">{t('settings.general.onHoldTimeoutAction.title')}</FormLabel>
-      <FormControl>
-        <Select value={value} onValueChange={onChange}>
+      <Select value={value} onValueChange={onChange}>
+        <FormControl>
           <SelectTrigger className="text-xs sm:text-sm">
             <SelectValue />
           </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={OnHoldTimeoutAction.activate} className="text-xs sm:text-sm">
-              {t('settings.general.onHoldTimeoutAction.activate')}
-            </SelectItem>
-            <SelectItem value={OnHoldTimeoutAction.disable} className="text-xs sm:text-sm">
-              {t('settings.general.onHoldTimeoutAction.disable')}
-            </SelectItem>
-            <SelectItem value={OnHoldTimeoutAction.delete} className="text-xs sm:text-sm">
-              {t('settings.general.onHoldTimeoutAction.delete')}
-            </SelectItem>
-          </SelectContent>
-        </Select>
-      </FormControl>
+        </FormControl>
+        <SelectContent>
+          <SelectItem value={OnHoldTimeoutAction.activate} className="text-xs sm:text-sm">
+            {t('settings.general.onHoldTimeoutAction.activate')}
+          </SelectItem>
+          <SelectItem value={OnHoldTimeoutAction.disable} className="text-xs sm:text-sm">
+            {t('settings.general.onHoldTimeoutAction.disable')}
+          </SelectItem>
+          <SelectItem value={OnHoldTimeoutAction.delete} className="text-xs sm:text-sm">
+            {t('settings.general.onHoldTimeoutAction.delete')}
+          </SelectItem>
+        </SelectContent>
+      </Select>
       <FormDescription className="text-muted-foreground text-xs sm:text-sm">{t('settings.general.onHoldTimeoutAction.description')}</FormDescription>
       <FormMessage />
     </FormItem>
