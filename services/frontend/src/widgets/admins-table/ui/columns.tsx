@@ -1,4 +1,5 @@
 import { ColumnDef, Row, Table } from '@tanstack/react-table'
+import type { TFunction } from 'i18next'
 import { ChevronDown, MoreVertical, Pen, Power, PowerOff, RefreshCw, Trash2, Ticket, UserRound, UserRoundKey } from 'lucide-react'
 import { AdminSubscriptionPreviewMenuItem } from './admin-subscription-preview-menu-item'
 import { Button } from '@/shared/ui/button'
@@ -10,7 +11,7 @@ import { cn } from '@/shared/lib/utils'
 import { isOwner } from '@/entities/administrator'
 
 interface ColumnSetupProps {
-  t: (key: string) => string
+  t: TFunction
   handleSort: (column: string) => void
   filters: { sort?: string }
   currentAdminUsername?: string
