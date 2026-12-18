@@ -2,36 +2,51 @@ import { Link } from 'react-router'
 import { Download, RefreshCw } from 'lucide-react'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
-import { hasPermission } from '@/entities/administrator'
 import { EVENT_CATEGORIES, NodeEventTable } from '@/entities/node-event'
 import { useNodeLogs } from '../model/use-node-logs'
 
-export default function NodeLogs() {
-  const {
-    t, tr, admin, allowed, nodes, nodesLoaded,
-    setNodeReload, requestedNode, nodeUUID, category, events, search,
-    setSearch, status, setStatus, setPage, size, setSize,
-    loading, nodeError, eventError, refreshEvents, statusOptions, visibleEvents,
-    paged, updateQuery, download,
-  } = useNodeLogs()
+const selectClass = 'border-input bg-background h-9 min-w-0 rounded-md border px-2 text-sm'
+type LogsView = ReturnType<typeof useNodeLogs>
 
-  if (!allowed) return <p className="p-4 text-sm text-muted-foreground">{t('nodes.logs.noAccess')}</p>
-  const selectClass = 'border-input bg-background h-9 min-w-0 rounded-md border px-2 text-sm'
-  return <section className="min-w-0 space-y-3 px-4 py-3">
+function NodeLogActions({ view }: { view: LogsView }) {
+  const {
+    t, tr, canListNodes, nodes, nodesLoaded, requestedNode, nodeUUID, updateQuery,
+    loading, visibleEvents, nodeError, eventError, refreshEvents, setNodeReload, download,
+  } = view
+  return (
     <div className="flex flex-wrap items-center gap-2">
-      <select aria-label={t('nodes.logs.nodeSelect')} className={selectClass + ' max-w-full sm:max-w-64'}
+      {canListNodes ? <select aria-label={t('nodes.logs.nodeSelect')} className={selectClass + ' max-w-full sm:max-w-64'}
         value={nodeUUID} onChange={event => updateQuery('node', event.target.value)}>
         {!nodeUUID && <option value="">{tr('selectServer')}</option>}
         {nodes.map(node => <option key={node.node_uuid} value={node.node_uuid}>{node.display_name}</option>)}
-      </select>
-      {nodeUUID && hasPermission(admin, 'nodes', 'read') && <Link className="text-sm text-primary hover:underline" to={'/nodes/registry/' + encodeURIComponent(nodeUUID) + '?tab=diagnostics'}>{tr('server')}</Link>}
+      </select> : <form key={requestedNode} className="flex items-center gap-2" onSubmit={event => {
+        event.preventDefault()
+        updateQuery('node', String(new FormData(event.currentTarget).get('node') ?? '').trim())
+      }}>
+        <Input name="node" aria-label={tr('nodeId')} placeholder={tr('nodeId')} defaultValue={requestedNode} required />
+        <Button type="submit" variant="outline" size="sm">{tr('selectServer')}</Button>
+      </form>}
+      {nodeUUID && canListNodes && <Link className="text-sm text-primary hover:underline" to={'/nodes/registry/' + encodeURIComponent(nodeUUID) + '?tab=diagnostics'}>{tr('server')}</Link>}
       <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-        <Button size="sm" variant="outline" disabled={loading || !nodesLoaded} onClick={() => nodeUUID ? void refreshEvents() : setNodeReload(value => value + 1)}>
+        <Button size="sm" variant="outline" disabled={loading || !nodesLoaded || (!canListNodes && !nodeUUID)} onClick={() => nodeUUID ? void refreshEvents() : setNodeReload(value => value + 1)}>
           <RefreshCw className="mr-1.5 size-4" />{t('nodes.workspace.refresh')}
         </Button>
-        <Button size="sm" variant="outline" disabled={!visibleEvents.length} onClick={download}><Download className="mr-1.5 size-4" />{t('nodes.logs.export')}</Button>
+        <Button size="sm" variant="outline" disabled={loading || Boolean(nodeError || eventError) || !visibleEvents.length} onClick={download}><Download className="mr-1.5 size-4" />{t('nodes.logs.export')}</Button>
       </div>
     </div>
+  )
+}
+
+export default function NodeLogs() {
+  const view = useNodeLogs()
+  const {
+    t, tr, allowed, canListNodes, nodes, nodesLoaded, requestedNode, nodeUUID, category, events, search,
+    setSearch, status, setStatus, setPage, size, setSize, loading,
+    nodeError, eventError, statusOptions, visibleEvents, paged, updateQuery,
+  } = view
+  if (!allowed) return <p className="p-4 text-sm text-muted-foreground">{t('nodes.logs.noAccess')}</p>
+  return <section className="min-w-0 space-y-3 px-4 py-3">
+    <NodeLogActions view={view} />
     <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
       <Input aria-label={t('nodes.logs.searchPlaceholder')} placeholder={t('nodes.logs.searchPlaceholder')}
         value={search} onChange={event => { setSearch(event.target.value); setPage(0) }} className="h-9" />
@@ -47,7 +62,10 @@ export default function NodeLogs() {
     </div>
     <p className="text-xs text-muted-foreground">{tr('window')} · {visibleEvents.length}/{events.length}</p>
     {(nodeError || eventError) && <p role="alert" className="text-sm text-destructive">{nodeError || eventError}</p>}
-    {nodesLoaded && requestedNode && !nodeUUID && !nodeError && <p role="status" className="text-sm text-muted-foreground">{tr('serverUnavailable')}</p>}
+    {nodesLoaded && requestedNode && !nodeUUID && !nodeError && <p role="status" className="text-sm text-muted-foreground">{tr(canListNodes ? 'serverUnavailable' : 'nodeIdInvalid')}</p>}
+    {nodesLoaded && !nodes.length && !requestedNode && !nodeError && <p role="status" className="text-sm text-muted-foreground">
+      {tr(canListNodes ? 'noServers' : 'nodeIdHint')}
+    </p>}
     {(!nodesLoaded || loading) && <p role="status" className="text-sm text-muted-foreground">{t('nodes.controlEvents.loading')}</p>}
     {paged.rows.length > 0 ? <NodeEventTable key={nodeUUID} events={paged.rows} details /> :
       !loading && nodesLoaded && !!nodeUUID && !nodeError && !eventError && <p className="py-3 text-sm text-muted-foreground">{events.length ? t('nodes.logs.empty') : t('nodes.logs.none')}</p>}

@@ -1,3 +1,5 @@
+import { useQuery } from '@tanstack/react-query'
+import { presetResourceState } from '../model/preset-resource-state'
 import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from 'react'
 import { useBeforeUnload, useBlocker } from 'react-router'
 import type { useTranslation } from 'react-i18next'
@@ -26,37 +28,26 @@ export type BlockTranslate = (key: string) => string
 export type BlockEditing = Block | null | undefined
 export type ComposableConfirmation = 'overwrite' | 'delete' | null
 
-async function loadBlockCatalog(apply: (blocks: Block[], certificates: TlsResource[], manifest: BlockCapabilities | null) => void, setLoading: (next: boolean) => void, setLoadError: (next: boolean) => void) {
-  setLoading(true)
-  setLoadError(false)
-  try {
-    const [items, certificates, manifest] = await Promise.all([
-      $fetch<Block[]>(endpoint, { retry: 0 }),
-      $fetch<TlsResource[]>('/api/tls-presets', { retry: 0 }).catch(() => []),
-      $fetch<BlockCapabilities>(endpoint + '/capabilities', { retry: 0 }).catch(() => null),
-    ])
-    apply(items, certificates, manifest)
-  } catch {
-    setLoadError(true)
-  } finally {
-    setLoading(false)
-  }
+function usePresetResource<T>(path: string) {
+  return useQuery({
+    queryKey: ['composable-block-catalog', path],
+    queryFn: ({ signal }) => $fetch<T>(path, { signal, retry: 0 }),
+    retry: false,
+    refetchOnWindowFocus: false,
+  })
 }
 
 export function useComposableCatalog() {
-  const [blocks, setBlocks] = useState<Block[]>([])
-  const [tls, setTls] = useState<TlsResource[]>([])
-  const [capabilities, setCapabilities] = useState<BlockCapabilities | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [loadError, setLoadError] = useState(false)
-  const refresh = useCallback(() => loadBlockCatalog((items, certificates, manifest) => {
-    setBlocks(items)
-    setTls(certificates)
-    setCapabilities(manifest)
-  }, setLoading, setLoadError), [])
-  useEffect(() => { void refresh() }, [refresh])
-
-  return { blocks, tls, capabilities, loading, loadError, refresh }
+  const blocks = usePresetResource<Block[]>(endpoint)
+  const tls = usePresetResource<TlsResource[]>('/api/tls-presets')
+  const manifest = usePresetResource<BlockCapabilities>(endpoint + '/capabilities')
+  const refresh = async () => { await Promise.all([blocks.refetch(), tls.refetch(), manifest.refetch()]) }
+  return {
+    blocks: blocks.data ?? [], tls: tls.data ?? [], capabilities: manifest.data ?? null,
+    loading: blocks.isPending, loadError: blocks.isError, refresh,
+    tlsState: presetResourceState(tls), capabilitiesState: presetResourceState(manifest),
+    retryTls: tls.refetch, retryCapabilities: manifest.refetch,
+  }
 }
 
 function listenToImpact(selectedId: string, setImpact: (value: Impact | null) => void, setImpactError: (value: boolean) => void) {

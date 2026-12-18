@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
 import { $fetch } from '@/shared/api/http'
 import { useAdmin, hasPermission } from '@/entities/administrator'
+import { eventSourceNode } from './node-event-source'
 import { NODE_EVENT_LIMIT, eventCategory, eventCoreName, matchesEventCategory, nodeEventPage, type NodeControlEvent } from '@/entities/node-event'
 
 type RegisteredNode = {
@@ -31,11 +32,6 @@ function useNodesForEvents(allowed: boolean, t: TFunction) {
     return () => { cancelled = true }
   }, [allowed, t, nodeReload])
   return { nodes, nodesLoaded, setNodeReload, nodeError }
-}
-
-function focusedNode(nodes: RegisteredNode[], requested: string) {
-  if (!requested) return nodes[0]?.node_uuid ?? ''
-  return nodes.some(node => node.node_uuid === requested) ? requested : ''
 }
 
 async function readEvents(node: string) {
@@ -141,10 +137,10 @@ function downloadEvents(visibleEvents: NodeEvent[]) {
   URL.revokeObjectURL(url)
 }
 
-function useEventRoute(nodes: RegisteredNode[], setPage: (page: number) => void) {
+function useEventRoute(nodes: RegisteredNode[], canListNodes: boolean, setPage: (page: number) => void) {
   const [params, setParams] = useSearchParams()
   const requestedNode = params.get('node') ?? ''
-  const nodeUUID = focusedNode(nodes, requestedNode)
+  const nodeUUID = eventSourceNode(nodes, requestedNode, canListNodes)
   const category = eventCategory(params.get('category'))
   return { requestedNode, nodeUUID, category, updateQuery: makeQueryUpdater(params, setParams, setPage) }
 }
@@ -154,13 +150,14 @@ export function useNodeLogs() {
   const tr = (key: string) => t('nodes.eventTable.' + key)
   const { admin } = useAdmin()
   const allowed = hasPermission(admin, 'nodes', 'logs')
-  const directory = useNodesForEvents(allowed, t)
+  const canListNodes = hasPermission(admin, 'nodes', 'read')
+  const directory = useNodesForEvents(allowed && canListNodes, t)
   const filters = useEventFilterState()
-  const route = useEventRoute(directory.nodes, filters.setPage)
+  const route = useEventRoute(directory.nodes, canListNodes, filters.setPage)
   const snapshot = useEventFeed(allowed, route.nodeUUID, t, filters)
   const visible = useFilteredEvents(snapshot.events, route.category, filters)
   return {
-    t, tr, admin, allowed, ...directory, ...route, ...filters, ...snapshot, ...visible,
+    t, tr, allowed, canListNodes, ...directory, nodesLoaded: !canListNodes || directory.nodesLoaded, ...route, ...filters, ...snapshot, ...visible,
     download: () => downloadEvents(visible.visibleEvents),
   }
 }
