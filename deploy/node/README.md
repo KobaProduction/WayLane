@@ -493,3 +493,6 @@ with `image_unavailable` **before** the existing Node is stopped.
 Publishing a tag or building an image does not automatically deploy that image
 or change the Agent's Compose resource. Check package accessibility and select
 the immutable digest explicitly before starting an update.
+
+For a scoped, offline evidence check before updating the independently
+replaceable DEV Node, see [DEV Node release preflight](dev-node-release-preflight.md).

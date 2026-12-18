@@ -4,10 +4,11 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from pydantic import ValidationError
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.blazecore_control.domain.release import blaze_image_prefix
+from app.blazecore_control.domain.archive import ARCHIVE_CAPABILITY, ARCHIVE_PROVIDER
+from app.blazecore_control.domain.release import BLAZE_RELEASE_PREFIXES, valid_managed_config
 from app.blazecore_grants.domain import confirmed_grant
 from app.blazecore_native_gate.adapters.document import BLAZE_NATIVE_CAPABILITY, decode_native_entries
 from app.blazecore_profile.domain import BLAZE_PROFILE_CAPABILITY, PROFILE_PROTOCOLS, valid_host
@@ -158,6 +159,21 @@ def _eligible_source(p, g, d, u, n):
     )
 
 
+def _approved_image_shape(column):
+    return or_(*(
+        and_(func.substr(column, 1, len(prefix)) == prefix, func.length(column) == len(prefix) + 64)
+        for prefix in BLAZE_RELEASE_PREFIXES
+    ))
+
+
+def _managed_runtime_shape(desired):
+    archive = and_(
+        desired.c.image.is_(None),
+        desired.c.config["provider"].as_string() == ARCHIVE_PROVIDER,
+    )
+    return or_(_approved_image_shape(desired.c.image), archive)
+
+
 def _eligible_conditions(p, d, n, u, subject: UUID, now: datetime) -> tuple:
     return (
         Subscription.uuid == subject,
@@ -165,8 +181,7 @@ def _eligible_conditions(p, d, n, u, subject: UUID, now: datetime) -> tuple:
         *subscription_admission_predicates(now),
         n.c.status == "approved",
         n.c.last_seen_at >= now - timedelta(seconds=35),
-        d.c.image.like(blaze_image_prefix() + "%"),
-        func.length(d.c.image) == len(blaze_image_prefix()) + 64,
+        _managed_runtime_shape(d),
         d.c.action == "deploy",
         d.c.runtime_status == "running",
         d.c.generation == p.c.generation,
@@ -179,7 +194,7 @@ def _eligible_conditions(p, d, n, u, subject: UUID, now: datetime) -> tuple:
     )
 
 
-def _endpoint_projection(p, u, n, tls_valid):
+def _endpoint_projection(p, u, n, d, tls_valid):
     return select(
         p.c.node_uuid,
         p.c.revision,
@@ -192,6 +207,8 @@ def _endpoint_projection(p, u, n, tls_valid):
         Subscription.proxy_settings,
         n.c.capabilities,
         u.c.confirmed_credential_digest,
+        d.c.image.label("runtime_image"),
+        d.c.config.label("runtime_config"),
         tls_valid.label("tls_valid"),
     )
 
@@ -205,9 +222,16 @@ async def _eligible_rows(db: AsyncSession, subject: UUID, now: datetime) -> list
         node_agent_registrations,
     )
     tls_valid = and_(tls_presets.c.revision == p.c.certificate_revision, tls_presets.c.not_after > now)
-    query = _endpoint_projection(p, u, n, tls_valid).select_from(_eligible_source(p, g, d, u, n))
+    query = _endpoint_projection(p, u, n, d, tls_valid).select_from(_eligible_source(p, g, d, u, n))
     query = query.where(*_eligible_conditions(p, d, n, u, subject, now))
     return (await db.execute(query.order_by(p.c.node_uuid).limit(257))).mappings().all()
+
+
+def _valid_endpoint_runtime(row) -> bool:
+    if row["runtime_image"] is not None:
+        return True
+    return (ARCHIVE_CAPABILITY in (row["capabilities"] or [])
+            and valid_managed_config(None, row["runtime_config"]))
 
 
 async def confirmed_blazecore_endpoints(
@@ -223,6 +247,8 @@ async def confirmed_blazecore_endpoints(
         return []
     endpoints = []
     for row in rows:
+        if not _valid_endpoint_runtime(row):
+            continue
         grant = _confirmed_grant(row, subject, now)
         if grant is None:
             continue

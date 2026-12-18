@@ -160,8 +160,11 @@ func (r *blazeChildRuntime) Management(ctx context.Context, generation int, imag
 
 // Caller holds the driver lock. Lifecycle changes and admission cannot race.
 func (d *blazeCoreDriver) accessTarget(ctx context.Context) (blazeState, blazeManagement, error) {
-	state, err := readBlazeState(d.stateDir)
 	var empty blazeManagement
+	if d.fencedArchiveLifecycle() {
+		return blazeState{}, empty, errors.New("BlazeCore replacement recovery required")
+	}
+	state, err := readBlazeState(d.stateDir)
 	if err != nil || state.Status != "running" || state.ResultStatus != "running" ||
 		state.AppliedGeneration != state.LastGeneration || !blazeManagedImage(state.Image) {
 		return state, empty, errors.New("confirmed managed BlazeCore generation unavailable")

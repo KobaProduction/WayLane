@@ -54,6 +54,22 @@ RUN set -eu; \
     rm /tmp/lego.tar.gz; \
     /usr/local/bin/lego --version
 
+# Verify official release attestations through a digest-pinned GitHub CLI;
+# its catalog subprocess has no inherited GH_TOKEN or local GitHub config.
+RUN set -eu; \
+    case "$TARGETARCH" in \
+      amd64) sha=f3b08bd6a28420cc2229b0a1a687fa25f2b838d3f04b297414c1041ca68103c7 ;; \
+      arm64) sha=83cf7a7962ea9dfcc2c123666695792916a87af32cba5f1f6e585db08fa57547 ;; \
+      *) echo "Unsupported GitHub CLI architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    package="gh_2.86.0_linux_${TARGETARCH}"; \
+    curl --fail --silent --show-error --location --retry 3 --connect-timeout 15 --max-time 180 \
+      "https://github.com/cli/cli/releases/download/v2.86.0/${package}.tar.gz" -o /tmp/gh.tar.gz; \
+    echo "$sha  /tmp/gh.tar.gz" | sha256sum --check; \
+    tar -xzf /tmp/gh.tar.gz --strip-components=2 -C /usr/local/bin "$package/bin/gh"; \
+    rm /tmp/gh.tar.gz; \
+    /usr/local/bin/gh attestation verify --help >/dev/null
+
 COPY cli_wrapper.sh /usr/bin/waylane-cli
 RUN chmod +x /usr/bin/waylane-cli
 # Temporary backwards-compatible entry point for existing operators.

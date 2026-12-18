@@ -8,6 +8,8 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -o /out/w
 
 # Replaceable Node: Docker CLI only. Stable Agent owns RootlessKit/dockerd.
 FROM docker:29.5-cli
+ARG SOURCE_COMMIT
+LABEL org.opencontainers.image.revision="$SOURCE_COMMIT"
 RUN mkdir -p /etc/waylane /run/user/1000 /var/lib/waylane-agent
 COPY --from=build --chown=1000:1000 /out/waylane-node /usr/local/bin/waylane-node
 USER 1000:1000

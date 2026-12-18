@@ -9,6 +9,8 @@ const namespaces = new Set(['subscriptionsTable', 'subscriptionOperator', 'subsc
 const nestedNamespaces = ['nodes.infrastructure', 'nodes.controlJournal', 'nodes.subscriptionSync']
 const languages = ['en', 'ru', 'fa', 'zh']
 const operatorCopyPath = /^src\/(?:widgets\/admins-table|features\/(?:admins|register-node)|pages\/(?:admins|settings-general))\//
+const blazeOperatorPrefixes = ['nodes.blazecore.releaseCatalog', 'nodes.blazecore.archiveReplacement']
+const isBlazeOperatorKey = key => blazeOperatorPrefixes.some(prefix => key.startsWith(prefix))
 const sourceKey = /^[\w-]+(?:\.[\w-]+)*$/
 
 function* sources(directory) {
@@ -26,7 +28,8 @@ export function codeKeys(path, code) {
   const visit = node => {
     if (ts.isStringLiteralLike(node) && sourceKey.test(node.text)) {
       const first = node.text.split('.')[0]
-      if ((node.text.includes('.') && namespaces.has(first)) || nestedNamespaces.some(prefix => node.text.startsWith(prefix + '.'))) keys.add(node.text)
+      if ((node.text.includes('.') && namespaces.has(first)) || nestedNamespaces.some(prefix => node.text.startsWith(prefix + '.'))
+          || isBlazeOperatorKey(node.text)) keys.add(node.text)
       if (operatorCopyPath.test(path) && ts.isCallExpression(node.parent) &&
           node.parent.arguments[0] === node && /(?:^|\.)t$/.test(node.parent.expression.getText(file))) keys.add(node.text)
     }
@@ -51,6 +54,10 @@ export async function inspectLocales(dictionaries, sourceKeys) {
   for (const name of nestedNamespaces) {
     const group = name.split('.').reduce((value, part) => value?.[part], dictionaries.en)
     dictionaryKeys(group, name, keys)
+  }
+  for (const [part, text] of Object.entries(dictionaries.en.nodes?.blazecore ?? {})) {
+    const key = 'nodes.blazecore.' + part
+    if (isBlazeOperatorKey(key)) dictionaryKeys(text, key, keys)
   }
   const resources = Object.fromEntries(languages.map(lng => [lng, { translation: dictionaries[lng] }]))
   const i18n = createInstance()

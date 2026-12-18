@@ -259,10 +259,22 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 		lastReleaseReport = key
 		return nil
 	}
+	blazeOfficialSupported := officialBlazeDriverSupported(drivers)
+	archiveDriverAvailable := blazeArchiveDriverSupported(drivers)
+	archiveJobs := newBlazeReplacementStream(ctx, ident.UUID, drivers, send)
+	defer archiveJobs.close()
 	sendTelemetry := func() error {
 		payload, err := controlTelemetryPayload(state)
 		if err != nil {
 			return err
+		}
+		if blazeOfficialSupported {
+			capabilities, _ := payload["capabilities"].([]any)
+			payload["capabilities"] = append(capabilities, blazeOfficialImageCapability)
+		}
+		if archiveDriverAvailable {
+			capabilities, _ := payload["capabilities"].([]any)
+			payload["capabilities"] = append(capabilities, blazeArchiveCapability, blazeReplacementCapability, blazeActivationCapability)
 		}
 		msg, err := newControlMessage(ident.UUID, "telemetry", "", 0, payload)
 		if err != nil {
@@ -274,6 +286,7 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 	var blazeProfileNegotiated atomic.Bool
 	var blazeNativeNegotiated atomic.Bool
 	var blazeDocumentNegotiated atomic.Bool
+	var blazeOfficialNegotiated bool
 	sendBlazeAccess := func() error {
 		if !blazeAccessNegotiated.Load() {
 			return nil
@@ -359,8 +372,13 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 			native := false
 			document := false
 			swap := false
+			blazeOfficialNegotiated = false
+			archiveJobs.negotiate(reply, archiveDriverAvailable)
 			if reply.Payload != nil {
 				for _, capability := range reply.Payload.GetFields()["server_capabilities"].GetListValue().GetValues() {
+					if capability.GetStringValue() == blazeOfficialImageCapability {
+						blazeOfficialNegotiated = blazeOfficialSupported
+					}
 					if capability.GetStringValue() == blazeAccessCapability {
 						supported = true
 					}
@@ -446,6 +464,10 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 			if createErr == nil {
 				_ = send(message)
 			}
+		case blazeReplacementKind:
+			if err := archiveJobs.dispatch(reply); err != nil {
+				return err
+			}
 		case blazeProfileKind:
 			documentEnvelope := documentBlazeEnvelope(reply)
 			if documentEnvelope && !blazeDocumentNegotiated.Load() {
@@ -499,6 +521,9 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 				return err
 			}
 		case "desired":
+			if officialBlazeEnvelope(reply) && !blazeOfficialNegotiated {
+				return errors.New("official BlazeCore image was not negotiated")
+			}
 			if reply.Generation == 0 {
 				return errors.New("binary core generation required")
 			}
@@ -512,7 +537,7 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 			if err != nil {
 				return err
 			}
-			result, err := newControlMessage(ident.UUID, "result", reply.CoreID, reply.Generation, nil)
+			result, err := newControlMessage(ident.UUID, "result", reply.CoreID, reply.Generation, outcome.BlazeOfficial.payload())
 			if err != nil {
 				return err
 			}

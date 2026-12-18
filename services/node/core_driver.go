@@ -14,8 +14,9 @@ type coreDriver interface {
 }
 
 type coreApplyResult struct {
-	Status    string
-	ErrorCode string
+	Status        string
+	ErrorCode     string
+	BlazeOfficial *blazeOfficialReceipt
 }
 
 // xrayCoreDriver preserves the original Xray generation semantics. A future

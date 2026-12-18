@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from sqlalchemy import delete, insert, select, update
 
 from app.blazecore_apply.domain import ApplyConflict
+from app.blazecore_control.domain.official import OFFICIAL_IMAGE_CAPABILITY, encode_official_config
 from app.blazecore_control.domain.release import (
     BLAZE_CAPABILITY,
     BLAZE_MANAGEMENT_CAPABILITY,
@@ -13,6 +14,7 @@ from app.blazecore_control.domain.release import (
 )
 from app.blazecore_profile.adapters import load_certificate, public_profile
 from app.blazecore_profile.domain import BLAZE_PROFILE_CAPABILITY
+from app.blazecore_replacement.adapters.guard import replacement_switching
 from app.blazecore_usage.adapters import invalidate_blaze_billing, lock_running_blaze
 from app.core_configs_catalog.adapters.apply_plan import reject_queued
 from app.core_configs_catalog.adapters.document import is_document_source
@@ -29,6 +31,14 @@ from app.db.models import (
 from .domain import InvalidSelection, NodeCapabilities, StateConflict
 
 
+def _deployment_config(command):
+    if command.action != "deploy":
+        return None
+    if command.release is not None:
+        return encode_official_config(command.release)
+    return blaze_pilot_config(command.image)
+
+
 class SQLBlazeState:
     def __init__(self, db):
         self.db = db
@@ -37,9 +47,14 @@ class SQLBlazeState:
         await begin_immediate_if_sqlite(self.db)
         row = (await self.db.execute(select(registrations.c.status, registrations.c.capabilities)
                .where(registrations.c.node_uuid == node).with_for_update())).one_or_none()
+        if row and await replacement_switching(self.db, node):
+            raise StateConflict("BlazeCore replacement is in progress")
         caps = (row.capabilities or []) if row else []
-        return NodeCapabilities(bool(row and row.status == "approved" and BLAZE_CAPABILITY in caps),
-                                BLAZE_MANAGEMENT_CAPABILITY in caps, BLAZE_RELEASE_SELECTION_CAPABILITY in caps)
+        return NodeCapabilities(
+            bool(row and row.status == "approved" and BLAZE_CAPABILITY in caps),
+            BLAZE_MANAGEMENT_CAPABILITY in caps, BLAZE_RELEASE_SELECTION_CAPABILITY in caps,
+            OFFICIAL_IMAGE_CAPABILITY in caps,
+        )
 
     async def desired(self, node, *, lock):
         query = select(desired).where(desired.c.node_uuid == node)
@@ -54,7 +69,7 @@ class SQLBlazeState:
 
     async def write_desired(self, command, generation, *, exists):
         fields = {"generation": generation, "action": command.action, "image": command.image,
-                  "config": blaze_pilot_config(command.image) if command.action == "deploy" else None,
+                  "config": _deployment_config(command),
                   "runtime_status": "pending", "last_error": None, "reported_at": None, "updated_at": datetime.now(UTC)}
         await self._save(desired, command.node, fields, exists)
 
@@ -69,7 +84,8 @@ class SQLBlazeState:
         await self.db.execute(delete(groups).where(groups.c.node_uuid == node))
 
     async def lock_running(self, node, generation):
-        return await lock_running_blaze(self.db, node, generation) is not None
+        running = await lock_running_blaze(self.db, node, generation)
+        return running is not None and not await replacement_switching(self.db, node)
 
     async def supports_profiles(self, node):
         caps = await self.db.scalar(select(registrations.c.capabilities).where(registrations.c.node_uuid == node))

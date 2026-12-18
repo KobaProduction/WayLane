@@ -17,6 +17,7 @@ from app.blazecore_native_gate.adapters.document import (
 )
 from app.blazecore_native_gate.application import NativeProfileEdit
 from app.blazecore_native_gate.domain import Compiled, Conflict, Current, Edit, Replacement
+from app.blazecore_replacement.adapters.guard import replacement_switching
 from app.blazecore_usage.adapters import invalidate_blaze_billing, lock_running_blaze
 from app.blazecore_xhttp.adapters import (
     decode_xhttp_publications,
@@ -49,7 +50,8 @@ class _NativeProfileStore:
         self.old = None
 
     async def lock_running(self, node: str, generation: int):
-        return await lock_running_blaze(self.db, node, generation) is not None
+        running = await lock_running_blaze(self.db, node, generation)
+        return running is not None and not await replacement_switching(self.db, node)
 
     async def capabilities(self, node: str):
         return await self.db.scalar(select(node_agent_registrations.c.capabilities).where(

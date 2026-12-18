@@ -4,7 +4,8 @@ import { $fetch } from '@/shared/api/http'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { BLAZE_STABLE_IMAGE, BLAZE_RELEASE_IMAGES, approvedBlazeImage, blazeReleaseImage, blazePorts, blazeDocumentTransport, blazeGenerationSettled, blazeTargetBlock, blazeQueueOutcomeUnknown, savedProfileBlock, type BlazeReleaseSelection, type Protocol, type Lifecycle, type Profile, type Access, type Choices, type Preset, type SavedConfig, type BlazePlanTargets, type Action } from './blaze-node-profile'
+import { approvedBlazeImage, blazePorts, blazeDocumentTransport, blazeGenerationSettled, blazeTargetBlock, blazeQueueOutcomeUnknown, savedProfileBlock, type Protocol, type Lifecycle, type Profile, type Access, type Choices, type Preset, type SavedConfig, type BlazePlanTargets, type Action } from './blaze-node-profile'
+import { confirmedArchiveRuntime } from './blaze-archive-replacement'
 
 export type UnresolvedNodeAssignment = { url: string; item: AssignmentPlan }
 
@@ -16,22 +17,19 @@ export interface BlazeNodePanelProps {
 
 function nodeBlazeCapabilities(node: NodeRegistration) {
   const supported = node.capabilities.includes('blazecore.json.v1')
-  const releaseSelectionSupported = node.capabilities.includes('blazecore.release-selection.v1')
   const nativeEditorSupported = node.capabilities.includes('blazecore.native-config')
   const savedPlanSupported = blazeDocumentTransport(node.capabilities)
   const managed = ['blazecore.management.v1', 'blazecore.access.v1', 'blazecore.profile.v1'].every(c => node.capabilities.includes(c))
-  return { supported, releaseSelectionSupported, nativeEditorSupported, savedPlanSupported, managed }
+  return { supported, nativeEditorSupported, savedPlanSupported, managed }
 }
 
 function useBlazeLifecycleState() {
   const [lifecycle, setLifecycle] = useState<Lifecycle | null>(null)
-  const [releaseSelection, setReleaseSelection] = useState<BlazeReleaseSelection>('stable')
-  const [customImage, setCustomImage] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
   const [action, setAction] = useState<Action | null>(null)
   const submitting = useRef(false)
-  return { lifecycle, setLifecycle, releaseSelection, setReleaseSelection, customImage, setCustomImage, busy, setBusy, error, setError, action, setAction, submitting }
+  return { lifecycle, setLifecycle, busy, setBusy, error, setError, action, setAction, submitting }
 }
 
 function useBlazeProfileState() {
@@ -71,14 +69,8 @@ type Refresh = () => Promise<void>
 type PanelState = LifecycleState & ProfileState
 type CanRead = Pick<BlazeNodePanelProps, 'canManage' | 'canReadGroups' | 'canReadPresets'>
 
-function hydrateRelease(state: LifecycleState, image: string | undefined) {
-  if (!image) return
-  const known = (Object.keys(BLAZE_RELEASE_IMAGES) as (keyof typeof BLAZE_RELEASE_IMAGES)[]).find(channel => BLAZE_RELEASE_IMAGES[channel] === image)
-  state.setReleaseSelection(known ?? 'custom')
-  if (!known) state.setCustomImage(image)
-}
-
 function runningBlaze(lifecycle: Lifecycle | null) {
+  if (confirmedArchiveRuntime(lifecycle)) return true
   return lifecycle?.status === 'running' && lifecycle.generation === lifecycle.applied_generation && approvedBlazeImage(lifecycle.image ?? '')
 }
 
@@ -137,7 +129,6 @@ function bindBlazeRefresh(base: string, read: CanRead, capabilities: Capabilitie
     try {
       const life = await $fetch<Lifecycle>(base)
       state.setLifecycle(life)
-      hydrateRelease(state, life.image)
       if (!life.configured || !capabilities.supported || !capabilities.managed || !runningBlaze(life)) return clearProfile(state)
       await refreshBlazeProfile(base, read, state)
     } catch {
@@ -217,15 +208,6 @@ function liveProfileEditable({ canManage, unresolved }: BlazeNodePanelProps, { s
 function validProfileHost(host: string) {
   return host.length <= 253 && host.includes('.') && host.split('.').every(p => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(p))
     && !/^\d+$/.test(host.slice(host.lastIndexOf('.') + 1))
-}
-
-function blazeReleaseState(state: PanelState, { releaseSelectionSupported }: Capabilities) {
-  const { lifecycle, releaseSelection, customImage } = state
-  const running = runningBlaze(lifecycle)
-  const releaseImage = blazeReleaseImage(releaseSelection, customImage)
-  const validReleaseImage = approvedBlazeImage(releaseImage)
-  const releaseAllowed = releaseImage === BLAZE_STABLE_IMAGE || releaseSelectionSupported
-  return { running, releaseImage, validReleaseImage, releaseAllowed }
 }
 
 function blazeProfileState(props: BlazeNodePanelProps, caps: Capabilities, state: PanelState, running: boolean) {
@@ -322,10 +304,9 @@ function useBlazeAssignment(props: BlazeNodePanelProps, view: ProfileView, state
   }
 }
 
-function requestConfirmation(base: string, setAction: LifecycleState['setAction'], tr: Translate) {
+function requestConfirmation(setAction: LifecycleState['setAction'], tr: Translate) {
   return (path: string, body: Record<string, unknown>, title: string, description: string) => {
-    const imageSuffix = path === base && body.action === 'deploy' ? '\n' + String(body.image) : ''
-    setAction({ path, body, title: tr(title), description: tr(description) + imageSuffix })
+    setAction({ path, body, title: tr(title), description: tr(description) })
   }
 }
 
@@ -338,12 +319,12 @@ export function useBlazeNodePanel(props: BlazeNodePanelProps) {
   const caps = nodeBlazeCapabilities(node)
   const state = { ...useBlazeLifecycleState(), ...useBlazeProfileState() }
   const refresh = useBlazeRefresh(base, props, caps, state)
-  const release = blazeReleaseState(state, caps)
-  const profile = blazeProfileState(props, caps, state, release.running)
+  const running = runningBlaze(state.lifecycle)
+  const profile = blazeProfileState(props, caps, state, running)
   const assignment = useBlazeAssignment(props, profile, state, refresh, editor)
   const submit = bindBlazeSubmit(canManage, state, refresh, tr)
-  const ask = requestConfirmation(base, state.setAction, tr)
-  return { ...props, ...caps, ...state, ...release, ...profile, ...assignment, ask, submit, refresh, base, tr, editor, t }
+  const ask = requestConfirmation(state.setAction, tr)
+  return { ...props, ...caps, ...state, running, ...profile, ...assignment, ask, submit, refresh, base, tr, editor, t }
 }
 
 export type BlazeNodePanelState = ReturnType<typeof useBlazeNodePanel>

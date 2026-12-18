@@ -4,10 +4,11 @@ from datetime import UTC, datetime
 
 from sqlalchemy import select, update
 
+from app.blazecore_control.domain.official import decode_official_config, is_official_namespace
 from app.db.base import begin_immediate_if_sqlite
 from app.db.models import node_agent_awg_desired, node_agent_blazecore_desired, node_agent_xray_desired
 from app.db.xray_desired import compare_write
-from app.node_core_results.domain import Current
+from app.node_core_results.domain import Current, VerifiedBlazeRelease
 from app.node_event_history.adapters import append_node_event
 
 TABLES = {"xray": node_agent_xray_desired, "awg": node_agent_awg_desired, "blazecore": node_agent_blazecore_desired}
@@ -21,14 +22,30 @@ class SQLResultStore:
         await begin_immediate_if_sqlite(self.db)
 
     async def current(self, result):
+        if result.core == "blazecore":
+            return await self._current_blaze(result.node)
         fields = TABLES[result.core].c
         query = select(fields.generation, fields.applied_generation, fields.action, fields.runtime_status).where(
             fields.node_uuid == result.node,
         )
-        if result.core == "blazecore":
-            query = query.with_for_update()
         row = (await self.db.execute(query)).one_or_none()
         return Current(*row) if row is not None else None
+
+    async def _current_blaze(self, node: str) -> Current | None:
+        fields = node_agent_blazecore_desired.c
+        query = select(fields.generation, fields.applied_generation, fields.action, fields.runtime_status,
+                       fields.image, fields.config).where(fields.node_uuid == node).with_for_update()
+        row = (await self.db.execute(query)).one_or_none()
+        if row is None:
+            return None
+        official = is_official_namespace(row.image)
+        # This is the secret-free lifecycle seed, never a saved native profile or management material.
+        release = decode_official_config(row.config) if official else None
+        identity = VerifiedBlazeRelease(row.image, release.version) if release is not None else None
+        return Current(
+            row.generation, row.applied_generation, row.action, row.runtime_status, official, identity,
+            separate_archive_result_required=row.action == "deploy" and row.image is None,
+        )
 
     async def write(self, result, applied):
         values = {"applied_generation": applied.generation, "runtime_status": result.status,

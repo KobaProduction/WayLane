@@ -13,6 +13,7 @@ from app.blazecore_native_gate.adapters.document import (
     validate_document_entries,
 )
 from app.blazecore_profile.adapters import document_profile_payload
+from app.blazecore_replacement.adapters.guard import replacement_switching
 from app.blazecore_usage.adapters import lock_running_blaze
 from app.blazecore_xhttp.adapters import decode_xhttp_publications
 from app.core_catalog_fields.domain.codec import project_record
@@ -75,7 +76,8 @@ class BackendProfiles:
         self.db = db
 
     async def lock_running(self, node: str, generation: int):
-        return await lock_running_blaze(self.db, node, generation) is not None
+        running = await lock_running_blaze(self.db, node, generation)
+        return running is not None and not await replacement_switching(self.db, node)
 
     async def active(self, node: str):
         return await repository.node_snapshot(self.db, node)

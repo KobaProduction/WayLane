@@ -30,6 +30,7 @@ type blazeDesired struct {
 	Generation int             `json:"generation"`
 	Action     string          `json:"action"`
 	Image      string          `json:"image,omitempty"`
+	Version    string          `json:"version,omitempty"`
 	Config     json.RawMessage `json:"config,omitempty"`
 }
 
@@ -38,6 +39,7 @@ type blazeState struct {
 	AppliedGeneration int    `json:"applied_generation"`
 	RequestHash       string `json:"request_hash"`
 	Image             string `json:"image,omitempty"`
+	Version           string `json:"version,omitempty"`
 	Status            string `json:"status"`
 	ResultStatus      string `json:"result_status"`
 	ErrorCode         string `json:"error_code,omitempty"`
@@ -55,6 +57,7 @@ type blazeCoreDriver struct {
 	stateDir      string
 	mu            sync.Mutex
 	accessReceipt blazeSyncReceipt
+	replacementMu sync.Mutex
 }
 
 func decodeBlazeDesired(payload *structpb.Struct) (blazeDesired, error) {
@@ -76,13 +79,13 @@ func decodeBlazeDesired(payload *structpb.Struct) (blazeDesired, error) {
 	}
 	switch d.Action {
 	case "deploy":
-		if !blazeImageRE.MatchString(d.Image) || !validBlazeConfigForImage(d.Config, d.Image) {
-			return d, errors.New("BlazeCore requires approved digest and exact private SOCKS pilot JSON")
+		if !d.validRelease() {
+			return d, errors.New("BlazeCore requires an approved digest, valid version and exact private bootstrap configuration")
 		}
 		d.Config = json.RawMessage(blazeConfigForImage(d.Image))
 	case "stop":
-		if d.Image != "" || len(d.Config) != 0 {
-			return d, errors.New("BlazeCore stop must not include image/config")
+		if d.Image != "" || d.Version != "" || len(d.Config) != 0 {
+			return d, errors.New("BlazeCore stop must not include image/version/config")
 		}
 	default:
 		return d, errors.New("unsupported BlazeCore action")
@@ -177,7 +180,7 @@ func readBlazeState(dir string) (blazeState, error) {
 	default:
 		return blazeState{}, errors.New("invalid persisted BlazeCore result")
 	}
-	if state.Status == "running" && (state.AppliedGeneration == 0 || !blazeImageRE.MatchString(state.Image)) {
+	if !state.validRelease() {
 		return blazeState{}, errors.New("invalid running BlazeCore state")
 	}
 	return state, nil
@@ -233,6 +236,9 @@ func (d *blazeCoreDriver) ApplyDesired(ctx context.Context, message *controlEnve
 	if message == nil {
 		return blazeResult("blazecore_invalid_envelope"), nil
 	}
+	if d.fencedArchiveLifecycle() {
+		return blazeResult("blazecore_replacement_recovery_required"), nil
+	}
 	desired, err := decodeBlazeDesired(message.Payload)
 	if err != nil {
 		return blazeResult("blazecore_invalid_config"), nil
@@ -260,13 +266,10 @@ func (d *blazeCoreDriver) ApplyDesired(ctx context.Context, message *controlEnve
 		if state.ResultStatus == "pending" {
 			return blazeResult("blazecore_interrupted"), nil
 		}
-		if state.ResultStatus == "running" && d.engine.Healthy(ctx, state.AppliedGeneration, state.Image) != nil {
-			return blazeResult("blazecore_unhealthy"), nil
-		}
-		if state.ResultStatus == "stopped" && d.engine.Stopped(ctx) != nil {
-			return blazeResult("blazecore_unhealthy"), nil
-		}
-		return coreApplyResult{Status: state.ResultStatus, ErrorCode: state.ErrorCode}, nil
+		return d.replayBlazeDesired(ctx, state)
+	}
+	if desired.officialImage() {
+		return d.applyOfficialDeploy(ctx, desired, state, requestHash)
 	}
 	if desired.Action == "deploy" && state.Status != "" && state.Status != "stopped" {
 		state.LastGeneration = desired.Generation
@@ -305,6 +308,7 @@ func (d *blazeCoreDriver) ApplyDesired(ctx context.Context, message *controlEnve
 		if err == nil {
 			state.Status = "stopped"
 			state.Image = ""
+			state.Version = ""
 		}
 	}
 	if err != nil {

@@ -960,6 +960,19 @@ node_agent_blazecore_desired = Table(
 )
 
 
+node_agent_blazecore_replacements = Table(
+    "node_agent_blazecore_replacements", Base.metadata,
+    Column("node_uuid", String(36), ForeignKey("node_agent_registrations.node_uuid", ondelete="CASCADE"), primary_key=True),
+    Column("operation_id", String(36), nullable=False, unique=True),
+    Column("actor_id", BigInteger, nullable=False),
+    Column("phase", String(24), nullable=False),
+    Column("expires_at", BigInteger, nullable=False),
+    Column("baseline", JSON(), nullable=False),
+    Column("artifact", JSON(), nullable=False),
+    Column("outcome", JSON(), nullable=False),
+)
+
+
 # Experimental admission is an explicit group binding for one deployed
 # BlazeCore generation. It is not inherited from Xray or an enrollment.
 node_agent_blazecore_groups = Table(

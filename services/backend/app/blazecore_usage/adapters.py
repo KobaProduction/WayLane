@@ -20,11 +20,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.blazecore_control.domain.release import (
     BLAZE_CAPABILITY,
     BLAZE_MANAGEMENT_CAPABILITY,
-    blaze_pilot_config,
-    valid_blaze_image,
+    valid_managed_config,
 )
 from app.blazecore_grants import domain as grant_policy
-from app.blazecore_grants.application import build_grants
+from app.blazecore_grants.application import BoundGrantProjection, build_checked_grants, build_grants
 from app.blazecore_usage.application import reconcile_usage
 from app.blazecore_usage.domain import Observation, SampleDecision, UsageSample, UsageSnapshot, observed_lease
 from app.db.base import begin_immediate_if_sqlite
@@ -123,10 +122,10 @@ async def lock_running_blaze(db: AsyncSession, node_uuid: str, generation: int, 
         return None
     row = (await db.execute(select(node_agent_blazecore_desired).where(
         node_agent_blazecore_desired.c.node_uuid == node_uuid).with_for_update())).mappings().one_or_none()
-    if (not row or not valid_blaze_image(row["image"]) or row["action"] != "deploy"
+    if (not row or row["action"] != "deploy"
             or row["runtime_status"] != "running" or row["generation"] != generation
             or row["applied_generation"] != generation
-            or row["config"] != blaze_pilot_config(row["image"])):
+            or not valid_managed_config(row["image"], row["config"])):
         return None
     return row
 
@@ -169,6 +168,12 @@ class _SQLGrantCandidates:
 async def build_blaze_grants(db: AsyncSession, node_uuid: str, generation: int, now: datetime,
                              *, protocols: set[str] | None = None) -> list[dict]:
     return await build_grants(_SQLGrantCandidates(db), node_uuid, generation, now, protocols)
+
+
+
+async def build_checked_blaze_grants(db: AsyncSession, node_uuid: str, generation: int, now: datetime,
+                                     *, protocols: set[str] | None = None) -> BoundGrantProjection:
+    return await build_checked_grants(_SQLGrantCandidates(db), node_uuid, generation, now, protocols)
 
 
 async def remember_issued_grants(db: AsyncSession, node_uuid: str, generation: int,

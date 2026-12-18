@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from app.blazecore_apply.domain import ApplyConflict
 from app.blazecore_control.adapters import SQLBlazeState
 from app.blazecore_control.application import BlazeControl
-from app.blazecore_control.domain import DesiredChange, InvalidSelection, ProfileChange, StateConflict
+from app.blazecore_control.domain import InvalidSelection, ProfileChange, StateConflict
 from app.blazecore_control.domain.release import BLAZE_MAX_GENERATION, BLAZE_STABLE_IMAGE
 from app.blazecore_native_gate.domain import Conflict, InvalidDocument
 
@@ -30,10 +30,6 @@ def blaze_control(db):
         raise HTTPException(409, str(exc)) from exc
     except InvalidSelection as exc:
         raise HTTPException(422, str(exc)) from exc
-
-
-def desired_change(node, body):
-    return DesiredChange(str(node), body.expected_generation, body.action, body.image, body.preserve_configuration)
 
 
 def profile_change(node, body):

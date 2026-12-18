@@ -34,10 +34,13 @@ var errBlazeRejected = errors.New("BlazeCore management rejected candidate")
 // contract. Unsupported releases fail preflight instead of silently losing
 // subscriber admission and traffic counters on a channel switch.
 func blazeManagedImage(image string) bool {
-	return blazeImageRE.MatchString(image)
+	return blazeImageRE.MatchString(image) || blazeOfficialImageRE.MatchString(image) || image == blazeArchiveLauncher
 }
 
 func blazeConfigForImage(image string) string {
+	if blazeOfficialImageRE.MatchString(image) || image == blazeArchiveLauncher {
+		return blazeManagedDocumentConfigJSON
+	}
 	if blazeManagedImage(image) {
 		return blazeManagedConfigJSON
 	}
@@ -53,7 +56,7 @@ func blazeVersionMatches(image, version string) bool {
 	if image == blazeStableImage {
 		return version == blazeStableVersion
 	}
-	return blazeManagedImage(image) && blazeVersionRE.MatchString(version)
+	return blazeImageRE.MatchString(image) && blazeVersionRE.MatchString(version)
 }
 
 func newBlazeSecret() (string, error) {
@@ -80,8 +83,8 @@ func blazeManagedConfig(dir, secret string) ([]byte, error) {
 	return json.Marshal(entries)
 }
 
-// The v1 schema is used to prepare a capability-verified live candidate.
-// It never replaces the normal container bootstrap profile.
+// The v1 schema is used for official OCI bootstrap and capability-verified
+// live candidates. Legacy images continue to use their existing bootstrap.
 const blazeManagedDocumentConfigJSON = `{"version":1,"inbounds":{"waylane-blazecore-pilot":{"path":"/run/waylane-blazecore/proxy.sock","protocol":{"type":"socks","udp_enabled":false},"routing":"waylane-direct"},"waylane-blazecore-managed":{"path":"/run/waylane-blazecore/vless.sock","protocol":{"type":"vless","managed_users":true,"udp_enabled":false},"routing":"waylane-direct"}},"outbounds":{"direct":{"protocol":{"type":"direct"}}},"routing":{"waylane-direct":{"rules":[],"default":{"type":"route","target":"direct"}}}}`
 
 func blazeManagedDocumentConfig(dir, secret string) ([]byte, error) {

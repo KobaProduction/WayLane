@@ -30,7 +30,9 @@ from app.utils import responses
 
 from .authentication import get_current, require_permission
 from .node_awg_http import awg_change, awg_control
-from .node_blazecore_http import blaze_control, desired_change, native_editor_http, profile_change
+from .node_blazecore_catalog_http import CatalogView, release_catalog, verified_desired
+from .node_blazecore_http import blaze_control, native_editor_http, profile_change
+from .node_blazecore_replacement_http import router as blazecore_replacement_router
 from .node_enrollment_http import registry
 from .node_lifecycle_http import (
     NodeOperationAccepted,
@@ -540,6 +542,15 @@ async def get_desired_blazecore(
         return await state.get_desired(str(node_uuid))
 
 
+@node_registry_router.get("/nodes/{node_uuid}/blazecore/releases", response_model=CatalogView)
+async def get_blazecore_releases(
+    node_uuid: UUID, response: Response, db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("nodes", "read")),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    return await release_catalog(db, str(node_uuid))
+
+
 @node_registry_router.put("/nodes/{node_uuid}/blazecore")
 async def set_desired_blazecore(
     node_uuid: UUID, body: BlazeDesiredInput, db: AsyncSession = Depends(get_db),
@@ -547,7 +558,7 @@ async def set_desired_blazecore(
 ):
     """Queue only the fixed private SOCKS pilot; never public admission."""
     with blaze_control(db) as state:
-        return await state.change_desired(desired_change(node_uuid, body))
+        return await state.change_desired(await verified_desired(db, str(node_uuid), body))
 
 
 @node_registry_router.get("/nodes/{node_uuid}/blazecore/profile")
@@ -832,3 +843,4 @@ async def agent_xray_report(
 
 
 node_registry_router.include_router(manual_subscription_sync_router)
+node_registry_router.include_router(blazecore_replacement_router)

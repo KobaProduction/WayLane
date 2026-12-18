@@ -4,7 +4,7 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 BLAZE_ACCESS_CAPABILITY = "blazecore.access.v1"
@@ -62,6 +62,16 @@ def _expires_at(now: datetime, expire: datetime | None) -> str | None:
     return str(seconds) if seconds > int(now.timestamp()) else None
 
 
+@dataclass(frozen=True)
+class GrantProjection:
+    grants: list[dict] = field(repr=False)
+    failure: Literal["capacity", "credential_collision", "extra_credential_limits"] | None = None
+
+    @property
+    def complete(self) -> bool:
+        return self.failure is None
+
+
 class _ExtraCredentialLimits:
     def __init__(self) -> None:
         self.seen: set[tuple[str, str]] = set()
@@ -81,10 +91,10 @@ class _ExtraCredentialLimits:
         return True
 
 
-def grant_projection(rows: list[GrantCandidate], now: datetime, protocols: set[str] | None) -> list[dict]:
+def checked_grant_projection(rows: list[GrantCandidate], now: datetime, protocols: set[str] | None) -> GrantProjection:
     # No truncation or arbitrary choice between colliding grants.
     if len(rows) > MAX_GRANTS:
-        return []
+        return GrantProjection([], "capacity")
     grants, seen, extra = [], set(), _ExtraCredentialLimits()
     protocols = protocols or set()
     for candidate in rows:
@@ -93,15 +103,19 @@ def grant_projection(rows: list[GrantCandidate], now: datetime, protocols: set[s
             continue
         key = grant["credential_uuid"]
         if key in seen:
-            return []
+            return GrantProjection([], "credential_collision")
         seen.add(key)
         expiry = _expires_at(now, candidate.expire)
         if expiry is None:
             continue
         if not extra.accept(grant.get("credentials", [])):
-            return []
+            return GrantProjection([], "extra_credential_limits")
         grants.append({**grant, "expires_at": expiry})
-    return grants
+    return GrantProjection(grants)
+
+
+def grant_projection(rows: list[GrantCandidate], now: datetime, protocols: set[str] | None) -> list[dict]:
+    return checked_grant_projection(rows, now, protocols).grants
 
 
 def confirmed_grant(row: Mapping[str, Any], subject: UUID, now: datetime, *,

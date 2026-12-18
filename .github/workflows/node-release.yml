@@ -16,11 +16,23 @@ jobs:
           go-version-file: services/node/go.mod
       - working-directory: services/node
         run: ./scripts/verify.sh
+      - name: Verify offline Node release evidence and DEV planner
+        run: python3 -m unittest discover -s deploy/node/scripts -p 'test_node_release_evidence.py'
   publish:
     needs: verify
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Pin checked-out Node source
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "${GITHUB_REPOSITORY,,}" == "kobaproduction/waylane" ]]
+          [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" =~ ^node-v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9]+)*$ ]]
+          revision=$(git rev-parse --verify 'HEAD^{commit}')
+          [[ "$revision" =~ ^[a-f0-9]{40}$ ]]
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -34,11 +46,44 @@ jobs:
           file: services/node/node.Dockerfile
           platforms: linux/amd64
           push: true
+          provenance: mode=min
+          build-args: SOURCE_COMMIT=${{ steps.source.outputs.revision }}
           tags: ghcr.io/kobaproduction/waylane-node:${{ github.ref_name }}
-      - name: Record the only permitted release reference
+      - name: Verify published pin and record Node release receipt
+        id: receipt
         env:
           RELEASE_DIGEST: ${{ steps.image.outputs.digest }}
+          SOURCE_COMMIT: ${{ steps.source.outputs.revision }}
+        shell: bash
         run: |
-          echo "Immutable Node image for operator approval:" >> "$GITHUB_STEP_SUMMARY"
-          echo "ghcr.io/kobaproduction/waylane-node@${RELEASE_DIGEST}" >> "$GITHUB_STEP_SUMMARY"
-          echo "No Agent redeploy or Node installation was triggered by this image release." >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          [[ "$RELEASE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          repo=ghcr.io/kobaproduction/waylane-node
+          image="$repo@$RELEASE_DIGEST"
+          output=$(mktemp -d "$RUNNER_TEMP/waylane-node-receipt.XXXXXXXX")
+          temp=$(mktemp -d "$RUNNER_TEMP/waylane-node-inspect.XXXXXXXX")
+          docker buildx imagetools inspect --raw "$repo:$GITHUB_REF_NAME" > "$temp/tag.json"
+          docker buildx imagetools inspect --raw "$image" > "$output/node-index.json"
+          cmp "$temp/tag.json" "$output/node-index.json"
+          tool=deploy/node/scripts/record-node-release-receipt.py
+          child=$(python3 "$tool" --index "$output/node-index.json" child)
+          docker buildx imagetools inspect --raw "$repo@$child" > "$output/node-amd64-manifest.json"
+          docker pull --platform linux/amd64 "$repo@$child"
+          docker image inspect --format '{{json .}}' "$repo@$child" > "$temp/engine-image.json"
+          python3 "$tool" --index "$output/node-index.json" receipt \
+            --manifest "$output/node-amd64-manifest.json" --config "$temp/engine-image.json" \
+            --image "$image" --source-repository "$GITHUB_REPOSITORY" --source-sha "$SOURCE_COMMIT" \
+            --tag "$GITHUB_REF_NAME" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            > "$output/node-release-receipt.json"
+          receipt_sha=$(sha256sum "$output/node-release-receipt.json")
+          echo "Immutable Node image for operator approval: \`$image\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Verified build source: \`$SOURCE_COMMIT\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Node release receipt SHA-256: \`${receipt_sha%% *}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "No Agent redeploy or Node installation was triggered." >> "$GITHUB_STEP_SUMMARY"
+          echo "path=$output" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: node-release-receipt-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.receipt.outputs.path }}/
+          if-no-files-found: error
+          retention-days: 30

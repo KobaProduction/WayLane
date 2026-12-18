@@ -16,11 +16,11 @@ import (
 )
 
 type testBlazeDocker struct {
-	commands              [][]string
-	exists, running       bool
-	label, image, version string
-	generation            int
-	preflightErr, pullErr error
+	commands                              [][]string
+	exists, running                       bool
+	label, image, version, runningVersion string
+	generation                            int
+	preflightErr, pullErr                 error
 }
 
 func (d *testBlazeDocker) Run(_ context.Context, args ...string) (string, error) {
@@ -40,7 +40,7 @@ func (d *testBlazeDocker) Run(_ context.Context, args ...string) (string, error)
 		return "", d.pullErr
 	case "run":
 		if args[1] == "--rm" {
-			if args[len(args)-1] == "--version" {
+			if flag := args[len(args)-1]; flag == "--version" || flag == "-V" {
 				return d.version, nil
 			}
 			return "", d.preflightErr
@@ -55,11 +55,17 @@ func (d *testBlazeDocker) Run(_ context.Context, args ...string) (string, error)
 			if strings.HasPrefix(arg, "waylane.core.generation=") {
 				d.generation, _ = strconv.Atoi(strings.TrimPrefix(arg, "waylane.core.generation="))
 			}
-			if blazeImageRE.MatchString(arg) && i > 0 {
+			if blazeManagedImage(arg) && i > 0 {
 				d.image = arg
 			}
 		}
 		return strings.Repeat("c", 64), nil
+	case "exec":
+		if len(args) != 4 || !d.exists || !d.running || args[1] != strings.Repeat("c", 64) ||
+			args[2] != blazeExecutable || args[3] != "-V" {
+			return "", errors.New("official version probe must target immutable owned ID")
+		}
+		return d.runningVersion, nil
 	case "stop":
 		if args[len(args)-1] != strings.Repeat("c", 64) {
 			return "", errors.New("must stop immutable owned ID")

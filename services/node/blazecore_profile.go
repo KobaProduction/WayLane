@@ -212,6 +212,9 @@ func (r *blazeChildRuntime) CheckProfile(ctx context.Context, generation int, im
 	if !blazeManagedImage(image) {
 		return errors.New("managed Stable image required")
 	}
+	if image == blazeArchiveLauncher {
+		return r.checkActiveArchiveProfile(ctx, generation)
+	}
 	base, err := r.generationDir(generation)
 	if err != nil {
 		return err

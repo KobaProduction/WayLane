@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { BLAZE_NIGHTLY_IMAGE, BLAZE_STABLE_IMAGE, approvedBlazeImage, blazePorts, blazeReleaseImage, savedProfileBlock, blazeDocumentTransport, blazeGenerationSettled, blazeQueueOutcomeUnknown, blazeTargetBlock } from '../model/blaze-node-profile'
+import { approvedBlazeImage, blazePorts, savedProfileBlock, blazeDocumentTransport, blazeGenerationSettled, blazeQueueOutcomeUnknown, blazeTargetBlock } from '../model/blaze-node-profile'
 import { NODE_DETAIL_TABS, validNodeDetailTab } from '@/entities/node'
 
 test('BlazeCore public profiles accept only distinct unprivileged ports', () => {
@@ -15,15 +15,13 @@ test('BlazeCore public profiles accept only distinct unprivileged ports', () => 
   ]) assert.equal(blazePorts(draft), null)
 })
 
-test('BlazeCore Stable, Nightly and custom release selection use immutable official OCI digests', () => {
-  assert.equal(blazeReleaseImage('stable', ''), BLAZE_STABLE_IMAGE)
-  assert.equal(blazeReleaseImage('nightly', ''), BLAZE_NIGHTLY_IMAGE)
-  assert.equal(blazeReleaseImage('custom', ' ' + BLAZE_NIGHTLY_IMAGE + ' '), BLAZE_NIGHTLY_IMAGE)
-  for (const image of [BLAZE_STABLE_IMAGE, BLAZE_NIGHTLY_IMAGE]) assert.equal(approvedBlazeImage(image), true)
+test('BlazeCore running lifecycle recognizes historical and official immutable image IDs', () => {
+  const suffix = '@sha256:' + 'a'.repeat(64)
+  for (const owner of ['arthurkoba', 'kobaproduction']) {
+    assert.equal(approvedBlazeImage('ghcr.io/' + owner + '/blazecore' + suffix), true)
+  }
   for (const image of ['', 'ghcr.io/arthurkoba/blazecore:latest',
-    'ghcr.io/other/blazecore@sha256:' + 'a'.repeat(64),
-    'ghcr.io/arthurkoba/blazecore@sha256:' + 'A'.repeat(64),
-    BLAZE_STABLE_IMAGE + ':latest', BLAZE_STABLE_IMAGE.slice(0, -1)]) {
+    'ghcr.io/other/blazecore' + suffix, 'ghcr.io/kobaproduction/blazecore' + suffix.toUpperCase()]) {
     assert.equal(approvedBlazeImage(image), false)
   }
 })

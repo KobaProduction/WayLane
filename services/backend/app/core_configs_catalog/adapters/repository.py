@@ -340,8 +340,7 @@ def _assignment_target_block(row):
     from app.blazecore_control.domain.release import (
         BLAZE_CAPABILITY,
         BLAZE_MANAGEMENT_CAPABILITY,
-        blaze_pilot_config,
-        valid_blaze_image,
+        valid_managed_config,
     )
     from app.blazecore_grants.domain import BLAZE_ACCESS_CAPABILITY
     from app.blazecore_native_gate.adapters.document import BLAZE_DOCUMENT_CAPABILITY, BLAZE_NATIVE_CAPABILITY
@@ -356,7 +355,7 @@ def _assignment_target_block(row):
         profile_generation=row["profile_generation"], generation=row["generation"], profile_status=row["status"],
         has_legacy_profile=lambda: legacy_profile_blocks_document_swap(row),
         supports_native_editor=lambda: required <= set(row["capabilities"] or []),
-        supports_runtime=lambda: valid_blaze_image(row["image"]) and row["config"] == blaze_pilot_config(row["image"]),
+        supports_runtime=lambda: valid_managed_config(row["image"], row["config"]),
     )
 
 

@@ -3,15 +3,18 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import { $fetch } from '@/shared/api/http'
 import { AssignmentPlanDialog, assignmentError, type AssignmentPlan } from '@/features/apply-core-profile'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Badge } from '@/shared/ui/badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/shared/ui/table'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/shared/ui/alert-dialog'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
-import { BLAZE_IMAGE_PREFIX, PROTOCOLS, type BlazeReleaseSelection, type Lifecycle, type Profile, type Access, type Usage } from '../model/blaze-node-profile'
+import { PROTOCOLS, type Lifecycle, type Profile, type Access, type Usage } from '../model/blaze-node-profile'
 import { useBlazeNodePanel, type BlazeNodePanelState, type BlazeNodePanelProps } from '../model/use-blaze-node-panel'
 import { BlazeReconciliationSummary } from './blaze-reconciliation-summary'
+import { BLAZE_ARCHIVE_PROVIDER } from '../model/blaze-archive-replacement'
+import { activeReplacementTransaction, archiveNodeCapable, useBlazeArchiveReplacement } from '../model/use-blaze-archive-replacement'
+import { BlazeArchiveReplacement } from './blaze-archive-replacement'
+import { BlazeOfficialReleaseCatalog } from './blaze-official-release-catalog'
 import { NodeBlazeCoreNativeEditor } from './node-blazecore-native-editor'
 
 export type { UnresolvedNodeAssignment } from '../model/use-blaze-node-panel'
@@ -40,44 +43,40 @@ function BlazeReceiptNotices({ state }: { state: BlazeNodePanelState }) {
   )
 }
 
-function BlazeReleaseControls({ state }: { state: BlazeNodePanelState }) {
-  const { lifecycle, tr, canManage, supported, managed, releaseSelection, setReleaseSelection, busy, error, customImage, setCustomImage, ask, base, validReleaseImage, releaseAllowed, releaseImage } = state
-  if (!lifecycle) return null
-  const canSend = !busy && !error && lifecycle.status !== 'pending'
-  return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        {lifecycle.status && <Badge variant="outline">{tr(lifecycle.status)}</Badge>}
-      </div>
-      {lifecycle.error_code && <p className="break-all text-xs text-destructive">{lifecycle.error_code}</p>}
-      {canManage && supported && <div className="space-y-2">
-        <label className="block space-y-1 text-sm">
-          <span>{tr('releaseChannel')}</span>
-          <Select value={releaseSelection} onValueChange={value => setReleaseSelection(value as BlazeReleaseSelection)} disabled={!canSend}>
-            <SelectTrigger aria-label={tr('releaseChannel')}><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="stable">Stable 0.1.3</SelectItem>
-              <SelectItem value="nightly">Nightly · master 7eee57e (0.3.7)</SelectItem>
-              <SelectItem value="custom">{tr('customRelease')}</SelectItem>
-            </SelectContent>
-          </Select>
-        </label>
-        {releaseSelection === 'custom' && <label className="block space-y-1 text-sm">
-          <span>{tr('imageDigest')}</span>
-          <Input value={customImage} onChange={event => setCustomImage(event.target.value)} placeholder={BLAZE_IMAGE_PREFIX + '…'} spellCheck={false} autoComplete="off" disabled={!canSend} />
-        </label>}
-        <p className="break-all text-xs text-muted-foreground">{releaseSelection === 'custom' ? tr('customImageWarning') : releaseImage}</p>
-        <p className="text-xs text-muted-foreground">{tr('releaseSwitchWarning')}</p>
-        {!releaseAllowed && <p role="status" className="text-sm text-destructive">{tr('releaseUnsupported')}</p>}
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" disabled={!canSend || !managed || !validReleaseImage || !releaseAllowed || (lifecycle.configured && lifecycle.status !== 'stopped')}
-            onClick={() => ask(base, { action: 'deploy', expected_generation: lifecycle.generation, image: releaseImage }, 'deploy', 'deployWarning')}>{tr('deploy')}</Button>
-        <Button size="sm" variant="outline" disabled={busy || error || !lifecycle.configured || lifecycle.status === 'stopped'}
-          onClick={() => ask(base, { action: 'stop', expected_generation: lifecycle.generation }, 'stop', 'stopWarning')}>{tr('stop')}</Button>
-        </div>
-      </div>}
-    </div>
-  )
+function BlazeExplicitStop({ state, blocked }: { state: BlazeNodePanelState; blocked: boolean }) {
+  const { lifecycle, tr, canManage, supported, busy, error, ask, base } = state
+  if (!canManage || !supported || !lifecycle?.configured || lifecycle.status === 'stopped') return null
+  return <section className="space-y-2 border-t pt-3" aria-label={tr('stop')}>
+    <p className="text-sm text-muted-foreground">{tr('stopWarning')}</p>
+    <Button size="sm" variant="outline" disabled={blocked || busy || error || lifecycle.status === 'pending'}
+      onClick={() => ask(base, { action: 'stop', expected_generation: lifecycle.generation }, 'stop', 'stopWarning')}>
+      {tr('stop')}
+    </Button>
+  </section>
+}
+
+type ArchiveView = ReturnType<typeof useBlazeArchiveReplacement>
+type RuntimeControlProps = { state: BlazeNodePanelState; archive: ArchiveView }
+
+function replacementCutoverUncertain(archive: ArchiveView): boolean {
+  const phase = archive.current?.phase
+  return phase === 'confirming' || phase === 'reconciling' || phase === 'rollback_unknown'
+}
+
+function BlazeRuntimeControls({ state, archive }: RuntimeControlProps) {
+  const { lifecycle, tr } = state
+  const stopBlocked = activeReplacementTransaction(archive.current) || (archiveNodeCapable(state)
+    && (archive.write.busy || archive.write.result === 'unknown' || archive.reads.operation.pending || archive.reads.operation.failed))
+  const uncertain = replacementCutoverUncertain(archive)
+  const releaseState = uncertain ? { ...state, lifecycle: null, canManage: false } : state
+  const showRuntimeBadge = !uncertain && (lifecycle?.execution_provider !== BLAZE_ARCHIVE_PROVIDER || archive.archiveConfirmed)
+  return <>
+    {lifecycle?.status && showRuntimeBadge && <Badge variant="outline">{tr(lifecycle.status)}</Badge>}
+    {lifecycle?.error_code && <p className="break-all text-xs text-destructive">{lifecycle.error_code}</p>}
+    <BlazeOfficialReleaseCatalog key={state.node.node_uuid} state={releaseState} archiveConfirmed={archive.archiveConfirmed} />
+    <BlazeArchiveReplacement state={state} view={archive} />
+    <BlazeExplicitStop state={state} blocked={stopBlocked} />
+  </>
 }
 
 interface PublicProfileProps { state: BlazeNodePanelState; profile: Profile; lifecycle: Lifecycle }
@@ -224,14 +223,14 @@ function BlazeUsageToggle({ base, canReadSettings, t }: Pick<BlazeNodePanelState
   )
 }
 
-function BlazeActionDialog({ state }: { state: BlazeNodePanelState }) {
+function BlazeActionDialog({ state, blocked }: { state: BlazeNodePanelState; blocked: boolean }) {
   const { action, busy, setAction, submit, tr } = state
   return (
     <AlertDialog open={action !== null} onOpenChange={open => { if (!open && !busy) setAction(null) }}>
       <AlertDialogContent>
         <AlertDialogHeader><AlertDialogTitle>{action?.title}</AlertDialogTitle><AlertDialogDescription>{action?.description}</AlertDialogDescription></AlertDialogHeader>
         <AlertDialogFooter><AlertDialogCancel disabled={busy}>{tr('cancel')}</AlertDialogCancel>
-          <AlertDialogAction disabled={busy} onClick={e => { e.preventDefault(); void submit() }}>{tr('confirm')}</AlertDialogAction></AlertDialogFooter>
+          <AlertDialogAction disabled={blocked || busy} onClick={e => { e.preventDefault(); if (!blocked) void submit() }}>{tr('confirm')}</AlertDialogAction></AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
   )
@@ -258,6 +257,9 @@ function BlazeNativeProfile({ state }: { state: BlazeNodePanelState }) {
 
 export function NodeBlazeCorePanel(props: BlazeNodePanelProps) {
   const state = useBlazeNodePanel(props)
+  const archive = useBlazeArchiveReplacement(state)
+  const profileState = replacementCutoverUncertain(archive)
+    ? { ...state, canManage: false, canEdit: false, canSave: false, canPlan: false } : state
   const { tr, t, busy, refresh, supported, managed, error, lifecycle, running, base, canReadSettings } = state
   return <section className="min-w-0 space-y-3 border-t pt-3" aria-label="BlazeCore">
     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -272,13 +274,15 @@ export function NodeBlazeCorePanel(props: BlazeNodePanelProps) {
     </p> : null}
     {error && <p role="alert" className="text-sm text-destructive">{tr('loadFailed')}</p>}
     <BlazeReceiptNotices state={state} />
-    {lifecycle && !error && <BlazeReconciliationSummary lifecycle={lifecycle} profile={state.profile} />}
-    <BlazeReleaseControls state={state} />
+    {lifecycle && !error && !replacementCutoverUncertain(archive) &&
+      (lifecycle.execution_provider !== BLAZE_ARCHIVE_PROVIDER || archive.archiveConfirmed) &&
+      <BlazeReconciliationSummary lifecycle={lifecycle} profile={state.profile} />}
+    <BlazeRuntimeControls state={state} archive={archive} />
     {managed && supported && lifecycle && !running && <p className="text-sm text-muted-foreground">{t('nodes.eventTable.coreNotRunning')}</p>}
-    <RunningBlazeConfiguration state={state} />
-    <BlazeNativeProfile state={state} />
+    <RunningBlazeConfiguration state={profileState} />
+    <BlazeNativeProfile state={profileState} />
     {lifecycle?.configured && <BlazeUsageToggle base={base} canReadSettings={canReadSettings} t={t} />}
-    <BlazeActionDialog state={state} />
+    <BlazeActionDialog state={state} blocked={replacementCutoverUncertain(archive)} />
   </section>
 }
 

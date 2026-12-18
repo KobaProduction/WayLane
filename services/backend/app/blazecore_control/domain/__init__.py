@@ -2,6 +2,9 @@
 
 from dataclasses import dataclass
 
+from .archive import decode_archive_config
+from .official import OfficialRelease, decode_official_config, is_official_namespace
+
 
 class StateConflict(Exception):
     """The node or its desired state no longer accepts this command."""
@@ -16,6 +19,7 @@ class NodeCapabilities:
     approved_pilot: bool
     management: bool
     release_selection: bool
+    official_image: bool = False
 
 
 @dataclass(frozen=True)
@@ -25,6 +29,7 @@ class DesiredChange:
     action: str
     image: str | None
     preserve_configuration: bool
+    release: OfficialRelease | None = None
 
 
 @dataclass(frozen=True)
@@ -44,6 +49,17 @@ def authorize_desired(caps: NodeCapabilities, command: DesiredChange, stable_ima
         raise StateConflict("Node must support the BlazeCore management API")
     if command.action == "deploy" and command.image != stable_image and not caps.release_selection:
         raise StateConflict("Node update required for BlazeCore release selection")
+    if command.action == "deploy" and is_official_namespace(command.image):
+        if not caps.official_image:
+            raise StateConflict("Node update required for official BlazeCore releases")
+        if command.release is None or not command.release.valid():
+            raise InvalidSelection("Choose a verified official BlazeCore release")
+    elif command.release is not None:
+        raise InvalidSelection("Official release metadata cannot change a legacy deployment")
+
+
+def _confirmed_stop(previous) -> bool:
+    return previous.get("applied_generation") == previous["generation"] and previous.get("reported_at") is not None
 
 
 def next_generation(previous, command: DesiredChange, maximum: int):
@@ -52,6 +68,8 @@ def next_generation(previous, command: DesiredChange, maximum: int):
         raise StateConflict("Reload current BlazeCore generation")
     if command.action == "deploy" and previous and previous["runtime_status"] != "stopped":
         raise StateConflict("Confirm BlazeCore stop before deployment")
+    if command.release is not None and previous and not _confirmed_stop(previous):
+        raise StateConflict("Wait for the Node to acknowledge the stopped BlazeCore generation")
     if command.action == "stop" and previous is None:
         raise StateConflict("BlazeCore has not been configured")
     return current + 1
@@ -60,7 +78,36 @@ def next_generation(previous, command: DesiredChange, maximum: int):
 def desired_view(row):
     if not row:
         return {"configured": False, "experimental": True, "generation": 0}
-    return {"configured": True, "experimental": True, "generation": row["generation"],
+    view = {"configured": True, "experimental": True, "generation": row["generation"],
             "applied_generation": row["applied_generation"], "action": row["action"],
             "status": row["runtime_status"], "image": row["image"], "error_code": row["last_error"],
             "reported_at": row["reported_at"]}
+    if archive := confirmed_archive_view(row):
+        return {**view, **archive}
+    if version := confirmed_official_version(row):
+        view["reported_version"] = version
+    return view
+
+
+def confirmed_archive_view(row) -> dict | None:
+    if row["image"] is not None or row["action"] != "deploy" or row["runtime_status"] != "running":
+        return None
+    if row["generation"] != row["applied_generation"] or row["reported_at"] is None:
+        return None
+    archive = decode_archive_config(row.get("config"))
+    if archive is None:
+        return None
+    release = archive.release
+    return {
+        "execution_provider": release.provider, "reported_version": release.version,
+        "archive_digest": release.archive_digest, "launcher_image": release.launcher_image,
+    }
+
+
+def confirmed_official_version(row) -> str | None:
+    if row["runtime_status"] != "running" or row["generation"] != row["applied_generation"]:
+        return None
+    if row["reported_at"] is None or not is_official_namespace(row["image"]):
+        return None
+    release = decode_official_config(row.get("config"))
+    return release.version if release is not None else None
