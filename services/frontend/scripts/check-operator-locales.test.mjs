@@ -17,3 +17,14 @@ test('literal dotted and nested resources resolve, but any absent locale rejects
   delete dictionaries.ru.subscriptionsTable.total
   assert.deepEqual((await inspectLocales(dictionaries, keys)).broken, ['ru: subscriptionsTable.total'])
 })
+
+test('administrator role messages are checked even when resolved dynamically', async () => {
+  const roleKey = 'adminRoles.limitedBehavior.disconnectUsersWhenDisabled.title'
+  const source = `const policy = { label: '${roleKey}' }`
+  assert.deepEqual([...codeKeys('src/features/admin-roles/ui/role-policy.tsx', source)], [roleKey])
+  const dictionaries = Object.fromEntries(['ru', 'en', 'fa', 'zh'].map(lng => [lng, {
+    adminRoles: { limitedBehavior: { disconnectUsersWhenDisabled: { title: 'Suspend subscription VPN access' } } },
+  }]))
+  delete dictionaries.fa.adminRoles.limitedBehavior.disconnectUsersWhenDisabled.title
+  assert.deepEqual((await inspectLocales(dictionaries, [])).broken, ['fa: ' + roleKey])
+})

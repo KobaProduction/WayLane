@@ -1,5 +1,5 @@
 import { ColumnDef, Row, Table } from '@tanstack/react-table'
-import { ChevronDown, MoreVertical, Pen, Power, PowerOff, RefreshCw, Trash2, Users, UserRound, UserRoundKey } from 'lucide-react'
+import { ChevronDown, MoreVertical, Pen, Power, PowerOff, RefreshCw, Trash2, Ticket, UserRound, UserRoundKey } from 'lucide-react'
 import { Button } from '@/shared/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu'
 import { AdminStatusBadge, getAdminStatus, type AdminDetails } from '@/entities/administrator'
@@ -110,19 +110,19 @@ function AdminStatusCell({ row, t }: { row: Row<AdminDetails>; t: ColumnSetupPro
   )
 }
 
-export function adminUsageLimit(admin: AdminDetails) {
+export function adminSubscriptionLimit(admin: AdminDetails) {
   const overrideMax = admin.permission_overrides?.max_users
   if (typeof overrideMax === 'number' && overrideMax > 0) return overrideMax
   const roleMax = admin.role?.limits?.max_users
   return typeof roleMax === 'number' && roleMax > 0 ? roleMax : null
 }
 
-function AdminTotalUsersCell({ row }: { row: Row<AdminDetails> }) {
+function AdminSubscriptionTotalCell({ row }: { row: Row<AdminDetails> }) {
   const total = (row.getValue('total_users') as number | null) || 0
-  const maximum = adminUsageLimit(row.original)
+  const maximum = adminSubscriptionLimit(row.original)
   return (
     <div className="flex items-center gap-2 whitespace-nowrap">
-      <Users className="h-4 w-4" />
+      <Ticket className="h-4 w-4" aria-hidden="true" />
       <span dir="ltr" className="text-xs">{total}{maximum != null ? ` / ${maximum}` : ''}</span>
     </div>
   )
@@ -231,7 +231,7 @@ function sortingColumns(options: ColumnSetupProps): ColumnDef<AdminDetails>[] {
     { id: 'status', header: () => <div className="flex items-center text-xs capitalize">{options.t('subscriptionsTable.status')}</div>,
       cell: ({ row }) => <AdminStatusCell row={row} t={options.t} /> },
     { accessorKey: 'total_users', header: () => <div className="flex items-center text-xs capitalize">{options.t('admins.total.subscriptions')}</div>,
-      cell: ({ row }) => <AdminTotalUsersCell row={row} /> },
+      cell: ({ row }) => <AdminSubscriptionTotalCell row={row} /> },
     { accessorKey: 'used_traffic',
       header: () => <AdminSortHeading column="used_traffic" label="dataUsage" options={options} className="justify-start" desktopLabel="admins.used.traffic" />,
       cell: ({ row }) => <AdminUsedTrafficCell admin={row.original} /> },

@@ -99,14 +99,14 @@ export function FeaturesSection({ form }: { form: AdminRoleForm }) {
       <RoleToggleField
         form={form}
         name="disconnect_users_when_limited"
-        title={t('adminRoles.limitedBehavior.disconnectUsersWhenLimited.title', { defaultValue: 'Disconnect users when limited' })}
-        description={t('adminRoles.limitedBehavior.disconnectUsersWhenLimited.description', { defaultValue: "Remove this admin's users from nodes while the admin is usage-limited." })}
+        title={t('adminRoles.limitedBehavior.disconnectUsersWhenLimited.title', { defaultValue: 'Suspend subscription VPN access at the administrator’s usage limit' })}
+        description={t('adminRoles.limitedBehavior.disconnectUsersWhenLimited.description', { defaultValue: "Suspend VPN access for this administrator's subscriptions on nodes while the administrator is usage-limited." })}
       />
       <RoleToggleField
         form={form}
         name="disconnect_users_when_disabled"
-        title={t('adminRoles.limitedBehavior.disconnectUsersWhenDisabled.title', { defaultValue: 'Disconnect users when disabled' })}
-        description={t('adminRoles.limitedBehavior.disconnectUsersWhenDisabled.description', { defaultValue: "Remove this admin's users from nodes while the admin is disabled." })}
+        title={t('adminRoles.limitedBehavior.disconnectUsersWhenDisabled.title', { defaultValue: 'Suspend subscription VPN access when the administrator is disabled' })}
+        description={t('adminRoles.limitedBehavior.disconnectUsersWhenDisabled.description', { defaultValue: "Suspend VPN access for this administrator's subscriptions on nodes while the administrator is disabled." })}
       />
       {FEATURE_KEYS.map(key => (
         <RoleToggleField

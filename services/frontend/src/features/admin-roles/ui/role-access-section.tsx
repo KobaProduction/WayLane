@@ -31,7 +31,7 @@ export function AccessSection({
         form={form}
         name="access.require_template"
         title={t('adminRoles.requireTemplateTitle', { defaultValue: 'Require template' })}
-        description={t('adminRoles.requireTemplateDescription', { defaultValue: 'Force admins with this role to create or modify users only from a template.' })}
+        description={t('adminRoles.requireTemplateDescription', { defaultValue: 'Require administrators with this role to create or modify subscriptions only from a template.' })}
       />
 
       <FormField
@@ -56,7 +56,7 @@ export function AccessSection({
         render={({ field }) => (
           <IdMultiSelect
             label={t('adminRoles.allowedGroups', { defaultValue: 'Allowed groups' })}
-            description={t('adminRoles.allowedGroupsDescription', { defaultValue: 'Restrict user groups this role can manage. Leave empty to allow all.' })}
+            description={t('adminRoles.allowedGroupsDescription', { defaultValue: 'Restrict the subscription groups this role can manage. Leave empty to allow all groups.' })}
             emptyText={t('adminRoles.noGroups', { defaultValue: 'No groups available' })}
             options={groupsOptions}
             value={field.value || []}

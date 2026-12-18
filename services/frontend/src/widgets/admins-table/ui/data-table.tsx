@@ -3,7 +3,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { cn } from '@/shared/lib/utils'
 import useDirDetection from '@/shared/lib/use-dir-detection'
 import { useState, memo, useCallback, type MouseEvent } from 'react'
-import { ChevronDown, Edit2, Power, PowerOff, RefreshCw, Trash2, UserRound, UserRoundKey, MoreVertical, Users } from 'lucide-react'
+import { ChevronDown, Edit2, Power, PowerOff, RefreshCw, Trash2, UserRound, UserRoundKey, MoreVertical, Ticket } from 'lucide-react'
 import { Button } from '@/shared/ui/button'
 import { getAdminStatus, type AdminDetails } from '@/entities/administrator'
 import { useTranslation } from 'react-i18next'
@@ -11,7 +11,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Skeleton } from '@/shared/ui/skeleton'
 import { isOwner, roleLabel } from '@/entities/administrator'
 import { UsageSliderCompact } from '@/entities/subscription'
-import { adminUsageLimit } from './columns'
+import { adminSubscriptionLimit } from './columns'
 
 interface DataTableProps<TData extends AdminDetails> {
   columns: ColumnDef<TData, any>[]
@@ -93,13 +93,13 @@ function MobileAdminMenu({ row, onDelete, onToggleStatus, onResetUsage, currentA
 
 function AdminMobileSummary({ row }: { row: AdminDetails }) {
   const { t } = useTranslation()
-  const maximum = adminUsageLimit(row)
+  const maximum = adminSubscriptionLimit(row)
   const total = row.total_users || 0
   const Icon = isOwner(row) ? UserRoundKey : UserRound
   return (
     <div className="flex min-w-0 flex-col gap-1.5 text-xs">
       <div className="flex items-center gap-1.5 leading-none">
-        <Users className="text-muted-foreground h-3 w-3 shrink-0" />
+        <Ticket className="text-muted-foreground h-3 w-3 shrink-0" aria-hidden="true" />
         <span className="text-muted-foreground">{t('admins.total.subscriptions')}:</span>
         <span dir="ltr" className="text-foreground" style={{ unicodeBidi: 'isolate' }}>
           {maximum != null ? `${total} / ${maximum}` : total}

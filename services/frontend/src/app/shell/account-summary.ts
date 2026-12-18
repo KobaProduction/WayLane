@@ -2,19 +2,19 @@ import type { AdminDetails } from '@/shared/api/generated'
 
 type EffectiveLimits = {
   dataLimit: number | null
-  maxUsers: number | null
+  maxSubscriptions: number | null
 }
 
 export const getEffectiveLimits = (admin: AdminDetails | null): EffectiveLimits => {
-  if (!admin) return { dataLimit: null, maxUsers: null }
+  if (!admin) return { dataLimit: null, maxSubscriptions: null }
   const overrides = admin.permission_overrides ?? null
   const roleLimits = admin.role?.limits ?? null
-  const maxUsersOverride = overrides?.max_users
-  const maxUsersRole = roleLimits?.max_users
-  const maxUsers = maxUsersOverride != null ? maxUsersOverride : maxUsersRole != null ? maxUsersRole : null
+  const maxSubscriptionsOverride = overrides?.max_users
+  const maxSubscriptionsRole = roleLimits?.max_users
+  const maxSubscriptions = maxSubscriptionsOverride != null ? maxSubscriptionsOverride : maxSubscriptionsRole != null ? maxSubscriptionsRole : null
   return {
     dataLimit: admin.data_limit ?? null,
-    maxUsers,
+    maxSubscriptions,
   }
 }
 

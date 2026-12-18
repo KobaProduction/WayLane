@@ -1405,7 +1405,7 @@
     "limitsAndFeatures": "限制与功能",
     "limitsHint": "留空以使用默认值。设置为 0 表示禁用。",
     "roleFormHint": "带范围的用户操作使用「无」、「自己的」或「全部」。其他操作为布尔开关。",
-    "scopedActionInfo": "选择权限范围：无表示拒绝访问，自己的仅限管理员自己的用户，全部表示完全访问。",
+    "scopedActionInfo": "请选择访问范围：“无”表示拒绝访问，“自己的”仅允许访问该管理员拥有的资源，“全部”允许访问权限范围内的所有资源。",
     "allowAll": "允许全部",
     "features": "功能",
     "access": "访问",
@@ -1419,10 +1419,12 @@
     "hwidModeDisabled": "已禁用",
     "hwidModeUseGlobal": "使用全局设置",
     "hwidModeOverride": "覆盖设置",
-    "hwidEnabledDescription": "将 HWID 注册和限制应用于由此角色创建或修改的用户。",
+    "hwidEnabledDescription": "对使用此角色创建或修改的订阅应用 HWID 注册和限制。",
     "empty": "暂无角色",
     "emptyDescription": "创建角色以为管理员分配精细的权限、限制、功能和访问限制。",
     "noSearchResults": "没有匹配的角色。",
+    "duplicateSuccess": "已复制角色「{{name}}」。",
+    "duplicateFailed": "无法复制角色「{{name}}」。",
     "createSuccess": "角色 «{{name}}» 创建成功",
     "editSuccess": "角色 «{{name}}» 更新成功",
     "deleteSuccess": "角色 «{{name}}» 已成功删除",
@@ -1435,11 +1437,11 @@
     "bulkDeletePartial": "{{count}} 个角色无法删除。",
     "bulkDeleteFailed": "删除所选角色失败。",
     "requireTemplateTitle": "需要模板",
-    "requireTemplateDescription": "强制使用此角色的管理员只能从模板创建或修改用户。",
+    "requireTemplateDescription": "仅允许使用此角色的管理员通过模板创建或修改订阅。",
     "allowedTemplates": "允许的模板",
     "allowedTemplatesDescription": "限制此角色可使用的模板。留空以允许全部。",
     "allowedGroups": "允许的分组",
-    "allowedGroupsDescription": "限制此角色可管理的用户组。留空以允许全部。",
+    "allowedGroupsDescription": "限制此角色可管理的订阅组。留空时允许管理所有订阅组。",
     "noTemplates": "没有可用模板",
     "noGroups": "没有可用分组",
     "names": {
@@ -1514,7 +1516,7 @@
       "cores": "核心",
       "hosts": "主机",
       "groups": "分组",
-      "templates": "用户模板",
+      "templates": "订阅模板",
       "client_templates": "客户端模板",
       "settings": "设置",
       "system": "系统",
@@ -1528,13 +1530,13 @@
       "all": "全部"
     },
     "limitFields": {
-      "max_users": "最大用户数",
+      "max_users": "最大订阅数",
       "data_limit_min": "最小流量限制",
       "data_limit_max": "最大流量限制",
       "expire_days_min": "最小到期天数",
       "expire_days_max": "最大到期天数",
-      "min_hwid_per_user": "每用户最少 HWID",
-      "max_hwid_per_user": "每用户最多 HWID",
+      "min_hwid_per_user": "每个订阅的最少 HWID 数",
+      "max_hwid_per_user": "每个订阅的最多 HWID 数",
       "on_hold_timeout_days_min": "最小挂起超时（天）",
       "on_hold_timeout_days_max": "最大挂起超时（天）"
     },
@@ -1544,18 +1546,18 @@
         "description": "当管理员达到流量限制后，拒绝其所有仪表板和 API 访问。"
       },
       "disconnectUsersWhenLimited": {
-        "title": "受限时断开用户",
-        "description": "当该管理员处于用量受限状态时，从节点中移除其用户。"
+        "title": "管理员达到用量上限时暂停订阅的 VPN 访问",
+        "description": "管理员的用量受限期间，暂停其订阅在节点上的 VPN 访问。"
       },
       "disconnectUsersWhenDisabled": {
-        "title": "禁用时断开用户",
-        "description": "当该管理员被禁用时，从节点中移除其用户。"
+        "title": "管理员被禁用时暂停订阅的 VPN 访问",
+        "description": "管理员账户被禁用期间，暂停其订阅在节点上的 VPN 访问。"
       }
     },
     "featureFields": {
       "can_use_reset_strategy": {
         "title": "使用重置策略",
-        "description": "允许此角色为用户设置流量重置策略。"
+        "description": "允许此角色设置订阅的流量上限重置策略。"
       },
       "can_use_next_plan": {
         "title": "使用下一计划",

@@ -1436,7 +1436,7 @@
     "limitsAndFeatures": "Limits & Features",
     "limitsHint": "Leave empty to inherit defaults. Set to 0 to disable.",
     "roleFormHint": "Scoped actions use none, own, or all. Other actions are boolean toggles.",
-    "scopedActionInfo": "Choose ownership scope: none denies access, own limits to the admin's own users, all grants full access.",
+    "scopedActionInfo": "Choose ownership scope: none denies access, own limits access to resources the administrator owns, and all grants access to all permitted resources.",
     "allowAll": "Allow all",
     "features": "Features",
     "access": "Access",
@@ -1450,10 +1450,12 @@
     "hwidModeDisabled": "Disabled",
     "hwidModeUseGlobal": "Use Global Settings",
     "hwidModeOverride": "Override Settings",
-    "hwidEnabledDescription": "Apply HWID registration and limits to users created or modified by this role.",
+    "hwidEnabledDescription": "Apply HWID registration and limits to subscriptions created or modified by this role.",
     "empty": "No roles",
     "emptyDescription": "Create a role to assign granular permissions, limits, features, and access restrictions to admins.",
     "noSearchResults": "No roles match your search.",
+    "duplicateSuccess": "Role «{{name}}» was duplicated.",
+    "duplicateFailed": "Could not duplicate role «{{name}}».",
     "createSuccess": "Role «{{name}}» has been created successfully",
     "editSuccess": "Role «{{name}}» has been updated successfully",
     "deleteSuccess": "Role «{{name}}» has been deleted successfully",
@@ -1466,11 +1468,11 @@
     "bulkDeletePartial": "{{count}} roles could not be deleted.",
     "bulkDeleteFailed": "Failed to delete selected roles.",
     "requireTemplateTitle": "Require template",
-    "requireTemplateDescription": "Force admins with this role to create or modify users only from a template.",
+    "requireTemplateDescription": "Require administrators with this role to create or modify subscriptions only from a template.",
     "allowedTemplates": "Allowed templates",
     "allowedTemplatesDescription": "Restrict templates this role can use. Leave empty to allow all.",
     "allowedGroups": "Allowed groups",
-    "allowedGroupsDescription": "Restrict user groups this role can manage. Leave empty to allow all.",
+    "allowedGroupsDescription": "Restrict the subscription groups this role can manage. Leave empty to allow all groups.",
     "noTemplates": "No templates available",
     "noGroups": "No groups available",
     "names": {
@@ -1545,7 +1547,7 @@
       "cores": "Cores",
       "hosts": "Hosts",
       "groups": "Groups",
-      "templates": "User templates",
+      "templates": "Subscription templates",
       "client_templates": "Client templates",
       "settings": "Settings",
       "system": "System",
@@ -1559,13 +1561,13 @@
       "all": "All"
     },
     "limitFields": {
-      "max_users": "Max users",
+      "max_users": "Max subscriptions",
       "data_limit_min": "Min data limit",
       "data_limit_max": "Max data limit",
       "expire_days_min": "Min expire days",
       "expire_days_max": "Max expire days",
-      "min_hwid_per_user": "Min HWIDs per user",
-      "max_hwid_per_user": "Max HWIDs per user",
+      "min_hwid_per_user": "Min HWIDs per subscription",
+      "max_hwid_per_user": "Max HWIDs per subscription",
       "on_hold_timeout_days_min": "Min On-Hold timeout (days)",
       "on_hold_timeout_days_max": "Max On-Hold timeout (days)"
     },
@@ -1575,18 +1577,18 @@
         "description": "Deny all dashboard and API access after an admin reaches their data limit."
       },
       "disconnectUsersWhenLimited": {
-        "title": "Disconnect users when limited",
-        "description": "Remove this admin's users from nodes while the admin is usage-limited."
+        "title": "Suspend subscription VPN access at the administrator's usage limit",
+        "description": "Suspend VPN access for this administrator's subscriptions on nodes while the administrator is usage-limited."
       },
       "disconnectUsersWhenDisabled": {
-        "title": "Disconnect users when disabled",
-        "description": "Remove this admin's users from nodes while the admin is disabled."
+        "title": "Suspend subscription VPN access when the administrator is disabled",
+        "description": "Suspend VPN access for this administrator's subscriptions on nodes while the administrator is disabled."
       }
     },
     "featureFields": {
       "can_use_reset_strategy": {
         "title": "Use reset strategy",
-        "description": "Allow this role to set the data-limit reset strategy on users."
+        "description": "Allow this role to set the data-limit reset strategy for subscriptions."
       },
       "can_use_next_plan": {
         "title": "Use next plan",

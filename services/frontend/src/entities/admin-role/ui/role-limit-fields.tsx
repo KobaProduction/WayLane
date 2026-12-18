@@ -79,7 +79,7 @@ export function RoleLimitFields<T extends FieldValues>({ control, path, inherit 
 
   const renderLimit = (key: RoleLimitField) => {
     const label = key === 'max_users'
-      ? t('adminRoles.limitFields.max_users', { defaultValue: 'Max users' })
+      ? t('adminRoles.limitFields.max_users', { defaultValue: 'Max subscriptions' })
       : t(`adminRoles.limitFields.${key}`)
     return (
       <FormField
