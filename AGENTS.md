@@ -86,6 +86,18 @@ deployments under this auto-deploy policy. Pushing does **not** authorize
 manual Dependency/Node redeployments, independent production migrations,
 Node enrollment or traffic cutover.
 
+If the operator explicitly wants the Node/Agent Linux checks to run on
+GitHub rather than using WSL, set `WAYLANE_LINUX_MAIN_CI=1` for one ordinary
+native Windows push. The hook accepts only a single fast-forward update of
+the existing `main` on canonical WayLane `origin`, with real matching Go
+changes and unchanged workflow and runtime verification files. It still runs
+local Backend, Frontend and layout checks. The unchanged GitHub Node workflow
+runs stock Node and Agent Linux checks for that exact main push. Configured
+DEV autodeploy may start before CI concludes; report any failed or pending
+check rather than calling the release green. This mode does not apply to
+tags, other refs, non-fast-forward updates or manual deployment. Without the
+explicit flag, the regular pre-push checks are unchanged.
+
 ## Agent -> Node -> Core architecture
 
 The installation has exactly two outer Compose services: one-shot privileged

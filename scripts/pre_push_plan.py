@@ -23,6 +23,9 @@ VERIFY = {
 }
 COMMIT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 POLICY_FILES = {"scripts/pre_push_plan.py", "scripts/test_pre_push_plan.py"}
+MAIN_CI_ORIGIN = "https://github.com/KobaProduction/WayLane.git"
+MAIN_REF = "refs/heads/main"
+NODE_WORKFLOW = ".github/workflows/node.yml"
 
 
 def git(root, *args, check=True):
@@ -119,6 +122,63 @@ def push_plan(root, incoming):
     return dict(plan)
 
 
+def canonical_remote(root):
+    expected = [MAIN_CI_ORIGIN.encode("ascii")]
+    push = git(root, "remote", "get-url", "--push", "--all", "origin").stdout.splitlines()
+    read = git(root, "ls-remote", "--get-url", MAIN_CI_ORIGIN).stdout.splitlines()
+    if push != expected or read != expected or git(root, "replace", "--list").stdout:
+        raise ValueError("Windows main CI requires the canonical origin and original Git objects")
+
+
+def remote_main(root):
+    result = subprocess.run(
+        ["git", "ls-remote", "--exit-code", "--refs", MAIN_CI_ORIGIN, MAIN_REF],
+        cwd=root, env={**git_env(), "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "Never"},
+        capture_output=True, timeout=30, check=True,
+    )
+    fields = result.stdout.decode("ascii").split()
+    if len(fields) != 2 or fields[1] != MAIN_REF or not COMMIT_ID.fullmatch(fields[0]):
+        raise ValueError("Unable to verify current GitHub main")
+    return fields[0]
+
+
+def check_main_node_workflow(root, old, target, paths):
+    forbidden = (".github/workflows/", "deploy/", "services/agent/", "services/node/scripts/")
+    if not paths or any(item.casefold().startswith(forbidden) for item in paths):
+        raise ValueError("Windows main CI does not allow workflow, rollout, Agent or Node gate changes")
+    before = git(root, "show", f"{old}:{NODE_WORKFLOW}").stdout.decode("utf-8")
+    after = git(root, "show", f"{target}:{NODE_WORKFLOW}").stdout.decode("utf-8")
+    if before != after or "    branches: [main, development, migration/waylane-monorepo]" not in after:
+        raise ValueError("The unchanged Node workflow must run for pushes to main")
+    if "runs-on: ubuntu-latest" not in after or "name: Verify stable Agent source" not in after:
+        raise ValueError("The stock Node and Agent Linux checks must remain in GitHub CI")
+    patterns = workflow_push_paths(after)
+    if not any(item.startswith("services/node/") and item.endswith(".go") and included(item, patterns)
+               for item in paths):
+        raise ValueError("Windows main CI requires a real Node Go change matching the Node workflow")
+
+
+def windows_main_ci_plan(root, incoming, remote, url):
+    if sys.platform != "win32" or remote != "origin" or url != MAIN_CI_ORIGIN:
+        raise ValueError("Windows main CI is limited to Windows and the canonical WayLane origin")
+    rows = list(incoming)
+    if len(rows) != 1 or len(rows[0].split()) != 4:
+        raise ValueError("Windows main CI requires exactly one update to existing main")
+    local, sha, ref, old = rows[0].split()
+    if (local == "(delete)" or ref != MAIN_REF or old == sha or
+            any(not COMMIT_ID.fullmatch(value) or not value.strip("0") for value in (old, sha))):
+        raise ValueError("Windows main CI does not allow tags, new refs, deletion or a no-op")
+    canonical_remote(root)
+    if remote_main(root) != old:
+        raise ValueError("GitHub main changed; re-review the candidate")
+    if commit(root, sha).stdout.decode("ascii").strip() != sha or git(
+        root, "merge-base", "--is-ancestor", old, sha, check=False,
+    ).returncode:
+        raise ValueError("Windows main CI requires an exact fast-forward commit")
+    check_main_node_workflow(root, old, sha, files_between(root, old, sha))
+    return {sha: push_plan(root, rows)[sha] - {"node", "agent"}}
+
+
 def is_clean_target(root, revision):
     return (git(root, "rev-parse", "HEAD").stdout.decode("ascii").strip() == revision
             and not git(root, "status", "--porcelain").stdout)
@@ -157,15 +217,26 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("shell", help="absolute path to the calling Git Bash executable")
     parser.add_argument("--plan-only", action="store_true", help="inspect affected checks without running them")
+    parser.add_argument("--windows-main-linux-ci", action="store_true")
+    parser.add_argument("--remote")
+    parser.add_argument("--url")
     args = parser.parse_args()
     root = Path.cwd()
     try:
-        for revision, checks in push_plan(root, sys.stdin).items():
+        if args.windows_main_linux_ci:
+            plan = windows_main_ci_plan(root, sys.stdin, args.remote, args.url)
+            print("[pre-push] Explicit Windows main: Node and Agent use the unchanged GitHub Linux checks "
+                  "on this exact SHA after push. DEV may start before those checks finish.", flush=True)
+        else:
+            if args.remote is not None or args.url is not None:
+                raise ValueError("Remote arguments require the explicit Windows main CI mode")
+            plan = push_plan(root, sys.stdin)
+        for revision, checks in plan.items():
             if args.plan_only:
                 print(revision, ",".join(sorted(checks)))
             else:
                 verify_tree(root, revision, checks, args.shell)
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"Pre-push refused: {error}\n")
 
 
