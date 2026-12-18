@@ -20,6 +20,7 @@ import { useBlazeCommands } from '../blaze-editor-commands'
 import { blazePresetQuery, blazeSectionQuery, type BlazePresetIntent } from './blaze-route-query'
 import type { NativePresetWorkspace, NativePresetAttachPreview } from '../blaze-preset-workspace'
 import type { NativeDnsSnapshot, NativeRulesSnapshot, NativeAntiDpiOverview, NativeInboundSnapshot, NativeRoutingGraph } from './runtime-snapshots'
+import { canReplaceBlazeDraft, isBlazeRevisionMismatch } from './revision-conflict'
 
 type Saved = {
   id: string
@@ -97,10 +98,11 @@ function useSavedBlazeState() {
   const [previewing, setPreviewing] = useState(false)
   const nameTouched = useRef(false)
   const [applying, setApplying] = useState(false)
+  const [revisionConflict, setRevisionConflict] = useState(false)
   return {
     saved, setSaved, loading, setLoading, loadError, setLoadError, editorDirty, setEditorDirty, nameDraft, setNameDraft,
     savingDocument, setSavingDocument, changes, setChanges, visualPreview, setVisualPreview, previewing, setPreviewing,
-    nameTouched, applying, setApplying,
+    nameTouched, applying, setApplying, revisionConflict, setRevisionConflict,
   }
 }
 
@@ -207,9 +209,15 @@ function applyVisualPreview(state: BlazeDomain, preview: DocumentPreview, nextCh
 type PreviewChanges = (next: BlazeDocumentChanges, failureKey?: string) => Promise<boolean>
 const errorStatus = (reason: unknown) => (reason as { status?: number }).status
 
+function handleBlazePreviewFailure(state: BlazeDomain, reason: unknown, failureKey: string): false {
+  if (isBlazeRevisionMismatch(reason)) state.setRevisionConflict(true)
+  toast.error(state.tr(visualPreviewError(reason, failureKey)))
+  return false
+}
+
 async function previewBlazeChanges(state: BlazeDomain, nextChanges: BlazeDocumentChanges, failureKey: string): Promise<boolean> {
   const { saved, canEdit, previewing, protectedJsonDirty, tr, url, setPreviewing } = state
-  if (!saved || !canEdit || previewing) return false
+  if (!saved || !canEdit || previewing || state.revisionConflict) return false
   if (protectedJsonDirty) {
     toast.error(tr('draftJsonConflict'))
     return false
@@ -223,8 +231,7 @@ async function previewBlazeChanges(state: BlazeDomain, nextChanges: BlazeDocumen
     applyVisualPreview(state, preview, nextChanges)
     return true
   } catch (reason) {
-    toast.error(tr(visualPreviewError(reason, failureKey)))
-    return false
+    return handleBlazePreviewFailure(state, reason, failureKey)
   } finally { setPreviewing(false) }
 }
 
@@ -235,16 +242,22 @@ function visualPreviewError(reason: unknown, key: string) {
 }
 
 function useNativeBlazePreview(state: BlazeDomain) {
-  const { saved, canEdit, previewing, protectedJsonDirty, url, tr } = state
+  const { saved, canEdit, previewing, protectedJsonDirty, url, tr, revisionConflict } = state
   return useCallback((next: BlazeDocumentChanges, key = 'nativeError') => previewBlazeChanges(state, next, key),
-    [saved, canEdit, previewing, protectedJsonDirty, url, tr])
+    [saved, canEdit, previewing, protectedJsonDirty, url, tr, revisionConflict])
 }
 
 type PresetAttachment = Extract<BlazePresetBindingChange, { operation: 'preset_binding_attach' }>
 
+function reportPresetAttachmentFailure(state: BlazeDomain, reason: unknown): null {
+  if (isBlazeRevisionMismatch(reason)) state.setRevisionConflict(true)
+  toast.error(state.tr(errorStatus(reason) === 409 ? 'presetConflict' : 'presetPreviewRejected'))
+  return null
+}
+
 async function fetchPresetAttachment(state: BlazeDomain, change: PresetAttachment): Promise<NativePresetAttachPreview | null> {
-  const { saved, canEdit, previewing, protectedJsonDirty, url, changes, tr, setPreviewing } = state
-  if (!saved || !canEdit || previewing || protectedJsonDirty) return null
+  const { saved, canEdit, previewing, protectedJsonDirty, url, changes, setPreviewing } = state
+  if (!saved || !canEdit || previewing || protectedJsonDirty || state.revisionConflict) return null
   setPreviewing(true)
   try {
     const result = await $fetch<{ preset_preview: NativePresetAttachPreview | null }>(
@@ -255,9 +268,7 @@ async function fetchPresetAttachment(state: BlazeDomain, change: PresetAttachmen
       })
     return result.preset_preview
   } catch (reason) {
-    toast.error((reason as { status?: number }).status === 409
-      ? tr('presetConflict') : tr('presetPreviewRejected'))
-    return null
+    return reportPresetAttachmentFailure(state, reason)
   } finally { setPreviewing(false) }
 }
 
@@ -331,7 +342,7 @@ function discardBlazeDocument(state: BlazeDomain) {
 async function checkBlazeDocument(state: BlazeDomain, showFieldError: (reason: unknown) => void) {
   const { saved, canEdit, protectedEntries, protectedBase, previewing, savingDocument, editorDirty,
     setPreviewing, url, changes, setChecked, tr } = state
-  if (!saved || !canEdit || !protectedEntries || protectedBase?.revision !== saved.revision ||
+  if (!saved || !canEdit || state.revisionConflict || !protectedEntries || protectedBase?.revision !== saved.revision ||
     previewing || savingDocument || editorDirty) return
   setPreviewing(true)
   try {
@@ -342,6 +353,7 @@ async function checkBlazeDocument(state: BlazeDomain, showFieldError: (reason: u
     return true
   } catch (reason) {
     showFieldError(reason)
+    if (isBlazeRevisionMismatch(reason)) state.setRevisionConflict(true)
     toast.error((reason as { status?: number }).status === 409 ? tr('nativeConflict') : tr('checkRejected'))
   } finally { setPreviewing(false) }
 }
@@ -360,9 +372,9 @@ function selectBlazeSection(state: BlazeDomain, changeTab: BlazeRoutes['changeTa
   return selectTab
 }
 
-function resetAfterSave(state: BlazeDomain, saved: Saved, updated: Saved) {
+function replaceBlazeDraft(state: BlazeDomain, updated: Saved) {
   const { nameTouched, setChanges, setChecked, setProtectedOriginal, setProtectedBase, setProtectedDraft,
-    setVisualPreview, setSaved, setNameDraft, tr } = state
+    setVisualPreview, setSaved, setNameDraft, setRevisionConflict, setIssue, setShowDiff } = state
   nameTouched.current = false
   setChanges(EMPTY_BLAZE_DOCUMENT_CHANGES)
   setChecked(null)
@@ -370,9 +382,26 @@ function resetAfterSave(state: BlazeDomain, saved: Saved, updated: Saved) {
   setProtectedBase(null)
   setProtectedDraft(emptyProjection)
   setVisualPreview(null)
-  setSaved({ ...saved, ...updated })
+  setSaved(updated)
   setNameDraft(updated.name)
-  toast.success(tr('documentSaved'))
+  setRevisionConflict(false)
+  setIssue(null)
+  setShowDiff(false)
+}
+
+async function replaceConflictedBlazeDraft(state: BlazeDomain): Promise<boolean> {
+  const { saved, revisionConflict, canEdit, loading, savingDocument, applying, url, tr, setLoading } = state
+  if (!saved || !revisionConflict || !canEdit || loading || savingDocument || applying) return false
+  setLoading(true)
+  try {
+    const current = await $fetch<Saved>(url, { retry: 0 })
+    if (!canReplaceBlazeDraft(saved, current)) throw Error('Expected a newer revision of the same editor document')
+    replaceBlazeDraft(state, current)
+    return true
+  } catch {
+    toast.error(tr('reloadConflictFailed'))
+    return false
+  } finally { setLoading(false) }
 }
 
 function validBlazeSaveFields(state: BlazeDomain, saved: Saved) {
@@ -388,21 +417,24 @@ function validBlazeSaveFields(state: BlazeDomain, saved: Saved) {
 function saveBlazeRequest(state: BlazeDomain, saved: Saved) {
   const { creating, url, nameDirty, nameDraft, changes, protectedJsonDirty, protectedEntries } = state
   return $fetch<Saved>(url + '/editor-document', {
-    method: creating ? 'POST' : 'PUT',
+    method: creating ? 'POST' : 'PUT', retry: 0,
     body: blazeEditorDocumentPayload(saved.revision, nameDirty ? nameDraft.trim() : null, changes, protectedJsonDirty ? protectedEntries : null),
   })
 }
 
 async function saveBlazeDocument(state: BlazeDomain, showFieldError: (reason: unknown) => void) {
   const { saved, dirty, canEdit, editorDirty, savingDocument, previewing, applying, setSavingDocument, tr } = state
-  if (!saved || !dirty || !canEdit || editorDirty || savingDocument || previewing || applying) return
+  if (!saved || !dirty || !canEdit || state.revisionConflict || editorDirty || savingDocument || previewing || applying) return
   if (!validBlazeSaveFields(state, saved)) return
   setSavingDocument(true)
   try {
-    resetAfterSave(state, saved, await saveBlazeRequest(state, saved))
+    replaceBlazeDraft(state, { ...saved, ...await saveBlazeRequest(state, saved) })
+    toast.success(tr('documentSaved'))
   } catch (reason) {
     showFieldError(reason)
-    toast.error(tr(errorStatus(reason) === 409 ? 'nativeConflict' : 'nativeError'))
+    const stale = isBlazeRevisionMismatch(reason)
+    if (stale) state.setRevisionConflict(true)
+    toast.error(tr(stale ? 'nativeConflict' : 'nativeError'))
   } finally { setSavingDocument(false) }
 }
 
@@ -425,14 +457,15 @@ function useBlazeSessionCommands(state: BlazeDomain, preview: PreviewChanges) {
   const selectTab = selectBlazeSection(state, routes.changeTab, checkProtectedDocument)
   return { ...routes, ...protectedCommands, checkProtectedDocument, selectTab,
     saveDocument: () => saveBlazeDocument(state, showFieldError), discardDocument: () => discardBlazeDocument(state),
-    restoreVersion: openBlazeHistoryVersion(state, preview, selectTab) }
+    restoreVersion: openBlazeHistoryVersion(state, preview, selectTab),
+    replaceConflictedDraft: () => replaceConflictedBlazeDraft(state) }
 }
 
 function useBlazeCommandPalette(state: BlazeDomain, commands: ReturnType<typeof useBlazeSessionCommands>) {
-  const { editorDirty, savingDocument, previewing, loading, loadError, applying, dirty, canReadNodes } = state
+  const { editorDirty, savingDocument, previewing, loading, loadError, applying, dirty, canReadNodes, revisionConflict } = state
   const { selectTab, discardDocument } = commands
   useLayoutEffect(() => {
-    const blocked = editorDirty || savingDocument || previewing || loading || loadError !== null || applying
+    const blocked = editorDirty || savingDocument || previewing || loading || loadError !== null || applying || revisionConflict
     useBlazeCommands.setState({ current: {
       select: selectTab, discard: discardDocument, blocked, canDiscard: dirty && !blocked, canReadNodes,
     } })
@@ -477,7 +510,7 @@ function useBlazeEntryStages(state: BlazeDomain, previewDocumentChanges: Preview
 }
 
 function useBlazePolicyStages(state: BlazeDomain, previewDocumentChanges: PreviewChanges) {
-  const { changes, saved, canEdit, previewing, protectedJsonDirty, url, tr } = state
+  const { changes, saved, canEdit, previewing, protectedJsonDirty, url, tr, revisionConflict } = state
   const stageRule = useCallback((change: BlazeRuleChange) =>
     previewDocumentChanges(stageBlazeRule(changes, change)), [previewDocumentChanges, changes])
   const stageDns = useCallback((change: BlazeDnsChange) =>
@@ -487,7 +520,7 @@ function useBlazePolicyStages(state: BlazeDomain, previewDocumentChanges: Previe
   const stagePresetBinding = useCallback((change: BlazePresetBindingChange) =>
     previewDocumentChanges(stageBlazePresetBinding(changes, change), 'presetPreviewRejected'), [previewDocumentChanges, changes])
   const previewPresetBinding = useCallback((change: PresetAttachment) => fetchPresetAttachment(state, change),
-    [saved, canEdit, previewing, protectedJsonDirty, url, changes, tr])
+    [saved, canEdit, previewing, protectedJsonDirty, url, changes, tr, revisionConflict])
   return { stageRule, stageDns, stageAntiDpi, stagePresetBinding, previewPresetBinding }
 }
 

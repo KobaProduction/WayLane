@@ -1,4 +1,5 @@
-import type { ComponentProps } from 'react'
+import { useState, type ComponentProps } from 'react'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/shared/ui/alert-dialog'
 import { CoreDocumentHeader } from '../shell/core-document-header'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
@@ -28,7 +29,7 @@ function BlazeEditorHeader({ state }: { state: BlazeEditorState }) {
   const { t, tr, navigate, nameDraft, canEdit, savingDocument, saved, creating, nameTouched, setNameDraft } = state
   return <CoreDocumentHeader engine="BlazeCore" back={() => navigate('/nodes/cores?engine=blazecore')}>
     <Input aria-label={t('coreConfigModal.namePlaceholder')} className="h-10 font-medium" value={nameDraft} maxLength={128}
-      disabled={!canEdit || savingDocument || !saved} placeholder={creating ? t('coreConfigModal.namePlaceholder') : saved?.name || tr('pageFallbackName')}
+      disabled={savingDocument || !saved || (!canEdit && !state.revisionConflict)} readOnly={state.revisionConflict} placeholder={creating ? t('coreConfigModal.namePlaceholder') : saved?.name || tr('pageFallbackName')}
       onChange={event => { nameTouched.current = event.target.value !== saved?.name; setNameDraft(event.target.value) }} />
   </CoreDocumentHeader>
 }
@@ -43,6 +44,31 @@ const sectionHeaders: Record<BlazeCoreSection, { title: string; description: str
     assignments: { title: 'coreEditor.blaze.assignments', description: 'coreEditor.blaze.assignmentsHint' },
   }
 
+
+function BlazeRevisionWarning({ state }: { state: BlazeEditorState }) {
+  const { t, tr, loading, revisionConflict, replaceConflictedDraft } = state
+  const [dialog, setDialog] = useState(false)
+  if (!revisionConflict) return null
+  return <div role="alert" data-testid="blaze-revision-conflict" className="space-y-2 rounded border border-destructive/40 p-3">
+    <p>{t('coreEditor.session.serverChanged')}</p>
+    <AlertDialog open={dialog} onOpenChange={open => { if (!loading) setDialog(open) }}>
+      <AlertDialogTrigger asChild><Button type="button" variant="outline" size="sm">{tr('reloadConflict')}</Button></AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{tr('reloadConflict')}</AlertDialogTitle>
+          <AlertDialogDescription>{tr('reloadConflictConfirm')}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={loading}>{t('cancel')}</AlertDialogCancel>
+          <AlertDialogAction disabled={loading} onClick={event => {
+            event.preventDefault()
+            void replaceConflictedDraft().then(loaded => { if (loaded) setDialog(false) })
+          }}>{tr('reloadConflict')}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  </div>
+}
 
 function BlazeDraftFeedback({ state }: { state: BlazeEditorState }) {
   const { tr, loadError, load, loading, saved, tab, stagedDirty, protectedJsonDirty, protectedOriginal, protectedBase, protectedText,
@@ -186,12 +212,13 @@ function BlazeEditorBody({ state }: { state: BlazeEditorState }) {
 
 export default function BlazeCoreEditorAdapter({ documentId, renderAssignments }: BlazeCoreEditorAdapterProps & { documentId: string }) {
   const state = useBlazeEditorState(documentId, renderAssignments)
+  const draft = state.revisionConflict ? { ...state, canEdit: false, canApply: false } : state
   const { t, tab, selectTab, editorDirty, loading, savingDocument, previewing, lastVisualTab, canReadNodes, history, canEdit, load,
     creating, coreId, saved, nameDraft, dirty, navigationDirty, applying, protectedJsonDirty, protectedEntries, protectedBase,
     saveDocument, discardDocument, navigate, restoreVersion } = state
   const currentHeader = sectionHeaders[tab]
   return <>
-    <CoreEditorWorkspace header={<BlazeEditorHeader state={state} />}
+    <CoreEditorWorkspace header={<BlazeEditorHeader state={draft} />}
       sectionHeader={<PageHeader title={currentHeader.title} description={currentHeader.description}
         className="flex-wrap gap-x-3 gap-y-2 py-2.5 sm:gap-4 sm:py-4 md:pt-6" />}
       tabs={<CoreEditorSectionTabs
@@ -205,11 +232,11 @@ export default function BlazeCoreEditorAdapter({ documentId, renderAssignments }
           disabled: editorDirty && item.id !== tab,
         }))}
       />}
-      main={<BlazeEditorBody state={state} />}
+      main={<><BlazeRevisionWarning state={state} /><BlazeEditorBody state={draft} /></>}
       session={{
         ...history,
         reload: canEdit ? load : undefined,
-        openVersion: canEdit ? restoreVersion : undefined,
+        openVersion: draft.canEdit ? restoreVersion : undefined,
         engine: 'blazecore',
         documentId: creating ? null : coreId,
         saveLabel: creating ? t('create') : undefined,
@@ -219,7 +246,7 @@ export default function BlazeCoreEditorAdapter({ documentId, renderAssignments }
         navigationDirty,
         blockInDocumentNavigation: editorDirty,
         saving: savingDocument || applying,
-        canSave: canEdit && !!nameDraft.trim() && dirty && !editorDirty && !previewing && (!protectedJsonDirty ||
+        canSave: draft.canEdit && !!nameDraft.trim() && dirty && !editorDirty && !previewing && (!protectedJsonDirty ||
           (!!protectedEntries && protectedBase?.revision === saved?.revision)),
         onSave: () => { void saveDocument() },
         onDiscard: discardDocument,

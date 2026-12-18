@@ -32,7 +32,34 @@ const proposal = {
 }
 const approvalPath = '/api/management-approvals/' + proposal.proposal_id
 
-async function fixture(admin, { capabilityStatus = 200, failManagementAsset = false, approvalReceipt } = {}) {
+const blazeId = '93b1f024-0e22-4367-8901-d4c2ed44f2bd'
+const blazePath = '/api/core-configurations/blazecore/' + blazeId
+
+function blazeResponse(route, serverState, pathname) {
+  const request = route.request()
+  if (pathname === blazePath + '/editor-document' && request.method() === 'PUT') {
+    const body = request.postDataJSON()
+    serverState.attempts.push(body)
+    if (serverState.document.revision !== body.expected_revision) {
+      return route.fulfill({ status: 409, json: { detail: 'Saved configuration changed; reload editor before saving' } })
+    }
+    serverState.document = { ...serverState.document, revision: body.expected_revision + 1, name: body.name }
+    return route.fulfill({ json: serverState.document })
+  }
+  if (request.method() !== 'GET') return route.abort()
+  if (pathname === blazePath) {
+    serverState.reads++
+    if (serverState.failRead) return route.fulfill({ status: 503, json: { detail: 'Synthetic read outage' } })
+    return route.fulfill({ json: serverState.document })
+  }
+  if (pathname === blazePath + '/inbounds') {
+    return route.fulfill({ json: { revision: serverState.document.revision,
+      proxies: [], xhttp: [], wireguard: [], wireguard_peers: [], reality: [], tls: [] } })
+  }
+  return route.fulfill({ json: {} })
+}
+
+async function fixture(admin, { capabilityStatus = 200, failManagementAsset = false, approvalReceipt, blaze } = {}) {
   const page = await browser.newPage({ locale: 'en-US', serviceWorkers: 'block' })
   page.setDefaultTimeout(20000)
   const reads = new Set()
@@ -54,6 +81,7 @@ async function fixture(admin, { capabilityStatus = 200, failManagementAsset = fa
       if (failManagementAsset && managementAssets.includes(name)) return route.fulfill({ status: 404 })
     }
     if (pathname === '/api/telemetry/browser' && req.method() === 'POST') return route.fulfill({ status: 204 })
+    if (blaze && (pathname === blazePath || pathname.startsWith(blazePath + '/'))) return blazeResponse(route, blaze, pathname)
     if (approvalReceipt && pathname === approvalPath + '/decision' && req.method() === 'POST') {
       approvalReceipt.sent.push(req.postDataJSON())
       approvalReceipt.confirmation = req.headers()['x-waylane-approval']
@@ -130,6 +158,59 @@ async function lostApprovalReceipt() {
   await page.close()
 }
 
+async function competingBlazeWriters() {
+  const blaze = {
+    document: { id: blazeId, name: 'Initial synthetic configuration', revision: 6, editor_format: 'json-v1',
+      native_summary: { listener_count: 0, names: [] } },
+    reads: 0, attempts: [], failRead: false,
+  }
+  const a = (await fixture(owner, { blaze })).page
+  const b = (await fixture(owner, { blaze })).page
+  const path = app('/nodes/cores/' + blazeId + '?engine=blazecore')
+  const name = page => page.getByRole('textbox', { name: title('coreConfigModal.namePlaceholder'), exact: true })
+  const save = page => page.getByRole('button', { name: title('save'), exact: true })
+  await a.goto(path)
+  await b.goto(path)
+  await name(a).fill('Unsaved local draft A')
+  await name(b).fill('Saved from independent tab B')
+  await save(b).click()
+  await b.getByText(title('coreEditor.blaze.documentSaved'), { exact: true }).waitFor()
+  await save(a).click()
+  const warning = a.getByTestId('blaze-revision-conflict')
+  await warning.waitFor()
+  assert.equal(await name(a).inputValue(), 'Unsaved local draft A')
+  assert.equal(await save(a).isDisabled(), true)
+  assert.equal(blaze.document.name, 'Saved from independent tab B')
+
+  const loadLabel = title('coreEditor.blaze.reloadConflict')
+  const open = warning.getByRole('button', { name: loadLabel, exact: true })
+  const dialog = a.getByRole('alertdialog')
+  const load = dialog.getByRole('button', { name: loadLabel, exact: true })
+  const cancel = dialog.getByRole('button', { name: title('cancel'), exact: true })
+  const readsAfterConflict = blaze.reads
+  await open.click()
+  await cancel.click()
+  assert.equal(blaze.reads, readsAfterConflict, 'cancel should not request or discard the draft')
+  blaze.failRead = true
+  await open.click()
+  await load.click()
+  await a.getByText(title('coreEditor.blaze.reloadConflictFailed'), { exact: true }).waitFor()
+  await cancel.click()
+  assert.equal(await name(a).inputValue(), 'Unsaved local draft A', 'an unsuccessful read must retain the draft')
+  assert.equal(await save(a).isDisabled(), true)
+  blaze.failRead = false
+  await open.click()
+  await load.click()
+  await warning.waitFor({ state: 'hidden' })
+  assert.equal(await name(a).inputValue(), 'Saved from independent tab B')
+  assert.deepEqual(blaze.attempts.map(({ expected_revision, name: value }) => [expected_revision, value]), [
+    [6, 'Saved from independent tab B'], [6, 'Unsaved local draft A'],
+  ])
+  assert.equal(blaze.document.revision, 7, 'reading and discarding a draft cannot apply another revision')
+  await a.close()
+  await b.close()
+}
+
 async function singleChunkRecovery() {
   const { page, documents } = await fixture(owner, { failManagementAsset: true })
   await page.goto(app('/nodes/cores/approvals'))
@@ -147,8 +228,9 @@ try {
   await editorIsolation()
   await sessionAndRouteContract()
   await lostApprovalReceipt()
+  await competingBlazeWriters()
   await singleChunkRecovery()
-  console.log('PASS production SPA: lazy editor, mounted route guard, current-session 401 vs 403, one-shot approval receipt, one stale-chunk reload')
+  console.log('PASS production SPA: lazy editor, mounted route guard, current-session 401 vs 403, one-shot approval receipt, BlazeCore two-tab conflict, one stale-chunk reload')
 } finally {
   await browser?.close()
   await new Promise((resolve, reject) => server.httpServer.close(error => error ? reject(error) : resolve()))
