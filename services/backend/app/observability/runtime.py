@@ -13,7 +13,7 @@ import threading
 from contextlib import ExitStack
 from urllib.parse import urlparse
 
-from app.observability.operations import _EVENTS, LOGGER_NAME, emit, safe_fields
+from app.observability.operations import _EVENTS, LOGGER_NAME, emit, safe_fields, set_operation_sink
 
 logger = logging.getLogger(__name__)
 
@@ -207,6 +207,7 @@ def configure_direct_otlp(app=None):
         _attach_log_handlers(state[3], state[4])
         _telemetry = state
         _bind_app_provider(app, state[0])
+        set_operation_sink(emit_operation_record)
         partial_start.pop_all()
         logger.info("otel.started")
         emit("backend.telemetry.ready", schema_version=1)
@@ -219,6 +220,7 @@ def flush_and_shutdown_direct_otlp(app=None):
         if app is not None:
             app.state.direct_otlp_tracer_provider = None
         state, _telemetry = _telemetry, None
+        set_operation_sink(None)
         if state is None:
             return
         traces, backend_logs, frontend_logs, backend_handler, frontend_handler = state

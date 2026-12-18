@@ -5,9 +5,11 @@ exported. Node references are derived from canonical infrastructure UUIDs.
 """
 import hashlib
 import logging
+from collections.abc import Callable
 from uuid import UUID
 
 LOGGER_NAME = "waylane.operations"
+_sink: Callable[[logging.LogRecord], None] | None = None
 _STATES = frozenset({"pending", "running", "stopped", "error", "requires_restart", "unconfigured", "unknown"})
 _EVENTS = {
     "backend.telemetry.ready": {"schema_version": int},
@@ -56,14 +58,21 @@ def event_record(event: str, *, node_uuid: str | None = None, **fields) -> loggi
     return record
 
 
-def emit(event: str, *, node_uuid: str | None = None, **fields) -> None:
-    """Best-effort export via the existing bounded OTLP log processor."""
-    try:
-        from app.observability.runtime import emit_operation_record
+def set_operation_sink(sink: Callable[[logging.LogRecord], None] | None) -> None:
+    """Bind the runtime-owned sink for this process's active telemetry lifecycle."""
+    global _sink
+    _sink = sink
 
+
+def emit(event: str, *, node_uuid: str | None = None, **fields) -> None:
+    """Best-effort export; operational callers don't import or own the exporter."""
+    sink = _sink
+    if sink is None:
+        return
+    try:
         record = event_record(event, node_uuid=node_uuid, **fields)
         if record is not None:
-            emit_operation_record(record)
+            sink(record)
     except Exception:
         # Observability must not change admission, WSS or accounting outcomes.
         return

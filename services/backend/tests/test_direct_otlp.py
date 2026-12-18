@@ -14,6 +14,21 @@ from app.observability import runtime
 from app.routers import browser_telemetry
 
 
+def test_operation_events_use_only_the_bound_sanitized_sink():
+    from app.observability.operations import emit, set_operation_sink
+
+    events = []
+    set_operation_sink(events.append)
+    try:
+        emit("node.heartbeat", xray_supported=True, unrelated="ignored")
+        emit("unlisted.event")
+    finally:
+        set_operation_sink(None)
+    emit("node.heartbeat", xray_supported=False)
+    assert len(events) == 1 and events[0].xray_supported is True
+    assert not hasattr(events[0], "unrelated")
+
+
 def test_browser_diagnostics_are_structurally_bounded():
     from pydantic import ValidationError
 
