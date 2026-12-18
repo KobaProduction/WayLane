@@ -65,6 +65,7 @@ async def test_settings_route_retains_auth_guard_projection_and_after_commit_ord
         async with sessions() as session:
             current = (await session.execute(select(Settings))).scalar_one()
             assert current.general["on_hold_timeout_action"] == "disable"
+            assert current.general["default_method"] == "aes-256-gcm"
             assert current.general["xray_usage_billing_enabled"] is True
             assert current.general["blazecore_usage_billing_enabled"] is True
             assert current.subscription["custom_variables"] == variables
@@ -90,7 +91,8 @@ async def test_settings_route_retains_auth_guard_projection_and_after_commit_ord
                 notification_enable={},
                 subscription={"rules": [], "custom_variables": variables},
                 hwid={},
-                general={"on_hold_timeout_action": "activate", "xray_usage_billing_enabled": True,
+                general={"default_method": "aes-256-gcm", "on_hold_timeout_action": "activate",
+                         "xray_usage_billing_enabled": True,
                          "blazecore_usage_billing_enabled": True},
             ))
             await session.commit()
@@ -115,6 +117,7 @@ async def test_settings_route_retains_auth_guard_projection_and_after_commit_ord
             assert calls == (["refresh"] if interrupt_refresh else ["refresh", "publish"])
             after = await http.get(path + "/general")
             assert after.status_code == 200 and after.json()["on_hold_timeout_action"] == "disable"
+            assert after.json()["default_method"] == "aes-256-gcm"
             assert after.json()["custom_variables"] == variables
     finally:
         await engine.dispose()

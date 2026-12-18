@@ -99,10 +99,12 @@ async def write_blazecore_traffic_accounting(db: AsyncSession, settings: Traffic
 async def modify_settings(db: AsyncSession, db_setting: Settings, modify: SettingsSchema) -> Settings:
     settings_data = modify.model_dump(exclude_none=True)
 
-    if "general" in settings_data:
-        # An unrelated/stale general form must never change this setting.
-        settings_data["general"][_TRAFFIC_ACCOUNTING_KEY] = (db_setting.general or {}).get(_TRAFFIC_ACCOUNTING_KEY) is True
-        settings_data["general"][_BLAZE_ACCOUNTING_KEY] = (db_setting.general or {}).get(_BLAZE_ACCOUNTING_KEY) is True
+    if modify.general is not None:
+        # Only send/merge fields the caller actually supplied, while the
+        # settings row is locked. Defaults and separately owned billing flags
+        # must not overwrite independently stored settings.
+        patch = modify.general.model_dump(exclude_none=True, exclude_unset=True)
+        settings_data["general"] = {**(db_setting.general or {}), **patch}
 
     for key, value in settings_data.items():
         setattr(db_setting, key, value)
