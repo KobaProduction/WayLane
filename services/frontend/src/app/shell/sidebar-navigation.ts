@@ -2,9 +2,9 @@ import type { AdminDetails } from '@/shared/api/generated'
 import { canReadResourcePage, hasPermission, isOwner } from '@/entities/administrator'
 import { DISCUSSION_GROUP, DOCUMENTATION, REPO_URL } from '@/shared/config/Project'
 import {
-  Activity, BookOpen, Cpu, Database, FileCode2, FileUser, GitFork, Group, Key,
+  Activity, BookOpen, Boxes, Cpu, Database, FileCode2, FileUser, GitFork, Group, Key,
   LayoutDashboardIcon, LayoutTemplate, ListTodo, Lock, Logs, KeyRound, Network, Palette,
-  PieChart, RssIcon, Settings, Settings2, Share2Icon, ShieldCheck, UserCog, UserKey, UsersIcon,
+  PieChart, RssIcon, Settings, Settings2, Server, ShieldCheck, Ticket, UserCog, UserKey,
   type LucideIcon,
 } from 'lucide-react'
 
@@ -27,7 +27,7 @@ type SidebarAdmin = AdminDetails | null | undefined
 function infrastructureItems(admin: SidebarAdmin): NavItem[] {
   return [
     ...visible(canReadResourcePage(admin, 'nodes'),
-      { title: 'nodes.serversNav', url: '/nodes', icon: Share2Icon, matchPaths: ['/nodes/registry'] }),
+      { title: 'navigationUX.autonomousNodes', url: '/nodes', icon: Server, matchPaths: ['/nodes/registry'] }),
     ...visible(canReadResourcePage(admin, 'cores'),
       { title: 'nodes.infrastructure.configurations', url: '/nodes/cores', icon: Cpu, matchPrefix: true },
       { title: 'nodes.presets.title', url: '/nodes/presets', icon: FileCode2 },
@@ -36,7 +36,7 @@ function infrastructureItems(admin: SidebarAdmin): NavItem[] {
     ...visible(canReadResourcePage(admin, 'nodes'),
       { title: 'nodes.infrastructure.invitations', url: '/nodes/tokens', icon: KeyRound },
       { title: 'nodes.infrastructure.registries', url: '/nodes/registries', icon: Database }),
-    ...visible(hasPermission(admin, 'nodes', 'logs'), { title: 'nodes.logs.title', url: '/nodes/logs', icon: Logs }),
+    ...visible(hasPermission(admin, 'nodes', 'logs'), { title: 'navigationUX.telemetry', url: '/nodes/logs', icon: Logs }),
   ]
 }
 
@@ -52,7 +52,7 @@ function templateItems(admin: SidebarAdmin): NavItem[] {
 function subscriptionItems(admin: SidebarAdmin): NavItem[] {
   return [
     ...visible(hasPermission(admin, 'subscriptions', 'read'),
-      { title: 'subscriptionAccess.list', url: '/subscriptions', icon: UsersIcon }),
+      { title: 'subscriptionAccess.list', url: '/subscriptions', icon: Ticket }),
     ...visible(hasPermission(admin, 'settings', 'read'),
       { title: 'subscriptionAccess.title', url: '/subscriptions/access', icon: ShieldCheck, matchPrefix: true }),
     ...visible(canReadResourcePage(admin, 'groups'), { title: 'groups', url: '/subscriptions/groups', icon: Group }),
@@ -81,12 +81,12 @@ const community: NavItem[] = [
 function mainItems(admin: SidebarAdmin, canReadSystem: boolean): NavItem[] {
   return [
     ...visible(canReadSystem, { title: 'dashboard', url: '/', icon: LayoutDashboardIcon }),
-    ...group('subscriptions', UsersIcon, subscriptionItems(admin)),
-    ...visible(hasPermission(admin, 'nodes', 'stats'), { title: 'statistics', url: '/statistics', icon: PieChart }),
+    ...group('subscriptions', Ticket, subscriptionItems(admin)),
+    ...visible(isOwner(admin), { title: 'statistics', url: '/statistics', icon: PieChart }),
     ...visible(canReadResourcePage(admin, 'admins'), { title: 'admins.title', url: '/admins', icon: UserCog }),
     ...visible(isOwner(admin), { title: 'adminRoles.title', url: '/admin-roles', icon: UserKey }),
     ...visible(canReadResourcePage(admin, 'api_keys'), { title: 'apiKeys.title', url: '/api-keys', icon: Key }),
-    ...group('nodes.infrastructure.title', Share2Icon, infrastructureItems(admin)),
+    ...group('nodes.infrastructure.title', Boxes, infrastructureItems(admin)),
     ...group('templates.title', LayoutTemplate, templateItems(admin)),
     ...group('settings.title', Settings2, settingsItems(admin), '/settings'),
   ]

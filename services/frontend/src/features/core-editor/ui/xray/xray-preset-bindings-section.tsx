@@ -13,10 +13,11 @@ import { hasPermission } from '@/entities/administrator'
 import { coreServerFingerprint } from '../../lib/core-editor-session'
 import { selectCoreEditorHasActualChanges } from '../../lib/core-editor-change-state'
 import { useCoreEditorStore } from '../../model/core-editor-store'
-import { compatibleCorePresetInbounds, findTargetBinding } from '@/entities/core-preset'
+import { compatibleCorePresetInbounds, findTargetBinding, portableRoutingBlocker } from '@/entities/core-preset'
+import { numericCoreRevision } from '@/entities/core-config'
 import type { CorePresetKind, CorePresetTarget, CorePresetBinding } from '@/entities/core-preset'
 
-type Preset = { id: string; name: string; kind: CorePresetKind; revision: number; data: Record<string, unknown> }
+type Preset = { id: string; name: string; kind: CorePresetKind; revision: number; data: Record<string, unknown>; reusable_source?: object }
 type BindingView = { presets: Preset[]; bindings: CorePresetBinding[]; target: CorePresetTarget | undefined }
 const kinds: ReadonlyArray<{ id: CorePresetKind; label: string }> = [
   { id: 'reality', label: 'REALITY' },
@@ -116,15 +117,15 @@ function useBindingTargets(coreId: number | null, view: BindingView | null, { ki
 async function bindingDocumentIsCurrent(coreId: number, t: Text) {
   const fresh = await getCoreConfig(coreId, { signal: AbortSignal.timeout(15000) })
   const latest = useCoreEditorStore.getState()
-  if (coreServerFingerprint(fresh) === latest.serverHydratedFingerprint && !selectCoreEditorHasActualChanges(latest)) return true
+  if (coreServerFingerprint(fresh) === latest.serverHydratedFingerprint && !selectCoreEditorHasActualChanges(latest)) return numericCoreRevision(fresh)
   toast.error(t('coreEditor.session.serverChanged'))
   await queryClient.invalidateQueries({ queryKey: getGetCoreConfigQueryKey(coreId) })
-  return false
+  return null
 }
 
-async function persistPresetBinding(coreId: number, presetId: string, targetTag: string) {
+async function persistPresetBinding(coreId: number, presetId: string, targetTag: string, revision: number) {
   await $fetch('/api/core-presets/bindings', {
-    method: 'POST', body: { core_id: coreId, preset_id: presetId, inbound_tag: targetTag },
+    method: 'POST', body: { core_id: coreId, preset_id: presetId, inbound_tag: targetTag, expected_core_revision: revision },
   })
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: getGetCoreConfigQueryKey(coreId) }),
@@ -145,8 +146,9 @@ async function issuePresetBinding(context: BindContext, onPendingChange?: Bindin
   setPending(true)
   onPendingChange?.(true)
   try {
-    if (!await bindingDocumentIsCurrent(coreId, t)) return
-    await persistPresetBinding(coreId, selectedPreset.id, targetTag)
+    const revision = await bindingDocumentIsCurrent(coreId, t)
+    if (revision === null) return
+    await persistPresetBinding(coreId, selectedPreset.id, targetTag, revision)
     toast.success(tx('bound'))
     await load()
   } catch (error) {
@@ -163,11 +165,12 @@ function useBindingContext(onPendingChange?: BindingPending) {
   const query = useBindingView(permissions.coreId, onPendingChange)
   const selection = useBindingSelection()
   const targets = useBindingTargets(permissions.coreId, query.view, selection)
-  const compatibleSelection = !!targets.selectedPreset && targets.currentBinding?.preset_id !== targets.selectedPreset.id &&
+  const portableBlocker = portableRoutingBlocker(targets.selectedPreset, query.view?.target)
+  const compatibleSelection = !portableBlocker && !!targets.selectedPreset && targets.currentBinding?.preset_id !== targets.selectedPreset.id &&
     targets.compatible.some(item => item.tag === selection.targetTag)
   const canBind = permissions.canUpdate && permissions.coreId !== null && !!query.view?.target && compatibleSelection &&
     !permissions.mustSaveFirst && !selection.pending && !query.loading && !query.loadError
-  return { ...permissions, ...query, ...selection, ...targets, canBind, t, tx }
+  return { ...permissions, ...query, ...selection, ...targets, canBind, portableBlocker, t, tx }
 }
 
 function bindSelected(context: BindContext, onPendingChange?: BindingPending) {
@@ -178,7 +181,7 @@ function bindSelected(context: BindContext, onPendingChange?: BindingPending) {
 
 function BindingSelection({ model }: { model: BindContext }) {
   const { view, loading, t, tx, presetId, setPresetId, pending, presets, kind, targetTag, setTargetTag,
-    compatible, currentBinding, boundPreset, canUpdate, canBind, setConfirm } = model
+    compatible, currentBinding, boundPreset, canUpdate, canBind, portableBlocker, setConfirm } = model
   if (!view || loading) return null
   return <>
       <div className="grid max-w-3xl gap-3 sm:grid-cols-2">
@@ -198,6 +201,7 @@ function BindingSelection({ model }: { model: BindContext }) {
       {!presets.length && <p role="status" className="text-sm text-muted-foreground">{t('coreEditor.presets.noPresets')}</p>}
       {!compatible.length && <p role="status" className="text-sm text-muted-foreground">{t('coreEditor.presets.noTargets')}</p>}
       {currentBinding && <p className="text-sm text-muted-foreground">{t('coreEditor.presets.currentBinding', { name: boundPreset?.name ?? currentBinding.preset_id })}</p>}
+      {portableBlocker && <p role="status" className="text-sm text-muted-foreground">{t(`nodes.presets.blocks.${portableBlocker}`)}</p>}
       {canUpdate && <Button type="button" disabled={!canBind} onClick={() => setConfirm(true)}>{tx('bindingButton')}</Button>}
       {!!view.bindings.length && <div className="space-y-2 border-t pt-3">
         <h3 className="text-sm font-semibold">{t('coreEditor.presets.attached')}</h3>

@@ -91,7 +91,7 @@ function ComposablePresetImpact({ impact, impactError, tx, t }: PresetImpactProp
           {impact.dependent_cores.map(item => <Link key={item.id} to={`/nodes/cores/${item.id}?tab=presets`}
             className="min-w-0 rounded-md border p-3 text-sm text-primary hover:bg-muted/40 hover:underline">
             <span className="block break-words font-medium">{item.name}</span>
-            <span className="text-xs text-muted-foreground">v{item.revision} · BlazeCore</span>
+            <span className="text-xs text-muted-foreground">v{item.revision} · {item.engine === 'xray' ? 'Xray' : 'BlazeCore'}</span>
           </Link>)}
         </div>
       </div>}
@@ -194,6 +194,7 @@ function ComposableBlockFields({ draft, setDraft, capabilities, pending, tx, t }
             onChange={event => setDraft(value => ({ ...value, kind: event.target.value }))} />
         </label>
       </div>
+      <PortableBlockChoice {...{ draft, setDraft, capabilities, pending, tx }} />
       {draft.engine === 'blazecore' && !!capabilities?.blazecore.length && <div className="space-y-2">
         <p className="text-sm font-medium">{t('coreEditor.blaze.presetManifestTitle')}</p>
         <Select value={capabilities.blazecore.some(option => option.kind === draft.kind) ? draft.kind : ''}
@@ -209,6 +210,20 @@ function ComposableBlockFields({ draft, setDraft, capabilities, pending, tx, t }
       </div>}
     </>
   )
+}
+
+function PortableBlockChoice({ draft, setDraft, capabilities, pending, tx }: Omit<DraftFieldsProps, 't'>) {
+  const choices = capabilities?.portable ?? []
+  if (draft.engine !== 'any' || !choices.length) return null
+  return <label className="block space-y-1 text-sm"><span>{tx('portableTitle')}</span>
+    <Select value={choices.some(choice => choice.kind === draft.kind) ? draft.kind : ''}
+      disabled={pending} onValueChange={kind => setDraft(value => ({ ...value, kind }))}>
+      <SelectTrigger aria-label={tx('portableTitle')}><SelectValue placeholder={tx('portableChoose')} /></SelectTrigger>
+      <SelectContent>{choices.map(choice => <SelectItem key={choice.kind} value={choice.kind}>
+        {choice.kind} · Xray / BlazeCore
+      </SelectItem>)}</SelectContent>
+    </Select>
+  </label>
 }
 
 type ReferenceFieldsProps = {

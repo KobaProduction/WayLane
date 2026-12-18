@@ -6,12 +6,13 @@ import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { getCoreEditorAdapter, type CoreEditorModelIssue } from '../lib/core-editor-adapters'
 import { selectCoreEditorHasActualChanges } from '../lib/core-editor-change-state'
-import { classifyCoreRefetch, coreServerFingerprint } from '../lib/core-editor-session'
+import { classifyCoreRefetch, coreServerFingerprint, loadedNumericCoreRevision } from '../lib/core-editor-session'
 import { apiCoreTypeToKind, isSupportedCoreEditorKind } from '../lib/core-kind'
 import { useXrayPersistValidation } from './use-xray-persist-validation-items'
 import { useEditorUndo } from './use-editor-undo'
 import { useCoreEditorStore } from './core-editor-store'
-import { importXrayHistoryDraft, loadedXrayRevision, xrayExpectedRevision } from './xray-editor-history'
+import { importXrayHistoryDraft, loadedXrayRevision } from './xray-editor-history'
+import { numericCoreWriteFence } from '@/entities/core-config'
 
 const xrayModelAdapter = getCoreEditorAdapter('xray')
 const wireGuardModelAdapter = getCoreEditorAdapter('wg')
@@ -96,8 +97,8 @@ function useDocumentReadStatus(query: CoreQuery, state: DocumentState) {
   const refetchDecision = serverFingerprint === null ? 'unchanged' : classifyCoreRefetch(serverBaseline, serverFingerprint, hasActualChanges)
   const remoteConflict = !isNew && hydrated && refetchDecision === 'conflict'
   const readFailed = !isNew && isError
-  const revision = useMemo(() => loadedXrayRevision(coreData, serverBaseline), [coreData, serverBaseline])
-  const revisionUnavailable = !isNew && hydrated && state.kind === 'xray' && revision === null && !remoteConflict
+  const revision = useMemo(() => loadedNumericCoreRevision(coreData, serverBaseline), [coreData, serverBaseline])
+  const revisionUnavailable = !isNew && hydrated && revision === null && !remoteConflict
   return { serverFingerprint, unsupportedType, remoteConflict, readFailed, revision, revisionUnavailable }
 }
 
@@ -158,11 +159,11 @@ function invalidDocumentMessage(issues: readonly CoreEditorModelIssue[], t: Edit
 function validateSaveDocument(state: EditorStore, validation: PersistValidation, t: EditorTranslation): Record<string, unknown> | null {
   if (state.kind === 'wg' && state.wgDraft) {
     const result = wireGuardModelAdapter.validateDocument(state.wgDraft)
-    if (result.status === 'valid') return result.document as Record<string, unknown>
+    if (result.status === 'valid') return result.document
     invalidDocumentMessage(result.status === 'invalid' ? result.issues : [], t)
   } else if (state.kind === 'xray' && state.xrayProfile) {
     const result = xrayModelAdapter.validateDocument(state.xrayProfile, { presetBindings: validation.bindings })
-    if (result.status === 'valid') return result.document as Record<string, unknown>
+    if (result.status === 'valid') return result.document
     invalidDocumentMessage(result.status === 'invalid' ? result.issues : [], t)
   }
   return null
@@ -252,7 +253,9 @@ async function persistEditedDocument(ctx: SaveContext, state: EditorStore, name:
   if (!ctx.query.isNew && !(await currentServerMatches(ctx.query, state, ctx.t))) return
   const config = validateSaveDocument(state, ctx.validation, ctx.t)
   if (!config) return
-  const data = { ...savedDocumentPayload(state, name, config), ...xrayExpectedRevision(ctx.query.isNew, state.kind, ctx.revision) }
+  const fence = numericCoreWriteFence(ctx.query.isNew, ctx.revision)
+  if (fence === null) return
+  const data = { ...savedDocumentPayload(state, name, config), ...fence }
   const { createMutation, modifyMutation } = ctx.progress
   const result = ctx.query.isNew
     ? await createMutation.mutateAsync({ data })
@@ -275,8 +278,8 @@ async function submitDocument(ctx: SaveContext): Promise<void> {
   if (progress.savingRef.current || saveBlocked) return
   const state = useCoreEditorStore.getState()
   if (!canUseSaveSnapshot(state, ctx.query.isNew)) return
-  if (!ctx.query.isNew && state.kind === 'xray' &&
-    (ctx.revision === null || loadedXrayRevision(ctx.query.coreData, state.serverHydratedFingerprint) !== ctx.revision)) return
+  if (!ctx.query.isNew && (ctx.revision === null ||
+    loadedNumericCoreRevision(ctx.query.coreData, state.serverHydratedFingerprint) !== ctx.revision)) return
   const name = state.coreName.trim()
   if (!beginDocumentNameValidation(ctx, name)) return
   progress.handlePresetPendingChange(true)

@@ -25,7 +25,7 @@ function accountMetrics(admin: AdminDetails): UsageMetric[] {
   return [
     { label: 'admins.used.traffic', icon: ChartPie, value: trafficText(traffic, dataLimit), progress: progress(traffic, dataLimit) },
     { label: 'statistics.totalUsage', icon: ChartNoAxesColumn, value: formatBytes(admin.lifetime_used_traffic || 0), progress: null },
-    { label: 'admins.total.users', icon: UsersIcon, value: userText(users, maxUsers), progress: progress(users, maxUsers) },
+    { label: 'admins.total.subscriptions', icon: UsersIcon, value: userText(users, maxUsers), progress: progress(users, maxUsers) },
   ]
 }
 

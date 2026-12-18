@@ -23,6 +23,7 @@ def fake():
     store = create_autospec(ProtectedResolution, instance=True)
     store.target_identity.return_value = "current"
     store.supports_tls_pair.return_value = True
+    store.exclusive_slot.return_value = False
     store.resolve.side_effect = lambda block, *_args, **_kwargs: ProtectedPart("fixture", f"sealed:{block}")
     store.merge_append.side_effect = lambda graph, parts: [*graph, {"appended": [part.material for part in parts]}]
     store.overlay.side_effect = lambda graph, placement: [*graph, {"path": placement.pointer, "value": placement.material}]
@@ -42,23 +43,27 @@ def test_private_compilation_keeps_source_resolution_order_but_applies_all_appen
             ],
             extra=("fixture", "extra-private", "merge", _FIELD, "current"),
         )
-        assert ports.resolve.await_args_list == [
-            call("a-first", 8, append=False, source=_ORIGINAL, pointer=_FIELD),
-            call("b-second", None, append=True, source=_ORIGINAL, pointer=None),
-            call("c-third", 12, append=False, source=_ORIGINAL, pointer=_FIELD),
-        ]
-        ports.merge_append.assert_called_once_with(_ORIGINAL, [ProtectedPart("fixture", "sealed:b-second")])
-        assert [x.args[1] for x in ports.overlay.call_args_list] == [
-            ProtectedPlacement(_FIELD, "replace", "sealed:a-first"),
-            ProtectedPlacement(_FIELD, "concat", "sealed:c-third"),
-            ProtectedPlacement(_FIELD, "merge", "extra-private"),
-        ]
-        assert result[0] == _ORIGINAL[0] and result[1] == {"appended": ["sealed:b-second"]}
-        assert result[-1] == {"path": _FIELD, "value": "extra-private"}
-        ports.verify_compilation.assert_called_once_with(result)
-        assert ports.method_calls[-1] == call.verify_compilation(result)
+        _verify_compilation_order(ports, result)
 
     asyncio.run(exercise())
+
+
+def _verify_compilation_order(ports, result):
+    assert ports.resolve.await_args_list == [
+        call("a-first", 8, append=False, source=_ORIGINAL, pointer=_FIELD),
+        call("b-second", None, append=True, source=_ORIGINAL, pointer=None),
+        call("c-third", 12, append=False, source=_ORIGINAL, pointer=_FIELD),
+    ]
+    ports.merge_append.assert_called_once_with(_ORIGINAL, [ProtectedPart("fixture", "sealed:b-second")])
+    assert [x.args[1] for x in ports.overlay.call_args_list] == [
+        ProtectedPlacement(_FIELD, "replace", "sealed:a-first"),
+        ProtectedPlacement(_FIELD, "concat", "sealed:c-third"),
+        ProtectedPlacement(_FIELD, "merge", "extra-private"),
+    ]
+    assert result[0] == _ORIGINAL[0] and result[1] == {"appended": ["sealed:b-second"]}
+    assert result[-1] == {"path": _FIELD, "value": "extra-private"}
+    ports.verify_compilation.assert_called_once_with(result)
+    assert ports.method_calls[-1] == call.verify_compilation(result)
 
 
 def test_stale_bound_identity_rejects_before_resolving_and_the_draft_error_remains_distinct():

@@ -5,6 +5,7 @@ import { Input } from '@/shared/ui/input'
 import { Badge } from '@/shared/ui/badge'
 import PageHeader from '@/shared/ui/page-header'
 import { NATIVE_TEMPLATE_TYPES } from '@/entities/core-config'
+import { getCoreEditorAdapter } from '../../lib/core-editor-adapters'
 import { emptyProjection } from '../../lib/blaze-protected-file'
 import type { BlazeCoreSection } from '../../lib/core-section-nav'
 import { BLAZE_CORE_SECTION_NAV, useBlazeEditorState, type BlazeCoreEditorAdapterProps } from '../../model/blaze/use-blaze-editor-state'
@@ -194,8 +195,8 @@ function BlazeEditorBody({ state }: { state: BlazeEditorState }) {
   </div>
 }
 
-export default function BlazeCoreEditorAdapter({ renderAssignments }: BlazeCoreEditorAdapterProps) {
-  const state = useBlazeEditorState(renderAssignments)
+export default function BlazeCoreEditorAdapter({ documentId, renderAssignments }: BlazeCoreEditorAdapterProps & { documentId: string }) {
+  const state = useBlazeEditorState(documentId, renderAssignments)
   const { t, tab, selectTab, editorDirty, loading, savingDocument, previewing, lastVisualTab, canReadNodes, history, canEdit, load,
     creating, coreId, saved, nameDraft, dirty, navigationDirty, applying, protectedJsonDirty, protectedEntries, protectedBase,
     saveDocument, discardDocument, navigate, restoreVersion } = state
@@ -206,7 +207,8 @@ export default function BlazeCoreEditorAdapter({ renderAssignments }: BlazeCoreE
         className="flex-wrap gap-x-3 gap-y-2 py-2.5 sm:gap-4 sm:py-4 md:pt-6" />}
       tabs={<CoreEditorSectionTabs
         active={tab} onSelect={selectTab} label={t('coreEditor.section.label', { defaultValue: 'Раздел редактора' })}
-        modeSwitch={<CoreEditorViewSwitch mode={tab === 'advanced' ? 'json' : 'visual'} fragments
+        modeSwitch={<CoreEditorViewSwitch mode={tab === 'advanced' ? 'json' : 'visual'}
+          fragments={getCoreEditorAdapter('blazecore').capabilities.advancedMode === 'guarded-document-and-fragments'}
           disabled={editorDirty || loading || savingDocument || previewing}
           onChange={next => selectTab(next === 'json' ? 'advanced' : lastVisualTab.current)} />}
         items={BLAZE_CORE_SECTION_NAV.filter(item => item.id !== 'assignments' || canReadNodes).map(item => ({

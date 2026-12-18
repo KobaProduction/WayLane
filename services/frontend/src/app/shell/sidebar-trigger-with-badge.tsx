@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next'
 import { SidebarTrigger } from '@/shared/ui/sidebar'
 import { useVersionCheck } from '@/shared/lib/use-version-check'
 import { useSystemVersion } from '@/shared/lib/use-system-version'
@@ -8,6 +9,7 @@ interface SidebarTriggerWithBadgeProps {
 }
 
 export function SidebarTriggerWithBadge({ showUpdateBadge = true }: SidebarTriggerWithBadgeProps) {
+  const { t } = useTranslation()
   const { currentVersion } = useSystemVersion({ enabled: showUpdateBadge })
   const normalizedVersion = currentVersion ? currentVersion.replace(/[^0-9.]/g, '') : null
   const { hasUpdate, isLoading } = useVersionCheck(normalizedVersion, { enabled: showUpdateBadge })
@@ -19,7 +21,7 @@ export function SidebarTriggerWithBadge({ showUpdateBadge = true }: SidebarTrigg
   return (
     <div className="relative inline-block">
       <SidebarTrigger />
-      {showBadge && <span className={cn('absolute -top-1 -right-1 h-3 w-3 rounded-full', 'bg-amber-500 dark:bg-amber-400', 'border-background border-2')} aria-label="Update available" />}
+      {showBadge && <span className={cn('absolute -top-1 -right-1 h-3 w-3 rounded-full', 'bg-amber-500 dark:bg-amber-400', 'border-background border-2')} aria-label={t('navigationUX.updateAvailable')} />}
     </div>
   )
 }

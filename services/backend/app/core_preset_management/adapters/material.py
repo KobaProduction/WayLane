@@ -7,7 +7,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core_preset_management.domain import (
+    SHARED_SOURCE_KEY,
     CorePresetError,
+    CorePresetManagementError,
     VlessMaterialShape,
     find_inbound,
     project_public_config,
@@ -56,16 +58,19 @@ def _vless_preset(payload: dict) -> tuple[dict, dict]:
     return {"encryption": encrypt}, {"decryption": decrypt}
 
 
+def preset_material(kind: str, payload: dict) -> tuple[dict, dict | None]:
+    if kind == "reality":
+        return _reality_preset(payload)
+    if kind == "vless":
+        return _vless_preset(payload)
+    if kind == "routing":
+        return {"routing": validate_preset_routing(payload.get("routing"))}, None
+    raise CorePresetError("Unsupported preset kind")
+
+
 def build_preset(kind: str, payload: dict) -> tuple[dict, str | None]:
     """Return public metadata and encrypted secret; never return raw private material."""
-    if kind == "reality":
-        public, secret = _reality_preset(payload)
-    elif kind == "vless":
-        public, secret = _vless_preset(payload)
-    elif kind == "routing":
-        public, secret = {"routing": validate_preset_routing(payload.get("routing"))}, None
-    else:
-        raise CorePresetError("Unsupported preset kind")
+    public, secret = preset_material(kind, payload)
     try:
         encrypted = encrypt_private_key(json.dumps(secret)) if secret is not None else None
     except TlsPresetError as exc:
@@ -86,39 +91,59 @@ async def project_bound_core_config(db: AsyncSession, core_id: int, config: dict
     return config
 
 
-def _hydrate_reality_binding(config: dict, tag: str, preset_id: str, encrypted: str) -> None:
+def _hydrate_reality_binding(config: dict, tag: str, preset_id: str, secret: dict) -> None:
     inbound = find_inbound(config, tag)
     settings = (inbound.get("streamSettings") or {}).get("realitySettings") or {}
     if settings.get("waylanePresetId") != preset_id:
         raise CorePresetError("REALITY preset reference mismatch")
-    secret = json.loads(decrypt_private_key(encrypted))
     settings.pop("waylanePresetId", None)
     settings.pop("publicKey", None)
     settings.update(secret)
 
 
-def _hydrate_vless_binding(config: dict, tag: str, preset_id: str, encrypted: str) -> None:
+def _hydrate_vless_binding(config: dict, tag: str, preset_id: str, secret: dict) -> None:
     inbound = find_inbound(config, tag)
     settings = inbound.get("settings") or {}
     if settings.get("waylanePresetId") != preset_id:
         raise CorePresetError("VLESS preset reference mismatch")
-    secret = json.loads(decrypt_private_key(encrypted))
     settings.pop("waylanePresetId", None)
     settings["decryption"] = secret["decryption"]
 
 
-def _hydrate_binding(config: dict, binding) -> None:
-    tag, kind, preset_id, public, encrypted = binding
-    if kind == "routing":
-        if config.get("routing", {}).get("waylanePresetId") != preset_id:
-            raise CorePresetError("Routing preset reference mismatch")
-        config["routing"] = deepcopy(public["routing"])
-    elif kind == "reality":
-        _hydrate_reality_binding(config, tag, preset_id, encrypted)
-    elif kind == "vless":
-        _hydrate_vless_binding(config, tag, preset_id, encrypted)
+def _hydrate_routing(config: dict, preset_id: str, public: dict) -> None:
+    routing = config.get("routing", {})
+    if routing.get("waylanePresetId") != preset_id:
+        raise CorePresetError("Routing preset reference mismatch")
+    if SHARED_SOURCE_KEY in public:
+        if routing.get("rules") != public["routing"]["rules"]:
+            raise CorePresetError("Pinned reusable routing projection changed")
+        routing.pop("waylanePresetId")
     else:
-        raise CorePresetError("Unsupported core preset binding")
+        config["routing"] = deepcopy(public["routing"])
+
+
+async def _secret_for_binding(db: AsyncSession, kind: str, public: dict, sealed: str | None) -> dict | None:
+    if SHARED_SOURCE_KEY not in public:
+        return None if kind == "routing" else json.loads(decrypt_private_key(sealed))
+    from .portable import verified_portable_material
+
+    try:
+        return await verified_portable_material(db, kind, public, sealed)
+    except (CorePresetManagementError, TlsPresetError) as exc:
+        raise CorePresetError("Pinned reusable preset material is stale or unavailable") from exc
+
+
+async def _hydrate_binding(db: AsyncSession, config: dict, binding) -> None:
+    tag, kind, preset_id, public, encrypted = binding
+    secret = await _secret_for_binding(db, kind, public, encrypted)
+    if kind == "routing":
+        _hydrate_routing(config, preset_id, public)
+    elif kind == "reality" and secret is not None:
+        _hydrate_reality_binding(config, tag, preset_id, secret)
+    elif kind == "vless" and secret is not None:
+        _hydrate_vless_binding(config, tag, preset_id, secret)
+    else:
+        raise CorePresetError("Unsupported or missing core preset material")
 
 
 async def hydrate_core_preset_config(db: AsyncSession, raw_config: str, core_id: int) -> str:
@@ -133,5 +158,5 @@ async def hydrate_core_preset_config(db: AsyncSession, raw_config: str, core_id:
         return raw_config
     config = json.loads(raw_config)
     for binding in rows:
-        _hydrate_binding(config, binding)
+        await _hydrate_binding(db, config, binding)
     return json.dumps(config)

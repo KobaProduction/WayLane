@@ -70,9 +70,19 @@ def exact_blobs(repo: Path, files: dict[str, str]):
         position += 1
 
 
+def indexed_package_markers(paths: list[str], entries: dict[str, tuple[str, str]]) -> set[str]:
+    """Retain package context for Ruff without expanding the selected lint targets."""
+    return {
+        marker
+        for path in paths
+        for parent in PurePosixPath(path).parents
+        if (marker := (parent / "__init__.py").as_posix()) in entries
+    }
+
+
 def write_snapshot(repo: Path, root: Path, paths: list[str], entries: dict[str, tuple[str, str]]) -> None:
     files = {}
-    for name in sorted(set(paths) | CONFIG):
+    for name in sorted(set(paths) | CONFIG | indexed_package_markers(paths, entries)):
         mode, digest = entries[name]
         if mode not in {"100644", "100755"}:
             raise ValueError(f"{name}: staged lint inputs must be regular files")

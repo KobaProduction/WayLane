@@ -29,12 +29,21 @@ def _is_modern(ciphertext: str | None) -> bool:
         return False
 
 
+def _catalog_metadata(row: Mapping[str, Any]) -> Metadata:
+    item = _metadata(row)
+    if "encrypted_native_config" in row:
+        item["editor_format"] = "json-v1" if _is_modern(row["encrypted_native_config"]) else "unsupported"
+    return item
+
+
 class SqlCatalogRecords:
-    def __init__(self, db: AsyncSession) -> None:
+    def __init__(self, db: AsyncSession, *, include_editor_format: bool = False) -> None:
         self.db = db
+        self.include_editor_format = include_editor_format
 
     async def list_metadata(self) -> list[Metadata]:
-        return [_metadata(item) for item in await repository.list_saved(self.db)]
+        rows = await repository.list_saved(self.db, include_source=self.include_editor_format)
+        return [_catalog_metadata(item) for item in rows]
 
     async def read_metadata(self, config_id: str) -> RecordDetail | None:
         row = await repository.saved_row(self.db, config_id)
@@ -78,5 +87,5 @@ class SqlCatalogRecords:
         return targets, blocked
 
 
-def saved_catalog(db: AsyncSession) -> SavedCatalog[dict]:
-    return SavedCatalog(SqlCatalogRecords(db), configuration_name)
+def saved_catalog(db: AsyncSession, *, include_editor_format: bool = False) -> SavedCatalog[dict]:
+    return SavedCatalog(SqlCatalogRecords(db, include_editor_format=include_editor_format), configuration_name)

@@ -54,8 +54,6 @@ function apiErrorMessage(error: any, form: CoreForm) {
 }
 
 export function reportCoreSaveError(error: any, form: CoreForm, t: TFunction) {
-  console.error('Core config operation failed:', error)
-  console.error('Error response:', error?.response)
   form.clearErrors()
   const response = error?.response
   if (response?._data && !isEmptyObject(response._data)) {

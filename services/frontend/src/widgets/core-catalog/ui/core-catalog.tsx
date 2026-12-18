@@ -2,14 +2,16 @@ import { useCallback, useState } from 'react'
 import { Navigate, useSearchParams } from 'react-router'
 import Cores from './cores-list'
 import { configurationCatalogState } from '@/entities/core-config'
-import { useGetAllCores, useDeleteCoreConfig, useCreateCoreConfig, type CoreResponse } from '@/shared/api/generated'
+import { useDeleteCoreConfig, useCreateCoreConfig, type CoreResponse, type CoreResponseList } from '@/shared/api/generated'
+import { $fetch } from '@/shared/api/http'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/shared/ui/alert-dialog'
 import { LoaderButton } from '@/shared/ui/loader-button'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle } from 'lucide-react'
 import BlazeCoreSavedCatalog from './blazecore-saved-catalog'
+import LegacyCoreCatalog from './legacy-core-catalog'
 import { isSavedBlazeCoreId, savedBlazeCoreEditorUrl } from '@/entities/core-config'
 import { Button } from '@/shared/ui/button'
 import { useAdmin } from '@/entities/administrator'
@@ -104,7 +106,10 @@ function CatalogDeleteDialog({ deletion }: { deletion: ReturnType<typeof useCata
   </AlertDialog>
 }
 
-function catalogRedirect(engine: 'xray' | 'blazecore', query: URLSearchParams) {
+type CatalogEngine = 'xray' | 'wg' | 'blazecore' | 'legacy'
+const catalogEngines: readonly CatalogEngine[] = ['xray', 'wg', 'blazecore', 'legacy']
+
+function catalogRedirect(engine: CatalogEngine, query: URLSearchParams) {
   const config = query.get('config')
   if (engine === 'blazecore' && config && isSavedBlazeCoreId(config)) return savedBlazeCoreEditorUrl(config)
   const preset = query.get('presets')
@@ -114,42 +119,56 @@ function catalogRedirect(engine: 'xray' | 'blazecore', query: URLSearchParams) {
 
 function useCatalogEngine() {
   const [searchParams, setSearchParams] = useSearchParams()
-  const engine = searchParams.get('engine') === 'blazecore' ? 'blazecore' : 'xray'
-  function setEngine(engine: 'xray' | 'blazecore') {
-    const next = new URLSearchParams(searchParams)
-    if (engine === 'blazecore') next.set('engine', 'blazecore')
-    else next.delete('engine')
-    setSearchParams(next)
+  const engine = catalogEngines.find(candidate => candidate === searchParams.get('engine')) ?? 'xray'
+  function setEngine(nextEngine: CatalogEngine) {
+    setSearchParams(previous => {
+      const next = new URLSearchParams(previous)
+      if (nextEngine === 'xray') next.delete('engine')
+      else next.set('engine', nextEngine)
+      return next
+    })
   }
   return { engine, setEngine, redirect: catalogRedirect(engine, searchParams) }
 }
 
-export default function CoresIndexPage() {
-  const { engine, setEngine, redirect } = useCatalogEngine()
+function NumericCoreCatalog({ engine }: { engine: 'xray' | 'wg' }) {
   const { admin } = useAdmin()
   const canCreate = hasPermission(admin, 'cores', 'create')
   const canUpdate = hasPermission(admin, 'cores', 'update')
   const canDelete = hasPermission(admin, 'cores', 'delete')
-  const { data: coresData, isPending, isError, isFetching, refetch } = useGetAllCores({})
+  const { data: coresData, isPending, isError, isFetching, refetch } = useQuery({
+    queryKey: ['/api/cores', { type: engine }],
+    queryFn: () => $fetch<CoreResponseList>('/api/cores', { query: { type: engine } }),
+  })
   const catalogState = configurationCatalogState({ isPending, isError, hasData: !!coresData })
   const cores = coresData?.cores ?? []
   const duplicate = useCatalogDuplication(cores, canCreate && catalogState === 'ready')
   const deletion = useCatalogDeletion(cores, canDelete && catalogState === 'ready')
+  return <>
+    <Cores cores={cores} catalogState={catalogState} isFetching={isFetching} onRefresh={() => { void refetch() }}
+      onDuplicateCore={canCreate ? duplicate : undefined} onDeleteCore={canDelete ? deletion.open : undefined}
+      canCreate={canCreate} canUpdate={canUpdate} canDelete={canDelete} />
+    <CatalogDeleteDialog deletion={deletion} />
+  </>
+}
+
+function EnginePicker({ engine, select }: { engine: CatalogEngine; select: (engine: CatalogEngine) => void }) {
+  const { t } = useTranslation()
+  const labels = { xray: 'Xray', wg: 'WireGuard / AmneziaWG', blazecore: 'BlazeCore',
+    legacy: t('nodes.infrastructure.legacyCores', { defaultValue: 'Unsupported legacy' }) }
+  return <div role="group" aria-label={t('nodes.infrastructure.catalogEngineNav', { defaultValue: 'Core configuration types' })}
+    className="flex flex-wrap gap-2 border-b pb-3">
+    {catalogEngines.map(id => <Button key={id} variant={engine === id ? 'default' : 'outline'} size="sm"
+      aria-pressed={engine === id} onClick={() => select(id)}>{labels[id]}</Button>)}
+  </div>
+}
+
+export default function CoresIndexPage() {
+  const { engine, setEngine, redirect } = useCatalogEngine()
   if (redirect) return <Navigate to={redirect} replace />
-  return (
-    <div className="flex flex-col gap-3 px-4">
-      <div role="group" aria-label="Тип VPN-конфигураций" className="flex gap-2 border-b pb-3">
-        <Button variant={engine === 'xray' ? 'default' : 'outline'} size="sm"
-          aria-pressed={engine === 'xray'} onClick={() => setEngine('xray')}>Xray и существующие конфигурации</Button>
-        <Button variant={engine === 'blazecore' ? 'default' : 'outline'} size="sm"
-          aria-pressed={engine === 'blazecore'} onClick={() => setEngine('blazecore')}>BlazeCore</Button>
-      </div>
-      {engine === 'blazecore' ? <BlazeCoreSavedCatalog /> : <Cores
-        cores={cores} catalogState={catalogState} isFetching={isFetching} onRefresh={() => { void refetch() }}
-        onDuplicateCore={canCreate ? duplicate : undefined} onDeleteCore={canDelete ? deletion.open : undefined}
-        canCreate={canCreate} canUpdate={canUpdate} canDelete={canDelete}
-      />}
-      <CatalogDeleteDialog deletion={deletion} />
-    </div>
-  )
+  return <div className="flex flex-col gap-3 px-4">
+    <EnginePicker engine={engine} select={setEngine} />
+    {engine === 'blazecore' ? <BlazeCoreSavedCatalog /> : engine === 'legacy'
+      ? <LegacyCoreCatalog /> : <NumericCoreCatalog key={engine} engine={engine} />}
+  </div>
 }

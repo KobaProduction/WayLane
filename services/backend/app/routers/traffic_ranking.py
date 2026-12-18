@@ -1,0 +1,103 @@
+"""Owner-only, bidirectional resource-consumption reporting; never a billing ledger."""
+
+from datetime import UTC, datetime
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db import get_db
+from app.models.admin import AdminDetails
+from app.traffic_ranking.adapters import SqlTrafficReader
+from app.traffic_ranking.application import report
+from app.traffic_ranking.domain import Filters, Group, Period, Ranking, Sort, Status, excluded_ids, report_window
+
+from .authentication import require_owner
+
+router = APIRouter()
+
+
+class RankingRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    start: datetime | None = None
+    end: datetime | None = None
+    all_time: bool = False
+    group_by: Group = "subscription"
+    period: Period = "day"
+    sort: Sort = "total_bytes"
+    subscription_uuid: UUID | None = None
+    node_uuid: UUID | None = None
+    status: Status | None = None  # Current subscription status, never an inferred historical status.
+    exclude_node_uuids: str | None = Field(None, max_length=7600)
+    exclude_subscription_uuids: str | None = Field(None, max_length=7600)
+    limit: int = Field(50, ge=1, le=100)
+    offset: int = Field(0, ge=0, le=1_000_000)
+
+    def plan(self, now: datetime) -> Ranking:
+        filters = Filters(
+            report_window(self.start, self.end, self.all_time, now),
+            self.node_uuid,
+            self.subscription_uuid,
+            self.status,
+            excluded_ids(self.exclude_node_uuids),
+            excluded_ids(self.exclude_subscription_uuids),
+        )
+        return Ranking(filters, self.group_by, self.period, self.sort, self.limit, self.offset)
+
+
+class ByteCounts(BaseModel):
+    upload: str
+    download: str
+    total_bytes: str
+    sample_count: int
+
+
+class RankRow(ByteCounts):
+    id: str
+    name: str
+    status: Status | None
+
+
+class ObservedPeriod(ByteCounts):
+    period_start: datetime
+    incomplete: bool
+
+
+class TrafficRanking(BaseModel):
+    source: Literal["node_agent_xray_usage_hours"]
+    granularity: Literal["observation_utc_hour"]
+    direction_available: Literal[True]
+    billing_authoritative: Literal[False]
+    group_by: Group
+    period: Period
+    start: datetime | None
+    end: datetime | None
+    coverage_start: datetime | None
+    coverage_end: datetime | None
+    total_groups: int
+    sample_count: int
+    total_upload: str
+    total_download: str
+    total_bytes: str
+    limit: int
+    offset: int
+    has_more: bool
+    rows: list[RankRow]
+    buckets: list[ObservedPeriod]
+
+
+@router.get("/traffic-ranking", response_model=TrafficRanking)
+async def traffic_ranking(
+    query: Annotated[RankingRequest, Query()],
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_owner),
+):
+    """Report observed Xray bytes at UTC-hour resolution. Omitted buckets have no observations."""
+    now = datetime.now(UTC)
+    try:
+        plan = query.plan(now)
+    except (ValueError, OverflowError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return await report(SqlTrafficReader(db), plan, now)

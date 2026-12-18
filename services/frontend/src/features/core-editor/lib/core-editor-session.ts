@@ -1,3 +1,4 @@
+import { numericCoreRevision } from '@/entities/core-config'
 import type { CoreResponse } from '@/shared/api/generated'
 import type { CoreEditorEngineId } from '../model/core-document-identity'
 
@@ -38,10 +39,11 @@ function canonicalJson(value: unknown): unknown {
 }
 
 /** The generated response can lag the API. Trust only a positive server integer, never a default. */
-export function coreDocumentRevision(core: unknown): number | null {
-  if (core === null || typeof core !== 'object' || !('revision' in core)) return null
-  const { revision } = core
-  return typeof revision === 'number' && Number.isSafeInteger(revision) && revision > 0 ? revision : null
+export const coreDocumentRevision = numericCoreRevision
+
+export function loadedNumericCoreRevision(core: CoreResponse | undefined, hydratedFingerprint: string | null): number | null {
+  if (!core || !hydratedFingerprint || coreServerFingerprint(core) !== hydratedFingerprint) return null
+  return numericCoreRevision(core)
 }
 
 /** Match the exact hydrated server state before an existing version is saved. */

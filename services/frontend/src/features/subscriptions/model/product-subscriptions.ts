@@ -5,6 +5,9 @@ export interface ProductSubscription {
   managed: boolean
   entitlement: CommercialEntitlement
   entitlement_revision: number
+  edit_version?: string | null
+  edit_group_options?: { id: number; name: string }[] | null
+  group_ids: number[]
   technical_status: string | null
   expire_at: string | null
   traffic_limit: number | null
@@ -14,13 +17,21 @@ export interface ProductSubscription {
 }
 
 export type ProductSubscriptionList = { items: ProductSubscription[]; total: number; limit: number; offset: number }
-export type SubscriptionGroups = { groups: { id: number; name: string; is_disabled: boolean }[]; total: number }
+export type SubscriptionGroups = { groups: { id: number; name: string }[]; total: number }
 export type SubscriptionLink = { subscription_uuid: string; url: string }
 export type ProductDevice = { hwid: string; device_os: string | null; os_version: string | null; device_model: string | null; created_at: string; last_used_at: string }
 export type ProductDeviceList = { devices: ProductDevice[]; count: number }
 export type SubscriptionBatchAction = 'disable' | 'enable' | 'reset_usage' | 'delete' | 'reissue'
 export type SubscriptionBatchResult = { uuids: string[]; count: number }
 export type ProductSubscriptionCreate = { group_ids: number[]; device_limit?: number; expire_at?: string }
+
+export type ProductSubscriptionPatch = {
+  expected_version: string
+  group_ids?: number[]
+  expire_at?: string | null
+  traffic_limit?: number | null
+  device_limit?: number | null
+}
 
 export type PendingSubscriptionAction =
   | { kind: 'rotate'; subscription: ProductSubscription }

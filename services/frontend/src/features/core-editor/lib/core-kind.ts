@@ -1,11 +1,8 @@
-import type { CoreKind } from '@waylane/core-kit'
+import { numericCoreEngine } from '@/entities/core-config'
 import type { CoreResponse } from '@/shared/api/generated'
 
-export function apiCoreTypeToKind(type: CoreResponse['type'] | undefined): CoreKind {
-  if (type === 'wg') return 'wg'
-  return 'xray'
-}
+export const apiCoreTypeToKind = numericCoreEngine
 
 export function isSupportedCoreEditorKind(type: CoreResponse['type'] | undefined): boolean {
-  return type === 'wg' || type === 'xray' || type == null || type === undefined
+  return apiCoreTypeToKind(type) !== null
 }

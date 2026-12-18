@@ -73,12 +73,12 @@ function CollapsedBrand({ isRTL, canReadSystem, hasUpdate, normalizedVersion, to
               size="lg"
               className={cn(
                 'hover:bg-sidebar-accent/70 absolute inset-0 w-full cursor-pointer justify-center !gap-0 rounded-full transition-opacity duration-200 ease-in-out',
-                showCollapseButton ? 'opacity-100' : 'pointer-events-none opacity-0',
+                showCollapseButton ? 'opacity-100' : 'pointer-events-none opacity-0 focus-visible:opacity-100',
               )}
               onClick={toggleSidebar}
             >
               <ChevronsRight className={cn('h-5 w-5 flex-shrink-0', isRTL && 'scale-x-[-1]')} />
-              <span className="sr-only">Expand Sidebar</span>
+              <span className="sr-only">{t('sidebar.expand')}</span>
               {canReadSystem && hasUpdate && <VersionBadge currentVersion={normalizedVersion} />}
             </SidebarMenuButton>
           </TooltipTrigger>
@@ -134,7 +134,7 @@ function ExpandedBrand({ isRTL, canReadSystem, normalizedVersion, displayVersion
               }}
             >
               <ChevronsLeft className={cn('h-4 w-4', isRTL && 'scale-x-[-1]')} />
-              <span className="sr-only">Collapse Sidebar</span>
+              <span className="sr-only">{t('sidebar.collapse')}</span>
             </Button>
           </TooltipTrigger>
           <TooltipContent side={isRTL ? 'left' : 'right'}>

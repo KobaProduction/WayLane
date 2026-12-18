@@ -3,19 +3,17 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
-import { $fetch } from '@/shared/api/http'
+import { editorHistoryReader, type CoreEditorVersion } from '../../api/editor-history'
 import type { CoreEditorSession } from '../../lib/core-editor-session'
 import {
-  editorHistoryTarget, editorHistoryUrl, historyRestorer, isSameHistoryTarget, stageEditorHistoryDraft,
-  type CoreEditorArchivedDraft, type CoreEditorHistoryTarget,
+  editorHistoryTarget, historyRestorer, isSameHistoryTarget, stageEditorHistoryDraft,
+  type CoreEditorHistoryTarget,
 } from '../../model/core-editor-history'
-
-type Version = { revision: number; created_at: string }
 
 export function EditorHistory({ session }: { session: CoreEditorSession }) {
   const { t, i18n } = useTranslation()
   const [open, setOpen] = useState(false)
-  const [versions, setVersions] = useState<Version[]>([])
+  const [versions, setVersions] = useState<CoreEditorVersion[]>([])
   const [selected, setSelected] = useState<number>()
   const [base, setBase] = useState<CoreEditorHistoryTarget | null>(null)
   const [busy, setBusy] = useState(false)
@@ -37,7 +35,7 @@ export function EditorHistory({ session }: { session: CoreEditorSession }) {
     setBase(target)
     setBusy(true)
     setFailed(false)
-    try { setVersions(await $fetch<Version[]>(editorHistoryUrl(target), { retry: 0 })) }
+    try { setVersions(await editorHistoryReader.list(target)) }
     catch { setFailed(true) }
     finally { setBusy(false) }
   }
@@ -46,7 +44,7 @@ export function EditorHistory({ session }: { session: CoreEditorSession }) {
     setBusy(true)
     try {
       const loaded = await stageEditorHistoryDraft(base, selected, () => latest.current, () =>
-        $fetch<CoreEditorArchivedDraft>(editorHistoryUrl(base) + '/' + selected + '/draft', { retry: 0 }))
+        editorHistoryReader.draft(base, selected))
       if (loaded) setOpen(false)
       else setFailed(true)
     } catch { setFailed(true) }

@@ -10,6 +10,7 @@ export type NativePresetSlot = {
   path_name: string | null
   hop_index: number | null
   peer_index?: number
+  portable_only?: boolean
   target_index?: number
   target_kind?: 'tls' | 'reality'
 }

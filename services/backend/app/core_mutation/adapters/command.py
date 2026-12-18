@@ -7,7 +7,12 @@ from app.core_deletion.application import CoreDeletionGuard
 from app.core_deletion.domain import CoreDeletionProtected, CoreDeletionSelectionIncomplete, CoreStillAssigned
 from app.core_mutation.adapters import SqlCoreEditConstraints, node_facing
 from app.core_mutation.application import CoreEditAdmission
-from app.core_mutation.domain import CoreEditConflict, CorePresetProjectionRejected, only_live_parts_changed
+from app.core_mutation.domain import (
+    CoreEditConflict,
+    CoreEditDraft,
+    CorePresetProjectionRejected,
+    only_live_parts_changed,
+)
 from app.core_runtime.adapters.registry import core_manager
 from app.core_wireguard_deployment.adapters import (
     SqlWireGuardSubnetInventory,
@@ -31,6 +36,7 @@ from app.db.crud.wireguard import (
     ensure_wireguard_subnet_pools,
     wg_core_interfaces,
 )
+from app.db.models import CoreType
 from app.host_catalog.adapters import refresh_all_hosts_from_store
 from app.models.admin import AdminDetails
 from app.models.core import (
@@ -154,15 +160,16 @@ class CoreOperation(BaseOperation):
         return CoresSimpleResponse(cores=cores, total=total)
 
     async def _prepare_core_edit(self, db: AsyncSession, core_id: int, stored, request: CoreCreate) -> CoreCreate:
+        if request.expected_revision is not None and request.expected_revision != stored.revision:
+            await self.raise_error(message="Core configuration changed; reload before saving", code=409, db=db)
+        draft = CoreEditDraft(core_id, stored.type or CoreType.xray, request.type, request.config)
         try:
-            config = await CoreEditAdmission(SqlCoreEditConstraints(db)).prepare(
-                core_id, stored.type, request.type, request.config
-            )
+            prepared = await CoreEditAdmission(SqlCoreEditConstraints(db)).prepare(draft)
         except CorePresetProjectionRejected as exc:
             await self.raise_error(message=str(exc), code=422, db=db)
         except CoreEditConflict as exc:
             await self.raise_error(message=str(exc), code=409, db=db)
-        return request.model_copy(update={"config": config}) if config is not request.config else request
+        return request.model_copy(update={"type": prepared.engine, "config": prepared.document})
 
     async def _persist_core_edit(self, db: AsyncSession, stored, request: CoreCreate, layout: InterfaceLayout | None):
         from app.db.crud.core import CoreRevisionConflict

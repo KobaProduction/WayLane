@@ -27,3 +27,17 @@ test('host and group catalogs live under subscriptions without granting access t
   const directory = member({ groups: { read: true }, hosts: { read: true } })
   assert.deepEqual(links(directory, 'subscriptions'), ['/subscriptions/groups', '/subscriptions/hosts'])
 })
+
+test('subscription statistics is owner-only; operational nodes and telemetry keep separate grants and symbols', () => {
+  const technical = member({ nodes: { read: true, logs: true, stats: true } })
+  const menu = sidebarNavigation(technical).navMain
+  assert.ok(!menu.some(item => item.url === '/statistics'))
+  const infrastructure = menu.find(item => item.title === 'nodes.infrastructure.title')?.items ?? []
+  const nodes = infrastructure.find(item => item.url === '/nodes')
+  const logs = infrastructure.find(item => item.url === '/nodes/logs')
+  assert.equal(nodes?.title, 'navigationUX.autonomousNodes')
+  assert.equal(logs?.title, 'navigationUX.telemetry')
+  assert.notEqual(nodes?.icon, logs?.icon)
+  const owner = { ...technical, role: { ...technical.role, is_owner: true } } as AdminDetails
+  assert.ok(sidebarNavigation(owner).navMain.some(item => item.url === '/statistics'))
+})

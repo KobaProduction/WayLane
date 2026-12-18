@@ -195,3 +195,16 @@ async def test_primary_read_and_install_cannot_complete_out_of_order(projection_
         release_first.set()
     assert reads == [7, 7]
     assert await manager.get_inbounds() == ["later_snapshot"]
+
+
+@pytest.mark.asyncio
+async def test_exact_core_lookup_never_substitutes_default_projection(projection_sessions):
+    await add_core(projection_sessions, 1, "default-profile")
+    await add_core(projection_sessions, 21, "requested-profile")
+    manager = await start_manager(projection_sessions)
+
+    default = await manager.get_core(1)
+    requested = await manager.get_core(21)
+    assert default is not None and "default-profile" in default.inbounds
+    assert requested is not None and "requested-profile" in requested.inbounds
+    assert await manager.get_core(20) is None

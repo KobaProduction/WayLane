@@ -37,25 +37,12 @@ export type AutonomousSummary = {
   registered_nodes: number
   fresh_wss_nodes: number
 }
-export type AutonomousHours = {
-  billing_authoritative: false
-  granularity: string
-  rows: {
-    node_uuid: string
-    subscription_uuid: string
-    bucket_start: string
-    uplink: string
-    downlink: string
-  }[]
-}
-
 const base = '/api/business-analytics'
 export const analyticsApi = {
-  catalog: () => $fetch<Catalog>(base + '/catalog'),
-  devices: (query: URLSearchParams) => $fetch<Devices>(base + '/devices?' + query),
-  matrix: (query: URLSearchParams) => $fetch<Matrix>(base + '/matrix?' + query),
-  series: (query: URLSearchParams) => $fetch<TrafficSeries>(base + '/traffic-series?' + query),
-  history: (query: URLSearchParams) => $fetch<History>(base + '/nodes?' + query),
-  autonomousSummary: () => $fetch<AutonomousSummary>('/api/node-registry/analytics/summary'),
-  autonomousHours: () => $fetch<AutonomousHours>('/api/node-registry/analytics/usage/hours', { query: { days: 30 } }),
+  catalog: (signal: AbortSignal) => $fetch<Catalog>(base + '/catalog', { signal }),
+  devices: (query: URLSearchParams, signal: AbortSignal) => $fetch<Devices>(base + '/devices?' + query, { signal }),
+  matrix: (query: URLSearchParams, signal: AbortSignal) => $fetch<Matrix>(base + '/matrix?' + query, { signal }),
+  series: (query: URLSearchParams, signal: AbortSignal) => $fetch<TrafficSeries>(base + '/traffic-series?' + query, { signal }),
+  history: (query: URLSearchParams, signal: AbortSignal) => $fetch<History>(base + '/nodes?' + query, { signal }),
+  autonomousSummary: (signal: AbortSignal) => $fetch<AutonomousSummary>('/api/node-registry/analytics/summary', { signal }),
 }

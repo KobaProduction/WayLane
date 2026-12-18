@@ -13,7 +13,9 @@ export type PresetCandidate = {
   compatible: boolean
   reason: 'engine_mismatch' | 'unsupported_kind' | 'already_bound' | null
   overlay_compatible: boolean
-  overlay_reason: 'engine_mismatch' | 'already_bound' | null
+  overlay_reason: 'engine_mismatch' | 'already_bound' | 'unsupported_target' | null
+  required_slot?: string
+  required_mode?: 'replace' | 'merge'
   value_shape?: NativePresetValueShape
 }
 export type Bound = {
@@ -76,9 +78,10 @@ function candidateMatchesSlot(candidate: PresetCandidate, placement: NativePrese
   if (!(isOverlay ? candidate.overlay_compatible : candidate.compatible)) return false
   if (candidate.engine === 'wg' && (!isOverlay || !matchedSlot?.field.startsWith('wg.'))) return false
   if (!nativePresetShapeCompatible(candidate.value_shape, expectedShape)) return false
+  if (candidate.required_slot) return matchedSlot?.field === candidate.required_slot && placement === candidate.required_mode
   const certificateTarget = matchedSlot?.field === 'tls.certificate_pair'
   if (candidate.kind === 'tls-pair') return placement === 'merge' && certificateTarget
-  return !certificateTarget
+  return !certificateTarget && !matchedSlot?.portable_only
 }
 
 export function presetPlacementFields(workspace: NativePresetWorkspace | null, placement: NativePresetPlacement, targetPointer: string) {

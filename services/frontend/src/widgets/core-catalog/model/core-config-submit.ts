@@ -1,4 +1,4 @@
-import { findUnknownApiServices, type CoreConfigFormValues } from '@/entities/core-config'
+import { findUnknownApiServices, numericCoreWriteFence, type CoreConfigFormValues } from '@/entities/core-config'
 import type { useCreateCoreConfig, useModifyCoreConfig } from '@/shared/api/generated'
 import { queryClient } from '@/shared/lib/query-client'
 import type { TFunction } from 'i18next'
@@ -14,6 +14,7 @@ interface Submission {
   form: CoreForm
   editingCore: boolean
   editingCoreId?: number
+  editingCoreRevision?: number | null
   saveBlockedReason?: string
   t: TFunction
   closeModal: () => void
@@ -50,16 +51,18 @@ function validCoreWrite(body: CoreWriteBody, form: CoreForm, t: TFunction) {
   return false
 }
 
-async function persistCore(values: CoreConfigFormValues, body: CoreWriteBody, submit: Submission) {
-  if (submit.editingCore && submit.editingCoreId) {
-    await submit.modifyCoreMutation.mutateAsync({
-      coreId: submit.editingCoreId,
-      data: body,
-      params: { restart_nodes: values.restart_nodes ?? false },
-    })
-  } else {
+async function persistCore(values: CoreConfigFormValues, body: CoreWriteBody, submit: Submission): Promise<boolean> {
+  if (!submit.editingCore) {
     await submit.createCoreMutation.mutateAsync({ data: body })
+    return true
   }
+  const fence = numericCoreWriteFence(false, submit.editingCoreRevision ?? null)
+  if (fence === null || !submit.editingCoreId) return false
+  const data = { ...body, ...fence }
+  await submit.modifyCoreMutation.mutateAsync({
+    coreId: submit.editingCoreId, data, params: { restart_nodes: values.restart_nodes ?? false },
+  })
+  return true
 }
 
 function notifyCoreSaved(values: CoreConfigFormValues, name: string, submit: Submission) {
@@ -78,8 +81,7 @@ export function createCoreSubmit(submit: Submission) {
       if (!parsed) return
       const body = coreWriteBody(values, parsed.value)
       if (!validCoreWrite(body, submit.form, submit.t)) return
-      await persistCore(values, body, submit)
-      notifyCoreSaved(values, values.name.trim(), submit)
+      if (await persistCore(values, body, submit)) notifyCoreSaved(values, values.name.trim(), submit)
     } catch (error) {
       reportCoreSaveError(error, submit.form, submit.t)
     }

@@ -7,11 +7,12 @@ import { Input } from '@/shared/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/shared/ui/tabs'
 import { $fetch } from '@/shared/api/http'
-import { getGetCoreConfigQueryKey, getListCoreBindingsQueryKey } from '@/shared/api/generated'
+import { getCoreConfig, getGetCoreConfigQueryKey, getListCoreBindingsQueryKey } from '@/shared/api/generated'
+import { coreServerFingerprint } from '../../lib/core-editor-session'
 import { queryClient } from '@/shared/lib/query-client'
 import { useAdmin } from '@/entities/administrator'
 import { hasPermission } from '@/entities/administrator'
-import { generateRealityKeyPair } from '@/entities/core-config'
+import { generateRealityKeyPair, numericCoreRevision } from '@/entities/core-config'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
@@ -172,8 +173,13 @@ async function changePreset(context: RealityContext) {
   if (!ready || !selectedValue || !coreId || mismatch) return
   if (realityHasUnsavedChanges(props)) { toast.error(tr('unsavedPreset')); return }
   await applyRealityMode(context, coreId, async () => {
+    const fresh = await getCoreConfig(coreId, { signal: AbortSignal.timeout(15000) })
+    const revision = numericCoreRevision(fresh)
+    const current = useCoreEditorStore.getState()
+    if (revision === null || coreServerFingerprint(fresh) !== current.serverHydratedFingerprint || realityHasUnsavedChanges(props))
+      throw Object.assign(new Error('Core revision changed'), { status: 409 })
     await $fetch('/api/core-presets/bindings', {
-      method: 'POST', body: { core_id: coreId, inbound_tag: inboundTag, preset_id: selectedValue },
+      method: 'POST', body: { core_id: coreId, inbound_tag: inboundTag, preset_id: selectedValue, expected_core_revision: revision },
     })
   }, 'boundSuccess')
 }

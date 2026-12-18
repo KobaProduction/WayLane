@@ -58,7 +58,10 @@ export function CorePresetsPanel(access: PresetAccess) {
         bindings, t, tx, confirmDiscardFor, selectPreset }} />}
       {tab !== 'editor' && selected && ready && <XrayPresetDetails {...{ selected, kind, busy, name, setName, canManage, canAct, canUpdate, canDelete, dirty,
         presetBindings, tx, t, renamePreset, removePreset, returnToCatalog, confirmDiscardFor, selectPreset }} />}
-      {tab === 'editor' && (!missingPreset || revisionConflict) && (selectedId ? canUpdate : canCreate) && <XrayPresetEditor {...{ kind, selectedId, t, tx, editingPreset,
+      {tab === 'editor' && selected?.reusable_source && <p role="status">{t('nodes.presets.blocks.portableXrayImmutable', {
+        defaultValue: 'This Xray preset is pinned to a reusable source. Create a new projection to change its material.',
+      })}</p>}
+      {tab === 'editor' && !selected?.reusable_source && (!missingPreset || revisionConflict) && (selectedId ? canUpdate : canCreate) && <XrayPresetEditor {...{ kind, selectedId, t, tx, editingPreset,
         materialReady, name, setName, fields, setFields, canManage, busy, cancelEditor, saveMaterial }} />}
       {tab !== 'editor' && selected && ready && <XrayPresetBindings {...{ kind, selected, cores, presets, canUpdate, canReadNodes, canAct, target,
         bindingStatus, groupedBindings, usageSection, tx, t, attach, applyCore }} />}

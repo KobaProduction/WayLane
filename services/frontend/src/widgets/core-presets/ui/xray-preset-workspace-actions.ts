@@ -51,7 +51,7 @@ function maySavePresetMaterial({ location, status, access, selection, draft }: T
   const { kind, selectedId } = location
   const { selected } = selection
   const { name, fields } = draft
-  return status.matchesDraft && (selected ? access.canUpdate : access.canCreate) &&
+  return status.matchesDraft && (selected ? access.canUpdate && !selected.reusable_source : access.canCreate) &&
     (!selectedId || selected) && name.trim() && hasNewPresetMaterial(kind, fields)
 }
 
@@ -95,10 +95,12 @@ export function removeWorkspacePreset(preset: Preset, { access, status, catalog,
 export function attachWorkspacePreset({ access, selection: { selected }, bindingTarget, bindingStatus, catalog, execute, tx }: TaskContext) {
   const { selectedCore, selectedInbound } = bindingTarget
   if (!access.canUpdate || !selected || !bindingStatus.bindingValid || !selectedCore || !selectedInbound) return
+  const revision = catalog.cores.find(core => String(core.core_id) === selectedCore)?.revision
+  if (selected.reusable_source && !revision) return void toast.error(tx('loadCurrent'))
   void execute(async () => {
     await $fetch(presetEndpoint + '/bindings', {
       method: 'POST',
-      body: { preset_id: selected.id, core_id: Number(selectedCore), inbound_tag: selectedInbound },
+      body: { preset_id: selected.id, core_id: Number(selectedCore), inbound_tag: selectedInbound, expected_core_revision: revision },
     })
     toast.success(tx('bound'))
     await catalog.load()

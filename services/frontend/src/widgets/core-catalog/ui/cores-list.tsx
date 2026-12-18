@@ -21,12 +21,13 @@ import { BulkActionAlertDialog } from '@/shared/ui/bulk-action-alert-dialog'
 import { useNavigate } from 'react-router'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useForm } from 'react-hook-form'
-import { coreConfigFormDefaultValues, coreConfigFormSchema, type CoreBackendType, type CoreConfigFormValues } from '@/entities/core-config'
+import { coreConfigFormDefaultValues, coreConfigFormSchema, type CoreBackendType, type CoreConfigFormValues, numericCoreEngine } from '@/entities/core-config'
 import { getCoresListUseConfigModal } from '@/shared/lib/dashboardPreferenceStorage'
 import { closestCenter, DndContext, DragEndEvent, KeyboardSensor, PointerSensor, useSensor, useSensors } from '@dnd-kit/core'
 import { arrayMove, rectSortingStrategy, SortableContext, sortableKeyboardCoordinates } from '@dnd-kit/sortable'
 import { SortableGridItem } from '@/shared/ui/sortable-grid-item'
-import { availableConfigurationSelection, filterConfigurations } from '@/entities/core-config'
+import { availableConfigurationSelection, filterConfigurations, numericCoreRevision } from '@/entities/core-config'
+import { catalogModalSaveBlock, type CoreModalTarget } from '../model/core-modal-model'
 
 const CoreConfigModal = lazy(() => import('./core-config-modal'))
 
@@ -59,33 +60,29 @@ function fillCatalogModal(core: CoreResponse): CoreConfigFormValues {
 
 function useCatalogModalState() {
   const [isCoreConfigModalOpen, setIsCoreConfigModalOpen] = useState(false)
-  const [isEditingCoreInModal, setIsEditingCoreInModal] = useState(false)
-  const [editingCoreIdInModal, setEditingCoreIdInModal] = useState<number | undefined>(undefined)
+  const [editingCoreInModal, setEditingCoreInModal] = useState<CoreModalTarget | null>(null)
   const coreConfigForm = useForm<CoreConfigFormValues>({
     resolver: zodResolver(coreConfigFormSchema),
     defaultValues: coreConfigFormDefaultValues,
   })
 
-  return { isCoreConfigModalOpen, setIsCoreConfigModalOpen, isEditingCoreInModal, setIsEditingCoreInModal,
-    editingCoreIdInModal, setEditingCoreIdInModal, coreConfigForm }
+  return { isCoreConfigModalOpen, setIsCoreConfigModalOpen, editingCoreInModal, setEditingCoreInModal, coreConfigForm }
 }
 
 type CatalogModalState = ReturnType<typeof useCatalogModalState>
 
 function useCatalogModalActions(state: CatalogModalState, { canCreate, canUpdate, isReady }: CoreModalOptions) {
-  const { setIsCoreConfigModalOpen, setIsEditingCoreInModal, setEditingCoreIdInModal, coreConfigForm } = state
+  const { setIsCoreConfigModalOpen, setEditingCoreInModal, coreConfigForm } = state
   const create = useCallback(() => {
     if (!canCreate) return
     coreConfigForm.reset(coreConfigFormDefaultValues)
-    setIsEditingCoreInModal(false)
-    setEditingCoreIdInModal(undefined)
+    setEditingCoreInModal(null)
     setIsCoreConfigModalOpen(true)
   }, [canCreate, coreConfigForm])
   const edit = useCallback((core: CoreResponse) => {
-    if (!canUpdate || !isReady) return
+    if (!canUpdate || !isReady || !numericCoreEngine(core.type)) return
     coreConfigForm.reset(fillCatalogModal(core))
-    setEditingCoreIdInModal(core.id)
-    setIsEditingCoreInModal(true)
+    setEditingCoreInModal({ id: core.id, revision: numericCoreRevision(core) })
     setIsCoreConfigModalOpen(true)
   }, [canUpdate, coreConfigForm, isReady])
   return { create, edit }
@@ -115,14 +112,11 @@ function useCatalogModal(options: CoreModalOptions) {
   const state = useCatalogModalState()
   const mode = useCatalogModalActions(state, options)
   const handleRowEdit = useCatalogModalTransition(options, mode)
-  const { setIsCoreConfigModalOpen, setIsEditingCoreInModal, setEditingCoreIdInModal } = state
+  const { setIsCoreConfigModalOpen, setEditingCoreInModal } = state
   const handleCoreConfigModalOpenChange = useCallback((open: boolean) => {
     setIsCoreConfigModalOpen(open)
-    if (!open) {
-      setIsEditingCoreInModal(false)
-      setEditingCoreIdInModal(undefined)
-    }
-  }, [])
+    if (!open) setEditingCoreInModal(null)
+  }, [setIsCoreConfigModalOpen, setEditingCoreInModal])
   return { ...state, handleCoreConfigModalOpenChange, handleRowEdit }
 }
 
@@ -402,18 +396,19 @@ function CatalogConfigDialog({ modal, isReady, canUpdate, canCreate, cores, hand
   modal: ReturnType<typeof useCatalogModal>; isReady: boolean; canUpdate: boolean; canCreate: boolean;
   cores: CoreResponse[]; handleRefreshClick: () => void; isFetching: boolean; t: Translate;
 }) {
-  const { isCoreConfigModalOpen, isEditingCoreInModal, editingCoreIdInModal, handleCoreConfigModalOpenChange, coreConfigForm } = modal
+  const { isCoreConfigModalOpen, editingCoreInModal, handleCoreConfigModalOpenChange, coreConfigForm } = modal
+  const saveBlock = catalogModalSaveBlock(editingCoreInModal, isReady, cores)
   return <>
-      {isCoreConfigModalOpen && (isEditingCoreInModal ? canUpdate : canCreate) && (
+      {isCoreConfigModalOpen && (editingCoreInModal ? canUpdate : canCreate) && (
         <Suspense fallback={null}>
           <CoreConfigModal
             isDialogOpen={isCoreConfigModalOpen}
             onOpenChange={handleCoreConfigModalOpenChange}
             form={coreConfigForm}
-            editingCore={isEditingCoreInModal}
-            editingCoreId={editingCoreIdInModal}
-            saveBlockedReason={isEditingCoreInModal && (!isReady || !cores.some(core => core.id === editingCoreIdInModal))
-              ? t(isReady ? 'nodes.infrastructure.configurationMissing' : 'nodes.infrastructure.configurationLoadError') : undefined}
+            editingCore={editingCoreInModal !== null}
+            editingCoreId={editingCoreInModal?.id}
+            editingCoreRevision={editingCoreInModal?.revision}
+            saveBlockedReason={saveBlock ? t(saveBlock) : undefined}
             onRetry={!isReady ? handleRefreshClick : undefined}
             isRetrying={isFetching}
           />

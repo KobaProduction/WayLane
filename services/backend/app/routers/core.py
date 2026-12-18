@@ -10,12 +10,14 @@ from app.core_editor_history.adapters import SQLRestoreTarget, SQLVersionHistory
 from app.core_editor_history.domain import HistoryDocument, RestoreConflict, RevisionUnavailable
 from app.core_mutation.adapters.command import CoreOperation
 from app.db import AsyncSession, get_db
+from app.db.crud.core import get_unsupported_core_metadata
 from app.models.admin import AdminDetails
 from app.models.core import (
     BulkCoreSelection,
     CoreCreate,
     CoreResponse,
     CoreResponseList,
+    CoreSimple,
     CoresSimpleResponse,
     RemoveCoresResponse,
 )
@@ -133,6 +135,18 @@ async def get_cores_simple(
 ):
     """Get lightweight core list with only id and name"""
     return await core_operator.get_cores_simple(db=db, query=query)
+
+
+@router.get("s/legacy", response_model=CoresSimpleResponse)
+async def get_legacy_core_metadata(
+    offset: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=200),
+    _: AdminDetails = Depends(require_permission("cores", "read")),
+    db: AsyncSession = Depends(get_db),
+):
+    rows, count = await get_unsupported_core_metadata(db, offset, limit)
+    return CoresSimpleResponse(cores=[CoreSimple(id=identifier, name=name, type=kind) for identifier, name, kind in rows],
+                               total=count)
 
 
 @router.get("s/history/{engine}/{identifier}")

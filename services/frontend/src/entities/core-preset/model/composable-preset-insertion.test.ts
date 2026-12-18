@@ -30,12 +30,14 @@ test('Layer complete object and list blocks without duplicating secret values', 
     { rules: { selected: `%preset:block:${id}@3%` } })
 })
 
-test('Native preset target pointer requires an existing entry index and safe escapes', () => {
-  for (const value of ['/0', '/12/protocol/password', '/0/routes/1', '/0/tls~1cert']) {
+test('Native preset pointer accepts server-named entries and legacy numeric pointers with safe escapes', () => {
+  for (const value of ['/0', '/12/protocol/password', '/0/routes/1', '/0/tls~1cert',
+    '/inbounds/test-listener/rules', '/outbounds/egress-a/protocol', '/groups/site~1group', '/certificates/site~0pair/data']) {
     assert.equal(validNativePresetPointer(value), true, value)
   }
   for (const value of ['', '/', '/a/protocol', '/00/protocol', '/-1/protocol', '/0/__proto__',
-    '/0/constructor', '/0/~2', '/0//password', '/0/' + 'a'.repeat(260)]) {
+    '/0/constructor', '/0/~2', '/0//password', '/0/' + 'a'.repeat(260), '/inbounds', '/groups/', '/settings/site',
+    '/certificates/__proto__/data', '/inbounds/constructor/rules', '/outbounds/site~2key', '/inbounds/' + 'a'.repeat(256)]) {
     assert.equal(validNativePresetPointer(value), false, value)
   }
 })

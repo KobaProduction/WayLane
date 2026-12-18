@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core_preset_management.adapters.material import build_preset
 from app.core_preset_management.domain import (
+    SHARED_SOURCE_KEY,
     BindingRequest,
     CorePresetError,
     PresetBinding,
@@ -102,13 +103,17 @@ class SqlCorePresetBindingStore(SqlPresetAssignmentReader):
 
     async def lock_preset_kind(self, preset_id: str) -> str | None:
         row = (await self.db.execute(
-            select(core_presets.c.kind, core_presets.c.public_data)
+            select(core_presets.c.kind, core_presets.c.public_data, core_presets.c.encrypted_secret)
             .where(core_presets.c.id == preset_id)
             .with_for_update()
         )).one_or_none()
         if row is None:
             return None
         self._public_data = row.public_data
+        if SHARED_SOURCE_KEY in self._public_data:
+            from .portable import verified_portable_material
+
+            await verified_portable_material(self.db, row.kind, self._public_data, row.encrypted_secret, lock=True)
         return row.kind
 
     async def lock_core_target(self, core_id: int) -> PresetCore | None:
@@ -118,6 +123,9 @@ class SqlCorePresetBindingStore(SqlPresetAssignmentReader):
         return PresetCore(self.core.id, self.core.type)
 
     def prepare_binding(self, kind: str, target: BindingRequest) -> None:
+        portable = SHARED_SOURCE_KEY in self._public_data
+        if (portable or target.expected_core_revision is not None) and target.expected_core_revision != self.core.revision:
+            raise PresetRevisionConflict("Core configuration changed; reload before binding")
         self._projected, self._validated = prepare_public_binding(
             self.core, kind, target.inbound_tag, target.preset_id, self._public_data
         )
@@ -206,11 +214,14 @@ class SqlCorePresetCatalogStore(SqlPresetAssignmentReader):
         self._refresh = refresh
         self._payload = payload if payload is not None else {}
         self._public_data: dict = {}
+        self._readonly_source = False
         self._cipher: str | None = None
         self._cores: dict[int, CoreConfig] = {}
         self._projected: dict[int, tuple[dict, object]] = {}
 
     def compile_material(self, kind: str) -> dict:
+        if self._readonly_source:
+            raise PresetTargetInvalid("Pinned reusable material cannot be replaced through the legacy preset editor")
         try:
             self._public_data, self._cipher = build_preset(kind, self._payload)
         except (CorePresetError, TlsPresetError, ValueError) as exc:
@@ -244,9 +255,11 @@ class SqlCorePresetCatalogStore(SqlPresetAssignmentReader):
 
     async def lock_revision(self, preset_id: str) -> PresetRevision | None:
         result = await self.db.execute(
-            select(core_presets.c.kind, core_presets.c.revision).where(core_presets.c.id == preset_id).with_for_update()
+            select(core_presets.c.kind, core_presets.c.revision, core_presets.c.public_data)
+            .where(core_presets.c.id == preset_id).with_for_update()
         )
         row = result.one_or_none()
+        self._readonly_source = row is not None and SHARED_SOURCE_KEY in row.public_data
         return PresetRevision(row.kind, row.revision) if row is not None else None
 
     async def references(self, preset_id: str, *, lock: bool = False) -> list[PresetReference]:

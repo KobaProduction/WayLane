@@ -3,8 +3,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import type { CoreResponse } from '@/shared/api/generated'
 import { getCoreEditorAdapter } from '../lib/core-editor-adapters'
-import { classifyCoreRefetch, coreDocumentRevision, coreServerFingerprint } from '../lib/core-editor-session'
-import { importXrayHistoryDraft, loadedXrayRevision, xrayExpectedRevision } from './xray-editor-history'
+import { classifyCoreRefetch, coreDocumentRevision, coreServerFingerprint, loadedNumericCoreRevision } from '../lib/core-editor-session'
+import { importXrayHistoryDraft, loadedXrayRevision } from './xray-editor-history'
+import { numericCoreWriteFence } from '@/entities/core-config'
+import { apiCoreTypeToKind } from '../lib/core-kind'
 
 const adapter = getCoreEditorAdapter('xray')
 const config = {
@@ -42,9 +44,24 @@ test('revision-only drift does not silently rebase a dirty draft or its CAS prec
   assert.equal(loadedXrayRevision(later, hydrated), null)
   assert.equal(classifyCoreRefetch(hydrated, laterFingerprint, true), 'conflict')
   assert.equal(classifyCoreRefetch(hydrated, laterFingerprint, false), 'rehydrate')
-  assert.deepEqual(xrayExpectedRevision(false, 'xray', loadedXrayRevision(live, hydrated)), { expected_revision: 7 })
-  assert.deepEqual(xrayExpectedRevision(true, 'xray', 7), {})
-  assert.deepEqual(xrayExpectedRevision(false, 'wg', 7), {})
+  assert.deepEqual(numericCoreWriteFence(false, loadedXrayRevision(live, hydrated)), { expected_revision: 7 })
+  assert.deepEqual(numericCoreWriteFence(true, 7), {})
+  assert.equal(numericCoreWriteFence(false, null), null)
+})
+
+test('an existing WireGuard document uses the same edit fence but never exposes Xray history', () => {
+  const live = { ...fixture(42), type: 'wg' as const }
+  const hydrated = coreServerFingerprint(live)
+  assert.equal(loadedXrayRevision(live, hydrated), null)
+  assert.deepEqual(numericCoreWriteFence(false, loadedNumericCoreRevision(live, hydrated)), { expected_revision: 42 })
+  const later = { ...live, revision: 43 }
+  assert.equal(loadedNumericCoreRevision(live, coreServerFingerprint(later)), null)
+})
+
+test('unsupported saved backend types are not interpreted as Xray', () => {
+  assert.equal(apiCoreTypeToKind('mtproto'), null)
+  assert.equal(apiCoreTypeToKind('singbox'), null)
+  assert.equal(apiCoreTypeToKind(null), 'xray')
 })
 
 test('history opens content and metadata as an unsaved draft, not as the live base or an apply', () => {
@@ -74,11 +91,11 @@ test('invalid archive payloads cannot replace the existing local document', () =
 test('frontend explicitly saves with live CAS, never calls history restore or enables restart for Xray', () => {
   const state = readFileSync('src/features/core-editor/model/use-xray-editor-document.ts', 'utf8')
   const view = readFileSync('src/features/core-editor/ui/xray/xray-editor-adapter.tsx', 'utf8')
-  assert.match(state, /xrayExpectedRevision\(ctx\.query\.isNew, state\.kind, ctx\.revision\)/)
+  assert.match(state, /numericCoreWriteFence\(ctx\.query\.isNew, ctx\.revision\)/)
   assert.match(state, /restart_nodes: state\.kind === 'wg' && state\.restartNodes/)
   assert.match(state, /useCoreEditorStore\.setState\(archived\)/)
   assert.match(state, /isRevisionConflict\(error\)/)
   assert.equal(state.includes('/restore'), false)
-  assert.match(view, /showRestart: kind === 'wg' && !isNew/)
+  assert.ok(view.includes('showRestart: getCoreEditorAdapter(kind).capabilities.nodeRestart && !isNew'))
   assert.match(view, /hidden=\{!showing\}/)
 })

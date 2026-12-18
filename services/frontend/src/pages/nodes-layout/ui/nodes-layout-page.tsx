@@ -29,13 +29,18 @@ interface CreateHeaderActions {
   handleCreateNode: () => void
 }
 
+function isNumericCoreCatalog(path: string, search: string) {
+  const engine = new URLSearchParams(search).get('engine')
+  return path === '/nodes/cores' && engine !== 'blazecore' && engine !== 'legacy'
+}
+
 function nodePageHeader(path: string, search: string, actions: CreateHeaderActions) {
   if (path.startsWith('/nodes/cores')) {
-    const blazeLibrary = path === '/nodes/cores' && new URLSearchParams(search).get('engine') === 'blazecore'
+    const showCreate = actions.canCreateCores && (path !== '/nodes/cores' || isNumericCoreCatalog(path, search))
     return {
       title: 'nodes.infrastructure.configurations',
       description: 'nodes.infrastructure.configurationsHint',
-      ...headerAction(actions.canCreateCores && !blazeLibrary, 'nodes.infrastructure.createConfiguration', actions.handleCreateCore),
+      ...headerAction(showCreate, 'nodes.infrastructure.createConfiguration', actions.handleCreateCore),
     }
   }
 
@@ -70,12 +75,12 @@ const Settings = () => {
 
   const handleCreateCore = useCallback(() => {
     if (!canCreateCores) return
-    if (location.pathname === '/nodes/cores' && getCoresListUseConfigModal()) {
+    if (isNumericCoreCatalog(location.pathname, location.search) && getCoresListUseConfigModal()) {
       window.dispatchEvent(new CustomEvent('openCoreDialog'))
       return
     }
     navigate('/nodes/cores/new')
-  }, [canCreateCores, location.pathname, navigate])
+  }, [canCreateCores, location.pathname, location.search, navigate])
 
   useCommandCreate('node', handleCreateNode)
 

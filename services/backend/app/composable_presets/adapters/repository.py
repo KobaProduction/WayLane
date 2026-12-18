@@ -6,6 +6,8 @@ from sqlalchemy import delete, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.composable_presets import composable_preset_blocks
+from app.db.core_presets import core_preset_bindings, core_presets
+from app.db.models import CoreConfig
 from app.db.tls import tls_presets
 
 _PUBLIC_FIELDS = (
@@ -43,6 +45,19 @@ async def read_block(db: AsyncSession, block_id: str, *, lock: bool = False) -> 
     query = select(composable_preset_blocks).where(composable_preset_blocks.c.id == block_id)
     row = (await db.execute(query.with_for_update() if lock else query)).mappings().one_or_none()
     return dict(row) if row is not None else None
+
+
+async def xray_cores_using_blocks(db: AsyncSession, identifiers: set[str]) -> list[dict]:
+    if not identifiers:
+        return []
+    presets = core_presets.c
+    bindings = core_preset_bindings.c
+    stmt = (select(CoreConfig.id, CoreConfig.name, CoreConfig.revision)
+            .join(core_preset_bindings, bindings.core_id == CoreConfig.id)
+            .join(core_presets, presets.id == bindings.preset_id)
+            .where(presets.public_data["reusable_source"]["id"].as_string().in_(identifiers)).distinct())
+    return [{"id": str(row.id), "name": row.name, "revision": row.revision, "engine": "xray"}
+            for row in (await db.execute(stmt)).all()]
 
 
 async def read_public_block(db: AsyncSession, block_id: str) -> dict | None:

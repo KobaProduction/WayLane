@@ -100,7 +100,7 @@ function AdminMobileSummary({ row }: { row: AdminDetails }) {
     <div className="flex min-w-0 flex-col gap-1.5 text-xs">
       <div className="flex items-center gap-1.5 leading-none">
         <Users className="text-muted-foreground h-3 w-3 shrink-0" />
-        <span className="text-muted-foreground">{t('admins.total.users')}:</span>
+        <span className="text-muted-foreground">{t('admins.total.subscriptions')}:</span>
         <span dir="ltr" className="text-foreground" style={{ unicodeBidi: 'isolate' }}>
           {maximum != null ? `${total} / ${maximum}` : total}
         </span>

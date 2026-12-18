@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 type NamePolicy = Callable[[str], str]
 
@@ -16,6 +16,7 @@ class Metadata(TypedDict):
     native_summary: dict
     created_at: datetime | None
     updated_at: datetime | None
+    editor_format: NotRequired[Literal["json-v1", "unsupported"]]
 
 
 class RecordChange(TypedDict):

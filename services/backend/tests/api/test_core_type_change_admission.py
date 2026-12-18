@@ -8,7 +8,12 @@ from sqlalchemy import delete, select
 
 from app.core_runtime.adapters.keypair import generate_wireguard_keypair
 from app.db.core_presets import core_preset_bindings
-from app.db.models import CoreConfig, node_agent_registrations, node_agent_xray_desired
+from app.db.models import (
+    CoreConfig,
+    node_agent_registrations,
+    node_agent_xray_desired,
+    node_agent_xray_managed_inbounds,
+)
 from tests.api import IS_SQLITE, TestSession, client
 from tests.api.helpers import auth_headers, create_core, delete_core, unique_name
 from tests.test_core_presets import core_example, sample_private
@@ -52,6 +57,9 @@ def assign_fixture_node(core_id, config):
 def unassign_fixture_node(node_id):
     async def remove():
         async with TestSession() as session:
+            await session.execute(delete(node_agent_xray_managed_inbounds).where(
+                node_agent_xray_managed_inbounds.c.node_uuid == node_id,
+            ))
             await session.execute(delete(node_agent_xray_desired).where(node_agent_xray_desired.c.node_uuid == node_id))
             await session.execute(delete(node_agent_registrations).where(node_agent_registrations.c.node_uuid == node_id))
             await session.commit()
@@ -216,3 +224,63 @@ def test_deleted_core_history_cannot_reattach_to_reused_id(access_token, monkeyp
     finally:
         for core_id in sorted(owned_ids, reverse=True):
             delete_core(access_token, core_id)
+
+
+@pytest.mark.parametrize("backend", ["wg", "xray"])
+def test_numeric_editor_omitted_type_keeps_stored_engine_and_checks_the_loaded_revision(access_token, backend):
+    headers = auth_headers(access_token)
+    config = core_example()
+    if backend == "wg":
+        private, _ = generate_wireguard_keypair()
+        config = {
+            "interface_name": unique_name("wg_fence"), "private_key": private,
+            "listen_port": 51820, "address": ["198.18.11.1/24"],
+        }
+    core = create_core(access_token, config=config, type=backend)
+    core_id, revision = core["id"], core["revision"]
+    try:
+        edited_name = unique_name("edit_fenced")
+        update = update_core(headers, core_id, config=config, name=edited_name, expected_revision=revision)
+        assert update.status_code == 200 and update.json()["type"] == backend
+        stale = update_core(headers, core_id, config=config, name="Rejected", expected_revision=revision)
+        assert stale.status_code == 409
+        assert snapshot(core_id)[:3] == (backend, revision + 1, edited_name)
+
+        # Older API integrations still use the revision-less PUT; the panel does not.
+        legacy = update_core(headers, core_id, config=config, name=unique_name("legacy_client"))
+        assert legacy.status_code == 200 and legacy.json()["type"] == backend
+        assert legacy.json()["revision"] == revision + 2
+    finally:
+        delete_core(access_token, core_id)
+
+
+def register_managed_fixture_inbound(node_id):
+    async def insert():
+        async with TestSession.begin() as session:
+            await session.execute(node_agent_xray_managed_inbounds.insert().values(
+                node_uuid=node_id, inbound_tag="retained-managed-inbound", created_at=datetime.now(UTC),
+            ))
+
+    asyncio.run(insert())
+
+
+def test_native_wireguard_edit_refuses_inconsistent_existing_xray_bindings(access_token):
+    headers = auth_headers(access_token)
+    private, _ = generate_wireguard_keypair()
+    config = {
+        "interface_name": unique_name("wg_fence"), "private_key": private,
+        "listen_port": 51820, "address": ["198.18.11.1/24"],
+    }
+    core = create_core(access_token, config=config, type="wg")
+    core_id = core["id"]
+    node = assign_fixture_node(core_id, core_example())
+    try:
+        register_managed_fixture_inbound(node)
+        previous = snapshot(core_id)
+        refused = update_core(headers, core_id, config=config, name="Rejected", expected_revision=core["revision"])
+        assert refused.status_code == 409
+        assert refused.json()["detail"] == "A native document cannot serve assigned Xray managed inbounds"
+        assert snapshot(core_id) == previous
+    finally:
+        unassign_fixture_node(node)
+        delete_core(access_token, core_id)

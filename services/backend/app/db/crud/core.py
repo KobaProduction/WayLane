@@ -120,7 +120,11 @@ async def modify_core_config(
 ) -> CoreConfig:
     """Persist an ordinary editor revision as one command."""
     fields = modified_core_config.model_dump(exclude_none=True, exclude={"expected_revision"})
-    expected = modified_core_config.expected_revision or db_core_config.revision
+    # Compatibility only: older API integrations can omit the revision. Native
+    # editors must submit their loaded revision, never derive it from a new read.
+    expected = modified_core_config.expected_revision
+    if expected is None:
+        expected = db_core_config.revision
     try:
         await stage_core_config_revision(db, db_core_config, expected, fields)
     except CoreRevisionConflict:
@@ -166,6 +170,8 @@ async def get_core_configs(db: AsyncSession, query: CoreListQuery) -> tuple[list
             - int: The total count of core configurations
     """
     stmt = select(CoreConfig).order_by(CoreConfig.sort_order.asc(), CoreConfig.id.asc())
+    if query.type is not None:
+        stmt = stmt.where(CoreConfig.type == query.type)
     if query.ids:
         stmt = stmt.where(CoreConfig.id.in_(query.ids))
     if query.offset:
@@ -175,6 +181,16 @@ async def get_core_configs(db: AsyncSession, query: CoreListQuery) -> tuple[list
 
     all_core_configs = (await db.execute(stmt)).scalars().all()
     return all_core_configs, len(all_core_configs)
+
+
+async def get_unsupported_core_metadata(db: AsyncSession, offset: int, limit: int) -> tuple[list, int]:
+    legacy = CoreConfig.type.in_((CoreType.singbox, CoreType.mtproto))
+    total = await db.scalar(select(func.count()).select_from(CoreConfig).where(legacy))
+    rows = await db.execute(
+        select(CoreConfig.id, CoreConfig.name, CoreConfig.type)
+        .where(legacy).order_by(CoreConfig.sort_order, CoreConfig.id).offset(offset).limit(limit)
+    )
+    return list(rows), total or 0
 
 
 async def get_cores_simple(

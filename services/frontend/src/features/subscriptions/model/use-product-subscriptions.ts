@@ -6,8 +6,8 @@ import { hasPermission, useAdmin } from '@/entities/administrator'
 import { useCommandCreate } from '@/shared/lib/use-command-create'
 import {
   batchProductSubscriptions, createProductSubscription, deleteProductSubscriptionDevice, getProductSubscriptionDevices,
-  getProductSubscriptionLink, getProductSubscriptions, getSubscriptionGroups, PRODUCT_SUBSCRIPTION_DEVICES,
-  PRODUCT_SUBSCRIPTION_GROUPS, PRODUCT_SUBSCRIPTIONS, resetProductSubscriptionDevices, rotateSubscriptionAccess,
+  getProductSubscriptionLink, getProductSubscriptions, PRODUCT_SUBSCRIPTION_DEVICES,
+  PRODUCT_SUBSCRIPTIONS, resetProductSubscriptionDevices, rotateSubscriptionAccess,
 } from '../api/product-subscriptions'
 import { selectionHasManagedSubscription, type PendingSubscriptionAction, type ProductSubscription, type SubscriptionBatchAction } from './product-subscriptions'
 
@@ -43,32 +43,31 @@ function useCatalogSelection() {
 
 function useProductCreate(t: Text, canCreate: boolean, afterCreate: () => void) {
   const [creating, setCreating] = useState(false)
-  const [groupId, setGroupId] = useState('')
+  const [groupIds, setGroupIds] = useState<number[]>([])
   const [deviceLimit, setDeviceLimit] = useState('')
   const [expiresAt, setExpiresAt] = useState('')
-  const groups = useQuery({ queryKey: PRODUCT_SUBSCRIPTION_GROUPS, queryFn: getSubscriptionGroups, enabled: creating && canCreate })
   const create = useMutation({
     mutationFn: createProductSubscription,
     onSuccess: () => {
       toast.success(t('subscriptionCreated'))
-      setCreating(false); setGroupId(''); setDeviceLimit(''); setExpiresAt('')
+      setCreating(false); setGroupIds([]); setDeviceLimit(''); setExpiresAt('')
       afterCreate()
     },
-    onError: () => toast.error(t('subscriptionRequestFailed')),
+    retry: false,
   })
   const openCreate = useCallback(() => { if (canCreate) setCreating(true) }, [canCreate])
   useCommandCreate('subscription', openCreate)
-  return { creating, setCreating, groupId, setGroupId, deviceLimit, setDeviceLimit, expiresAt, setExpiresAt, groups, create, openCreate }
+  return { creating, setCreating, create, groupIds, setGroupIds, deviceLimit, setDeviceLimit, expiresAt, setExpiresAt, openCreate }
 }
 
 type CreateModel = ReturnType<typeof useProductCreate>
 
 export function submitProductSubscription(event: FormEvent, model: CreateModel) {
-  const { groupId, expiresAt, deviceLimit, create } = model
+  const { groupIds, expiresAt, deviceLimit, create } = model
   event.preventDefault()
-  if (!groupId) return
+  if (!groupIds.length || create.isPending) return
   const expires = expiresAt ? new Date(expiresAt).toISOString() : undefined
-  create.mutate({ group_ids: [Number(groupId)], device_limit: deviceLimit ? Number(deviceLimit) : undefined, expire_at: expires })
+  create.mutate({ group_ids: groupIds, device_limit: deviceLimit ? Number(deviceLimit) : undefined, expire_at: expires })
 }
 
 function useProductDevices(canReadDevices: boolean) {

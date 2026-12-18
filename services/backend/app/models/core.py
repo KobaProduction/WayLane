@@ -1,4 +1,5 @@
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -106,6 +107,7 @@ class CoreSimpleSortOption(str, Enum):
 
 
 class CoreListQuery(BaseModel):
+    type: Literal["xray", "wg"] | None = None
     ids: list[int] | None = None
     offset: int | None = None
     limit: int | None = None

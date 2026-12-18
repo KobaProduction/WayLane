@@ -7,6 +7,7 @@ import { useCallback, useState, type ReactNode } from 'react'
 import { useBeforeUnload, useBlocker } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import type { CoreEditorSession } from '../../lib/core-editor-session'
+import { getCoreEditorAdapter } from '../../lib/core-editor-adapters'
 import { shouldBlockCoreEditorTransition } from '../../model/core-document-identity'
 
 export interface CoreEditorWorkspaceProps {
@@ -25,6 +26,7 @@ export function CoreEditorWorkspace({
 }: CoreEditorWorkspaceProps) {
   const { t } = useTranslation()
   const [actionSlot, setActionSlot] = useState<HTMLDivElement | null>(null)
+  const capabilities = getCoreEditorAdapter(session.engine).capabilities
   const navigationDirty = session.navigationDirty ?? session.dirty
   const saving = session.saving || session.isSaving?.() === true
   const blocker = useBlocker(({ currentLocation, nextLocation }) =>
@@ -52,7 +54,7 @@ export function CoreEditorWorkspace({
       onDiscard={session.onDiscard}
       onCancel={session.onCancel}
       saving={saving}
-      showRestart={session.showRestart}
+      showRestart={capabilities.nodeRestart && session.showRestart}
       restartNodes={session.restartNodes ?? false}
       onRestartChange={session.onRestartChange ?? (() => {})}
     />
@@ -74,7 +76,7 @@ export function CoreEditorWorkspace({
         </div>
         {tabs}
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-4">
-          <SectionActions.Provider value={session.engine === 'blazecore' && !saving ? actionSlot : null}>
+          <SectionActions.Provider value={capabilities.sectionActionSlot && !saving ? actionSlot : null}>
             {main}
           </SectionActions.Provider>
         </div>

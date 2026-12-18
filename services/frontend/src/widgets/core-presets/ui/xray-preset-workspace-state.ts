@@ -5,11 +5,12 @@ import { $fetch } from '@/shared/api/http'
 import { toast } from 'sonner'
 import {
   hasNewPresetMaterial, newPresetFields, presetDraftChanged, safeExistingPresetFields, groupPresetBindings, searchPresets,
-  findTargetBinding, presetRevisionConflict, compatibleCorePresetInbounds, validCorePresetKind, validCorePresetTab,
+  findTargetBinding, presetRevisionConflict, compatibleCorePresetInbounds, portableRoutingBlocker, validCorePresetKind, validCorePresetTab,
 } from '@/entities/core-preset'
 import type { CorePresetKind, CorePresetTab, CorePresetBinding, CorePresetTarget } from '@/entities/core-preset'
 
-export type Preset = { id: string; name: string; kind: CorePresetKind; data: Record<string, unknown>; revision: number }
+export type Preset = { id: string; name: string; kind: CorePresetKind; data: Record<string, unknown>; revision: number
+  reusable_source?: { id: string; revision: number } }
 export type Binding = CorePresetBinding
 export type PresetAccess = { canCreate: boolean; canUpdate: boolean; canDelete: boolean; canReadNodes: boolean }
 export type PresetTranslate = ReturnType<typeof useTranslation>['t']
@@ -158,7 +159,8 @@ export function usePresetBindingTarget(kind: CorePresetKind, selectedId: string,
     const target = cores.find(core => String(core.core_id) === selectedCore)
     return compatibleCorePresetInbounds(kind, target)
   }, [kind, cores, selectedCore])
-  return { selectedCore, setSelectedCore, selectedInbound, setSelectedInbound, availableInbounds, reset }
+  const currentTarget = cores.find(core => String(core.core_id) === selectedCore)
+  return { selectedCore, setSelectedCore, selectedInbound, setSelectedInbound, availableInbounds, currentTarget, reset }
 }
 
 export type PresetBindingTarget = ReturnType<typeof usePresetBindingTarget>
@@ -167,8 +169,9 @@ export function getBindingStatus(kind: CorePresetKind, selectedId: string, selec
   const { selectedCore, selectedInbound, availableInbounds } = target
   const targetBinding = findTargetBinding(bindings, kind, Number(selectedCore), selectedInbound)
   const replacingBinding = !!targetBinding && targetBinding.preset_id !== selectedId
-  const bindingValid = !!selected && availableInbounds.some(item => item.tag === selectedInbound) && targetBinding?.preset_id !== selected.id
-  return { targetBinding, replacingBinding, bindingValid }
+  const portableBlocker = portableRoutingBlocker(selected, target.currentTarget)
+  const bindingValid = !!selected && !portableBlocker && availableInbounds.some(item => item.tag === selectedInbound) && targetBinding?.preset_id !== selected.id
+  return { targetBinding, replacingBinding, bindingValid, portableBlocker }
 }
 
 export type PresetBindingStatus = ReturnType<typeof getBindingStatus>

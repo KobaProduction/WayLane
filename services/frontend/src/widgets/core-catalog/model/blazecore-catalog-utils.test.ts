@@ -35,12 +35,16 @@ test('read-only catalog shows safe metadata without navigating into update-prote
   assert.equal(hasPermission(viewer, 'cores', 'update'), false)
 
   const catalog = readFileSync('src/widgets/core-catalog/ui/blazecore-saved-catalog.tsx', 'utf8')
-  assert.ok(catalog.includes('!canEdit && <details'))
+  assert.ok(catalog.includes("const canEdit = canRead && hasPermission(admin, 'cores', 'update')"))
+  assert.ok(catalog.includes("const modern = item.editor_format === 'json-v1'"))
+  assert.ok(catalog.includes('const canOpen = canEdit && modern'))
+  assert.ok(catalog.includes('!canOpen && <details'))
   assert.ok(catalog.includes('item.native_summary.names?.map'))
-  assert.ok(catalog.includes('{canEdit && <Button'))
-  assert.ok(catalog.includes('{canReadNodes && canEdit && <DropdownMenuItem onSelect={onUsage}>'))
-  assert.ok(catalog.includes('if (canEdit) openSavedConfig(navigate, created.id)'))
-  assert.ok(catalog.includes('if (result && canEdit) openSavedConfig(navigate, result.id)'))
+  assert.ok(catalog.includes("const canOpen = canEdit && item.editor_format === 'json-v1'"))
+  assert.ok(catalog.includes('{canOpen && <Button'))
+  assert.ok(catalog.includes('{canReadNodes && canOpen && <DropdownMenuItem onSelect={onUsage}>'))
+  assert.ok(catalog.includes("if (canEdit && created.editor_format === 'json-v1') openSavedConfig(navigate, created.id)"))
+  assert.ok(catalog.includes("if (result && canEdit && action.item.editor_format === 'json-v1') openSavedConfig(navigate, result.id)"))
 })
 
 test('canonical shared Core editor dispatch accepts only native UUID document IDs', () => {

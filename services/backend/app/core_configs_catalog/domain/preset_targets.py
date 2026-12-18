@@ -101,12 +101,21 @@ def _tls_certificate_slots(slots, protocol, base, entries):
 def _reality_target_slots(slots, protocol, base):
     for target_index, target in _target_positions(protocol, "reality_targets"):
         base_target = f"{base}/reality_targets/{target_index}"
+        _portable_reality_slot(slots, target, base_target, target_index)
         for key, field in (("private_key", "reality.private_key"), ("dest", "reality.dest"),
                            ("short_ids", "reality.short_ids")):
             _add(slots, target, base=base_target, field=field, key=key)
             if slots and slots[-1]["pointer"] == f"{base_target}/{key}":
                 slots[-1]["target_kind"] = "reality"
                 slots[-1]["target_index"] = target_index
+
+
+def _portable_reality_slot(slots, target, pointer, index):
+    protocol = target.get("protocol")
+    if isinstance(protocol, dict) and protocol.get("type") == "vless":
+        slots.append({"pointer": pointer, "field": "reality.material", "shape": "object",
+                      "path_name": None, "hop_index": None, "target_index": index, "target_kind": "reality",
+                      "portable_only": True})
 
 
 def _wireguard_listener_slots(slots, protocol, base):
@@ -128,12 +137,37 @@ def _listener_slots(slots, entry, root, entries):
         return
     protocol_name = protocol.get("type")
     base = f"/{root}/protocol"
+    _portable_listener_slots(slots, entry, root, protocol)
     _endpoint_slots(slots, protocol, base)
     if protocol_name == "tls":
         _tls_certificate_slots(slots, protocol, base, entries)
         _reality_target_slots(slots, protocol, base)
     elif protocol_name == "wireguard":
         _wireguard_listener_slots(slots, protocol, base)
+
+
+def portable_routing_target(value: object) -> bool:
+    if not isinstance(value, list) or not value or not all(isinstance(rule, dict) for rule in value):
+        return False
+    return (value[-1].get("conditions") == {"any_destination": True}
+            and all(rule.get("conditions") != {"any_destination": True} for rule in value[:-1]))
+
+
+def _portable_listener_slots(slots, entry, root, protocol):
+    from app.core_configs_catalog.domain import editable_managed_xhttp
+
+    base = f"/{root}"
+    if editable_managed_xhttp(entry):
+        _add_portable_slot(slots, protocol["protocol"], base + "/protocol/protocol", "vless.decryption", "decryption")
+    if portable_routing_target(entry.get("rules")):
+        _add(slots, entry, base=base, field="routing.rules", key="rules")
+
+
+def _add_portable_slot(slots, parent, base, field, key):
+    before = len(slots)
+    _add(slots, parent, base=base, field=field, key=key)
+    if len(slots) > before:
+        slots[-1]["portable_only"] = True
 
 
 def _wireguard_hop_slots(slots, protocol, options):

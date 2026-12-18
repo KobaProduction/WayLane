@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState, type ComponentProps } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useParams } from 'react-router'
+import { getCoreEditorAdapter } from '../../lib/core-editor-adapters'
 import { ArrowLeft } from 'lucide-react'
 import { hasPermission, useAdmin } from '@/entities/administrator'
 import { cn } from '@/shared/lib/utils'
@@ -98,14 +98,13 @@ function useVisitedXrayAssignments(canRead: boolean, activeSection: EditorTab) {
   return visited
 }
 
-function useXrayAdapterState() {
+function useXrayAdapterState(documentId: string) {
   const dir = useDirDetection()
   const { t } = useTranslation()
-  const { coreId } = useParams<{ coreId: string }>()
   const { admin } = useAdmin()
-  const document = useXrayEditorDocument(coreId)
+  const document = useXrayEditorDocument(documentId)
   const { kind, validId } = document
-  const canReadAssignments = kind === 'xray' && validId &&
+  const canReadAssignments = getCoreEditorAdapter(kind).capabilities.assignments && validId &&
     hasPermission(admin, 'nodes', 'read') && hasPermission(admin, 'cores', 'read')
   const canApplyAssignments = canReadAssignments && hasPermission(admin, 'nodes', 'update_core')
   const canOpenHistory = kind === 'xray' && hasPermission(admin, 'cores', 'read') && hasPermission(admin, 'cores', 'update')
@@ -326,7 +325,7 @@ function xrayWorkspaceSession(d: EditorDocument, t: KeyTranslator, canOpenHistor
     onCancel: d.handleBack,
     saving: d.saving,
     isSaving: d.isSaving,
-    showRestart: kind === 'wg' && !isNew,
+    showRestart: getCoreEditorAdapter(kind).capabilities.nodeRestart && !isNew,
     restartNodes: d.restartNodes,
     onRestartChange: d.setRestartNodes,
   }
@@ -351,8 +350,8 @@ function XrayLoadedWorkspace({ model }: XrayAdapterProps) {
   )
 }
 
-export default function XrayEditorAdapter() {
-  const model = useXrayAdapterState()
+export default function XrayEditorAdapter({ documentId }: { documentId: string }) {
+  const model = useXrayAdapterState(documentId)
   const stage = xrayEditorRouteStage(model.document)
   return stage === 'ready' ? <XrayLoadedWorkspace model={model} /> : <XrayEditorUnavailable model={model} stage={stage} />
 }

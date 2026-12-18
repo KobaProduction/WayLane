@@ -1,6 +1,7 @@
 """Managed REALITY, VLESS encryption and routing presets for Xray cores."""
 
 from dataclasses import asdict
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -8,8 +9,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core_preset_management.adapters import SqlCorePresetBindingStore, SqlCorePresetCatalogStore
+from app.core_preset_management.adapters.portable import create_pinned_projection
 from app.core_preset_management.application import CorePresetBindings, CorePresetCatalog
 from app.core_preset_management.domain import (
+    SHARED_SOURCE_KEY,
     BindingRequest,
     CorePresetManagementError,
     PresetBindingConflict,
@@ -20,6 +23,7 @@ from app.core_preset_management.domain import (
     PresetNameConflict,
     PresetNotFound,
     PresetRevisionConflict,
+    portable_routing_slot,
 )
 from app.core_runtime.adapters.registry import core_manager
 from app.db import get_db
@@ -48,6 +52,13 @@ class BindingInput(BaseModel):
     core_id: int = Field(gt=0)
     preset_id: str = Field(min_length=36, max_length=36)
     inbound_tag: str = Field(min_length=1, max_length=256)
+    expected_core_revision: int | None = Field(default=None, strict=True, ge=1)
+
+
+class ReusableProjectionInput(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    block_id: UUID
+    expected_block_revision: int = Field(strict=True, ge=1)
 
 
 class RealityManualInput(BaseModel):
@@ -61,7 +72,8 @@ def _summary(row):
         "id": row["id"],
         "name": row["name"],
         "kind": row["kind"],
-        "data": row["public_data"],
+        "data": {key: value for key, value in row["public_data"].items() if key != SHARED_SOURCE_KEY},
+        **({SHARED_SOURCE_KEY: row["public_data"][SHARED_SOURCE_KEY]} if SHARED_SOURCE_KEY in row["public_data"] else {}),
         "revision": row["revision"],
     }
 
@@ -166,6 +178,36 @@ async def list_core_bindings(
     return [dict(row) for row in rows]
 
 
+@router.post("/from-reusable", status_code=201)
+async def create_xray_reusable_projection(
+    body: ReusableProjectionInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "create")),
+    __: AdminDetails = Depends(require_permission("cores", "read")),
+):
+    try:
+        compiled = await create_pinned_projection(db, _refresh_core, body.name, str(body.block_id),
+                                                  body.expected_block_revision)
+        return _summary({"id": compiled.id, "name": compiled.name, "kind": compiled.kind,
+                         "revision": compiled.revision, "public_data": compiled.data})
+    except CorePresetManagementError as exc:
+        raise _preset_http_error(exc) from exc
+
+
+@router.post("/bindings/preview")
+async def preview_preset_binding(
+    body: BindingInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    service = CorePresetBindings(SqlCorePresetBindingStore(db, _refresh_core))
+    try:
+        return await service.preview(BindingRequest(body.core_id, body.preset_id, body.inbound_tag,
+                                                    body.expected_core_revision))
+    except CorePresetManagementError as exc:
+        raise _preset_http_error(exc) from exc
+
+
 @router.post("/bindings")
 async def bind_preset(
     body: BindingInput,
@@ -174,7 +216,7 @@ async def bind_preset(
 ):
     service = CorePresetBindings(SqlCorePresetBindingStore(db, _refresh_core))
     try:
-        result = await service.bind(BindingRequest(body.core_id, body.preset_id, body.inbound_tag))
+        result = await service.bind(BindingRequest(body.core_id, body.preset_id, body.inbound_tag, body.expected_core_revision))
     except CorePresetManagementError as exc:
         raise _preset_http_error(exc) from exc
     return {**asdict(result), "requires_node_apply": True}
@@ -212,6 +254,8 @@ def _xray_target(core: CoreConfig) -> dict:
     return {
         "core_id": core.id,
         "core_name": core.name,
+        "revision": core.revision,
+        "portable_routing": portable_routing_slot(core.config),
         "inbounds": [
             {
                 "tag": inbound.get("tag"),

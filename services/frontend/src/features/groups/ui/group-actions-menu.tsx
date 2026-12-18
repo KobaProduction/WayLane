@@ -74,8 +74,9 @@ export default function GroupActionsMenu({ group, onEdit, onToggleStatus, canUpd
       <div className={className} onClick={e => e.stopPropagation()}>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button type="button" variant="ghost" size="icon" className="h-7 w-7 sm:h-8 sm:w-8">
-              <MoreVertical className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+            <Button type="button" variant="ghost" size="icon" className="h-7 w-7 sm:h-8 sm:w-8"
+              aria-label={t('groupCatalog.actions', { name: group.name })}>
+              <MoreVertical aria-hidden="true" className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align={dir === 'rtl' ? 'start' : 'end'}>

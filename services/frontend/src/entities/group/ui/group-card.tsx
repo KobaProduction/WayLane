@@ -3,6 +3,7 @@ import { Card } from '@/shared/ui/card'
 import { GroupResponse } from '@/shared/api/generated'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/shared/lib/utils'
+import { GroupStatus } from './group-status'
 
 interface Props {
   group: GroupResponse
@@ -13,7 +14,7 @@ interface Props {
 }
 
 export function GroupCard({ group, onEdit, selectionControl, actions, selected = false }: Props) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   return (
     <Card
       className={cn('group relative px-4 py-5 transition-colors', onEdit && 'hover:bg-accent cursor-pointer', selected && 'border-primary/50 bg-accent/30')}
@@ -24,14 +25,16 @@ export function GroupCard({ group, onEdit, selectionControl, actions, selected =
           <div className="flex min-w-0 flex-1 items-start gap-3">
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-center gap-2">
-                <div className={cn('min-h-2 min-w-2 flex-shrink-0 rounded-full', group.is_disabled ? 'bg-red-500' : 'bg-green-500')} />
                 <div className="flex min-w-0 flex-1 items-center gap-2">
-                  <div className="min-w-0 truncate font-medium">{group.name}</div>
+                  {onEdit ? <button type="button" className="min-w-0 truncate rounded text-start font-medium focus-visible:outline-2"
+                    onClick={event => { event.stopPropagation(); onEdit() }}>{group.name}</button> :
+                    <div className="min-w-0 truncate font-medium">{group.name}</div>}
                   <div className="text-muted-foreground flex-shrink-0 font-mono text-xs">({group.inbound_tags?.length || 0})</div>
                 </div>
               </div>
-              <div className="text-muted-foreground min-w-0 truncate text-sm">
-                {t('admins.total.users')}: {group.total_users || 0}
+              <div className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-3 text-sm">
+                <GroupStatus disabled={group.is_disabled} />
+                <span>{t('groupCatalog.subscriptionCount')}: {(group.total_users ?? 0).toLocaleString(i18n.resolvedLanguage)}</span>
               </div>
             </div>
           {actions}

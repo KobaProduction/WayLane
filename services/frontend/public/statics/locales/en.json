@@ -1,4 +1,88 @@
 {
+  "subscriptionOperator": {
+    "openDetails": "Open subscription",
+    "editDetails": "Edit subscription",
+    "detailsTitle": "Subscription details",
+    "managedReadOnly": "These settings are managed by VPN Core.",
+    "groupSearch": "Search groups",
+    "groupEmpty": "No eligible groups match.",
+    "groupsDenied": "You don’t have permission to browse eligible groups.",
+    "groupsFailed": "Could not load eligible groups. Retry.",
+    "unavailableGroup": "Unavailable group #{{id}}",
+    "groupsPreserved": "Existing groups outside your scope are retained unless explicitly removed.",
+    "editConflict": "The subscription changed on the server. Reopen details before saving; your draft was not saved.",
+    "editFailed": "Could not save subscription.",
+    "trafficBytes": "Traffic limit in bytes",
+    "deviceLimitHint": "A blank field uses the inherited default. Zero disables device tracking.",
+    "requiredGroups": "Select at least one group.",
+    "readFailed": "Could not open subscription.",
+    "groupAddLink": "Manage groups (new tab)",
+    "groupAssignments": "VPN access groups",
+    "selectGroup": "Select group",
+    "noChanges": "No changes",
+    "createFailed": "Could not create subscription.",
+    "technicalStatus": "Technical status",
+    "entitlementLabel": "Subscription entitlement",
+    "unavailable": "Unavailable",
+    "technicalStates": {
+      "active": "Active",
+      "disabled": "Disabled",
+      "on_hold": "Awaiting activation",
+      "limited": "Traffic limit reached",
+      "expired": "Expired",
+      "unknown": "Unknown"
+    },
+    "units": {
+      "bytes": "{{amount}} B",
+      "kibibytes": "{{amount}} KiB",
+      "mebibytes": "{{amount}} MiB",
+      "gibibytes": "{{amount}} GiB",
+      "tebibytes": "{{amount}} TiB",
+      "pebibytes": "{{amount}} PiB"
+    },
+    "selectPage": "Select all on this page",
+    "refresh": "Refresh list",
+    "selected_one": "{{count}} subscription selected",
+    "selected_other": "{{count}} subscriptions selected",
+    "actions": {
+      "disable": "Disable VPN access",
+      "enable": "Enable VPN access",
+      "resetUsage": "Reset traffic counters",
+      "reissue": "Reissue VPN keys",
+      "delete": "Delete subscriptions"
+    },
+    "confirmAction": "{{action}}?",
+    "confirmHint": {
+      "disable": "Technical VPN access for the selected subscriptions will be disabled.",
+      "enable": "Technical VPN access for the selected subscriptions will be enabled. Limits and expiry still apply.",
+      "resetUsage": "Traffic counters for the selected subscriptions will be reset.",
+      "reissue": "VPN keys and links will be replaced. Clients will need the new links.",
+      "delete": "The selected subscriptions will be deleted."
+    },
+    "managedSelection": "This selection includes VPN Core-managed subscriptions. This action cannot change their technical status or reset their counters."
+  },
+  "groupCatalog": {
+    "management": "Manage subscription groups",
+    "subscriptionCount": "Subscriptions",
+    "status": {
+      "unknown": "Unknown",
+      "active": "Active",
+      "disabled": "Disabled"
+    },
+    "actions": "Actions for group: {{name}}"
+  },
+  "navigationUX": {
+    "sectionToggle": "Expand or collapse {{section}}",
+    "mainMenu": "Main navigation",
+    "mainMenuDescription": "Navigate between WayLane sections",
+    "sidebarToggle": "Toggle Sidebar",
+    "updateAvailable": "Update available",
+    "autonomousNodes": "Autonomous nodes",
+    "telemetry": "Telemetry and logs",
+    "themeToggle": "Choose theme"
+  },
+  "theme.toggle": "Choose theme",
+  "admins.total.subscriptions": "Total subscriptions",
   "subscriptionLinks": {
     "reserved": "WayLane automatically sets new-url for legacy Happ links.",
     "title": "Subscription links",
@@ -149,7 +233,16 @@
   "nodes": {
     "workspace": {"cores":"VPN cores","settings":"Settings","coresHint":"Independent cores on this server. State reflects the last report, not a live VPN traffic test.","refresh":"Refresh","core":"Core","protocols":"Protocols","state":"State","reportedAt":"Last report","action":"Action","loading":"Loading…","unavailable":"Unavailable","notConfigured":"Not configured","unsupported":"Update required","reportedRunning":"Reported running","pending":"Applying","stopped":"Stopped","error":"Error","unknown":"Unknown","manage":"Configure","wireguardSettings":"WireGuard subnets","checkedAt":"Checked at","serverInfo":"Server resources","cpu":"CPU cores","memory":"Memory","load":"Load average (1 min)","coreConfiguration":"Core configuration","updates":"Updates","imageRegistry":"Image registry","registration":"Registration","registrationMode":"Registration mode","reportedVersion":"Reported software version","confirmUpdate":"Update node software?","updateWarning":"Only the inner Node is replaced. Agent and VPN cores remain installed. The management connection briefly reconnects; rollback is possible.","confirmReconnect":"Reconnect node?","reconnectWarning":"Request a management connection without restarting Agent, Node or VPN cores.","confirmRegistryDelete":"Remove image registry settings?","listHint":"Manage servers, VPN cores and updates. Connection reflects the last check.","connectionLabel":"Connection","connection":{"recent":"Responded recently","stale":"No recent response","unknown":"Not checked"}},
     "eventTable": {"table":"Event history","time":"Time","event":"Event","core":"Core","result":"Result","details":"Details","eventCode":"Event code","statusCode":"Result code","generation":"Generation","recent":"Recent changes","fullHistory":"Full history","noChanges":"No changes in the loaded history.","previewHint":"Up to 5 distinct results from the latest 50 events; repeats and routine connections are in the full history.","server":"Back to server","window":"Latest 500 events (maximum) · filtered records","pageSize":"Rows per page","categoryLabel":"Event type","selectServer":"Select server","serverUnavailable":"The requested server is unavailable. Select a server from the list.","coreNotRunning":"Connection settings become available after the core is started and confirmed.","traffic":"Traffic and history","kind":{"connected":"Connected","disconnected":"Disconnected","approved":"Registration approved","revoked":"Registration revoked","desired_queued":"Command queued","xray_result":"Configuration result","awg_result":"Configuration result","blazecore_result":"Configuration result","node_error":"Node error"},"status":{"running":"Reported running","stopped":"Stopped","pending":"Pending","error":"Error","requires_restart":"Restart required","accepted":"Accepted","connected":"Connected","disconnected":"Disconnected"},"category":{"changes":"Changes","all":"All events","connection":"Connections","errors":"Errors"}},
-    "infrastructure": {"title":"Infrastructure","configurations":"VPN configurations","configurationsHint":"Saved VPN configurations. Manage running instances in the server detail.","networks":"Network resources","invitations":"Server invitations","invitationsHint":"Enroll new servers and manage approval policy.","registries":"Image registries","registriesHint":"Shared access to Node images. Per-server overrides are in server settings.","approval":"Approval","refresh":"Refresh","registryScope":"Scope and requirements","registryChangeWarning":"Shared GHCR credentials will change for servers without individual credentials. Running containers are not restarted.","createConfiguration":"Create configuration","configurationType":"Type","configurationTypeUnknown":"Not specified","configurationActions":"Actions for {{name}}","configurationLoadError":"Could not load VPN configurations. Retry to see current data.","configurationEmpty":"No saved VPN configurations.","configurationNoMatches":"No configurations match your search.","configurationMissing":"This configuration is no longer in the catalog. Close the editor without saving."},
+    "infrastructure": {
+      "catalogEngineNav": "Core configuration types",
+      "legacyCores": "Unsupported legacy configurations",
+      "legacyCoresDescription": "These saved types have no WayLane editor. Only metadata is shown.",
+      "legacyCoresEmpty": "No unsupported configurations",
+      "legacyCoresLoadFailed": "Could not load unsupported configurations.",
+      "legacyDocumentUnsupported": "Legacy document: not editable in JSON v1",
+      "legacyDocumentReadOnly": "This older document can be inspected but not edited here.",
+      "catalogDocumentV1": "JSON v1",
+"title":"Infrastructure","configurations":"VPN configurations","configurationsHint":"Saved VPN configurations. Manage running instances in the server detail.","networks":"Network resources","invitations":"Server invitations","invitationsHint":"Enroll new servers and manage approval policy.","registries":"Image registries","registriesHint":"Shared access to Node images. Per-server overrides are in server settings.","approval":"Approval","refresh":"Refresh","registryScope":"Scope and requirements","registryChangeWarning":"Shared GHCR credentials will change for servers without individual credentials. Running containers are not restarted.","createConfiguration":"Create configuration","configurationType":"Type","configurationTypeUnknown":"Not specified","configurationActions":"Actions for {{name}}","configurationLoadError":"Could not load VPN configurations. Retry to see current data.","configurationEmpty":"No saved VPN configurations.","configurationNoMatches":"No configurations match your search.","configurationMissing":"This configuration is no longer in the catalog. Close the editor without saving."},
     "blazecore": {
       "operationUnknown": "Confirmation was lost. Check Node status before trying again.",
       "nativePlainMode": "Plain JSON input",
@@ -186,6 +279,17 @@
     "registryOverview": {"title": "Node registry", "description": "Registration and last Agent report. Approval does not mean connected.", "refresh": "Refresh list", "stats": "Registration overview", "all": "All", "approved": "Approved", "pending": "Pending", "revoked": "Revoked", "noMatches": "No nodes with this status", "rename": "Rename", "wssUnknown": "WSS signal not checked", "wssRecent": "WSS: heartbeat was fresh when checked (within 90 s)", "wssStale": "WSS: no fresh heartbeat when checked"},
     "presets": {
       "blocks": {
+  "portableTitle": "Reusable Xray/BlazeCore material",
+  "portableChoose": "Choose a supported reusable kind",
+  "portableXrayName": "Name for the pinned Xray preset",
+  "portableXrayCreate": "Create pinned Xray preset",
+  "portableXrayCreated": "Pinned Xray preset created; no core was applied",
+  "portableXrayOpen": "Open pinned Xray preset",
+  "portableXrayImmutable": "This Xray preset is pinned to a reusable source. Create a new projection to change its material.",
+  "portableXrayFailed": "Could not create the pinned Xray preset. Check the current block revision and choose a unique name.",
+  "portableModeDescription": "Xray pins the selected revision; BlazeCore attaches this block in its native editor.",
+  "portableRoutingUnmanaged": "This core has unmanaged Xray rules that a reusable policy cannot replace.",
+  "portableRoutingOutbound": "The selected policy needs the matching direct or block outbound.",
   "actions": "Actions",
   "open": "Open",
   "catalogName": "Preset catalog",
@@ -3399,6 +3503,9 @@
     "presetField_reality_public_key": "REALITY server public key",
     "presetField_reality_sni": "REALITY server name (SNI)",
     "presetField_reality_user_id": "VLESS user UUID",
+    "presetField_reality_material": "REALITY key and short IDs",
+    "presetField_vless_decryption": "VLESS decryption",
+    "presetField_routing_rules": "Ordered routing rules",
     "tlsPairAlreadyBound": "This TLS target already has a protected binding. Detach it before selecting a different certificate.",
     "tlsPairCreatePermission": "Creating reusable TLS blocks requires the Core create permission. Existing compatible blocks can still be selected above.",
     "tlsPairUnsavedDraft": "Save or discard the current document draft before preparing a new TLS block.",
@@ -3468,6 +3575,7 @@
     "presetTlsHint": "TLS resources can be referenced inside reusable blocks. Unresolved TLS markers cannot be used directly in native JSON.",
     "presetReason_engine_mismatch": "Different Core engine",
     "presetReason_unsupported_kind": "Block kind not supported by BlazeCore",
+    "presetReason_unsupported_target": "No compatible target exists in this document",
     "presetReason_already_bound": "Already attached",
     "presetDependentCores": "Saved Core configurations using this block",
     "realitySaved": "Native REALITY/VLESS saved to the document; Node not changed.",

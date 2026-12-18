@@ -204,8 +204,7 @@ function hydrateXrayConfig(core: CoreResponse, fallbacks: string[], excludes: st
   }
 }
 
-function hydrateCoreEditor(core: CoreResponse, previous: CoreEditorStoreState | null): Partial<CoreEditorStoreState> {
-  const kind = apiCoreTypeToKind(core.type)
+function hydrateCoreEditor(core: CoreResponse, kind: CoreKind, previous: CoreEditorStoreState | null): Partial<CoreEditorStoreState> {
   const fallbacks = (core.fallbacks_inbound_tags ?? []).map(String)
   const excludes = (core.exclude_inbound_tags ?? []).map(String)
   const serverHydratedFingerprint = coreServerFingerprint(core)
@@ -242,7 +241,9 @@ function persistEditorSnapshot(set: SetEditor, get: GetEditor): void {
 
 function initializeEditorFromCore(set: SetEditor, get: GetEditor): CoreEditorStoreState['initFromCore'] {
   return (core, options) => {
-    set(hydrateCoreEditor(core, options?.preserveNavigation === true ? get() : null))
+    const kind = apiCoreTypeToKind(core.type)
+    if (!kind) return
+    set(hydrateCoreEditor(core, kind, options?.preserveNavigation === true ? get() : null))
     persistEditorSnapshot(set, get)
   }
 }

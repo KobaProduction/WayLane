@@ -9,14 +9,16 @@ from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import UUID4, AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import UUID4, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
 from app.db import AsyncSession, get_db
+from app.db.base import begin_immediate_if_sqlite
 from app.db.models import Admin, Subscription, SubscriptionStatus
 from app.hwid_policy.adapters import resolve_effective_hwid_settings
 from app.models.admin import AdminDetails
+from app.models.group import GroupSimple, GroupsSimpleResponse
 from app.models.stats import (
     Period,
     SubscriptionCountMetric,
@@ -25,6 +27,7 @@ from app.models.stats import (
 )
 from app.models.subscription_models import (
     SubscriptionCreate as InternalSubscriptionCreate,
+    SubscriptionModify,
     SubscriptionsUsageBreakdownQuery,
     SubscriptionsUsageQuery,
     SubscriptionUpdateChart,
@@ -40,7 +43,17 @@ from app.subscription.adapters.management import SubscriptionManagementOperation
 from app.subscription.adapters.policy import SqlPolicy
 from app.subscription.adapters.public_batch import SqlPublicBatch
 from app.subscription.adapters.scoped_usage_reset import SqlGlobalUsageReset, SqlScopedUsageReset
+from app.subscription.adapters.standalone_editor import (
+    active_group_additions,
+    browse_group_options,
+    can_browse_group_options,
+    can_edit_standalone,
+    can_prepare_manual_subscription,
+    editable_current_groups,
+    standalone_version,
+)
 from app.subscription.application.entitlement import update_entitlement as apply_entitlement
+from app.subscription.application.group_selection import GroupSelectionHidden
 from app.subscription.application.link_edits import LinkCollision, rotate_link, update_links
 from app.subscription.application.policy import update_policy
 from app.subscription.application.public_batch import SelectionNotFound, SubscriptionBatchAction, run_batch
@@ -82,6 +95,8 @@ class SubscriptionSummary(BaseModel):
     used_traffic: int
     automatic_reset: bool
     last_traffic_at: datetime | None
+    edit_version: str | None = None
+    edit_group_options: list[GroupSimple] | None = None
 
 
 class SubscriptionPage(BaseModel):
@@ -98,13 +113,40 @@ class SubscriptionEntitlementChange(BaseModel):
 
 class CreateSubscriptionRequest(BaseModel):
     uuid: UUID4 = Field(default_factory=uuid4)
-    group_ids: list[int] = Field(min_length=1)
+    group_ids: list[Annotated[int, Field(gt=0, le=2**63 - 1)]] = Field(min_length=1, max_length=1000)
     expire_at: datetime | None = None
     traffic_limit: int | None = Field(default=None, ge=0)
     device_limit: int | None = Field(default=None, ge=0)
     # Commercial entitlement is always initially unpaid. Only the Core
     # service identity can activate it after successful business authorization.
     model_config = ConfigDict(extra="forbid")
+
+
+class StandaloneSubscriptionChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_version: str = Field(pattern=r"^[a-f0-9]{64}$")
+    group_ids: list[Annotated[int, Field(gt=0, le=2**63 - 1, strict=True)]] | None = Field(default=None, min_length=1, max_length=1000)
+    expire_at: AwareDatetime | None = None
+    traffic_limit: int | None = Field(default=None, ge=0, le=2**63 - 1, strict=True)
+    device_limit: int | None = Field(default=None, ge=0, le=2**31 - 1, strict=True)
+
+    @model_validator(mode="after")
+    def require_changes(self):
+        if self.model_fields_set == {"expected_version"}:
+            raise ValueError("Provide at least one editable field")
+        if "group_ids" in self.model_fields_set and self.group_ids is None:
+            raise ValueError("group_ids must be an array")
+        return self
+
+    def draft(self) -> SubscriptionModify:
+        changes = self.model_dump(exclude_unset=True, exclude={"expected_version", "expire_at", "traffic_limit", "device_limit"})
+        if "expire_at" in self.model_fields_set:
+            changes["expire"] = self.expire_at or 0
+        if "traffic_limit" in self.model_fields_set:
+            changes["data_limit"] = self.traffic_limit or 0
+        if "device_limit" in self.model_fields_set:
+            changes["hwid_limit"] = self.device_limit
+        return SubscriptionModify(**changes)
 
 
 class SubscriptionPolicyChange(BaseModel):
@@ -139,8 +181,9 @@ def _admin_device_operation() -> AdminDeviceOperation:
     return AdminDeviceOperation(BaseOperation(OperatorType.API).get_validated_subscription_by_uuid)
 
 
-async def _summary(subscription: Subscription) -> SubscriptionSummary:
+async def _summary(subscription: Subscription, admin: AdminDetails | None = None) -> SubscriptionSummary:
     tracking, limit = await _summary_device_policy(subscription)
+    editing = _standalone_edit_details(subscription, admin)
     return SubscriptionSummary(
         uuid=subscription.uuid,
         managed=is_core_managed(subscription),
@@ -157,7 +200,14 @@ async def _summary(subscription: Subscription) -> SubscriptionSummary:
         used_traffic=subscription.used_traffic,
         automatic_reset=subscription.data_limit_reset_strategy.value != "no_reset",
         last_traffic_at=subscription.online_at,
+        **editing,
     )
+
+
+def _standalone_edit_details(subscription: Subscription, admin: AdminDetails | None) -> dict:
+    if admin is None or not can_edit_standalone(admin, subscription):
+        return {}
+    return {"edit_version": standalone_version(subscription), "edit_group_options": editable_current_groups(admin, subscription)}
 
 
 async def _summary_device_policy(subscription: Subscription) -> tuple[bool, int | None]:
@@ -184,12 +234,11 @@ async def _find_subscription(
     resource: str = "subscriptions",
     action: str = "read",
     lock: bool = False,
+    require_read_scope: bool = False,
 ):
     statement = _scoped_statement(admin, resource=resource, action=action).where(Subscription.uuid == subscription_uuid)
-    if resource == "hwids":
-        # Device-specific grants never widen subscription visibility. A role
-        # with hwids.delete=ALL and subscriptions.read=OWN must not be able
-        # to reset another admin's devices by guessing a UUID.
+    if resource == "hwids" or require_read_scope:
+        # Independent update/device grants never widen subscription visibility.
         try:
             enforce_permission(admin, "subscriptions", "read")
         except PermissionDenied as exc:
@@ -204,12 +253,38 @@ async def _find_subscription(
     return subscription
 
 
+async def _require_active_groups(
+    db: AsyncSession, admin: AdminDetails, requested: list[int], *, retained: list[int] | None = None,
+) -> None:
+    try:
+        await active_group_additions(db, admin, requested, retained=retained)
+    except GroupSelectionHidden:
+        raise HTTPException(404, "Group not found or unavailable") from None
+
+
+@router.get("/group-options", response_model=GroupsSimpleResponse)
+async def subscription_group_options(
+    search: str = Query(default="", max_length=128),
+    limit: int = Query(default=30, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    db: AsyncSession = Depends(get_db),
+    admin: AdminDetails = Depends(get_current),
+):
+    if not can_browse_group_options(admin):
+        raise HTTPException(403, "Permission to browse subscription groups is required")
+    return await browse_group_options(db, admin, search=search, limit=limit, offset=offset)
+
+
 @router.post("", response_model=SubscriptionSummary, status_code=status.HTTP_201_CREATED)
 async def create_subscription(
     body: CreateSubscriptionRequest,
     db: AsyncSession = Depends(get_db),
     admin: AdminDetails = Depends(require_permission("subscriptions", "create")),
 ):
+    if not can_prepare_manual_subscription(admin):
+        raise HTTPException(403, "Manual user create/modify is not allowed for your role")
+    await begin_immediate_if_sqlite(db)
+    await _require_active_groups(db, admin, body.group_ids)
     # The same UUID identifies the subscription in storage, API and node account payloads.
     operation = SubscriptionManagementOperation(operator_type=OperatorType.API)
     await operation.create_subscription(
@@ -414,7 +489,27 @@ async def get_subscription(
     admin: AdminDetails = Depends(require_permission("subscriptions", "read")),
 ):
     subscription = await _find_subscription(db, subscription_uuid, admin)
-    return await _summary(subscription)
+    return await _summary(subscription, admin)
+
+
+@router.patch("/{subscription_uuid}", response_model=SubscriptionSummary)
+async def edit_standalone_subscription(
+    subscription_uuid: UUID4,
+    body: StandaloneSubscriptionChange,
+    db: AsyncSession = Depends(get_db),
+    admin: AdminDetails = Depends(require_permission("subscriptions", "update")),
+):
+    await begin_immediate_if_sqlite(db)
+    row = await _find_subscription(db, subscription_uuid, admin, action="update", lock=True, require_read_scope=True)
+    if not can_edit_standalone(admin, row):
+        raise HTTPException(403, "This subscription is not editable by the panel operator")
+    if body.expected_version != standalone_version(row):
+        raise HTTPException(409, "Subscription changed; reload before saving")
+    if body.group_ids is not None:
+        await _require_active_groups(db, admin, body.group_ids, retained=row.group_ids)
+    operation = SubscriptionManagementOperation(operator_type=OperatorType.API)
+    await operation.modify_subscription_by_uuid(db, subscription_uuid, body.draft(), admin)
+    return await _summary(await _find_subscription(db, subscription_uuid, admin), admin)
 
 
 @router.put("/{subscription_uuid}/entitlement", response_model=SubscriptionSummary)

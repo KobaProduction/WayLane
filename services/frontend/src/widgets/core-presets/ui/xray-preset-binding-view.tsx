@@ -31,7 +31,7 @@ type PresetBindingsProps = {
 
 function PresetTargetControls({ kind, selected, cores, presets, canAct, target, bindingStatus, tx, t, attach }: PresetBindingsProps) {
   const { selectedCore, setSelectedCore, selectedInbound, setSelectedInbound, availableInbounds } = target
-  const { targetBinding, bindingValid, replacingBinding } = bindingStatus
+  const { targetBinding, bindingValid, replacingBinding, portableBlocker } = bindingStatus
   return (
     <>
       <div className="grid min-w-0 gap-3 sm:grid-cols-2">
@@ -50,6 +50,7 @@ function PresetTargetControls({ kind, selected, cores, presets, canAct, target, 
           </select>
         </label>
       </div>
+      {portableBlocker && <p role="status" className="text-sm text-muted-foreground">{t(`nodes.presets.blocks.${portableBlocker}`)}</p>}
       <AlertDialog>
         <AlertDialogTrigger asChild>
           <Button disabled={!canAct || !bindingValid} size="sm">{tx('bindingButton')}</Button>

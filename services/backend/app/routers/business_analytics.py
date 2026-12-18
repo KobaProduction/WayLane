@@ -34,8 +34,10 @@ from app.db import get_db
 from app.models.admin import AdminDetails
 
 from .authentication import require_owner
+from .traffic_ranking import router as traffic_ranking_router
 
 router = APIRouter(prefix="/api/business-analytics", tags=["Business Analytics"])
+router.include_router(traffic_ranking_router)
 
 
 def _utc_now() -> datetime:

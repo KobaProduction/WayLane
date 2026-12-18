@@ -2,6 +2,7 @@ import { analyticsApi, type Devices, type History, type Matrix, type TrafficSeri
 
 export const DAY_MS = 86400000
 export const EMPTY_SERIES: TrafficSeries = { rows: [], series: [], truncated: false }
+export type ArchiveTab = 'subscriptions' | 'nodes' | 'devices'
 
 export interface AnalyticsRequest {
   tab: string
@@ -16,22 +17,25 @@ export interface AnalyticsRequest {
   excludedSubscriptionKey: string
 }
 
-interface AnalyticsResults {
-  setDevices: (value: Devices) => void
-  setMatrix: (value: Matrix) => void
-  setTrafficSeries: (value: TrafficSeries) => void
-  setHistory: (value: History) => void
+type AnalyticsResult = { matrix?: Matrix; trafficSeries?: TrafficSeries; history?: History; devices?: Devices }
+
+function utcDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return Number.NaN
+  const time = Date.parse(value + 'T00:00:00.000Z')
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value ? time : Number.NaN
 }
 
-export function analyticsRange(span: string, from: string, to: string) {
-  const range = new URLSearchParams()
-  if (span !== 'all') {
-    const end = span === 'custom' ? new Date(to + 'T23:59:59Z') : new Date()
-    const start = span === 'custom' ? new Date(from + 'T00:00:00Z') : new Date(end.getTime() - Number(span) * DAY_MS)
-    range.set('start', start.toISOString())
-    range.set('end', end.toISOString())
-  }
-  return range
+export function analyticsRange(span: string, from: string, to: string, now = Date.now()) {
+  if (span === 'all') return new URLSearchParams()
+  const end = span === 'custom' ? utcDate(to) + DAY_MS : now
+  const start = span === 'custom' ? utcDate(from) : end - Number(span) * DAY_MS
+  const valid = Number.isFinite(start + end) && end > start && end - start <= 366 * DAY_MS && end <= now + DAY_MS
+  if (!valid) return null
+  return new URLSearchParams({ start: new Date(start).toISOString(), end: new Date(end).toISOString() })
+}
+
+export function isArchiveTab(tab: string): tab is ArchiveTab {
+  return tab === 'nodes' || tab === 'subscriptions' || tab === 'devices'
 }
 
 export function matrixQuery(params: AnalyticsRequest) {
@@ -50,35 +54,33 @@ function setExclusionFilters(query: URLSearchParams, { excludedNodeKey, excluded
 }
 
 export function boundedHistoryRange(query: URLSearchParams, span: string, period: AnalyticsRequest['period']) {
-  query.delete('all_time')
-  if (span === 'all') {
-    query.set('start', new Date(Date.now() - 90 * DAY_MS).toISOString())
-    query.set('end', new Date().toISOString())
-  }
+  if (span === 'all') return null
   query.set('period', period)
   return query
 }
 
-async function fetchTrafficMatrix(params: AnalyticsRequest, state: AnalyticsResults) {
+async function fetchTrafficMatrix(params: AnalyticsRequest, signal: AbortSignal): Promise<AnalyticsResult> {
   const query = matrixQuery(params)
-  state.setMatrix(await analyticsApi.matrix(query))
-  if (params.nodeId || params.subscriptionUuid) {
-    const series = boundedHistoryRange(new URLSearchParams(query), params.span, params.period)
-    state.setTrafficSeries(await analyticsApi.series(series))
-  } else {
-    state.setTrafficSeries(EMPTY_SERIES)
-  }
+  const series = boundedHistoryRange(new URLSearchParams(query), params.span, params.period)
+  const focused = Boolean(params.nodeId) !== Boolean(params.subscriptionUuid)
+  const [matrix, trafficSeries] = await Promise.all([
+    analyticsApi.matrix(query, signal),
+    series && focused ? analyticsApi.series(series, signal) : Promise.resolve(EMPTY_SERIES),
+  ])
+  return { matrix, trafficSeries }
 }
 
-async function fetchHistory(params: AnalyticsRequest, state: AnalyticsResults) {
+async function fetchHistory(params: AnalyticsRequest, signal: AbortSignal): Promise<AnalyticsResult> {
   const query = boundedHistoryRange(new URLSearchParams(params.range), params.span, params.period)
+  if (!query) return {}
   if (params.chosenNodeKey) query.set('node_ids', params.chosenNodeKey)
   setExclusionFilters(query, params)
-  state.setHistory(await analyticsApi.history(query))
+  return { history: await analyticsApi.history(query, signal) }
 }
 
-export async function fetchAnalyticsTab(params: AnalyticsRequest, state: AnalyticsResults) {
-  if (params.tab === 'devices') state.setDevices(await analyticsApi.devices(params.range))
-  else if (params.tab === 'subscriptions') await fetchTrafficMatrix(params, state)
-  else if (params.tab === 'overview' || params.tab === 'nodes') await fetchHistory(params, state)
+export async function fetchAnalyticsTab(params: AnalyticsRequest, signal: AbortSignal): Promise<AnalyticsResult> {
+  if (params.tab === 'devices') return { devices: await analyticsApi.devices(params.range, signal) }
+  if (params.tab === 'subscriptions') return fetchTrafficMatrix(params, signal)
+  if (params.tab === 'nodes') return fetchHistory(params, signal)
+  return {}
 }

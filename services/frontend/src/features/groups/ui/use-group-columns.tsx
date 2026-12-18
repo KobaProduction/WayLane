@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ListColumn } from '@/shared/ui/list-generator'
 import { GroupResponse } from '@/shared/api/generated'
-import { cn } from '@/shared/lib/utils'
+import { GroupStatus } from '@/entities/group'
 import GroupActionsMenu from './group-actions-menu'
 
 interface UseGroupsListColumnsProps {
@@ -14,15 +14,17 @@ interface UseGroupsListColumnsProps {
 
 type Text = ReturnType<typeof useTranslation>['t']
 
-function nameColumn(t: Text): ListColumn<GroupResponse> {
+function nameColumn(t: Text, onEdit?: UseGroupsListColumnsProps['onEdit']): ListColumn<GroupResponse> {
   return {
     id: 'name',
     header: t('name'),
     width: '3fr',
     cell: group => (
       <div className="flex min-w-0 items-center gap-2">
-        <span className={cn('h-2 w-2 shrink-0 rounded-full', group.is_disabled ? 'bg-red-500' : 'bg-green-500')} />
-        <span className="truncate font-medium">{group.name}</span>
+        <GroupStatus disabled={group.is_disabled} iconOnly />
+        {onEdit ? <button type="button" className="truncate rounded text-start font-medium focus-visible:outline-2"
+          onClick={event => { event.stopPropagation(); onEdit(group) }}>{group.name}</button> :
+          <span className="truncate font-medium">{group.name}</span>}
       </div>
     ),
   }
@@ -38,12 +40,12 @@ function inboundsColumn(t: Text): ListColumn<GroupResponse> {
   }
 }
 
-function usersColumn(t: Text): ListColumn<GroupResponse> {
+function subscriptionCountColumn(t: Text, language?: string): ListColumn<GroupResponse> {
   return {
-    id: 'users',
-    header: t('admins.total.users'),
+    id: 'subscriptionCount',
+    header: t('groupCatalog.subscriptionCount'),
     width: '1fr',
-    cell: group => <span className="text-muted-foreground truncate text-xs">{group.total_users || 0}</span>,
+    cell: group => <span className="text-muted-foreground truncate text-xs">{(group.total_users ?? 0).toLocaleString(language)}</span>,
     hideOnMobile: true,
   }
 }
@@ -60,11 +62,12 @@ function actionsColumn(onEdit: Required<UseGroupsListColumnsProps>['onEdit'], on
 }
 
 export const useGroupsListColumns = ({ onEdit, onToggleStatus, canUpdate = true, canDelete = true }: UseGroupsListColumnsProps) => {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const language = i18n.resolvedLanguage
   return useMemo(() => [
-    nameColumn(t),
+    nameColumn(t, canUpdate ? onEdit : undefined),
     inboundsColumn(t),
-    usersColumn(t),
+    subscriptionCountColumn(t, language),
     ...(canUpdate || canDelete ? [actionsColumn(onEdit, onToggleStatus, canUpdate, canDelete)] : []),
-  ], [t, onEdit, onToggleStatus, canUpdate, canDelete])
+  ], [t, language, onEdit, onToggleStatus, canUpdate, canDelete])
 }

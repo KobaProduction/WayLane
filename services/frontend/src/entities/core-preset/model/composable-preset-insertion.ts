@@ -6,6 +6,7 @@ export type ProtectedReference =
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 const forbidden = new Set(['__proto__', 'prototype', 'constructor'])
+const nativeNamedRoots = new Set(['inbounds', 'outbounds', 'groups', 'certificates'])
 
 export function presetReference(ref: ProtectedReference): string {
   if (!uuid.test(ref.id)) throw new Error('Invalid preset reference ID')
@@ -38,7 +39,8 @@ export function validNativePresetPointer(pointer: string): boolean {
   if (pointer.length > 256) return false
   try {
     const tokens = pointerTokens(pointer)
-    return tokens.length > 0 && /^(?:0|[1-9]\d*)$/.test(tokens[0])
+    const [root, name] = tokens
+    return root !== undefined && (/^(?:0|[1-9]\d*)$/.test(root) || (name !== undefined && nativeNamedRoots.has(root)))
   } catch { return false }
 }
 

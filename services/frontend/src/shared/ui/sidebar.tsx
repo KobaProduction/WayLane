@@ -161,6 +161,7 @@ const Sidebar = React.forwardRef<
   }
 >(({ side = 'left', variant = 'sidebar', collapsible = 'offcanvas', className, children, ...props }, ref) => {
   const { isMobile, state, openMobile, setOpenMobile } = useSidebar()
+  const { t } = useTranslation()
   const mobileContentRef = React.useRef<HTMLDivElement>(null)
 
   if (collapsible === 'none') {
@@ -190,8 +191,8 @@ const Sidebar = React.forwardRef<
           }
           side={side}
         >
-          <SheetTitle className="sr-only">Navigation Menu</SheetTitle>
-          <SheetDescription className="sr-only">Main navigation menu for the application</SheetDescription>
+          <SheetTitle className="sr-only">{t('navigationUX.mainMenu')}</SheetTitle>
+          <SheetDescription className="sr-only">{t('navigationUX.mainMenuDescription')}</SheetDescription>
           <div className="flex h-full w-full flex-col pt-[env(safe-area-inset-top)]">{children}</div>
         </SheetContent>
       </Sheet>
@@ -241,12 +242,14 @@ const Sidebar = React.forwardRef<
 Sidebar.displayName = 'Sidebar'
 
 const SidebarTrigger = React.forwardRef<React.ElementRef<typeof Button>, React.ComponentProps<typeof Button>>(({ className, onClick, ...props }, ref) => {
-  const { toggleSidebar } = useSidebar()
+  const { toggleSidebar, isMobile, state, openMobile } = useSidebar()
+  const { t } = useTranslation()
 
   return (
     <Button
       ref={ref}
       data-sidebar="trigger"
+      aria-expanded={isMobile ? openMobile : state === 'expanded'}
       variant="outline"
       size="icon"
       className={cn('h-7 w-7', className)}
@@ -256,8 +259,8 @@ const SidebarTrigger = React.forwardRef<React.ElementRef<typeof Button>, React.C
       }}
       {...props}
     >
-      <MenuIcon />
-      <span className="sr-only">Toggle Sidebar</span>
+      <MenuIcon aria-hidden="true" />
+      <span className="sr-only">{t('navigationUX.sidebarToggle')}</span>
     </Button>
   )
 })
@@ -275,6 +278,9 @@ const SidebarRail = React.forwardRef<HTMLButtonElement, React.ComponentProps<'bu
         <button
           ref={ref}
           data-sidebar="rail"
+          type="button"
+          aria-label={t(state === 'collapsed' ? 'sidebar.expand' : 'sidebar.collapse')}
+          aria-expanded={state === 'expanded'}
           tabIndex={0}
           onClick={toggleSidebar}
           className={cn(

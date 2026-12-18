@@ -36,6 +36,38 @@ or replaced by the modern editor. A listed Node is only eligible for a check;
 confirming a change requires a successful preview from its running Core.
 Rollback is offered only for a recorded modern applied profile.
 
+## Portable preset semantics
+
+The reusable catalog advertises three `engine=any` semantic kinds rather
+than treating engine JSON as interchangeable:
+
+- `shared.reality`: X25519 material and explicit short IDs. BlazeCore
+  merges only those fields into one existing indexed VLESS target, preserving
+  its destination, inner identity and unrelated settings. Xray projects the
+  identity into its existing managed REALITY inbound binding.
+- `shared.vless`: matching server decryption and client encryption
+  representations. BlazeCore projects decryption only into an existing
+  managed packet-up VLESS slot; if it has a public mapping, its separately
+  configured client encryption must exactly match. Xray uses its native
+  VLESS settings and public client projection.
+- `shared.routing`: ordered exact DNS names with direct/reject actions.
+  BlazeCore inserts rules before the original fallback without reordering
+  original rules. Xray only replaces its managed or otherwise empty rule list
+  and requires the corresponding direct/freedom or block/blackhole outbound.
+
+An Xray projection pins both the source revision and the resolved material.
+The existing Xray catalog row stores public metadata, the protected reference
+and an encrypted dependency proof rather than copying private keys/decryption.
+Bindings require the observed Core revision. Referenced material cannot rotate
+under a bound Xray projection; attach a separate projection to change it.
+BlazeCore keeps its existing pinned and floating modes. Semantic slots cannot
+overlap other protected placements or accept arbitrary raw blocks.
+
+Name-only BlazeCore creation opts into `editor_format: "json-v1"` without
+adding a Core update grant. Passing no format preserves the older POST
+contract. List format metadata is opt-in, classified server-side, and never
+contains stored ciphertext.
+
 ## Application boundaries
 
 - `app.core_catalog_records` owns saved-record reads, rename/copy/delete fences,

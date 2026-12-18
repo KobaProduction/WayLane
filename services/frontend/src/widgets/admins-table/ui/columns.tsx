@@ -229,7 +229,7 @@ function sortingColumns(options: ColumnSetupProps): ColumnDef<AdminDetails>[] {
       cell: ({ row }) => <AdminUsernameCell row={row} /> },
     { id: 'status', header: () => <div className="flex items-center text-xs capitalize">{options.t('subscriptionsTable.status')}</div>,
       cell: ({ row }) => <AdminStatusCell row={row} t={options.t} /> },
-    { accessorKey: 'total_users', header: () => <div className="flex items-center text-xs capitalize">{options.t('admins.total.users')}</div>,
+    { accessorKey: 'total_users', header: () => <div className="flex items-center text-xs capitalize">{options.t('admins.total.subscriptions')}</div>,
       cell: ({ row }) => <AdminTotalUsersCell row={row} /> },
     { accessorKey: 'used_traffic',
       header: () => <AdminSortHeading column="used_traffic" label="dataUsage" options={options} className="justify-start" desktopLabel="admins.used.traffic" />,

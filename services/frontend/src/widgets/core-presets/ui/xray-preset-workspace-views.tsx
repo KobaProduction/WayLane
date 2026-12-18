@@ -115,7 +115,7 @@ function PresetCatalogRow({ item, selectedId, busy, canUpdate, bindings, t, tx, 
                     <DropdownMenuContent align="end">
                       <DropdownMenuItem onSelect={() => confirmDiscardFor(() => selectPreset(item))}>{tx('details')}</DropdownMenuItem>
                       <DropdownMenuItem onSelect={() => confirmDiscardFor(() => selectPreset(item, 'bindings'))}>{tx('coreBindings')}</DropdownMenuItem>
-                      {canUpdate && <DropdownMenuItem onSelect={() => confirmDiscardFor(() => selectPreset(item, 'editor'))}>{tx('newRevision')}</DropdownMenuItem>}
+                      {canUpdate && !item.reusable_source && <DropdownMenuItem onSelect={() => confirmDiscardFor(() => selectPreset(item, 'editor'))}>{tx('newRevision')}</DropdownMenuItem>}
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </TableCell>
@@ -211,7 +211,7 @@ export function XrayPresetDetails(props: PresetDetailsProps) {
               </label>
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" variant="outline" disabled={!canManage || !name.trim() || name.trim() === selected.name} onClick={renamePreset}>{tx(kind === 'routing' ? 'renameMetadata' : 'rename')}</Button>
-                <Button size="sm" variant="outline" disabled={!canManage} onClick={() => confirmDiscardFor(() => selectPreset(selected, 'editor'))}>{tx('newRevision')}</Button>
+                <Button size="sm" variant="outline" disabled={!canManage || !!selected.reusable_source} onClick={() => confirmDiscardFor(() => selectPreset(selected, 'editor'))}>{tx('newRevision')}</Button>
               </div>
             </div>}
             <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">

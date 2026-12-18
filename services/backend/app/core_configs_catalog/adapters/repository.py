@@ -23,13 +23,13 @@ def metadata(row: dict) -> dict:
     return {key: row[key] for key in ("id", "name", "revision", "native_summary", "created_at", "updated_at")}
 
 
-async def list_saved(db: AsyncSession) -> list[dict]:
-    rows = (await db.execute(select(
-        blazecore_saved_configs.c.id, blazecore_saved_configs.c.name, blazecore_saved_configs.c.revision,
-        blazecore_saved_configs.c.native_summary, blazecore_saved_configs.c.created_at,
-        blazecore_saved_configs.c.updated_at,
-    ).order_by(blazecore_saved_configs.c.name, blazecore_saved_configs.c.id))).mappings().all()
-    return [metadata(row) for row in rows]
+async def list_saved(db: AsyncSession, *, include_source: bool = False) -> list[dict]:
+    columns = blazecore_saved_configs.c
+    stmt = select(columns.id, columns.name, columns.revision, columns.native_summary, columns.created_at, columns.updated_at)
+    if include_source:
+        stmt = stmt.add_columns(columns.encrypted_native_config)
+    rows = (await db.execute(stmt.order_by(columns.name, columns.id))).mappings().all()
+    return [dict(row) for row in rows]
 
 
 async def saved_row(db: AsyncSession, config_id: str) -> dict | None:

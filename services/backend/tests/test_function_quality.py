@@ -169,6 +169,37 @@ class StagedLintTests(unittest.TestCase):
             self.git(repo, "add", ".")
             self.assertEqual(staged(repo), 0)
 
+    def test_staged_ruff_resolves_relative_imports_using_indexed_package_markers_only(self):
+        with TemporaryDirectory() as repo_dir, TemporaryDirectory() as snapshot_dir:
+            repo, snapshot = Path(repo_dir), Path(snapshot_dir).resolve()
+            self.git(repo, "init", "-q")
+            prefix = repo / "services/backend"
+            self.write_config(prefix)
+            markers = ("app/__init__.py", "app/routers/__init__.py")
+            unrelated = "app/sibling/__init__.py"
+            for name in (*markers, unrelated):
+                marker = prefix / name
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.write_bytes(b"# indexed package marker\n")
+            self.git(repo, "add", "--", "services/backend")
+            self.commit_fixture(repo)
+
+            relative = "app/routers/changed.py"
+            (prefix / relative).write_bytes(
+                b"from .authentication import require_permission\n\n\n"
+                b"def read(permission=require_permission('cores', 'read')):\n    return permission\n"
+            )
+            (prefix / markers[1]).write_bytes(b"# unstaged package marker\n")
+            self.git(repo, "add", "--", "services/backend/" + relative)
+            entries = index(repo)
+            paths = changed_python(entries, changed_files(repo))
+            self.assertEqual(paths, [relative])
+            write_snapshot(repo, snapshot, paths, entries)
+            for name in markers:
+                self.assertEqual((snapshot / name).read_bytes(), b"# indexed package marker\n")
+            self.assertFalse((snapshot / unrelated).exists())
+            self.assertEqual(staged(repo), 0)
+
     def test_mode_only_staged_changes_check_both_executable_rules(self):
         cases = (
             (b"#!/usr/bin/env python3\nvalue = 1\n", "+x", "-x", "EXE001"),

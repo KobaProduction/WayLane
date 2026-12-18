@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.composable_presets.adapters import list_protected_blocks
 from app.composable_presets.domain import CompositionError, parse_reference
+from app.composable_presets.domain.semantics import PORTABLE_SLOTS
 from app.core_configs_catalog.adapters import preset_bindings as compilation, repository
 from app.core_configs_catalog.adapters.preset_overlays import check_overlay, named_pointer, target_identity
 from app.core_configs_catalog.domain.preset_composition import NATIVE_BLOCK_KINDS, public_native_block_names
@@ -61,6 +62,8 @@ class SqlPresetBindings:
             self.db, request.block_id, request.block_revision, append=placement.mode == "append",
             source=entries, pointer=placement.pointer,
         )
+        if kind not in PORTABLE_SLOTS and _portable_only(entries, placement.pointer):
+            raise BindingConflict("This target only accepts a supported reusable semantic block")
         return ExpandedBlock(kind, row["name"], row["engine"], row["revision"], material)
 
     async def validate(
@@ -139,7 +142,19 @@ def _binding(row: dict) -> AttachedBinding[dict]:
     return AttachedBinding(row["block_id"], row["target_pointer"], row)
 
 
+def _portable_only(entries: NativeEntries, pointer: str | None) -> bool:
+    return pointer is not None and any(
+        slot["pointer"] == pointer and slot.get("portable_only")
+        for target in public_native_preset_targets(entries) for slot in target["slots"]
+    )
+
+
 def _choice(row: dict) -> CandidateListing:
+    slot = PORTABLE_SLOTS.get(row["kind"])
+    if slot is not None:
+        field, shape, mode = slot
+        return CandidateListing(row["id"], row["name"], row["kind"], row["engine"], row["revision"],
+                                lambda: shape, placement=(field, mode))
     return CandidateListing(
         row["id"], row["name"], row["kind"], row["engine"], row["revision"],
         partial(_public_value_shape, row["encrypted_document"]),

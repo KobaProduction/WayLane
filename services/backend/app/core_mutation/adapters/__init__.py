@@ -36,9 +36,11 @@ class SqlCoreEditConstraints:
         except ValueError as exc:
             raise CorePresetProjectionRejected(str(exc)) from exc
 
-    async def ensure_managed_inbounds(self, core_id: int, config: dict) -> None:
+    async def ensure_managed_inbounds(self, core_id: int, config: dict, *, requires_xray_shape: bool) -> None:
         try:
-            await ensure_assigned_editor_core_compatible(self.db, core_id, config)
+            await ensure_assigned_editor_core_compatible(
+                self.db, core_id, config, requires_xray_shape=requires_xray_shape,
+            )
         except ManagedSubscriptionError as exc:
             raise CoreEditConflict(str(exc)) from exc
 

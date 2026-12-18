@@ -121,7 +121,7 @@ def _workspace[Recorded, Binding](
     choices: list[CandidateListing],
 ) -> dict:
     targets = ports.public_targets(entries)
-    has_wg_slots = any(slot["field"].startswith("wg.") for target in targets for slot in target["slots"])
+    slot_fields = {slot["field"] for target in targets for slot in target["slots"]}
     attached_ids = {item.block_id for item in bindings}
     kinds = ports.native_append_kinds()
     return {
@@ -129,7 +129,7 @@ def _workspace[Recorded, Binding](
         "revision": revision,
         "targets": targets,
         "bindings": [ports.binding_listing(item).public() for item in bindings],
-        "candidates": [choice.public(attached_ids, kinds, has_wg_slots=has_wg_slots) for choice in choices],
+        "candidates": [choice.public(attached_ids, kinds, slot_fields=slot_fields) for choice in choices],
     }
 
 
@@ -267,7 +267,14 @@ def _stage_protected_part[Material](
     if pointer is None:
         raise BindingConflict("Protected native preset target is missing")
     enforce_protected_tls_placement(part.kind, mode, pointer, lambda path: ports.supports_tls_pair(original, path))
-    placed.append(ProtectedPlacement(pointer, mode, part.material))
+    semantic_kind = part.kind if ports.exclusive_slot(part.kind) else ""
+    if any((semantic_kind or previous.kind) and _overlapping_slots(previous.pointer, pointer) for previous in placed):
+        raise BindingConflict("Reusable block overlaps an existing protected target")
+    placed.append(ProtectedPlacement(pointer, mode, part.material, semantic_kind))
+
+
+def _overlapping_slots(left: str, right: str) -> bool:
+    return left == right or left.startswith(right + "/") or right.startswith(left + "/")
 
 
 async def compile_protected_bindings[Material](

@@ -31,6 +31,7 @@ export interface CoreEditorAdapterCapabilities {
   readonly presetMode: CoreEditorPresetMode
   readonly assignments: boolean
   readonly nodeRestart: boolean
+  readonly sectionActionSlot: boolean
 }
 
 export interface CoreEditorAdapterIssue {
@@ -47,13 +48,21 @@ export type CoreEditorParseResult<TModel> =
   | { ok: true; model: TModel; warnings: string[]; errors: CoreEditorAdapterIssue[] }
   | { ok: false; issues: CoreEditorAdapterIssue[] }
 
-export type CoreEditorValidationResult =
-  | { status: 'valid'; document: unknown }
+type CoreEditorValidationResult<Document> =
+  | { status: 'valid'; document: Document }
   | { status: 'invalid'; issues: CoreEditorModelIssue[] }
-  | { status: 'backend-required'; document: unknown }
+  | { status: 'backend-required'; document: Document }
 
-export interface CoreEditorValidationContext {
-  readonly presetBindings?: readonly unknown[]
+type CoreEditorValidationContext = {
+  xray: { readonly presetBindings?: readonly ManagedCorePresetBinding[] }
+  wg: never
+  blazecore: never
+}
+
+type CoreEditorDocumentByEngine = {
+  xray: Record<string, unknown>
+  wg: Record<string, unknown>
+  blazecore: BlazeDocument
 }
 
 export type CoreEditorModelByEngine = {
@@ -63,26 +72,28 @@ export type CoreEditorModelByEngine = {
 }
 
 /** One engine adapter supplies native model operations and the interfaces exposed by the common editor. */
-export interface CoreEditorAdapter<TModel> {
-  readonly engine: CoreEditorEngineId
+export interface CoreEditorAdapter<Engine extends CoreEditorEngineId> {
+  readonly engine: Engine
   readonly label: string
   readonly userDocumentFormat: 'json'
   readonly nativeConfigFormat: 'json' | 'wireguard'
   readonly jsonShape: CoreEditorJsonShape
   readonly sections: readonly CoreEditorSectionDefinition[]
   readonly capabilities: CoreEditorAdapterCapabilities
-  createEmpty(): TModel
-  clone(model: TModel): TModel
-  parseDocument(raw: unknown): CoreEditorParseResult<TModel>
-  serializeDocument(model: TModel): unknown
-  validateDocument(model: TModel, context?: CoreEditorValidationContext): CoreEditorValidationResult
+  createEmpty(): CoreEditorModelByEngine[Engine]
+  clone(model: CoreEditorModelByEngine[Engine]): CoreEditorModelByEngine[Engine]
+  parseDocument(raw: unknown): CoreEditorParseResult<CoreEditorModelByEngine[Engine]>
+  serializeDocument(model: CoreEditorModelByEngine[Engine]): CoreEditorDocumentByEngine[Engine]
+  validateDocument(
+    model: CoreEditorModelByEngine[Engine], context?: CoreEditorValidationContext[Engine],
+  ): CoreEditorValidationResult<CoreEditorDocumentByEngine[Engine]>
 }
 
 function cloneJson<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
 }
 
-const xrayAdapter: CoreEditorAdapter<Profile> = {
+const xrayAdapter: CoreEditorAdapter<'xray'> = {
   engine: 'xray',
   label: 'Xray',
   userDocumentFormat: 'json',
@@ -91,7 +102,7 @@ const xrayAdapter: CoreEditorAdapter<Profile> = {
   sections: XRAY_CORE_SECTION_NAV,
   capabilities: {
     visualEditor: true, advancedMode: 'full-document', presetMode: 'typed',
-    assignments: true, nodeRestart: false,
+    assignments: true, nodeRestart: false, sectionActionSlot: false,
   },
   createEmpty: createNewXrayProfile,
   clone: cloneJson,
@@ -107,7 +118,7 @@ const xrayAdapter: CoreEditorAdapter<Profile> = {
   },
   serializeDocument: profileToPersistedConfig,
   validateDocument(model, context) {
-    const bindings = [...(context?.presetBindings as readonly ManagedCorePresetBinding[] | undefined ?? [])]
+    const bindings = context?.presetBindings ?? []
     const result = validateProfileForPersist(model, bindings)
     if (result.ok) return { status: 'valid', document: result.config }
     return {
@@ -120,7 +131,7 @@ const xrayAdapter: CoreEditorAdapter<Profile> = {
   },
 }
 
-const wireGuardAdapter: CoreEditorAdapter<WireGuardCoreDraft> = {
+const wireGuardAdapter: CoreEditorAdapter<'wg'> = {
   engine: 'wg',
   label: 'WireGuard / AmneziaWG',
   userDocumentFormat: 'json',
@@ -129,7 +140,7 @@ const wireGuardAdapter: CoreEditorAdapter<WireGuardCoreDraft> = {
   sections: WG_CORE_SECTION_NAV,
   capabilities: {
     visualEditor: true, advancedMode: 'full-document', presetMode: 'not-yet-connected',
-    assignments: false, nodeRestart: true,
+    assignments: false, nodeRestart: true, sectionActionSlot: false,
   },
   createEmpty: createNewWireGuardDraft,
   clone: cloneJson,
@@ -155,7 +166,7 @@ export type BlazeDocument = { version: 1 } & Record<string, unknown>
 const isObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
 
-const blazeCoreAdapter: CoreEditorAdapter<BlazeDocument> = {
+const blazeCoreAdapter: CoreEditorAdapter<'blazecore'> = {
   engine: 'blazecore',
   label: 'BlazeCore',
   userDocumentFormat: 'json',
@@ -164,7 +175,7 @@ const blazeCoreAdapter: CoreEditorAdapter<BlazeDocument> = {
   sections: BLAZE_CORE_SECTION_NAV,
   capabilities: {
     visualEditor: true, advancedMode: 'guarded-document-and-fragments',
-    presetMode: 'typed-protected', assignments: true, nodeRestart: false,
+    presetMode: 'typed-protected', assignments: true, nodeRestart: false, sectionActionSlot: true,
   },
   createEmpty: () => ({ version: 1, inbounds: {}, outbounds: {}, routing: {} }),
   clone: cloneJson,
@@ -187,7 +198,9 @@ const blazeCoreAdapter: CoreEditorAdapter<BlazeDocument> = {
   },
 }
 
-export const CORE_EDITOR_ADAPTERS = {
+type CoreEditorAdapterRegistry = { [Engine in CoreEditorEngineId]: CoreEditorAdapter<Engine> }
+
+export const CORE_EDITOR_ADAPTERS: CoreEditorAdapterRegistry = {
   xray: xrayAdapter,
   wg: wireGuardAdapter,
   blazecore: blazeCoreAdapter,
@@ -195,6 +208,6 @@ export const CORE_EDITOR_ADAPTERS = {
 
 export function getCoreEditorAdapter<K extends CoreEditorEngineId>(
   engine: K,
-): CoreEditorAdapter<CoreEditorModelByEngine[K]> {
-  return CORE_EDITOR_ADAPTERS[engine] as CoreEditorAdapter<CoreEditorModelByEngine[K]>
+): CoreEditorAdapterRegistry[K] {
+  return CORE_EDITOR_ADAPTERS[engine]
 }

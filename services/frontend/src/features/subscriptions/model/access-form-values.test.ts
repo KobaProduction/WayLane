@@ -23,7 +23,7 @@ test('shadowed client rules hold current order and record only earlier overlappi
 
 const subscription: ProductSubscription = {
   uuid: 'local', managed: false, entitlement: 'active', entitlement_revision: 1, technical_status: null,
-  expire_at: null, traffic_limit: null, effective_device_limit: null, device_tracking: false, device_limit: null,
+  expire_at: null, traffic_limit: null, effective_device_limit: null, device_tracking: false, device_limit: null, group_ids: [],
 }
 
 test('bulk edit gating checks only selected core-managed subscriptions', () => {

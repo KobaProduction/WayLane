@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.composable_presets import adapters as application
 from app.composable_presets.domain import CompositionError, PresetConflict
+from app.composable_presets.domain.semantics import PORTABLE_SLOTS
 from app.db import get_db
 from app.models.admin import AdminDetails
 from app.routers.authentication import require_permission
@@ -56,7 +57,12 @@ async def list_reusable_block_capabilities(
     return {"blazecore": [{"kind": kind, "shape": shape[kind]}
                            for kind in sorted(NATIVE_BLOCK_KINDS)],
             "blazecore_default_kind": "native.listener",
-            "revision_model": "pinned-or-floating", "requires_manual_node_apply": True}
+            "revision_model": "pinned-or-floating", "requires_manual_node_apply": True,
+            "portable": [{"kind": kind, "engine": "any",
+                          "blazecore": {"slot": slot, "shape": value_shape, "mode": mode,
+                                        "revision_model": "pinned-or-floating"},
+                          "xray": {"kind": kind.removeprefix("shared."), "revision_model": "pinned-only"}}
+                         for kind, (slot, value_shape, mode) in PORTABLE_SLOTS.items()]}
 
 
 @router.post("", status_code=201)

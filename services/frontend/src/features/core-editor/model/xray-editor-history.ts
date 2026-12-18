@@ -1,12 +1,11 @@
 import type { CoreResponse } from '@/shared/api/generated'
 import { getCoreEditorAdapter } from '../lib/core-editor-adapters'
-import { coreDocumentRevision, coreServerFingerprint } from '../lib/core-editor-session'
+import { loadedNumericCoreRevision } from '../lib/core-editor-session'
 
 const xrayAdapter = getCoreEditorAdapter('xray')
 
 export function loadedXrayRevision(core: CoreResponse | undefined, hydratedFingerprint: string | null): number | null {
-  if (core?.type !== 'xray' || !hydratedFingerprint || coreServerFingerprint(core) !== hydratedFingerprint) return null
-  return coreDocumentRevision(core)
+  return core?.type === 'xray' ? loadedNumericCoreRevision(core, hydratedFingerprint) : null
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -31,8 +30,4 @@ export function importXrayHistoryDraft(archived: unknown) {
     xrayImportWarnings: parsed.warnings,
     dirty: true,
   }
-}
-
-export function xrayExpectedRevision(creating: boolean, kind: string, revision: number | null) {
-  return !creating && kind === 'xray' && revision !== null ? { expected_revision: revision } : {}
 }

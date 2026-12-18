@@ -1,5 +1,5 @@
 import { useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { useNavigate, useParams, useSearchParams } from 'react-router'
+import { useNavigate, useSearchParams } from 'react-router'
 import { useAdmin, hasPermission } from '@/entities/administrator'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -62,8 +62,7 @@ export interface BlazeCoreEditorAdapterProps {
 }
 
 
-function useBlazeAddress() {
-  const { coreId = "new" } = useParams<{ coreId: string }>()
+function useBlazeAddress(coreId: string) {
   const navigate = useNavigate()
   const { admin } = useAdmin()
   const { t } = useTranslation()
@@ -496,8 +495,8 @@ function useBlazePolicyStages(state: BlazeDomain, previewDocumentChanges: Previe
   return { stageRule, stageDns, stageAntiDpi, stagePresetBinding, previewPresetBinding }
 }
 
-export function useBlazeEditorState(renderAssignments: BlazeCoreEditorAdapterProps['renderAssignments']) {
-  const address = useBlazeAddress()
+export function useBlazeEditorState(coreId: string, renderAssignments: BlazeCoreEditorAdapterProps['renderAssignments']) {
+  const address = useBlazeAddress(coreId)
   const data = { ...useSavedBlazeState(), ...useProtectedBlazeState() }
   const state = { ...address, ...data, ...documentStatus(data) }
   const section = useSectionMemory(address.tab)

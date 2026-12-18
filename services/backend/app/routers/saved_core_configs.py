@@ -37,6 +37,7 @@ class RenameInput(BaseModel):
 class NewConfigInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=128)
+    editor_format: Literal["json-v1"] | None = None
 
 
 class NewLocalProxyInput(BaseModel):
@@ -855,10 +856,11 @@ class ApplyInput(BaseModel):
 
 @router.get("")
 async def list_blazecore_configs(
+    include_editor_format: bool = False,
     db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_permission("cores", "read")),
 ):
-    items = await saved_catalog(db).list()
+    items = await saved_catalog(db, include_editor_format=include_editor_format).list()
     return {"items": items, "count": len(items)}
 
 
@@ -868,7 +870,8 @@ async def create_blazecore_config(
     _: AdminDetails = Depends(require_permission("cores", "create")),
 ):
     try:
-        return await application.create_saved_configuration(db, body.name)
+        created = await application.create_saved_configuration(db, body.name, document_v1=body.editor_format == "json-v1")
+        return {**created, "editor_format": "json-v1"} if body.editor_format else created
     except IntegrityError:
         await db.rollback()
         raise HTTPException(409, "Configuration name already exists") from None

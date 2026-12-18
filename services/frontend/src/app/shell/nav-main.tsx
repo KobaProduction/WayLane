@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { ChevronRight, type LucideIcon } from 'lucide-react'
 
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/shared/ui/collapsible'
@@ -27,14 +28,14 @@ type NavChildItem = NavMatch & { title: string; icon: LucideIcon }
 type NavItem = NavChildItem & { isActive?: boolean; items?: NavChildItem[] }
 type NavContext = { pathname: string; onNavigate: () => void }
 
-function NavSubtree({ items, pathname, onNavigate }: NavContext & { items: NavChildItem[] }) {
+function NavSubtree({ items, section, pathname, onNavigate }: NavContext & { items: NavChildItem[]; section: string }) {
   const { t } = useTranslation()
   return (
     <>
       <CollapsibleTrigger asChild>
-        <SidebarMenuAction className="rtl: data-[state=open]:rotate-90 data-[state=open]:rtl:-rotate-90">
-          <ChevronRight className="rtl:rotate-180" />
-          <span className="sr-only">Toggle</span>
+        <SidebarMenuAction aria-label={t('navigationUX.sectionToggle', { section: t(section) })}
+          className="data-[state=open]:rotate-90 data-[state=open]:rtl:-rotate-90">
+          <ChevronRight aria-hidden="true" className="rtl:rotate-180" />
         </SidebarMenuAction>
       </CollapsibleTrigger>
       <CollapsibleContent>
@@ -58,21 +59,19 @@ function NavSubtree({ items, pathname, onNavigate }: NavContext & { items: NavCh
 function NavMainItem({ item, pathname, onNavigate }: NavContext & { item: NavItem }) {
   const { t } = useTranslation()
   const childActive = item.items?.some(sub => navigationItemActive(pathname, sub))
-  const defaultOpen = item.isActive || pathname.startsWith(item.url) || childActive
+  const active = navigationItemActive(pathname, item) || !!childActive
+  const [open, setOpen] = useState(item.isActive || active)
+  useEffect(() => { if (active) setOpen(true) }, [pathname, active])
   return (
-    <Collapsible defaultOpen={defaultOpen}>
+    <Collapsible open={open} onOpenChange={setOpen}>
       <SidebarMenuItem>
-        <CollapsibleTrigger asChild>
+        <SidebarMenuButton asChild tooltip={t(item.title)} isActive={active}>
           <NavLink to={item.url} onClick={onNavigate}>
-            {({ isActive }) => (
-              <SidebarMenuButton tooltip={t(item.title)} isActive={isActive || childActive}>
-                <item.icon />
-                <span>{t(item.title)}</span>
-              </SidebarMenuButton>
-            )}
+            <item.icon aria-hidden="true" />
+            <span>{t(item.title)}</span>
           </NavLink>
-        </CollapsibleTrigger>
-        {item.items?.length ? <NavSubtree items={item.items} pathname={pathname} onNavigate={onNavigate} /> : null}
+        </SidebarMenuButton>
+        {item.items?.length ? <NavSubtree items={item.items} section={item.title} pathname={pathname} onNavigate={onNavigate} /> : null}
       </SidebarMenuItem>
     </Collapsible>
   )

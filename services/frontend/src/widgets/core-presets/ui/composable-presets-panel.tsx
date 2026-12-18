@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import PortablePresetActions from './portable-preset-actions'
 import {
   canWriteComposable, composableReferences, insertComposableReference, removeComposableBlock, saveComposableBlock, useComposableCatalog,
   useComposableDraft, useComposableImpact, useComposableReferencePicker, useCompositeDraftGuard,
@@ -25,6 +26,7 @@ export function ComposablePresetsPanel(access: ComposablePresetAccess) {
   const blocker = useCompositeDraftGuard(dirty, pending)
   const columns = useComposableColumns(t, tx, setSelectedId)
   const selected = blocks.find(block => block.id === selectedId)
+  const portable = capabilities?.portable?.find(item => item.kind === selected?.kind && item.engine === selected?.engine)
 
   const openEditor = (item?: Block) => {
     hydrate(item)
@@ -48,6 +50,8 @@ export function ComposablePresetsPanel(access: ComposablePresetAccess) {
     <section className="min-w-0 space-y-4" data-testid="composable-preset-blocks">
       <ComposablePresetCatalog {...{ tx, loading, pending, canCreate, loadError, refresh, openEditor, columns, blocks, setSelectedId }} />
       {selected && <ComposablePresetDetails {...{ selected, canUpdate, canDelete, pending, openEditor, setConfirm, tx, t, impact, impactError }} />}
+      {selected && portable && <PortablePresetActions key={selected.id + ':' + selected.revision}
+        block={selected} capability={portable} canCreate={canCreate && !pending && editing === undefined} tx={tx} />}
       <ComposableTlsResources {...{ tls, tx }} />
       {editing !== undefined && <ComposablePresetEditor {...{ editing, canWrite, original, draft, setDraft, closeEditor, setConfirm, save,
         capabilities, pending, tx, t, picker, references, tls, insertReference }} />}

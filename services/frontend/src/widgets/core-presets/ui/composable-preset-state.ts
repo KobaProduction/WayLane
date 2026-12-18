@@ -9,11 +9,14 @@ export type BlockEngine = 'any' | 'xray' | 'blazecore' | 'wg'
 export type Block = { id: string; name: string; kind: string; engine: BlockEngine; schema_version: number;
   revision: number; dependencies: Array<{ kind: 'block' | 'tls'; id: string }> }
 export type TlsResource = { id: string; name: string; revision: number; fingerprint_sha256: string }
-export type Impact = { dependent_blocks: Block[]; dependent_cores: Array<{id: string; name: string; revision: number}>;
+export type Impact = { dependent_blocks: Block[]; dependent_cores: Array<{id: string; name: string; revision: number; engine?: 'xray'}>;
   count: number; runtime_state: 'not_queued'; requires_node_apply: boolean }
 export type Draft = { name: string; engine: BlockEngine; kind: string; json: string }
+export type PortableCapability = { kind: string; engine: 'any'
+  blazecore: { slot: string; shape: 'object' | 'array' | 'string'; mode: 'merge' | 'replace'; revision_model: 'pinned-or-floating' }
+  xray: { kind: 'reality' | 'vless' | 'routing'; revision_model: 'pinned-only' } }
 export type BlockCapabilities = { blazecore: Array<{ kind: string; shape: 'object' | 'array' }>;
-  blazecore_default_kind: string; revision_model: string; requires_manual_node_apply: boolean }
+  portable?: PortableCapability[]; blazecore_default_kind: string; revision_model: string; requires_manual_node_apply: boolean }
 const emptyDraft = (): Draft => ({ name: '', engine: 'any', kind: 'proxy-users', json: '{\n  \n}' })
 const endpoint = '/api/composable-presets'
 

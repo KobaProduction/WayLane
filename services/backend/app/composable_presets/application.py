@@ -49,8 +49,7 @@ class PresetAdmin:
         block_ids = {row["id"] for row in affected}
         if kind == "block":
             block_ids.add(identifier)
-        unique_cores = {row["id"]: {"id": row["id"], "name": row["name"], "revision": row["revision"]}
-                        for row in await self.store.bound_cores(block_ids)}
+        unique_cores = {row["id"]: _public_core_reference(row) for row in await self.store.bound_cores(block_ids)}
         # This is an advisory reference graph, not confirmation of runtime delivery.
         return {"source_kind": kind, "source_id": identifier,
                 "dependent_blocks": affected, "dependent_cores": list(unique_cores.values()),
@@ -92,6 +91,11 @@ class PresetAdmin:
                     and self.store.matches_template(record, document)):
                 return row
         return None
+
+
+def _public_core_reference(row: dict) -> dict:
+    fields = ("id", "name", "revision", "engine")
+    return {key: row[key] for key in fields if key in row}
 
 
 def _require_tls_id(preset_id: str) -> None:

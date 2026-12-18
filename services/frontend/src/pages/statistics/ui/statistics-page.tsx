@@ -6,9 +6,12 @@ import { Checkbox } from '@/shared/ui/checkbox'
 import { Input } from '@/shared/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs'
 import type { DeviceEntry } from '../api/analytics'
+import { isArchiveTab } from '../model/analytics-requests'
 import type { Direction } from '../model/analytics-view'
 import { useStatisticsModel } from '../model/use-statistics-model'
+import { TrafficRankingPanel } from './traffic-ranking-panel'
 import { HistoryChart } from './history-chart'
+import { NodeTelemetryTab } from './node-telemetry-tab'
 import { formatBytes } from '@/shared/lib/formatByte'
 
 
@@ -30,114 +33,36 @@ function AnalyticsToolbar({ model }: { model: StatisticsModel }) {
         <select className="mt-1 block h-9 rounded border bg-background px-2" value={span} onChange={e => setSpan(e.target.value)}>
           <option value="1">24 часа</option><option value="7">7 дней</option><option value="30">30 дней</option>
           <option value="90">90 дней</option><option value="custom">Свой</option>
-          <option value="all">Всё время (матрица)</option>
+          {tab === 'subscriptions' && <option value="all">Всё время (без графика)</option>}
         </select>
       </label>
       {span === 'custom' && <>
-        <label className="text-sm">От<Input type="date" value={from} onChange={e => setFrom(e.target.value)} /></label>
-        <label className="text-sm">До<Input type="date" value={to} onChange={e => setTo(e.target.value)} /></label>
+        <label className="text-sm">С (UTC)<Input type="date" value={from} onChange={e => setFrom(e.target.value)} /></label>
+        <label className="text-sm">По включительно (UTC)<Input type="date" value={to} onChange={e => setTo(e.target.value)} /></label>
       </>}
-      {['overview', 'nodes'].includes(tab) && <label className="text-sm">Группировка
+      {span !== 'all' && ['subscriptions', 'nodes'].includes(tab) && <label className="text-sm">Группировка
         <select className="mt-1 block h-9 rounded border bg-background px-2" value={period} onChange={e => setPeriod(e.target.value as typeof period)}>
           <option value="hour">Часы</option><option value="day">Дни</option>
         </select>
       </label>}
-      <label className="flex items-center gap-2 pb-2 text-sm">
-        <Checkbox checked={showExcluded} onCheckedChange={x => setShowExcluded(x === true)} />Учитывать служебные ноды и подписок
-      </label>
-      <Button variant="outline" onClick={() => void refresh()} disabled={loading}>{loading ? 'Загрузка…' : 'Обновить'}</Button>
+      {tab !== 'devices' && <label className="flex items-center gap-2 pb-2 text-sm">
+        <Checkbox checked={showExcluded} onCheckedChange={x => setShowExcluded(x === true)} />Учитывать служебные узлы и подписки
+      </label>}
+      <Button variant="outline" onClick={() => void refresh()} disabled={loading || !model.validRange}>{loading ? 'Загрузка…' : 'Обновить'}</Button>
     </CardContent></Card>
   )
 }
 
-function OverviewTab({ model }: { model: StatisticsModel }) {
-  const { history, autonomous, autonomousNodes, refreshAutonomous, catalog, colorOf } = model
-  return (
-    <TabsContent value="overview" className="mt-4 space-y-4">
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {[
-          { label: 'Автономные Node', value: String(autonomous?.registered_nodes ?? '—') },
-          { label: 'Node с актуальным WSS', value: String(autonomous?.fresh_wss_nodes ?? '—') },
-          { label: 'Xray upload · накоплено', value: autonomous
-            ? autonomousNodes.reduce((sum, n) => sum + BigInt(n.total_uplink), 0n).toLocaleString('ru-RU') + ' Б' : '—' },
-          { label: 'Xray download · накоплено', value: autonomous
-            ? autonomousNodes.reduce((sum, n) => sum + BigInt(n.total_downlink), 0n).toLocaleString('ru-RU') + ' Б' : '—' },
-        ].map(x => <Card key={x.label}><CardContent className="p-5">
-          <p className="text-sm text-muted-foreground">{x.label}</p><p className="mt-1 text-xl font-semibold">{x.value}</p>
-        </CardContent></Card>)}
-      </div>
-      <Card><CardHeader><CardTitle>Автономные Node — телеметрия WSS</CardTitle></CardHeader>
-        <CardContent className="space-y-3">
-          <p className="text-xs text-muted-foreground">
-            Счётчики являются накопленными наблюдениями Xray, не текущей скоростью и не расчётом оплаты.
-            Точное количество открытых VPN-сессий этот источник не измеряет.
-          </p>
-          <Button size="sm" variant="outline" onClick={() => void refreshAutonomous()}>
-            Обновить телеметрию
-          </Button>
-          {autonomousNodes.map(node => <div key={node.node_uuid} className="rounded border p-3 text-sm">
-            <p className="font-medium">{node.display_name} · {node.wss_fresh ? 'WSS активен' : 'WSS не подтверждён'}</p>
-            <p className="text-muted-foreground text-xs">
-              {node.cpu_logical_count ?? '—'} CPU ·
-              RAM {node.memory_available_bytes != null ? fmt(node.memory_available_bytes) : '—'}
-              / {node.memory_total_bytes != null ? fmt(node.memory_total_bytes) : '—'} ·
-              последний heartbeat {node.last_seen_at ? new Date(node.last_seen_at).toLocaleString('ru-RU') : 'нет'}
-            </p>
-            <p className="break-all font-mono text-xs">{node.node_uuid}</p>
-          </div>)}
-          {autonomousNodes.length === 0 && <p className="text-sm text-muted-foreground">
-            Нет доступных записей Node Registry.
-          </p>}
-        </CardContent></Card>
-      <Card><CardHeader><CardTitle>Исторический трафик PasarGuard (архив)</CardTitle></CardHeader><CardContent>
-        <HistoryChart rows={history.rows} nodes={catalog.nodes} direction="total" colorOf={colorOf} />
-        <p className="text-xs text-muted-foreground">
-          Это ранее накопленные данные числовых Node. Они не считаются статистикой новых UUID Node.
-        </p>
-      </CardContent></Card>
-    </TabsContent>
-  )
-}
-
 function NodeTrafficTab({ model }: { model: StatisticsModel }) {
-  const { history, autonomousNodes, refreshAutonomous, catalog, colorOf, autonomousHours, metric, setMetric, chosenNodes, setChosenNodes } = model
+  const { history, catalog, colorOf, metric, setMetric, chosenNodes, setChosenNodes } = model
   return (
     <TabsContent value="nodes" className="mt-4 space-y-4">
-      <Card>
-        <CardHeader><CardTitle>Трафик автономных Node по UTC-часам</CardTitle></CardHeader>
-        <CardContent className="space-y-3">
-          <p className="text-muted-foreground text-xs">
-            Источник: приватный Xray StatsService через WSS. Часы обозначают время
-            получения показаний, а не точное время передачи каждого байта.
-            Данные не являются измерением текущей скорости соединения.
-          </p>
-          <Button variant="outline" size="sm" onClick={() => void refreshAutonomous()}>
-            Обновить историю Xray
-          </Button>
-          {!autonomousHours?.rows.length && <p className="text-sm text-muted-foreground">
-            Данных по автономным Node пока нет.
-          </p>}
-          {autonomousHours?.rows.slice(0, 30).map(row => (
-            <div key={row.node_uuid + row.subscription_uuid + row.bucket_start}
-              className="space-y-1 border-b pb-2 text-xs">
-              <p>{autonomousNodes.find(n => n.node_uuid === row.node_uuid)?.display_name ?? row.node_uuid}
-                {' · '}{new Date(row.bucket_start).toLocaleString('ru-RU')}</p>
-              <p className="break-all font-mono text-muted-foreground">{row.subscription_uuid}</p>
-              <p>↑ {BigInt(row.uplink).toLocaleString('ru-RU')} Б ·
-                {' '}↓ {BigInt(row.downlink).toLocaleString('ru-RU')} Б</p>
-            </div>
-          ))}
-          {(autonomousHours?.rows.length ?? 0) > 30 && (
-            <p className="text-muted-foreground text-xs">Показаны 30 последних записей.</p>
-          )}
-        </CardContent>
-      </Card>
       <Card><CardHeader><CardTitle>Исторические записи PasarGuard (архив)</CardTitle></CardHeader><CardContent className="space-y-3">
         <label className="text-sm">Показатель
           <select className="ml-2 rounded border bg-background p-2" value={metric} onChange={e => setMetric(e.target.value as Direction)}>
             <option value="total">Всего</option>
-            <option value="upload" disabled={!history.direction_available}>Upload</option>
-            <option value="download" disabled={!history.direction_available}>Download</option>
+            <option value="upload" disabled={!history.direction_available}>Отправлено</option>
+            <option value="download" disabled={!history.direction_available}>Получено</option>
           </select>
         </label>
         <div className="flex flex-wrap gap-2">
@@ -161,7 +86,7 @@ function SubscriptionTrafficTab({ model }: { model: StatisticsModel }) {
   const { matrix, catalog, colorOf, orientation, setOrientation, nodeId, setNodeId, subscriptionUuid, setSubscriptionUuid, status, setStatus, trafficSeries, groups } = model
   return (
     <TabsContent value="subscriptions" className="mt-4 space-y-4">
-      <Card><CardHeader><CardTitle>Нода ↔ Подписка: суммарный трафик</CardTitle></CardHeader><CardContent className="space-y-4">
+      <Card><CardHeader><CardTitle>Архив PasarGuard: суммарный трафик ноды и подписки</CardTitle></CardHeader><CardContent className="space-y-4">
         <div className="flex flex-wrap gap-3 text-sm">
           <label>Просмотр
             <select className="ml-2 rounded border bg-background p-2" value={orientation} onChange={e => setOrientation(e.target.value as typeof orientation)}>
@@ -184,9 +109,11 @@ function SubscriptionTrafficTab({ model }: { model: StatisticsModel }) {
             </select>
           </label>
         </div>
-        <p className="text-sm">Трафик выбранных связей: <strong>{fmt(matrix.rows.reduce((sum, x) => sum + x.total_bytes, 0))}</strong></p>
+        <p className="text-sm">Трафик показанных связей: <strong>{fmt(matrix.rows.reduce((sum, x) => sum + x.total_bytes, 0))}</strong></p>
         <p className="text-xs text-muted-foreground">Из существующей истории можно получить только сумму для пары подписка–нода. Upload/download подписки не сохраняются отдельно.</p>
-        {(nodeId || subscriptionUuid) && <div className="rounded border p-3">
+        {model.span === 'all' && <p className="text-xs text-muted-foreground">Для графика выберите ограниченный период.</p>}
+        {model.span !== 'all' && nodeId && subscriptionUuid && <p className="text-xs text-muted-foreground">Для сравнения рядов выберите только один узел или одну подписку.</p>}
+        {model.span !== 'all' && Boolean(nodeId) !== Boolean(subscriptionUuid) && <div className="rounded border p-3">
           <h4 className="mb-2 font-medium">
             {subscriptionUuid ? 'История подписки по нодам' : 'История ноды по подпискам'}
           </h4>
@@ -201,12 +128,12 @@ function SubscriptionTrafficTab({ model }: { model: StatisticsModel }) {
           <p className="text-xs text-muted-foreground">Топ-12 серий по объёму, за выбранный интервал. Только суммарный трафик.</p>
         </div>}
         <div className="max-h-[34rem] space-y-2 overflow-auto">
-          {groups.map(group => <details key={group.name} className="rounded border p-3">
+          {groups.map(group => <details key={group.id} className="rounded border p-3">
             <summary className="flex cursor-pointer justify-between gap-3 font-medium">
               <span>{group.name}</span><span>{fmt(group.total)}</span>
             </summary>
-            <div className="mt-3 space-y-1">{group.details.sort((a, b) => b.total - a.total).map(item =>
-              <p className="flex justify-between gap-2 border-b py-1 text-sm" key={item.name}>
+            <div className="mt-3 space-y-1">{[...group.details].sort((a, b) => b.total - a.total).map(item =>
+              <p className="flex justify-between gap-2 border-b py-1 text-sm" key={item.id}>
                 <span>{item.name}</span><span>{fmt(item.total)}</span>
               </p>)}</div>
           </details>)}
@@ -242,7 +169,7 @@ function AnalyticsPreferencesTab({ model }: { model: StatisticsModel }) {
   const { catalog, colorOf, settings, toggleNodeExclusion, setSettings, toggleSubscriptionExclusion } = model
   return (
     <TabsContent value="filters" className="mt-4 space-y-4">
-      <Card><CardHeader><CardTitle>Транзитные ноды и цвета</CardTitle></CardHeader><CardContent className="max-h-80 space-y-2 overflow-auto">
+      <Card><CardHeader><CardTitle>Транзитные узлы и цвета</CardTitle></CardHeader><CardContent className="max-h-80 space-y-2 overflow-auto">
         {catalog.nodes.map(n => <div className="flex items-center justify-between gap-2 border-b py-2" key={n.id}>
           <span className="text-sm">{n.name}</span><div className="flex items-center gap-3">
             <label className="flex items-center gap-2 text-sm"><Checkbox checked={!settings.excludedNodes.includes(n.id)}
@@ -265,29 +192,50 @@ function AnalyticsPreferencesTab({ model }: { model: StatisticsModel }) {
   )
 }
 
+function ReportFeedback({ model }: { model: StatisticsModel }) {
+  if (!model.validRange && isArchiveTab(model.tab)) return <p role="alert">Укажите корректные даты UTC, не более 366 дней.</p>
+  if (model.error) return <p role="alert" className="rounded border border-destructive p-3 text-sm text-destructive">{model.error}</p>
+  if (model.loading && !model.ready) return <p role="status">Загрузка статистики…</p>
+  return null
+}
+
+function ArchivePanels({ model }: { model: StatisticsModel }) {
+  const archived = isArchiveTab(model.tab)
+  return <>
+    {archived && <AnalyticsToolbar model={model} />}
+    {archived && <ReportFeedback model={model} />}
+    {model.catalogError && <p role="alert" className="text-sm text-destructive">{model.catalogError}</p>}
+    {archived && model.ready && !model.error && model.validRange && <>
+      {(model.history.truncated || model.matrix.truncated) && <p className="text-xs text-muted-foreground">
+        Часть агрегатов ограничена для производительности; уточните фильтр.
+      </p>}
+      <NodeTrafficTab model={model} />
+      <SubscriptionTrafficTab model={model} />
+      <DevicesTab model={model} />
+    </>}
+    {model.tab === 'filters' && model.catalogReady && !model.catalogError && <AnalyticsPreferencesTab model={model} />}
+    {model.tab === 'filters' && !model.catalogReady && !model.catalogError && <p role="status">Загрузка справочника…</p>}
+  </>
+}
+
 export default function Statistics() {
   const model = useStatisticsModel()
-  const { canRead, tab, setTab, error, history, matrix } = model
-  if (!canRead) return <p className="p-6 text-sm">Общая статистика всех подписок доступна владельцу панели.</p>
+  if (!model.canRead) return <p className="p-6 text-sm">Общая статистика всех подписок доступна владельцу панели.</p>
   return <div className="w-full space-y-4 pb-6">
-    <PageHeader title="statistics" description="monitorServers" /><Separator />
+    <PageHeader title="statistics" /><Separator />
     <div className="space-y-4 px-3 sm:px-4">
-      <Tabs value={tab} onValueChange={setTab}>
+      <Tabs value={model.tab} onValueChange={model.setTab}>
         <TabsList className="h-auto flex-wrap">
-          <TabsTrigger value="overview">Общая</TabsTrigger>
-          <TabsTrigger value="nodes">Ноды и архив</TabsTrigger>
-          <TabsTrigger value="subscriptions">Трафик подписок</TabsTrigger>
+          <TabsTrigger value="live-usage">Трафик подписок и узлов</TabsTrigger>
+          <TabsTrigger value="subscriptions">Архив подписок</TabsTrigger>
+          <TabsTrigger value="nodes">Архив узлов</TabsTrigger>
+          <TabsTrigger value="telemetry">Состояние узлов</TabsTrigger>
           <TabsTrigger value="devices">Устройства</TabsTrigger>
-          <TabsTrigger value="filters">Фильтры и цвета</TabsTrigger>
+          <TabsTrigger value="filters">Настройки архива</TabsTrigger>
         </TabsList>
-        <AnalyticsToolbar model={model} />
-        {error && <p className="rounded border border-destructive p-3 text-sm text-destructive">{error}</p>}
-        {(history.truncated || matrix.truncated) && <p className="text-xs text-muted-foreground">Часть агрегатов ограничена для производительности; уточните фильтр.</p>}
-        <OverviewTab model={model} />
-        <NodeTrafficTab model={model} />
-        <SubscriptionTrafficTab model={model} />
-        <DevicesTab model={model} />
-        <AnalyticsPreferencesTab model={model} />
+        <TabsContent value="live-usage" className="mt-4"><TrafficRankingPanel /></TabsContent>
+        <NodeTelemetryTab model={model} />
+        <ArchivePanels model={model} />
       </Tabs>
     </div>
   </div>

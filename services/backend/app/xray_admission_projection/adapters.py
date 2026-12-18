@@ -44,7 +44,9 @@ _subscription_client = projection._subscription_client
 validate_managed_inbound_baseline = projection.validate_managed_inbound_baseline
 
 
-async def ensure_assigned_editor_core_compatible(db: AsyncSession, core_id: int, config: dict) -> None:
+async def ensure_assigned_editor_core_compatible(
+    db: AsyncSession, core_id: int, config: dict, *, requires_xray_shape: bool = True,
+) -> None:
     """Reject editor changes that would corrupt existing managed admission."""
     rows = (await db.execute(
         select(node_agent_xray_managed_inbounds.c.inbound_tag)
@@ -55,7 +57,10 @@ async def ensure_assigned_editor_core_compatible(db: AsyncSession, core_id: int,
     )).scalars().all()
     if len(rows) > MAX_MANAGED_INBOUNDS * MAX_TARGET_NODES:
         raise ManagedSubscriptionError("Too many managed inbound bindings for this Core")
-    validate_managed_inbound_baseline(config, list(rows))
+    if requires_xray_shape:
+        validate_managed_inbound_baseline(config, list(rows))
+    elif rows:
+        raise ManagedSubscriptionError("A native document cannot serve assigned Xray managed inbounds")
 
 
 async def managed_inbound_tags(db: AsyncSession, node_uuid: str) -> list[str]:

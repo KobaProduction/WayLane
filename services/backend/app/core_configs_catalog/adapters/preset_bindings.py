@@ -13,6 +13,7 @@ from app.blazecore_xhttp.adapters import decode_xhttp_publications, validate_xht
 from app.composable_presets import adapters as presets
 from app.composable_presets.adapters import repository as blocks
 from app.composable_presets.domain import CompositionError
+from app.composable_presets.domain.semantics import PORTABLE_VLESS, is_portable_kind
 from app.core_catalog_bindings.application import compile_protected_bindings
 from app.core_catalog_bindings.domain import (
     BindingConflict,
@@ -26,8 +27,9 @@ from app.core_catalog_bindings.domain import (
 from app.core_catalog_fields.domain.codec import project_record
 from app.core_configs_catalog.adapters import repository as cores
 from app.core_configs_catalog.adapters.document import read_source
+from app.core_configs_catalog.adapters.portable_presets import blaze_projection
 from app.core_configs_catalog.adapters.preset_overlays import apply_overlay, check_overlay, target_identity
-from app.core_configs_catalog.domain.owner_pointer import compatible_tls_pair_target
+from app.core_configs_catalog.domain.owner_pointer import compatible_tls_pair_target, pointer_tokens
 from app.core_configs_catalog.domain.preset_composition import (
     NATIVE_BLOCK_KINDS,
     merge_native_blocks,
@@ -105,11 +107,26 @@ class _ProtectedCompiler:
         kind, material, _ = await _expand(self.db, block_id, pinned, append=append, source=source, pointer=pointer)
         return ProtectedPart(kind, material)
 
+    def exclusive_slot(self, kind: str) -> bool:
+        return is_portable_kind(kind)
+
     def merge_append(self, source: list[dict], parts: list[ProtectedPart[object]]) -> list[dict]:
         return merge_native_blocks(source, [(part.kind, part.material) for part in parts], validate=validate_native_entries)
 
     def overlay(self, current: list[dict], placement: ProtectedPlacement[object]) -> list[dict]:
-        return apply_overlay(current, pointer=placement.pointer, mode=placement.mode, material=placement.material)
+        material = placement.material
+        if placement.kind:
+            material = blaze_projection(current, placement.kind, placement.pointer, placement.mode, material)
+            if placement.kind == PORTABLE_VLESS:
+                self._check_vless_publication(placement.pointer, placement.material)
+        return apply_overlay(current, pointer=placement.pointer, mode=placement.mode, material=material)
+
+    def _check_vless_publication(self, pointer: str, validated_material: object) -> None:
+        name = pointer_tokens(pointer)[1]
+        publications = decode_xhttp_publications(self.recorded["encrypted_xhttp_publications"])
+        assert isinstance(validated_material, dict)
+        if any(item.name == name and item.client_encryption != validated_material["encryption"] for item in publications):
+            raise BindingConflict("Reusable VLESS encryption does not match the saved public XHTTP client settings")
 
     def verify_compilation(self, result: list[dict]) -> None:
         # Validated plaintext exists only on this private Node-facing path.

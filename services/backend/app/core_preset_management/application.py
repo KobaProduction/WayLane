@@ -47,6 +47,21 @@ class CorePresetBindings:
 
     async def bind(self, request: BindingRequest) -> PublicBinding:
         await self.store.begin()
+        core, kind = await self._prepare(request)
+        binding_id = await self._write_binding(kind, request)
+        await self.store.refresh_core()
+        return PublicBinding(binding_id, core.id, request.preset_id, request.inbound_tag, kind)
+
+    async def preview(self, request: BindingRequest) -> dict:
+        await self.store.begin()
+        try:
+            core, kind = await self._prepare(request)
+            return {"core_id": core.id, "preset_id": request.preset_id, "inbound_tag": request.inbound_tag,
+                    "kind": kind, "runtime_state": "not_queued", "requires_node_apply": True}
+        finally:
+            await self.store.rollback()
+
+    async def _prepare(self, request: BindingRequest):
         kind = await self.store.lock_preset_kind(request.preset_id)
         if kind is None:
             raise PresetNotFound("Core preset not found")
@@ -58,9 +73,7 @@ class CorePresetBindings:
         if not supports_managed_presets(core):
             raise PresetTargetInvalid("Managed presets only support Xray cores")
         self.store.prepare_binding(kind, request)
-        binding_id = await self._write_binding(kind, request)
-        await self.store.refresh_core()
-        return PublicBinding(binding_id, core.id, request.preset_id, request.inbound_tag, kind)
+        return core, kind
 
     async def _write_binding(self, kind: str, request: BindingRequest) -> str:
         existing = await self.store.lookup_binding(request.core_id, kind, request.inbound_tag)

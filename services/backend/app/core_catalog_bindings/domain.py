@@ -85,20 +85,32 @@ class CandidateListing:
     engine: str
     revision: int
     value_shape: Callable[[], str] = field(repr=False)
+    placement: tuple[str, str] | None = None
 
-    def public(self, attached_ids: AbstractSet[str], kinds: AbstractSet[str], *, has_wg_slots: bool) -> dict:
+    def public(self, attached_ids: AbstractSet[str], kinds: AbstractSet[str], *, slot_fields: AbstractSet[str]) -> dict:
         bound = self.id in attached_ids
         native_engine = self.engine in {"any", "blazecore"}
-        overlay_engine = native_engine or (self.engine == "wg" and has_wg_slots)
+        overlay_engine = native_engine or (self.engine == "wg" and any(field.startswith("wg.") for field in slot_fields))
         append_kind = self.kind in kinds
+        overlay_reason = self.overlay_blocker(bound, overlay_engine, slot_fields)
         return {
             "id": self.id, "name": self.name, "kind": self.kind, "engine": self.engine, "revision": self.revision,
             "value_shape": self.value_shape(), "compatible": native_engine and append_kind and not bound,
-            "overlay_compatible": overlay_engine and not bound,
-            "overlay_reason": "already_bound" if bound else "engine_mismatch" if not overlay_engine else None,
+            "overlay_compatible": overlay_reason is None, "overlay_reason": overlay_reason,
+            **({"required_slot": self.placement[0], "required_mode": self.placement[1]} if self.placement else {}),
             "reason": ("already_bound" if bound else "engine_mismatch" if not native_engine
                        else "unsupported_kind" if not append_kind else None),
         }
+
+
+    def overlay_blocker(self, bound: bool, supported: bool, slot_fields: AbstractSet[str]) -> str | None:
+        if bound:
+            return "already_bound"
+        if not supported:
+            return "engine_mismatch"
+        if self.placement and self.placement[0] not in slot_fields:
+            return "unsupported_target"
+        return None
 
 
 @dataclass(frozen=True)
@@ -128,6 +140,7 @@ class ProtectedPlacement[Material]:
     pointer: str
     mode: str
     material: Material = field(repr=False)
+    kind: str = ""
 
 
 type StagedCompilationPart[Material] = tuple[str, Material, str, str | None, str | None]

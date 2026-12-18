@@ -6,7 +6,21 @@ export type CorePresetTab = 'catalog' | 'details' | 'editor' | 'bindings'
 export type CorePresetTarget = {
   core_id: number
   core_name: string
+  revision?: number
+  portable_routing?: { accepts_rules: boolean; outbound_tags: string[] }
   inbounds: Array<{ tag: string; protocol: string; security: string }>
+}
+
+type PortableRoutingPreset = { kind: CorePresetKind; reusable_source?: object; data: Record<string, unknown> }
+
+export function portableRoutingBlocker(preset: PortableRoutingPreset | undefined, target: CorePresetTarget | undefined) {
+  if (preset?.kind !== 'routing' || !preset.reusable_source || !target) return null
+  const slot = target.portable_routing
+  if (!slot?.accepts_rules) return 'portableRoutingUnmanaged'
+  const routing = preset.data.routing as { rules?: { outboundTag?: string }[] } | undefined
+  if (!routing?.rules?.every(rule => !!rule.outboundTag && slot.outbound_tags.includes(rule.outboundTag)))
+    return 'portableRoutingOutbound'
+  return null
 }
 
 export function compatibleCorePresetInbounds(

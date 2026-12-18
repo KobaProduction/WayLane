@@ -11,6 +11,7 @@ from app.composable_presets.application import PresetAdmin, bounded_catalog_rows
 from app.composable_presets.domain import (
     BlockDraft,
     CompositionError,
+    PresetConflict,
     PresetMaterial,
     PresetReference,
     StoredBlock,
@@ -18,6 +19,7 @@ from app.composable_presets.domain import (
     compose_document,
     dependency_keys,
 )
+from app.composable_presets.domain.semantics import PortablePresetError, parse_portable
 from app.core_configs_catalog.adapters import repository as saved_cores
 from app.db.base import begin_immediate_if_sqlite
 from app.tls_material.adapters.vault import decrypt_private_key, encrypt_private_key
@@ -59,22 +61,29 @@ async def _build_sources(
 
 
 async def validate_block(db: AsyncSession, engine: str, document: object, *,
-                         draft_id: str | None = None) -> list[dict[str, str]]:
+                         draft_id: str | None = None, kind: str = "") -> list[dict[str, str]]:
     """Validate recursively, including pinned TLS revisions, without exposing expanded secrets."""
     await begin_immediate_if_sqlite(db)
     deps = dependency_keys(document)
     fetch = await _build_sources(db, engine, document, draft_id=draft_id, lock=True)
-    compose_document(document, fetch)
+    expanded = compose_document(document, fetch)
+    if kind.startswith("shared."):
+        _validate_portable(kind, engine, expanded)
     return deps
 
 
-async def resolve_for_node(db: AsyncSession, document: object, engine: str) -> object:
-    """Private integration port for future engine-specific node-facing compilers.
+def _validate_portable(kind: str, engine: str, expanded: object) -> None:
+    if engine != "any":
+        raise CompositionError("Portable block kinds require engine any")
+    try:
+        parse_portable(kind, expanded)
+    except PortablePresetError as exc:
+        raise CompositionError(str(exc)) from exc
 
-    Never return this result through an HTTP controller. Engine adapters must
-    still validate their own schema and runtime admission before delivery.
-    """
-    fetch = await _build_sources(db, engine, document)
+
+async def resolve_for_node(db: AsyncSession, document: object, engine: str, *, lock: bool = False) -> object:
+    """Private graph expansion; engine adapters still own target and runtime admission."""
+    fetch = await _build_sources(db, engine, document, lock=lock)
     return compose_document(document, fetch)
 
 
@@ -107,7 +116,8 @@ class SQLPresetCatalog:
         return [_record(row) for row in rows]
 
     async def bound_cores(self, identifiers: set[str]) -> list[dict]:
-        return await saved_cores.cores_using_blocks(self.db, identifiers)
+        blaze = await saved_cores.cores_using_blocks(self.db, identifiers)
+        return [*blaze, *await repository.xray_cores_using_blocks(self.db, identifiers)]
 
     async def tls_name(self, identifier: str) -> str | None:
         row = await repository.read_tls(self.db, identifier, lock=True)
@@ -121,12 +131,15 @@ class SQLPresetCatalog:
         return existing == document
 
     async def validate(self, identifier: str, draft: BlockDraft) -> list[dict[str, str]]:
-        return await validate_block(self.db, draft.engine, draft.document, draft_id=identifier)
+        return await validate_block(self.db, draft.engine, draft.document, draft_id=identifier, kind=draft.kind)
 
     async def insert(self, identifier: str, draft: BlockDraft, dependencies: list[dict[str, str]]) -> None:
         await repository.insert_block(self.db, identifier, **_values(draft, dependencies))
 
     async def replace(self, identifier: str, revision: int, draft: BlockDraft, dependencies: list[dict[str, str]]) -> bool:
+        affected = affected_blocks(await repository.reference_metadata(self.db), kind="block", identifier=identifier)
+        if await repository.xray_cores_using_blocks(self.db, {identifier, *(row["id"] for row in affected)}):
+            raise PresetConflict("A saved Xray Core pins this material; bind a different preset before replacing it")
         return await repository.replace_block(self.db, identifier, revision, **_values(draft, dependencies))
 
     async def after_write(self, identifier: str) -> dict:

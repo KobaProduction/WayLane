@@ -8,7 +8,7 @@ from app.blazecore_native_gate.adapters.document import decode_native_entries
 from app.blazecore_xhttp.adapters import decode_xhttp_publications
 from app.core_catalog_fields.domain.codec import source_record
 from app.core_configs_catalog.adapters import repository
-from app.core_configs_catalog.adapters.document import modern_entries as _modern_entries
+from app.core_configs_catalog.adapters.document import encode_source, modern_entries as _modern_entries
 from app.core_configs_catalog.adapters.native_json_view import apply_document_v1, protected_document_v1
 from app.core_configs_catalog.domain import (
     SavedConfigurationError,
@@ -84,9 +84,10 @@ async def apply_saved_configuration(
         raise SavedConfigurationError(str(exc)) from exc
 
 
-async def create_saved_configuration(db: AsyncSession, name: str) -> dict:
-    """Create a standalone draft without touching any Node or plaintext secret."""
-    return await repository.create_empty_saved(db, configuration_name(name), encrypt_private_key("[]"))
+async def create_saved_configuration(db: AsyncSession, name: str, *, document_v1: bool = False) -> dict:
+    """Keep legacy callers compatible; opt-in drafts use the canonical editor codec."""
+    source = encode_source([]) if document_v1 else encrypt_private_key("[]")
+    return await repository.create_empty_saved(db, configuration_name(name), source)
 
 
 async def list_local_proxy_editor(db: AsyncSession, config_id: str) -> dict:

@@ -3,6 +3,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 
 ROUTING_TAG = "__routing__"
+SHARED_SOURCE_KEY = "reusable_source"
 
 
 class CorePresetError(ValueError):
@@ -66,6 +67,7 @@ class BindingRequest:
     core_id: int
     preset_id: str
     inbound_tag: str
+    expected_core_revision: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,13 +228,40 @@ def _project_vless(inbound: dict, preset_id: str, data: dict) -> None:
     settings["waylanePresetId"] = preset_id
 
 
+def portable_routing_slot(config: dict) -> dict:
+    prior = config.get("routing", {})
+    outbounds = config.get("outbounds", [])
+    available = [tag for tag, protocol in (("direct", "freedom"), ("block", "blackhole"))
+                 if _single_outbound(outbounds, tag, protocol)]
+    return {"accepts_rules": isinstance(prior, dict) and (not prior.get("rules") or bool(prior.get("waylanePresetId"))),
+            "outbound_tags": available}
+
+
+def _single_outbound(outbounds: object, tag: str, protocol: str) -> bool:
+    if not isinstance(outbounds, list):
+        return False
+    return [row.get("protocol") for row in outbounds if isinstance(row, dict) and row.get("tag") == tag] == [protocol]
+
+
+def _portable_routing(config: dict, preset_id: str, rules: list[dict]) -> dict:
+    slot = portable_routing_slot(config)
+    if not slot["accepts_rules"]:
+        raise CorePresetError("Portable routing cannot replace unmanaged Xray rules")
+    if {rule["outboundTag"] for rule in rules} - set(slot["outbound_tags"]):
+        raise CorePresetError("Portable routing needs the corresponding direct or block Xray outbound")
+    return {**config.get("routing", {}), "rules": deepcopy(rules), "waylanePresetId": preset_id}
+
+
 def project_public_config(config: dict, kind: str, inbound_tag: str, preset_id: str, data: dict) -> dict:
     """Replace inline secret fields with a public projection and ID reference."""
     config = deepcopy(config)
+    portable = SHARED_SOURCE_KEY in data
+    data = {key: value for key, value in data.items() if key != SHARED_SOURCE_KEY}
     if kind == "routing":
         if inbound_tag != ROUTING_TAG:
             raise CorePresetError("Routing bindings must target the whole core")
-        config["routing"] = {**deepcopy(data["routing"]), "waylanePresetId": preset_id}
+        config["routing"] = (_portable_routing(config, preset_id, data["routing"]["rules"]) if portable
+                             else {**deepcopy(data["routing"]), "waylanePresetId": preset_id})
         return config
     inbound = find_inbound(config, inbound_tag)
     if kind == "reality":

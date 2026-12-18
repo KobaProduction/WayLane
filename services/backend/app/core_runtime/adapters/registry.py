@@ -150,13 +150,9 @@ class CoreManager:
         await self._refresh_and_publish(core_id)
 
     async def get_core(self, core_id: int) -> AbstractCore | None:
+        """Return only the requested projection; a missing baseline is not another Core."""
         async with self._lock:
-            core = self._cores.get(core_id, None)
-
-            if not core:
-                core = self._cores.get(1)
-
-            return core
+            return self._cores.get(core_id)
 
     async def get_cores(self, core_ids: list[int] | set[int] | None = None) -> dict[int, AbstractCore]:
         async with self._lock:

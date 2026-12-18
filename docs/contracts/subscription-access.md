@@ -352,6 +352,28 @@ private keys or administrative tokens. Browser pages use no-store caching.
 - Historical schema migrations are retained for lineage, but deprecated
   tables, routes, bot integration and editor are not runtime fallbacks.
 
+### Standalone subscription operator editor
+
+List and card views share the same UUID-based detail action. The panel loads
+`GET /api/subscriptions/{uuid}`; it offers a policy edit only for a standalone
+row that is inside both the operator's read and update scope, and only when
+manual editing is allowed by the role. `PATCH /api/subscriptions/{uuid}` accepts
+the exact version loaded by that view plus only changed group assignments,
+expiry, traffic limit, or device limit. The current row is locked before the
+scope, authority and version checks. Missing or stale versions are rejected;
+the browser keeps its draft on conflict. No entitlement, identity, ownership,
+credentials or Core revisions can be edited through this route. Managed policy
+continues to require the separate given Core service-key route.
+
+`GET /api/subscriptions/group-options` provides only active names and IDs
+inside the operator's group allowlist, with pagination and search. It requires a
+subscription create/update grant and either full or lightweight group read,
+not broad group metadata access. Create/edit revalidate newly assigned groups
+on the server; unchanged disabled or out-of-scope memberships are not dropped
+from drafts. Opening authorized group creation in a separate tab leaves the
+subscription draft intact. These are local operator controls; they do not
+demonstrate a deployed node applying an updated generation.
+
 ### Migration and rollback
 
 Download the saved snapshot in Defaults before editing. The editor projects
