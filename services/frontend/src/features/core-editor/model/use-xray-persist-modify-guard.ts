@@ -1,4 +1,4 @@
-import { filterValidationListBlockingErrors, formatValidationListItemsToastLines } from '../ui/shared/validation-summary'
+import { filterValidationListBlockingErrors, formatValidationListItemsToastLines } from '../lib/validation-items'
 import { useXrayPersistValidationItems } from './use-xray-persist-validation-items'
 import { useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'

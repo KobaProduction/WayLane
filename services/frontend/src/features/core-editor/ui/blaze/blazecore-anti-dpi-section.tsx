@@ -11,22 +11,11 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/shared/ui/alert-dialog'
 import { $fetch } from '@/shared/api/http'
 import type { BlazeAntiDpiChange } from '../../lib/blaze-document-draft'
-import type { NativeInboundRoute } from './routing-links'
 import { buildManualBinding, emptyManualBindingDraft, parseManualBinding, protocolBranches,
-  type BranchChoice, type NativeManualBinding } from '../../lib/native-anti-dpi-binding'
+  type BranchChoice } from '../../lib/native-anti-dpi-binding'
 
-type Transport = 'tcp' | 'udp'
-type Strategy = { id: string; transport: Transport; defaults: Record<string, unknown>; automatic: boolean }
-type Profile = { name: string; strategy: string; transport: Transport | 'unknown'; options: Record<string, unknown> }
-type Automatic = { inbound: string; transport: 'https' | 'http3'; profiles: string[] }
-export type NativeAntiDpiOverview = {
-  revision: number
-  profiles: Profile[]
-  manual: Array<{ name: string; profile: string; editable: boolean; binding: NativeManualBinding | null }>
-  automatic: Automatic[]
-  strategies: Strategy[]
-  requires_manual_node_apply: true
-}
+import type { AntiDpiTransport, NativeAntiDpiProfile, NativeAntiDpiOverview, NativeInboundRoute } from '../../model/blaze/runtime-snapshots'
+
 type PendingDelete = { kind: 'profile' | 'automatic'; name: string }
 
 function useAntiDpiProfileDraft() {
@@ -147,7 +136,7 @@ function restoreProfile(draft: ProfileData) {
   setProfileFieldErrors({})
 }
 
-function selectProfileInto(draft: ProfileData, profile: Profile) {
+function selectProfileInto(draft: ProfileData, profile: NativeAntiDpiProfile) {
   const { setEditProfile, setProfileName, setProfileStrategy, setProfileOptions, setProfileTouched, setProfileFieldErrors } = draft
   setEditProfile(profile.name)
   setProfileName(profile.name)
@@ -180,7 +169,7 @@ function AntiDpiProfileEditor({ draft, overview, tr, pending, canWrite, dirty, s
 }) {
   const { editProfile, profileName, profileStrategy, profileOptions, profileTouched, profileFieldErrors, profileEditorGeneration,
     setProfileName, setProfileTouched, setProfileOptions, handleProfileDraftChange, handleProfileFieldValidity } = draft
-  const selectProfile = (profile: Profile) => selectProfileInto(draft, profile)
+  const selectProfile = (profile: NativeAntiDpiProfile) => selectProfileInto(draft, profile)
   const chooseStrategy = (strategy: string) => selectProfileStrategy(draft, overview, strategy)
   const resetProfile = () => restoreProfile(draft)
   const selectedKind = overview.strategies.find(item => item.id === profileStrategy)
@@ -253,7 +242,7 @@ function AntiDpiProfileEditor({ draft, overview, tr, pending, canWrite, dirty, s
 type ManualData = ReturnType<typeof useDirectProfileDraft>
 
 function AntiDpiTransportRules({ transport, overview, manualDraft, setManualDraft, tr, canWrite }: Omit<ControlFlags, 'pending'> & {
-  transport: Transport; manualDraft: ManualData['manualDraft']; setManualDraft: ManualData['setManualDraft'];
+  transport: AntiDpiTransport; manualDraft: ManualData['manualDraft']; setManualDraft: ManualData['setManualDraft'];
 }) {
   return <div className="min-w-0 space-y-3 rounded-md border p-3">
               <label className="block space-y-1 text-sm">

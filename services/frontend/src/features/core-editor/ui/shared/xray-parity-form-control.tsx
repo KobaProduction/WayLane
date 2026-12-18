@@ -1,3 +1,4 @@
+import { isBooleanParityField, normalizeXrayParityFieldKey, type XrayProfileTagOptions } from '../../lib/xray-parity-field'
 import { FormControl } from '@/shared/ui/form'
 import { Input } from '@/shared/ui/input'
 import { Badge } from '@/shared/ui/badge'
@@ -16,13 +17,6 @@ import { Plus, Trash2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useState } from 'react'
 
-/** Tags available from the current profile — used to render pickers for routing / balancer parity fields. */
-export type XrayProfileTagOptions = {
-  readonly outboundTags: readonly string[]
-  readonly inboundTags: readonly string[]
-  readonly balancerTags: readonly string[]
-}
-
 export interface XrayParityFormControlProps {
   field: XrayGeneratedFormField
   value: string
@@ -33,13 +27,6 @@ export interface XrayParityFormControlProps {
   profileTagOptions?: XrayProfileTagOptions
   /** Optional input placeholder (plain text; not i18n). Used for scalar inputs, string lists, and JSON textarea fallback. */
   placeholder?: string
-}
-
-/** Normalizes Go/JSON field names for `coreEditor.transportFields.<key>` labels. */
-export function normalizeXrayParityFieldKey(field: XrayGeneratedFormField): string {
-  return String(field.go || field.json || '')
-    .replace(/[^a-zA-Z0-9]/g, '')
-    .toLowerCase()
 }
 
 /** Product / protocol names spelled the same in every locale — omit from JSON, render as plain text. */
@@ -124,11 +111,6 @@ function selectOptionsForField(field: XrayGeneratedFormField): string[] | null {
     return ['chrome', 'firefox', 'safari', 'ios', 'android', 'edge', '360', 'qq', 'random', 'randomized', 'randomizednoalpn', 'unsafe']
   }
   return paritySelectValues.get(key) ?? null
-}
-
-export function isBooleanParityField(field: XrayGeneratedFormField): boolean {
-  const key = normalizeFieldName(field)
-  return field.type === 'bool' || key === 'xpaddingobfsmode'
 }
 
 export function isStringMapField(field: XrayGeneratedFormField): boolean {

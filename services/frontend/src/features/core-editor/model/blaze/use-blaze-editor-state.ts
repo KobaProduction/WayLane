@@ -18,12 +18,8 @@ import { EMPTY_BLAZE_DOCUMENT_CHANGES, blazeEditorDocumentPayload, hasBlazeDocum
 import { useEditorUndo } from '../use-editor-undo'
 import { useBlazeCommands } from '../blaze-editor-commands'
 import { blazePresetQuery, blazeSectionQuery, type BlazePresetIntent } from './blaze-route-query'
-import type { NativePresetWorkspace, NativePresetAttachPreview } from '../../ui/blaze/blazecore-presets-section'
-import type { NativeDnsSnapshot } from '../../ui/blaze/blazecore-dns-section'
-import type { NativeRulesSnapshot } from '../../ui/blaze/blazecore-native-rules-section'
-import type { NativeAntiDpiOverview } from '../../ui/blaze/blazecore-anti-dpi-section'
-import type { NativeInboundSnapshot } from '../../ui/blaze/inbound-list'
-import type { NativeRoutingGraph } from '../../ui/blaze/routing-links'
+import type { NativePresetWorkspace, NativePresetAttachPreview } from '../blaze-preset-workspace'
+import type { NativeDnsSnapshot, NativeRulesSnapshot, NativeAntiDpiOverview, NativeInboundSnapshot, NativeRoutingGraph } from './runtime-snapshots'
 
 type Saved = {
   id: string

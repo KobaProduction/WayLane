@@ -1,7 +1,7 @@
 import { ArrowRight, Network, ShieldAlert } from 'lucide-react'
 import { Badge } from '@/shared/ui/badge'
 import { useTranslation } from 'react-i18next'
-import type { NativeRoutingGraph } from './routing-links'
+import type { NativeRoutingGraph } from '../../model/blaze/runtime-snapshots'
 
 type Inbound = NativeRoutingGraph['inbounds'][number]
 type Group = NativeRoutingGraph['groups'][number]

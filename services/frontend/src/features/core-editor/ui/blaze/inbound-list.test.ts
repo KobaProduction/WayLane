@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { nativeInboundRows, nativeInboundSnapshotFromProtectedDocument } from './inbound-list'
+import { nativeInboundRows, nativeInboundSnapshotFromProtectedDocument } from '../../lib/blaze-inbound-projection'
 
 test('guarded JSON changes immediately re-project into the visual Inbounds snapshot', () => {
   const marker = { $waylane_protected: 'opaque' }

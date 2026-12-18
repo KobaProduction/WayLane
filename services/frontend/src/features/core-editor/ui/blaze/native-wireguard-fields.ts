@@ -1,33 +1,10 @@
+import type { NativeAwg, WireGuardListener } from '../../model/blaze/runtime-snapshots'
+
 /** Native WireGuard/AWG server editor inputs; never rehydrate private material. */
 
 export const NATIVE_AWG_31 = { version: '3.1' as const, s1: 12, s2: 24, h1: 101, h2: 201, h3: 301, h4: 401 }
 export const NATIVE_AWG_NUMBER_FIELDS = ['s1', 's2', 'h1', 'h2', 'h3', 'h4'] as const
 export type NativeAwgField = typeof NATIVE_AWG_NUMBER_FIELDS[number]
-export type NativeAwg = typeof NATIVE_AWG_31
-export type WireGuardListener = {
-  name: string
-  bind_host: string
-  port: number
-  mtu: number
-  peer_count: number
-  has_private_key: boolean
-  amnezia: NativeAwg | null
-}
-
-export type NativeWireGuardPeer = {
-  index: number
-  allowed_ip: string
-  has_pre_shared_key: boolean
-  preset_fields: ('wg.peer_public_key' | 'wg.pre_shared_key')[]
-}
-
-export type NativeWireGuardPeerInventory = {
-  revision: number
-  name: string
-  peer_count: number
-  editable: boolean
-  peers: NativeWireGuardPeer[]
-}
 
 export type NativeWgDraft = {
   name: string

@@ -12,15 +12,7 @@ import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
 import { $fetch } from '@/shared/api/http'
 import type { BlazeDnsChange } from '../../lib/blaze-document-draft'
 
-export type NativeDnsListener = {
-  scope?: boolean
-  name: string
-  protocol: string
-  configured: boolean
-  server_count: number | null
-  editable: boolean
-}
-export type NativeDnsSnapshot = { revision: number; scopes?: NativeDnsListener[]; listeners: NativeDnsListener[] }
+import type { NativeDnsListener, NativeDnsSnapshot } from '../../model/blaze/runtime-snapshots'
 
 type Translate = (key: string, values?: Record<string, string | number>) => string
 

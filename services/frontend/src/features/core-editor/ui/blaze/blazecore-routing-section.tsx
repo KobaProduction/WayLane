@@ -12,10 +12,11 @@ import { CoreEditorDataTable } from '../shared/core-editor-data-table'
 import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
 import { $fetch } from '@/shared/api/http'
 import type { BlazeRouteChange, BlazeRuleChange } from '../../lib/blaze-document-draft'
-import { BlazeCoreNativeRulesSection, type NativeRulesSnapshot } from './blazecore-native-rules-section'
+import { BlazeCoreNativeRulesSection } from './blazecore-native-rules-section'
+import type { NativeRulesSnapshot } from '../../model/blaze/runtime-snapshots'
 import { nativeRoutingChoice, nativeRoutingDestination, nativeRoutingUpdate } from './routing-links'
 import { BlazeCoreRoutingTopology } from './blazecore-routing-topology'
-import type { NativeInboundRoute, NativeRoutingGraph } from './routing-links'
+import type { NativeInboundRoute, NativeRoutingGraph } from '../../model/blaze/runtime-snapshots'
 
 
 type Translate = (key: string, values?: Record<string, string | number>) => string

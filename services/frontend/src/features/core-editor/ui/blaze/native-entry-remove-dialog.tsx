@@ -6,7 +6,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/shared/ui/alert-dialog'
 
-export type EntryDependencies = Record<string, { kind: string; name: string }[]>
+import type { EntryDependencies } from '../../model/blaze/runtime-snapshots'
 
 export function dependenciesFor(dependencies: EntryDependencies | undefined, name: string) {
   const values = dependencies?.[name]

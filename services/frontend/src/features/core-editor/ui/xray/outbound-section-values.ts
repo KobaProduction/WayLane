@@ -1,5 +1,5 @@
 
-import { isBooleanParityField } from '../shared/xray-parity-form-control'
+import { isBooleanParityField } from '../../lib/xray-parity-field'
 import { pruneSockoptObject } from '../shared/xray-stream-sockopt-editor'
 import { MASQUE_OUTBOUND_FORM_KEYS } from '../../lib/masque-fields'
 import { WIREGUARD_OUTBOUND_FORM_KEYS } from '../../lib/wireguard-outbound-settings'

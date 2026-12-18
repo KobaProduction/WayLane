@@ -7,13 +7,7 @@ import { Input } from '@/shared/ui/input'
 import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
 import { emptyXhttpDraft, validXhttpDraft, type XhttpDraft } from './xhttp-fields'
 
-export type XhttpListener = {
-  name: string
-  bind_host: string
-  port: number
-  path: string
-  has_private_decryption: boolean
-}
+import type { XhttpListener } from '../../model/blaze/runtime-snapshots'
 
 function initialXhttpDraft(item: XhttpListener | 'new'): XhttpDraft {
   return item === 'new' ? emptyXhttpDraft : {

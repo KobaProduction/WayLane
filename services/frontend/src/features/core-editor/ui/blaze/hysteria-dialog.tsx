@@ -4,7 +4,7 @@ import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
 import type { BlazeInboundChange } from '../../lib/blaze-document-draft'
-import type { HysteriaListener } from './inbound-list'
+import type { HysteriaListener } from '../../model/blaze/runtime-snapshots'
 
 export function HysteriaDialog({ item, onStage, onClose, onDirtyChange }: {
   item: HysteriaListener | 'new'

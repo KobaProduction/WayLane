@@ -17,6 +17,10 @@ export function locate(sourcePath) {
   }
 }
 
+function reversesSegment(from, to) {
+  return ['model', 'api', 'lib'].includes(from.part) && to.part === 'ui' && !/[.](?:test|spec)$/.test(from.path)
+}
+
 function layerName(source) {
   return source?.slice || source?.layer || 'external'
 }
@@ -47,6 +51,7 @@ export function boundaryViolation(sourcePath, specifier, typeOnly = false) {
   if (from.layer === to.layer && from.slice === to.slice) {
     if (!from.slice) return null
     if (!specifier.startsWith('.')) return 'relative'
+    if (reversesSegment(from, to)) return 'segmentDirection'
     const root = from.layer + '/' + from.slice
     return path === root || path === root + '/index' ? 'self' : null
   }
@@ -80,6 +85,7 @@ export const boundaryRule = {
       direction: 'FSD: "{{from}}" may not depend on a higher layer or peer slice ({{target}}).',
       public: 'FSD: consume the public API rather than a private entry ({{target}}).',
       relative: 'FSD: import modules in the same slice relatively ({{target}}).',
+      segmentDirection: 'FSD: model, API and lib cannot consume UI ({{target}}); extract the shared contract or pure logic.',
       legacy: 'FSD: unapproved legacy dependency ({{target}}); extract a lower-level contract or compose higher.',
       self: 'FSD: a slice must not import its own public barrel ({{target}}).',
       dynamic: 'FSD: imports must name a static module.',

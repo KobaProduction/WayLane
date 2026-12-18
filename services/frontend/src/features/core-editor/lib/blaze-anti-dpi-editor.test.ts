@@ -59,7 +59,7 @@ test('Native Anti-DPI editor stages typed operations into the shared document Dr
     'repeat_after_cookie',
   ]) assert.ok(options.includes(field), field)
   assert.ok(editor.includes('autoProfiles.length >= 4'))
-  assert.ok(editor.includes('requires_manual_node_apply'))
+  assert.ok(readFileSync('src/features/core-editor/model/blaze/runtime-snapshots.ts', 'utf8').includes('requires_manual_node_apply: true'))
   assert.ok(!editor.includes('encrypted_native_config'))
   assert.ok(!editor.includes('/api/node-registry/'))
 })

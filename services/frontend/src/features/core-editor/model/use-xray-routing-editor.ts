@@ -12,7 +12,7 @@ import { parseRoutingRuleFieldValue, routingRuleFieldToString } from '../lib/xra
 import { routingActionTargetPatch } from '../lib/routing-action-target'
 import { useCoreEditorStore } from './core-editor-store'
 import { useSectionHeaderAddPulseEffect, type SectionHeaderAddPulse } from './use-section-header-add-pulse'
-import { isBooleanParityField } from '../ui/shared/xray-parity-form-control'
+import { isBooleanParityField } from '../lib/xray-parity-field'
 import { useXrayPersistModifyGuard } from './use-xray-persist-modify-guard'
 
 function defaultRouting(): Routing {

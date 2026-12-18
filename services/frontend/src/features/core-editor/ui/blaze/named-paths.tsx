@@ -5,7 +5,7 @@ import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
 import type { BlazeEntryChange, PathChange } from '../../lib/blaze-document-draft'
-import type { NamedPath, NativeRoutingGraph } from './routing-links'
+import type { NamedPath, NativeRoutingGraph } from '../../model/blaze/runtime-snapshots'
 
 const selectStyle = 'block w-full min-w-0 rounded-md border bg-background p-2'
 const sections = ['chains', 'groups', 'probes'] as const

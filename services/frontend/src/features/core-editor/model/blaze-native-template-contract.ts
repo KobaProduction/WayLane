@@ -1,6 +1,6 @@
 import type { NativeTemplateType } from '@/entities/core-config'
 import type { BlazeEntryChange } from '../lib/blaze-document-draft'
-import type { NativeRoutingGraph } from '../ui/blaze/routing-links'
+import type { NativeRoutingGraph } from './blaze/runtime-snapshots'
 
 export interface NativeTemplateEditorProps {
   configId: string

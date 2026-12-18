@@ -1,26 +1,4 @@
-import type { EndpointSelection } from './endpoint-dialog'
-import type { RealityListener } from './native-reality-fields'
-import type { ProxyEntry } from './local-proxy-editor'
-import type { NativeWireGuardPeerInventory, WireGuardListener } from './native-wireguard-fields'
-import type { XhttpListener } from './xhttp-editor'
-
-export type NativeTlsListener = { name: string; target_count: number; bindable_count: number }
-
-export type HysteriaListener = { name: string; address: string; udp_enabled: boolean }
-
-export type NativeInboundSnapshot = {
-  dependencies?: import('./native-entry-remove-dialog').EntryDependencies
-
-  endpoints?: Required<EndpointSelection>[]
-  hysteria?: HysteriaListener[]
-  revision: number
-  proxies: ProxyEntry[]
-  xhttp: XhttpListener[]
-  wireguard: WireGuardListener[]
-  wireguard_peers: NativeWireGuardPeerInventory[]
-  reality: RealityListener[]
-  tls: NativeTlsListener[]
-}
+import type { NativeInboundSnapshot, ProxyEntry, RealityListener, WireGuardListener, XhttpListener, HysteriaListener, NativeTlsListener, NativeWireGuardPeerInventory } from '../model/blaze/runtime-snapshots'
 
 type NativeJsonRecord = Record<string, unknown>
 

@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/shared/ui/alert-dialog'
 import { JsonCodeEditorPanel } from '../shared/json-code-editor-panel'
 import { type NativeTemplateType, NATIVE_TEMPLATE_TYPES } from '@/entities/core-config'
-import { NATIVE_REPLACEMENT_TEMPLATES } from './native-template-append'
+import { NATIVE_REPLACEMENT_TEMPLATES } from '../../lib/blaze-native-template-append'
 import { useBlazeNativeTemplate, type NativeTemplateEditor, type NativeTemplateEditorProps, type NativeTemplateMode } from '../../model/use-blaze-native-template'
 
 const labels: Record<NativeTemplateType, string> = {

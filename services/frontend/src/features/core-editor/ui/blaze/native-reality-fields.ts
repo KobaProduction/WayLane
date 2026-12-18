@@ -1,11 +1,5 @@
 /** Native REALITY/VLESS typed fields; unexported protected material is never rehydrated. */
-export type RealityListener = {
-  name: string
-  bind_host: string
-  port: number
-  target_count: number
-  has_private_key: boolean
-}
+import type { RealityListener } from '../../model/blaze/runtime-snapshots'
 
 export type NativeRealityDraft = {
   name: string

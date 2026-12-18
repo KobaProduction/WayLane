@@ -12,7 +12,7 @@ import {
   applyProtectedRealityTargetDrafts, protectedRealityTargetDrafts, validRealityTargetDrafts,
   type NativeRealityTargetDraft,
 } from './native-reality-targets'
-import type { RealityListener } from './native-reality-fields'
+import type { RealityListener } from '../../model/blaze/runtime-snapshots'
 
 type ProtectedSnapshot = {
   revision: number

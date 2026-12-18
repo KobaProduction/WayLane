@@ -95,3 +95,13 @@ test('cycles across re-exports and all editor modules are errors', () => {
   graph.get('shared/ui/button.tsx').clear()
   assert.deepEqual(inspectGraph(graph), [])
 })
+
+test('UI consumes its slice contracts, not the reverse even for types', () => {
+  const ui = 'features/core-editor/ui/form.tsx'
+  const model = 'features/core-editor/model/preview.ts'
+  assert.equal(boundaryViolation(ui, '../model/preview'), null)
+  assert.equal(boundaryViolation(model, '../ui/form'), 'segmentDirection')
+  assert.equal(boundaryViolation(model, '../ui/form', true), 'segmentDirection')
+  assert.equal(boundaryViolation('features/core-editor/model/preview.test.ts', '../ui/form'), null)
+  assert.equal(boundaryViolation('entities/node/api/registry.ts', '../ui/catalog'), 'segmentDirection')
+})

@@ -9,10 +9,9 @@ import { generateRealityKeyPair, generateRealityShortId } from '@/entities/core-
 import type { BlazeInboundChange } from '../../lib/blaze-document-draft'
 import {
   initialNativeRealityDraft, nativeRealityRequest, validNativeRealityDraft,
-  type RealityListener,
 } from './native-reality-fields'
 
-export type { RealityListener } from './native-reality-fields'
+import type { RealityListener } from '../../model/blaze/runtime-snapshots'
 
 type RealityDraft = ReturnType<typeof initialNativeRealityDraft>
 

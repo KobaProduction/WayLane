@@ -1,6 +1,7 @@
 
 import { FormField, FormItem, FormLabel, FormMessage } from '@/shared/ui/form'
-import { isBooleanParityField, XrayParityFormControl } from '../shared/xray-parity-form-control'
+import { isBooleanParityField } from '../../lib/xray-parity-field'
+import { XrayParityFormControl } from '../shared/xray-parity-form-control'
 import { inferParityFieldMode, outboundScalarParityFieldPrefersFullGridWidth, parseOutboundSettingValue } from '../../lib/xray-parity-value'
 import type { XrayGeneratedFormField, Outbound } from '@waylane/xray-config-kit'
 import type { UseFormReturn } from 'react-hook-form'

@@ -11,7 +11,7 @@ import { referencedBalancerTags, renameBalancerWithReferences } from '../lib/bal
 import { profileDuplicateTagMessage, profileTagHasDuplicateUsage } from '../lib/profile-tag-uniqueness'
 import { remapIndexAfterArrayMove } from '../lib/remap-index-after-move'
 import { parseRoutingRuleFieldValue, routingBalancerFieldToString } from '../lib/xray-parity-value'
-import { isBooleanParityField, type XrayProfileTagOptions } from '../ui/shared/xray-parity-form-control'
+import { isBooleanParityField, type XrayProfileTagOptions } from '../lib/xray-parity-field'
 import { useCoreEditorStore } from './core-editor-store'
 import { useSectionHeaderAddPulseEffect, type SectionHeaderAddPulse } from './use-section-header-add-pulse'
 import { balancerRequiresObservation, collectOutboundSelectors, ensureObservationForProfile, uniqueNonEmptyTags, useXrayObservationDraft } from './use-xray-observation-draft'

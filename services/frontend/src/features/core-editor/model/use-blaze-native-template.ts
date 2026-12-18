@@ -8,11 +8,11 @@ import { emptyProjection, parseProjection, pointerOffset } from '../lib/blaze-pr
 import { getCoreEditorAdapter } from '../lib/core-editor-adapters'
 import type { BlazeEntryChange } from '../lib/blaze-document-draft'
 import { protectedNativeJsonOutline, type NativePresetTarget } from '../lib/native-preset-slots'
-import type { NativeRoutingGraph } from '../ui/blaze/routing-links'
+import type { NativeRoutingGraph } from './blaze/runtime-snapshots'
 import {
   addNativeTemplate, containsUnresolvedTemplate, parsedNativeAdditions, parsedNativeReplacement,
   nativeReplacementExample, nativeReplacementIdentityMatches, NATIVE_REPLACEMENT_TEMPLATES,
-} from '../ui/blaze/native-template-append'
+} from '../lib/blaze-native-template-append'
 import type { NativeTemplateEditorProps } from './blaze-native-template-contract'
 import { useNativeProjectionFiles } from './use-native-projection-files'
 

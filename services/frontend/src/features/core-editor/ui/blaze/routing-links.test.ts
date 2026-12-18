@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { nativeRoutingChoice, nativeRoutingDestination, nativeRoutingUpdate } from './routing-links'
-import type { NativeGroup, NativeInboundRoute } from './routing-links'
+import type { NativeGroup, NativeInboundRoute } from '../../model/blaze/runtime-snapshots'
 
 const groups: NativeGroup[] = [
   { name: 'reality-egress', strategy: 'selector', protocols: ['reality', 'vless'], default: 'edge-a', members: ['edge-a'], editable_policy: true, paths: [{ member: 'edge-a', hops: [['reality','vless']] }] },

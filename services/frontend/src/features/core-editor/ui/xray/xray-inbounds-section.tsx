@@ -14,10 +14,12 @@ import { Tabs, TabsList, TabsTrigger } from '@/shared/ui/tabs'
 import { Textarea } from '@/shared/ui/textarea'
 import { CoreEditorDataTable } from '../shared/core-editor-data-table'
 import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
-import { CoreTlsResourceList, useCoreTlsResourceCatalog } from '../shared/core-tls-resource-catalog'
+import { CoreTlsResourceList } from '../shared/core-tls-resource-catalog'
+import { useCoreTlsResourceCatalog } from '../../model/use-core-tls-resource-catalog'
 import { TcpHeaderObfuscationForm } from '../shared/tcp-header-obfuscation-form'
 import { VlessAdvancedGenerationModal } from '../shared/vless-advanced-generation-modal'
-import { isBooleanParityField, isJsonRawMessageField, transportParityFieldLabel, XrayParityFormControl } from '../shared/xray-parity-form-control'
+import { isBooleanParityField } from '../../lib/xray-parity-field'
+import { isJsonRawMessageField, transportParityFieldLabel, XrayParityFormControl } from '../shared/xray-parity-form-control'
 import { XrayStreamFinalmaskInboundAccordion } from '@/entities/core-config'
 import { pruneSockoptObject, XrayStreamSockoptInboundAccordion } from '../shared/xray-stream-sockopt-editor'
 import { InboundFallbacksEditor } from './inbound-fallbacks-editor'
@@ -82,7 +84,10 @@ import {
   type VlessBuilderOptions,
 } from '@/entities/core-config'
 import { mldsa65PairMatches, validateMldsa65Seed, validateMldsa65Verify } from '@/entities/core-config'
-import { generateWireGuardKeyPair } from '@/entities/core-config'
+import { isPlainRecord } from '@/shared/lib/is-plain-record'
+import { applyInboundEditorCreationDefaults, hasUserPassAccountsProtocol, isHttpInboundProtocol, isMixedLikeInboundProtocol,
+  isWireguardInboundProtocol, stripHysteriaInboundAuth } from '../../lib/xray-inbound-defaults'
+import { applyHysteriaSalamanderToStreamAdvanced, hysteriaSalamanderSettingsForForm } from '../../lib/xray-inbound-salamander'
 import { arrayMove } from '@dnd-kit/sortable'
 import { zodResolver } from '@hookform/resolvers/zod'
 import type { Fallback, Inbound, InboundPort, Profile, Security, ShadowsocksMethod, Transport, XrayGeneratedFormField } from '@waylane/xray-config-kit'
@@ -440,166 +445,6 @@ function kitArgsPreservingListenPort(inbound: Inbound): { tag: string; listen?: 
     args.listen = inbound.listen
   }
   return args
-}
-
-type HysteriaSalamanderFormSettings = { password: string; packetSize: string }
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-}
-
-/** Prefer `streamAdvanced.finalmask.udp` (Xray canonical); fall back to legacy `transport.udpmasks`. */
-function hysteriaUdpmasksForForm(inbound: Inbound): unknown {
-  if (inbound.protocol !== 'hysteria' || inbound.transport.type !== 'hysteria') return undefined
-  const finalmaskUdp = (inbound as { streamAdvanced?: { finalmask?: { udp?: unknown } } }).streamAdvanced?.finalmask?.udp
-  if (Array.isArray(finalmaskUdp)) return finalmaskUdp
-  const transportUdpmasks = (inbound.transport as unknown as { udpmasks?: unknown }).udpmasks
-  return Array.isArray(transportUdpmasks) ? transportUdpmasks : undefined
-}
-
-function hysteriaSalamanderSettingsForForm(inbound: Inbound): HysteriaSalamanderFormSettings {
-  const empty: HysteriaSalamanderFormSettings = { password: '', packetSize: '' }
-  if (inbound.protocol !== 'hysteria' || inbound.transport.type !== 'hysteria') return empty
-  const udpmasks = hysteriaUdpmasksForForm(inbound)
-  if (!Array.isArray(udpmasks)) return empty
-  const salamander = udpmasks.find(mask => isPlainRecord(mask) && mask.type === 'salamander')
-  if (!isPlainRecord(salamander) || !isPlainRecord(salamander.settings)) return empty
-  const password = salamander.settings.password
-  const packetSize = salamander.settings.packetSize
-  return {
-    password: typeof password === 'string' ? password : '',
-    packetSize: packetSize === undefined || packetSize === null ? '' : String(packetSize),
-  }
-}
-
-/** Write Salamander into `streamSettings.finalmask.udp` per Xray docs; clear legacy `transport.udpmasks`. */
-function replaceSalamanderUdpLayers(
-  previous: Record<string, unknown>[],
-  next: { password?: string; packetSize?: string } | undefined,
-): Record<string, unknown>[] {
-  const withoutSalamander = previous.filter(mask => mask.type !== 'salamander').map(mask => ({ ...mask }))
-  const password = next?.password?.trim() ?? ''
-  if (!password) return withoutSalamander
-  const settings: Record<string, unknown> = { password }
-  const packetSize = next?.packetSize?.trim() ?? ''
-  if (packetSize !== '') settings.packetSize = packetSize
-  return [...withoutSalamander, { type: 'salamander', settings }]
-}
-
-function applyHysteriaSalamanderToStreamAdvanced(inbound: Inbound, next: { password?: string; packetSize?: string } | undefined): Record<string, unknown> | undefined {
-  const streamAdvanced = (inbound as { streamAdvanced?: unknown }).streamAdvanced
-  const nextStreamAdvanced = isPlainRecord(streamAdvanced) ? { ...streamAdvanced } : {}
-  const finalmask = isPlainRecord(nextStreamAdvanced.finalmask) ? { ...nextStreamAdvanced.finalmask } : {}
-  const existingUdp = hysteriaUdpmasksForForm(inbound)
-  const currentUdp = Array.isArray(existingUdp) ? existingUdp.filter(isPlainRecord) : []
-  const udp = replaceSalamanderUdpLayers(currentUdp, next)
-  if (udp.length > 0) finalmask.udp = udp
-  else delete finalmask.udp
-
-  if (Object.keys(finalmask).length === 0) delete nextStreamAdvanced.finalmask
-  else nextStreamAdvanced.finalmask = finalmask
-
-  return Object.keys(nextStreamAdvanced).length > 0 ? nextStreamAdvanced : undefined
-}
-
-/** xray-config-kit factory defaults tunnel/dokodemo `network` to tcp; editor default is tcp,udp. */
-function applyTunnelEditorCreationDefaults(ib: Inbound): Inbound {
-  if (ib.protocol !== 'tunnel' && ib.protocol !== 'dokodemo-door') return ib
-  return { ...ib, network: 'tcp,udp' } as Inbound
-}
-
-function isMixedLikeInboundProtocol(protocol: string): protocol is 'mixed' | 'socks' {
-  return protocol === 'mixed' || protocol === 'socks'
-}
-
-function isHttpInboundProtocol(protocol: string): protocol is 'http' {
-  return protocol === 'http'
-}
-
-function isWireguardInboundProtocol(protocol: string): protocol is 'wireguard' {
-  return protocol === 'wireguard'
-}
-
-function hasUserPassAccountsProtocol(protocol: string): protocol is 'http' | 'mixed' | 'socks' {
-  return isHttpInboundProtocol(protocol) || isMixedLikeInboundProtocol(protocol)
-}
-
-/** Mixed/SOCKS editor defaults: switches start OFF in UI. */
-function applyMixedLikeEditorCreationDefaults(ib: Inbound): Inbound {
-  if (!isMixedLikeInboundProtocol(ib.protocol)) return ib
-  return {
-    ...ib,
-    auth: 'noauth',
-    udp: false,
-    accounts: undefined,
-    ip: typeof (ib as Record<string, unknown>).ip === 'string' ? ((ib as Record<string, unknown>).ip as string) : '127.0.0.1',
-  } as Inbound
-}
-
-/** HTTP editor defaults: switches start OFF in UI. */
-function applyHttpEditorCreationDefaults(ib: Inbound): Inbound {
-  if (!isHttpInboundProtocol(ib.protocol)) return ib
-  return {
-    ...ib,
-    allowTransparent: false,
-    accounts: undefined,
-  } as Inbound
-}
-
-/** TUN editor defaults: keep name/mtu, clear optional auto-filled lists/iface. */
-function applyTunEditorCreationDefaults(ib: Inbound): Inbound {
-  if (ib.protocol !== 'tun') return ib
-  return {
-    ...ib,
-    gateway: undefined,
-    dns: undefined,
-    autoSystemRoutingTable: undefined,
-    autoOutboundsInterface: undefined,
-  } as Inbound
-}
-
-/** Only configure the interface here; the backend manages inbound peers. */
-function applyWireguardEditorCreationDefaults(ib: Inbound): Inbound {
-  if (ib.protocol !== 'wireguard') return ib
-  return {
-    ...ib,
-    secretKey: '',
-    publicKey: undefined,
-    address: undefined,
-    peers: [],
-    noKernelTun: undefined,
-  } as Inbound
-}
-
-/** When user switches protocol to wireguard, generate inbound secret key immediately. */
-function applyWireguardGeneratedSecretOnCreate(ib: Inbound): Inbound {
-  if (ib.protocol !== 'wireguard') return ib
-  const currentSecret = typeof (ib as { secretKey?: unknown }).secretKey === 'string' ? String((ib as { secretKey?: unknown }).secretKey).trim() : ''
-  if (currentSecret !== '') return ib
-  const keyPair = generateWireGuardKeyPair()
-  return { ...ib, secretKey: keyPair.privateKey } as Inbound
-}
-
-function stripHysteriaInboundAuth(ib: Inbound): Inbound {
-  if (ib.protocol !== 'hysteria' || ib.transport.type !== 'hysteria') return ib
-  const nextTransport = { ...ib.transport } as Record<string, unknown>
-  delete nextTransport.auth
-  // Hysteria requires TLS — coerce legacy `none` security.
-  const security = ib.security.type === 'none' ? { type: 'tls' as const, serverName: '' } : ib.security
-  return {
-    ...ib,
-    clients: [],
-    transport: nextTransport as typeof ib.transport,
-    security,
-  }
-}
-
-function applyInboundEditorCreationDefaults(ib: Inbound): Inbound {
-  return stripHysteriaInboundAuth(
-    applyWireguardGeneratedSecretOnCreate(
-      applyWireguardEditorCreationDefaults(applyTunEditorCreationDefaults(applyHttpEditorCreationDefaults(applyMixedLikeEditorCreationDefaults(applyTunnelEditorCreationDefaults(ib))))),
-    ),
-  )
 }
 
 function formatInboundPort(ib: Inbound): string {

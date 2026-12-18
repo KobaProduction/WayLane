@@ -1,5 +1,6 @@
 import { RenameObjectDialog } from './rename-object-dialog'
-import { EndpointDialog, endpointLabels, type EndpointSelection } from './endpoint-dialog'
+import { EndpointDialog } from './endpoint-dialog'
+import { endpointLabels, type EndpointSelection } from '../../model/blaze/endpoint-selection'
 import type { BlazeEntryChange } from '../../lib/blaze-document-draft'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
@@ -12,17 +13,17 @@ import { CoreEditorDataTable } from '../shared/core-editor-data-table'
 import { $fetch } from '@/shared/api/http'
 import {
   nativeInboundRows, nativeInboundSnapshotFromProtectedDocument,
-  type NativeInboundRow, type NativeInboundSnapshot,
-} from './inbound-list'
-import { BlazeCoreLocalProxyDialog, type ProxyEntry } from './local-proxy-editor'
-import type { HysteriaListener } from './inbound-list'
+  type NativeInboundRow,
+} from '../../lib/blaze-inbound-projection'
+import { BlazeCoreLocalProxyDialog } from './local-proxy-editor'
+import type { HysteriaListener, NativeInboundSnapshot, ProxyEntry, RealityListener, WireGuardListener, XhttpListener } from '../../model/blaze/runtime-snapshots'
 import { HysteriaDialog } from './hysteria-dialog'
-import { BlazeCoreRealityDialog, type RealityListener } from './reality-editor'
+import { BlazeCoreRealityDialog } from './reality-editor'
 import { BlazeCoreRealityTargetsDialog } from './reality-target-editor'
-import { BlazeCoreWireGuardDialog, type WireGuardListener } from './wireguard-editor'
+import { BlazeCoreWireGuardDialog } from './wireguard-editor'
 import type { NativeWireGuardPeerPresetField } from '../../lib/native-preset-slots'
 import type { BlazeInboundChange, BlazeNativeEntryChange } from '../../lib/blaze-document-draft'
-import { BlazeCoreXhttpDialog, type XhttpListener } from './xhttp-editor'
+import { BlazeCoreXhttpDialog } from './xhttp-editor'
 import { dependenciesFor, NativeEntryRemoveDialog, type NativeEntryToRemove } from './native-entry-remove-dialog'
 
 

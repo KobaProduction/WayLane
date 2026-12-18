@@ -13,28 +13,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/shared/ui/alert-dialog'
 import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
 import type { BlazeRuleChange } from '../../lib/blaze-document-draft'
-import type { NativeGroup } from './routing-links'
 import { $fetch } from '@/shared/api/http'
 
-export type NativeRuleSummary = {
-  index: number
-  kind: ConditionKind | 'any_destination' | 'reference' | 'custom'
-  reference?: string
-  count: number
-  action: 'allow' | 'block'
-  destination: string | null
-  removable: boolean
-  no_resolve?: boolean
-}
-export type NativeRuleListener = {
-  scope?: BlazeRuleChange['scope']
-  name: string
-  editable: boolean
-  rule_count: number
-  rules: NativeRuleSummary[]
-}
-export type NativeRulesSnapshot = { revision: number; listeners: NativeRuleListener[] }
-
+import type { NativeGroup, NativeRuleSummary, NativeRuleListener, NativeRulesSnapshot } from '../../model/blaze/runtime-snapshots'
 
 type NativeRulesProps = {
   configId: string

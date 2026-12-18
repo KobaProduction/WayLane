@@ -6,7 +6,8 @@ import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
 
-export type ProxyEntry = { name: string; kind: 'mixed' | 'socks'; address: string; has_credentials: boolean }
+import type { ProxyEntry } from '../../model/blaze/runtime-snapshots'
+
 type Draft = { name: string; kind: ProxyEntry['kind']; port: string; username: string; password: string }
 
 function initialProxyDraft(item: ProxyEntry | 'new', kind: ProxyEntry['kind']): Draft {

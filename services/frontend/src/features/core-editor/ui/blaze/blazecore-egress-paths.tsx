@@ -4,7 +4,7 @@ import { Button } from '@/shared/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu'
 import type { NativeEgressProtocol } from './native-egress-fields'
 import { useTranslation } from 'react-i18next'
-import type { NativeGroup } from './routing-links'
+import type { NativeGroup } from '../../model/blaze/runtime-snapshots'
 
 function EgressHopInsertMenu({ pathName, position, protocols, onInsert, compact = false }: {
   pathName: string

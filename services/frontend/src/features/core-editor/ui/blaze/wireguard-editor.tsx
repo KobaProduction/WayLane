@@ -17,10 +17,9 @@ import { generateWireGuardKeyPair, getWireGuardPublicKey } from '@/entities/core
 import {
   initialNativeWgDraft, nativeWgDraftValid, nativeWgObfuscation, nativeWgRequest,
   nativeWireGuardCidr, nativeWireGuardKey, NATIVE_AWG_NUMBER_FIELDS,
-  type NativeWireGuardPeer, type NativeWireGuardPeerInventory, type WireGuardListener,
 } from './native-wireguard-fields'
 
-export type { WireGuardListener } from './native-wireguard-fields'
+import type { NativeWireGuardPeer, NativeWireGuardPeerInventory, WireGuardListener } from '../../model/blaze/runtime-snapshots'
 
 type PeerDraft = {
   index: number | null

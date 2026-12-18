@@ -108,7 +108,7 @@ test('Native TLS target locations are safe indexed slots suitable for a guarded 
   assert.ok(workspaceModel.includes('tls.certificate_pair'))
   assert.ok(actions.includes('tlsTargetSlot.pointer'))
   assert.ok(actions.includes('/blazecore-pair'))
-  assert.ok(readFileSync('src/features/core-editor/ui/shared/core-tls-resource-catalog.tsx', 'utf8').includes('/api/tls-presets/metadata'))
+  assert.ok(readFileSync('src/features/core-editor/model/use-core-tls-resource-catalog.ts', 'utf8').includes('/api/tls-presets/metadata'))
   assert.ok(actions.includes("setPlacement('merge')"))
   assert.ok(ui.includes('canCreateBlock'))
   assert.ok(ui.includes('tlsAlreadyBound'))
@@ -132,7 +132,7 @@ test('Draft and permission TLS notices are separately localized', () => {
 })
 
 test('Xray and BlazeCore share metadata-only TLS inventory with separate owner operations', () => {
-  const component = readFileSync('src/features/core-editor/ui/shared/core-tls-resource-catalog.tsx', 'utf8')
+  const component = readFileSync('src/features/core-editor/model/use-core-tls-resource-catalog.ts', 'utf8')
   const xray = readFileSync('src/features/core-editor/ui/xray/xray-inbounds-section.tsx', 'utf8')
   const blaze = readFileSync('src/features/core-editor/ui/blaze/blazecore-presets-section.tsx', 'utf8')
   assert.ok(component.includes('/api/tls-presets/metadata'))

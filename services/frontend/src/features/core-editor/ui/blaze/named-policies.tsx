@@ -7,7 +7,7 @@ import type { BlazeEntryChange } from '../../lib/blaze-document-draft'
 import { canEditNamedPolicyReferences, canUseNamedPolicyDraft, namedPolicyReferencePatch } from '../../model/blaze/named-policy-references'
 import { OpenRuleSetBody } from './open-rule-set-body'
 import { NamedPolicyReferences } from './named-policy-references'
-import type { NamedPolicy, NativeRoutingGraph } from './routing-links'
+import type { NamedPolicy, NativeRoutingGraph } from '../../model/blaze/runtime-snapshots'
 
 type Action = 'policy_unlink' | 'policy_create_set' | 'policy_copy' | 'policy_link' | 'policy_set' | 'policy_remove'
 const selectClass = 'block w-full rounded-md border bg-background p-2'

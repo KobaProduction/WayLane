@@ -1,34 +1,4 @@
-/** Safe projection only. Never transfer BlazeCore native chain credentials to the browser. */
-export type NativeGroup = {
-  endpoint?: import('./endpoint-dialog').EndpointSelection['kind']
-  name: string
-  strategy: string
-  protocols: string[]
-  default: string | null
-  members: string[]
-  editable_policy: boolean
-  probe_configured?: boolean
-  paths: Array<{ member: string; hops: string[][] }>
-}
-export type NativeInboundRoute = {
-  policy?: string
-  name: string
-  protocol: string
-  editable: boolean
-  mode: 'direct' | 'group' | 'unassigned' | 'custom' | 'anti-dpi-auto'
-  group_name: string | null
-  missing_group: boolean
-}
-export type NamedPolicy = { name: string; section: 'routing' | 'rule_sets'; count: number; body_editable?: boolean
-  references: string[]; used_by: string[]; target: string | null }
-export type NamedPath = Omit<import('../../lib/blaze-document-draft').PathChange, 'create' | 'operation' | 'url'> & {
-  used_by: string[]
-  editable: boolean
-}
-export type NativeRoutingGraph = {
-  paths?: NamedPath[]
-  dependencies?: import('./native-entry-remove-dialog').EntryDependencies
-   policies?: NamedPolicy[]; id: string; revision: number; inbounds: NativeInboundRoute[]; groups: NativeGroup[] }
+import type { NativeGroup, NativeInboundRoute } from '../../model/blaze/runtime-snapshots'
 
 export function nativeRoutingDestination(item: NativeInboundRoute, groups: readonly NativeGroup[],
                                          automaticLabel = 'AUTO Anti-DPI · DIRECT'): string {
