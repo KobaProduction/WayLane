@@ -1000,6 +1000,15 @@
     "bulkDeletePrompt": "آیا از حذف {{count}} کلید API انتخاب‌شده مطمئن هستید؟ این عملیات قابل بازگشت نیست."
   },
   "adminRoles": {
+    "leave": {
+      "discardTitle": "تغییرات ذخیره‌نشدهٔ نقش کنار گذاشته شود؟",
+      "discardDescription": "تغییرات این نقش از بین می‌رود.",
+      "savingTitle": "در حال ذخیرهٔ نقش",
+      "savingDescription": "پیش از خروج از ویرایشگر، صبر کنید ذخیرهٔ نقش کامل شود."
+    },
+    "accessSelected": "انتخاب‌شده: {{count}}",
+    "roleActions": "اقدام‌ها برای نقش «{{name}}»",
+    "removeAccessOption": "برداشتن «{{name}}»",
     "title": "نقش‌های مدیر",
     "description": "مدیریت نقش‌های داشبورد و مجوزهای RBAC",
     "createRole": "ایجاد نقش",

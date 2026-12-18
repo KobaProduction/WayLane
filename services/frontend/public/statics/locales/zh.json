@@ -1386,6 +1386,15 @@
     "bulkDeletePrompt": "确定要删除选中的 {{count}} 个 API 密钥吗？此操作无法撤销。"
   },
   "adminRoles": {
+    "leave": {
+      "discardTitle": "放弃未保存的角色更改？",
+      "discardDescription": "对该角色所做的更改将丢失。",
+      "savingTitle": "正在保存角色",
+      "savingDescription": "请等待角色保存完成后再离开编辑器。"
+    },
+    "accessSelected": "已选择：{{count}}",
+    "roleActions": "角色「{{name}}」的操作",
+    "removeAccessOption": "移除「{{name}}」",
     "title": "管理员角色",
     "description": "管理仪表板角色和 RBAC 权限",
     "createRole": "创建角色",

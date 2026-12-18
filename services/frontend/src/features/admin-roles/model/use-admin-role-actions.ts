@@ -12,19 +12,19 @@ import { adminRoleFormDefaultValues, adminRoleFormFromResponse, adminRoleFormSch
 
 interface AdminRoleActionsOptions {
   roles?: readonly AdminRoleResponse[] | null
-  onOpenChange: (open: boolean) => void
+  onOpenChange: (open: boolean, source?: HTMLElement | null) => void
 }
 
-function useRoleEditor(onOpenChange: (open: boolean) => void) {
+function useRoleEditor(onOpenChange: AdminRoleActionsOptions['onOpenChange']) {
   const [editingRole, setEditingRole] = useState<AdminRoleResponse | null>(null)
   const form = useForm<AdminRoleFormValuesInput, unknown, AdminRoleFormValues>({
     resolver: zodResolver(adminRoleFormSchema),
     defaultValues: adminRoleFormDefaultValues,
   })
-  const handleEdit = (role: AdminRoleResponse) => {
+  const handleEdit = (role: AdminRoleResponse, source?: HTMLElement | null) => {
     setEditingRole(role)
     form.reset(adminRoleFormFromResponse(role))
-    onOpenChange(true)
+    onOpenChange(true, source)
   }
   const handleDialogChange = (open: boolean) => {
     if (!open) {

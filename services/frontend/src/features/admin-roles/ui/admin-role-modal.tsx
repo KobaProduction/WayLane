@@ -1,12 +1,16 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { type FieldErrors, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
+import { useRoleAccessOptions } from '../model/use-role-access-options'
 import { refreshAdminRoleLists } from '../model/refresh-admin-role-lists'
 import { toast } from 'sonner'
 import { useQueryClient } from '@tanstack/react-query'
 import { Cpu, Eye, FolderTree, KeyRound, Pencil, Shield, Sliders, Sparkles, type LucideIcon } from 'lucide-react'
 
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/shared/ui/accordion'
+import { useDraftExit } from '@/shared/lib/use-draft-exit'
+import { useGuardedFormSubmit } from '@/shared/lib/use-guarded-form-submit'
+import { DraftExitConfirmation } from '@/shared/ui/draft-exit-confirmation'
 import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/shared/ui/form'
@@ -14,16 +18,17 @@ import { Input } from '@/shared/ui/input'
 import { LoaderButton } from '@/shared/ui/loader-button'
 import useDynamicErrorHandler from '@/shared/lib/use-dynamic-errors'
 import { cn } from '@/shared/lib/utils'
-import { useCreateRole, useGetAllGroups, useGetSubscriptionTemplatesSimple, useModifyRole } from '@/shared/api/generated'
+import { useCreateRole, useModifyRole } from '@/shared/api/generated'
 import { PermissionCountBadge, PermissionEditor, RoleLimitFields, type RolePermissionFormMap } from '@/entities/admin-role'
 
-import { adminRoleFormDefaultValues, adminRoleFormToPayload, type AdminRoleForm, type AdminRoleFormValues, type AdminRoleFormValuesInput } from '../model/admin-role-form'
+import { adminRoleFormToPayload, type AdminRoleForm, type AdminRoleFormValues, type AdminRoleFormValuesInput } from '../model/admin-role-form'
 import { AccessSection } from './role-access-section'
 import { FeaturesSection, HwidPolicySection } from './role-policy-sections'
 
 interface AdminRoleModalProps {
   isDialogOpen: boolean
-  onOpenChange: (open: boolean) => void
+  onSaved: () => void
+  restoreFocus: () => void
   form: AdminRoleForm
   editingRole: boolean
   editingRoleId?: number | null
@@ -62,7 +67,7 @@ function useRoleModalSections({ isDialogOpen, form }: AdminRoleModalProps) {
   return { openSection, onInvalidSubmit, toggle: (value: string) => setOpenSection(prev => prev === value ? undefined : value) }
 }
 
-function useRoleModalSave({ form, editingRole, editingRoleId, onOpenChange }: AdminRoleModalProps) {
+function useRoleModalSave({ form, editingRole, editingRoleId, onSaved }: AdminRoleModalProps) {
   const { t } = useTranslation()
   const handleError = useDynamicErrorHandler()
   const cache = useQueryClient()
@@ -73,11 +78,10 @@ function useRoleModalSave({ form, editingRole, editingRoleId, onOpenChange }: Ad
     try {
       await persistRole(adminRoleFormToPayload(values), roleId, create, modify, t)
       await refreshAdminRoleLists(cache)
-      onOpenChange(false)
-      form.reset(adminRoleFormDefaultValues)
+      onSaved()
     } catch (error) { handleError({ error, fields: ['name'], form, contextKey: 'adminRoles' }) }
   }
-  return { onSubmit, isSaving: create.isPending || modify.isPending }
+  return onSubmit
 }
 
 async function persistRole(
@@ -93,11 +97,11 @@ async function persistRole(
   }
 }
 
-function AdminRoleDialogHeader({ mode }: { mode: keyof typeof dialogModes }) {
+function AdminRoleDialogHeader({ mode, heading }: { mode: keyof typeof dialogModes; heading: Ref<HTMLHeadingElement> }) {
   const { t } = useTranslation()
   const { Icon, label, defaultValue } = dialogModes[mode]
-  return <DialogHeader>
-    <DialogTitle className="flex items-center gap-2">
+  return <DialogHeader className="shrink-0">
+    <DialogTitle tabIndex={-1} ref={heading} className="flex items-center gap-2">
       <Icon className="h-5 w-5" />
       <span>{t(label, { defaultValue })}</span>
     </DialogTitle>
@@ -146,16 +150,8 @@ function RoleSection({ id, Icon, label, readOnly, badge, children }: RoleSection
   </AccordionItem>
 }
 
-function useAccessOptions(open: boolean) {
-  const groups = useGetAllGroups({}, { query: { enabled: open } })
-  const templates = useGetSubscriptionTemplatesSimple(undefined, { query: { enabled: open } })
-  const groupsOptions = useMemo(() => (groups.data?.groups || []).map(group => ({ id: group.id, name: group.name || `#${group.id}` })), [groups.data?.groups])
-  const templatesOptions = useMemo(() => (templates.data?.templates || []).map(tpl => ({ id: tpl.id, name: tpl.name || `#${tpl.id}` })), [templates.data?.templates])
-  return { groupsOptions, templatesOptions, isLoading: groups.isLoading || templates.isLoading }
-}
-
 function RoleAccordion({ form, sections, access, readOnly }: {
-  form: AdminRoleForm; sections: ReturnType<typeof useRoleModalSections>; access: ReturnType<typeof useAccessOptions>; readOnly: boolean
+  form: AdminRoleForm; sections: ReturnType<typeof useRoleModalSections>; access: ReturnType<typeof useRoleAccessOptions>; readOnly: boolean
 }) {
   const { t } = useTranslation()
   const permissions = useWatch({ control: form.control, name: 'permissions' }) as RolePermissionFormMap | undefined
@@ -176,39 +172,48 @@ function RoleAccordion({ form, sections, access, readOnly }: {
     <RoleSection id={SECTION_FEATURES} Icon={Sparkles} label={t('adminRoles.features', { defaultValue: 'Features' })} readOnly={readOnly}>
       <FeaturesSection form={form} />
     </RoleSection>
-    <RoleSection id={SECTION_ACCESS} Icon={FolderTree} label={t('adminRoles.access', { defaultValue: 'Access' })} readOnly={readOnly}>
-      <AccessSection form={form} {...access} />
+    <RoleSection id={SECTION_ACCESS} Icon={FolderTree} label={t('adminRoles.access', { defaultValue: 'Access' })} readOnly={false}>
+      <AccessSection form={form} readOnly={readOnly} {...access} />
     </RoleSection>
   </Accordion>
 }
 
 export default function AdminRoleModal(props: AdminRoleModalProps) {
-  const { isDialogOpen, onOpenChange, form, editingRole, readOnly = false } = props
+  const { isDialogOpen, onSaved, form, editingRole, readOnly = false } = props
   const { t } = useTranslation()
   const sections = useRoleModalSections(props)
-  const { onSubmit, isSaving } = useRoleModalSave(props)
-  const access = useAccessOptions(isDialogOpen)
-  return (
-    <Dialog open={isDialogOpen} onOpenChange={onOpenChange}>
-      <DialogContent className="h-auto w-full max-w-2xl" onOpenAutoFocus={e => e.preventDefault()}>
-        <AdminRoleDialogHeader mode={readOnly ? 'viewer' : editingRole ? 'edit' : 'create'} />
+  const heading = useRef<HTMLHeadingElement>(null)
+  const save = useRoleModalSave(props)
+  const { isPending: busy, isSaving, onSubmit } = useGuardedFormSubmit(form, save, sections.onInvalidSubmit)
+  const exit = useDraftExit({ open: isDialogOpen, dirty: !readOnly && form.formState.isDirty, busy, isSaving, finishClose: onSaved })
+  const access = useRoleAccessOptions(isDialogOpen)
+  return <>
+    <Dialog open={isDialogOpen} onOpenChange={open => { if (!open) exit.requestClose() }}>
+      <DialogContent className="flex max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-2xl flex-col overflow-hidden" showCloseButton={!busy}
+        onOpenAutoFocus={event => {
+          event.preventDefault()
+          if (readOnly) heading.current?.focus()
+          else form.setFocus('name')
+        }}
+        onCloseAutoFocus={event => { event.preventDefault(); props.restoreFocus() }}>
+        <AdminRoleDialogHeader heading={heading} mode={readOnly ? 'viewer' : editingRole ? 'edit' : 'create'} />
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit, sections.onInvalidSubmit)} className="space-y-4">
+          <form onSubmit={readOnly ? event => event.preventDefault() : onSubmit} className="flex min-h-0 flex-col gap-4">
             {readOnly && (
               <div className="bg-muted/40 text-muted-foreground rounded-md border border-dashed px-3 py-2 text-xs">
                 {t('adminRoles.readOnlyHint', { defaultValue: 'This is a built-in role. You can review its configuration but cannot modify it.' })}
               </div>
             )}
-            <div className="-mr-4 max-h-[80dvh] space-y-4 overflow-y-auto px-2 pr-4 sm:max-h-[75dvh]">
+            <fieldset disabled={busy} className="-me-3 min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto px-2 pe-3">
               <RoleNameField form={form} readOnly={readOnly} />
               <RoleAccordion form={form} sections={sections} access={access} readOnly={readOnly} />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            </fieldset>
+            <div className="flex shrink-0 justify-end gap-2 pt-2">
+              <Button type="button" variant="outline" onClick={exit.requestClose} disabled={busy}>
                 {readOnly ? t('close', { defaultValue: 'Close' }) : t('cancel')}
               </Button>
               {!readOnly && (
-                <LoaderButton type="submit" isLoading={isSaving} loadingText={editingRole ? t('modifying') : t('creating')}>
+                <LoaderButton type="submit" isLoading={busy} loadingText={editingRole ? t('modifying') : t('creating')}>
                   {editingRole ? t('modify', { defaultValue: 'Modify' }) : t('create', { defaultValue: 'Create' })}
                 </LoaderButton>
               )}
@@ -217,7 +222,13 @@ export default function AdminRoleModal(props: AdminRoleModalProps) {
         </Form>
       </DialogContent>
     </Dialog>
-  )
+    <DraftExitConfirmation exit={exit} copy={{
+      discardTitle: t('adminRoles.leave.discardTitle'),
+      discardDescription: t('adminRoles.leave.discardDescription'),
+      savingTitle: t('adminRoles.leave.savingTitle'),
+      savingDescription: t('adminRoles.leave.savingDescription'),
+    }} />
+  </>
 }
 
 function firstErrorPath(errors: FieldErrors<AdminRoleFormValuesInput>, prefix = ''): string | null {

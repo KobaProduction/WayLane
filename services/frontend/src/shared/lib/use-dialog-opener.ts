@@ -7,7 +7,7 @@ export function focusedHTMLElement() {
 
 export function useDialogOpener() {
   const opener = useRef<HTMLElement | null>(null)
-  const capture = useCallback(() => { opener.current = focusedHTMLElement() }, [])
+  const capture = useCallback((element?: HTMLElement | null) => { opener.current = element ?? focusedHTMLElement() }, [])
   const restore = useCallback(() => { if (opener.current?.isConnected) opener.current.focus() }, [])
   return { capture, restore }
 }

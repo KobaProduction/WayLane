@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { refreshAdminRoleLists } from '../model/refresh-admin-role-lists'
 import { toast } from 'sonner'
@@ -18,12 +18,13 @@ import { translateHtml } from '@/shared/lib/html-translation'
 
 interface AdminRoleActionsMenuProps {
   role: AdminRoleResponse
-  onEdit: (role: AdminRoleResponse) => void
+  onEdit: (role: AdminRoleResponse, source?: HTMLElement | null) => void
   onDuplicate: (role: AdminRoleResponse) => void
   className?: string
 }
 
 export default function AdminRoleActionsMenu({ role, onEdit, onDuplicate, className }: AdminRoleActionsMenuProps) {
+  const trigger = useRef<HTMLButtonElement>(null)
   const { t } = useTranslation()
   const dir = useDirDetection()
   const [isDeleteDialogOpen, setDeleteDialogOpen] = useState(false)
@@ -58,7 +59,7 @@ export default function AdminRoleActionsMenu({ role, onEdit, onDuplicate, classN
       <div className={className} onClick={e => e.stopPropagation()}>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button type="button" variant="ghost" size="icon" className="h-7 w-7 sm:h-8 sm:w-8">
+            <Button ref={trigger} type="button" aria-label={t('adminRoles.roleActions', { name: role.name })} variant="ghost" size="icon" className="h-7 w-7 sm:h-8 sm:w-8">
               <MoreVertical className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
             </Button>
           </DropdownMenuTrigger>
@@ -66,7 +67,7 @@ export default function AdminRoleActionsMenu({ role, onEdit, onDuplicate, classN
             <DropdownMenuItem
               onSelect={e => {
                 e.stopPropagation()
-                onEdit(role)
+                onEdit(role, trigger.current)
               }}
             >
               {readOnlyRole ? <Eye className={cn('h-4 w-4 shrink-0', dir === 'rtl' ? 'ml-2' : 'mr-2')} /> : <Pencil className={cn('h-4 w-4 shrink-0', dir === 'rtl' ? 'ml-2' : 'mr-2')} />}

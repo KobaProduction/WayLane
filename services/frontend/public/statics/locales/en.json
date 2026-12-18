@@ -1417,6 +1417,15 @@
     "bulkDeletePrompt": "Are you sure you want to delete {{count}} selected API keys? This action cannot be undone."
   },
   "adminRoles": {
+    "leave": {
+      "discardTitle": "Discard unsaved role changes?",
+      "discardDescription": "The changes to this role will be lost.",
+      "savingTitle": "Role is saving",
+      "savingDescription": "Wait until the role is saved before leaving the editor."
+    },
+    "accessSelected": "Selected: {{count}}",
+    "roleActions": "Actions for {{name}}",
+    "removeAccessOption": "Remove {{name}}",
     "title": "Admin Roles",
     "description": "Manage dashboard roles and RBAC permissions",
     "createRole": "Create role",

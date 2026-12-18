@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Crown, Shield, ShieldCheck } from 'lucide-react'
 
 import { Badge } from '@/shared/ui/badge'
+import { EditableTitleButton } from '@/shared/ui/editable-title-button'
 import { Card } from '@/shared/ui/card'
 import { cn } from '@/shared/lib/utils'
 import { BUILT_IN_ROLE_IDS, countEnabledPermissions, type AdminRoleResponse } from '@/entities/admin-role'
@@ -10,7 +11,7 @@ import { AdminRoleActionsMenu } from '@/features/admin-roles'
 
 interface AdminRoleCardProps {
   role: AdminRoleResponse
-  onEdit: (role: AdminRoleResponse) => void
+  onEdit: (role: AdminRoleResponse, source?: HTMLElement | null) => void
   onDuplicate: (role: AdminRoleResponse) => void
   selectionControl?: ReactNode
   selected?: boolean
@@ -35,7 +36,7 @@ export default function AdminRoleCard({ role, onEdit, onDuplicate, selectionCont
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="min-w-0 truncate font-medium">{localizedName}</span>
+            <EditableTitleButton title={localizedName} onEdit={() => onEdit(role)} />
             {role.is_owner && (
               <Badge variant="secondary" className="shrink-0 text-[10px]">
                 {t('adminRoles.ownerRole', { defaultValue: 'owner' })}

@@ -28,7 +28,8 @@ import { useAdminRolesListColumns } from './use-admin-roles-list-columns'
 
 interface AdminRolesListProps {
   isDialogOpen: boolean
-  onOpenChange: (open: boolean) => void
+  onOpenChange: (open: boolean, source?: HTMLElement | null) => void
+  restoreFocus: () => void
 }
 
 
@@ -43,10 +44,11 @@ function AdminRolesToolbar({ dir, searchQuery, setSearchQuery, handleRefresh, is
     <div dir={dir} className="flex items-center gap-2 md:gap-4">
       <div className="relative min-w-0 flex-1 md:w-[calc(100%/3-10px)] md:flex-none">
         <Search className={cn('absolute', dir === 'rtl' ? 'right-2' : 'left-2', 'text-muted-foreground top-1/2 h-4 w-4 -translate-y-1/2')} />
-        <Input placeholder={t('search', { defaultValue: 'Search' })} value={searchQuery} onChange={e => setSearchQuery(e.target.value)} className={cn('pr-10 pl-8', dir === 'rtl' && 'pr-8 pl-10')} />
+        <Input aria-label={t('search')} placeholder={t('search', { defaultValue: 'Search' })} value={searchQuery} onChange={e => setSearchQuery(e.target.value)} className={cn('pr-10 pl-8', dir === 'rtl' && 'pr-8 pl-10')} />
         {searchQuery && (
           <button
             type="button"
+            aria-label={t('listControls.clearSearch')}
             onClick={() => setSearchQuery('')}
             className={cn('absolute', dir === 'rtl' ? 'left-2' : 'right-2', 'text-muted-foreground hover:text-foreground top-1/2 -translate-y-1/2')}
           >
@@ -106,7 +108,7 @@ function AdminRoleResults({
 }: {
   viewMode: RoleViewMode; filteredRoles: AdminRoleResponse[]; isCurrentlyLoading: boolean; selectedRoleIds: number[]
   setSelectedRoleIds: (ids: number[]) => void
-  handleEdit: (role: AdminRoleResponse) => void; handleDuplicate: (role: AdminRoleResponse) => void
+  handleEdit: (role: AdminRoleResponse, source?: HTMLElement | null) => void; handleDuplicate: (role: AdminRoleResponse) => void
   listColumns: ReturnType<typeof useAdminRolesListColumns>
 }) {
   return viewMode === 'grid' ? (
@@ -178,7 +180,7 @@ function useAdminRoleDirectory(t: ReturnType<typeof useTranslation>['t']) {
   }
 }
 
-export default function AdminRolesList({ isDialogOpen, onOpenChange }: AdminRolesListProps) {
+export default function AdminRolesList({ isDialogOpen, onOpenChange, restoreFocus }: AdminRolesListProps) {
   const { t } = useTranslation()
   const dir = useDirDetection()
   const [viewMode, setViewMode] = usePersistedViewMode('view-mode:admin-roles')
@@ -240,7 +242,7 @@ export default function AdminRolesList({ isDialogOpen, onOpenChange }: AdminRole
 
       <BoundedPageNavigation limit={rolePageSize} offset={offset} total={rolesData?.total ?? 0}
         onOffset={value => { clearSelection(); setConfirmBulkDelete(false); setOffset(value) }} busy={isFetching} />
-      <AdminRoleModal isDialogOpen={isDialogOpen} onOpenChange={handleDialogChange} form={form} editingRole={!!editingRole} editingRoleId={editingRole?.id} readOnly={isReadOnly} />
+      <AdminRoleModal isDialogOpen={isDialogOpen} onSaved={() => handleDialogChange(false)} restoreFocus={restoreFocus} form={form} editingRole={!!editingRole} editingRoleId={editingRole?.id} readOnly={isReadOnly} />
 
       <BulkActionAlertDialog
         open={confirmBulkDelete && !isError && deletableSelectedIds.length > 0}

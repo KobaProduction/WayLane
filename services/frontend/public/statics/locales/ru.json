@@ -1408,6 +1408,15 @@
     "bulkDeletePrompt": "Вы уверены, что хотите удалить выбранные API ключи ({{count}})? Это действие нельзя отменить."
   },
   "adminRoles": {
+    "leave": {
+      "discardTitle": "Отклонить несохранённые изменения роли?",
+      "discardDescription": "Изменения в этой роли будут потеряны.",
+      "savingTitle": "Роль сохраняется",
+      "savingDescription": "Дождитесь сохранения роли, прежде чем выйти из редактора."
+    },
+    "accessSelected": "Выбрано: {{count}}",
+    "roleActions": "Действия для роли «{{name}}»",
+    "removeAccessOption": "Убрать «{{name}}»",
     "title": "Роли администраторов",
     "description": "Управление ролями панели и правами RBAC",
     "createRole": "Создать роль",
