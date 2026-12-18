@@ -33,7 +33,9 @@ jobs:
       - name: Install Chromium from the pinned Playwright package
         run: node node_modules/playwright/cli.js install --with-deps chromium
       - name: Check runtime boundaries in the built operator application
-        run: node tests/runtime-boundaries.mjs
+        run: |
+          node tests/runtime-boundaries.mjs
+          WAYLANE_VISUAL_BUILD=build node tests/operator-catalog.mjs
   image:
     needs: verify
     runs-on: ubuntu-latest

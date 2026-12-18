@@ -17,7 +17,7 @@ import { toast } from 'sonner'
 import { useSettingsContext } from '@/entities/settings'
 
 // general settings validation schema
-import { generalSettingsSchema, type GeneralSettingsFormInput } from '../model/form'
+import { generalSettingsPatch, generalSettingsSchema, type GeneralSettingsFormInput } from '../model/form'
 
 function GeneralSettingsSkeleton() {
   return (
@@ -152,19 +152,14 @@ export default function General() {
     values: generalFormValues,
   })
 
+  const { dirtyFields } = form.formState
   const onSubmit = async (data: GeneralSettingsFormInput) => {
+    const general = generalSettingsPatch(data, dirtyFields)
+    if (!Object.keys(general).length) return
     try {
-      // Filter out empty values and prepare the payload
-      const filteredData: any = {
-        general: {
-          default_method: data.default_method || DEFAULT_SHADOWSOCKS_METHOD,
-          on_hold_timeout_action: data.on_hold_timeout_action || OnHoldTimeoutAction.activate,
-        },
-      }
-
-      await updateSettings(filteredData)
-    } catch (error) {
-      // Error handling is done in the parent context
+      await updateSettings({ general })
+    } catch {
+      // The settings session owns save failure feedback.
     }
   }
 

@@ -59,7 +59,7 @@ function blazeResponse(route, serverState, pathname) {
   return route.fulfill({ json: {} })
 }
 
-async function fixture(admin, { capabilityStatus = 200, failManagementAsset = false, approvalReceipt, blaze } = {}) {
+async function fixture(admin, { capabilityStatus = 200, failManagementAsset = false, approvalReceipt, blaze, settings } = {}) {
   const page = await browser.newPage({ locale: 'en-US', serviceWorkers: 'block' })
   page.setDefaultTimeout(20000)
   const reads = new Set()
@@ -87,9 +87,22 @@ async function fixture(admin, { capabilityStatus = 200, failManagementAsset = fa
       approvalReceipt.confirmation = req.headers()['x-waylane-approval']
       return route.abort('failed') // Simulate a lost response after the fixture's single saved revision.
     }
+    if (settings && pathname === '/api/settings' && req.method() === 'PUT') {
+      const body = req.postDataJSON()
+      settings.writes.push(body)
+      Object.assign(settings.draft, body.general)
+      return route.fulfill({ headers: { 'X-WayLane-Settings-Refresh': 'unconfirmed' }, json: { general: settings.draft } })
+    }
     if (!['GET', 'HEAD'].includes(req.method())) return route.abort()
     if (!pathname.startsWith('/api/')) return route.continue()
     reads.add(pathname)
+    if (settings && pathname === '/api/settings/general') {
+      settings.reads++
+      return route.fulfill({ json: settings.draft })
+    }
+    if (settings && pathname === '/api/settings') {
+      return route.fulfill({ status: 503, json: { detail: 'Synthetic optional full read unavailable' } })
+    }
     if (pathname === '/api/admin' && req.headers().authorization === 'Bearer ' + token) return route.fulfill({ json: admin })
     if (pathname === '/api/admin') return route.fulfill({ status: 401, json: { detail: 'Synthetic session expired' } })
     if (pathname === '/api/management-capabilities') {
@@ -211,6 +224,28 @@ async function competingBlazeWriters() {
   await b.close()
 }
 
+async function savedSettingsWithUnconfirmedRefresh() {
+  const draft = { default_method: 'aes-256-gcm', on_hold_timeout_action: 'activate',
+    xray_usage_billing_enabled: true, blazecore_usage_billing_enabled: true,
+    custom_variables: [{ key: 'SYNTHETIC_GUARD', value: 'retained' }] }
+  const settings = { draft, reads: 0, writes: [] }
+  const { page, reads } = await fixture(owner, { settings })
+  await page.goto(app('/settings/general'))
+  await page.getByRole('combobox', { name: title('settings.general.onHoldTimeoutAction.title') }).click()
+  await page.getByRole('option', { name: title('settings.general.onHoldTimeoutAction.disable'), exact: true }).click()
+  const refetch = page.waitForResponse(response => response.url() === origin + '/api/settings/general' && response.ok())
+  await page.getByRole('button', { name: title('save'), exact: true }).click()
+  await page.getByText(title('settings.refreshUnconfirmed'), { exact: true }).waitFor()
+  await refetch
+  assert.ok(settings.reads >= 2)
+  assert.deepEqual(settings.writes, [{ general: { on_hold_timeout_action: 'disable' } }])
+  assert.equal(draft.default_method, 'aes-256-gcm')
+  assert.ok(draft.xray_usage_billing_enabled && draft.blazecore_usage_billing_enabled)
+  assert.equal(draft.custom_variables[0].value, 'retained')
+  assert.ok(!reads.has('/api/settings'), 'General settings must not depend on the full settings endpoint')
+  await page.close()
+}
+
 async function singleChunkRecovery() {
   const { page, documents } = await fixture(owner, { failManagementAsset: true })
   await page.goto(app('/nodes/cores/approvals'))
@@ -229,8 +264,9 @@ try {
   await sessionAndRouteContract()
   await lostApprovalReceipt()
   await competingBlazeWriters()
+  await savedSettingsWithUnconfirmedRefresh()
   await singleChunkRecovery()
-  console.log('PASS production SPA: lazy editor, mounted route guard, current-session 401 vs 403, one-shot approval receipt, BlazeCore two-tab conflict, one stale-chunk reload')
+  console.log('PASS production SPA: lazy editor, mounted route guard, current-session 401 vs 403, one-shot approval receipt, BlazeCore two-tab conflict, saved settings readback, one stale-chunk reload')
 } finally {
   await browser?.close()
   await new Promise((resolve, reject) => server.httpServer.close(error => error ? reject(error) : resolve()))

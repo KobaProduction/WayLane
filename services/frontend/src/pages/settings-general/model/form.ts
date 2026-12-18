@@ -7,3 +7,10 @@ export const generalSettingsSchema = z.object({
 })
 
 export type GeneralSettingsFormInput = z.input<typeof generalSettingsSchema>
+
+export function generalSettingsPatch(data: GeneralSettingsFormInput, dirty: Partial<Record<keyof GeneralSettingsFormInput, boolean>>) {
+  return {
+    ...(dirty.default_method && data.default_method ? { default_method: data.default_method } : {}),
+    ...(dirty.on_hold_timeout_action && data.on_hold_timeout_action ? { on_hold_timeout_action: data.on_hold_timeout_action } : {}),
+  }
+}
