@@ -45,5 +45,6 @@ else
   bun run typecheck
 fi
 
-VITE_BASE_API=/ bun run build
+# Keep the literal browser base URL when Git for Windows calls native Bun.
+MSYS2_ENV_CONV_EXCL=VITE_BASE_API VITE_BASE_API=/ bun run build
 echo "WayLane frontend verification passed (types/build)."

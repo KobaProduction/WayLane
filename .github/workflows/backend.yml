@@ -9,6 +9,8 @@ on:
       - ".github/workflows/backend.yml"
       - ".githooks/pre-commit"
       - ".githooks/pre-push"
+      - "scripts/pre_push_plan.py"
+      - "scripts/test_pre_push_plan.py"
   pull_request:
     paths:
       - "services/backend/**"
@@ -17,6 +19,8 @@ on:
       - ".github/workflows/backend.yml"
       - ".githooks/pre-commit"
       - ".githooks/pre-push"
+      - "scripts/pre_push_plan.py"
+      - "scripts/test_pre_push_plan.py"
 permissions:
   contents: read
 jobs:
@@ -32,6 +36,8 @@ jobs:
           python-version: "3.14"
       - uses: astral-sh/setup-uv@v6
       - run: ./scripts/verify.sh
+      - name: Test pre-push owner selection on outgoing Git refs
+        run: python ../../scripts/test_pre_push_plan.py
       - name: Verify the lint gate against known passing and failing samples
         run: uv run --frozen --group dev python tests/test_function_quality.py
       - name: Lint backend sources (Ruff and function quality)
