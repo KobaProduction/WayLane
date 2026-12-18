@@ -65,12 +65,15 @@ class CatalogDraftReader:
         except preset_bindings.BindingConflict as exc:
             raise SavedConfigurationError(str(exc)) from exc
 
+    async def validate_preview(self, document: DraftRevision[dict], updated: list, bindings: dict) -> dict:
+        return await repository.validate_native_document(
+            self.db, document.snapshot, updated, retained_bindings=bindings["retained"], document_v1=True,
+        )
+
     async def presentation(self, document: DraftRevision[dict], original, updated, bindings, draft):
         row = document.snapshot
         revision = draft.revision
-        summary = await repository.validate_native_document(
-            self.db, row, updated, retained_bindings=bindings["retained"], document_v1=True,
-        )
+        summary = await self.validate_preview(document, updated, bindings)
         dependencies = dependency_index(updated, bindings["workspace"]["bindings"],
                                         decode_xhttp_publications(row["encrypted_xhttp_publications"]))
         return {
@@ -88,9 +91,25 @@ class CatalogDraftReader:
         }
 
 
+def _reload_grace_setting(entries: list) -> application.ReloadGraceSetting:
+    value = editor_controls(entries)["reload_grace"]
+    return application.ReloadGraceSetting(value["mode"], value.get("seconds"))
+
+
+async def preview_reload_grace(
+    db: AsyncSession, config_id: str, expected_revision: int, seconds: int | None,
+) -> tuple[application.ReloadGraceSetting, application.ReloadGraceSetting]:
+    """Validate the full edit without producing the panel-only editor presentation."""
+    reader = CatalogDraftReader(db)
+    draft = application.reload_grace_draft(config_id, expected_revision, seconds)
+    prepared = await application.prepare_preview(reader, draft)
+    await reader.validate_preview(prepared.document, prepared.updated, prepared.bindings)
+    return _reload_grace_setting(prepared.original), _reload_grace_setting(prepared.updated)
+
+
 class CatalogDraftWriter:
-    def __init__(self, db: AsyncSession):
-        self.db = db
+    def __init__(self, db: AsyncSession, *, commit: bool = True):
+        self.db, self.commit = db, commit
 
     async def lock(self):
         await begin_immediate_if_sqlite(self.db)
@@ -112,7 +131,7 @@ class CatalogDraftWriter:
                                                "retained_bindings": bindings["retained"]}
         return await repository.write_native_document(
             self.db, document.snapshot, entries, name=name, skip_archive=skip_archive, document_v1=True,
-            expected_revision=document.revision, **options,
+            expected_revision=document.revision, commit=self.commit, **options,
         )
 
 

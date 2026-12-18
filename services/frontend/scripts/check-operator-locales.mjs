@@ -5,7 +5,7 @@ import { createInstance } from 'i18next'
 import ts from 'typescript'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const namespaces = new Set(['subscriptionsTable', 'subscriptionOperator', 'groupCatalog', 'hostBalancer', 'trafficHistory'])
+const namespaces = new Set(['subscriptionsTable', 'subscriptionOperator', 'managementReview', 'groupCatalog', 'hostBalancer', 'trafficHistory'])
 const nestedNamespaces = ['nodes.infrastructure']
 const languages = ['en', 'ru', 'fa', 'zh']
 const adminPath = /^src\/(?:widgets\/admins-table|features\/admins|pages\/admins)\//

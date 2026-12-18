@@ -120,12 +120,13 @@ async def create_empty_saved(db: AsyncSession, name: str, ciphertext: str, *, co
 async def replace_saved_entries(db: AsyncSession, config_id: str, revision: int,
                                 ciphertext: str, summary: dict, *, name: str | None = None,
                                 binding_changes: list[dict] | None = None, skip_archive: bool = False,
-                                renamed: dict | None = None) -> bool:
+                                renamed: dict | None = None, commit: bool = True) -> bool:
     previous = await saved_row(db, config_id)
     if not previous or previous["revision"] != revision:
         return False
     if not await _replace_saved_revision(db, config_id, revision, ciphertext, summary, name, renamed):
-        await db.rollback()
+        if commit:
+            await db.rollback()
         return False
     if not skip_archive:
         await _archive(db, previous)
@@ -135,7 +136,8 @@ async def replace_saved_entries(db: AsyncSession, config_id: str, revision: int,
         if not await _apply_saved_binding_change(db, config_id, change):
             await db.rollback()
             return False
-    await db.commit()
+    if commit:
+        await db.commit()
     return True
 
 
@@ -226,7 +228,7 @@ async def write_native_document(
     db: AsyncSession, row: dict, entries: list[dict], *,
     name: str | None = None, binding_changes: list[dict] | None = None,
     retained_bindings: list[dict] | None = None, skip_archive: bool = False, document_v1: bool = False,
-    expected_revision: int | None = None,
+    expected_revision: int | None = None, commit: bool = True,
 ) -> dict:
     """Encode and archive a draft using the existing SQL revision CAS."""
     from app.core_configs_catalog.adapters.document import encode_source
@@ -244,7 +246,7 @@ async def write_native_document(
     if not await replace_saved_entries(
         db, row["id"], revision, blob, summary,
         name=name, binding_changes=binding_changes, skip_archive=skip_archive,
-        renamed=row if "renamed_bindings" in row else None,
+        renamed=row if "renamed_bindings" in row else None, commit=commit,
     ):
         raise SavedConfigurationError("Configuration changed; reload editor before saving")
     return {"id": row["id"], "revision": revision + 1,
@@ -305,11 +307,20 @@ async def assignment_targets(db: AsyncSession, *, blocked: list | None = None) -
     return available
 
 
-async def _assignment_target_rows(db: AsyncSession):
+async def assignment_target(db: AsyncSession, node_uuid: str) -> dict | None:
+    """Check one authorized target using the panel's assignment predicates."""
+    rows = await _assignment_target_rows(db, node_uuid=node_uuid)
+    row = rows.one_or_none()
+    if row is None or _assignment_target_block(row):
+        return None
+    return {"generation": row["generation"], "profile_revision": row["revision"] or 0}
+
+
+async def _assignment_target_rows(db: AsyncSession, *, node_uuid: str | None = None):
     desired = node_agent_blazecore_desired
     node = node_agent_registrations
     profile = node_agent_blazecore_profiles
-    return (await db.execute(select(
+    query = (select(
         node.c.node_uuid, node.c.display_name, node.c.capabilities, desired.c.generation,
         desired.c.image, desired.c.config, profile.c.revision, profile.c.status, profile.c.last_error,
         profile.c.generation.label("profile_generation"), profile.c.source_config_id,
@@ -319,7 +330,10 @@ async def _assignment_target_rows(db: AsyncSession):
         .outerjoin(profile, profile.c.node_uuid == node.c.node_uuid)
         .where(node.c.status == "approved", desired.c.action == "deploy", desired.c.runtime_status == "running",
                desired.c.applied_generation == desired.c.generation)
-        .order_by(node.c.display_name, node.c.node_uuid))).mappings()
+        .order_by(node.c.display_name, node.c.node_uuid))
+    if node_uuid is not None:
+        query = query.where(node.c.node_uuid == node_uuid)
+    return (await db.execute(query)).mappings()
 
 
 def _assignment_target_block(row):

@@ -39,6 +39,7 @@ const templateRules: readonly RouteRule[] = [
 const nodeRules: readonly RouteRule[] = [
   [exact('/nodes/cores'), read('cores')],
   [exact('/nodes/cores/new'), permit('cores', 'create')],
+  [exact('/nodes/cores/approvals'), isOwner],
   [prefix('/nodes/cores/'), permit('cores', 'update')],
   [exact('/nodes/presets'), read('cores')],
   [prefix('/nodes/wireguard'), read('cores')],

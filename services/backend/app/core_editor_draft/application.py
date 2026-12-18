@@ -1,10 +1,31 @@
 """Sequence preview, source-revision checks, no-op/rename paths and a single protected draft save."""
 
+from dataclasses import dataclass
+from typing import Literal
+
 from .domain import Draft, DraftConflict, DraftRevision, check_revision, rename_result, unchanged
 from .ports import DraftReader, DraftWriter
 
 
-async def preview[Snapshot](reader: DraftReader[Snapshot], draft: Draft) -> dict:
+@dataclass(frozen=True, slots=True)
+class PreparedPreview[Snapshot]:
+    document: DraftRevision[Snapshot]
+    original: list
+    updated: list
+    bindings: dict
+
+
+@dataclass(frozen=True, slots=True)
+class ReloadGraceSetting:
+    mode: Literal["default", "explicit", "unsupported"]
+    seconds: int | None
+
+
+def reload_grace_draft(config_id: str, expected_revision: int, seconds: int | None) -> Draft:
+    return Draft(config_id, expected_revision, entry_changes=[{"operation": "reload_grace", "seconds": seconds}])
+
+
+async def prepare_preview[Snapshot](reader: DraftReader[Snapshot], draft: Draft) -> PreparedPreview[Snapshot]:
     document = check_revision(await reader.load(draft.config_id), draft, "previewing")
     before = document
     if draft.renames_objects:
@@ -13,7 +34,12 @@ async def preview[Snapshot](reader: DraftReader[Snapshot], draft: Draft) -> dict
     updated = await reader.updated(original, draft)
     bindings = await reader.bindings(document, updated, draft.preset_binding_changes or [])
     base = reader.entries(before) if before is not document else original
-    return await reader.presentation(document, base, updated, bindings, draft)
+    return PreparedPreview(document, base, updated, bindings)
+
+
+async def preview[Snapshot](reader: DraftReader[Snapshot], draft: Draft) -> dict:
+    prepared = await prepare_preview(reader, draft)
+    return await reader.presentation(prepared.document, prepared.original, prepared.updated, prepared.bindings, draft)
 
 
 async def save[Snapshot](reader: DraftReader[Snapshot], writer: DraftWriter[Snapshot], draft: Draft) -> dict:

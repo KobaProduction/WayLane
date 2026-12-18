@@ -1010,6 +1010,28 @@ blazecore_saved_configs = Table(
 )
 
 
+management_mcp_proposals = Table(
+    "management_mcp_proposals", Base.metadata,
+    Column("proposal_id", String(36), primary_key=True),
+    Column("actor", String(64), nullable=False),
+    Column("config_id", String(36), nullable=False),
+    Column("revision", Integer, nullable=False),
+    Column("before_mode", String(8), nullable=False),
+    Column("before_seconds", Integer, nullable=False),
+    Column("after_mode", String(8), nullable=False),
+    Column("after_seconds", Integer, nullable=False),
+    Column("fingerprint", String(64), nullable=False),
+    Column("expires", BigInteger, nullable=False),
+    Column("state", String(12), nullable=False),
+    Column("operator", String(64)),
+    Column("decided_at", BigInteger),
+    Column("applied_revision", Integer),
+)
+
+Index("ix_management_mcp_proposals_config_actor", management_mcp_proposals.c.config_id, management_mcp_proposals.c.actor)
+Index("ix_management_mcp_proposals_state_expires", management_mcp_proposals.c.state, management_mcp_proposals.c.expires)
+
+
 blazecore_apply_plans = Table(
     "blazecore_apply_plans", Base.metadata,
     Column("node_uuid", String(36), ForeignKey("node_agent_registrations.node_uuid", ondelete="CASCADE"), primary_key=True),

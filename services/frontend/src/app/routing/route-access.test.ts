@@ -58,3 +58,10 @@ test('business statistics require owner independently of node operations', () =>
   assert.equal(canAccessRoute(owner, '/statistics'), true)
   assert.equal(canAccessRoute(null, '/statistics'), false)
 })
+
+test('editing a core is not permission to review an MCP proposal', () => {
+  const editor = operator({ cores: { read: true, update: true } })
+  const owner = { ...editor, role: { ...editor.role!, is_owner: true } }
+  assert.equal(canAccessRoute(editor, '/nodes/cores/approvals'), false)
+  assert.equal(canAccessRoute(owner, '/nodes/cores/approvals'), true)
+})

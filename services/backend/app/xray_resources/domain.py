@@ -1,5 +1,6 @@
 """Pure fences and output projection for Xray resources."""
 
+import json
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -183,3 +184,14 @@ def validate_local_proxy_exposure(config: dict) -> None:
     for inbound in config.get("inbounds", []):
         if isinstance(inbound, dict):
             _check_proxy_exposure(inbound)
+
+def validate_editor_core(config: dict | str) -> dict:
+    """Check the saved Xray source offline; this does not execute the engine."""
+    source = json.loads(config) if isinstance(config, str) else config
+    if (not isinstance(source, dict) or
+            not isinstance(source.get("inbounds"), list) or
+            not isinstance(source.get("outbounds"), list) or
+            len(json.dumps(source, ensure_ascii=False).encode()) > 512_000):
+        raise ValueError("Saved Xray Core Editor profile must contain valid inbounds/outbounds <= 500 KiB")
+    validate_local_proxy_exposure(source)
+    return source

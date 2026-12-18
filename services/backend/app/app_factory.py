@@ -312,11 +312,19 @@ def _configure_private_subscription_responses(app: FastAPI) -> None:
 def _configure_panel(app: FastAPI, plan: Lifecycle) -> None:
     if runtime_settings.role.runs_panel:
         import dashboard
+        from app.management_mcp.adapters.transport_config import ManagementMcpSettings
         from app.routers import api_router
+        from app.routers.management_approvals import capabilities, router as approval_router
+        from app.routers.management_mcp import configure_management_mcp
 
         _register_local_managers(plan, panel=True)
         dashboard.setup_dashboard(app, register=plan.on_startup, register_shutdown=plan.on_shutdown)
         app.include_router(api_router)
+        app.state.management_review_enabled = ManagementMcpSettings().enabled
+        app.include_router(capabilities)
+        configure_management_mcp(app)
+        if app.state.management_review_enabled:
+            app.include_router(approval_router)
 
 def _configure_scheduler_rpc(plan: Lifecycle) -> None:
     if runtime_settings.role.runs_scheduler:
@@ -358,6 +366,9 @@ def _configure_exception_handlers(app: FastAPI) -> None:
 
 
 def validation_exception_handler(request: Request, exc: RequestValidationError):
+    route = request.scope.get("route")
+    if isinstance(route, APIRoute) and route.path.startswith("/api/management-approvals"):
+        return JSONResponse(status_code=422, content={"detail": "Invalid approval request"})
     details = {}
     for error in exc.errors():
         details[error["loc"][-1]] = error.get("msg")

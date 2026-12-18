@@ -27,7 +27,7 @@ from app.xray_resources.adapters import (
     node_facing_editor_core_json,
     queue_xray_refresh as _queue_xray_refresh,
 )
-from app.xray_resources.domain import validate_local_proxy_exposure, xray_tls_inbound as _xray_tls_inbound
+from app.xray_resources.domain import validate_editor_core, xray_tls_inbound as _xray_tls_inbound
 
 agent_tls_material = _agent_tls_material
 materialize_node_xray_config = _materialize_node_xray_config
@@ -69,14 +69,7 @@ async def editor_core_json(db: AsyncSession, core_id: int) -> tuple[CoreConfig, 
     core = await db.get(CoreConfig, core_id)
     if core is None or core.type != CoreType.xray:
         raise ValueError("Saved Xray Core Editor profile not found")
-    source = json.loads(core.config) if isinstance(core.config, str) else core.config
-    if (not isinstance(source, dict) or
-            not isinstance(source.get("inbounds"), list) or
-            not isinstance(source.get("outbounds"), list) or
-            len(json.dumps(source, ensure_ascii=False).encode()) > 512_000):
-        raise ValueError("Saved Xray Core Editor profile must contain valid inbounds/outbounds <= 500 KiB")
-    validate_local_proxy_exposure(source)
-    return core, copy.deepcopy(source)
+    return core, copy.deepcopy(validate_editor_core(core.config))
 
 
 def xray_assignment_available(row, now: datetime) -> bool:

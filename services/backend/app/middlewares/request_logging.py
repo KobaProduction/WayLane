@@ -14,6 +14,8 @@ def safe_access_path(path: str) -> str:
     The public subscription path is operator-configurable, so use the same
     setting as its router instead of hardcoding /sub.
     """
+    if path.startswith("/api/management-approvals/"):
+        return "/api/management-approvals/[proposal]"
     base = "/" + subscription_env_settings.path.strip("/")
     if path.startswith(base + "/"):
         return base + "/[REDACTED]"

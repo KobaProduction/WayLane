@@ -10,6 +10,7 @@ import { lazyWithChunkRecovery } from '@/shared/lib/chunk-recovery'
 import { isAuthenticationError } from '@/shared/lib/error-utils'
 // Replace direct imports with lazy imports for route-level components
 const CoresLayout = lazyWithChunkRecovery(() => import('@/pages/cores-layout'))
+const ManagementApprovals = lazyWithChunkRecovery(() => import('@/pages/management-approvals'))
 const CoresIndex = lazyWithChunkRecovery(() => import('@/pages/core-catalog'))
 const CoresCoreEditorRoute = lazyWithChunkRecovery(() => import('@/pages/core-editor'))
 const ThemePage = lazyWithChunkRecovery(() => import('@/pages/settings-theme'))
@@ -129,6 +130,10 @@ export const router = createHashRouter([
               {
                 index: true,
                 element: withRouteSuspense(<CoresIndex />),
+              },
+              {
+                path: 'approvals',
+                element: withRouteSuspense(<ManagementApprovals />),
               },
               {
                 path: ':coreId',

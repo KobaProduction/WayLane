@@ -49,6 +49,7 @@ dependencies = [
     "opentelemetry-instrumentation-fastapi>=0.59b0",
     "opentelemetry-instrumentation-sqlalchemy>=0.59b0",
     "websockets>=15,<17",
+    "mcp==2.3.0",
 ]
 
 [tool.ruff]
