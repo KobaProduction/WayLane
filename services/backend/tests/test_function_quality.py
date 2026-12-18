@@ -200,7 +200,7 @@ class StagedLintTests(unittest.TestCase):
             self.assertFalse((snapshot / unrelated).exists())
             self.assertEqual(staged(repo), 0)
 
-    def test_staged_ruff_resolves_indexed_root_modules_without_expanding_targets(self):
+    def test_staged_ruff_resolves_indexed_root_imports_without_expanding_targets(self):
         with TemporaryDirectory() as repo_dir:
             repo = Path(repo_dir)
             self.git(repo, "init", "-q")
@@ -208,18 +208,24 @@ class StagedLintTests(unittest.TestCase):
             self.write_config(prefix)
             config = prefix / "config.py"
             config.write_bytes(b"settings = 1\n")
+            dashboard = prefix / "dashboard/__init__.py"
+            dashboard.parent.mkdir()
+            dashboard.write_bytes(b"view = 2\n")
             self.git(repo, "add", ".")
             self.commit_fixture(repo)
             config.write_text("unselected_name = missing\n", encoding="utf-8")
+            dashboard.write_bytes(b"unselected_package = missing\n")
             target = prefix / "app/check.py"
             target.write_text(
-                "from app.example import value\nfrom config import settings\n\nresult = (value, settings)\n",
+                "from app.example import value\nfrom config import settings\n"
+                "from dashboard import view\n\nresult = (value, settings, view)\n",
                 encoding="utf-8",
             )
             self.git(repo, "add", target.relative_to(repo).as_posix())
             snapshot = repo / "snapshot"
             write_snapshot(repo, snapshot, ["app/check.py"], index(repo))
             self.assertEqual((snapshot / "config.py").read_bytes(), b"settings = 1\n")
+            self.assertEqual((snapshot / "dashboard/__init__.py").read_bytes(), b"view = 2\n")
             self.assertEqual(staged(repo), 0)
 
     def test_mode_only_staged_changes_check_both_executable_rules(self):
