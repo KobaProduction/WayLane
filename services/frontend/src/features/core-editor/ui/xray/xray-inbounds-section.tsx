@@ -113,6 +113,7 @@ import {
   vlessInboundFlowForForm,
   type InboundDialogFormValues,
   type InboundFormCapabilities,
+  type TransportHydration,
 } from '../../lib/xray-inbound-form-projection'
 import {
   buildTunnelInboundPatch,
@@ -3800,11 +3801,7 @@ function TunnelInboundNetworkFields({ model }: InboundViewProps) {
 }
 
 function TunnelInboundFields({ model }: InboundViewProps) {
-  const {
-    form, inbound, renderInboundFinalmask, renderInboundSockopt, sniffingFields,
-    t, patchHysteriaServerSettings, hysteriaMasqueradeType,
-  } = model
-  const hysteriaSettings = { form, t, patchHysteriaServerSettings, hysteriaMasqueradeType, generatePassword }
+  const { form, inbound, renderInboundFinalmask, renderInboundSockopt, sniffingFields } = model
   return (
     inbound && inbound.protocol !== 'unmanaged' && !('transport' in inbound) && isTunnelInboundProtocol(inbound.protocol) && (
       <Form {...form}>
@@ -4131,11 +4128,7 @@ function MixedInboundFields({ model }: InboundViewProps) {
 }
 
 function SpecialInboundFields({ model }: InboundViewProps) {
-  const {
-    form, inbound, renderInboundFinalmask, renderInboundSockopt, sniffingFields,
-    t, patchHysteriaServerSettings, hysteriaMasqueradeType,
-  } = model
-  const hysteriaSettings = { form, t, patchHysteriaServerSettings, hysteriaMasqueradeType, generatePassword }
+  const { form, inbound, renderInboundFinalmask, renderInboundSockopt, sniffingFields } = model
   return (
     inbound && inbound.protocol !== 'unmanaged' && (!('transport' in inbound) || inbound.protocol === 'wireguard') && !isTunnelInboundProtocol(inbound.protocol) && (
       <Form {...form}>

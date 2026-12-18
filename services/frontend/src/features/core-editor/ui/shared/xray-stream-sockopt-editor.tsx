@@ -8,7 +8,7 @@ import { cn } from '@/shared/lib/utils'
 import { Plus, SlidersHorizontal, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
-import { pruneSockoptObject, type SockoptJson } from '../../lib/xray-stream-sockopt'
+import { pruneHappyEyeballs, pruneSockoptObject, type SockoptJson } from '../../lib/xray-stream-sockopt'
 
 const DOMAIN_STRATEGIES = ['AsIs', 'UseIP', 'UseIPv6v4', 'UseIPv6', 'UseIPv4v6', 'UseIPv4', 'ForceIP', 'ForceIPv6v4', 'ForceIPv6', 'ForceIPv4v6', 'ForceIPv4'] as const
 

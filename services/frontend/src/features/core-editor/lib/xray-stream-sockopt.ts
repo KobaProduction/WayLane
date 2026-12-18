@@ -2,7 +2,7 @@ import type { Inbound } from '@waylane/xray-config-kit'
 
 export type SockoptJson = Record<string, unknown>
 
-function pruneHappyEyeballs(h: Record<string, unknown>): Record<string, unknown> | undefined {
+export function pruneHappyEyeballs(h: Record<string, unknown>): Record<string, unknown> | undefined {
   const out: Record<string, unknown> = {}
   if (typeof h.tryDelayMs === 'number' && Number.isFinite(h.tryDelayMs)) out.tryDelayMs = h.tryDelayMs
   if (typeof h.prioritizeIPv6 === 'boolean') out.prioritizeIPv6 = h.prioritizeIPv6
