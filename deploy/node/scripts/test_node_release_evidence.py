@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import importlib.machinery
 import importlib.util
+import io
 import json
 import sys
+import tarfile
 import tempfile
 import unittest
 from dataclasses import replace
@@ -112,33 +114,56 @@ class ManifestTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
-        self.index, self.child_file, self.config = (root / f"{name}.json" for name in ("index", "child", "config"))
-        self.descriptor = "sha256:" + "9" * 64
-        self.child_file.write_bytes(raw({"schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",
-                                         "config": {"digest": self.descriptor}}))
-        self.child_digest = "sha256:" + evidence.sha(self.child_file.read_bytes())
-        self.config.write_bytes(raw({"Id": self.descriptor, "Os": "linux", "Architecture": "amd64",
-                                     "Config": {"Labels": {"org.opencontainers.image.revision": SOURCE_SHA},
-                                                "User": "1000:1000", "Entrypoint": ["/usr/local/bin/waylane-node"]}}))
+        self.index, self.child_file, self.saved_file = (root / name for name in ("index.json", "child.json", "node.tar"))
+        self.config = raw({"os": "linux", "architecture": "amd64",
+                           "config": {"Labels": {"org.opencontainers.image.revision": SOURCE_SHA},
+                                      "User": "1000:1000", "Entrypoint": ["/usr/local/bin/waylane-node"]}})
+        self.descriptor = "sha256:" + evidence.sha(self.config)
+        self.manifest = raw({"schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                             "config": {"digest": self.descriptor, "size": len(self.config)}})
+        self.child_file.write_bytes(self.manifest)
+        self.child_digest = "sha256:" + evidence.sha(self.manifest)
         self.descriptors = [{"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": self.child_digest,
                              "platform": {"os": "linux", "architecture": "amd64"}}]
         self.data = receipt()
         self.data.pop("platform_digest")
         self.data.pop("config_digest")
+        self.save_image(self.manifest, self.config)
+
+    def save_image(self, manifest: bytes, config: bytes, *, duplicate: bool = False):
+        child = "blobs/sha256/" + self.child_digest.removeprefix("sha256:")
+        blob = "blobs/sha256/" + self.descriptor.removeprefix("sha256:")
+        with tarfile.open(self.saved_file, "w") as archive:
+            save_member(archive, child, manifest)
+            save_member(archive, blob, config)
+            if duplicate:
+                save_member(archive, "./" + blob, config)
 
     def current_receipt(self):
         self.index.write_bytes(raw({"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json",
                                     "manifests": self.descriptors}))
         self.data["image"] = evidence.REPOSITORY + "@sha256:" + evidence.sha(self.index.read_bytes())
-        return evidence.published_release(self.index, self.child_file, self.config, self.data)
+        return evidence.published_release(self.index, self.child_file, self.saved_file, self.data)
 
     def test_published_leaf_and_actual_image_label_fence(self):
         result = self.current_receipt()
         self.assertEqual(result["platform_digest"], self.child_digest)
         self.assertEqual(result["config_digest"], self.descriptor)
-        self.config.write_bytes(self.config.read_bytes().replace(SOURCE_SHA.encode(), b"b" * 40))
-        with self.assertRaises(evidence.EvidenceError):
+        self.data["source_sha"] = "b" * 40
+        with self.assertRaisesRegex(evidence.EvidenceError, "source revision"):
             self.current_receipt()
+
+    def test_saved_raw_child_and_config_are_independently_bound(self):
+        self.assertEqual(self.current_receipt()["source_sha"], SOURCE_SHA)
+        for manifest, config, duplicate in (
+            (self.manifest.replace(b"image.manifest", b"image.otherxxx"), self.config, False),
+            (self.manifest, self.config.replace(SOURCE_SHA.encode(), b"b" * 40), False),
+            (self.manifest, self.config, True),
+        ):
+            with self.subTest(duplicate=duplicate, bad_manifest=manifest != self.manifest):
+                self.save_image(manifest, config, duplicate=duplicate)
+                with self.assertRaises(evidence.EvidenceError):
+                    self.current_receipt()
 
     def test_wrong_platform_or_digest_rejected(self):
         self.descriptors[0]["platform"]["architecture"] = "arm64"
@@ -148,6 +173,13 @@ class ManifestTest(unittest.TestCase):
         self.descriptors[0]["digest"] = "sha256:" + "f" * 64
         with self.assertRaises(evidence.EvidenceError):
             self.current_receipt()
+
+
+def save_member(archive: tarfile.TarFile, name: str, contents: bytes):
+    item = tarfile.TarInfo(name)
+    item.size = len(contents)
+    archive.addfile(item, io.BytesIO(contents))
+
 
 
 if __name__ == "__main__":

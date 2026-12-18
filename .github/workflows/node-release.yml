@@ -69,9 +69,9 @@ jobs:
           child=$(python3 "$tool" --index "$output/node-index.json" child)
           docker buildx imagetools inspect --raw "$repo@$child" > "$output/node-amd64-manifest.json"
           docker pull --platform linux/amd64 "$repo@$child"
-          docker image inspect --format '{{json .}}' "$repo@$child" > "$temp/engine-image.json"
+          docker image save --platform linux/amd64 --output "$temp/node-image.tar" "$repo@$child"
           python3 "$tool" --index "$output/node-index.json" receipt \
-            --manifest "$output/node-amd64-manifest.json" --config "$temp/engine-image.json" \
+            --manifest "$output/node-amd64-manifest.json" --image-archive "$temp/node-image.tar" \
             --image "$image" --source-repository "$GITHUB_REPOSITORY" --source-sha "$SOURCE_COMMIT" \
             --tag "$GITHUB_REF_NAME" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
             > "$output/node-release-receipt.json"

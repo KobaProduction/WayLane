@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import tarfile
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,9 @@ SOURCE = "kobaproduction/waylane"
 REPOSITORY = "ghcr.io/kobaproduction/waylane-node"
 WORKFLOW = ".github/workflows/node-release.yml"
 RECEIPT_SCHEMA = "waylane.node-release-ci.v1"
+MAX_CONFIG_BYTES = 64 * 1024
+MAX_SAVED_BYTES = 512 * 1024 * 1024
+MAX_SAVED_MEMBERS = 1024
 IMPLEMENTATION_INDEX = frozenset({
     "application/vnd.oci.image.index.v1+json",
     "application/vnd.docker.distribution.manifest.list.v2+json",
@@ -74,11 +78,18 @@ def read_object(path: Path, limit: int = 64 * 1024) -> tuple[dict[str, Any], byt
         with path.open("rb") as file:
             raw = file.read(limit + 1)
         need(len(raw) <= limit, "evidence file too large")
-        value = json.loads(raw, object_pairs_hook=unique_object, parse_constant=reject_constant)
-        need(isinstance(value, dict), "evidence JSON object required")
-        return value, raw
-    except (OSError, UnicodeError, json.JSONDecodeError, RecursionError) as err:
+        return parse_object(raw), raw
+    except OSError as err:
         raise EvidenceError("cannot read evidence JSON") from err
+
+
+def parse_object(raw: bytes) -> dict[str, Any]:
+    try:
+        value = json.loads(raw, object_pairs_hook=unique_object, parse_constant=reject_constant)
+    except (UnicodeError, json.JSONDecodeError, RecursionError) as err:
+        raise EvidenceError("cannot read evidence JSON") from err
+    need(isinstance(value, dict), "evidence JSON object required")
+    return value
 
 
 def exact_fields(record: object, keys: set[str], reason: str) -> dict[str, Any]:
@@ -130,7 +141,7 @@ def provenance_descriptor(item: object, digest: str) -> bool:
 
 
 def published_release(
-    index_file: Path, manifest_file: Path, config_file: Path, data: dict[str, Any],
+    index_file: Path, manifest_file: Path, image_archive: Path, data: dict[str, Any],
 ) -> dict[str, Any]:
     index, index_bytes = read_object(index_file)
     need(official_image(data.get("image")), "unexpected OCI subject")
@@ -140,17 +151,68 @@ def published_release(
     media_type = manifest.get("mediaType")
     need(child == "sha256:" + sha(manifest_bytes) and manifest.get("schemaVersion") == 2
          and isinstance(media_type, str) and media_type in MANIFEST, "published Linux amd64 manifest digest mismatch")
-    descriptor = manifest.get("config")
-    need(isinstance(descriptor, dict) and matches(DIGEST, descriptor.get("digest")), "invalid image config descriptor")
-    config, _ = read_object(config_file, 1024 * 1024)
-    need(config.get("Id") == descriptor["digest"], "pulled Node image config digest mismatch")
+    config_digest, config_size = checked_config_descriptor(manifest)
+    config = read_saved_config(image_archive, child, len(manifest_bytes), config_digest, config_size)
     check_config(config, data["source_sha"])
-    return validate_release({**data, "platform_digest": child, "config_digest": descriptor["digest"]})
+    return validate_release({**data, "platform_digest": child, "config_digest": config_digest})
+
+
+def checked_config_descriptor(manifest: dict[str, Any]) -> tuple[str, int]:
+    config = manifest.get("config")
+    need(isinstance(config, dict) and matches(DIGEST, config.get("digest")),
+         "invalid image config descriptor")
+    need(integer(config.get("size"), 1) and config["size"] <= MAX_CONFIG_BYTES, "invalid OCI config size")
+    return config["digest"], config["size"]
+
+
+def read_saved_config(
+    path: Path, manifest_digest: str, manifest_size: int, config_digest: str, config_size: int,
+) -> dict[str, Any]:
+    """Bind the engine's exact saved child/config bytes, never its displayed ID."""
+    selected = (manifest_digest, config_digest)
+    sizes = (manifest_size, config_size)
+    need(selected[0] != selected[1] and all(matches(DIGEST, value) for value in selected)
+         and all(integer(size, 1) and size <= MAX_CONFIG_BYTES for size in sizes), "invalid OCI saved descriptors")
+    paths = {"blobs/sha256/" + digest.removeprefix("sha256:"): size for digest, size in zip(selected, sizes, strict=True)}
+    try:
+        need(path.is_file() and not path.is_symlink() and 0 < path.stat().st_size <= MAX_SAVED_BYTES,
+             "invalid saved Node image")
+        with tarfile.open(path, mode="r:") as archive:
+            exact = _saved_members(archive, paths)
+    except (OSError, EOFError, tarfile.TarError) as err:
+        raise EvidenceError("cannot read the saved Node image") from err
+    for digest, name in zip(selected, paths, strict=True):
+        need("sha256:" + sha(exact[name]) == digest, "saved OCI blob does not match the published child manifest")
+    return parse_object(exact["blobs/sha256/" + config_digest.removeprefix("sha256:")])
+
+
+def _saved_members(archive: tarfile.TarFile, paths: dict[str, int]) -> dict[str, bytes]:
+    found = {}
+    for count, member in enumerate(archive, start=1):
+        need(count <= MAX_SAVED_MEMBERS, "too many saved Node image members")
+        name = member.name.removeprefix("./")
+        if name in paths:
+            need(name not in found, "duplicate saved OCI blob")
+            found[name] = _read_saved_member(archive, member, paths[name])
+    need(found.keys() == paths.keys(), "saved image lacks the published OCI child or config blob")
+    return found
+
+
+def _read_saved_member(archive: tarfile.TarFile, member: tarfile.TarInfo, size: int) -> bytes:
+    need(member.type in (tarfile.REGTYPE, tarfile.AREGTYPE) and member.sparse is None
+         and member.size == size, "nonregular or incorrectly sized OCI blob")
+    stream = archive.extractfile(member)
+    need(stream is not None, "saved OCI blob is missing")
+    with stream:
+        raw = stream.read(size + 1)
+    need(len(raw) == size, "saved OCI blob byte count mismatch")
+    return raw
+
 
 
 def check_config(config: dict[str, Any], source: str) -> None:
-    need(config.get("Os") == "linux" and config.get("Architecture") == "amd64", "image config platform mismatch")
-    runtime = config.get("Config")
+    need(config.get("os") == "linux" and config.get("architecture") == "amd64", "image config platform mismatch")
+    runtime = config.get("config")
     labels = runtime.get("Labels") if isinstance(runtime, dict) else None
     need(isinstance(labels, dict) and labels.get("org.opencontainers.image.revision") == source,
          "published OCI image source revision does not match checked-out source")

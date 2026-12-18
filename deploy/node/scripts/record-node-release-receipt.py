@@ -26,7 +26,7 @@ def parser() -> argparse.ArgumentParser:
     actions.add_parser("child")
     record = actions.add_parser("receipt")
     record.add_argument("--manifest", required=True, type=Path)
-    record.add_argument("--config", required=True, type=Path)
+    record.add_argument("--image-archive", required=True, type=Path)
     record.add_argument("--image", required=True)
     record.add_argument("--source-repository", required=True)
     record.add_argument("--source-sha", required=True)
@@ -50,7 +50,7 @@ def main() -> int:
         if args.action == "child":
             print(amd64_child(read_object(args.index)[0]))
             return 0
-        data = published_release(args.index, args.manifest, args.config, receipt_args(args))
+        data = published_release(args.index, args.manifest, args.image_archive, receipt_args(args))
         need(isinstance(data, dict), "invalid Node release receipt")
         print(json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=True))
         return 0
