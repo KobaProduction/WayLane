@@ -217,7 +217,7 @@ function hydrateSecurityFormFields(next: Partial<InboundDialogFormValues>, row: 
   }
 }
 
-export type TransportHydration = {
+type TransportHydration = {
   mode: 'add' | 'edit'
   readDraftValue: (key: string) => string | undefined
   caps: InboundFormCapabilities

@@ -113,7 +113,6 @@ import {
   vlessInboundFlowForForm,
   type InboundDialogFormValues,
   type InboundFormCapabilities,
-  type TransportHydration,
 } from '../../lib/xray-inbound-form-projection'
 import {
   buildTunnelInboundPatch,
@@ -579,7 +578,7 @@ function tlsCertificateFromForm(item: TlsCertificateUiItem) {
 }
 
 function syncInboundTransportField(
-  inbound: Inbound, type: string, key: string, context: TransportHydration, options: Parameters<InboundForm['setValue']>[2],
+  inbound: Inbound, type: string, key: string, context: { mode: DialogMode; caps: InboundFormCapabilities; form: InboundForm }, options: Parameters<InboundForm['setValue']>[2],
 ): void {
   const { mode, caps, form } = context
   const def = caps.transportSettingsFieldDefinitions[type]?.[key]
