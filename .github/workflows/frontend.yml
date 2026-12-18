@@ -38,6 +38,7 @@ jobs:
           WAYLANE_VISUAL_BUILD=build node tests/operator-catalog.mjs
           WAYLANE_VISUAL_BUILD=build node tests/template-draft-ux.mjs
           WAYLANE_VISUAL_BUILD=build node tests/role-editor-ux.mjs
+          WAYLANE_VISUAL_BUILD=build node tests/traffic-accounting-settings.mjs
   image:
     needs: verify
     runs-on: ubuntu-latest

@@ -7,10 +7,11 @@ test('node lifecycle uses accessible app confirmations instead of blocking nativ
     'src/widgets/node-detail/ui/node-registry-panel.tsx',
     'src/widgets/node-detail/ui/node-registry-panel-operations.tsx',
     'src/widgets/node-detail/model/use-node-lifecycle.ts',
+    'src/entities/node/api/release-operation.ts',
   ].map(path => readFileSync(path, 'utf8')).join('\n')
   assert.doesNotMatch(source, /window\.confirm\(/)
-  assert.match(source, /setReleaseConfirmation\(\{ uuid, action, image, generation:/)
-  assert.match(source, /expected_generation: generation/)
+  assert.match(source, /setReleaseConfirmation\(intent\)/)
+  assert.match(source, /expected_generation = intent\.expectedGeneration/)
   assert.match(source, /open=\{releaseConfirmation !== null\}/)
   assert.match(source, /void confirmNodeLifecycle\(\)/)
 })

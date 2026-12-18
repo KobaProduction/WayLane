@@ -9,12 +9,15 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.core_configs_catalog.adapters import editor as application, repository
+from app.core_configs_catalog.adapters import repository
 from app.core_configs_catalog.domain import local_proxy_entry
+from app.core_configs_catalog.domain.draft_changes import NativeDraftCodecs, apply_draft_changes
 from app.core_configs_catalog.domain.routing_rules import (
     change_native_routing_rule,
     public_native_rule_summaries,
 )
+from app.core_editor_draft.adapters import transform_native_draft
+from app.core_editor_draft.domain import Draft
 from app.db.base import Base
 from app.routers import core_catalog_fields_http as native_fields
 from app.routers.saved_core_configs import (
@@ -107,16 +110,41 @@ def test_native_rules_fail_closed_for_custom_or_automatic_conditions():
 def test_single_document_rebinds_fallback_before_adding_conditions():
     """Routing link and extra rules belong to one coherent document Draft."""
     entries = source()
-    changed = application._apply_editor_document_changes(
-        entries, "test-config", 1,
+    changed = transform_native_draft(entries, Draft(
+        "test-config", 1,
         routing_links=[{"name": "my-socks", "mode": "group", "group_name": "vpn-egress"}],
         rule_changes=[{"operation": "native_rule_add", "name": "my-socks",
                        "kind": "ip_cidr", "values": ["10.42.0.0/16"],
                        "action": "block", "destination": None}],
-    )
+    ))
     assert changed[0]["rules"][-1]["client_chain"] == "vpn-egress"
     assert changed[0]["rules"][0]["conditions"] == {"ip_cidr": ["10.42.0.0/16"]}
     assert entries[0]["rules"][0]["client_chain"] == {"protocol": {"type": "direct"}}
+
+
+def test_draft_guard_receives_staged_entries_and_revision_without_writing():
+    original = source()
+    guard_input = {"revision_guard": "synthetic"}
+    calls = []
+
+    def unused(*args):
+        pytest.fail("Only the guarded document codec is needed for this draft")
+
+    def guard(entries, edited, config_id, revision):
+        assert edited == guard_input
+        assert entries[0]["rules"][-1]["client_chain"] == "vpn-egress"
+        calls.append((config_id, revision))
+        return entries
+
+    draft = Draft(
+        "synthetic-document", 8,
+        routing_links=[{"name": "my-socks", "mode": "group", "group_name": "vpn-egress"}],
+        protected_document=guard_input,
+    )
+    updated = apply_draft_changes(original, draft, NativeDraftCodecs(unused, unused, guard))
+    assert calls == [("synthetic-document", 8)]
+    assert updated[0]["rules"][-1]["client_chain"] == "vpn-egress"
+    assert original[0]["rules"][-1]["client_chain"] == {"protocol": {"type": "direct"}}
 
 
 def test_native_rule_retarg_replace_and_move_preserve_hidden_matches_and_fallback():
@@ -189,9 +217,7 @@ def test_compound_native_rule_document_preview_preserves_rule_order_and_secrets(
          "action": "block", "destination": None},
         {"operation": "native_rule_fallback", "name": "my-socks", "destination": "vpn-egress"},
     ]
-    updated = application._apply_editor_document_changes(
-        original, "synthetic-core", 2, rule_changes=change_list,
-    )
+    updated = transform_native_draft(original, Draft("synthetic-core", 2, rule_changes=change_list))
     rules = updated[0]["rules"]
     assert [r["action"] for r in rules] == ["block", "allow", "allow"]
     assert rules[0]["conditions"] == {"ip_cidr": ["192.168.10.0/24"]}

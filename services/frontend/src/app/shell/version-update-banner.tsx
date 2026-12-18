@@ -7,7 +7,7 @@ import { useVersionCheck } from '@/shared/lib/use-version-check'
 import { useTheme } from '@/shared/lib/theme-provider'
 import { getGradientByColorTheme, getIndicatorColorByTheme } from '@/shared/config/ThemeGradients'
 import useDirDetection from '@/shared/lib/use-dir-detection'
-import { useSystemVersion } from '@/shared/lib/use-system-version'
+import { useSystemVersion } from '@/entities/system'
 import { isOwner, useAdmin } from '@/entities/administrator'
 import { useVersionBannerVisibility } from './version-banner-visibility'
 

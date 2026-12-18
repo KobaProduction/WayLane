@@ -201,7 +201,7 @@ def test_overlay_fails_closed_when_native_entry_identity_changes(tmp_path, monke
                 assert (await compiled_saved_entries(db, await saved_repository.saved_row(db, saved["id"]), document_v1=True))[0]["protocol"]["password"] == "synthetic-new-password"
                 original_row = await saved_repository.saved_row(db, saved["id"])
                 with pytest.raises(cores.SavedConfigurationError, match="Protected preset target"):
-                    await cores._write_native_document(db, original_row, [other], document_v1=True)
+                    await saved_repository.write_native_document(db, original_row, [other], document_v1=True)
                 await db.rollback()
                 persisted = await saved_repository.saved_row(db, saved["id"])
                 assert persisted["revision"] == original_row["revision"]

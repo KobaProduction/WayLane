@@ -8,8 +8,9 @@ from app.core_catalog_fields.adapters import SqlFieldStore
 from app.core_catalog_fields.application import edit_field
 from app.core_catalog_fields.domain import FieldChange, FieldConflict
 from app.core_configs_catalog.adapters import repository
-from app.core_configs_catalog.adapters.editor import SavedConfigurationError, _modern_entries, _write_native_document
+from app.core_configs_catalog.adapters.document import modern_entries
 from app.core_configs_catalog.domain import (
+    SavedConfigurationError,
     anti_dpi,
     append_native_operator_entries,
     change_native_group_policy,
@@ -45,7 +46,7 @@ async def _edit_modern_field(
     stale_message: str = "Configuration changed or does not exist",
     keep_unchanged: bool = False,
 ) -> dict:
-    store = SqlFieldStore(db, _modern_entries, partial(_write_native_document, document_v1=True))
+    store = SqlFieldStore(db, modern_entries, partial(repository.write_native_document, document_v1=True))
     try:
         return await edit_field(
             store, config_id, revision, change, stale_message=stale_message, keep_unchanged=keep_unchanged,
@@ -255,4 +256,4 @@ async def list_editor_controls(db: AsyncSession, config_id: str) -> dict:
     row = await repository.saved_row(db, config_id)
     if row is None:
         raise SavedConfigurationError("Saved BlazeCore configuration does not exist")
-    return {"revision": row["revision"], "controls": editor_controls(_modern_entries(row["encrypted_native_config"]))}
+    return {"revision": row["revision"], "controls": editor_controls(modern_entries(row["encrypted_native_config"]))}

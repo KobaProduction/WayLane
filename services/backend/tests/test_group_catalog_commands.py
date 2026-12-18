@@ -3,7 +3,14 @@ from unittest.mock import AsyncMock, Mock, call
 import pytest
 
 from app.group_catalog.application import GroupCommands
-from app.group_catalog.domain import GroupAllocationError, GroupAssigned, GroupDetails, GroupEntry, GroupMissing
+from app.group_catalog.domain import (
+    GroupAllocationError,
+    GroupAssigned,
+    GroupDetails,
+    GroupEntry,
+    GroupMissing,
+    GroupSelection,
+)
 from app.group_catalog.ports import GroupCommandStore, GroupReconciliation
 
 
@@ -19,7 +26,7 @@ async def test_group_lookup_does_not_read_denied_id():
 @pytest.mark.asyncio
 async def test_group_bulk_rejects_all_if_missing_or_protected():
     store = AsyncMock(spec=GroupCommandStore)
-    store.selected.return_value = [GroupEntry(3, "visible", False)]
+    store.selected.return_value = [GroupSelection(GroupEntry(3, "visible", False), object())]
 
     with pytest.raises(GroupMissing):
         await GroupCommands(store).delete_selected([3, 5], [3])
@@ -42,9 +49,9 @@ async def test_group_state_only_publishes_changes_after_allocation_and_commit(fa
     trace = Mock()
     trace.attach_mock(store, "store")
     trace.attach_mock(batch, "batch")
-    changed = GroupEntry(4, "changed", False)
+    changed = GroupSelection(GroupEntry(4, "changed", False), object())
     persisted = GroupDetails(4, "changed", ["native"], True, 2)
-    store.selected.return_value = [GroupEntry(3, "already disabled", True), changed]
+    store.selected.return_value = [GroupSelection(GroupEntry(3, "already disabled", True), object()), changed]
     store.stage_disabled.return_value = [persisted]
     store.reconcile_groups.return_value = batch
     command = GroupCommands(store)
@@ -58,7 +65,7 @@ async def test_group_state_only_publishes_changes_after_allocation_and_commit(fa
 
     expected = [
         call.store.selected([3, 4]),
-        call.store.stage_disabled([4], True),
+        call.store.stage_disabled([changed], True),
         call.store.reconcile_groups([4]),
         call.batch.allocate(),
     ]
@@ -70,7 +77,7 @@ async def test_group_state_only_publishes_changes_after_allocation_and_commit(fa
 @pytest.mark.asyncio
 async def test_group_idempotent_state_no_reconcile_publish_or_commit():
     store = AsyncMock(spec=GroupCommandStore)
-    store.selected.return_value = [GroupEntry(3, "already enabled", False)]
+    store.selected.return_value = [GroupSelection(GroupEntry(3, "already enabled", False), object())]
     store.stage_disabled.return_value = []
 
     assert await GroupCommands(store).set_disabled([3], [3], is_disabled=False) == []

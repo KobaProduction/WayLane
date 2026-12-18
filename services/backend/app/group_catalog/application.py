@@ -1,16 +1,18 @@
 from collections.abc import Awaitable, Callable
 
-from app.group_catalog.domain import GroupAssigned, GroupDetails, GroupDraft, GroupEntry, GroupMissing
+from app.group_catalog.domain import GroupAssigned, GroupDetails, GroupDraft, GroupEntry, GroupMissing, GroupSelection
 from app.group_catalog.ports import EditableGroup, GroupCommandStore, GroupEditingStore, GroupReconciliation
 
 
-class GroupCommands:
-    def __init__(self, store: GroupCommandStore) -> None:
+class GroupCommands[Snapshot]:
+    def __init__(self, store: GroupCommandStore[Snapshot]) -> None:
         self.store = store
 
-    async def _selected(self, requested_ids: list[int], visible_ids: list[int]) -> list[GroupEntry]:
+    async def _selected(
+        self, requested_ids: list[int], visible_ids: list[int],
+    ) -> list[GroupSelection[Snapshot]]:
         groups = await self.store.selected(visible_ids)
-        if not set(requested_ids).issubset({group.id for group in groups}):
+        if not set(requested_ids).issubset({group.entry.id for group in groups}):
             raise GroupMissing
         return groups
 
@@ -22,7 +24,7 @@ class GroupCommands:
         return group
 
     async def delete_selected(self, requested_ids: list[int], visible_ids: list[int]) -> list[GroupEntry]:
-        groups = await self._selected(requested_ids, visible_ids)
+        groups = [group.entry for group in await self._selected(requested_ids, visible_ids)]
         await self._delete(groups, reconcile_empty=False)
         return groups
 
@@ -39,8 +41,9 @@ class GroupCommands:
         self, requested_ids: list[int], visible_ids: list[int], *, is_disabled: bool
     ) -> list[GroupDetails]:
         groups = await self._selected(requested_ids, visible_ids)
-        ids = [group.id for group in groups if group.is_disabled != is_disabled]
-        changes = await self.store.stage_disabled(ids, is_disabled)
+        selected = [group for group in groups if group.entry.is_disabled != is_disabled]
+        changes = await self.store.stage_disabled(selected, is_disabled)
+        ids = [group.entry.id for group in selected]
         if ids:
             await self._reconcile(await self.store.reconcile_groups(ids))
         return changes

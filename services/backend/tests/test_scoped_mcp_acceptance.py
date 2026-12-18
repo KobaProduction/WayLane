@@ -4,12 +4,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import socket
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from hashlib import sha256
+from pathlib import Path
 from secrets import token_urlsafe
 from time import time
 from urllib.parse import parse_qs
@@ -21,6 +23,7 @@ import pytest
 import uvicorn
 from cryptography.fernet import Fernet
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from sqlalchemy import func, insert, select
@@ -576,6 +579,83 @@ async def test_scoped_mcp_official_sdk_on_local_managed_fixtures(tmp_path, monke
         assert "outcome=applied" in caplog.text and "outcome=declined" in caplog.text and "outcome=stale" in caplog.text
         protected = (actors.owner, actors.operator, actors.api_key, "synthetic-secret", *issuer.states)
         assert all(value not in caplog.text for value in protected)
+    finally:
+        await signing_key.get_secret_key.cache.clear()
+        await engine.dispose()
+
+def browser_app(issuer: FixtureIssuer, sessions, build: Path) -> FastAPI:
+    app = configured_app(issuer, sessions)
+    app.state.management_review_enabled = True
+    app.include_router(management_approvals.capabilities)
+    app.mount("/", StaticFiles(directory=build, html=True), name="fixture-panel")
+    return app
+
+
+async def run_receipt_browser(frontend: Path, origin: str, owner: str, proposal: dict) -> None:
+    script = frontend / "tests" / "mcp-real-receipt.mjs"
+    data = {"origin": origin, "token": owner, "proposal": proposal["proposal_id"],
+            "revision": proposal["expected_revision"] + 1}
+    runner = await asyncio.create_subprocess_exec(
+        "node", str(script), cwd=frontend, stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+    )
+    try:
+        async with asyncio.timeout(50):
+            output, _ = await runner.communicate(json.dumps(data).encode())
+    finally:
+        if runner.returncode is None:
+            runner.kill()
+            await runner.wait()
+    logs = output.decode(errors="replace").replace(owner, "[fixture-token]")
+    assert runner.returncode == 0, logs
+    assert "PASS official SDK proposal" in logs
+
+
+async def one_real_browser_proposal(origin: str, issuer: FixtureIssuer, fixture: ManagedFixture) -> dict:
+    token = issuer.issue("fixture-browser-reviewer", (CONNECT_SCOPE, f"waylane:stage:core:{fixture.core_key}"))
+    async with sdk(origin, token) as agent:
+        assert await exposed(agent) == {"stage_blazecore_reload_grace"}
+        proposal = await result_data(
+            agent, "stage_blazecore_reload_grace", config_id=fixture.config_id,
+            expected_revision=fixture.revision, seconds=17,
+        )
+    check_pending_review(proposal, fixture.revision)
+    return proposal
+
+
+async def check_browser_persistence(sessions, proposal: dict, revision: int) -> None:
+    async with sessions() as db:
+        row = (await db.execute(select(management_mcp_proposals))).mappings().one()
+    assert row["proposal_id"] == proposal["proposal_id"]
+    assert row["state"] == "applied" and row["applied_revision"] == revision + 1
+
+
+@pytest.mark.skipif(os.environ.get("WAYLANE_MCP_BROWSER_ACCEPTANCE") != "1", reason="requires built frontend and Chromium")
+@pytest.mark.asyncio
+async def test_scoped_mcp_persisted_receipt_in_production_browser(tmp_path, monkeypatch):
+    frontend = Path(__file__).resolve().parents[2] / "frontend"
+    build = frontend / "build"
+    assert (build / "index.html").is_file(), "Build the same checked-out frontend with VITE_BASE_API=/ first"
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+    engine = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'mcp-browser.sqlite').as_posix()}")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    monkeypatch.setattr(inspection_tools, "GetDB", sessions)
+    monkeypatch.setattr(change_tools, "GetDB", sessions)
+    monkeypatch.setattr(render_diagnostic, "GetDB", sessions)
+    monkeypatch.setattr(signing_key, "GetDB", sessions)
+    await signing_key.get_secret_key.cache.clear()
+    issuer = FixtureIssuer()
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        fixture = await seed_fixture(sessions)
+        actors = await seed_panel_actors(sessions)
+        async with loopback(browser_app(issuer, sessions, build)) as origin:
+            proposal = await one_real_browser_proposal(origin, issuer, fixture)
+            await unchanged(sessions, fixture)
+            await run_receipt_browser(frontend, origin, actors.owner, proposal)
+        await unchanged(sessions, fixture, saved=True)
+        await check_browser_persistence(sessions, proposal, fixture.revision)
     finally:
         await signing_key.get_secret_key.cache.clear()
         await engine.dispose()

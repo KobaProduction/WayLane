@@ -261,6 +261,7 @@ ordered rollout; a green build or healthy container alone is not enough.
   checker itself. The offline guard requires the same single Alembic head.
   Then rehearse against the restored backup: a match alone is not proof of
   data compatibility.
+  Use the [isolated recovery rehearsal](schema-recovery-rehearsal.md).
 - If the target image cannot run with the recorded schema, prefer a forward
   application fix built with the current migration bundle. A recovery image
   with old application behavior and current migrations also needs a tested

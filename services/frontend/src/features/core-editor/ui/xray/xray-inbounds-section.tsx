@@ -18,13 +18,15 @@ import { CoreTlsResourceList } from '../shared/core-tls-resource-catalog'
 import { useCoreTlsResourceCatalog } from '../../model/use-core-tls-resource-catalog'
 import { TcpHeaderObfuscationForm } from '../shared/tcp-header-obfuscation-form'
 import { VlessAdvancedGenerationModal } from '../shared/vless-advanced-generation-modal'
-import { isBooleanParityField } from '../../lib/xray-parity-field'
-import { isJsonRawMessageField, transportParityFieldLabel, XrayParityFormControl } from '../shared/xray-parity-form-control'
+import { isBooleanParityField, isJsonRawMessageField } from '../../lib/xray-parity-field'
+import { transportParityFieldLabel, XrayParityFormControl } from '../shared/xray-parity-form-control'
 import { XrayStreamFinalmaskInboundAccordion } from '@/entities/core-config'
-import { pruneSockoptObject, XrayStreamSockoptInboundAccordion } from '../shared/xray-stream-sockopt-editor'
+import { XrayStreamSockoptInboundAccordion } from '../shared/xray-stream-sockopt-editor'
+import { replaceInboundSockopt } from '../../lib/xray-stream-sockopt'
 import { InboundFallbacksEditor } from './inbound-fallbacks-editor'
+import { HysteriaInboundSettings } from './hysteria-inbound-settings'
+import { XhttpInboundSettings } from './xhttp-inbound-settings'
 import { InboundSniffingFields } from './inbound-sniffing-fields'
-import { parseSniffingDestOverride } from '../../lib/xray-inbound-sniffing'
 import { MasqueSettingsFields } from './masque-settings-fields'
 import { RealityScanDialog } from './reality-scan-dialog'
 import { RealityPresetModeSelector } from './reality-preset-mode-selector'
@@ -34,6 +36,7 @@ import { WireguardInboundFields } from './wireguard-inbound-fields'
 import { XdriveSettingsFields } from './xdrive-settings-fields'
 import { useSectionHeaderAddPulseEffect, type SectionHeaderAddPulse } from '../../model/use-section-header-add-pulse'
 import { useXrayPersistModifyGuard } from '../../model/use-xray-persist-modify-guard'
+import { commitEditedInbound, commitNewInbound, replaceProfileInbound } from '../../model/xray-inbound-commit'
 import {
   createInboundDialogSchema,
   INBOUND_FORM_FIELD_SEC_MLDSA65_SEED,
@@ -45,17 +48,13 @@ import {
   getInboundSecuritySelectOptions,
   getInboundTransportSelectOptions,
   inboundTransportHasDedicatedForm,
-  kitBuildsInboundTransport,
-  transportCompatibleWithReality,
 } from '../../lib/inbound-form-options'
-import { masqueInboundTlsSecurity } from '../../lib/masque-fields'
 import { profileDuplicateTagMessage, profileTagHasDuplicateUsage } from '../../lib/profile-tag-uniqueness'
 import { remapIndexAfterArrayMove } from '../../lib/remap-index-after-move'
 import { normalizeTunnelNetworkForKit } from '../../lib/sanitize-inbound'
 import { streamFieldIssuesForInbound, type StreamFieldIssue } from '../../lib/stream-form-fields'
 import {
   classifyWireguardAddresses,
-  normalizeWireguardInboundForCommit,
   parseWireguardInboundPort,
   wireguardInboundAddresses,
   wireguardInboundFormTexts,
@@ -77,7 +76,6 @@ import {
   generateShadowsocksPassword,
   generateVlessEncryption,
   parseVlessEncryptionMethodTokenFromString,
-  SHADOWSOCKS_ENCRYPTION_METHODS,
   VLESS_ENCRYPTION_METHODS,
   vlessInboundEncryptionMethodForForm,
   vlessInboundEncryptionRawForForm,
@@ -85,21 +83,54 @@ import {
 } from '@/entities/core-config'
 import { mldsa65PairMatches, validateMldsa65Seed, validateMldsa65Verify } from '@/entities/core-config'
 import { isPlainRecord } from '@/shared/lib/is-plain-record'
-import { applyInboundEditorCreationDefaults, hasUserPassAccountsProtocol, isHttpInboundProtocol, isMixedLikeInboundProtocol,
+import { hasUserPassAccountsProtocol, isHttpInboundProtocol, isMixedLikeInboundProtocol,
   isWireguardInboundProtocol, stripHysteriaInboundAuth } from '../../lib/xray-inbound-defaults'
-import { hysteriaSalamanderSettingsForForm } from '../../lib/xray-inbound-salamander'
 import {
   applyInboundTransportPatch,
   applyPartialInbound,
   buildHysteriaInboundPatch,
-  buildTunnelInboundPatch,
   mergeTlsEchPatch,
   replaceInboundFinalmask,
   shouldPersistInboundListen,
   type HysteriaServerPatch,
   type TlsEchFormPatch,
-  type TunnelPatchFields,
 } from '../../lib/xray-inbound-draft'
+import {
+  buildInboundFormSnapshot,
+  CORE_EDITOR_SHADOWSOCKS_ENCRYPTION_METHODS,
+  REALITY_XVER_FIELD,
+  getInboundSecurityFieldDefinition,
+  getInboundSecurityFieldOrder,
+  getInboundSecurityRecord,
+  getInboundTransportRecord,
+  isDisallowedShadowsocksMethod,
+  listenAddressForForm,
+  securityFieldName,
+  shadowsocksMethodFormValue,
+  shadowsocksNetworkFormValue,
+  shadowsocksPasswordFormValue,
+  transportFieldName,
+  vlessInboundFlowForForm,
+  type InboundDialogFormValues,
+  type InboundFormCapabilities,
+} from '../../lib/xray-inbound-form-projection'
+import {
+  buildTunnelInboundPatch,
+  isTunnelInboundProtocol,
+  readTunnelPortMapRowsFromInbound,
+  tunnelAddressForForm,
+  tunnelFollowRedirectForForm,
+  tunnelNetworkSelectValue,
+  tunnelTargetPortForForm,
+  type TunnelPatchFields,
+} from '../../lib/xray-inbound-tunnel'
+import {
+  rebuildInboundProtocol,
+  rebuildInboundSecurity,
+  rebuildInboundTransport,
+  type EditableInboundSecurity,
+  type InboundCommitFields,
+} from '../../lib/xray-inbound-transitions'
 import {
   buildXhttpMetadataPatch,
   getTransportMetaValue,
@@ -108,11 +139,12 @@ import {
   normalizeTransportMetaKey,
   readInboundTransportField,
   resolveTransportMetaKey,
+  xhttpDefaultPaddingBytes,
 } from '../../lib/xray-inbound-xhttp'
 import { arrayMove } from '@dnd-kit/sortable'
 import { zodResolver } from '@hookform/resolvers/zod'
 import type { Fallback, Inbound, InboundPort, Profile, Security, ShadowsocksMethod, Transport, XrayGeneratedFormField } from '@waylane/xray-config-kit'
-import { createDefaultInbound, createDefaultInboundForProtocol, getInboundFieldVisibility, getInboundFormCapabilities } from '@waylane/xray-config-kit'
+import { createDefaultInbound, getInboundFieldVisibility, getInboundFormCapabilities } from '@waylane/xray-config-kit'
 import type { ColumnDef } from '@tanstack/react-table'
 import type { TFunction } from 'i18next'
 import { Cable, Copy, Dices, KeyRound, Pencil, Plus, Shield, Trash2 } from 'lucide-react'
@@ -122,23 +154,9 @@ import { useForm, type ControllerFieldState, type ControllerRenderProps, type Re
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-function replaceInbound(profile: Profile, index: number, inbound: Inbound): Profile {
-  const next = [...profile.inbounds]
-  next[index] = inbound
-  return { ...profile, inbounds: next }
-}
-
 function removeInbound(profile: Profile, index: number): Profile {
   return { ...profile, inbounds: profile.inbounds.filter((_: Inbound, i: number) => i !== index) }
 }
-
-function listenAddressForForm(listen: string | undefined): string {
-  return shouldPersistInboundListen(listen) ? listen!.trim() : ''
-}
-
-const SECURITY_FIELD_PREFIX = 'sec_'
-const TRANSPORT_FIELD_PREFIX = 'tr_'
-const REALITY_XVER_FIELD: XrayGeneratedFormField = { json: 'xver', go: 'Xver', type: 'uint64' }
 
 /** Inbound TLS booleans: shown in a 2-column grid after fallback rules (see xray-config-kit `securityFieldOrderByType.tls`). */
 const INBOUND_TLS_BOOLEAN_GRID_KEYS = new Set<string>(['allowInsecure', 'enableSessionResumption', 'disableSystemRoot', 'rejectUnknownSni'])
@@ -146,10 +164,6 @@ const INBOUND_TLS_BOOLEAN_GRID_KEYS = new Set<string>(['allowInsecure', 'enableS
 /** Matches outbound DNS-rules / fallback sub-accordion chrome. */
 const INBOUND_SECURITY_SUBACCORDION_ITEM_CLASS = 'rounded-sm border px-4 [&_[data-state=closed]]:no-underline [&_[data-state=open]]:no-underline'
 const INBOUND_SECURITY_ACTION_GRID_ITEM_CLASS = 'flex w-full min-w-0 self-end'
-
-function securityFieldName(jsonKey: string): string {
-  return `${SECURITY_FIELD_PREFIX}${jsonKey}`
-}
 
 /** Plain English only — Xray REALITY / TLS / ECH field hints (not i18n). */
 const INBOUND_SECURITY_PARITY_PLACEHOLDER: Readonly<Record<string, string>> = {
@@ -193,13 +207,6 @@ function inboundTransportParityPlaceholder(jsonKey: string): string | undefined 
   return INBOUND_TRANSPORT_PARITY_PLACEHOLDER[jsonKey]
 }
 
-function transportFieldName(jsonKey: string): string {
-  return `${TRANSPORT_FIELD_PREFIX}${jsonKey}`
-}
-
-// Predefined sessionIDTable aliases recognized by Xray 26.6.22+.
-const SESSION_ID_TABLE_PRESETS = ['ALPHABET', 'Alphabet', 'BASE36', 'Base62', 'HEX', 'alphabet', 'base36', 'hex', 'number']
-
 /** Reality UI: show Mldsa65Verify, then Mldsa65Seed, then SpiderX (was SpiderX, Mldsa65Seed, Mldsa65Verify). */
 function reorderRealitySecurityFieldOrder(order: readonly string[]): string[] {
   const spider = 'spiderX'
@@ -213,28 +220,6 @@ function reorderRealitySecurityFieldOrder(order: readonly string[]): string[] {
   const insertAt = Math.min(iSp, iSe, iVe)
   next.splice(insertAt, 0, verify, seed, spider)
   return next
-}
-
-function getInboundTransportRecord(inbound: Inbound): Record<string, unknown> | null {
-  if (!('transport' in inbound) || !inbound.transport) return null
-  return inbound.transport as unknown as Record<string, unknown>
-}
-
-function getInboundSecurityRecord(inbound: Inbound): Record<string, unknown> | null {
-  if (!('security' in inbound) || inbound.security?.type === 'none') return null
-  return inbound.security as unknown as Record<string, unknown>
-}
-
-type InboundFormCapabilities = ReturnType<typeof getInboundFormCapabilities>
-
-function getInboundSecurityFieldOrder(caps: InboundFormCapabilities, securityType: string): readonly string[] {
-  const order = caps.securityFieldOrderByType[securityType] ?? []
-  if (securityType !== 'reality' || order.includes('xver')) return order
-  return ['xver', ...order]
-}
-
-function getInboundSecurityFieldDefinition(caps: InboundFormCapabilities, securityType: string, key: string): XrayGeneratedFormField | undefined {
-  return caps.securityFieldDefinitions[securityType]?.[key] ?? (securityType === 'reality' && key === 'xver' ? REALITY_XVER_FIELD : undefined)
 }
 
 const VLESS_INBOUND_FLOW_VALUES = ['xtls-rprx-vision'] as const
@@ -356,15 +341,6 @@ function isTcpHttpObfuscationEnabled(raw: unknown): boolean {
   }
 }
 
-function kitArgsPreservingListenPort(inbound: Inbound): { tag: string; listen?: string; port?: InboundPort } {
-  const args: { tag: string; listen?: string; port?: InboundPort } = { tag: inbound.tag ?? '' }
-  if ('port' in inbound && inbound.port !== undefined) args.port = inbound.port
-  if ('listen' in inbound && shouldPersistInboundListen(inbound.listen)) {
-    args.listen = inbound.listen
-  }
-  return args
-}
-
 function formatInboundPort(ib: Inbound): string {
   if (!('port' in ib) || ib.port === undefined) return '—'
   return typeof ib.port === 'object' ? JSON.stringify(ib.port) : String(ib.port)
@@ -376,10 +352,6 @@ function inboundSearchHaystack(ib: Inbound): string {
 }
 
 /** Tunnel inbound (formerly `dokodemo-door`). */
-function isTunnelInboundProtocol(protocol: string): boolean {
-  return protocol === 'tunnel' || protocol === 'dokodemo-door'
-}
-
 function userPassAccountsForUi(inbound: Inbound): Array<{ user: string; pass: string }> {
   if (!hasUserPassAccountsProtocol(inbound.protocol)) return []
   const raw = (inbound as { accounts?: unknown }).accounts
@@ -426,92 +398,6 @@ function stringListFromUnknown(value: unknown): string[] {
 function formatInboundProtocolForUi(protocol: string, tt: TFunction): string {
   if (protocol === 'dokodemo-door') return tt('coreEditor.inbound.protocolDokodemoDoor', { defaultValue: 'dokodemo-door (legacy)' })
   return protocol
-}
-
-function tunnelLegacySettingsRecord(inbound: Inbound): Record<string, unknown> {
-  const s = (inbound as Record<string, unknown>).settings
-  return s !== null && typeof s === 'object' && !Array.isArray(s) ? (s as Record<string, unknown>) : {}
-}
-
-/** Kit canonical field `address` (Xray imports `settings.address`). */
-function tunnelAddressForForm(inbound: Inbound): string {
-  const r = inbound as Record<string, unknown>
-  if (typeof r.address === 'string') {
-    return r.address.trim()
-  }
-  const s = tunnelLegacySettingsRecord(inbound)
-  const v = s.rewriteAddress ?? s.address
-  if (typeof v === 'string') {
-    return v.trim()
-  }
-  return v != null ? String(v) : ''
-}
-
-/** Kit canonical field `targetPort` (Xray imports `settings.port`). */
-function tunnelTargetPortForForm(inbound: Inbound): string {
-  const r = inbound as Record<string, unknown>
-  const tp = r.targetPort
-  if (tp !== undefined && tp !== null && tp !== '') return String(tp)
-  const s = tunnelLegacySettingsRecord(inbound)
-  const v = s.rewritePort ?? s.port
-  if (v === undefined || v === null || v === '') return ''
-  return String(v)
-}
-
-/** Kit canonical field `network` (tcp | udp | tcp,udp). */
-function tunnelNetworkSelectValue(inbound: Inbound): string {
-  const r = inbound as Record<string, unknown>
-  const top = r.network
-  if (typeof top === 'string') return normalizeTunnelNetworkForKit(top)
-  const s = tunnelLegacySettingsRecord(inbound)
-  const fromLegacy = s.network ?? s.allowedNetwork
-  if (typeof fromLegacy === 'string') return normalizeTunnelNetworkForKit(fromLegacy)
-  return normalizeTunnelNetworkForKit(undefined)
-}
-
-function tunnelFollowRedirectForForm(inbound: Inbound): string {
-  const r = inbound as Record<string, unknown>
-  if (typeof r.followRedirect === 'boolean') return r.followRedirect ? 'true' : 'false'
-  const s = tunnelLegacySettingsRecord(inbound)
-  return s.followRedirect === true || s.followRedirect === 'true' ? 'true' : 'false'
-}
-
-function stringPortMap(source: Record<string, unknown>): Record<string, string> {
-  const result: Record<string, string> = {}
-  for (const [key, value] of Object.entries(source)) result[key] = value != null ? String(value) : ''
-  return result
-}
-
-function rawTunnelPortMap(raw: unknown): Record<string, unknown> | null {
-  if (!Array.isArray(raw)) return null
-  for (const patch of raw) {
-    if (isPlainRecord(patch) && patch.path === '/settings/portMap' && isPlainRecord(patch.value)) return patch.value
-  }
-  return null
-}
-
-/** Reads kit `portMap` first; falls back to legacy raw patch or `settings.portMap` until sanitize runs. */
-function tunnelPortMapFromInbound(inbound: Inbound): Record<string, string> | null {
-  const { portMap, raw } = inbound as Record<string, unknown>
-  const rawPortMap = isPlainRecord(portMap) ? null : rawTunnelPortMap(raw)
-  if (rawPortMap) return stringPortMap(rawPortMap)
-  const source = isPlainRecord(portMap) ? portMap : tunnelLegacySettingsRecord(inbound).portMap
-  if (!isPlainRecord(source)) return null
-  const normalized = stringPortMap(source)
-  return Object.keys(normalized).length ? normalized : null
-}
-
-function readTunnelPortMapRowsFromInbound(inbound: Inbound): { listenPort: string; target: string }[] {
-  const pm = tunnelPortMapFromInbound(inbound)
-  if (!pm) return []
-  return Object.entries(pm)
-    .sort((a, b) => {
-      const na = Number.parseInt(a[0], 10)
-      const nb = Number.parseInt(b[0], 10)
-      if (Number.isFinite(na) && Number.isFinite(nb)) return na - nb
-      return a[0].localeCompare(b[0])
-    })
-    .map(([listenPort, target]) => ({ listenPort, target: target != null ? String(target) : '' }))
 }
 
 function cloneInbound(inbound: Inbound): Inbound {
@@ -582,19 +468,6 @@ function generatePassword(length: number = 24): string {
   return arr.join('')
 }
 
-function vlessInboundFlowForForm(row: Inbound): string {
-  if (row.protocol !== 'vless') return ''
-  const r = row as Record<string, unknown>
-  const top = r.flow
-  if (typeof top === 'string') return top.trim()
-  const s = r.settings
-  if (s && typeof s === 'object' && !Array.isArray(s)) {
-    const f = (s as Record<string, unknown>).flow
-    if (typeof f === 'string') return f.trim()
-  }
-  return ''
-}
-
 function syncVlessFieldsFromInboundForm(form: { setValue: (n: string, v: string) => void }, row: Inbound) {
   if (row.protocol !== 'vless') return
   form.setValue('encryption', vlessInboundEncryptionRawForForm(row as { protocol: string; encryption?: string }) || 'none')
@@ -603,112 +476,10 @@ function syncVlessFieldsFromInboundForm(form: { setValue: (n: string, v: string)
   form.setValue('vlessFlow', vlessInboundFlowForForm(row))
 }
 
-function inboundSupportsFallbacksModel(next: Inbound): boolean {
-  return 'transport' in next && next.transport?.type === 'tcp'
-}
-
-function mergeVlessInboundStreamFields(prev: Inbound, next: Inbound): Inbound {
-  if (prev.protocol !== 'vless' || next.protocol !== 'vless') return next
-  const p = prev as { encryption?: string; decryption?: string; flow?: string; fallbacks?: Fallback[] }
-  const merged = { ...next } as { encryption?: string; decryption?: string; flow?: string; fallbacks?: Fallback[] }
-  if (p.encryption !== undefined) merged.encryption = p.encryption
-  if (p.decryption !== undefined) merged.decryption = p.decryption
-  if (p.flow !== undefined) merged.flow = p.flow
-  if (p.fallbacks !== undefined && p.fallbacks.length > 0 && inboundSupportsFallbacksModel(next)) {
-    merged.fallbacks = p.fallbacks
-  }
-  return merged as Inbound
-}
-
-function mergeTrojanInboundStreamFields(prev: Inbound, next: Inbound): Inbound {
-  if (prev.protocol !== 'trojan' || next.protocol !== 'trojan') return next
-  const p = prev as { fallbacks?: Fallback[] }
-  const merged = { ...next } as { fallbacks?: Fallback[] }
-  if (p.fallbacks !== undefined && p.fallbacks.length > 0 && inboundSupportsFallbacksModel(next)) {
-    merged.fallbacks = p.fallbacks
-  }
-  return merged as Inbound
-}
-
-function isDisallowedShadowsocksMethod(method: string): boolean {
-  return method.startsWith('x') || method === '2022-blake3-chacha20-poly1305'
-}
-
-const CORE_EDITOR_SHADOWSOCKS_ENCRYPTION_METHODS = SHADOWSOCKS_ENCRYPTION_METHODS.filter(method => !isDisallowedShadowsocksMethod(method.value))
-
-function shadowsocksMethodFormValue(row: Inbound): string {
-  if (row.protocol !== 'shadowsocks') return CORE_EDITOR_SHADOWSOCKS_ENCRYPTION_METHODS[0].value
-  const m = 'method' in row ? row.method : undefined
-  if (m === undefined || String(m).trim() === '') return CORE_EDITOR_SHADOWSOCKS_ENCRYPTION_METHODS[0].value
-  const method = String(m)
-  return isDisallowedShadowsocksMethod(method) ? CORE_EDITOR_SHADOWSOCKS_ENCRYPTION_METHODS[0].value : method
-}
-
-function shadowsocksPasswordFormValue(row: Inbound): string {
-  if (row.protocol !== 'shadowsocks') return ''
-  if (!canGenerateShadowsocksPassword(shadowsocksMethodFormValue(row))) return ''
-  const p = 'password' in row ? row.password : undefined
-  return p === undefined || p === null ? '' : String(p)
-}
-
-/** Kit / Xray parity: top-level `network` (tcp | udp | tcp,udp), same normalization as tunnel. */
-function shadowsocksNetworkFormValue(row: Inbound): 'tcp' | 'udp' | 'tcp,udp' {
-  if (row.protocol !== 'shadowsocks') return 'tcp,udp'
-  const r = row as Record<string, unknown>
-  const nw = r.network
-  if (Array.isArray(nw)) {
-    const parts = nw.map(v => String(v).trim().toLowerCase()).filter(Boolean)
-    if (parts.includes('tcp') && parts.includes('udp')) return 'tcp,udp'
-    if (parts.includes('udp') && !parts.includes('tcp')) return 'udp'
-    if (parts.includes('tcp')) return 'tcp'
-    return 'tcp,udp'
-  }
-  return normalizeTunnelNetworkForKit(nw)
-}
-
-function mergeShadowsocksInboundStreamFields(prev: Inbound, next: Inbound): Inbound {
-  if (prev.protocol !== 'shadowsocks' || next.protocol !== 'shadowsocks') return next
-  const p = prev as { method?: string; password?: string; network?: string | string[] }
-  const merged = { ...next } as { method?: string; password?: string; network?: string | string[] }
-  if (p.method !== undefined) merged.method = p.method
-  if (p.password !== undefined && canGenerateShadowsocksPassword(merged.method ?? '')) merged.password = p.password
-  if (p.network !== undefined) merged.network = p.network
-  return merged as Inbound
-}
-
-function mergeSecurityAcrossRebuild(prev: Inbound, next: Inbound): Inbound {
-  if (!('security' in prev) || !prev.security || !('security' in next) || !next.security) return next
-  if (prev.security.type !== next.security.type) return next
-  return { ...next, security: prev.security } as Inbound
-}
-
-function mergeTransportAcrossRebuild(prev: Inbound, next: Inbound): Inbound {
-  if (!('transport' in prev) || !prev.transport || !('transport' in next) || !next.transport) return next
-  if (prev.transport.type !== next.transport.type) return next
-  return { ...next, transport: prev.transport } as Inbound
-}
-
-function mergeStreamAdvancedAcrossRebuild(prev: Inbound, next: Inbound): Inbound {
-  if (next.protocol === 'unmanaged' || next.protocol === 'tun') return next
-  const streamAdvanced = (prev as { streamAdvanced?: unknown }).streamAdvanced
-  if (!streamAdvanced || typeof streamAdvanced !== 'object' || Array.isArray(streamAdvanced)) return next
-  return { ...next, streamAdvanced } as Inbound
-}
-
-function mergeClientsAcrossRebuild(prev: Inbound, next: Inbound): Inbound {
-  if (prev.protocol !== next.protocol) return next
-  if (!('clients' in prev) || !('clients' in next)) return next
-  const clients = (prev as { clients?: unknown }).clients
-  if (!Array.isArray(clients)) return next
-  return { ...next, clients } as Inbound
-}
-
 /** Grid for tunnel `portMap` editor rows (index, local port, remote target, actions). */
 const TUNNEL_PORT_MAP_ROW_GRID = 'sm:grid sm:grid-cols-[2.5rem_minmax(6rem,8.5rem)_minmax(0,1fr)_2.5rem] sm:items-center sm:gap-x-2'
 
 type DialogMode = 'add' | 'edit'
-type InboundDialogFormValues = Record<string, string>
-
 interface XrayInboundsSectionProps {
   headerAddPulse?: SectionHeaderAddPulse
   headerAddEpoch?: number
@@ -716,230 +487,18 @@ interface XrayInboundsSectionProps {
 
 type InboundForm = ReturnType<typeof useForm<InboundDialogFormValues>>
 
-function inboundSniffingFormValues(row: Inbound) {
-  const value = 'sniffing' in row ? row.sniffing : null
-  const sniff = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
+function readInboundWireguardFields(form: InboundForm) {
+  return { mtu: form.getValues('wgMtu') ?? '', reserved: form.getValues('wgReserved') ?? '' }
+}
+
+function readInboundCommitFields(form: InboundForm): InboundCommitFields {
+  const values = form.getValues()
   return {
-    sniffingEnabled: sniff?.enabled ? 'true' : 'false',
-    sniffingDestOverride: JSON.stringify(parseSniffingDestOverride(sniff?.destOverride)),
-    sniffingMetadataOnly: sniff?.metadataOnly ? 'true' : 'false',
-    sniffingRouteOnly: sniff?.routeOnly ? 'true' : 'false',
+    security: values.security,
+    transport: values.transport as Transport['type'] | undefined,
+    wireguard: readInboundWireguardFields(form),
+    vless: { encryption: values.encryption ?? '', decryption: values.decryption ?? '', flow: values.vlessFlow ?? '' },
   }
-}
-
-function inboundTunnelFormValues(row: Inbound) {
-  if (!isTunnelInboundProtocol(row.protocol)) {
-    return {
-      tunnelRewriteAddress: '',
-      tunnelRewritePort: '',
-      tunnelAllowedNetwork: 'tcp,udp',
-      tunnelFollowRedirect: 'true',
-    }
-  }
-  return {
-    tunnelRewriteAddress: tunnelAddressForForm(row),
-    tunnelRewritePort: tunnelTargetPortForForm(row),
-    tunnelAllowedNetwork: tunnelNetworkSelectValue(row),
-    tunnelFollowRedirect: tunnelFollowRedirectForForm(row),
-  }
-}
-
-function inboundMasqueradeFormValues(row: Inbound) {
-  const transport = row.protocol === 'hysteria' && row.transport.type === 'hysteria' ? row.transport : null
-  const masquerade = transport?.masquerade
-  const headers = masquerade?.headers
-  return {
-    hysteriaUdpIdleTimeout: transport?.udpIdleTimeout !== undefined ? String(transport.udpIdleTimeout) : '',
-    hysteriaMasqueradeType: masquerade?.type ? String(masquerade.type) : '__none',
-    hysteriaMasqueradeDir: typeof masquerade?.dir === 'string' ? masquerade.dir : '',
-    hysteriaMasqueradeUrl: typeof masquerade?.url === 'string' ? masquerade.url : '',
-    hysteriaMasqueradeRewriteHost: masquerade?.rewriteHost ? 'true' : 'false',
-    hysteriaMasqueradeInsecure: masquerade?.insecure ? 'true' : 'false',
-    hysteriaMasqueradeContent: typeof masquerade?.content === 'string' ? masquerade.content : '',
-    hysteriaMasqueradeHeaders: headers && typeof headers === 'object' ? JSON.stringify(headers, null, 2) : '',
-    hysteriaMasqueradeStatusCode: typeof masquerade?.statusCode === 'number' ? String(masquerade.statusCode) : '',
-  }
-}
-
-function inboundSalamanderFormValues(row: Inbound) {
-  const salamander = hysteriaSalamanderSettingsForForm(row)
-  return {
-    hysteriaObfsEnabled: salamander.password ? 'true' : 'false',
-    hysteriaObfsPassword: salamander.password,
-    hysteriaObfsPacketSize: salamander.packetSize,
-  }
-}
-
-function inboundBasicFormValues(row: Inbound, mode: 'manual' | 'preset') {
-  return {
-    protocol: row.protocol,
-    tag: row.tag,
-    listen: listenAddressForForm('listen' in row ? row.listen : undefined),
-    port: 'port' in row && row.port !== undefined ? String(row.port) : '',
-    vlessEncryptionMethod: vlessInboundEncryptionMethodForForm(row),
-    encryption: vlessInboundEncryptionRawForForm(row) || 'none',
-    decryption: 'decryption' in row ? (row.decryption ?? '') : '',
-    vlessFlow: vlessInboundFlowForForm(row),
-    shadowsocksMethod: shadowsocksMethodFormValue(row),
-    shadowsocksPassword: shadowsocksPasswordFormValue(row),
-    shadowsocksNetwork: shadowsocksNetworkFormValue(row),
-    transport: 'transport' in row && row.transport ? row.transport.type : 'tcp',
-    security: row.protocol === 'hysteria' ? 'tls' : 'security' in row && row.security ? row.security.type : 'none',
-    realityKeyMode: mode,
-  }
-}
-
-function inboundTunFormValues(row: Inbound) {
-  const value = row.protocol === 'tun' ? row as { name?: unknown; mtu?: unknown } : undefined
-  return {
-    tunName: typeof value?.name === 'string' ? String(value.name) : '',
-    tunMtu: typeof value?.mtu === 'number' ? String(value.mtu) : '',
-  }
-}
-
-function inboundWireguardFormValues(row: Inbound, form: InboundForm, sameRow: boolean) {
-  const current = sameRow ? { mtu: form.getValues('wgMtu') ?? '', reserved: form.getValues('wgReserved') ?? '' } : undefined
-  const texts = wireguardInboundFormTexts(row, current)
-  const secretKey = row.protocol === 'wireguard' ? (row as { secretKey?: unknown }).secretKey : undefined
-  return {
-    wgSecretKey: typeof secretKey === 'string' ? String(secretKey) : '',
-    wgMtu: texts.mtu,
-    wgReserved: texts.reserved,
-  }
-}
-
-function hydrateSecurityFormFields(next: Partial<InboundDialogFormValues>, row: Inbound, caps: InboundFormCapabilities): void {
-  const security = getInboundSecurityRecord(row)
-  const type = security?.type
-  if (!security || typeof type !== 'string') return
-  for (const key of getInboundSecurityFieldOrder(caps, type)) {
-    const def = getInboundSecurityFieldDefinition(caps, type, key)
-    if (def) next[securityFieldName(key)] = outboundSettingToString(security[key], def)
-  }
-  if (type !== 'tls' || !security.echSockopt) return
-  const ech = security.echSockopt as Record<string, unknown>
-  const values = { echServerKeys: ech.serverKeys, echConfigList: ech.configList, echForceQuery: ech.forceQuery }
-  for (const [key, value] of Object.entries(values)) {
-    if (typeof value === 'string') next[securityFieldName(key)] = value
-  }
-}
-
-type TransportHydration = {
-  mode: DialogMode
-  form: InboundForm
-  caps: InboundFormCapabilities
-}
-
-function hydrateTransportFormFields(next: Partial<InboundDialogFormValues>, row: Inbound, context: TransportHydration): void {
-  const type = 'transport' in row && row.transport ? row.transport.type : null
-  if (!type) return
-  const { caps, form, mode } = context
-  for (const key of caps.transportSettingsFieldOrderByType[type] ?? []) {
-    const def = caps.transportSettingsFieldDefinitions[type]?.[key]
-    if (!def) continue
-    const name = transportFieldName(key)
-    if (mode === 'add' && isJsonRawMessageField(def)) {
-      const current = form.getValues(name)
-      next[name] = typeof current === 'string' && current.trim() !== '' ? current : ''
-    } else {
-      next[name] = outboundSettingToString(readInboundTransportField(getInboundTransportRecord(row), type, key), def)
-    }
-  }
-}
-
-function buildInboundFormSnapshot(
-  row: Inbound, context: TransportHydration, sameRow: boolean, realityMode: 'manual' | 'preset',
-): Partial<InboundDialogFormValues> {
-  const next: Partial<InboundDialogFormValues> = {
-    ...inboundBasicFormValues(row, realityMode),
-    ...inboundMasqueradeFormValues(row),
-    ...inboundSalamanderFormValues(row),
-    ...inboundSniffingFormValues(row),
-    ...inboundTunFormValues(row),
-    ...inboundWireguardFormValues(row, context.form, sameRow),
-    ...inboundTunnelFormValues(row),
-  }
-  hydrateSecurityFormFields(next, row, context.caps)
-  hydrateTransportFormFields(next, row, context)
-  return next
-}
-
-function inboundCommitWireguard(inbound: Inbound, form: InboundForm): Inbound {
-  return normalizeWireguardInboundForCommit(inbound, {
-    mtu: form.getValues('wgMtu') ?? '',
-    reserved: form.getValues('wgReserved') ?? '',
-  })
-}
-
-function applyCommitSecurityChoice(inbound: Inbound, form: InboundForm): Inbound {
-  if ('security' in inbound && inbound.security && form.getValues('security') === 'none') {
-    return { ...inbound, security: { type: 'none' } } as unknown as Inbound
-  }
-  return inbound
-}
-
-function buildTransportReplacement(inbound: Inbound, transport: Transport['type']): Inbound | null {
-  const args = { ...kitArgsPreservingListenPort(inbound), transport, clientDefaults: 'empty' as const }
-  const type = 'security' in inbound ? inbound.security?.type : undefined
-  const tls = type === 'tls' ? 'tls' as const : 'none' as const
-  const security = type === 'reality' ? 'reality' as const : tls
-  switch (inbound.protocol) {
-    case 'vmess':
-      return createDefaultInbound({ ...args, protocol: 'vmess', security: tls })
-    case 'vless':
-      return createDefaultInbound({ ...args, protocol: 'vless', security })
-    case 'trojan':
-      return createDefaultInbound({ ...args, protocol: 'trojan', security })
-    case 'shadowsocks':
-      return createDefaultInbound({ ...args, protocol: 'shadowsocks', security: tls })
-    default:
-      return null
-  }
-}
-
-function retainInboundProtocolFields(original: Inbound, rebuilt: Inbound): Inbound {
-  if (original.protocol === 'vless' && rebuilt.protocol === 'vless') {
-    return mergeVlessInboundStreamFields(original, rebuilt)
-  }
-  if (original.protocol === 'trojan' && rebuilt.protocol === 'trojan') {
-    return mergeTrojanInboundStreamFields(original, rebuilt)
-  }
-  if (original.protocol === 'shadowsocks' && rebuilt.protocol === 'shadowsocks') {
-    return mergeShadowsocksInboundStreamFields(original, rebuilt)
-  }
-  return rebuilt
-}
-
-function applyCommitTransportChoice(inbound: Inbound, form: InboundForm): Inbound {
-  const selected = form.getValues('transport') as Transport['type'] | undefined
-  if (!('transport' in inbound) || !inbound.transport || !selected || selected === inbound.transport.type) return inbound
-  const rebuilt = buildTransportReplacement(inbound, selected)
-  if (!rebuilt) return inbound
-  const withProtocol = retainInboundProtocolFields(inbound, rebuilt)
-  const withSecurity = mergeSecurityAcrossRebuild(inbound, withProtocol)
-  const withAdvanced = mergeStreamAdvancedAcrossRebuild(inbound, withSecurity)
-  return mergeClientsAcrossRebuild(inbound, withAdvanced)
-}
-
-function applyCommitVlessFields(inbound: Inbound, form: InboundForm): Inbound {
-  if (inbound.protocol !== 'vless') return inbound
-  const rawEncryption = form.getValues('encryption') ?? ''
-  const rawDecryption = form.getValues('decryption') ?? ''
-  const flow = (form.getValues('vlessFlow') ?? '').trim()
-  const next = { ...inbound } as { encryption?: string; decryption?: string; flow?: string }
-  next.encryption = rawEncryption.trim() === '' ? 'none' : rawEncryption
-  if (rawDecryption.trim() === '') delete next.decryption
-  else next.decryption = rawDecryption
-  if (flow === '') delete next.flow
-  else next.flow = flow
-  return next as Inbound
-}
-
-function prepareInboundModification(inbound: Inbound, form: InboundForm): Inbound {
-  const normalized = inboundCommitWireguard(inbound, form)
-  const secured = applyCommitSecurityChoice(normalized, form)
-  const rebuilt = applyCommitTransportChoice(secured, form)
-  return applyCommitVlessFields(rebuilt, form)
 }
 
 function realityCommitFieldNames(form: InboundForm): readonly string[] {
@@ -1263,13 +822,13 @@ function useInboundPatchActions(input: UseInboundPatchActionsInput) {
   const patchInboundRef = useRef<((patch: Partial<Inbound>) => void) | undefined>(undefined)
   const replaceEffectiveInbound = (next: Inbound) => {
     if (draftInbound !== null) setDraftInbound(next)
-    else updateXrayProfile(p => replaceInbound(p, selected, next))
+    else updateXrayProfile(p => replaceProfileInbound(p, selected, next))
   }
   const patchInbound = (patch: Partial<Inbound>) => {
     if (!inbound || inbound.protocol === 'unmanaged') return
     const merged = applyPartialInbound(inbound, patch)
     if (draftInbound !== null) setDraftInbound(merged)
-    else updateXrayProfile(p => replaceInbound(p, selected, merged))
+    else updateXrayProfile(p => replaceProfileInbound(p, selected, merged))
   }
   patchInboundRef.current = patchInbound
   return { patchInboundRef, replaceEffectiveInbound, patchInbound }
@@ -1474,7 +1033,8 @@ function hydrateFocusedInboundForm(input: UseHydrateInboundFormInput): void {
   const sameRow = formRowKeyRef.current === rowKey
   formRowKeyRef.current = rowKey
   const wgErrors = sameRow ? WIREGUARD_INBOUND_FORM_FIELDS.filter(name => form.getFieldState(name).error) : []
-  const next = buildInboundFormSnapshot(row, { mode: dialogMode, form, caps }, sameRow, realityPresetId ? 'preset' : 'manual')
+  const context = { mode: dialogMode, readDraftValue: (key: string) => form.getValues(key), caps }
+  const next = buildInboundFormSnapshot(row, context, sameRow, realityPresetId ? 'preset' : 'manual')
   form.reset(next, { keepErrors: false, keepTouched: false, keepDirty: false })
   if (wgErrors.length > 0) void form.trigger(wgErrors)
 }
@@ -1858,10 +1418,8 @@ function useMaintainXhttpMetadata(input: UseMaintainXhttpMetadataInput) {
   } = input
   useEffect(() => {
     if (inboundTransportType !== 'xhttp' || !xPaddingObfsEnabled) return
-    const paddingBytesCurrent = getTransportMetaValue(xhttpExtra, 'xpaddingbytes')
-    const hasPaddingBytes = paddingBytesCurrent !== undefined && String(paddingBytesCurrent).trim() !== '' && String(paddingBytesCurrent).trim() !== '0-0'
-    if (hasPaddingBytes) return
-    updateXhttpMeta('xpaddingbytes', '100-1000')
+    const defaultBytes = xhttpDefaultPaddingBytes(xhttpExtra)
+    if (defaultBytes !== undefined) updateXhttpMeta('xpaddingbytes', defaultBytes)
   }, [inboundTransportType, xPaddingObfsEnabled, xhttpExtra, xPaddingBytesKey, updateXhttpMeta])
   useEffect(() => {
     if (inboundTransportType !== 'xhttp' || !inboundTransport) return
@@ -2030,21 +1588,13 @@ function isInboundDraftInManagedReality({ form, t }: CreateCommitInboundDraftInp
   return true
 }
 
-async function commitNewInbound(input: CreateCommitInboundDraftInput): Promise<void> {
-  const { profile, draftInbound, form, assertNoPersistBlockingErrors, assertInboundCreateFields } = input
-  if (!profile || isInboundDraftInManagedReality(input)) return
-  if (!draftInbound || draftInbound.protocol === 'unmanaged' || !assertNoPersistBlockingErrors()) return
-  if (!(await assertInboundCreateFields(draftInbound))) return
-  const insertAt = profile.inbounds.length
-  const committed = inboundCommitWireguard(draftInbound, form)
-  if (!input.assertStreamFormsCommittable(committed)) return
-  input.updateXrayProfile(p => ({ ...p, inbounds: [...p.inbounds, committed] }))
-  input.setSelected(insertAt)
-  input.finalizeDetailClose()
-}
-
 function createCommitInboundDraft(input: CreateCommitInboundDraftInput) {
-  return { commitAddInbound: () => commitNewInbound(input) }
+  const commitAddInbound = () => commitNewInbound({
+    ...input,
+    isManagedReality: () => isInboundDraftInManagedReality(input),
+    readWireguard: () => readInboundWireguardFields(input.form),
+  })
+  return { commitAddInbound }
 }
 
 type CreateInboundEditGuardInput =
@@ -2093,31 +1643,21 @@ type CreateCommitInboundEditInput =
   Pick<ReturnType<typeof useWireguardCommitValidation>, 'validateWireguardInboundForCommit'>
 
 function createCommitInboundEdit(input: CreateCommitInboundEditInput) {
-  const {
-    assertInboundEditMode, assertMldsa65PairForCommit, assertStreamFormsCommittable, assertUniqueCommitTag, dialogMode,
-    finalizeDetailClose, form, inbound, selected, syncCommittedInboundFields,
-    updateXrayProfile, validateWireguardInboundForCommit,
-  } = input
-  const commitEditInbound = async () => {
-    if (dialogMode !== 'edit' || !inbound || !assertInboundEditMode() || !assertUniqueCommitTag()) return
-    if (!(await triggerInboundEditFields(inbound, form, assertMldsa65PairForCommit))) return
-    if (!validateWireguardInboundForCommit(inbound)) return
-    const next = prepareInboundModification(inbound, form)
-    if (!assertStreamFormsCommittable(next)) return
-    updateXrayProfile(p => replaceInbound(p, selected, next))
-    syncCommittedInboundFields(next)
-    finalizeDetailClose()
-  }
+  const commitEditInbound = () => commitEditedInbound({
+    ...input,
+    assertEditFields: inbound => triggerInboundEditFields(inbound, input.form, input.assertMldsa65PairForCommit),
+    readCommitFields: () => readInboundCommitFields(input.form),
+  })
   return { commitEditInbound }
 }
 
-type UseNormalizeVlessSecurityInput =
+type UseNormalizeHysteriaSecurityInput =
   Pick<ReturnType<typeof useInboundNavigationState>, 'detailOpen'> &
   Pick<ReturnType<typeof useInboundFormInstance>, 'form'> &
   Pick<ReturnType<typeof useEffectiveInboundSelection>, 'inbound'> &
   Pick<ReturnType<typeof useInboundPatchActions>, 'replaceEffectiveInbound'>
 
-function useNormalizeVlessSecurity(input: UseNormalizeVlessSecurityInput) {
+function useNormalizeHysteriaSecurity(input: UseNormalizeHysteriaSecurityInput) {
   const { detailOpen, form, inbound, replaceEffectiveInbound } = input
   // Hysteria requires TLS — upgrade legacy `none` when the inbound dialog is open.
   useEffect(() => {
@@ -2134,17 +1674,6 @@ type CreateInboundSocketOptionsInput =
   Pick<ReturnType<typeof useEffectiveInboundSelection>, 'inbound'> &
   Pick<ReturnType<typeof useInboundPatchActions>, 'replaceEffectiveInbound'> &
   Pick<ReturnType<typeof useInboundWorkspace>, 't'>
-
-function replaceInboundSockopt(inbound: Inbound, next: Record<string, unknown> | undefined): Inbound {
-  const row = { ...(inbound as Record<string, unknown>) }
-  const advanced = { ...(row.streamAdvanced as Record<string, unknown> | undefined) }
-  const pruned = next === undefined ? undefined : pruneSockoptObject(next)
-  if (pruned === undefined) delete advanced.sockopt
-  else advanced.sockopt = pruned
-  if (Object.keys(advanced).length === 0) delete row.streamAdvanced
-  else row.streamAdvanced = advanced
-  return row as Inbound
-}
 
 function createInboundSocketOptions({ inbound, replaceEffectiveInbound, t }: CreateInboundSocketOptionsInput) {
   function patchInboundSockopt(next: Record<string, unknown> | undefined) {
@@ -2602,7 +2131,7 @@ function useInboundPersistence(panels: ReturnType<typeof useInboundProtocolPanel
   const editGuard = createInboundEditGuard(context)
   const reconcile = createReconcileCommittedInbound(context)
   const edit = createCommitInboundEdit({ ...context, ...editGuard, ...reconcile })
-  useNormalizeVlessSecurity(context)
+  useNormalizeHysteriaSecurity(context)
   const socketOptions = createInboundSocketOptions(context)
   const packetMask = createInboundPacketMaskOptions(context)
   useNormalizeVlessFlow(context)
@@ -2709,10 +2238,8 @@ function syncProtocolResetFields(form: InboundForm, next: Inbound): void {
 }
 
 function replaceInboundProtocol(model: InboundEditorView, inbound: Inbound, value: string): void {
-  const protocol = value as Parameters<typeof createDefaultInboundForProtocol>[0]['protocol']
-  const next = applyInboundEditorCreationDefaults(
-    createDefaultInboundForProtocol({ protocol, ...kitArgsPreservingListenPort(inbound), clientDefaults: 'empty' }),
-  )
+  const protocol = value as Parameters<typeof rebuildInboundProtocol>[1]
+  const next = rebuildInboundProtocol(inbound, protocol)
   model.replaceEffectiveInbound(next)
   syncProtocolResetFields(model.form, next)
   model.setShadowsocksPasswordJustGenerated(false)
@@ -3097,15 +2624,6 @@ function InboundTransportHeading({ model }: InboundViewProps) {
   )
 }
 
-function rebuildInboundTransport(inbound: Inbound, type: Transport['type']): Inbound | null {
-  const rebuilt = buildTransportReplacement(inbound, type)
-  if (!rebuilt) return null
-  const retained = retainInboundProtocolFields(inbound, rebuilt)
-  const security = mergeSecurityAcrossRebuild(inbound, retained)
-  const advanced = mergeStreamAdvancedAcrossRebuild(inbound, security)
-  return mergeClientsAcrossRebuild(inbound, advanced)
-}
-
 type InboundEditorView = InboundViewProps['model']
 type StreamChoice = 'transport' | 'security'
 type StreamChoiceProps = {
@@ -3223,476 +2741,6 @@ function StreamProtocolTransportFields({ model }: InboundViewProps) {
         />
       )}
     </>
-  )
-}
-
-type HysteriaTextFieldProps = InboundViewProps & {
-  name: string
-  label: string
-  onValue: (value: string) => void
-  placeholder?: string
-  className?: string
-  inputClassName?: string
-  inputMode?: 'numeric'
-  rows?: number
-  password?: boolean
-  markInvalid?: boolean
-}
-
-type HysteriaTextControlProps = Omit<HysteriaTextFieldProps, 'model' | 'name' | 'onValue'> & {
-  value: string
-  onChange: (value: string) => void
-  invalid: boolean
-}
-
-function HysteriaTextInput({ rows, password, inputClassName, placeholder, inputMode, markInvalid, invalid, value, onChange }: HysteriaTextControlProps) {
-  const field = { dir: 'ltr', value: value ?? '', placeholder }
-  if (rows) return <Textarea {...field} rows={rows} className={inputClassName} onChange={event => onChange(event.target.value)} />
-  if (password) {
-    return <PasswordInput {...field} autoComplete="new-password" className="h-10" onChange={event => onChange(event.target.value)} />
-  }
-  return <Input {...field} inputMode={inputMode} className="h-10" isError={markInvalid ? invalid : undefined}
-    onChange={event => onChange(event.target.value)} />
-}
-
-function HysteriaTextControl(props: HysteriaTextControlProps) {
-  return (
-    <FormItem className={props.className ?? 'sm:col-span-2'}>
-      <FormLabel className="text-muted-foreground text-xs font-semibold tracking-wide">{props.label}</FormLabel>
-      <FormControl><HysteriaTextInput {...props} /></FormControl>
-      <FormMessage />
-    </FormItem>
-  )
-}
-
-function HysteriaTextField({ model, name, onValue, ...props }: HysteriaTextFieldProps) {
-  return <FormField control={model.form.control} name={name} render={({ field, fieldState }) => (
-    <HysteriaTextControl {...props} value={field.value} invalid={!!fieldState.error} onChange={value => {
-      field.onChange(value)
-      onValue(value)
-    }} />
-  )} />
-}
-
-type HysteriaToggleProps = InboundViewProps & {
-  name: string
-  label: string
-  onValue: (enabled: boolean) => void
-  hint?: string
-}
-
-function HysteriaToggleControl({ label, hint, checked, onChange }: Pick<HysteriaToggleProps, 'label' | 'hint'> & {
-  checked: boolean
-  onChange: (checked: boolean) => void
-}) {
-  const caption = <FormLabel className="cursor-pointer text-sm font-medium">{label}</FormLabel>
-  return (
-    <FormItem className={cn('flex min-h-10 flex-row items-center justify-between gap-3 space-y-0 rounded-md border px-3 py-2', hint && 'sm:col-span-2')}>
-      {hint ? <div className="min-w-0 space-y-0.5">{caption}<p className="text-muted-foreground text-[11px]">{hint}</p></div> : caption}
-      <FormControl><Switch checked={checked} onCheckedChange={onChange} /></FormControl>
-    </FormItem>
-  )
-}
-
-function HysteriaToggleField({ model, name, label, hint, onValue }: HysteriaToggleProps) {
-  return <FormField control={model.form.control} name={name} render={({ field }) => (
-    <HysteriaToggleControl label={label} hint={hint} checked={field.value === 'true'} onChange={checked => {
-      field.onChange(checked ? 'true' : 'false')
-      onValue(checked)
-    }} />
-  )} />
-}
-
-function updateHysteriaNumber(value: string, apply: (parsed: number | undefined) => void): void {
-  const trimmed = value.trim()
-  if (trimmed === '') {
-    apply(undefined)
-    return
-  }
-  const parsed = Number(trimmed)
-  if (Number.isFinite(parsed)) apply(parsed)
-}
-
-function HysteriaUdpIdleTimeoutField({ model }: InboundViewProps) {
-  return <HysteriaTextField model={model} name="hysteriaUdpIdleTimeout" markInvalid
-    label={model.t('coreEditor.inbound.hysteria.udpIdleTimeout', { defaultValue: 'UDP Idle Timeout (seconds)' })}
-    onValue={value => updateHysteriaNumber(value, udpIdleTimeout => model.patchHysteriaServerSettings({ udpIdleTimeout }))}
-  />
-}
-
-function setHysteriaSalamanderEnabled(model: InboundEditorView, checked: boolean): void {
-  const { form, patchHysteriaServerSettings } = model
-  if (!checked) {
-    form.setValue('hysteriaObfsPassword', '')
-    form.setValue('hysteriaObfsPacketSize', '')
-    patchHysteriaServerSettings({ salamander: undefined })
-    return
-  }
-  const password = form.getValues('hysteriaObfsPassword') || generatePassword()
-  const packetSize = form.getValues('hysteriaObfsPacketSize') || ''
-  form.setValue('hysteriaObfsPassword', password)
-  patchHysteriaServerSettings({ salamander: { password, packetSize } })
-}
-
-function HysteriaSalamanderSettings({ model }: InboundViewProps) {
-  const { form, patchHysteriaServerSettings, t } = model
-  return (
-    <>
-      <HysteriaToggleField model={model} name="hysteriaObfsEnabled"
-        label={t('coreEditor.inbound.hysteria.obfs', { defaultValue: 'Salamander obfuscation (FinalMask)' })}
-        hint={t('coreEditor.inbound.hysteria.obfsHint', {
-          defaultValue: 'Writes streamSettings.finalmask.udp salamander. Optional packetSize enables Gecko (max 2048).',
-        })}
-        onValue={checked => setHysteriaSalamanderEnabled(model, checked)}
-      />
-      {form.watch('hysteriaObfsEnabled') === 'true' && (
-        <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2">
-          <HysteriaTextField model={model} name="hysteriaObfsPassword" className="min-w-0" password
-            label={t('coreEditor.inbound.hysteria.obfsPassword', { defaultValue: 'Salamander password' })}
-            onValue={password => patchHysteriaServerSettings({ salamander: { password, packetSize: form.getValues('hysteriaObfsPacketSize') } })}
-          />
-          <HysteriaTextField model={model} name="hysteriaObfsPacketSize" className="min-w-0" placeholder="512-1200"
-            label={t('coreEditor.inbound.hysteria.obfsPacketSize', { defaultValue: 'Packet size (Gecko)' })}
-            onValue={packetSize => patchHysteriaServerSettings({ salamander: { password: form.getValues('hysteriaObfsPassword'), packetSize } })}
-          />
-        </div>
-      )}
-    </>
-  )
-}
-
-type HysteriaMasqueradeSelectProps = InboundViewProps & { value: string; onChange: (value: string) => void }
-
-function HysteriaMasqueradeSelect({ model, value, onChange }: HysteriaMasqueradeSelectProps) {
-  const { t, patchHysteriaServerSettings } = model
-  return (
-    <FormItem className="sm:col-span-2">
-      <FormLabel className="text-muted-foreground text-xs font-semibold tracking-wide">
-        {t('coreEditor.inbound.hysteria.masqueradeType', { defaultValue: 'Masquerade Type' })}
-      </FormLabel>
-      <Select value={value || '__none'} onValueChange={type => {
-        onChange(type)
-        patchHysteriaServerSettings({ masquerade: type === '__none' ? undefined : { type, dir: undefined, url: undefined, content: undefined } })
-      }}>
-        <FormControl>
-          <SelectTrigger className="h-10"><SelectValue /></SelectTrigger>
-        </FormControl>
-        <SelectContent>
-          <SelectItem value="__none">{t('coreEditor.inbound.hysteria.masqueradeNone', { defaultValue: 'None' })}</SelectItem>
-          <SelectItem value="file">{t('coreEditor.inbound.hysteria.masqueradeFile', { defaultValue: 'file' })}</SelectItem>
-          <SelectItem value="proxy">{t('coreEditor.inbound.hysteria.masqueradeProxy', { defaultValue: 'proxy' })}</SelectItem>
-          <SelectItem value="string">{t('coreEditor.inbound.hysteria.masqueradeString', { defaultValue: 'string' })}</SelectItem>
-        </SelectContent>
-      </Select>
-      <FormMessage />
-    </FormItem>
-  )
-}
-
-function HysteriaProxyMasqueradeFields({ model }: InboundViewProps) {
-  const { t, patchHysteriaServerSettings } = model
-  return (
-    <>
-      <HysteriaTextField model={model} name="hysteriaMasqueradeUrl"
-        label={t('coreEditor.inbound.hysteria.masqueradeUrl', { defaultValue: 'URL' })}
-        onValue={url => patchHysteriaServerSettings({ masquerade: { type: 'proxy', url } })}
-      />
-      <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2">
-        <HysteriaToggleField model={model} name="hysteriaMasqueradeRewriteHost"
-          label={t('coreEditor.inbound.hysteria.masqueradeRewriteHost', { defaultValue: 'Rewrite Host' })}
-          onValue={rewriteHost => patchHysteriaServerSettings({ masquerade: { type: 'proxy', rewriteHost } })}
-        />
-        <HysteriaToggleField model={model} name="hysteriaMasqueradeInsecure"
-          label={t('coreEditor.inbound.hysteria.masqueradeInsecure', { defaultValue: 'Insecure' })}
-          onValue={insecure => patchHysteriaServerSettings({ masquerade: { type: 'proxy', insecure } })}
-        />
-      </div>
-    </>
-  )
-}
-
-function updateHysteriaMasqueradeHeaders(model: InboundEditorView, value: string): void {
-  const trimmed = value.trim()
-  if (!trimmed) {
-    model.patchHysteriaServerSettings({ masquerade: { type: 'string', headers: undefined } })
-    return
-  }
-  try {
-    const parsed: unknown = JSON.parse(trimmed)
-    if (isPlainRecord(parsed)) {
-      model.patchHysteriaServerSettings({ masquerade: { type: 'string', headers: parsed as Record<string, string> } })
-    }
-  } catch {
-    // Keep typing until JSON is valid.
-  }
-}
-
-function HysteriaStringMasqueradeFields({ model }: InboundViewProps) {
-  const { t, patchHysteriaServerSettings } = model
-  return (
-    <>
-      <HysteriaTextField model={model} name="hysteriaMasqueradeContent" rows={4} inputClassName="text-xs"
-        label={t('coreEditor.inbound.hysteria.masqueradeContent', { defaultValue: 'Content' })}
-        onValue={content => patchHysteriaServerSettings({ masquerade: { type: 'string', content } })}
-      />
-      <HysteriaTextField model={model} name="hysteriaMasqueradeHeaders" rows={3} inputClassName="font-mono text-xs"
-        label={t('coreEditor.inbound.hysteria.masqueradeHeaders', { defaultValue: 'Headers (JSON object)' })}
-        placeholder='{"key": "value"}' onValue={value => updateHysteriaMasqueradeHeaders(model, value)}
-      />
-      <HysteriaTextField model={model} name="hysteriaMasqueradeStatusCode" inputMode="numeric" placeholder="200"
-        label={t('coreEditor.inbound.hysteria.masqueradeStatusCode', { defaultValue: 'Status Code' })}
-        onValue={value => updateHysteriaNumber(value, statusCode => patchHysteriaServerSettings({ masquerade: { type: 'string', statusCode } }))}
-      />
-    </>
-  )
-}
-
-function HysteriaMasqueradeSettings({ model }: InboundViewProps) {
-  const { form, hysteriaMasqueradeType, patchHysteriaServerSettings, t } = model
-  return (
-    <>
-      <FormField control={form.control} name="hysteriaMasqueradeType" render={({ field }) => (
-        <HysteriaMasqueradeSelect model={model} value={field.value} onChange={field.onChange} />
-      )} />
-      {hysteriaMasqueradeType === 'file' && (
-        <HysteriaTextField model={model} name="hysteriaMasqueradeDir"
-          label={t('coreEditor.inbound.hysteria.masqueradeDir', { defaultValue: 'Directory' })}
-          onValue={dir => patchHysteriaServerSettings({ masquerade: { type: 'file', dir } })}
-        />
-      )}
-      {hysteriaMasqueradeType === 'proxy' && <HysteriaProxyMasqueradeFields model={model} />}
-      {hysteriaMasqueradeType === 'string' && <HysteriaStringMasqueradeFields model={model} />}
-    </>
-  )
-}
-
-function HysteriaInboundSettings({ model }: InboundViewProps) {
-  if (model.inbound?.protocol !== 'hysteria') return null
-  return (
-    <>
-      <HysteriaUdpIdleTimeoutField model={model} />
-      <HysteriaSalamanderSettings model={model} />
-      <HysteriaMasqueradeSettings model={model} />
-    </>
-  )
-}
-
-function XhttpInboundPadding({ model }: InboundViewProps) {
-  const { t, updateXhttpMeta, updateXhttpMetaBatch, xPaddingObfsEnabled, xhttpExtra } = model
-  return (
-    <div className="space-y-3 rounded-lg border px-3 py-2 sm:col-span-2">
-    <div className="flex items-center justify-between">
-      <FormLabel className="text-xs font-medium">{t('hostsDialog.xhttp.xPaddingObfsMode', { defaultValue: 'X-Padding Obfs Mode' })}</FormLabel>
-      <Switch
-        checked={xPaddingObfsEnabled}
-        onCheckedChange={checked => {
-          const updates: Record<string, unknown> = { xpaddingobfsmode: checked }
-          if (checked) {
-            const paddingBytesCurrent = getTransportMetaValue(xhttpExtra, 'xpaddingbytes')
-            const hasPaddingBytes = paddingBytesCurrent !== undefined && String(paddingBytesCurrent).trim() !== '' && String(paddingBytesCurrent).trim() !== '0-0'
-            if (!hasPaddingBytes) updates.xpaddingbytes = '100-1000'
-          }
-          updateXhttpMetaBatch(updates)
-        }}
-      />
-    </div>
-
-    {xPaddingObfsEnabled && (
-      <div className="grid gap-3 sm:grid-cols-2">
-        <FormItem>
-          <FormLabel className="text-xs font-medium">{t('hostsDialog.xhttp.xPaddingBytes', { defaultValue: 'X-Padding Bytes' })}</FormLabel>
-          <FormControl>
-            <Input
-              dir="ltr"
-              className="h-10 text-xs"
-              value={String(getTransportMetaValue(xhttpExtra, 'xpaddingbytes') ?? '')}
-              onChange={e => updateXhttpMeta('xpaddingbytes', e.target.value)}
-            />
-          </FormControl>
-        </FormItem>
-
-        <FormItem>
-          <FormLabel className="text-xs font-medium">{t('hostsDialog.xhttp.xPaddingKey', { defaultValue: 'X-Padding Key' })}</FormLabel>
-          <FormControl>
-            <Input
-              dir="ltr"
-              className="h-10 text-xs"
-              value={String(getTransportMetaValue(xhttpExtra, 'xpaddingkey') ?? '')}
-              onChange={e => updateXhttpMeta('xpaddingkey', e.target.value)}
-            />
-          </FormControl>
-        </FormItem>
-
-        <FormItem>
-          <FormLabel className="text-xs font-medium">{t('hostsDialog.xhttp.xPaddingHeader', { defaultValue: 'X-Padding Header' })}</FormLabel>
-          <FormControl>
-            <Input
-              dir="ltr"
-              className="h-10 text-xs"
-              value={String(getTransportMetaValue(xhttpExtra, 'xpaddingheader') ?? '')}
-              onChange={e => updateXhttpMeta('xpaddingheader', e.target.value)}
-            />
-          </FormControl>
-        </FormItem>
-
-        <FormItem>
-          <FormLabel className="text-xs font-medium">{t('hostsDialog.xhttp.xPaddingPlacement', { defaultValue: 'X-Padding Placement' })}</FormLabel>
-          <Select
-            value={String(getTransportMetaValue(xhttpExtra, 'xpaddingplacement') ?? '__default')}
-            onValueChange={v => updateXhttpMeta('xpaddingplacement', v === '__default' ? '' : v)}
-          >
-            <FormControl>
-              <SelectTrigger className="h-10">
-                <SelectValue />
-              </SelectTrigger>
-            </FormControl>
-            <SelectContent>
-              <SelectItem value="__default">{t('coreEditor.parityUi.selectDefault', { defaultValue: 'Default' })}</SelectItem>
-              <SelectItem value="queryInHeader">queryInHeader</SelectItem>
-              <SelectItem value="query">query</SelectItem>
-              <SelectItem value="header">header</SelectItem>
-              <SelectItem value="cookie">cookie</SelectItem>
-            </SelectContent>
-          </Select>
-        </FormItem>
-
-        <FormItem>
-          <FormLabel className="text-xs font-medium">{t('hostsDialog.xhttp.xPaddingMethod', { defaultValue: 'X-Padding Method' })}</FormLabel>
-          <Select
-            value={String(getTransportMetaValue(xhttpExtra, 'xpaddingmethod') ?? '__default')}
-            onValueChange={v => updateXhttpMeta('xpaddingmethod', v === '__default' ? '' : v)}
-          >
-            <FormControl>
-              <SelectTrigger className="h-10">
-                <SelectValue />
-              </SelectTrigger>
-            </FormControl>
-            <SelectContent>
-              <SelectItem value="__default">{t('coreEditor.parityUi.selectDefault', { defaultValue: 'Default' })}</SelectItem>
-              <SelectItem value="repeat-x">repeat-x</SelectItem>
-              <SelectItem value="tokenish">tokenish</SelectItem>
-            </SelectContent>
-          </Select>
-        </FormItem>
-      </div>
-    )}
-  </div>
-  )
-}
-
-function XhttpInboundSessionLocation({ model }: InboundViewProps) {
-  const { t, updateXhttpMetaBatch, xhttpExtra } = model
-  const sessionPlacementValue = String(getTransportMetaValue(xhttpExtra, 'sessionidplacement') ?? getTransportMetaValue(xhttpExtra, 'sessionplacement') ?? '')
-  const sessionKeyValue = String(getTransportMetaValue(xhttpExtra, 'sessionidkey') ?? getTransportMetaValue(xhttpExtra, 'sessionkey') ?? '')
-  const placementKey = 'sessionidplacement'
-  const placementOtherKey = 'sessionplacement'
-  const keyKey = 'sessionidkey'
-  const keyOtherKey = 'sessionkey'
-  return (
-    <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2">
-      <FormItem>
-        <FormLabel className="text-xs font-medium">{t('hostsDialog.xhttp.sessionPlacement', { defaultValue: 'Session Placement' })}</FormLabel>
-        <Select
-          value={sessionPlacementValue === '' ? '__default' : sessionPlacementValue}
-          onValueChange={v => {
-            const value = v === '__default' ? '' : v
-            updateXhttpMetaBatch({ [placementKey]: value, [placementOtherKey]: undefined })
-          }}
-        >
-          <FormControl>
-            <SelectTrigger className="h-10">
-              <SelectValue />
-            </SelectTrigger>
-          </FormControl>
-          <SelectContent>
-            <SelectItem value="__default">{t('coreEditor.parityUi.selectDefault', { defaultValue: 'Default' })}</SelectItem>
-            <SelectItem value="path">path</SelectItem>
-            <SelectItem value="header">header</SelectItem>
-            <SelectItem value="cookie">cookie</SelectItem>
-            <SelectItem value="query">query</SelectItem>
-          </SelectContent>
-        </Select>
-      </FormItem>
-
-      <FormItem>
-        <FormLabel className="text-xs font-medium">{t('hostsDialog.xhttp.sessionKey', { defaultValue: 'Session Key' })}</FormLabel>
-        <FormControl>
-          <Input dir="ltr" className="h-10 text-xs" value={sessionKeyValue} onChange={e => updateXhttpMetaBatch({ [keyKey]: e.target.value, [keyOtherKey]: undefined })} />
-        </FormControl>
-      </FormItem>
-    </div>
-  )
-}
-
-function XhttpInboundSessionTable({ model }: InboundViewProps) {
-  const { t, sessionIdTableCustomMode, setSessionIdTableCustomMode, updateXhttpMeta, xhttpExtra } = model
-  const sessionIdTableValue = String(getTransportMetaValue(xhttpExtra, 'sessionidtable') ?? '')
-  const isPresetTable = SESSION_ID_TABLE_PRESETS.includes(sessionIdTableValue)
-  const showCustomTable = sessionIdTableCustomMode || (sessionIdTableValue !== '' && !isPresetTable)
-  const tableSelectValue = showCustomTable ? '__custom' : sessionIdTableValue === '' ? '__default' : sessionIdTableValue
-  const sessionIdLengthValue = String(getTransportMetaValue(xhttpExtra, 'sessionidlength') ?? '')
-  return (
-    <div className="space-y-3 rounded-lg border px-3 py-2 sm:col-span-2">
-      <div className="grid gap-3 sm:grid-cols-2">
-        <FormItem>
-          <FormLabel className="text-xs font-medium">{t('hostsDialog.xhttp.sessionIdTable', { defaultValue: 'Session ID Table' })}</FormLabel>
-          <Select
-            value={tableSelectValue}
-            onValueChange={v => {
-              if (v === '__default') {
-                setSessionIdTableCustomMode(false)
-                updateXhttpMeta('sessionidtable', undefined)
-              } else if (v === '__custom') {
-                setSessionIdTableCustomMode(true)
-                updateXhttpMeta('sessionidtable', '')
-              } else {
-                setSessionIdTableCustomMode(false)
-                updateXhttpMeta('sessionidtable', v)
-              }
-            }}
-          >
-            <FormControl>
-              <SelectTrigger className="h-10">
-                <SelectValue />
-              </SelectTrigger>
-            </FormControl>
-            <SelectContent>
-              <SelectItem value="__default">{t('coreEditor.parityUi.selectDefault', { defaultValue: 'Default' })}</SelectItem>
-              {SESSION_ID_TABLE_PRESETS.map(preset => (
-                <SelectItem key={preset} value={preset}>
-                  {preset}
-                </SelectItem>
-              ))}
-              <SelectItem value="__custom">{t('hostsDialog.xhttp.customValue', { defaultValue: 'Custom' })}</SelectItem>
-            </SelectContent>
-          </Select>
-          {showCustomTable && (
-            <FormControl>
-              <Input
-                className="mt-2 h-10 text-xs"
-                dir="ltr"
-                value={sessionIdTableValue}
-                onChange={e => updateXhttpMeta('sessionidtable', e.target.value)}
-                placeholder={t('hostsDialog.xhttp.sessionIdTableCustomPlaceholder', { defaultValue: 'Enter custom characters (ASCII)' })}
-              />
-            </FormControl>
-          )}
-        </FormItem>
-
-        <FormItem>
-          <FormLabel className="text-xs font-medium">{t('hostsDialog.xhttp.sessionIdLength', { defaultValue: 'Session ID Length' })}</FormLabel>
-          <FormControl>
-            <Input
-              dir="ltr"
-              className="h-10 text-xs"
-              value={sessionIdLengthValue}
-              onChange={e => updateXhttpMeta('sessionidlength', e.target.value)}
-              placeholder={t('hostsDialog.xhttp.sessionIdLengthPlaceholder', { defaultValue: 'e.g. 22-22' })}
-            />
-          </FormControl>
-        </FormItem>
-      </div>
-    </div>
   )
 }
 
@@ -3831,13 +2879,7 @@ function InboundStreamTransportSettings({ model }: InboundViewProps) {
             {t('coreEditor.inbound.transportAdvanced.title', { defaultValue: 'Transport settings' })}
           </h4>
           <div className="grid gap-3 sm:grid-cols-2">
-            {inboundTransportType === 'xhttp' && (
-              <>
-                <XhttpInboundPadding model={model} />
-                <XhttpInboundSessionLocation model={model} />
-                <XhttpInboundSessionTable model={model} />
-              </>
-            )}
+            {inboundTransportType === 'xhttp' && <XhttpInboundSettings model={model} />}
             {transportSettingsFieldOrder.map(jsonKey => (
               <InboundTransportMetadataField key={jsonKey} model={model} type={inboundTransportType} jsonKey={jsonKey} />
             ))}
@@ -3861,59 +2903,6 @@ function InboundSecurityHeading({ model }: InboundViewProps) {
       </div>
     </>
   )
-}
-
-type EditableInboundSecurity = 'none' | 'tls' | 'reality'
-
-function buildInboundSecurityReplacement(inbound: Inbound, security: EditableInboundSecurity, transport?: Transport['type']): Inbound | null {
-  const args = { ...kitArgsPreservingListenPort(inbound), transport, clientDefaults: 'empty' as const }
-  const tlsOrNone = security === 'reality' ? 'tls' : security
-  switch (inbound.protocol) {
-    case 'hysteria':
-      return createDefaultInbound({ ...kitArgsPreservingListenPort(inbound), protocol: 'hysteria', security: 'tls', clientDefaults: 'empty' })
-    case 'vmess':
-      return createDefaultInbound({ ...args, protocol: 'vmess', security: tlsOrNone })
-    case 'vless':
-      return createDefaultInbound({ ...args, protocol: 'vless', security })
-    case 'trojan':
-      return createDefaultInbound({ ...args, protocol: 'trojan', security })
-    case 'shadowsocks':
-      return createDefaultInbound({ ...args, protocol: 'shadowsocks', security: tlsOrNone })
-    case 'masque':
-      // Only an imported MASQUE inbound without TLS gets here (MASQUE offers TLS only).
-      return { ...inbound, security: masqueInboundTlsSecurity(inbound.security) } as Inbound
-    default:
-      return null
-  }
-}
-
-function clearRealitySecurityDefaults(next: Inbound): Inbound {
-  if (!('security' in next) || next.security?.type !== 'reality') return next
-  const clearedSecurity = { ...next.security }
-  for (const key of Object.keys(clearedSecurity)) {
-    if (key !== 'type' && key !== 'fingerprint') delete (clearedSecurity as Record<string, unknown>)[key]
-  }
-  return { ...next, security: clearedSecurity } as Inbound
-}
-
-function inboundTransportForSecurity(inbound: Inbound, security: EditableInboundSecurity): Transport['type'] {
-  const stored = 'transport' in inbound ? (inbound.transport?.type ?? 'tcp') : 'tcp'
-  const supportsReality = inbound.protocol === 'vless' || inbound.protocol === 'trojan'
-  return supportsReality && security === 'reality' && !transportCompatibleWithReality(stored) ? 'tcp' : stored
-}
-
-function rebuildInboundSecurity(inbound: Inbound, security: EditableInboundSecurity): Inbound | null {
-  if (inbound.protocol === 'unmanaged' || inbound.protocol === 'wireguard' || !('transport' in inbound)) return null
-  const transport = inboundTransportForSecurity(inbound, security)
-  // Unsupported imported MASQUE/XDrive stays visible with its original validation error.
-  const keepStored = !kitBuildsInboundTransport(inbound.protocol, transport)
-  const rebuilt = buildInboundSecurityReplacement(inbound, security, keepStored ? undefined : transport)
-  if (!rebuilt) return null
-  const retained = retainInboundProtocolFields(inbound, keepStored ? { ...rebuilt, transport: inbound.transport } as Inbound : rebuilt)
-  const withTransport = mergeTransportAcrossRebuild(inbound, retained)
-  const withAdvanced = mergeStreamAdvancedAcrossRebuild(inbound, withTransport)
-  const withClients = mergeClientsAcrossRebuild(inbound, withAdvanced)
-  return security === 'reality' ? clearRealitySecurityDefaults(withClients) : withClients
 }
 
 function InboundSecurityTypeField({ model }: InboundViewProps) {
@@ -4525,9 +3514,10 @@ function InboundTlsFlags({ model }: InboundViewProps) {
 
 function StreamInboundFields({ model }: InboundViewProps) {
   const {
-    form, inbound, renderInboundFinalmask, renderInboundSockopt,
-    sniffingFields,
+    form, inbound, renderInboundFinalmask, renderInboundSockopt, sniffingFields,
+    t, patchHysteriaServerSettings, hysteriaMasqueradeType,
   } = model
+  const hysteriaSettings = { form, t, patchHysteriaServerSettings, hysteriaMasqueradeType, generatePassword }
   return (
     inbound && inbound.protocol !== 'unmanaged' && inbound.protocol !== 'wireguard' && 'transport' in inbound && 'security' in inbound && (
       <Form {...form}>
@@ -4551,7 +3541,7 @@ function StreamInboundFields({ model }: InboundViewProps) {
 
             <StreamProtocolTransportFields model={model} />
 
-            <HysteriaInboundSettings model={model} />
+            {inbound.protocol === 'hysteria' && <HysteriaInboundSettings model={hysteriaSettings} />}
 
             <InboundStreamTransportSettings model={model} />
 
@@ -4811,9 +3801,10 @@ function TunnelInboundNetworkFields({ model }: InboundViewProps) {
 
 function TunnelInboundFields({ model }: InboundViewProps) {
   const {
-    form, inbound, renderInboundFinalmask, renderInboundSockopt,
-    sniffingFields,
+    form, inbound, renderInboundFinalmask, renderInboundSockopt, sniffingFields,
+    t, patchHysteriaServerSettings, hysteriaMasqueradeType,
   } = model
+  const hysteriaSettings = { form, t, patchHysteriaServerSettings, hysteriaMasqueradeType, generatePassword }
   return (
     inbound && inbound.protocol !== 'unmanaged' && !('transport' in inbound) && isTunnelInboundProtocol(inbound.protocol) && (
       <Form {...form}>
@@ -5141,9 +4132,10 @@ function MixedInboundFields({ model }: InboundViewProps) {
 
 function SpecialInboundFields({ model }: InboundViewProps) {
   const {
-    form, inbound, renderInboundFinalmask, renderInboundSockopt,
-    sniffingFields,
+    form, inbound, renderInboundFinalmask, renderInboundSockopt, sniffingFields,
+    t, patchHysteriaServerSettings, hysteriaMasqueradeType,
   } = model
+  const hysteriaSettings = { form, t, patchHysteriaServerSettings, hysteriaMasqueradeType, generatePassword }
   return (
     inbound && inbound.protocol !== 'unmanaged' && (!('transport' in inbound) || inbound.protocol === 'wireguard') && !isTunnelInboundProtocol(inbound.protocol) && (
       <Form {...form}>

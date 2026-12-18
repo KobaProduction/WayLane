@@ -21,3 +21,24 @@ result is a new saved revision, never an update to a live node. Node assignment
 is preview only. A receipt lookup after uncertain completion reads status;
 it cannot apply a decision twice. These are not live traffic measurements,
 payment operations or arbitrary network tests.
+
+## Final local integration acceptance
+
+Use the repository's final acceptance with `WAYLANE_MCP_BROWSER_ACCEPTANCE=1`
+in the backend test environment and the same checkout's production frontend
+built with `VITE_BASE_API=/` and pinned Playwright Chromium installed.
+`tests/test_scoped_mcp_acceptance.py` combines the official SDK and a synthetic
+issuer with the real production browser UI, real API routes and a new temporary
+SQLite database on a private loopback port. It only suppresses the response to
+the authenticated owner after the server commits: one POST, one receipt read,
+one new saved revision and no change to the synthetic node. The fixture
+does not use a remote identity provider or exercise the deployment ingress.
+
+Treat this separately from an authorized DEV ingress acceptance. With MCP
+disabled, prove the exact resource and metadata routes return 404 rather than
+the SPA while ordinary app and API routes remain usable. For an explicitly
+authorized isolated trial, configure the test issuer and grants for **one**
+test document. Verify canonical HTTPS metadata and the unauthorized challenge,
+then inspect that synthetic document only. Check both frontend and backend
+build identities. Do not enable MCP on DEV, or use live subscriptions or
+nodes, merely to reproduce the local browser scenario.

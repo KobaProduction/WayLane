@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from uuid import UUID
 
 
@@ -7,6 +7,12 @@ class GroupEntry:
     id: int
     name: str
     is_disabled: bool
+
+
+@dataclass(frozen=True, slots=True)
+class GroupSelection[Snapshot]:
+    entry: GroupEntry
+    recorded: Snapshot = field(repr=False)
 
 
 @dataclass(frozen=True, slots=True)

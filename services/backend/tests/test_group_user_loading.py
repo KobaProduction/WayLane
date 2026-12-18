@@ -101,6 +101,20 @@ async def test_member_page_keeps_uuid_objects_until_json_projection(db_session):
     assert response.model_dump(mode="json") == {"uuids": list(map(str, page.subscription_ids)), "total": USERS}
 
 
+@pytest.mark.asyncio
+async def test_bulk_group_status_carries_the_selected_rows_without_a_store_cache(db_session):
+    groups = (await db_session.execute(select(Group.id, Group.name).order_by(Group.id))).all()
+    ids = {row.name: row.id for row in groups}
+    commands = group_store.SqlGroupCommands(db_session, AsyncMock())
+    chosen = await commands.selected([ids["big"]])
+    other = await commands.selected([ids["other"]])
+
+    changed = await commands.stage_disabled(chosen, True)
+
+    assert [(item.id, item.is_disabled, item.total_subscriptions) for item in changed] == [(ids["big"], True, USERS)]
+    assert not other[0].recorded.is_disabled
+
+
 def _record_statements(session):
     statements: list[str] = []
 

@@ -19,7 +19,14 @@ from app.db.crud.group import (
 from app.db.crud.subscription import get_subscriptions
 from app.db.crud.wireguard import sync_users_allocations
 from app.db.models import Group, Subscription, subscriptions_groups_association
-from app.group_catalog.domain import GroupAllocationError, GroupDetails, GroupDraft, GroupEntry, GroupMemberPage
+from app.group_catalog.domain import (
+    GroupAllocationError,
+    GroupDetails,
+    GroupDraft,
+    GroupEntry,
+    GroupMemberPage,
+    GroupSelection,
+)
 from app.models.group import (
     GroupCreate,
     GroupListQuery,
@@ -131,7 +138,6 @@ class SqlGroupCommands:
     ) -> None:
         self.db = db
         self.publish = publish
-        self._selected_rows: dict[int, Group] = {}
 
     @staticmethod
     def _entry(group: Group) -> GroupEntry:
@@ -150,10 +156,9 @@ class SqlGroupCommands:
         row = await create_group(self.db, values)
         return _details(row)
 
-    async def selected(self, ids: list[int]) -> list[GroupEntry]:
+    async def selected(self, ids: list[int]) -> list[GroupSelection[Group]]:
         rows = await get_groups_by_ids(self.db, ids, load_users=False, load_inbounds=False)
-        self._selected_rows = {row.id: row for row in rows}
-        return [self._entry(row) for row in rows]
+        return [GroupSelection(self._entry(row), row) for row in rows]
 
     async def lock_and_check_assignments(self, ids: list[int]) -> bool:
         # Keep deterministic locking before inspecting the same protected membership relation.
@@ -178,8 +183,8 @@ class SqlGroupCommands:
         # Existing CRUD owns the deletion commit, including the ACL cleanup.
         await remove_groups(self.db, ids)
 
-    async def stage_disabled(self, ids: list[int], is_disabled: bool) -> list[GroupDetails]:
-        rows = [self._selected_rows[group_id] for group_id in ids]
+    async def stage_disabled(self, groups: list[GroupSelection[Group]], is_disabled: bool) -> list[GroupDetails]:
+        rows = [group.recorded for group in groups]
         for row in rows:
             row.is_disabled = is_disabled
         await self.db.flush()

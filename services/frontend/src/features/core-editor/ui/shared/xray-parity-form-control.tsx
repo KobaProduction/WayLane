@@ -123,11 +123,6 @@ export function isWebhookField(field: XrayGeneratedFormField): boolean {
   return key === 'webhook'
 }
 
-export function isJsonRawMessageField(field: XrayGeneratedFormField): boolean {
-  const key = normalizeFieldName(field)
-  return key === 'obfuscationheaders' || key === 'headerconfig'
-}
-
 function parseStringMapEntries(value: string): Array<{ key: string; value: string }> | null {
   const raw = value.trim()
   if (!raw) return []

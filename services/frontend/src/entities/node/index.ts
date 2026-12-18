@@ -1,6 +1,6 @@
 export { NODE_PRIMARY_TABS, primaryNodeTab, validNodeDetailTab, NODE_DETAIL_TABS } from './model/node-detail-tabs'
 export { NodeCoreInventory } from './ui/node-core-inventory'
-export { NodeReleaseStatus, type NodeReleaseOperation } from './ui/node-release-status'
+export { NodeReleaseStatus } from './ui/node-release-status'
 export { NodeXrayApplyStatus } from './ui/node-xray-apply-status'
 export { NodeXrayUsage, type XrayUsageState } from './ui/node-xray-usage'
 export { OFFICIAL_NODE_REPOSITORY, approvedNodeReleaseImage, withNodeReleaseRepository } from './model/node-release-image'
@@ -11,3 +11,9 @@ export { type XrayInboundInfo, type XrayStatus, type EditorCoreOption } from './
 export { useNodeReleases } from './api/use-node-releases'
 export { useXrayReleases } from './api/use-xray-releases'
 export { nodeTelemetryQueryKey, readNodeTelemetry } from './api/telemetry'
+
+export {
+  nodeOperationCanConfirm, nodeOperationIsActive, prepareNodeOperation,
+  type NodeOperationAction, type NodeOperationIntent, type NodeReleaseOperation,
+} from './model/node-lifecycle-operation'
+export { readNodeReleaseOperation, sendNodeReleaseOperation } from './api/release-operation'

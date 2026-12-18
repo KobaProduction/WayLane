@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { SidebarTrigger } from '@/shared/ui/sidebar'
 import { useVersionCheck } from '@/shared/lib/use-version-check'
-import { useSystemVersion } from '@/shared/lib/use-system-version'
+import { useSystemVersion } from '@/entities/system'
 import { cn } from '@/shared/lib/utils'
 
 interface SidebarTriggerWithBadgeProps {

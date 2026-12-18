@@ -8,7 +8,7 @@ import { cn } from '@/shared/lib/utils'
 import { Plus, SlidersHorizontal, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
-export type SockoptJson = Record<string, unknown>
+import { pruneSockoptObject, type SockoptJson } from '../../lib/xray-stream-sockopt'
 
 const DOMAIN_STRATEGIES = ['AsIs', 'UseIP', 'UseIPv6v4', 'UseIPv6', 'UseIPv4v6', 'UseIPv4', 'ForceIP', 'ForceIPv6v4', 'ForceIPv6', 'ForceIPv4v6', 'ForceIPv4'] as const
 
@@ -18,35 +18,6 @@ const TPROXY_VALUES = ['off', 'redirect', 'tproxy'] as const
 
 const CUSTOM_SOCKOPT_SYSTEMS = ['any', 'linux', 'windows', 'darwin'] as const
 const CUSTOM_SOCKOPT_TYPES = ['int', 'str'] as const
-
-function pruneHappyEyeballs(h: Record<string, unknown>): Record<string, unknown> | undefined {
-  const out: Record<string, unknown> = {}
-  if (typeof h.tryDelayMs === 'number' && Number.isFinite(h.tryDelayMs)) out.tryDelayMs = h.tryDelayMs
-  if (typeof h.prioritizeIPv6 === 'boolean') out.prioritizeIPv6 = h.prioritizeIPv6
-  if (typeof h.interleave === 'number' && Number.isFinite(h.interleave)) out.interleave = h.interleave
-  if (typeof h.maxConcurrentTry === 'number' && Number.isFinite(h.maxConcurrentTry)) out.maxConcurrentTry = h.maxConcurrentTry
-  return Object.keys(out).length > 0 ? out : undefined
-}
-
-function pruneSocketOption(key: string, value: unknown): unknown {
-  if (value === undefined || value === null || value === '') return undefined
-  if (key === 'happyEyeballs' && typeof value === 'object' && !Array.isArray(value)) {
-    return pruneHappyEyeballs(value as SockoptJson)
-  }
-  if (key === 'customSockopt' && Array.isArray(value) && !value.length) return undefined
-  return typeof value === 'number' && !Number.isFinite(value) ? undefined : value
-}
-
-/** Drop empty / unset sockopt keys before persisting. */
-export function pruneSockoptObject(raw: SockoptJson | undefined): SockoptJson | undefined {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
-  const out: SockoptJson = {}
-  for (const [key, value] of Object.entries(raw)) {
-    const kept = pruneSocketOption(key, value)
-    if (kept !== undefined) out[key] = kept
-  }
-  return Object.keys(out).length ? out : undefined
-}
 
 function numOrUndef(raw: string): number | undefined {
   const t = raw.trim()

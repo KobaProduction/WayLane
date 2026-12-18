@@ -4,9 +4,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.blazecore_xhttp.adapters import decode_xhttp_publications
 from app.core_catalog_bindings import adapters as preset_bindings
-from app.core_configs_catalog.adapters import editor as catalog, repository
+from app.core_catalog_fields.domain.codec import source_record
+from app.core_configs_catalog.adapters import repository
 from app.core_configs_catalog.adapters.document import encode_source, modern_entries
-from app.core_configs_catalog.adapters.native_json_view import protected_document_v1
+from app.core_configs_catalog.adapters.native_json_view import apply_document_v1, protected_document_v1
 from app.core_configs_catalog.adapters.rename import renamed_row
 from app.core_configs_catalog.domain import (
     SavedConfigurationError,
@@ -16,6 +17,7 @@ from app.core_configs_catalog.domain import (
     public_native_routes,
 )
 from app.core_configs_catalog.domain.dns import public_dns_scopes, public_listener_dns
+from app.core_configs_catalog.domain.draft_changes import NativeDraftCodecs, apply_draft_changes
 from app.core_configs_catalog.domain.editor_controls import edit_reload_grace, editor_controls
 from app.core_configs_catalog.domain.inbounds import inbound_inventory
 from app.core_configs_catalog.domain.routing_rules import public_native_rule_summaries
@@ -25,6 +27,13 @@ from app.core_editor_history.adapters import SQLVersionHistory
 from app.core_editor_history.application import select_blaze_draft_source
 from app.core_editor_history.domain import RevisionUnavailable
 from app.db.base import begin_immediate_if_sqlite
+from app.tls_material.adapters.pems import validate_certificate_pair
+
+_DRAFT_CODECS = NativeDraftCodecs(validate_certificate_pair, source_record, apply_document_v1, edit_reload_grace)
+
+
+def transform_native_draft(original: list[dict], draft: Draft) -> list[dict]:
+    return apply_draft_changes(original, draft, _DRAFT_CODECS)
 
 
 def _draft_revision(row: dict) -> DraftRevision[dict]:
@@ -47,18 +56,12 @@ class CatalogDraftReader:
     def entries(self, document: DraftRevision[dict]) -> list:
         return modern_entries(document.snapshot["encrypted_native_config"])
 
-    async def updated(self, original, draft):
+    async def updated(self, original: list[dict], draft: Draft) -> list[dict]:
         try:
             base = await select_blaze_draft_source(SQLVersionHistory(self.db), draft.config_id, original, draft.entry_changes)
         except RevisionUnavailable as exc:
             raise SavedConfigurationError(str(exc)) from exc
-        return catalog._apply_editor_document_changes(
-            base, draft.config_id, draft.revision, inbound_changes=draft.inbound_changes,
-            egress_changes=draft.egress_changes, anti_dpi_changes=draft.anti_dpi_changes,
-            routing_links=draft.routing_links, group_policies=draft.group_policies, dns_changes=draft.dns_changes,
-            rule_changes=draft.rule_changes, entry_changes=draft.entry_changes, protected_document=draft.protected_document,
-            reload_grace_edit=edit_reload_grace,
-        )
+        return transform_native_draft(base, draft)
 
     async def bindings(self, document: DraftRevision[dict], updated, changes):
         try:

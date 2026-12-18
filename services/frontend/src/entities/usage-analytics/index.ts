@@ -13,3 +13,4 @@ export {
   initialRankingFilters, includesCurrentUtcObservationDay, oppositeTrafficGroup, rankingQuery,
   RANKING_MAX_EXCLUDED, RANKING_PAGE_SIZE, type RankingExclusions, type RankingFilters,
 } from './model/ranking-request'
+export { archiveComparison, archiveObservedTraces, type ArchiveAmount, type ArchiveComparison, type ArchiveMetric } from './model/archive-observations'

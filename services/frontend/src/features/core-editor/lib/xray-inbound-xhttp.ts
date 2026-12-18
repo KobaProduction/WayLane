@@ -12,6 +12,13 @@ export function getTransportMetaValue(transport: Record<string, unknown> | null,
   return undefined
 }
 
+/** Fill an empty or zero-range padding field only when obfuscation is enabled. */
+export function xhttpDefaultPaddingBytes(extra: Record<string, unknown> | null): string | undefined {
+  const configured = getTransportMetaValue(extra, 'xpaddingbytes')
+  const text = configured === undefined ? '' : String(configured).trim()
+  return text === '' || text === '0-0' ? '100-1000' : undefined
+}
+
 export function getXhttpExtraRecord(transport: Record<string, unknown> | null): Record<string, unknown> | null {
   if (!transport) return null
   const extra = transport.extra

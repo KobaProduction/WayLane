@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { nodeEventTimestamp } from '../model/node-event-time'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/shared/ui/table'
@@ -69,12 +70,17 @@ interface EventRowProps {
   toggle: () => void
 }
 
+function eventTime(timestamp: string, language?: string) {
+  const parsed = nodeEventTimestamp(timestamp)
+  return Number.isFinite(parsed) ? new Date(parsed).toLocaleString(language) : '—'
+}
+
 function NodeEventRow({ event, details, open, toggle }: EventRowProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const tr = (key: string) => t('nodes.eventTable.' + key)
   return <>
     <TableRow>
-      <TableCell className="whitespace-nowrap py-1.5 text-xs tabular-nums text-muted-foreground"><time dateTime={event.timestamp}>{new Date(event.timestamp).toLocaleString()}</time></TableCell>
+      <TableCell className="whitespace-nowrap py-1.5 text-xs tabular-nums text-muted-foreground"><time dateTime={event.timestamp}>{eventTime(event.timestamp, i18n.resolvedLanguage)}</time></TableCell>
       <TableCell className="py-1.5 text-sm">{t('nodes.eventTable.kind.' + event.kind, { defaultValue: event.kind })}</TableCell>
       <TableCell className="py-1.5 text-xs">{eventCoreName(event.core_id)}</TableCell>
       <TableCell className="py-1.5 whitespace-nowrap">

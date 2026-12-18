@@ -1,31 +1,45 @@
 import { useMemo } from 'react'
-import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import type { ArchiveHistoryRow } from '@/entities/usage-analytics'
-import type { Direction } from '../model/analytics-view'
+import { useTranslation } from 'react-i18next'
+import { CartesianGrid, Legend, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis } from 'recharts'
+import { archiveObservedTraces, type ArchiveHistoryRow, type ArchiveMetric } from '@/entities/usage-analytics'
+import { formatBytes } from '@/shared/lib/formatByte'
 
-export function HistoryChart({ rows, nodes, direction, colorOf }: {
-  rows: ArchiveHistoryRow[]; nodes: { id: number | string; name: string }[]; direction: Direction; colorOf: (id: number | string) => string
+const chartSeriesLimit = 20
+const formatUtc = (time: number) => Number.isFinite(time) ? new Date(time).toISOString().slice(0, 16).replace('T', ' ') : ''
+type Props = {
+  rows: ArchiveHistoryRow[]; nodes: { id: number | string; name: string }[]
+  direction: ArchiveMetric; colorOf: (id: number | string) => string
+}
+
+function ObservedPlot({ traces, nodes, colorOf }: Pick<Props, 'nodes' | 'colorOf'> & {
+  traces: ReturnType<typeof archiveObservedTraces>
 }) {
-  const chart = useMemo(() => {
-    const dates = new Map<string, Record<string, string | number>>()
-    const ids = new Set<number | string>()
-    for (const r of rows) {
-      ids.add(r.node_id)
-      const p = dates.get(r.period_start) || { date: r.period_start }
-      const key = 'node-' + r.node_id
-      p[key] = Number(p[key] || 0) + (direction === 'total' ? r.total_bytes : r[direction] || 0) / (1024 ** 3)
-      dates.set(r.period_start, p)
-    }
-    return { values: Array.from(dates.values()).sort((a, b) => String(a.date).localeCompare(String(b.date))),
-      ids: Array.from(ids).slice(0, 20) }
-  }, [rows, direction])
-  if (!chart.values.length) return <p className="p-4 text-sm text-muted-foreground">Нет записей за выбранный период.</p>
-  return <div className="h-80 w-full"><ResponsiveContainer width="100%" height="100%">
-    <LineChart data={chart.values}>
-      <CartesianGrid strokeDasharray="3 3" opacity={0.3} /><XAxis dataKey="date" tick={{ fontSize: 10 }} minTickGap={35} />
-      <YAxis tick={{ fontSize: 11 }} width={50} /><Tooltip formatter={value => Number(value).toFixed(3) + ' GiB'} /><Legend />
-      {chart.ids.map(id => <Line key={id} type="monotone" dot={false} connectNulls={false} dataKey={'node-' + id}
-        name={nodes.find(n => n.id === id)?.name || '#' + id} stroke={colorOf(id)} strokeWidth={2} />)}
-    </LineChart>
-  </ResponsiveContainer></div>
+  const { t } = useTranslation()
+  const names = new Map(nodes.map(node => [String(node.id), node.name]))
+  return <div className="h-80 w-full" role="img" aria-label={t('trafficHistory.chartLabel')}>
+    <ResponsiveContainer width="100%" height="100%">
+      <ScatterChart>
+        <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
+        <XAxis type="number" dataKey="at" domain={['dataMin', 'dataMax']} tick={{ fontSize: 10 }} minTickGap={35} tickFormatter={formatUtc} />
+        <YAxis type="number" dataKey="bytes" domain={[0, 'auto']} tick={{ fontSize: 10 }} tickFormatter={value => formatBytes(value, 1)} />
+        <Tooltip formatter={(value, name) => name === 'at' ? formatUtc(Number(value)) + ' UTC' : formatBytes(Number(value), 2)} />
+        <Legend />
+        {traces.map(trace => <Scatter key={trace.id} name={names.get(String(trace.id)) || trace.name || '#' + trace.id}
+          data={trace.samples} fill={colorOf(trace.id)} isAnimationActive={false} />)}
+      </ScatterChart>
+    </ResponsiveContainer>
+  </div>
+}
+
+export function HistoryChart({ rows, nodes, direction, colorOf }: Props) {
+  const { t } = useTranslation()
+  const traces = useMemo(() => archiveObservedTraces(rows, direction), [rows, direction])
+  if (!traces.length) return <p className="p-4 text-sm text-muted-foreground">{t('trafficHistory.empty')}</p>
+  return <div className="space-y-2">
+    {traces.length > chartSeriesLimit && <p className="text-sm text-muted-foreground">
+      {t('trafficHistory.archiveChartLimit', { count: traces.length, shown: chartSeriesLimit })}
+    </p>}
+    <ObservedPlot traces={traces.slice(0, chartSeriesLimit)} {...{ nodes, colorOf }} />
+    <p className="text-xs text-muted-foreground">{t('trafficHistory.archivePointsNote')}</p>
+  </div>
 }

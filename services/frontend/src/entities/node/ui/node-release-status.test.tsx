@@ -2,10 +2,11 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { NodeReleaseStatus, type NodeReleaseOperation } from './node-release-status'
+import { NodeReleaseStatus } from './node-release-status'
+import type { NodeReleaseOperation } from '../model/node-lifecycle-operation'
 
 const operation: NodeReleaseOperation = {
-  operation_id: 'synthetic', generation: 1, action: 'update', image: null, previous_image: null,
+  node_uuid: 'fixture-node', updated_at: null, operation_id: 'synthetic', generation: 1, action: 'update', image: null, previous_image: null,
   status: 'idle', phase: 'idle', progress: 0, error_code: null,
 }
 
@@ -30,4 +31,12 @@ test('queued update is not success and rollback is distinct from failure', () =>
   } }))
   assert.match(rolledBack, /Выполнен откат по отчёту/)
   assert.doesNotMatch(rolledBack, /<progress/)
+})
+
+test('an active operation without verified progress never displays a fabricated zero', () => {
+  const active = renderToStaticMarkup(createElement(NodeReleaseStatus, {
+    operation: { ...operation, status: 'running', phase: 'download', progress: null },
+  }))
+  assert.match(active, /Этап: download/)
+  assert.doesNotMatch(active, /<progress|0%/)
 })

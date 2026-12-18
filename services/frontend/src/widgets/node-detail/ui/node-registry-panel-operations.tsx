@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { NodeReleaseStatus, OFFICIAL_NODE_REPOSITORY, withNodeReleaseRepository, type NodeRegistration } from '@/entities/node'
+import { NodeReleaseStatus, nodeOperationIsActive, OFFICIAL_NODE_REPOSITORY, withNodeReleaseRepository, type NodeRegistration } from '@/entities/node'
 import { NodeRegistryCredentials } from '@/features/manage-node-credentials'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
@@ -53,13 +53,13 @@ function NodeRegistryReleaseActions({ node, lifecycle, canApprove, canReconnect:
   const { releaseStates, registryProfiles, releaseBusy, requestNodeLifecycle, loadNodeLifecycle, loadNodeRegistries } = lifecycle
   const operation = releaseStates[node.node_uuid]
   useEffect(() => {
-    if (!operation || !['pending', 'queued', 'running'].includes(operation.status)) return
+    if (!nodeOperationIsActive(operation?.status)) return
     const handle = window.setInterval(() => {
       if (document.visibilityState === 'visible') void loadNodeLifecycle(node.node_uuid)
     }, 3_000)
     return () => window.clearInterval(handle)
   }, [node.node_uuid, operation, loadNodeLifecycle])
-  const busy = releaseBusy || !operation || ['pending', 'queued', 'running'].includes(operation?.status ?? '')
+  const busy = releaseBusy || !operation || nodeOperationIsActive(operation.status)
   const canUpdate = canApprove && !busy && Boolean(registryProfiles[node.node_uuid]) && Boolean(node.capabilities?.includes('node.release.v1'))
   const canReconnect = mayReconnect && !busy && Boolean(node.capabilities?.includes('node.reconnect.v1'))
   return (

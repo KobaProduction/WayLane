@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import type { Inbound, Transport } from '@waylane/xray-config-kit'
 import { importRawToProfile, profileToPersistedConfig, validateProfileForPersist } from './xray-adapter'
 import { applyInboundTransportPatch, applyPartialInbound } from './xray-inbound-draft'
-import { buildXhttpMetadataPatch, getXhttpExtraRecord, migrateInboundXhttpRootMetadata, readInboundTransportField } from './xray-inbound-xhttp'
+import { buildXhttpMetadataPatch, getXhttpExtraRecord, migrateInboundXhttpRootMetadata, readInboundTransportField, xhttpDefaultPaddingBytes } from './xray-inbound-xhttp'
 
 test('XHTTP field edits do not mutate a shared saved or undo draft', () => {
   const extra = Object.freeze({ xPaddingBytes: '20-40', xPaddingObfsMode: true, sessionIDKey: 'old', untouched: 0 })
@@ -66,4 +66,11 @@ test('native Xray JSON round-trips and compiles exactly the intended edited XHTT
   assert.equal(validateProfileForPersist(next).ok, true)
   assert.deepEqual(profileToPersistedConfig(next), expected)
   assert.deepEqual(profileToPersistedConfig(profile), raw)
+})
+
+test('XHTTP padding controls only synthesize a default for missing, empty or zero-range input', () => {
+  assert.equal(xhttpDefaultPaddingBytes(null), '100-1000')
+  assert.equal(xhttpDefaultPaddingBytes({ xPaddingBytes: ' 0-0 ' }), '100-1000')
+  assert.equal(xhttpDefaultPaddingBytes({ xPaddingBytes: '  ' }), '100-1000')
+  assert.equal(xhttpDefaultPaddingBytes({ xPaddingBytes: '100-200' }), undefined)
 })

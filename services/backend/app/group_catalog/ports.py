@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from typing import Protocol
 from uuid import UUID
 
-from app.group_catalog.domain import GroupDetails, GroupDraft, GroupEntry
+from app.group_catalog.domain import GroupDetails, GroupDraft, GroupEntry, GroupSelection
 
 
 class GroupReconciliation(Protocol):
@@ -11,10 +11,10 @@ class GroupReconciliation(Protocol):
     async def publish(self) -> None: ...
 
 
-class GroupCommandStore(Protocol):
+class GroupCommandStore[Snapshot](Protocol):
     async def one(self, group_id: int) -> GroupEntry | None: ...
 
-    async def selected(self, ids: list[int]) -> list[GroupEntry]: ...
+    async def selected(self, ids: list[int]) -> list[GroupSelection[Snapshot]]: ...
 
     async def lock_and_check_assignments(self, ids: list[int]) -> bool: ...
 
@@ -22,7 +22,9 @@ class GroupCommandStore(Protocol):
 
     async def delete(self, ids: list[int]) -> None: ...
 
-    async def stage_disabled(self, ids: list[int], is_disabled: bool) -> list[GroupDetails]: ...
+    async def stage_disabled(
+        self, groups: list[GroupSelection[Snapshot]], is_disabled: bool,
+    ) -> list[GroupDetails]: ...
 
     async def reconcile_members(self, ids: Sequence[UUID]) -> GroupReconciliation: ...
 

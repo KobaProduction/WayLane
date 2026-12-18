@@ -18,3 +18,8 @@ export function isBooleanParityField(field: XrayGeneratedFormField): boolean {
   const key = normalizeXrayParityFieldKey(field)
   return field.type === 'bool' || key === 'xpaddingobfsmode'
 }
+
+export function isJsonRawMessageField(field: XrayGeneratedFormField): boolean {
+  const key = normalizeXrayParityFieldKey(field)
+  return key === 'obfuscationheaders' || key === 'headerconfig'
+}

@@ -1,140 +1,35 @@
 import type { TFunction } from 'i18next'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
 import { $fetch } from '@/shared/api/http'
 import { useAdmin, hasPermission } from '@/entities/administrator'
 import { eventSourceNode } from './node-event-source'
-import { NODE_EVENT_LIMIT, eventCategory, eventCoreName, matchesEventCategory, nodeEventPage, type NodeControlEvent } from '@/entities/node-event'
+import { eventPeriod, eventSnapshotRange, matchesEventPeriod } from './event-snapshot-window'
+import { useNodeEventSnapshot } from './use-node-event-snapshot'
+import { eventCategory, eventCoreName, matchesEventCategory, nodeEventPage, type NodeControlEvent } from '@/entities/node-event'
 
-type RegisteredNode = {
-  node_uuid: string
-  display_name: string
-  status: string
-  last_seen_at?: string | null
-}
-type NodeEvent = NodeControlEvent
+type RegisteredNode = { node_uuid: string; display_name: string }
+type NodeDirectory = { phase: 'loading' | 'ready' | 'error'; nodes: RegisteredNode[] }
+const emptyEvents: NodeControlEvent[] = []
 
-function useNodesForEvents(allowed: boolean, t: TFunction) {
-  const [nodes, setNodes] = useState<RegisteredNode[]>([])
-  const [nodesLoaded, setNodesLoaded] = useState(false)
-  const [nodeReload, setNodeReload] = useState(0)
-  const [nodeError, setNodeError] = useState('')
+function useNodesForEvents(allowed: boolean) {
+  const [state, setState] = useState<NodeDirectory>({ phase: 'loading', nodes: [] })
+  const [revision, setRevision] = useState(0)
   useEffect(() => {
     if (!allowed) return
     let cancelled = false
-    setNodesLoaded(false)
-    setNodeError('')
+    setState({ phase: 'loading', nodes: [] })
     $fetch<{ nodes: RegisteredNode[] }>('/api/node-registry/nodes').then(result => {
-      if (!cancelled) setNodes(result.nodes)
-    }).catch(() => { if (!cancelled) setNodeError(t('nodes.logs.nodeLoadError')) })
-      .finally(() => { if (!cancelled) setNodesLoaded(true) })
+      if (!Array.isArray(result.nodes)) throw new Error('Invalid node directory')
+      if (!cancelled) setState({ phase: 'ready', nodes: result.nodes })
+    }).catch(() => { if (!cancelled) setState({ phase: 'error', nodes: [] }) })
     return () => { cancelled = true }
-  }, [allowed, t, nodeReload])
-  return { nodes, nodesLoaded, setNodeReload, nodeError }
-}
-
-async function readEvents(node: string) {
-  const result = await $fetch<{ node_uuid: string; events: NodeEvent[] }>(
-    '/api/node-registry/nodes/' + encodeURIComponent(node) + '/events',
-    { query: { limit: NODE_EVENT_LIMIT } },
-  )
-  if (result.node_uuid !== node || !Array.isArray(result.events)) throw new Error('Invalid event response')
-  return result.events
-}
-
-interface SnapshotRequest {
-  requestId: { current: number }
-  setLoading: (loading: boolean) => void
-  setEventError: (message: string) => void
-  setSnapshot: (snapshot: { node: string; events: NodeEvent[] }) => void
-}
-
-function eventRefresh(allowed: boolean, node: string, t: TFunction, { requestId, setLoading, setEventError, setSnapshot }: SnapshotRequest) {
-  return async () => {
-    if (!allowed || !node) return
-    const id = ++requestId.current
-    const current = () => id === requestId.current
-    setLoading(true)
-    setEventError('')
-    try {
-      const events = await readEvents(node)
-      if (current()) setSnapshot({ node, events })
-    } catch {
-      if (current()) setEventError(t('nodes.logs.loadError'))
-    } finally {
-      if (current()) setLoading(false)
-    }
+  }, [allowed, revision])
+  return {
+    ...state, nodes: allowed && state.phase === 'ready' ? state.nodes : [],
+    reload: () => setRevision(value => value + 1),
   }
-}
-
-function useEventSnapshot(allowed: boolean, node: string, t: TFunction) {
-  const [snapshot, setSnapshot] = useState<{ node: string; events: NodeEvent[] } | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [eventError, setEventError] = useState('')
-  const requestId = useRef(0)
-  const reset = () => { requestId.current++ }
-  const refreshEvents = useMemo(() => eventRefresh(allowed, node, t, { requestId, setLoading, setEventError, setSnapshot }), [allowed, node, t])
-  const events = snapshot?.node === node ? snapshot.events : []
-  return { events, loading, eventError, refreshEvents, setEventError, reset }
-}
-
-function useEventFilterState() {
-  const [search, setSearch] = useState('')
-  const [status, setStatus] = useState('')
-  const [page, setPage] = useState(0)
-  const [size, setSize] = useState(25)
-  return { search, setSearch, status, setStatus, page, setPage, size, setSize }
-}
-
-function useEventFeed(allowed: boolean, node: string, t: TFunction, filters: ReturnType<typeof useEventFilterState>) {
-  const { refreshEvents, reset, setEventError, ...snapshot } = useEventSnapshot(allowed, node, t)
-  const { setPage, setStatus } = filters
-  useEffect(() => {
-    setPage(0)
-    setStatus('')
-    setEventError('')
-    void refreshEvents()
-    return reset
-  }, [refreshEvents])
-  return { ...snapshot, refreshEvents }
-}
-
-function useFilteredEvents(events: NodeEvent[], category: ReturnType<typeof eventCategory>, filters: ReturnType<typeof useEventFilterState>) {
-  const { t, i18n } = useTranslation()
-  const { status, search, page, size } = filters
-  const statusOptions = useMemo(() => Array.from(new Set(events.flatMap(event => event.status ? [event.status] : []))).sort(), [events])
-  const visibleEvents = useMemo(() => events.filter(item => {
-    const text = [
-      t('nodes.eventTable.kind.' + item.kind, { defaultValue: item.kind }),
-      item.kind, item.status && t('nodes.eventTable.status.' + item.status, { defaultValue: item.status }),
-      item.status, eventCoreName(item.core_id), item.core_id, item.generation,
-    ].join(' ').toLocaleLowerCase()
-    return matchesEventCategory(item, category) && (!status || item.status === status) && text.includes(search.trim().toLocaleLowerCase())
-  }), [events, category, status, search, i18n.language, t])
-  const paged = nodeEventPage(visibleEvents, page, size)
-  return { statusOptions, visibleEvents, paged }
-}
-
-function makeQueryUpdater(params: URLSearchParams, setParams: ReturnType<typeof useSearchParams>[1], setPage: (page: number) => void) {
-  return (key: string, value: string) => {
-    const next = new URLSearchParams(params)
-    next.set(key, value)
-    setPage(0)
-    setParams(next, { replace: true })
-  }
-}
-
-function downloadEvents(visibleEvents: NodeEvent[]) {
-  const body = visibleEvents.map(item =>
-    [item.timestamp, item.kind, item.core_id ?? '-', item.generation ?? '-', item.status ?? '-'].join(' | ')
-  ).join('\n')
-  const url = URL.createObjectURL(new Blob([body], { type: 'text/plain;charset=utf-8' }))
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = 'waylane-node-events-' + new Date().toISOString().slice(0, 10) + '.txt'
-  anchor.click()
-  URL.revokeObjectURL(url)
 }
 
 function useEventRoute(nodes: RegisteredNode[], canListNodes: boolean, setPage: (page: number) => void) {
@@ -142,22 +37,89 @@ function useEventRoute(nodes: RegisteredNode[], canListNodes: boolean, setPage: 
   const requestedNode = params.get('node') ?? ''
   const nodeUUID = eventSourceNode(nodes, requestedNode, canListNodes)
   const category = eventCategory(params.get('category'))
-  return { requestedNode, nodeUUID, category, updateQuery: makeQueryUpdater(params, setParams, setPage) }
+  const period = eventPeriod(params.get('period'))
+  const status = params.get('result') || ''
+  const updateQuery = (key: 'node' | 'period' | 'category' | 'result', value: string) => {
+    const next = new URLSearchParams(params)
+    if (value) next.set(key, value)
+    else next.delete(key)
+    if (key === 'node') next.delete('result')
+    setPage(0)
+    setParams(next, { replace: true })
+  }
+  return { requestedNode, nodeUUID, category, period, status, updateQuery }
+}
+
+function useEventFilters() {
+  const [search, setSearchText] = useState('')
+  const [page, setPage] = useState(0)
+  const [size, setPageSize] = useState(25)
+  return {
+    search, page, setPage, size,
+    setSearch: (value: string) => { setSearchText(value); setPage(0) },
+    setSize: (value: number) => { setPageSize(value); setPage(0) },
+  }
+}
+
+function containsEventText(event: NodeControlEvent, term: string, t: TFunction, language: string) {
+  const text = [
+    t('nodes.eventTable.kind.' + event.kind, { defaultValue: event.kind }),
+    event.kind, event.status && t('nodes.eventTable.status.' + event.status, { defaultValue: event.status }),
+    event.status, eventCoreName(event.core_id), event.core_id, event.generation,
+  ].join(' ').toLocaleLowerCase(language)
+  return text.includes(term)
+}
+
+type EventRoute = ReturnType<typeof useEventRoute>
+
+function useFilteredEvents(events: NodeControlEvent[], fetchedAt: number, route: EventRoute, search: string) {
+  const { t, i18n } = useTranslation()
+  const { category, period, status } = route
+  const narrowed = useMemo(() => events.filter(event =>
+    matchesEventCategory(event, category) && matchesEventPeriod(event, period, fetchedAt)),
+  [events, category, period, fetchedAt])
+  const statusOptions = useMemo(() => eventStatuses(narrowed, status), [narrowed, status])
+  const language = i18n.resolvedLanguage ?? 'en'
+  const term = search.trim().toLocaleLowerCase(language)
+  const visibleEvents = useMemo(() => narrowed.filter(event =>
+    (!status || event.status === status) && containsEventText(event, term, t, language)),
+  [narrowed, status, term, t, language])
+  return { statusOptions, visibleEvents }
+}
+
+function eventStatuses(events: NodeControlEvent[], retained: string) {
+  const statuses = new Set(events.flatMap(event => event.status ? [event.status] : []))
+  if (retained) statuses.add(retained)
+  return [...statuses].sort()
+}
+
+function downloadEvents(visibleEvents: NodeControlEvent[]) {
+  const body = visibleEvents.map(item =>
+    [item.timestamp, item.kind, item.core_id ?? '-', item.generation ?? '-', item.status ?? '-'].join(' | ')
+  ).join('\n')
+  const url = URL.createObjectURL(new Blob([body], { type: 'text/plain;charset=utf-8' }))
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = 'waylane-node-control-events-' + new Date().toISOString().slice(0, 10) + '.txt'
+  anchor.click()
+  URL.revokeObjectURL(url)
 }
 
 export function useNodeLogs() {
-  const { t } = useTranslation()
-  const tr = (key: string) => t('nodes.eventTable.' + key)
   const { admin } = useAdmin()
   const allowed = hasPermission(admin, 'nodes', 'logs')
   const canListNodes = hasPermission(admin, 'nodes', 'read')
-  const directory = useNodesForEvents(allowed && canListNodes, t)
-  const filters = useEventFilterState()
+  const directory = useNodesForEvents(allowed && canListNodes)
+  const filters = useEventFilters()
   const route = useEventRoute(directory.nodes, canListNodes, filters.setPage)
-  const snapshot = useEventFeed(allowed, route.nodeUUID, t, filters)
-  const visible = useFilteredEvents(snapshot.events, route.category, filters)
+  const { snapshot, phase, refresh } = useNodeEventSnapshot(allowed, route.nodeUUID)
+  const events = snapshot?.events ?? emptyEvents
+  const matching = useFilteredEvents(events, snapshot?.fetchedAt ?? 0, route, filters.search)
+  const paged = nodeEventPage(matching.visibleEvents, filters.page, filters.size)
+  const canDownload = phase === 'ready' && matching.visibleEvents.length > 0
   return {
-    t, tr, allowed, canListNodes, ...directory, nodesLoaded: !canListNodes || directory.nodesLoaded, ...route, ...filters, ...snapshot, ...visible,
-    download: () => downloadEvents(visible.visibleEvents),
+    allowed, canListNodes, directory, ...filters, ...route, phase, refresh, ...matching, paged, canDownload,
+    loaded: events.length, fetchedAt: snapshot?.fetchedAt ?? null, range: eventSnapshotRange(events),
+    download: () => { if (canDownload) downloadEvents(matching.visibleEvents) },
   }
 }

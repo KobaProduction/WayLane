@@ -4,11 +4,11 @@ import type { Inbound } from '@waylane/xray-config-kit'
 import {
   applyPartialInbound,
   buildHysteriaInboundPatch,
-  buildTunnelInboundPatch,
   mergeTlsEchPatch,
   replaceInboundFinalmask,
   shouldPersistInboundListen,
 } from './xray-inbound-draft'
+import { buildTunnelInboundPatch } from './xray-inbound-tunnel'
 
 function tunnelFixture() {
   return {

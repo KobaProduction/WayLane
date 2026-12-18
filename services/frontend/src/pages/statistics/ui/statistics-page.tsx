@@ -11,6 +11,7 @@ import type { Direction } from '../model/analytics-view'
 import { useStatisticsModel } from '../model/use-statistics-model'
 import { TrafficRankingPanel } from './traffic-ranking-panel'
 import { HistoryChart } from './history-chart'
+import { ArchiveNodeComparison } from './archive-node-comparison'
 import { NodeTelemetryTab } from './node-telemetry-tab'
 import { formatBytes } from '@/shared/lib/formatByte'
 
@@ -82,6 +83,7 @@ function updateArchiveSelection(previous: number[] | null, id: number, checked: 
 
 function NodeTrafficTab({ model }: { model: StatisticsModel }) {
   const { history, catalog, colorOf, metric, setMetric, chosenNodes, setChosenNodes } = model
+  const selectedNodes = chosenNodes?.map(id => ({ id, name: catalog.nodes.find(node => node.id === id)?.name ?? '' })) ?? []
   return (
     <TabsContent value="nodes" className="mt-4 space-y-4">
       <Card><CardHeader><CardTitle>Исторические записи PasarGuard (архив)</CardTitle></CardHeader><CardContent className="space-y-3">
@@ -94,7 +96,10 @@ function NodeTrafficTab({ model }: { model: StatisticsModel }) {
         </label>
         <ArchiveNodeSelection {...{ catalog, chosenNodes, setChosenNodes, colorOf }} />
         {chosenNodes?.length === 0 ? <p role="status" className="text-sm text-muted-foreground">Выберите ноды для сравнения.</p>
-          : <HistoryChart rows={history.rows} nodes={catalog.nodes} direction={history.direction_available ? metric : 'total'} colorOf={colorOf} />}
+          : <>
+            <HistoryChart rows={history.rows} nodes={catalog.nodes} direction={history.direction_available ? metric : 'total'} colorOf={colorOf} />
+            <ArchiveNodeComparison history={history} selectedNodes={selectedNodes} />
+          </>}
         {!history.direction_available && <p className="text-sm text-muted-foreground">
           При исключении мостовых подписок показывается только суммарный трафик, без разделения по направлениям.
         </p>}

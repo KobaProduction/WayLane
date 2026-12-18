@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.blazecore_native_gate.adapters.document import validate_document_entries
 from app.core_catalog_fields.domain.codec import import_document
 from app.core_configs_catalog.adapters import editor as catalog, repository
+from app.core_configs_catalog.adapters.document import modern_entries
 from app.db import editor_history
 from app.db.models import CoreConfig, CoreType
 from app.models.admin import AdminDetails
@@ -45,7 +46,7 @@ class SQLVersionHistory:
         return entries
 
     def archived(self, snapshot: dict) -> list[dict]:
-        return catalog._modern_entries(snapshot["graph"])
+        return modern_entries(snapshot["graph"])
 
 
 class SQLRestoreTarget(SQLVersionHistory):

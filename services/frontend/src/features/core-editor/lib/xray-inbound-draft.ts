@@ -65,28 +65,6 @@ export function applyPartialInbound(inbound: Inbound, patch: Partial<Inbound>): 
   return base as Inbound
 }
 
-export type TunnelPatchFields = Partial<{
-  rewriteAddress: string
-  rewritePort: string
-  allowedNetwork: string
-  followRedirect: boolean
-}>
-
-function optionalTunnelPort(raw: string): number | undefined {
-  const text = raw.trim()
-  const number = Number(text)
-  return text !== '' && Number.isFinite(number) ? Math.trunc(number) : undefined
-}
-
-export function buildTunnelInboundPatch(inbound: Inbound, updates: TunnelPatchFields): Partial<Inbound> {
-  const next: Record<string, unknown> = inbound.protocol === 'dokodemo-door' ? { protocol: 'tunnel' } : {}
-  if (updates.rewriteAddress !== undefined) next.address = updates.rewriteAddress.trim() || undefined
-  if (updates.rewritePort !== undefined) next.targetPort = optionalTunnelPort(updates.rewritePort)
-  if (updates.allowedNetwork !== undefined) next.network = normalizeTunnelNetworkForKit(updates.allowedNetwork)
-  if (updates.followRedirect !== undefined) next.followRedirect = updates.followRedirect
-  return next as Partial<Inbound>
-}
-
 export type HysteriaServerPatch = {
   udpIdleTimeout?: number | undefined
   masquerade?: Record<string, unknown> | undefined
