@@ -88,7 +88,7 @@ def test_bindings_do_not_expose_secret_and_can_compile_only_during_explicit_assi
                     captured.update(node_uuid=node_uuid, entries=body.entries,
                                     config_id=kwargs["source_config_id"], revision=kwargs["source_config_revision"])
                     return {"revision": 9, "status": "pending"}
-                from app.blazecore_apply import adapters
+                from app.blazecore_native_gate import adapters
 
                 monkeypatch.setattr(adapters, "set_native_editor", fake_apply)
                 from app.core_configs_catalog.adapters import apply_plan

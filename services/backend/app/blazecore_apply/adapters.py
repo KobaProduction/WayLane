@@ -2,10 +2,11 @@
 
 import json
 from datetime import UTC, datetime
+from typing import Protocol
 
 from sqlalchemy import delete, insert, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.blazecore_native_gate.adapters import set_native_editor
 from app.blazecore_native_gate.adapters.document import (
     BlazeDocumentEditorInput,
     BlazeNativeEditorInput,
@@ -25,11 +26,19 @@ from app.tls_material.adapters.vault import decrypt_private_key, encrypt_private
 from .domain import ArchiveDisposition, RevisionKey, active_archive_disposition, owns_rollback_profile
 
 
+class WriteNativeProfile(Protocol):
+    async def __call__(
+        self, db: AsyncSession, node_uuid: str, body: BlazeNativeEditorInput, *,
+        source_config_id: str | None, source_config_revision: int | None, operation_id: str | None,
+    ) -> dict: ...
+
+
 class NativeAssignment:
-    def __init__(self, db, modern_entries, receipt_lookup, previous_profile):
+    def __init__(self, db, modern_entries, receipt_lookup, previous_profile, write_profile: WriteNativeProfile):
         self.db = db
         self.modern_entries = modern_entries
         self.receipt_lookup, self.archive_lookup = receipt_lookup, previous_profile
+        self.write_profile = write_profile
 
     async def source(self, config_id):
         return await repository.saved_row(self.db, config_id)
@@ -57,7 +66,7 @@ class NativeAssignment:
         input_type = BlazeDocumentEditorInput if operation else BlazeNativeEditorInput
         body = input_type(expected_generation=key.generation, expected_revision=key.profile_revision,
                           entries=entries, publications=publications)
-        return await set_native_editor(self.db, key.node, body, source_config_id=key.config_id,
+        return await self.write_profile(self.db, key.node, body, source_config_id=key.config_id,
                                         source_config_revision=key.config_revision, operation_id=operation)
 
 

@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import delete, insert, select, update
 
+from app.blazecore_apply.domain import ApplyConflict
 from app.blazecore_control.domain.release import (
     BLAZE_CAPABILITY,
     BLAZE_MANAGEMENT_CAPABILITY,
@@ -25,7 +26,7 @@ from app.db.models import (
     node_agent_registrations as registrations,
 )
 
-from .domain import InvalidSelection, NodeCapabilities
+from .domain import InvalidSelection, NodeCapabilities, StateConflict
 
 
 class SQLBlazeState:
@@ -83,7 +84,10 @@ class SQLBlazeState:
                                       .with_for_update())).mappings().one_or_none()
 
     async def reject_queued(self, node, generation):
-        await reject_queued(self.db, node, generation)
+        try:
+            await reject_queued(self.db, node, generation)
+        except ApplyConflict as exc:
+            raise StateConflict(str(exc)) from exc
 
     def has_document(self, row):
         return bool(row and is_document_source(row.get("encrypted_native_config")))

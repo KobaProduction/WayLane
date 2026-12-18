@@ -105,7 +105,7 @@ def test_overlay_references_only_compile_privately_with_copy_and_rotation(tmp_pa
                                     config_id=kwargs["source_config_id"])
                     return {"revision": 9, "status": "pending"}
 
-                from app.blazecore_apply import adapters
+                from app.blazecore_native_gate import adapters
 
                 monkeypatch.setattr(adapters, "set_native_editor", fake_apply)
                 from app.core_configs_catalog.adapters import apply_plan

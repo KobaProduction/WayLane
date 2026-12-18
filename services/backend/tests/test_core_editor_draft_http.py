@@ -67,7 +67,7 @@ def test_modern_draft_http_keeps_archive_acl_and_cas_without_applying(tmp_path, 
 
         app.dependency_overrides[get_db] = db_override
         app.dependency_overrides[get_current] = lambda: actor
-        from app.blazecore_apply import adapters
+        from app.blazecore_native_gate import adapters
 
         monkeypatch.setattr(adapters, "set_native_editor", apply_is_forbidden)
         try:

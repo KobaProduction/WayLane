@@ -5,7 +5,6 @@ import hashlib
 import re
 import secrets
 from datetime import UTC, datetime
-from ipaddress import IPv4Address, IPv6Address, ip_address
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
@@ -25,13 +24,13 @@ from app.models.blazecore_profile import BlazeProfileInput
 from app.models.blazecore_release import BlazeDesiredInput
 from app.models.node_operations import NodeOperationInput
 from app.models.node_registry import RegistryDefault, RegistryDelete, RegistryUpdate, SharedGHCRWrite
+from app.models.node_telemetry import Heartbeat
 from app.node_oci_settings.adapters import clear_shared_ghcr, save_shared_ghcr, shared_ghcr_metadata
-from app.node_oci_settings.domain.images import valid_pinned_image
 from app.utils import responses
 
 from .authentication import require_permission
 from .node_awg_http import awg_change, awg_control
-from .node_blazecore_http import blaze_control, desired_change, profile_change
+from .node_blazecore_http import blaze_control, desired_change, native_editor_http, profile_change
 from .node_enrollment_http import registry
 from .node_lifecycle_http import (
     NodeOperationAccepted,
@@ -115,60 +114,6 @@ class Enrollment(BaseModel):
         if len(decoded) < 32:
             raise ValueError("agent secret must contain 32 random bytes")
         return raw
-
-
-class NodeMachineMetrics(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    scope: Literal["agent-runtime"] = "agent-runtime"
-    hostname: str = Field(min_length=1, max_length=128)
-    os: str = Field(min_length=1, max_length=32)
-    arch: str = Field(min_length=1, max_length=32)
-    cpu_logical_count: int = Field(ge=1, le=4096)
-    memory_total_bytes: int = Field(ge=0)
-    memory_available_bytes: int = Field(ge=0)
-    disk_total_bytes: int = Field(ge=0)
-    disk_free_bytes: int = Field(ge=0)
-    load_1: float = Field(ge=0, le=100000)
-    uptime_seconds: float = Field(ge=0, le=1000000000)
-
-
-class Heartbeat(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    node_uuid: UUID
-    node_version: str = Field(min_length=1, max_length=32)
-    node_image: str | None = None
-    reported_ipv4: str | None = None
-    reported_ipv6: str | None = None
-    capabilities: list[str] = Field(default_factory=list, max_length=32)
-    machine_metrics: NodeMachineMetrics | None = None
-
-    @field_validator("node_image")
-    @classmethod
-    def known_node_image(cls, value: str | None) -> str | None:
-        if value not in (None, "", "waylane-node-seed:bootstrap") and not valid_pinned_image(value):
-            raise ValueError("Node image must be an approved immutable digest")
-        return value or None
-
-    @field_validator("reported_ipv4", "reported_ipv6")
-    @classmethod
-    def literal_ip(cls, value: str | None, info) -> str | None:
-        if value is None:
-            return None
-        try:
-            parsed = ip_address(value)
-        except ValueError as exc:
-            raise ValueError("invalid IP address") from exc
-        family = IPv4Address if info.field_name == "reported_ipv4" else IPv6Address
-        if not isinstance(parsed, family) or not parsed.is_global:
-            raise ValueError("must be a globally routable address of the correct family")
-        return str(parsed)
-
-    @field_validator("capabilities")
-    @classmethod
-    def valid_capabilities(cls, names: list[str]) -> list[str]:
-        if len(set(names)) != len(names) or any(not n or len(n) > 64 for n in names):
-            raise ValueError("invalid capabilities")
-        return names
 
 
 @node_registry_router.post(
@@ -625,7 +570,8 @@ async def get_blazecore_native_editor(
 ):
     # This explicit privileged request contains credentials. Never cache it.
     response.headers["Cache-Control"] = "no-store"
-    return await read_native_editor(db, str(node_uuid))
+    with native_editor_http():
+        return await read_native_editor(db, str(node_uuid))
 
 
 @node_registry_router.put("/nodes/{node_uuid}/blazecore/native")
@@ -634,7 +580,8 @@ async def update_blazecore_native_editor(
     _: AdminDetails = Depends(require_permission("nodes", "update_core")),
     _cores_admin: AdminDetails = Depends(require_permission("cores", "update")),
 ):
-    return await set_native_editor(db, str(node_uuid), body)
+    with native_editor_http():
+        return await set_native_editor(db, str(node_uuid), body)
 
 
 class BlazeGroupInput(BaseModel):

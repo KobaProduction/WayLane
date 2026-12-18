@@ -1,9 +1,8 @@
-"""SQL and HTTP edge for edits to a Node's protected BlazeCore document."""
+"""SQL edge for edits to a Node's protected BlazeCore document."""
 
 import json
 from datetime import UTC, datetime
 
-from fastapi import HTTPException
 from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,7 +16,7 @@ from app.blazecore_native_gate.adapters.document import (
     validate_native_entries,
 )
 from app.blazecore_native_gate.application import NativeProfileEdit
-from app.blazecore_native_gate.domain import Compiled, Conflict, Current, Edit, InvalidDocument, Replacement
+from app.blazecore_native_gate.domain import Compiled, Conflict, Current, Edit, Replacement
 from app.blazecore_usage.adapters import invalidate_blaze_billing, lock_running_blaze
 from app.blazecore_xhttp.adapters import (
     decode_xhttp_publications,
@@ -39,7 +38,7 @@ async def read_native_editor(db: AsyncSession, node_uuid: str) -> dict:
         publications = decode_xhttp_publications(row["encrypted_xhttp_publications"] if row else None)
         validate_xhttp_publications(entries, publications)
     except ValueError:
-        raise HTTPException(409, "Protected native configuration is unavailable") from None
+        raise Conflict("Protected native configuration is unavailable") from None
     return {"revision": row["revision"] if row else 0, "entries": entries,
             "publications": [item.model_dump() for item in publications]}
 
@@ -130,9 +129,4 @@ async def set_native_editor(
     )
     edit = Edit(node_uuid, body.expected_generation, body.expected_revision, body.entries, body.publications,
                 source_config_id, source_config_revision, operation_id)
-    try:
-        return await service.run(edit)
-    except Conflict as exc:
-        raise HTTPException(409, str(exc)) from exc
-    except InvalidDocument as exc:
-        raise HTTPException(422, str(exc)) from None
+    return await service.run(edit)

@@ -59,6 +59,7 @@ from app.db.models import (
 )
 from app.db.tls import tls_presets
 from app.models.blazecore_profile import BlazeProfileResult
+from app.models.node_telemetry import Heartbeat
 from app.node_core_results.adapters import SQLResultStore
 from app.node_core_results.application import accept_result
 from app.node_core_results.domain import CoreResult
@@ -261,8 +262,6 @@ class AgentBinarySession:
 
     async def _receive_telemetry(self, message: pb.Envelope) -> None:
         payload = MessageToDict(message.payload, preserving_proto_field_name=True)
-        from app.routers.node_registry import Heartbeat
-
         body = Heartbeat(node_uuid=uuid.UUID(self.node_uuid), **payload)
         # Desired AWG updates are gated by CURRENT-session telemetry, not
         # a possibly stale capability from a previous Node deployment.

@@ -4,10 +4,22 @@ from contextlib import contextmanager
 
 from fastapi import HTTPException
 
+from app.blazecore_apply.domain import ApplyConflict
 from app.blazecore_control.adapters import SQLBlazeState
 from app.blazecore_control.application import BlazeControl
 from app.blazecore_control.domain import DesiredChange, InvalidSelection, ProfileChange, StateConflict
 from app.blazecore_control.domain.release import BLAZE_MAX_GENERATION, BLAZE_STABLE_IMAGE
+from app.blazecore_native_gate.domain import Conflict, InvalidDocument
+
+
+@contextmanager
+def native_editor_http():
+    try:
+        yield
+    except (ApplyConflict, Conflict) as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except InvalidDocument as exc:
+        raise HTTPException(422, str(exc)) from None
 
 
 @contextmanager

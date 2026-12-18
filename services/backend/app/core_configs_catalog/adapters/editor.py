@@ -4,6 +4,8 @@ from collections.abc import Callable
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.blazecore_apply.domain import InvalidAssignment, RevisionKey
+from app.blazecore_native_gate import adapters as native_profiles
 from app.blazecore_native_gate.adapters.document import decode_native_entries
 from app.blazecore_xhttp.adapters import decode_xhttp_publications
 from app.core_catalog_fields.domain.codec import source_record
@@ -79,9 +81,24 @@ async def apply_saved_configuration(
     try:
         return await apply_plan.assign(db, node_uuid, config_id, expected_generation, expected_profile_revision,
                                        expected_config_revision, operation_id,
-                                       modern_entries=_modern_entries)
-    except apply_plan.AssignmentPrecondition as exc:
+                                       modern_entries=_modern_entries, write_profile=native_profiles.set_native_editor)
+    except InvalidAssignment as exc:
         raise SavedConfigurationError(str(exc)) from exc
+
+
+async def confirm_saved_assignment(
+    db: AsyncSession, key: RevisionKey, operation: str | None, *, confirm_disruption: bool,
+) -> dict:
+    from app.core_configs_catalog.adapters import apply_plan
+
+    if operation is not None:
+        previous = await apply_plan.before_assignment(db, key, operation, confirm_disruption)
+        if previous:
+            return previous
+    return await apply_saved_configuration(
+        db, key.node, key.config_id, expected_generation=key.generation, expected_profile_revision=key.profile_revision,
+        expected_config_revision=key.config_revision, operation_id=operation,
+    )
 
 
 async def create_saved_configuration(db: AsyncSession, name: str, *, document_v1: bool = False) -> dict:

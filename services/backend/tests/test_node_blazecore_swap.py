@@ -14,6 +14,7 @@ from google.protobuf.json_format import MessageToDict
 from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.blazecore_apply.domain import ApplyConflict, RevisionKey
 from app.blazecore_control.domain.release import (
     BLAZE_CAPABILITY,
     BLAZE_CORE_ID,
@@ -21,7 +22,6 @@ from app.blazecore_control.domain.release import (
     BLAZE_STABLE_IMAGE,
     blaze_pilot_config,
 )
-from app.blazecore_native_gate.adapters import set_native_editor
 from app.blazecore_native_gate.adapters.document import (
     BLAZE_DOCUMENT_CAPABILITY,
     BLAZE_NATIVE_CAPABILITY,
@@ -43,7 +43,7 @@ from app.db.models import (
 )
 from app.models.blazecore_profile import BlazeProfileInput
 from app.node_binary_transport import adapters as control
-from app.routers.node_registry import set_blazecore_profile
+from app.routers.node_registry import set_blazecore_profile, update_blazecore_native_editor
 from app.routers.saved_core_configs import ConfirmedApply, assign_blazecore_config
 
 LEGACY = [
@@ -119,14 +119,13 @@ def test_swap_plan_is_bound_to_runtime_and_current_session(tmp_path, monkeypatch
                 MessageToDict(hello.payload)["server_capabilities"]
             )
             session._blaze_report = (3, SimpleNamespace(epoch=epoch), time.monotonic())
-            request = SimpleNamespace(node_uuid=node, expected_generation=3,
-                                      expected_profile_revision=0, expected_config_revision=2)
+            key = RevisionKey(node, config_id, 3, 0, 2)
             if failure == "legacy_active":
                 await advertise(MODERN)
                 # The incumbent legacy profile has already been sent in this session.
                 session._blaze_profile_sent = (3, 4, epoch)
                 profile_table = node_agent_blazecore_profiles
-                request.expected_profile_revision = 4
+                key = RevisionKey(node, config_id, 3, 4, 2)
                 async with sessions() as db:
                     before = (await db.execute(select(profile_table))).mappings().one()
                     blocked = []
@@ -135,14 +134,12 @@ def test_swap_plan_is_bound_to_runtime_and_current_session(tmp_path, monkeypatch
                         "node_uuid": node, "display_name": "swap", "generation": 3,
                         "profile_revision": 4, "reason": "legacyProfile",
                     }]
-                    with pytest.raises(HTTPException, match="legacy BlazeCore profile") as rejected:
-                        await apply_plan.prepare(db, config_id, request)
-                    assert rejected.value.status_code == 409
+                    with pytest.raises(ApplyConflict, match="legacy BlazeCore profile"):
+                        await apply_plan.prepare(db, key)
                     assert await lock_running_blaze(db, node, 3) is not None
-                    with pytest.raises(HTTPException, match="legacy BlazeCore profile") as rejected:
+                    with pytest.raises(ApplyConflict, match="legacy BlazeCore profile"):
                         await apply_plan.consume(db, node, str(uuid4()), before, [],
                                                  config_id, 2, 3, 4)
-                    assert rejected.value.status_code == 409
                     assert (await db.execute(select(profile_table))).mappings().one() == before
                     assert await db.scalar(select(blazecore_apply_plans.c.operation_id)) is None
                     assert await db.scalar(select(core_editor_history.c.document)) is None
@@ -160,23 +157,21 @@ def test_swap_plan_is_bound_to_runtime_and_current_session(tmp_path, monkeypatch
             for capabilities in (LEGACY, [*LEGACY, BLAZE_SWAP_CAPABILITY], [*LEGACY, BLAZE_DOCUMENT_CAPABILITY]):
                 await advertise(capabilities)
                 async with sessions() as db:
-                    with pytest.raises(HTTPException, match="unavailable or unsupported") as unsupported:
-                        await apply_plan.prepare(db, config_id, request)
-                    assert unsupported.value.status_code == 409
+                    with pytest.raises(ApplyConflict, match="unavailable or unsupported"):
+                        await apply_plan.prepare(db, key)
                     assert await db.scalar(select(blazecore_apply_plans.c.operation_id)) is None
                 await session._push_blaze_profile()
                 assert session.outgoing.empty()
             await advertise(MODERN)
             async with sessions() as db:
-                legacy_request = SimpleNamespace(**{**vars(request), "expected_config_revision": 1})
-                with pytest.raises(HTTPException, match="modern BlazeCore JSON v1") as unsupported:
-                    await apply_plan.prepare(db, legacy["id"], legacy_request)
-                assert unsupported.value.status_code == 409
+                legacy_key = RevisionKey(node, legacy["id"], 3, 0, 1)
+                with pytest.raises(ApplyConflict, match="modern BlazeCore JSON v1"):
+                    await apply_plan.prepare(db, legacy_key)
                 assert await db.scalar(select(blazecore_saved_configs.c.encrypted_native_config).where(
                     blazecore_saved_configs.c.id == legacy["id"],
                 )) == old_ciphertext
                 assert not is_document_source(old_ciphertext)
-                plan = await apply_plan.prepare(db, config_id, request)
+                plan = await apply_plan.prepare(db, key)
             await session._push_blaze_profile()
             check = session.outgoing.get_nowait()
             assert check.operation == "check"
@@ -237,12 +232,11 @@ def test_swap_plan_is_bound_to_runtime_and_current_session(tmp_path, monkeypatch
                     await db.execute(update(blazecore_apply_plans).where(
                         blazecore_apply_plans.c.node_uuid == node).values(expires=0))
                 async with sessions() as db:
-                    with pytest.raises(HTTPException) as expired:
+                    with pytest.raises(ApplyConflict, match="expired"):
                         await application.apply_saved_configuration(
                             db, node, config_id, expected_generation=3, expected_profile_revision=0,
                             expected_config_revision=2, operation_id=operation,
                         )
-                    assert expired.value.status_code == 409
                 async with sessions.begin() as db:
                     await db.execute(update(blazecore_apply_plans).where(
                         blazecore_apply_plans.c.node_uuid == node).values(expires=int(time.time()) + 120))
@@ -274,8 +268,8 @@ def test_swap_plan_is_bound_to_runtime_and_current_session(tmp_path, monkeypatch
                     entered[index].set()
                     with pytest.raises(HTTPException) as conflict:
                         if index == 0:
-                            await set_native_editor(db, node, BlazeNativeEditorInput(
-                                expected_generation=3, expected_revision=1, entries=[]))
+                            await update_blazecore_native_editor(UUID(node), BlazeNativeEditorInput(
+                                expected_generation=3, expected_revision=1, entries=[]), db, None, None)
                         else:
                             await set_blazecore_profile(UUID(node), BlazeProfileInput(
                                 expected_generation=3, expected_revision=1, ports={}), db, None, None)
@@ -309,9 +303,8 @@ def test_swap_plan_is_bound_to_runtime_and_current_session(tmp_path, monkeypatch
                         node_agent_blazecore_profiles.c.node_uuid == node).values(revision=2))
                 assert (await apply_plan.lookup(db, config_id, operation))["status"] == "queued"
             async with sessions() as db:
-                with pytest.raises(HTTPException) as overlap:
-                    await apply_plan.prepare(db, config_id, request)
-                assert overlap.value.status_code == 409 and "already queued" in overlap.value.detail
+                with pytest.raises(ApplyConflict, match="already queued"):
+                    await apply_plan.prepare(db, key)
 
             if failure == "downgrade":
                 await advertise(LEGACY)

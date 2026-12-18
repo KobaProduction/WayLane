@@ -8,6 +8,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.blazecore_apply.domain import ApplyConflict, RevisionKey
+from app.blazecore_native_gate.domain import Conflict as NativeProfileConflict, InvalidDocument
 from app.core_catalog_records.adapters import SqlCatalogRecords, saved_catalog
 from app.core_catalog_records.application import inventory
 from app.core_catalog_records.domain import RecordConflict, RecordNotFound
@@ -1816,6 +1818,11 @@ class ConfirmedApply(ApplyInput):
     confirm_disruption: bool = Field(default=False, strict=True)
 
 
+def _assignment_revision(config_id: UUID, body: ApplyInput) -> RevisionKey:
+    return RevisionKey(str(body.node_uuid), str(config_id), body.expected_generation,
+                       body.expected_profile_revision, body.expected_config_revision)
+
+
 @router.post("/{config_id}/apply-plan")
 async def prepare_assignment(
     config_id: UUID, body: PrepareApply, db: AsyncSession = Depends(get_db),
@@ -1825,7 +1832,9 @@ async def prepare_assignment(
     from app.core_configs_catalog.adapters.apply_plan import prepare
 
     try:
-        return await prepare(db, str(config_id), body)
+        return await prepare(db, _assignment_revision(config_id, body), body.rollback_revision)
+    except ApplyConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(409, "Candidate unavailable") from exc
 
@@ -1838,7 +1847,10 @@ async def read_assignment_plan(
 ):
     from app.core_configs_catalog.adapters.apply_plan import lookup
 
-    return await lookup(db, str(config_id), str(operation_id))
+    try:
+        return await lookup(db, str(config_id), str(operation_id))
+    except ApplyConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @router.put("/{config_id}/assign")
@@ -1847,22 +1859,15 @@ async def assign_blazecore_config(
     _: AdminDetails = Depends(require_permission("nodes", "update_core")),
     __: AdminDetails = Depends(require_permission("cores", "read")),
 ):
-    from app.core_configs_catalog.adapters.apply_plan import before_assignment
-
     operation = str(body.operation_id) if body.operation_id else None
-    if operation is not None:
-        previous = await before_assignment(db, str(config_id), body)
-        if previous:
-            return previous
     try:
-        return await application.apply_saved_configuration(
-            db, str(body.node_uuid), str(config_id),
-            expected_generation=body.expected_generation,
-            expected_profile_revision=body.expected_profile_revision,
-            expected_config_revision=body.expected_config_revision, operation_id=operation,
+        return await application.confirm_saved_assignment(
+            db, _assignment_revision(config_id, body), operation, confirm_disruption=body.confirm_disruption,
         )
-    except application.SavedConfigurationError as exc:
+    except (ApplyConflict, NativeProfileConflict, application.SavedConfigurationError) as exc:
         raise HTTPException(409, str(exc)) from exc
+    except InvalidDocument as exc:
+        raise HTTPException(422, str(exc)) from None
     except ValueError as exc:
         # Includes stale/missing protected preset binding preflight failure.
         raise HTTPException(409, "Saved Core preset binding is stale or incompatible") from exc

@@ -8,7 +8,6 @@ from uuid import uuid4
 
 import pytest
 from cryptography.fernet import Fernet
-from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -27,6 +26,7 @@ from app.blazecore_native_gate.adapters.document import (
     decode_native_entries,
     validate_native_entries,
 )
+from app.blazecore_native_gate.domain import Conflict
 from app.blazecore_profile.adapters import profile_payload, public_profile
 from app.blazecore_profile.domain import BLAZE_PROFILE_CAPABILITY
 from app.blazecore_usage.adapters import BLAZE_ACCESS_CAPABILITY
@@ -212,10 +212,9 @@ def test_native_editor_encrypted_cas_and_clear(tmp_path, monkeypatch):
                 expanded = [{"client_group": "test-pool", "client_chains": [
                     {"chain": [{"address": "edge.example.org:1080", "protocol": {"type": "socks"}}]},
                 ]}]
-                with pytest.raises(HTTPException) as unsupported:
+                with pytest.raises(Conflict):
                     await set_native_editor(db, node, BlazeNativeEditorInput(
                         expected_generation=1, expected_revision=0, entries=expanded))
-                assert unsupported.value.status_code == 409
                 await db.rollback()
             async with sessions() as db:
                 await db.execute(update(node_agent_registrations).where(
@@ -238,10 +237,9 @@ def test_native_editor_encrypted_cas_and_clear(tmp_path, monkeypatch):
                 assert "encrypted_native_config" not in public_profile(dict(row))
                 assert "native_entries" not in public_profile(dict(row))
             async with sessions() as db:
-                with pytest.raises(HTTPException) as stale:
+                with pytest.raises(Conflict):
                     await set_native_editor(db, node, BlazeNativeEditorInput(
                         expected_generation=1, expected_revision=0, entries=[]))
-                assert stale.value.status_code == 409
                 await db.rollback()
             async with sessions() as db:
                 second = await set_native_editor(db, node, BlazeNativeEditorInput(

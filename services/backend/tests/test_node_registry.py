@@ -108,7 +108,7 @@ def test_discovery_invitation_enroll_heartbeat_approve_revoke(tmp_path):
 
 
 def test_agent_runtime_metrics_validation():
-    from app.routers.node_registry import NodeMachineMetrics
+    from app.models.node_telemetry import NodeMachineMetrics
     valid = NodeMachineMetrics(
         hostname="qa-agent", os="linux", arch="amd64",
         cpu_logical_count=4, memory_total_bytes=4 * 1024**3,
