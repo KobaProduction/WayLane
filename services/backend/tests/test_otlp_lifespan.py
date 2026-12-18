@@ -62,7 +62,7 @@ def app_without_other_runtime_effects(monkeypatch):
     monkeypatch.setattr(server_settings, "workers", 1)
     monkeypatch.setattr(nats_settings, "enabled", False)
     monkeypatch.setattr(dashboard, "setup_dashboard", skip)
-    for name in ("_register_local_managers", "_register_jobs", "_register_scheduler_hooks", "_register_nats_handlers"):
+    for name in ("_register_local_managers", "_register_scheduler_hooks", "_register_nats_handlers"):
         monkeypatch.setattr(app_factory, name, skip)
     for owner, names in [
         (scheduler_rpc, ("start_scheduler_rpc", "stop_scheduler_rpc")),

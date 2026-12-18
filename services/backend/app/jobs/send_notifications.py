@@ -1,12 +1,11 @@
 import asyncio
 from contextlib import AsyncExitStack
-from datetime import UTC, datetime as dt, timedelta as td
+from datetime import UTC, datetime as dt
 
 import aiohttp
 from pydantic import ValidationError
 from sqlalchemy import delete
 
-from app import on_shutdown, scheduler
 from app.db import GetDB
 from app.db.models import NotificationReminder
 from app.models.settings import Webhook, WebhookInfo
@@ -15,13 +14,11 @@ from app.notification_delivery.adapters.nats_queue import NotificationDelivery, 
 from app.notification_delivery.adapters.queue_manager import (
     WebhookNotification,
     get_webhook_queue,
-    shutdown_webhook_queue,
 )
 from app.notification_delivery.application import collect_due_webhooks, dispatch_webhooks
 from app.notification_delivery.domain import WebhookEnvelope, WebhookRetryPolicy
 from app.observability.adapters.logging import get_logger
 from app.settings import webhook_settings
-from config import job_settings, runtime_settings
 
 logger = get_logger("send-notification")
 
@@ -147,25 +144,3 @@ async def delete_expired_reminders() -> None:
 async def send_pending_notifications_before_shutdown():
     logger.info("Webhook final flush before shutdown")
     await send_notifications()
-
-
-if runtime_settings.role.runs_scheduler:
-    scheduler.add_job(
-        send_notifications,
-        "interval",
-        seconds=job_settings.send_notifications_interval,
-        max_instances=1,
-        coalesce=True,
-        id="send_notifications",
-        replace_existing=True,
-    )
-    scheduler.add_job(
-        delete_expired_reminders,
-        "interval",
-        hours=6,
-        start_date=dt.now(UTC) + td(minutes=5),
-        id="delete_expired_notification_reminders",
-        replace_existing=True,
-    )
-    on_shutdown(send_pending_notifications_before_shutdown)
-    on_shutdown(shutdown_webhook_queue)  # Must run after flush to keep queue alive

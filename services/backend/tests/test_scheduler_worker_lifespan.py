@@ -15,7 +15,7 @@ BACKEND = Path(__file__).resolve().parents[1]
 def test_split_worker_uses_the_app_plan_once_with_no_panel():
     env = {
         **os.environ,
-        "ROLE": "scheduler",
+        "ROLE": "backend",
         "NATS_ENABLED": "false",
         "OTEL_SDK_DISABLED": "true",
         "OTLP_ENDPOINT": "",
@@ -24,7 +24,7 @@ def test_split_worker_uses_the_app_plan_once_with_no_panel():
         "DATABASE_URL": "sqlite+aiosqlite:///:memory:",
         "SQLALCHEMY_DATABASE_URL": "sqlite+aiosqlite:///:memory:",
     }
-    # Job modules register against one process-wide scheduler on import.
+    # Warm job imports under the backend role before the worker changes it.
     probe = f"import runpy; runpy.run_path({str(Path(__file__).resolve())!r}, run_name='__main__')"
     subprocess.run([sys.executable, "-B", "-c", probe], cwd=BACKEND, env=env, check=True, timeout=30)
 
@@ -103,6 +103,7 @@ async def _run_worker():
         import scheduler_worker
 
         assert scheduler_worker.runtime_settings.role is Role.SCHEDULER
+        assert not scheduler.get_jobs()
         assert not scheduler_worker.app.openapi()["paths"]
         patch.setattr(lifecycle, "startup_functions", [reject_compatibility_runtime])
         patch.setattr(lifecycle, "shutdown_functions", [])

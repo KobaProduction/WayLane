@@ -221,12 +221,6 @@ def _register_scheduler_hooks(plan: Lifecycle):
     plan.resource(resource.start, resource.stop, phase=CleanupPhase.QUIESCE)
 
 
-def _register_jobs():
-    if not runtime_settings.role.runs_scheduler:
-        return
-    from app import jobs  # noqa: F401
-
-
 def _warn_deprecated_role():
     role = runtime_settings.role
     if not role.is_deprecated:
@@ -344,7 +338,6 @@ def _configure_application_lifespan(app: FastAPI, plan: Lifecycle) -> None:
 
     plan.on_startup(initialize_queues)
     _register_scheduler_hooks(plan)
-    _register_jobs()
     if not runtime_settings.role.runs_panel and runtime_settings.role.runs_scheduler:
         _register_local_managers(plan, panel=False)
     plan.on_shutdown(shutdown_webhook_queue, requires=initialize_queues)

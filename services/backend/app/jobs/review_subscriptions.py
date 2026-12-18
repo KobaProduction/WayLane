@@ -1,10 +1,8 @@
 import asyncio
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime as dt, timedelta as td
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import scheduler
 from app.db import GetDB
 from app.db.crud.subscription import (
     bulk_create_notification_reminders,
@@ -25,7 +23,6 @@ from app.settings import webhook_settings
 from app.subscription.adapters.delivery_runtime import nudge_subscription_reconcile
 from app.subscription.adapters.management import SubscriptionManagementOperation
 from app.subscription.application.scheduled_review import apply_scheduled_review
-from config import job_settings, runtime_settings
 
 logger = get_logger("review-subscriptions")
 user_operator = SubscriptionManagementOperation(operator_type=OperatorType.SYSTEM)
@@ -126,50 +123,3 @@ async def days_left_notification_job():
         return
     async with GetDB() as db:
         await queue_threshold_reminders(ThresholdKind.expiry, settings.days_left, _ThresholdReminders(db))
-
-
-if runtime_settings.role.runs_scheduler:
-    now = dt.now(UTC)
-    interval = int(job_settings.review_subscriptions_interval / 4)
-
-    # Register each job separately
-    scheduler.add_job(
-        expire_users_job,
-        "interval",
-        seconds=job_settings.review_subscriptions_interval,
-        coalesce=True,
-        max_instances=1,
-        start_date=now,
-        id="expire_users",
-        replace_existing=True,
-    )
-    scheduler.add_job(
-        limit_users_job,
-        "interval",
-        seconds=job_settings.review_subscriptions_interval,
-        coalesce=True,
-        max_instances=1,
-        start_date=now + td(seconds=interval),
-        id="limit_users",
-        replace_existing=True,
-    )
-    scheduler.add_job(
-        usage_percent_notification_job,
-        "interval",
-        seconds=job_settings.review_subscriptions_interval,
-        coalesce=True,
-        max_instances=1,
-        start_date=now + td(seconds=interval * 2),
-        id="usage_percent_notification",
-        replace_existing=True,
-    )
-    scheduler.add_job(
-        days_left_notification_job,
-        "interval",
-        seconds=job_settings.review_subscriptions_interval,
-        coalesce=True,
-        max_instances=1,
-        start_date=now + td(seconds=interval * 3),
-        id="days_left_notification",
-        replace_existing=True,
-    )

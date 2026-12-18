@@ -10,12 +10,10 @@ handles the active to limited transition and removes affected users from nodes.
 """
 
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime as dt
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import scheduler
 from app.admin_access.adapters.role_reconciliation import limit_exceeded_admins
 from app.db import GetDB
 from app.db.crud.admin import (
@@ -31,7 +29,6 @@ from app.notification_delivery.application import send_admin_usage_warnings
 from app.notification_delivery.domain import AdminUsageCandidate
 from app.observability.adapters.logging import get_logger
 from app.settings import notification_enable
-from config import job_settings, runtime_settings
 
 logger = get_logger("review-admins")
 
@@ -111,16 +108,3 @@ async def limit_admins_job():
     async with GetDB() as db:
         await _send_usage_limit_warning_notifications(db)
         await limit_exceeded_admins(db, logger=logger)
-
-
-if runtime_settings.role.runs_scheduler:
-    scheduler.add_job(
-        limit_admins_job,
-        "interval",
-        seconds=job_settings.review_admin_limits_interval,
-        coalesce=True,
-        max_instances=1,
-        start_date=dt.now(UTC),
-        id="limit_admins",
-        replace_existing=True,
-    )

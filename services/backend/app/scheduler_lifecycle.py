@@ -1,18 +1,23 @@
 """Adapt process-owned scheduling and leadership to one ASGI lifespan."""
 
 import asyncio
+from datetime import UTC, datetime
 
 from apscheduler.schedulers.base import STATE_PAUSED
 
 from app._scheduler_instance import shutdown_preserving_jobs
 from app.jobs import send_notifications
+from app.jobs.registration import register_product_jobs
+from app.lifecycle import on_shutdown
 from app.nats import leader
+from app.notification_delivery.adapters.queue_manager import shutdown_webhook_queue
 from app.scheduler import scheduler
 from app.scheduler_shutdown import cancel_until, drain_owned_webhooks, finish_until
 
 
 class SchedulerLifecycle:
     def __init__(self) -> None:
+        self._schedule_anchor = datetime.now(UTC)
         self._reclaim_task: asyncio.Task | None = None
         self._shutdown_loss: asyncio.Event | None = None
         self._drain_notifications = send_notifications.send_pending_notifications_before_shutdown
@@ -59,6 +64,10 @@ class SchedulerLifecycle:
             self._ensure_reclaim_task()
 
     async def start(self) -> None:
+        register_product_jobs(scheduler, boot=self._schedule_anchor)
+        # Preserve the standalone hook API without side effects on a job import.
+        on_shutdown(self._drain_notifications)
+        on_shutdown(shutdown_webhook_queue)
         leader.set_on_leadership_lost(self._lose_leadership)
         if await leader.start_job_leader():
             scheduler.start()

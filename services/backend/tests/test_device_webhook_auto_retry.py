@@ -2,7 +2,6 @@
 
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
-from importlib import reload
 from uuid import uuid4
 
 import pytest
@@ -161,16 +160,14 @@ async def test_due_worker_backoff_exhaustion_and_expired_leases(tmp_path, monkey
         await engine.dispose()
 
 
-def test_scheduler_job_registration_uses_existing_scheduler():
-    from app.jobs import device_webhook_retry
-    from config import runtime_settings
+def test_scheduler_registers_device_webhook_with_existing_retry_policy():
+    from app._scheduler_instance import _RuntimeScheduler
+    from app.jobs.registration import register_product_jobs
 
-    if runtime_settings.role.runs_scheduler:
-        # Collection of unrelated tests can clear the shared test scheduler.
-        reload(device_webhook_retry)
-        from app.scheduler import scheduler
+    scheduler = _RuntimeScheduler(timezone="UTC")
+    register_product_jobs(scheduler, boot=datetime.now(UTC))
 
-        job = scheduler.get_job("retry_device_webhooks")
-        assert job is not None
-        assert job.max_instances == 1
-        assert job.coalesce is True
+    job = scheduler.get_job("retry_device_webhooks")
+    assert job is not None
+    assert job.max_instances == 1
+    assert job.coalesce is True
