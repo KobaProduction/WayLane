@@ -1,4 +1,4 @@
-"""Frozen-clock conformance through the management entry point; no database required."""
+"""Frozen-clock conformance of the subscription write policy, without a database."""
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.subscription.adapters import management
+from app.subscription.adapters import write_policy
 from app.subscription_display.domain import readable_duration, readable_size
 
 
@@ -61,12 +61,11 @@ async def test_quota_contract(monkeypatch, limits, draft, expected):
     admin = SimpleNamespace(is_owner=False, id=1, role=SimpleNamespace(
         features=SimpleNamespace(can_use_reset_strategy=False, can_use_next_plan=False)))
     lock, count = AsyncMock(), AsyncMock(return_value=2)
-    monkeypatch.setattr(management, "get_effective_limits", lambda _: SimpleNamespace(**(DEFAULTS | limits)))
-    monkeypatch.setattr(management, "lock_admin_quota_row", lock)
-    monkeypatch.setattr(management, "get_subscriptions_count_by_admin", count)
-    call = management.SubscriptionManagementOperation._enforce_subscription_limits(
-        FakeOperation(), object(), admin, reference_time=NOW, **draft
-    )
+    monkeypatch.setattr(write_policy, "get_effective_limits", lambda _: SimpleNamespace(**(DEFAULTS | limits)))
+    monkeypatch.setattr(write_policy, "lock_admin_quota_row", lock)
+    monkeypatch.setattr(write_policy, "get_subscriptions_count_by_admin", count)
+    policy = write_policy.SqlSubscriptionWritePolicy(FakeOperation.raise_error, read_hwid=AsyncMock())
+    call = policy.enforce_limits(object(), admin, reference_time=NOW, **draft)
     if expected is None:
         await call
     else:

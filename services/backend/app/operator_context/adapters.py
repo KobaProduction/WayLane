@@ -28,12 +28,13 @@ from app.db.models import (
 from app.models.admin import AdminDetails
 from app.models.subscription_models import SubscriptionCreate, SubscriptionModify
 from app.models.subscription_template import SubscriptionTemplateCreate, SubscriptionTemplateModify
-from app.operation.permissions import apply_group_access, get_scope_admin_id
+from app.operation.permissions import get_scope_admin_id
 from app.reporting_period.domain import normalize_reporting_dates, reporting_date_issues
 from app.subscription.adapters.identity import subscription_from_token
 from app.subscription.adapters.legacy import FeedLookup
 from app.subscription.adapters.public_access import SqlPublicAccess, SubscriptionRead
-from app.subscription.application.group_selection import GroupSelectionHidden, select_subscription_groups
+from app.subscription.adapters.scoped_groups import read_scoped_groups
+from app.subscription.application.group_selection import GroupSelectionHidden
 from app.subscription.application.public_access import PublicAccountMissing, require_public_access
 from app.subscription.domain.public_access import DenialReason, PublicAccessDenied
 from app.subscription.response_policy import Denial
@@ -192,9 +193,8 @@ class BaseOperation:
         existing_group_ids: set[int] | list[int] | None = None,
     ) -> list[Group]:
         try:
-            return await select_subscription_groups(
-                list(model.group_ids or ()),
-                allowed=lambda ids: apply_group_access(admin, ids) if admin is not None else None,
+            return await read_scoped_groups(
+                model.group_ids, admin,
                 existing=existing_group_ids,
                 load=partial(get_groups_by_ids, db, load_users=False, load_inbounds=True),
             )
