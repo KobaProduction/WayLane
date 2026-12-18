@@ -796,11 +796,28 @@ node_agent_xray_desired = Table(
     Column("config", JSON(), nullable=True),
     Column("region", String(64), nullable=True),
     Column("source_core_id", SqliteCompatibleBigInteger, ForeignKey("core_configs.id", ondelete="RESTRICT"), nullable=True),
+    Column("release_install_operation_id", String(36), nullable=True),
+    Column("release_install_image", String(128), nullable=True),
+    Column("release_install_observed_generation", Integer, nullable=True),
     Column("applied_generation", Integer, nullable=False, server_default="0"),
     Column("runtime_status", String(16), nullable=False, server_default="pending"),
     Column("last_error", String(300), nullable=True),
     Column("updated_at", DateTime(timezone=True), nullable=False),
     Column("reported_at", DateTime(timezone=True), nullable=True),
+)
+
+
+node_agent_xray_release_installs = Table(
+    "node_agent_xray_release_installs", Base.metadata,
+    Column("node_uuid", String(36), ForeignKey("node_agent_registrations.node_uuid", ondelete="CASCADE"), primary_key=True),
+    Column("operation_id", String(36), nullable=False, unique=True),
+    Column("actor_id", BigInteger, nullable=False),
+    Column("phase", String(24), nullable=False),
+    Column("baseline", JSON(), nullable=False),
+    Column("release_id", String(32), nullable=False),
+    Column("artifact", JSON(), nullable=False),
+    Column("expires_at", BigInteger, nullable=False),
+    Column("outcome", JSON(), nullable=False),
 )
 
 

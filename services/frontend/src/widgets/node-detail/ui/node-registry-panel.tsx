@@ -1,4 +1,5 @@
 import { validRegistrationFilter, type NodeRegistration, type NodeWssObservation, NodeCoreInventory, validNodeDetailTab } from '@/entities/node'
+import { NodeCoreVersions } from './node-core-versions'
 import { NodeBlazeCorePanel } from './node-blazecore-panel'
 import { useTranslation } from 'react-i18next'
 import { Link, useSearchParams } from 'react-router'
@@ -71,6 +72,8 @@ function NodeRegistryEntry(props: RegistryEntryProps) {
       {detailTab === 'operations' && approved && canManageXray && hasScopeAll(admin, 'subscriptions', 'read') &&
         <NodeSubscriptionSync key={node.node_uuid} nodeUuid={node.node_uuid} nodeName={node.display_name} t={t} />}
       {isRegistryXrayTab(detailTab) && canManageXray && approved && <NodeRegistryXraySection {...{ node, detailTab, canBindTLS, xray }} />}
+      {detailTab === 'core-versions' && approved && canRead && <NodeCoreVersions node={node}
+        canManage={canManageXray && hasPermission(admin, 'cores', 'read')} unresolved={receipts.unresolvedProfiles[node.node_uuid]} />}
       {detailTab === 'blazecore' && approved && canRead && <RegistryBlazeSection {...{ node, admin, access, receipts }} />}
       {overview && canApprove && node.status === 'pending' && (
         <Button size="sm" disabled={decisions.loading} onClick={() => void decisions.decide(node.node_uuid, 'approve')}>Подтвердить</Button>

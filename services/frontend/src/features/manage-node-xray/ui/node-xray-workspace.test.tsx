@@ -34,8 +34,8 @@ test('a saved Core is the primary Xray workflow; manual JSON remains optional an
   assert.match(coreHtml, /Применить профиль/)
   assert.match(coreHtml, /<select[^>]*w-full[^>]*shrink-0[^>]*sm:shrink/, 'Selected Core and actions must not shrink the mobile select')
   const manual = renderToStaticMarkup(createElement(NodeXrayRuntimeControls, {
-    imageVersion: '26.10.21', region: '', configuration: '', configured: true, busy: false,
-    onImageVersionChange: noop, onRegionChange: noop, onConfigurationChange: noop,
+    region: '', configuration: '', configured: true, busy: false,
+    onRegionChange: noop, onConfigurationChange: noop,
     onGenerateSample: noop, onCommand: noop, onRefresh: noop,
   }))
   assert.match(manual, /<details[^>]*data-testid="node-xray-advanced-controls"/)

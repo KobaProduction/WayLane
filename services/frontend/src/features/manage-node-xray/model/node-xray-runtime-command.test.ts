@@ -38,3 +38,11 @@ test('inbound user replacement preserves tag and generation validation order and
   assert.throws(() => nodeXrayInboundUserReplacement('', '[[]]', 11), /JSON/)
   assert.throws(() => nodeXrayInboundUserReplacement('', '[]', 11), /tag/)
 })
+
+
+test('ordinary Xray operations omit the version override so the Node preserves its exact installed version', () => {
+  for (const action of ['deploy', 'restart', 'stop', 'reconfigure'] as const) {
+    const body = nodeXrayCommandBody({ action, region: '', config: '{"inbounds":[],"outbounds":[]}', generation: 3 })
+    assert.equal('image_version' in body, false)
+  }
+})

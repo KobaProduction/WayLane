@@ -253,7 +253,7 @@ func (d *xrayCoreDriver) runSubscriptionSync(ctx context.Context, old xrayLocalS
 	if err != nil {
 		return err
 	}
-	if err = d.verifyXraySyncRuntime(ctx, desired, target); err != nil {
+	if err = d.verifyXraySyncRuntime(ctx, old, desired, target); err != nil {
 		return err
 	}
 	stager := newXrayLiveStager(d.stateDir, desired.Generation)
@@ -279,8 +279,8 @@ func stageXraySyncDeltas(target string, stage func(string, json.RawMessage) (str
 	return plan.steps, nil
 }
 
-func (d *xrayCoreDriver) verifyXraySyncRuntime(ctx context.Context, desired xrayDesired, target string) error {
-	image, err := xrayImage(desired.ImageVersion)
+func (d *xrayCoreDriver) verifyXraySyncRuntime(ctx context.Context, old xrayLocalState, desired xrayDesired, target string) error {
+	image, err := old.imageForVersion(desired.ImageVersion)
 	if err != nil {
 		return errLiveRequiresRestart
 	}

@@ -130,18 +130,25 @@ export function NodeRegistryDiagnostics({ node, canReadEvents, t, wssCheckedAt, 
   )
 }
 
+const registrySettingsTitle = {
+  'core-versions': 'nodeCoreVersions.title',
+  operations: 'nodes.workspace.updates',
+  registry: 'nodes.workspace.imageRegistry',
+} as const
+
 export function NodeRegistrySubNavigation({ detailTab, returnStatus, t }: Pick<RegistryHeaderProps, 'detailTab' | 'returnStatus' | 't'>) {
   return (
     <>
     {primaryNodeTab(detailTab) === 'cores' && detailTab !== 'cores' && <div className="flex flex-wrap items-center gap-3">
       <Link className="text-sm text-primary hover:underline" to={'?tab=cores' + (returnStatus === 'all' ? '' : '&returnStatus=' + returnStatus)}>← {t('nodes.workspace.cores')}</Link>
       <h2 className="text-base font-semibold">{detailTab === 'blazecore' ? 'BlazeCore' : 'Xray'}</h2>
+      <Link className="text-sm text-primary hover:underline" to={'?tab=core-versions&core=' + (detailTab === 'blazecore' ? 'blazecore' : 'xray') + (returnStatus === 'all' ? '' : '&returnStatus=' + returnStatus)}>{t('nodeCoreVersions.title')}</Link>
       {(detailTab === 'xray' || detailTab === 'tls') && <Link className="text-sm text-primary hover:underline" to={'?tab=' + (detailTab === 'tls' ? 'xray' : 'tls') + (returnStatus === 'all' ? '' : '&returnStatus=' + returnStatus)}>{detailTab === 'tls' ? t('nodes.workspace.coreConfiguration') : t('nodes.details.tabs.tls')}</Link>}
     </div>}
     {primaryNodeTab(detailTab) === 'operations' && <div className="flex flex-wrap gap-2 border-b pb-3">
-      {(['operations', 'registry'] as const).map(tab => <Link key={tab} to={'?tab=' + tab + (returnStatus === 'all' ? '' : '&returnStatus=' + returnStatus)}
+      {(['core-versions', 'operations', 'registry'] as const).map(tab => <Link key={tab} to={'?tab=' + tab + (returnStatus === 'all' ? '' : '&returnStatus=' + returnStatus)}
         aria-current={tab === detailTab ? 'page' : undefined} className={'rounded-md px-3 py-2 text-sm ' + (tab === detailTab ? 'bg-muted font-medium' : 'text-muted-foreground hover:bg-muted')}>
-        {tab === 'operations' ? t('nodes.workspace.updates') : t('nodes.workspace.imageRegistry')}</Link>)}
+        {t(registrySettingsTitle[tab])}</Link>)}
     </div>}
     </>
   )

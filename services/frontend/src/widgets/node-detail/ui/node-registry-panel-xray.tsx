@@ -18,7 +18,7 @@ function refreshXraySection(xray: RegistryXray, uuid: string, tab: XraySectionPr
 
 export function NodeRegistryXraySection({ node, detailTab, canBindTLS, xray }: XraySectionProps) {
   const {
-    xrayTarget, xrayStates, xrayUsageStates, xrayVersion, setXrayVersion, xrayRegion, setXrayRegion, xrayConfig, setXrayConfig,
+    xrayTarget, xrayStates, xrayUsageStates, xrayRegion, setXrayRegion, xrayConfig, setXrayConfig,
     xrayBusy, xrayInboundTag, setXrayInboundTag, xrayInboundStates, managedInboundStates, xrayUsersJSON, setXrayUsersJSON,
     editorCoreIds, setEditorCoreIds, editorCores, tlsPresetId, setTlsPresetId, tlsInboundTag, setTlsInboundTag, agentTLSBindings,
     tlsPresetChoices, readXray, readXrayUsage, changeManagedInbound, applyEditorCore, synchronizeEditorRouting, bindExistingTLS,
@@ -68,12 +68,10 @@ export function NodeRegistryXraySection({ node, detailTab, canBindTLS, xray }: X
             onSyncUsers={() => void synchronizeInboundUsers(node.node_uuid)}
           />}
           {detailTab === 'xray' && <NodeXrayRuntimeControls
-            imageVersion={xrayVersion}
             region={xrayRegion}
             configuration={xrayConfig}
             configured={Boolean(xrayStates[node.node_uuid]?.configured)}
             busy={xrayBusy}
-            onImageVersionChange={setXrayVersion}
             onRegionChange={setXrayRegion}
             onConfigurationChange={setXrayConfig}
             onGenerateSample={demoXray}

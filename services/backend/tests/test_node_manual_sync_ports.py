@@ -116,7 +116,7 @@ async def test_automatic_work_does_not_replace_an_unsettled_manual_generation(ru
     store.compare_and_enqueue.return_value = True
     assert await enqueue_changes(store, commit=True, max_targets=3) == 1
     store.compare_and_enqueue.assert_awaited_once_with(other, "reconfigure")
-    store.defer_manual.assert_awaited_once_with([NODE])
+    store.defer_blocked.assert_awaited_once_with([NODE])
     assert manual.explicit_runtime_pending()
     assert refresh_generation(RefreshCandidate(8, True, runtime, MANUAL_SYNC_ACTION, manual_sync_blocked=True)) is None
     assert refresh_generation(RefreshCandidate(8, True, "running", MANUAL_SYNC_ACTION)) == 9
@@ -130,5 +130,5 @@ async def test_automatic_work_commits_deferral_even_when_manual_is_the_only_targ
     store.lock_targets.return_value = [pending]
     assert await enqueue_changes(store, commit=True, max_targets=3) == 0
     assert store.mock_calls == [
-        call.has_bindings(), call.begin(), call.lock_targets(4), call.defer_manual([NODE]), call.commit(),
+        call.has_bindings(), call.begin(), call.lock_targets(4), call.defer_blocked([NODE]), call.commit(),
     ]

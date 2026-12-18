@@ -117,9 +117,12 @@ class SQLAgentExchange:
     async def desired(self, node):
         fields = node_agent_xray_desired.c
         query = select(fields.generation, fields.applied_generation, fields.action, fields.image_version,
-                       fields.region, fields.source_core_id, fields.config).where(fields.node_uuid == node)
+                       fields.region, fields.source_core_id, fields.config, fields.release_install_operation_id,
+                       fields.release_install_image).where(fields.node_uuid == node)
         row = (await self.db.execute(query)).one_or_none()
-        return AgentDesired(*row) if row is not None else None
+        if row is not None and (row.release_install_operation_id or row.release_install_image):
+            raise StateConflict("Xray official release requires negotiated binary control")
+        return AgentDesired(*row[:7]) if row is not None else None
 
     async def compose_config(self, node, desired):
         return await self.hydrate_desired(self.db, node, {
@@ -134,10 +137,12 @@ class SQLAgentExchange:
 
     async def previous_report(self, node):
         fields = node_agent_xray_desired.c
-        row = (await self.db.execute(select(fields.generation, fields.applied_generation).where(
-            fields.node_uuid == node, fields.action != "sync_users",
-        ))).one_or_none()
-        return (row.generation, row.applied_generation) if row is not None else None
+        query = select(fields.generation, fields.applied_generation, fields.release_install_operation_id,
+                       fields.release_install_image, fields.action).where(fields.node_uuid == node)
+        row = (await self.db.execute(query.with_for_update())).one_or_none()
+        if row is not None and (row.release_install_operation_id or row.release_install_image):
+            raise StateConflict("Xray official release requires negotiated binary control")
+        return (row.generation, row.applied_generation) if row is not None and row.action != "sync_users" else None
 
     async def record_and_commit(self, report, applied, error):
         values = {"runtime_status": report.status, "last_error": error, "reported_at": datetime.now(UTC)}

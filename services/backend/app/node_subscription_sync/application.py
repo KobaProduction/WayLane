@@ -32,10 +32,10 @@ async def enqueue_changes(store: ReconcileStore, *, commit: bool, max_targets: i
 
 
 async def _stage_automatic_targets(store: ReconcileStore, targets: list[Target]) -> tuple[int, bool]:
-    deferred = [current.node for current in targets if current.manual_sync_unsettled()]
+    deferred = [current.node for current in targets if current.defer_subscription_refresh()]
     if deferred:
-        await store.defer_manual(deferred)
-    applicable = [current for current in targets if not current.manual_sync_unsettled()]
+        await store.defer_blocked(deferred)
+    applicable = [current for current in targets if not current.defer_subscription_refresh()]
     for current in applicable:
         if not await store.compare_and_enqueue(current, current.next_action()):
             # A partial batch must never escape, even when the caller owns the transaction.

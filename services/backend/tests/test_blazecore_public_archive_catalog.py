@@ -189,3 +189,26 @@ async def test_verified_bundle_must_bind_exact_repo_and_archive_subject(tmp_path
     with pytest.raises(ArchiveSelectionConflict, match="archive_attestation_unverified"):
         await catalog.resolve(Selection("gh:123", snapshot.revision, DIGEST))
     assert fixture.proofs == 1
+
+
+def test_verified_archive_catalog_distinguishes_official_nightly_and_stable_promotion():
+    from datetime import UTC, datetime
+
+    from app.blazecore_release_catalog.domain import ArchiveSnapshot
+
+    nightly = adapters._potential_archive(_release(prerelease=True, name="BlazeCore Nightly 0.33"))
+    stable = adapters._potential_archive(_release(name="BlazeCore Stable 0.33"))
+    assert nightly.release.channel == "nightly" and stable.release.channel == "stable"
+    assert nightly.archive_digest == stable.archive_digest
+    assert adapters._potential_archive(_release(prerelease=True, name="other prerelease")) is None
+    now = datetime.now(UTC)
+    assert ArchiveSnapshot(now, "ready", (nightly,)).revision != ArchiveSnapshot(now, "ready", (stable,)).revision
+
+
+
+def test_identical_archive_nightly_is_not_a_distinct_upgrade_from_stable():
+    stable = adapters._potential_archive(_release(name="BlazeCore Stable 0.33"))
+    duplicate = adapters._potential_archive(_release(id=124, tag_name="v0.34", prerelease=True, name="BlazeCore Nightly 0.34"))
+    distinct = adapters._potential_archive(_release(id=125, tag_name="v0.35", prerelease=True, name="BlazeCore Nightly 0.35",
+                                                   assets=[_asset(digest="sha256:" + "d" * 64)]))
+    assert adapters._canonical_archive_order((duplicate, distinct, stable)) == (distinct, stable)

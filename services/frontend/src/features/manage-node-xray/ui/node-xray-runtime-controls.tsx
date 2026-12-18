@@ -6,12 +6,10 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import type { XrayCommand } from '../model/node-xray-runtime-command'
 
 type Props = {
-  imageVersion: string
   region: string
   configuration: string
   configured: boolean
   busy: boolean
-  onImageVersionChange: (value: string) => void
   onRegionChange: (value: string) => void
   onConfigurationChange: (value: string) => void
   onGenerateSample: () => void
@@ -40,18 +38,14 @@ function ConfirmXrayChange({ label, title, explanation, disabled, action }: {
 }
 
 /** Advanced actions are deliberately collapsed; the saved Core preset is the default workflow. */
-export function NodeXrayRuntimeControls({ imageVersion, region, configuration, configured, busy,
-  onImageVersionChange, onRegionChange, onConfigurationChange, onGenerateSample, onCommand, onRefresh }: Props) {
+export function NodeXrayRuntimeControls({ region, configuration, configured, busy,
+  onRegionChange, onConfigurationChange, onGenerateSample, onCommand, onRefresh }: Props) {
   return <details className="rounded-md border p-3" data-testid="node-xray-advanced-controls">
     <summary className="cursor-pointer text-sm font-medium">Ручные операции Xray и JSON</summary>
     <div className="mt-3 space-y-3">
       <p className="text-xs text-muted-foreground">Для стандартной настройки используйте сохранённое ядро выше. Применение ручного JSON или перезапуск может прервать VPN-подключения.</p>
-      <div className="grid gap-2 sm:grid-cols-2">
-        <Input aria-label="Xray image version" value={imageVersion}
-          onChange={event => onImageVersionChange(event.target.value)} placeholder="Версия Xray, например 26.10.21" />
-        <Input aria-label="Xray region label" value={region} maxLength={64}
-          onChange={event => onRegionChange(event.target.value)} placeholder="Метка региона" />
-      </div>
+      <Input aria-label="Xray region label" value={region} maxLength={64}
+        onChange={event => onRegionChange(event.target.value)} placeholder="Метка региона" />
       <Textarea aria-label="Xray configuration JSON" value={configuration} rows={8} className="font-mono text-xs"
         onChange={event => onConfigurationChange(event.target.value)} placeholder="inbounds / outbounds / routing" />
       <div className="flex flex-wrap gap-2">
@@ -59,9 +53,6 @@ export function NodeXrayRuntimeControls({ imageVersion, region, configuration, c
         <ConfirmXrayChange label="Развернуть JSON" title="Развернуть ручную конфигурацию Xray?"
           explanation="Ручной JSON может заменить текущий Xray Core и прервать VPN-подключения. Сохранённая конфигурация профиля будет затронута."
           disabled={busy || !configuration.trim()} action={() => onCommand('deploy')} />
-        <ConfirmXrayChange label="Обновить Xray и перезапустить" title="Обновить образ Xray?"
-          explanation="Обновление образа перезапустит Xray, активные VPN-подключения могут прерваться."
-          disabled={busy} action={() => onCommand('update')} />
         <ConfirmXrayChange label="Применить JSON без рестарта" title="Применить новую конфигурацию Xray?"
           explanation="Даже без перезапуска новая конфигурация может изменить маршруты и прервать VPN-подключения."
           disabled={busy || !configuration.trim() || !configured} action={() => onCommand('reconfigure')} />

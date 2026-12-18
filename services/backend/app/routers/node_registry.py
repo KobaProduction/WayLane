@@ -33,6 +33,7 @@ from .node_awg_http import awg_change, awg_control
 from .node_blazecore_catalog_http import CatalogView, release_catalog, verified_desired
 from .node_blazecore_http import blaze_control, native_editor_http, profile_change
 from .node_blazecore_replacement_http import router as blazecore_replacement_router
+from .node_core_releases_http import router as core_releases_router
 from .node_enrollment_http import registry
 from .node_lifecycle_http import (
     NodeOperationAccepted,
@@ -51,6 +52,7 @@ from .node_oci_settings_http import (
 )
 from .node_subscription_sync_http import router as manual_subscription_sync_router
 from .node_xray_http import agent_report, desired_change as xray_desired_change, editor_deploy, xray_agent, xray_control
+from .node_xray_release_install_http import router as xray_install_router
 from .node_xray_resources_http import tls_binding, xray_certificates, xray_resources
 
 node_control_router = APIRouter(prefix="/api/node-control", tags=["Node control"])
@@ -844,3 +846,5 @@ async def agent_xray_report(
 
 node_registry_router.include_router(manual_subscription_sync_router)
 node_registry_router.include_router(blazecore_replacement_router)
+node_registry_router.include_router(core_releases_router)
+node_registry_router.include_router(xray_install_router)

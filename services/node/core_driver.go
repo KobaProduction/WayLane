@@ -22,9 +22,10 @@ type coreApplyResult struct {
 // xrayCoreDriver preserves the original Xray generation semantics. A future
 // AWG driver must own a distinct state directory and generation namespace.
 type xrayCoreDriver struct {
-	socket   string
-	stateDir string
-	mu       sync.Mutex
+	socket    string
+	stateDir  string
+	mu        sync.Mutex
+	releaseMu sync.Mutex
 }
 
 func (d *xrayCoreDriver) ApplyDesired(ctx context.Context, envelope *controlEnvelope) (coreApplyResult, error) {
@@ -37,6 +38,9 @@ func (d *xrayCoreDriver) ApplyDesired(ctx context.Context, envelope *controlEnve
 		}
 		return coreApplyResult{}, err
 	}
+	if d.xrayReleaseMutationFenced() {
+		return coreApplyResult{Status: "error", ErrorCode: "xray_release_recovery_required"}, nil
+	}
 	if envelope.Operation == xraySubscriptionSync || desired.Action == xraySubscriptionSync {
 		if envelope.Operation != xraySubscriptionSync || desired.Action != xraySubscriptionSync ||
 			uint64(desired.Generation) != envelope.Generation {
@@ -45,6 +49,9 @@ func (d *xrayCoreDriver) ApplyDesired(ctx context.Context, envelope *controlEnve
 		local, err := readXrayState(d.stateDir)
 		if err != nil {
 			return coreApplyResult{}, err
+		}
+		if !desired.matchesInstalledPin(local) {
+			return coreApplyResult{Status: "error", ErrorCode: "xray_installed_pin_unconfirmed"}, nil
 		}
 		return d.applySubscriptionSync(ctx, local, desired)
 	}
@@ -57,6 +64,9 @@ func (d *xrayCoreDriver) ApplyDesired(ctx context.Context, envelope *controlEnve
 	local, err := readXrayState(d.stateDir)
 	if err != nil {
 		return coreApplyResult{}, err
+	}
+	if !desired.matchesInstalledPin(local) {
+		return coreApplyResult{Status: "error", ErrorCode: "xray_installed_pin_unconfirmed"}, nil
 	}
 	if desired.Generation > local.Generation {
 		next, applyErr := applyXrayDesired(ctx, d.socket, d.stateDir, local, desired)

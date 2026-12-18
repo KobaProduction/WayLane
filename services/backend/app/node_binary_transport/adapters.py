@@ -94,6 +94,19 @@ from app.observability.operations import emit
 from app.xray_admission_projection.adapters import MAX_MANAGED_INBOUNDS, managed_inbound_tags
 from app.xray_control.domain import AgentDesired
 from app.xray_control.ports import AgentExchange
+from app.xray_release_install.adapters import SqlInstall as SqlXrayInstall
+from app.xray_release_install.adapters.wire import (
+    KIND as XRAY_INSTALL_KIND,
+    RESULT as XRAY_INSTALL_RESULT,
+    payload as xray_install_payload,
+    received as xray_install_received,
+)
+from app.xray_release_install.application import Install as XrayReleaseInstall
+from app.xray_release_install.domain import (
+    CAPABILITY as XRAY_INSTALL_CAPABILITY,
+    OBSERVE_CAPABILITY as XRAY_INSTALL_OBSERVE,
+    Conflict as XrayInstallConflict,
+)
 
 PROTOCOL_VERSION = 1
 MAX_BINARY_FRAME = 2_000_000
@@ -193,6 +206,11 @@ class BlazeSyncAttempt:
     sync_id: str | None
 
 
+def _xray_pin_payload(xray) -> dict[str, str]:
+    pin = xray.get("release_install_image")
+    return {"image_pin": pin} if pin else {}
+
+
 class AgentBinarySession:
     def __init__(
         self, node_uuid: str, secret: str, *, xray_exchange: Callable[..., AgentExchange] | None = None,
@@ -208,11 +226,7 @@ class AgentBinarySession:
         self.node_uuid = node_uuid
         self._secret = secret
         self._started = False
-        self._report_xray_state = True
-        self._last_xray_state = None
-        self._last_sent_generation = 0
-        self._last_sent_xray_sync = 0
-        self._xray_preparation_retry_generation: int | None = None
+        self._reset_xray_delivery()
         self._reset_blaze_and_awg_delivery()
         self._last_sent_operation_generation = 0
         self._last_sent_operation_at = 0.0
@@ -220,6 +234,14 @@ class AgentBinarySession:
         self._last_seen_ids: set[str] = set()
         self.outgoing: asyncio.Queue[pb.Envelope | None] = asyncio.Queue(maxsize=8)
         self.stopped = asyncio.Event()
+
+    def _reset_xray_delivery(self) -> None:
+        self._report_xray_state = True
+        self._last_xray_state = None
+        self._last_sent_generation = 0
+        self._last_sent_xray_sync = 0
+        self._last_xray_release_install: tuple[str, str, int] | None = None
+        self._xray_preparation_retry_generation: int | None = None
 
     def _reset_blaze_and_awg_delivery(self) -> None:
         self._last_sent_awg_generation = 0
@@ -255,6 +277,7 @@ class AgentBinarySession:
             "blazecore_config_result": self._receive_blazecore_config_result,
             "blazecore_access": self._receive_blazecore_access,
             BLAZE_REPLACE_RESULT: self._receive_blaze_replacement,
+            XRAY_INSTALL_RESULT: self._receive_xray_release_install,
             "usage": self._receive_usage,
             "node_action_report": self._receive_node_action_report,
             "result": self._receive_result,
@@ -293,7 +316,7 @@ class AgentBinarySession:
                     "server_capabilities": [BLAZE_ACCESS_CAPABILITY, BLAZE_PROFILE_CAPABILITY,
                                             BLAZE_NATIVE_CAPABILITY, BLAZE_DOCUMENT_CAPABILITY,
                                             BLAZE_SWAP_CAPABILITY, BLAZE_REPLACE_CAPABILITY,
-                                            BLAZE_REPLACE_ACTIVATION],
+                                            BLAZE_REPLACE_ACTIVATION, XRAY_INSTALL_CAPABILITY, XRAY_INSTALL_OBSERVE],
                 }
             )
         )
@@ -883,6 +906,7 @@ class AgentBinarySession:
             await self._push_blaze_desired(db, node_capabilities)
             await self._push_awg(db, node_capabilities)
         await self._push_blaze_replacement()
+        await self._push_xray_release_install()
 
     async def _push_blaze_replacement(self) -> None:
         if BLAZE_REPLACE_CAPABILITY not in self._session_capabilities:
@@ -919,6 +943,65 @@ class AgentBinarySession:
         await self.outgoing.put(new_message(BLAZE_REPLACE_KIND, self.node_uuid, core_id=BLAZE_CORE_ID,
             generation=op.baseline.generation, operation=action, payload=body))
 
+    async def _receive_xray_release_install(self, message: pb.Envelope) -> None:
+        if message.core_id != CORE_ID or not self._may_install_xray_release():
+            return
+        try:
+            action, result = xray_install_received(message.operation, message.status,
+                MessageToDict(message.payload, preserving_proto_field_name=True), message.error_code)
+            if self._last_xray_release_install != (result.operation_id, action, message.generation):
+                return
+            async with SessionLocal() as db:
+                outcome = await XrayReleaseInstall(SqlXrayInstall(db), int(time.time())).report(
+                    self.node_uuid, message.generation, action, result,
+                )
+        except (XrayInstallConflict, ReplacementValidationError):
+            return
+        except SQLAlchemyError as exc:
+            logger.warning("Xray release receipt unavailable (%s)", type(exc).__name__)
+            return
+        if outcome.phase == "running":
+            self._last_sent_generation = max(self._last_sent_generation, outcome.target_generation)
+
+    def _may_install_xray_release(self) -> bool:
+        return {XRAY_INSTALL_CAPABILITY, XRAY_INSTALL_OBSERVE} <= self._session_capabilities
+
+    async def _push_xray_release_install(self) -> None:
+        if not self._may_install_xray_release():
+            return
+        try:
+            ready = await self._reserved_xray_release()
+        except XrayInstallConflict:
+            return
+        except SQLAlchemyError as exc:
+            logger.warning("Xray release delivery unavailable (%s)", type(exc).__name__)
+            return
+        if ready is None:
+            return
+        op, action = ready
+        key = (op.operation_id, action, op.baseline.generation)
+        self._last_xray_release_install = key
+        await self.outgoing.put(new_message(XRAY_INSTALL_KIND, self.node_uuid, core_id=CORE_ID,
+            generation=op.baseline.generation, operation=action, payload=xray_install_payload(op, action)))
+
+    async def _reserved_xray_release(self):
+        async with SessionLocal() as db:
+            store = SqlXrayInstall(db)
+            op = await store.current(self.node_uuid)
+            if op is None or op.phase not in {"preparing", "confirming", "rollback_unknown"}:
+                return None
+            now = int(time.time())
+            if op.dispatched:
+                if op.commit_deadline is None or now < op.commit_deadline:
+                    return None
+                if (op.operation_id, "observe", op.baseline.generation) == self._last_xray_release_install:
+                    return None
+                return op, "observe"
+            sent = (op.operation_id, "prepare", op.baseline.generation) == self._last_xray_release_install
+            if sent and op.phase == "preparing":
+                return None
+            return await XrayReleaseInstall(store, now).dispatch(op)
+
     async def _push_xray(self, db) -> None:
         xray = (
             (await db.execute(select(node_agent_xray_desired).where(
@@ -941,7 +1024,9 @@ class AgentBinarySession:
             await self._publish_xray(db, xray, generation, retrying)
 
     def _may_publish_xray(self, xray, generation: int) -> bool:
-        if xray is None or generation <= self._last_sent_generation:
+        if xray is None or generation <= self._last_sent_generation or xray.get("release_install_operation_id"):
+            return False
+        if xray.get("release_install_image") and XRAY_INSTALL_CAPABILITY not in self._session_capabilities:
             return False
         return xray["action"] != MANUAL_SYNC_ACTION or (
             xray["runtime_status"] == "pending" and _XRAY_SYNC_CAPABILITIES <= self._session_capabilities
@@ -960,6 +1045,7 @@ class AgentBinarySession:
             "configured": True, "generation": xray["generation"], "applied_generation": xray["applied_generation"],
             "action": xray["action"], "image_version": xray["image_version"], "region": xray["region"] or "",
             "config": runtime_config, "tls_certificates": await exchange.certificates(self.node_uuid),
+            **_xray_pin_payload(xray),
         }
 
     async def _prepare_manual_xray_desired(self, db, xray, exchange: AgentExchange) -> dict:
@@ -979,6 +1065,7 @@ class AgentBinarySession:
             "action": MANUAL_SYNC_ACTION, "image_version": xray["image_version"], "region": xray["region"] or "",
             "config": config, "tls_certificates": await exchange.certificates(self.node_uuid),
             "managed_inbound_tags": tags,
+            **_xray_pin_payload(xray),
         }
 
     async def _record_xray_preparation_failure(self, db, xray, generation, retrying, exc) -> bool:

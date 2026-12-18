@@ -30,6 +30,7 @@ type xrayDesired struct {
 	AppliedGeneration  int               `json:"applied_generation"`
 	Action             string            `json:"action"`
 	ImageVersion       string            `json:"image_version"`
+	ImagePin           string            `json:"image_pin,omitempty"`
 	Region             string            `json:"region"`
 	Config             json.RawMessage   `json:"config"`
 	TLSCertificates    []xrayTLSMaterial `json:"tls_certificates"`
@@ -46,6 +47,7 @@ type xrayTLSMaterial struct {
 type xrayLocalState struct {
 	Generation      int             `json:"generation"`
 	ImageVersion    string          `json:"image_version"`
+	ImagePin        string          `json:"image_pin,omitempty"`
 	Config          json.RawMessage `json:"config"`
 	Status          string          `json:"status"`
 	Error           string          `json:"error,omitempty"`
@@ -57,6 +59,28 @@ func xrayImage(version string) (string, error) {
 		return "", fmt.Errorf("invalid pinned official Xray version")
 	}
 	return "ghcr.io/xtls/xray-core:" + version, nil
+}
+
+// Pinned releases must not be silently downgraded to a mutable tag by
+// ordinary live reconfiguration, managed synchronization, or rollback.
+func (s xrayLocalState) imageForVersion(version string) (string, error) {
+	if s.ImageVersion == version && s.ImagePin != "" {
+		if !xrayReleaseImageRE.MatchString(s.ImagePin) || !validXrayReleaseVersion(version) {
+			return "", errors.New("invalid installed Xray release digest")
+		}
+		return s.ImagePin, nil
+	}
+	return xrayImage(version)
+}
+
+// A backend pin is a fence, not authority to replace an unknown installed
+// runtime. Only the authenticated typed installation may create a new pin.
+func (d xrayDesired) matchesInstalledPin(s xrayLocalState) bool {
+	if s.ImagePin != "" && d.ImageVersion != "" && d.ImageVersion != s.ImageVersion {
+		return false // a release change requires the typed install operation
+	}
+	return d.ImagePin == "" || (xrayReleaseImageRE.MatchString(d.ImagePin) &&
+		validXrayReleaseVersion(d.ImageVersion) && s.ImageVersion == d.ImageVersion && s.ImagePin == d.ImagePin)
 }
 
 func validXrayConfig(payload json.RawMessage) error {
@@ -290,7 +314,7 @@ func applyXrayDesired(ctx context.Context, socket, dir string, current xrayLocal
 	if desired.Action != "deploy" && desired.Action != "update" && desired.Action != "reconfigure" {
 		return next, errors.New("Xray action not allowed")
 	}
-	image, err := xrayImage(desired.ImageVersion)
+	image, err := current.imageForVersion(desired.ImageVersion)
 	if err != nil {
 		return next, err
 	}
@@ -325,13 +349,16 @@ func applyXrayDesired(ctx context.Context, socket, dir string, current xrayLocal
 	if err := writePrivateFile(staged, materialized); err != nil {
 		return next, err
 	}
-	err = dockerXray(ctx, socket, 45*time.Second,
-		"run", "--rm", "--network", "host", "--read-only",
+	args := []string{"run", "--rm", "--network", "host", "--read-only"}
+	if xrayReleaseImageRE.MatchString(image) {
+		args = append(args, "--pull", "never")
+	}
+	err = dockerXray(ctx, socket, 45*time.Second, append(args,
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--tmpfs", xrayControlTmpfs,
 		"--user", "0:0",
 		"--mount", "type=bind,source="+staged+",target=/usr/local/etc/xray/config.json,readonly",
 		"--mount", "type=bind,source="+filepath.Dir(staged)+",target=/etc/waylane-xray,readonly",
-		image, "run", "-test", "-config", "/usr/local/etc/xray/config.json")
+		image, "run", "-test", "-config", "/usr/local/etc/xray/config.json")...)
 	if err != nil {
 		return next, fmt.Errorf("Xray configuration rejected: %w", err)
 	}
@@ -361,7 +388,7 @@ func applyXrayDesired(ctx context.Context, socket, dir string, current xrayLocal
 		if current.ImageVersion == "" || len(current.Config) == 0 {
 			return
 		}
-		oldImage, valid := xrayImage(current.ImageVersion)
+		oldImage, valid := current.imageForVersion(current.ImageVersion)
 		if valid != nil {
 			return
 		}
@@ -407,6 +434,9 @@ func applyXrayDesired(ctx context.Context, socket, dir string, current xrayLocal
 	}
 	next.Status = "running"
 	next.ImageVersion = desired.ImageVersion
+	if !xrayReleaseImageRE.MatchString(image) {
+		next.ImagePin = ""
+	}
 	next.Config = append(json.RawMessage(nil), desired.Config...)
 	return next, nil
 }

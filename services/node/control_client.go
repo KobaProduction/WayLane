@@ -263,6 +263,8 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 	archiveDriverAvailable := blazeArchiveDriverSupported(drivers)
 	archiveJobs := newBlazeReplacementStream(ctx, ident.UUID, drivers, send)
 	defer archiveJobs.close()
+	xrayJobs := newXrayReleaseStream(ctx, ident.UUID, drivers, send)
+	defer xrayJobs.close()
 	sendTelemetry := func() error {
 		payload, err := controlTelemetryPayload(state)
 		if err != nil {
@@ -275,6 +277,10 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 		if archiveDriverAvailable {
 			capabilities, _ := payload["capabilities"].([]any)
 			payload["capabilities"] = append(capabilities, blazeArchiveCapability, blazeReplacementCapability, blazeActivationCapability)
+		}
+		if xrayJobs.supported() {
+			capabilities, _ := payload["capabilities"].([]any)
+			payload["capabilities"] = append(capabilities, xrayReleaseCapability, xrayReleaseObserveCapability)
 		}
 		msg, err := newControlMessage(ident.UUID, "telemetry", "", 0, payload)
 		if err != nil {
@@ -365,6 +371,7 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 		switch reply.Kind {
 		case "hello_ack":
 			controlHelloAccepted.Store(true)
+			xrayJobs.negotiate(reply)
 			// A downgraded/older Panel has no access lane. Keep lifecycle
 			// and other Core traffic functional, and let leases expire.
 			supported := false
@@ -463,6 +470,10 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 					"phase": job.Phase, "progress": job.Progress, "error_code": job.ErrorCode})
 			if createErr == nil {
 				_ = send(message)
+			}
+		case xrayReleaseKind:
+			if err := xrayJobs.dispatch(reply); err != nil {
+				return err
 			}
 		case blazeReplacementKind:
 			if err := archiveJobs.dispatch(reply); err != nil {
@@ -571,6 +582,12 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 // A single outbound binary WebSocket carries the entire Node management
 // protocol. There is no transport switch, gRPC dial, or HTTP control fallback.
 func runBinaryControl(ctx context.Context, origin string, ident identity, state, socket string) error {
+	// Reconcile only an already durable local cutover, once per Node process
+	// before data/control reports. No remote command or new install is needed.
+	recovery := &xrayCoreDriver{stateDir: state, socket: socket}
+	if newXrayReleaseStreamSupported(recovery) {
+		recovery.recoverInterruptedXrayRelease(ctx, xrayReleaseRuntime{dir: state, socket: socket})
+	}
 	for {
 		if ctx.Err() != nil {
 			return nil

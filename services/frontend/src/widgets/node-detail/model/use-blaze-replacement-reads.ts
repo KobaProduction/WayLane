@@ -143,8 +143,10 @@ function useTerminalLifecycleRefresh(value: BlazeReplacement | null, nodeUuid: s
   return observe
 }
 
-export function useBlazeReplacementReads(base: string, nodeUuid: string, refreshLifecycle: () => Promise<void>) {
-  const readCatalogue = useCallback((signal: AbortSignal) => fetchArchiveReleases(base, signal), [base])
+export type BlazeArchiveCatalogReader = typeof fetchArchiveReleases
+
+export function useBlazeReplacementReads(base: string, nodeUuid: string, refreshLifecycle: () => Promise<void>, source = fetchArchiveReleases) {
+  const readCatalogue = useCallback((signal: AbortSignal) => source(base, signal), [base, source])
   const readOperation = useCallback((signal: AbortSignal) => fetchReplacement({ base, nodeUuid }, signal), [base, nodeUuid])
   const catalog = useScopedRead<ArchiveCatalog>(readCatalogue)
   const operation = useScopedRead<BlazeReplacement>(readOperation)

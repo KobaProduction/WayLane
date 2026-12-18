@@ -26,6 +26,7 @@ class Target:
     applied_generation: int
     status: str
     action: str
+    release_installing: bool = False
 
     def next_action(self) -> str:
         if self.explicit_runtime_pending():
@@ -33,10 +34,12 @@ class Target:
         return "reconfigure" if self.applied_generation > 0 else "deploy"
 
     def explicit_runtime_pending(self) -> bool:
-        return self.manual_sync_unsettled() or (self.status == "pending" and self.action in EXPLICIT_RUNTIME_ACTIONS)
+        return self.defer_subscription_refresh() or (self.status == "pending" and self.action in EXPLICIT_RUNTIME_ACTIONS)
 
-    def manual_sync_unsettled(self) -> bool:
-        return manual_sync_unsettled(self.action, self.status, self.generation, self.applied_generation)
+    def defer_subscription_refresh(self) -> bool:
+        return self.release_installing or manual_sync_unsettled(
+            self.action, self.status, self.generation, self.applied_generation,
+        )
 
 
 type ManualStatus = Literal["ready", "pending", "applied", "failed", "unsupported", "unavailable"]

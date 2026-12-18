@@ -21,11 +21,10 @@ function useXrayRuntimeState() {
   const [xrayTarget, setXrayTarget] = useState<string | null>(null)
   const [xrayStates, setXrayStates] = useState<Record<string, XrayStatus>>({})
   const [xrayUsageStates, setXrayUsageStates] = useState<Record<string, XrayUsageState>>({})
-  const [xrayVersion, setXrayVersion] = useState('26.10.21')
   const [xrayRegion, setXrayRegion] = useState('')
   const [xrayConfig, setXrayConfig] = useState('')
   const [xrayBusy, setXrayBusy] = useState(false)
-  return { xrayTarget, setXrayTarget, xrayStates, setXrayStates, xrayUsageStates, setXrayUsageStates, xrayVersion, setXrayVersion, xrayRegion, setXrayRegion, xrayConfig, setXrayConfig, xrayBusy, setXrayBusy }
+  return { xrayTarget, setXrayTarget, xrayStates, setXrayStates, xrayUsageStates, setXrayUsageStates, xrayRegion, setXrayRegion, xrayConfig, setXrayConfig, xrayBusy, setXrayBusy }
 }
 
 function useManagedInboundState() {
@@ -209,12 +208,12 @@ function bindDemoXray({ setXrayConfig }: Pick<RuntimeContext, 'setXrayConfig'>) 
   }
 }
 
-function bindChangeXray({ xrayStates, xrayVersion, xrayRegion, xrayConfig, setXrayBusy, canManageXray }: Pick<RuntimeContext, 'xrayStates' | 'xrayVersion' | 'xrayRegion' | 'xrayConfig' | 'setXrayBusy' | 'canManageXray'>, { readXray }: Pick<RuntimeReaders, 'readXray'>) {
+function bindChangeXray({ xrayStates, xrayRegion, xrayConfig, setXrayBusy, canManageXray }: Pick<RuntimeContext, 'xrayStates' | 'xrayRegion' | 'xrayConfig' | 'setXrayBusy' | 'canManageXray'>, { readXray }: Pick<RuntimeReaders, 'readXray'>) {
   return async (uuid: string, action: XrayCommand) => {
     if (!canManageXray) return
     await runXrayOperation(setXrayBusy, async () => {
       await sendNodeXrayCommand(uuid, {
-        action, version: xrayVersion, region: xrayRegion, config: xrayConfig, generation: xrayStates[uuid]?.generation,
+        action, region: xrayRegion, config: xrayConfig, generation: xrayStates[uuid]?.generation,
       })
       toast.success('Операция Xray поставлена в очередь. Результат будет доступен после подтверждения Node.')
       await readXray(uuid)

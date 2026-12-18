@@ -68,3 +68,41 @@ Source coverage includes bounded scope, no flush or profile change, and exact
 replay/result handling. Real compatible Node and client traffic remain
 separate acceptance evidence; this contract does not authorize either a
 Node rollout or live runtime changes.
+
+## Install an official Core version
+
+Open the selected Node's **Core versions** settings, choose Xray or BlazeCore,
+select a version and press **Install**. A preceding version uses the same
+procedure. This operation changes only the chosen Core. It does not update
+the Node image, reinstall the Agent, modify enrollment, or use the standalone
+Stop action. An old Node or a Node without a safely applied Core profile may
+not be eligible. Do not copy a configuration or subscribers between engines
+to make an unavailable release selectable.
+
+- Xray uses a published release from [XTLS/Xray-core](https://github.com/XTLS/Xray-core/releases)
+  with its official versioned OCI manifest. WayLane verifies the immutable
+  target container, Linux amd64 manifest and config bytes from the official
+  registry. The Git tag identifies release metadata, not cryptographic source
+  provenance for the OCI image. Stable and announced prerelease versions are
+  distinct; a registry alias is not an official Nightly.
+- [BlazeCore](blazecore-release-catalog.md) uses the official published archive
+  in this workflow and checks its signed provenance on prepare. The version
+  and channel identify the offered artifact, not a mutable OCI channel.
+
+The same deliberate install can stage and confirm only its matching fresh
+operation. Staging keeps the old runtime serving and checks the proposed
+version, immutable artifact and unchanged private profile before any cutover.
+The cutover may briefly interrupt only the selected Core; the old owned
+runtime remains available to restore on failure. Access and certificate
+changes must retain their normal authorization and reconciliation. The Xray
+desired-generation fence prevents other operations replacing the release
+during cutover; blocked subscription changes are retained on the affected
+Node for replay, not dropped or broadened to all Nodes.
+
+Accepted and prepared operations are not active versions. The current
+installed-version evidence comes from the same authenticated Node's measured
+actual executable, exact artifact and matching generation; BlazeCore also
+requires the matching applied profile and reconciled access before serving
+is confirmed. If that evidence is stale or unavailable, the panel does not
+infer a version from a requested tag, or assume the prior Core has recovered.
+Neither receipt alone is evidence of client traffic.

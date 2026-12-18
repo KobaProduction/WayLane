@@ -2,7 +2,10 @@
 
 The existing Agent continues to manage the installed Node. It is not replaced
 by a Core release. In DEV, the operator selects an official release by version
-in the Node's BlazeCore tab. Server-side GitHub metadata, the exact commit
+in the Node's **Core versions** settings with BlazeCore selected. A separate
+legacy OCI operator API remains for supported, already-stopped targets; it is
+not exposed as a second way to install from the version selector. Server-side
+GitHub metadata, the exact commit
 behind the tag, an immutable Linux amd64 OCI identity, and verified official
 provenance are distinct checks. A GitHub release or a mutable OCI tag alone
 cannot authorize a deployment. Old approved legacy image pins and already
@@ -28,7 +31,24 @@ registry. A separate Core-only read identity must have legitimate package
 permission and an approved delivery and storage path; the existing Node image
 credential is not reused.
 
-## Public archive prepare and confirm
+## Official archive: Stable and Nightly
+
+The selector offers the official BlazeCore public Linux amd64 archive if the
+named artifact is available and the Node supports the workflow. The publisher
+publishes the numbered `vN.N` archive as a named Nightly prerelease and may
+later promote the same tagged, signed bytes to Stable. The same release is
+never listed twice. A mutable tag, workflow-only build or historical orphan
+tag does not constitute a Nightly release. If there is no distinct eligible
+Nightly, the selector says so. For either channel, preparation rechecks the
+reviewed catalog revision, exact tag commit, archive bytes and the official
+build attestation. The published digest alone is not the attestation.
+
+One deliberate **Install** authorizes both phases below for the same selected
+version, target and serving baseline. Preparation occurs automatically; it is
+not a second user action. A changed scope, expired or lost confirmation, or
+an unknown response must not automatically resume or resubmit.
+
+### Public archive prepare and confirm
 
 1. While the current Core and its grants still run, prepare an independently
    sandboxed candidate without public listeners or writes to active state.
@@ -72,7 +92,7 @@ traffic from registry, catalog, queued, or health-only observations.
 
 ### Archive-specific acceptance gates
 
-The user chooses the official Linux archive explicitly. It has a GitHub
+The selector chooses the published, supported artifact for the reviewed version. It has a GitHub
 release and asset identity, source commit, byte count and archive SHA-256;
 the separately verified launcher is not the Core artifact. The only approved
 launcher for this support level is the signed Linux amd64 Google Distroless

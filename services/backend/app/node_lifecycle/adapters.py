@@ -6,11 +6,17 @@ from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import begin_immediate_if_sqlite
-from app.db.models import node_agent_operations, node_agent_registrations, node_agent_registry_settings
+from app.db.models import (
+    node_agent_operations,
+    node_agent_registrations,
+    node_agent_registry_settings,
+    node_agent_xray_desired,
+)
 from app.models.node_operations import NodeOperationReport
 from app.node_lifecycle.application import accept_report, complete_authenticated_reconnect, expire_abandoned
 from app.node_lifecycle.domain import (
     ACTIVE_STATUSES,
+    Conflict,
     Current,
     Expiration,
     ExpiryCandidate,
@@ -33,7 +39,14 @@ class SQLQueueStore:
             fields.node_uuid == node,
         ).with_for_update()
         row = (await self.db.execute(query)).one_or_none()
+        if row and row.status == "approved" and await self._reserved_by_xray_install(node):
+            raise Conflict("An Xray version installation is in progress")
         return Node(row.status == "approved", tuple(row.capabilities or []), row.last_seen_at) if row else None
+
+    async def _reserved_by_xray_install(self, node: str) -> bool:
+        # The registration lock also fences confirmation of an Xray version install.
+        fields = node_agent_xray_desired.c
+        return await self.db.scalar(select(fields.release_install_operation_id).where(fields.node_uuid == node)) is not None
 
     async def has_repository(self, node, repository):
         fields = node_agent_registry_settings.c

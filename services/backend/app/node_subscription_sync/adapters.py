@@ -42,7 +42,7 @@ class _SQLSubscriptionReconcile:
     async def compare_and_enqueue(self, current: Target, action: str) -> bool:
         return await stage_subscription_refresh(self.db, current.node, current.generation, action)
 
-    async def defer_manual(self, nodes: list[str]) -> None:
+    async def defer_blocked(self, nodes: list[str]) -> None:
         column = node_agent_xray_desired.c.node_uuid
         await stage_scoped_retries(self.db, select(column).where(column.in_(nodes)), datetime.now(UTC))
 
@@ -53,24 +53,31 @@ class _SQLSubscriptionReconcile:
         await self.db.commit()
 
 
-async def lock_refreshable_targets(
-    db: AsyncSession, *, limit: int, after: str | None = None, node_uuid: str | None = None,
-) -> list[Target]:
+def _refreshable_targets_query():
     fields = node_agent_xray_desired.c
-    query = (
-        select(fields.node_uuid, fields.generation, fields.applied_generation, fields.runtime_status, fields.action)
+    return (
+        select(fields.node_uuid, fields.generation, fields.applied_generation, fields.runtime_status, fields.action,
+               fields.release_install_operation_id.is_not(None))
         # Lock only desired rows on dialects that do not honor FOR UPDATE OF.
         # Accounting can hold the Node registration while writing the watermark.
         .where(select(node_agent_registrations.c.node_uuid)
                .where(node_agent_registrations.c.node_uuid == fields.node_uuid,
                       node_agent_registrations.c.status == "approved")
                .exists())
-        .where(or_(fields.runtime_status.not_in(["stopped", "error"]), fields.action == MANUAL_SYNC_ACTION))
+        .where(or_(fields.runtime_status.not_in(["stopped", "error"]), fields.action == MANUAL_SYNC_ACTION,
+                   fields.release_install_operation_id.is_not(None)))
         .where(fields.action != "stop")
         .where(select(node_agent_xray_managed_inbounds.c.node_uuid)
                .where(node_agent_xray_managed_inbounds.c.node_uuid == fields.node_uuid)
                .exists())
     )
+
+
+async def lock_refreshable_targets(
+    db: AsyncSession, *, limit: int, after: str | None = None, node_uuid: str | None = None,
+) -> list[Target]:
+    fields = node_agent_xray_desired.c
+    query = _refreshable_targets_query()
     if after is not None:
         query = query.where(fields.node_uuid > after)
     if node_uuid is not None:
@@ -107,7 +114,8 @@ def _manual_snapshot_query(node: str):
     return (
         select(control.c.registration_status, control.c.capabilities, control.c.last_seen_at, control.c.lifecycle_active,
                fields.source_core_id, fields.generation, fields.applied_generation, fields.runtime_status, fields.action,
-               fields.reported_at, fields.config.is_not(None).label("configured"), managed.label("managed"))
+               fields.reported_at, fields.config.is_not(None).label("configured"), managed.label("managed"),
+               fields.release_install_operation_id.is_not(None).label("release_installing"))
         .select_from(control.outerjoin(desired, desired.c.node_uuid == control.c.node_uuid))
     )
 
@@ -118,7 +126,7 @@ def _manual_snapshot(row) -> ManualSnapshot:
         row["source_core_id"], row["generation"], row["applied_generation"], row["runtime_status"], row["action"],
         row["reported_at"], row["last_seen_at"], row["registration_status"] == "approved",
         "xray.protobuf.binary" in caps and MANUAL_SYNC_CAPABILITY in caps,
-        bool(row["managed"]), bool(row["configured"]), bool(row["lifecycle_active"]),
+        bool(row["managed"]), bool(row["configured"]), bool(row["lifecycle_active"] or row["release_installing"]),
     )
 
 

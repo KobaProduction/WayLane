@@ -418,8 +418,12 @@ def _asset_metadata(row: dict, release: Release) -> ArchiveCandidate | None:
 
 def _potential_archive(row: dict) -> ArchiveCandidate | None:
     release = _release(row)
-    if release is None or release.channel != "stable" or not ARCHIVE_TAG.fullmatch(release.tag):
+    if release is None or not ARCHIVE_TAG.fullmatch(release.tag):
         return None
+    if release.channel == "prerelease":
+        if row.get("name") != f"BlazeCore Nightly {release.version}":
+            return None
+        release = replace(release, channel="nightly")
     return _asset_metadata(row, release)
 
 
@@ -431,7 +435,7 @@ async def _latest_archive(client: httpx.AsyncClient) -> tuple[ArchiveCandidate, 
             return ()
         raise
     latest = _potential_archive(_object(raw))
-    return (latest,) if latest else ()
+    return (latest,) if latest and latest.release.channel == "stable" else ()
 
 
 async def _potential_archives(client: httpx.AsyncClient) -> tuple[ArchiveCandidate, ...]:
@@ -444,7 +448,18 @@ async def _potential_archives(client: httpx.AsyncClient) -> tuple[ArchiveCandida
         raise _InvalidProof("Ambiguous archive release IDs")
     if len({item.release.tag for item in candidates}) != len(candidates):
         raise _InvalidProof("Ambiguous archive release tags")
-    return candidates or await _latest_archive(client)
+    stable = () if any(item.release.channel == "stable" for item in candidates) else await _latest_archive(client)
+    if stable and any(stable[0].release.id == item.release.id or stable[0].release.tag == item.release.tag
+                      for item in candidates):
+        raise _InvalidProof("Archive channel changed during discovery")
+    return _canonical_archive_order(stable + candidates)
+
+
+def _canonical_archive_order(candidates: tuple[ArchiveCandidate, ...]) -> tuple[ArchiveCandidate, ...]:
+    stable_digests = {item.archive_digest for item in candidates if item.release.channel == "stable"}
+    unique = tuple(item for item in candidates if item.release.channel != "nightly"
+                   or item.archive_digest not in stable_digests)
+    return tuple(sorted(unique, key=lambda item: (item.release.published_at, item.release.id), reverse=True))
 
 
 def _tag_object(document: dict) -> tuple[str, str]:
@@ -561,7 +576,7 @@ def _archive_artifact(candidate: ArchiveCandidate, source: str) -> ArchiveArtifa
 def _expected_archive_source(candidate: ArchiveCandidate) -> str:
     release = candidate.release
     source = release.source_sha
-    if (release.channel != "stable" or not ARCHIVE_TAG.fullmatch(release.tag)
+    if (release.channel not in {"stable", "nightly"} or not ARCHIVE_TAG.fullmatch(release.tag)
             or not source or not SOURCE_SHA.fullmatch(source)
             or not re.fullmatch(r"gh:[1-9][0-9]*", release.id)
             or candidate.asset_name != ARCHIVE_NAME or not 1 <= candidate.asset_id <= ARCHIVE_ASSET_ID_MAX

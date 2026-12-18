@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 
-from sqlalchemy import insert, select, update
+from sqlalchemy import insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +15,13 @@ async def compare_write(
 ) -> bool:
     """Write only the observed generation; caller owns any events and transaction."""
     statement = update(desired).where(desired.c.node_uuid == node, desired.c.generation == expected_generation)
+    if "generation" in values:
+        statement = statement.where(desired.c.release_install_operation_id.is_(None))
+    if "image_version" in values:
+        # Only the verified install protocol can switch an already pinned release.
+        statement = statement.where(or_(
+            desired.c.release_install_image.is_(None), desired.c.image_version == values["image_version"],
+        ))
     if expected_runtime_status is not None:
         statement = statement.where(desired.c.runtime_status == expected_runtime_status)
     return (await db.execute(statement.values(**values))).rowcount == 1

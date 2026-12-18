@@ -1,3 +1,5 @@
+import type { CoreNightlyStatus, CoreVersionOption } from '@/features/manage-core-versions'
+
 export const BLAZE_ARCHIVE_PROVIDER = 'github_linux_amd64_archive_v1'
 
 export type ArchiveRelease = {
@@ -15,6 +17,8 @@ export type ArchiveCatalog = {
   observed_at: string
   status: 'ready' | 'unavailable'
   releases: ArchiveRelease[]
+  officialOptions?: CoreVersionOption[]
+  nightly?: CoreNightlyStatus
 }
 export type ReplacementPhase = 'preparing' | 'prepared' | 'confirming' | 'reconciling' | 'running' | 'failed' | 'expired' | 'rolled_back' | 'rollback_unknown'
 

@@ -147,6 +147,17 @@ without the separately accepted commercial billing setting, the entire stream re
 Real-traffic correctness, quota enforcement and multi-Node reconciliation
 remain separate deployment acceptance gates.
 
+## Scoped official Core installation
+
+[Core version installation](../../docs/contracts/node-maintenance.md#install-an-official-core-version)
+is a per-Node, per-engine operation separate from generic desired configuration
+and the private Agent's Node-release command. A release must have a proven
+artifact from its engine's official source. Phase requests and receipts are
+fenced to the authenticated Node, negotiated engine capability, exact
+operation, artifact, running baseline, and reviewed generation. Publication
+of an artifact, queueing or staged preparation alone never confirms the
+running version. Uncertain cutover or recovery is not auto-activated.
+
 ## Experimental BlazeCore (WayLane #26)
 
 The independent Core ID is `blazecore/default`; its base capability is

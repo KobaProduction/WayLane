@@ -22,7 +22,7 @@ function xrayDocument(action: XrayCommand, raw: string): Record<string, unknown>
 
 export type XrayCommandDraft = Readonly<{
   action: XrayCommand
-  version: string
+  version?: string
   region: string
   config: string
   generation?: number
@@ -30,7 +30,7 @@ export type XrayCommandDraft = Readonly<{
 
 type XrayCommandBody = {
   action: XrayCommand
-  image_version: string
+  image_version?: string
   region: string | null
   config?: Record<string, unknown>
   expected_generation?: number
@@ -38,7 +38,8 @@ type XrayCommandBody = {
 
 export function nodeXrayCommandBody(draft: XrayCommandDraft): XrayCommandBody {
   const { action, version, region, config, generation } = draft
-  const payload: XrayCommandBody = { action, image_version: version.trim(), region: region.trim() || null }
+  const payload: XrayCommandBody = { action, region: region.trim() || null }
+  if (version?.trim()) payload.image_version = version.trim()
   if (action === 'reconfigure') payload.expected_generation = requireXrayGeneration(generation)
   const document = xrayDocument(action, config)
   if (document) payload.config = document

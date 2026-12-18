@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, insert, select, update
 from sqlalchemy.dialects import postgresql
@@ -36,7 +36,9 @@ from app.db.subscription_reconcile import (
     subscription_reconcile_deferred as deferred,
     subscription_reconcile_state as state,
 )
+from app.db.xray_desired import compare_write
 from app.models.admin import AdminDetails, AdminRoleData
+from app.models.node_operations import NodeOperationInput
 from app.node_subscription_sync.adapters import (
     SqlManualSync,
     enqueue_managed_subscription_changes,
@@ -46,6 +48,7 @@ from app.node_subscription_sync.application import queue_manual_sync, read_manua
 from app.node_subscription_sync.domain import MANUAL_SYNC_ACTION, MANUAL_SYNC_CAPABILITY, ManualSyncRequest
 from app.routers.admin_role import router as admin_role_router
 from app.routers.authentication import get_current
+from app.routers.node_lifecycle_http import queue_node_operation
 from app.subscription.adapters import delivery_runtime
 from app.subscription.adapters.reconcile_intents import SqlReconcileIntents
 from app.subscription.application.reconcile_intents import process_deferred_intents
@@ -417,3 +420,47 @@ async def test_role_revocation_after_failed_manual_sync_creates_only_its_scoped_
     async with sessions() as db:
         assert await db.scalar(select(state.c.requested_revision)) == 0
         assert not await managed_xray_admission(db, [fixture.active_subject], NOW)
+
+@pytest.mark.asyncio
+async def test_core_install_reservation_defers_only_scoped_xray_revocation(sessions):
+    node = AFFECTED[0]
+    fixture, public = await _seed_manual_scope(sessions, node)
+    pin = "ghcr.io/xtls/xray-core@sha256:" + "a" * 64
+    async with sessions() as db:
+        await db.execute(update(desired).where(desired.c.node_uuid == node).values(
+            release_install_operation_id=str(uuid4()), release_install_image=pin,
+        ))
+        await db.execute(update(registrations).where(registrations.c.node_uuid == node).values(
+            capabilities=["xray.protobuf.binary", MANUAL_SYNC_CAPABILITY, "node.reconnect.v1"],
+        ))
+        await db.execute(update(Subscription).where(Subscription.uuid == fixture.active_subject).values(
+            entitlement="suspended",
+        ))
+        await db.commit()
+        readiness = await read_manual_sync(SqlManualSync(db), node, NOW)
+        assert (readiness["status"], readiness["reason"]) == ("unavailable", "node_busy")
+        assert not await compare_write(db, node, 10, {"generation": 11, "action": "stop"})
+        assert await compare_write(db, node, 10, {"reported_at": NOW})
+        await db.commit()
+        with pytest.raises(HTTPException) as busy:
+            await queue_node_operation(db, node, NodeOperationInput(action="reconnect", expected_generation=0))
+        assert busy.value.status_code == 409
+        await db.rollback()
+        assert await enqueue_managed_subscription_changes(db) == 0
+        assert await _queued(db) == {node}
+    await _assert_deferred_preserved(sessions, node, "reconfigure", 10)
+    async with sessions() as db:
+        await db.execute(update(desired).where(desired.c.node_uuid == node).values(release_install_operation_id=None))
+        await db.commit()
+    assert await _tick(sessions, NOW + timedelta(seconds=30)) == 1
+    async with sessions() as db:
+        final = (await db.execute(select(desired).where(desired.c.node_uuid == node))).mappings().one()
+        assert (final["generation"], final["applied_generation"], final["release_install_image"]) == (11, 10, pin)
+        corrected = await inject_managed_subscriptions(db, node, public)
+        assert corrected["inbounds"][0]["settings"]["clients"] == []
+        assert not await _queued(db) and await db.scalar(select(state.c.requested_revision)) == 0
+        assert await compare_write(db, node, 11, {"generation": 12, "image_version": final["image_version"]})
+        assert await db.scalar(select(desired.c.release_install_image)) == pin
+        other_version = "26.11.9" if final["image_version"] != "26.11.9" else "26.10.31"
+        assert not await compare_write(db, node, 12, {"generation": 13, "image_version": other_version})
+        assert await db.scalar(select(desired.c.release_install_image)) == pin

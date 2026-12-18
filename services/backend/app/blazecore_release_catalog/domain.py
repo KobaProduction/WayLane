@@ -11,7 +11,7 @@ OFFICIAL_IMAGE = "ghcr.io/kobaproduction/blazecore"
 SOURCE_SHA = re.compile(r"[0-9a-f]{40}")
 OCI_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 RELEASE_TAG = re.compile(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*))?")
-type Channel = Literal["stable", "prerelease"]
+type Channel = Literal["stable", "prerelease", "nightly"]
 type Availability = Literal["selectable", "registry_unavailable", "unverified"]
 type Status = Literal["ready", "partial", "unavailable"]
 

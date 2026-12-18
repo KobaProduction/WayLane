@@ -13,8 +13,6 @@ import { useBlazeNodePanel, type BlazeNodePanelState, type BlazeNodePanelProps }
 import { BlazeReconciliationSummary } from './blaze-reconciliation-summary'
 import { BLAZE_ARCHIVE_PROVIDER } from '../model/blaze-archive-replacement'
 import { activeReplacementTransaction, archiveNodeCapable, useBlazeArchiveReplacement } from '../model/use-blaze-archive-replacement'
-import { BlazeArchiveReplacement } from './blaze-archive-replacement'
-import { BlazeOfficialReleaseCatalog } from './blaze-official-release-catalog'
 import { NodeBlazeCoreNativeEditor } from './node-blazecore-native-editor'
 
 export type { UnresolvedNodeAssignment } from '../model/use-blaze-node-panel'
@@ -68,13 +66,10 @@ function BlazeRuntimeControls({ state, archive }: RuntimeControlProps) {
   const stopBlocked = activeReplacementTransaction(archive.current) || (archiveNodeCapable(state)
     && (archive.write.busy || archive.write.result === 'unknown' || archive.reads.operation.pending || archive.reads.operation.failed))
   const uncertain = replacementCutoverUncertain(archive)
-  const releaseState = uncertain ? { ...state, lifecycle: null, canManage: false } : state
   const showRuntimeBadge = !uncertain && (lifecycle?.execution_provider !== BLAZE_ARCHIVE_PROVIDER || archive.archiveConfirmed)
   return <>
     {lifecycle?.status && showRuntimeBadge && <Badge variant="outline">{tr(lifecycle.status)}</Badge>}
     {lifecycle?.error_code && <p className="break-all text-xs text-destructive">{lifecycle.error_code}</p>}
-    <BlazeOfficialReleaseCatalog key={state.node.node_uuid} state={releaseState} archiveConfirmed={archive.archiveConfirmed} />
-    <BlazeArchiveReplacement state={state} view={archive} />
     <BlazeExplicitStop state={state} blocked={stopBlocked} />
   </>
 }
