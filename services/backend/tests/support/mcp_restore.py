@@ -29,7 +29,9 @@ def before_mcp_bundle(target):
 def upgrade_head(connection, bundle):
     # The migration phase of start.sh uses this explicit test connection.
     # The nonsecret placeholder disallows fallback to an app or migration DSN.
-    config = Config("alembic.ini")
+    # Avoid applying alembic.ini's process-wide logging configuration inside
+    # pytest: it disables unrelated application loggers and capture handlers.
+    config = Config()
     config.set_main_option("sqlalchemy.url", connection.dialect.name + "://")
     config.set_main_option("script_location", bundle.as_posix().replace("%", "%%"))
     config.attributes["connection"] = connection

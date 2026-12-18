@@ -1,5 +1,6 @@
 """Rehearse the MCP schema boundary with backups of synthetic local SQLite data."""
 
+import logging
 import sqlite3
 from contextlib import closing
 
@@ -73,12 +74,14 @@ def _rehearse_restored_mcp(original, restored, old_bundle):
     assert _read_canaries(original, mcp=True) == before_boot
 
 
-def test_restored_mcp_database_rejects_old_bundle_without_losing_receipts(tmp_path):
+def test_restored_mcp_database_rejects_old_bundle_without_losing_receipts(tmp_path, caplog):
     old_bundle = before_mcp_bundle(tmp_path / "before-mcp")
     database = tmp_path / "synthetic.sqlite"
     pre_mcp = tmp_path / "pre-mcp-backup.sqlite"
     restored = tmp_path / "restored-post-mcp.sqlite"
     _startup_migrations(database, old_bundle)
+    logging.getLogger("app.scheduler_shutdown").warning("fixture logging survives migration setup")
+    assert "fixture logging survives migration setup" in caplog.text
     _with_sqlite(database, seed_saved_config)
     _backup(database, pre_mcp)
     before_upgrade = _read_canaries(pre_mcp, mcp=False)

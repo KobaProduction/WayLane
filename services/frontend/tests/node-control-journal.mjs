@@ -106,7 +106,10 @@ async function staleAndNodeChange(f) {
   await page.getByText(labels.emptySnapshot, { exact: true }).waitFor()
   assert.equal(await eventRows(f).count(), 0)
   assert.equal(await page.getByText(labels.staleSnapshot, { exact: true }).count(), 0)
-  assert.deepEqual(eventReads(f).map(entry => entry.pathname), [readEventPath(left), readEventPath(left), readEventPath(right)])
+  // The shared ofetch GET transport retries a 503 once; no old-node read may occur after the switch.
+  assert.deepEqual(eventReads(f).map(entry => entry.pathname), [
+    readEventPath(left), readEventPath(left), readEventPath(left), readEventPath(right),
+  ])
 }
 
 async function exactUuidScope(f) {
