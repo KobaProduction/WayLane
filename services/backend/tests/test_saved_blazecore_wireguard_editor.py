@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.blazecore_native_gate.adapters.document import BlazeNativeEditorInput
-from app.core_configs_catalog.adapters import editor as application, repository
+from app.core_configs_catalog.adapters import editor as application, inbound_queries, repository
 from app.core_configs_catalog.domain.wireguard import (
     editable_wg_listener,
     new_wg_listener,
@@ -137,7 +137,7 @@ def test_saved_wg_editor_is_revisioned_encrypted_and_never_mutates_node(tmp_path
                     amnezia=entry["protocol"]["amnezia"],
                 )
                 assert new["revision"] == 2
-                first = await application.list_saved_wireguard_editor(db, identifier)
+                first = await inbound_queries.list_saved_wireguard_editor(db, identifier)
                 api = await list_saved_wireguard_listeners(UUID(identifier), db)
                 assert api == first and first["items"][0]["peer_count"] == 1
                 assert '"private_key":' not in json.dumps(first)

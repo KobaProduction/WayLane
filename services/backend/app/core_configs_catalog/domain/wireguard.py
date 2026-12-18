@@ -6,10 +6,25 @@ never read private keys into HTTP responses or modify an applied Node profile.
 
 from copy import deepcopy
 from ipaddress import IPv4Address, ip_address, ip_interface, ip_network
+from typing import NotRequired, TypedDict
 
 from app.core_configs_catalog.domain import _operator_listener_name
 
 _AMNEZIA_FIELDS = frozenset({"version", "s1", "s2", "h1", "h2", "h3", "h4"})
+
+
+class PublicWireguardPeer(TypedDict):
+    index: int
+    allowed_ip: str
+    has_pre_shared_key: bool
+    preset_fields: NotRequired[list[str]]
+
+
+class PublicWireguardPeers(TypedDict):
+    name: str
+    editable: bool
+    peer_count: int
+    peers: list[PublicWireguardPeer]
 
 
 def _bind(host: str, port: int) -> str:
@@ -206,7 +221,7 @@ def _wg_peer_target(entries: list[dict], name: str) -> dict:
     return matches[0]
 
 
-def public_wg_peers(entries: list[dict], name: str) -> dict:
+def public_wg_peers(entries: list[dict], name: str) -> PublicWireguardPeers:
     """Return only peer index, public CIDR and a protected PSK indicator."""
     matches = [entry for entry in entries if entry.get("name") == name and editable_wg_listener(entry)]
     if len(matches) != 1:

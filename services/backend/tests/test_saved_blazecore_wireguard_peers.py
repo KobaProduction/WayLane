@@ -10,7 +10,7 @@ from cryptography.fernet import Fernet
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.core_configs_catalog.adapters import editor as application, repository
+from app.core_configs_catalog.adapters import editor as application, inbound_queries, repository
 from app.core_configs_catalog.domain.wireguard import (
     change_wg_peer,
     editable_wg_peers,
@@ -133,7 +133,7 @@ def test_peer_catalog_persists_encrypted_revisioned_drafts_without_node_changes(
                 with pytest.raises(application.SavedConfigurationError, match="changed"):
                     await native_fields.save_saved_wireguard_peer(db, document_id, 2, "wg-native",
                         index=0, allowed_ip="10.77.0.8/32")
-                metadata = await application.list_saved_wireguard_peers(db, document_id, "wg-native")
+                metadata = await inbound_queries.list_saved_wireguard_peers(db, document_id, "wg-native")
                 assert metadata["revision"] == 3 and metadata["peer_count"] == 2
                 assert [peer["preset_fields"] for peer in metadata["peers"]] == [
                     ["wg.peer_public_key"], ["wg.peer_public_key"],
@@ -224,7 +224,7 @@ def test_peer_psk_persists_encrypted_and_is_absent_from_public_inventory(tmp_pat
                 with pytest.raises(application.SavedConfigurationError, match="changed"):
                     await native_fields.save_saved_wireguard_peer(db, identifier, 3,
                         "wg-native", index=1, allowed_ip="10.77.0.3/32", clear_pre_shared_key=True)
-                public = await application.list_saved_wireguard_peers(db, identifier, "wg-native")
+                public = await inbound_queries.list_saved_wireguard_peers(db, identifier, "wg-native")
                 assert public["peers"][1]["has_pre_shared_key"] is True
                 assert public["peers"][0]["preset_fields"] == ["wg.peer_public_key"]
                 assert public["peers"][1]["preset_fields"] == ["wg.peer_public_key", "wg.pre_shared_key"]

@@ -23,7 +23,7 @@ from app.blazecore_profile.domain import BLAZE_PROFILE_CAPABILITY
 from app.blazecore_usage.adapters import BLAZE_ACCESS_CAPABILITY
 from app.core_catalog_records.adapters import saved_catalog
 from app.core_catalog_records.domain import RecordConflict
-from app.core_configs_catalog.adapters import editor as application, repository
+from app.core_configs_catalog.adapters import editor as application, inbound_queries, repository
 from app.db.base import Base
 from app.db.models import (
     blazecore_saved_configs,
@@ -138,13 +138,13 @@ def test_standalone_local_proxy_creation_and_write_only_credentials(tmp_path, mo
                 identifier = created["id"]
                 assert created["name"] == "Standalone proxy"
                 assert (await db.execute(select(node_agent_blazecore_profiles))).first() is None
-                initial = await application.list_local_proxy_editor(db, identifier)
+                initial = await inbound_queries.list_local_proxy_editor(db, identifier)
                 assert initial["items"] == [] and initial["revision"] == 1
 
                 result = await application.add_local_proxy(db, identifier, 1, "internal-proxy", "mixed",
                                                            2080, "login", "never-leak-this-pass")
                 assert result["revision"] == 2
-                public = await application.list_local_proxy_editor(db, identifier)
+                public = await inbound_queries.list_local_proxy_editor(db, identifier)
                 assert public["items"] == [{"name": "internal-proxy", "kind": "mixed",
                                              "address": "127.0.0.1:2080", "has_credentials": True}]
                 assert "login" not in str(public) and "never-leak-this-pass" not in str(public)

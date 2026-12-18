@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.blazecore_native_gate.adapters.document import BlazeNativeEditorInput, decode_native_entries
 from app.blazecore_xhttp.adapters import XHTTPPublication, encode_xhttp_publications
-from app.core_configs_catalog.adapters import editor as application, repository
+from app.core_configs_catalog.adapters import editor as application, inbound_queries, repository
 from app.core_configs_catalog.domain import editable_managed_xhttp, managed_xhttp_entry, public_managed_xhttp
 from app.db.base import Base
 from app.db.models import blazecore_saved_configs, node_agent_blazecore_profiles
@@ -94,8 +94,8 @@ def test_saved_managed_xhttp_cas_and_preserved_publications(tmp_path, monkeypatc
                 assert "encrypted_native_config" not in direct
                 assert "encrypted_xhttp_publications" not in direct
                 assert "protected-qa-secret" not in str(direct)
-                visible = await application.list_managed_xhttp_editor(db, document_id)
-                visible = await application.list_managed_xhttp_editor(db, document_id)
+                visible = await inbound_queries.list_managed_xhttp_editor(db, document_id)
+                visible = await inbound_queries.list_managed_xhttp_editor(db, document_id)
                 assert visible["revision"] == 3
                 assert visible["items"][0]["path"] == "/up"
                 assert "protected-qa-secret" not in str(visible)
@@ -151,7 +151,7 @@ def test_saved_managed_xhttp_cas_and_preserved_publications(tmp_path, monkeypatc
                 assert entries[1]["protocol"]["path"] == "/new-up"
                 assert entries[2] == foreign
                 assert row["native_summary"]["listener_count"] == 3
-                assert "synthetic-reality-private" not in str(await application.list_managed_xhttp_editor(db, document_id))
+                assert "synthetic-reality-private" not in str(await inbound_queries.list_managed_xhttp_editor(db, document_id))
                 assert (await db.execute(select(node_agent_blazecore_profiles))).all() == []
                 with pytest.raises(application.SavedConfigurationError, match="not found"):
                     await application.update_managed_xhttp(

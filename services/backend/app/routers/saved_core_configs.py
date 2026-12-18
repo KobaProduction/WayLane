@@ -13,7 +13,8 @@ from app.blazecore_native_gate.domain import Conflict as NativeProfileConflict, 
 from app.core_catalog_records.adapters import SqlCatalogRecords, saved_catalog
 from app.core_catalog_records.application import inventory
 from app.core_catalog_records.domain import RecordConflict, RecordNotFound
-from app.core_configs_catalog.adapters import editor as application, repository
+from app.core_configs_catalog.adapters import editor as application, inbound_queries, repository
+from app.core_configs_catalog.domain import SavedConfigurationError
 from app.core_editor_draft import adapters as draft_editor
 from app.core_editor_draft.domain import Draft
 from app.db.base import get_db
@@ -900,8 +901,8 @@ async def list_blazecore_local_proxies(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.list_local_proxy_editor(db, str(config_id))
-    except application.SavedConfigurationError as exc:
+        return await inbound_queries.list_local_proxy_editor(db, str(config_id))
+    except SavedConfigurationError as exc:
         raise HTTPException(404, str(exc)) from exc
 
 
@@ -1298,8 +1299,8 @@ async def list_saved_reality_listeners(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.list_saved_reality_editor(db, str(config_id))
-    except application.SavedConfigurationError as exc:
+        return await inbound_queries.list_saved_reality_editor(db, str(config_id))
+    except SavedConfigurationError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(409, "Protected native REALITY document is unavailable") from exc
@@ -1346,8 +1347,8 @@ async def list_blazecore_wireguard_peers(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.list_saved_wireguard_peers(db, str(config_id), entry_name)
-    except application.SavedConfigurationError as exc:
+        return await inbound_queries.list_saved_wireguard_peers(db, str(config_id), entry_name)
+    except SavedConfigurationError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -1433,8 +1434,8 @@ async def list_blazecore_native_inbounds(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.list_saved_native_inbound_editor(db, str(config_id))
-    except application.SavedConfigurationError as exc:
+        return await inbound_queries.list_saved_native_inbound_editor(db, str(config_id))
+    except SavedConfigurationError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(409, "Protected native inbound document is unavailable") from exc
@@ -1446,8 +1447,8 @@ async def list_blazecore_tls_listener_targets(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.list_saved_tls_listener_targets(db, str(config_id))
-    except application.SavedConfigurationError as exc:
+        return await inbound_queries.list_saved_tls_listener_targets(db, str(config_id))
+    except SavedConfigurationError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(409, "Protected native TLS configuration is unavailable") from exc
@@ -1459,8 +1460,8 @@ async def list_saved_wireguard_listeners(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.list_saved_wireguard_editor(db, str(config_id))
-    except application.SavedConfigurationError as exc:
+        return await inbound_queries.list_saved_wireguard_editor(db, str(config_id))
+    except SavedConfigurationError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(409, "Protected native WireGuard document is unavailable") from exc
@@ -1506,8 +1507,8 @@ async def list_saved_managed_xhttp(
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
     try:
-        return await application.list_managed_xhttp_editor(db, str(config_id))
-    except application.SavedConfigurationError as exc:
+        return await inbound_queries.list_managed_xhttp_editor(db, str(config_id))
+    except SavedConfigurationError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(409, "Protected native configuration is unavailable") from exc

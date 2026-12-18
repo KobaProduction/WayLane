@@ -17,6 +17,7 @@ from app.core_configs_catalog.domain import (
 )
 from app.core_configs_catalog.domain.dns import public_dns_scopes, public_listener_dns
 from app.core_configs_catalog.domain.editor_controls import edit_reload_grace, editor_controls
+from app.core_configs_catalog.domain.inbounds import inbound_inventory
 from app.core_configs_catalog.domain.routing_rules import public_native_rule_summaries
 from app.core_editor_draft import application
 from app.core_editor_draft.domain import Draft, DraftConflict, DraftRevision
@@ -82,7 +83,7 @@ class CatalogDraftReader:
             "controls": editor_controls(updated),
             "base_document": protected_document_v1(original, draft.config_id, revision),
             "document": protected_document_v1(updated, draft.config_id, revision),
-            "inbounds": {**catalog._public_native_inbounds(updated, revision), "dependencies": dependencies},
+            "inbounds": {**inbound_inventory(updated, revision), "dependencies": dependencies},
             "dns": {"revision": revision, "listeners": public_listener_dns(updated), "scopes": public_dns_scopes(updated)},
             "routing_rules": {"revision": revision, "listeners": public_native_rule_summaries(updated)},
             "routing_graph": {"id": row["id"], "revision": revision, **public_native_routes(updated),

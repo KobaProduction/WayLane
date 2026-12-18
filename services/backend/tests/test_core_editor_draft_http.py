@@ -47,6 +47,33 @@ def test_preview_is_not_a_write_and_stale_draft_is_rejected_over_http(tmp_path, 
     asyncio.run(exercise())
 
 
+
+def test_saved_and_draft_inbounds_share_safe_projection(tmp_path, monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+
+    async def exercise():
+        prefix = "/api/core-configurations/blazecore"
+        async with node_http(tmp_path, extra_routers=[router]) as http:
+            created = await http.post(prefix + "/new/editor-document", json={
+                "expected_revision": 1, "name": "Fresh core",
+                "inbound_changes": [{"operation": "local_proxy_create", "name": "fixture-local",
+                                     "kind": "socks", "port": 32082, "username": "fixture-private-user",
+                                     "password": "fixture-private-secret"}],
+            })
+            assert created.status_code == 201, created.text
+            path = prefix + "/" + created.json()["id"]
+            read = await http.get(path + "/inbounds")
+            preview = await http.post(path + "/editor-document/preview", json={"expected_revision": 2})
+            assert read.status_code == preview.status_code == 200
+            snapshot, draft = read.json(), preview.json()["inbounds"]
+            assert snapshot | {"dependencies": snapshot.get("dependencies", {})} == draft
+            assert snapshot["revision"] == 2 and snapshot["proxies"][0]["name"] == "fixture-local"
+            for response in (read, preview):
+                assert "fixture-private-user" not in response.text and "fixture-private-secret" not in response.text
+
+    asyncio.run(exercise())
+
+
 def test_modern_draft_http_keeps_archive_acl_and_cas_without_applying(tmp_path, monkeypatch):
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
 

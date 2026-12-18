@@ -7,7 +7,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.blazecore_apply.domain import InvalidAssignment, RevisionKey
 from app.blazecore_native_gate import adapters as native_profiles
 from app.blazecore_native_gate.adapters.document import decode_native_entries
-from app.blazecore_xhttp.adapters import decode_xhttp_publications
 from app.core_catalog_fields.domain.codec import source_record
 from app.core_configs_catalog.adapters import repository
 from app.core_configs_catalog.adapters.document import encode_source, modern_entries as _modern_entries
@@ -22,8 +21,6 @@ from app.core_configs_catalog.domain import (
     linked_native_route,
     local_proxy_entry,
     managed_xhttp_entry,
-    public_local_proxies,
-    public_managed_xhttp,
     public_native_routes,
     remove_native_operator_entry,
     replace_native_operator_entry,
@@ -45,22 +42,15 @@ from app.core_configs_catalog.domain.egress import (
     remove_native_egress_path,
     reorder_native_egress_hop,
 )
-from app.core_configs_catalog.domain.endpoints import edit_endpoint, endpoint_list
-from app.core_configs_catalog.domain.preset_targets import (
-    public_native_preset_targets,
-    public_native_tls_listener_targets,
-)
+from app.core_configs_catalog.domain.endpoints import edit_endpoint
 from app.core_configs_catalog.domain.reality import (
     change_reality_listener,
     native_reality_entry,
-    public_reality_listeners,
 )
 from app.core_configs_catalog.domain.routing_rules import change_native_routing_rule, public_native_rule_summaries
 from app.core_configs_catalog.domain.wireguard import (
     change_wg_peer,
     new_wg_listener,
-    public_wg_listeners,
-    public_wg_peers,
     remove_wg_peer,
     update_wg_listener,
 )
@@ -105,15 +95,6 @@ async def create_saved_configuration(db: AsyncSession, name: str, *, document_v1
     """Keep legacy callers compatible; opt-in drafts use the canonical editor codec."""
     source = encode_source([]) if document_v1 else encrypt_private_key("[]")
     return await repository.create_empty_saved(db, configuration_name(name), source)
-
-
-async def list_local_proxy_editor(db: AsyncSession, config_id: str) -> dict:
-    row = await repository.saved_row(db, config_id)
-    if row is None:
-        raise SavedConfigurationError("Saved BlazeCore configuration was not found")
-    entries = decode_native_entries(row["encrypted_native_config"])
-    return {"id": row["id"], "name": row["name"], "revision": row["revision"],
-            "items": public_local_proxies(entries)}
 
 
 async def list_saved_protected_json(db: AsyncSession, config_id: str) -> dict:
@@ -416,14 +397,6 @@ async def update_local_proxy(db: AsyncSession, config_id: str, revision: int,
     return await _write_native_document(db, row, changed)
 
 
-async def list_managed_xhttp_editor(db: AsyncSession, config_id: str) -> dict:
-    row = await repository.saved_row(db, config_id)
-    if row is None:
-        raise SavedConfigurationError("Saved BlazeCore configuration was not found")
-    return {"id": row["id"], "name": row["name"], "revision": row["revision"],
-            "items": public_managed_xhttp(decode_native_entries(row["encrypted_native_config"]))}
-
-
 async def add_managed_xhttp(db: AsyncSession, config_id: str, revision: int,
                             name: str, bind_host: str, port: int, path: str) -> dict:
     row = await repository.saved_row(db, config_id)
@@ -498,86 +471,3 @@ async def update_saved_native_route(db: AsyncSession, config_id: str, revision: 
     entries = decode_native_entries(row["encrypted_native_config"])
     changed = linked_native_route(entries, inbound_name, mode, group_name)
     return await _write_native_document(db, row, changed)
-
-
-def _public_wireguard_peer_inventory(entries: list[dict], name: str, revision: int) -> dict:
-    inventory = public_wg_peers(entries, name)
-    targets = public_native_preset_targets(entries)
-    slots = next((target["slots"] for target in targets
-                  if target["kind"] == "listener" and target["name"] == name), [])
-    peer_keys = {"wg.peer_public_key", "wg.pre_shared_key"}
-    for peer in inventory["peers"]:
-        peer["preset_fields"] = sorted({slot["field"] for slot in slots
-                                        if slot.get("peer_index") == peer["index"]
-                                        and slot["field"] in peer_keys})
-    return {"revision": revision, **inventory}
-
-
-def _public_native_inbounds(entries: list[dict], revision: int) -> dict:
-    """One safe, revision-coherent projection for the unified Inbounds adapter."""
-    from app.core_configs_catalog.domain.quic import hysteria_summary
-
-    wireguard = public_wg_listeners(entries)
-    return {
-        "hysteria": hysteria_summary(entries),
-        "endpoints": endpoint_list(entries),
-        "revision": revision,
-        "proxies": public_local_proxies(entries),
-        "xhttp": public_managed_xhttp(entries),
-        "wireguard": wireguard,
-        "wireguard_peers": [
-            _public_wireguard_peer_inventory(entries, listener["name"], revision)
-            for listener in wireguard
-        ],
-        "reality": public_reality_listeners(entries),
-        "tls": public_native_tls_listener_targets(entries),
-    }
-
-
-async def list_saved_native_inbound_editor(db: AsyncSession, config_id: str) -> dict:
-    """One revision-coherent, secret-free snapshot for the inbound list."""
-    row = await repository.saved_row(db, config_id)
-    if row is None:
-        raise SavedConfigurationError("Saved BlazeCore configuration does not exist")
-    entries = _modern_entries(row["encrypted_native_config"])
-    snapshot = _public_native_inbounds(entries, row["revision"])
-    dependencies = dependency_index(entries, await repository.list_preset_bindings(db, config_id),
-                                    decode_xhttp_publications(row["encrypted_xhttp_publications"]))
-    if dependencies:
-        snapshot["dependencies"] = dependencies
-    return snapshot
-
-
-async def list_saved_tls_listener_targets(db: AsyncSession, config_id: str) -> dict:
-    """Legacy typed TLS query remains available to other authorized consumers."""
-    row = await repository.saved_row(db, config_id)
-    if row is None:
-        raise SavedConfigurationError("Saved BlazeCore configuration does not exist")
-    entries = _modern_entries(row["encrypted_native_config"])
-    return {"revision": row["revision"], "items": public_native_tls_listener_targets(entries)}
-
-
-async def list_saved_wireguard_editor(db: AsyncSession, config_id: str) -> dict:
-    row = await repository.saved_row(db, config_id)
-    if row is None:
-        raise SavedConfigurationError("Saved BlazeCore configuration was not found")
-    entries = _modern_entries(row["encrypted_native_config"])
-    return {"id": row["id"], "revision": row["revision"],
-            "items": public_wg_listeners(entries)}
-
-
-async def list_saved_reality_editor(db: AsyncSession, config_id: str) -> dict:
-    row = await repository.saved_row(db, config_id)
-    if row is None:
-        raise SavedConfigurationError("Saved BlazeCore configuration was not found")
-    entries = _modern_entries(row["encrypted_native_config"])
-    return {"id": row["id"], "revision": row["revision"],
-            "items": public_reality_listeners(entries)}
-
-
-async def list_saved_wireguard_peers(db: AsyncSession, config_id: str, name: str) -> dict:
-    row = await repository.saved_row(db, config_id)
-    if row is None:
-        raise SavedConfigurationError("Saved BlazeCore configuration does not exist")
-    entries = _modern_entries(row["encrypted_native_config"])
-    return _public_wireguard_peer_inventory(entries, name, row["revision"])

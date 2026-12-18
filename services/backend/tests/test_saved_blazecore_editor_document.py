@@ -14,7 +14,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.composable_presets import adapters as presets
-from app.core_configs_catalog.adapters import editor as application, repository
+from app.core_configs_catalog.adapters import editor as application, inbound_queries, repository
 from app.core_configs_catalog.adapters.native_json_view import (
     NativeJsonEditError,
     apply_protected_json_document,
@@ -55,7 +55,7 @@ def test_legacy_draft_is_not_silently_converted_by_modern_editor(tmp_path, monke
                 await application.add_local_proxy(db, legacy["id"], 1, "pilot", "socks",
                                                   32033, "synthetic", "synthetic-password")
                 before = await repository.saved_row(db, legacy["id"])
-                assert (await application.list_local_proxy_editor(db, legacy["id"]))["items"][0]["name"] == "pilot"
+                assert (await inbound_queries.list_local_proxy_editor(db, legacy["id"]))["items"][0]["name"] == "pilot"
                 assert (await get_blazecore_config(ident, db, None))["editor_format"] == "unsupported"
                 with pytest.raises(HTTPException, match="not a modern") as rejected:
                     await get_saved_protected_native_json(ident, db, None)

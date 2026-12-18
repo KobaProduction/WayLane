@@ -98,6 +98,11 @@ contains stored ciphertext.
   the pure catalog policy. SQL locking, material resolution and certificate
   verification remain in the private adapter. The protected payload,
   checked-apply receipt and Node wire contracts are unchanged.
+- Saved inbound queries read the existing source through the catalog adapter.
+  The saved inventory and draft preview share a typed, secret-free projection;
+  individual listener reads keep their original codec and HTTP contract:
+  WireGuard and REALITY require JSON v1; older local proxy and managed XHTTP
+  reads continue to use their pilot codec.
 - The ordered reasons for assignment inventory and checked preview belong
   to the pure saved-record policy. `repository.assignment_targets` selects
   approved, running, settled Nodes and evaluates legacy, capabilities and

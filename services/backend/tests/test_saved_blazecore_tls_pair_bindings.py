@@ -20,7 +20,7 @@ from app.composable_presets import adapters as presets
 from app.composable_presets.adapters import repository as blocks
 from app.composable_presets.domain import CompositionError
 from app.core_catalog_bindings.adapters import attach, list_saved_bindings, preview_attach
-from app.core_configs_catalog.adapters import editor as cores, repository as saved_repository
+from app.core_configs_catalog.adapters import inbound_queries, repository as saved_repository
 from app.core_configs_catalog.adapters.preset_bindings import BindingConflict, compiled_saved_entries
 from app.core_configs_catalog.adapters.preset_overlays import (
     apply_overlay,
@@ -159,11 +159,11 @@ def test_tls_pair_block_reuse_compiles_live_resource_after_explicit_saved_core_a
                 created = await modern_draft(db, "TLS node Core")
                 core_id = created["id"]
                 await native_fields.append_saved_native_entries(db, core_id, 1, [tls_listener()])
-                inbounds = await cores.list_saved_tls_listener_targets(db, core_id)
+                inbounds = await inbound_queries.list_saved_tls_listener_targets(db, core_id)
                 assert inbounds == {"revision": 2, "items": [{
                     "name": "private-tls-listener", "target_count": 2, "bindable_count": 2,
                 }]}
-                unified = await cores.list_saved_native_inbound_editor(db, core_id)
+                unified = await inbound_queries.list_saved_native_inbound_editor(db, core_id)
                 assert unified["revision"] == 2
                 assert unified["tls"] == inbounds["items"]
                 assert unified["proxies"] == unified["wireguard"] == unified["reality"] == unified["xhttp"] == []
