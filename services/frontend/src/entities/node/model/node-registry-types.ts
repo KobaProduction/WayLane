@@ -40,3 +40,21 @@ export type NodeWssSummary = {
   nodes: NodeWssObservation[]
   fresh_wss_nodes: number
 }
+
+type NodeTelemetry = NodeWssObservation & {
+  display_name: string
+  status: string
+  cpu_logical_count: number | null
+  memory_total_bytes: number | null
+  memory_available_bytes: number | null
+  uptime_seconds: number | null
+  total_uplink: string
+  total_downlink: string
+}
+export type NodeTelemetrySummary = {
+  billing_authoritative: false
+  traffic_kind: 'cumulative_xray_stats_not_bandwidth_speed'
+  nodes: NodeTelemetry[]
+  registered_nodes: number
+  fresh_wss_nodes: number
+}

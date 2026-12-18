@@ -1,10 +1,10 @@
 import { useMemo } from 'react'
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import type { HistoryRow } from '../api/analytics'
+import type { ArchiveHistoryRow } from '@/entities/usage-analytics'
 import type { Direction } from '../model/analytics-view'
 
 export function HistoryChart({ rows, nodes, direction, colorOf }: {
-  rows: HistoryRow[]; nodes: { id: number | string; name: string }[]; direction: Direction; colorOf: (id: number | string) => string
+  rows: ArchiveHistoryRow[]; nodes: { id: number | string; name: string }[]; direction: Direction; colorOf: (id: number | string) => string
 }) {
   const chart = useMemo(() => {
     const dates = new Map<string, Record<string, string | number>>()

@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/shared/ui/button'
-import type { Bucket, Direction, TrafficRanking } from '../api/traffic-ranking'
-import { byteLabel, includesCurrentDay, metricLabels } from '../model/traffic-ranking'
+import { includesCurrentUtcObservationDay, type TrafficRankingBucket, type TrafficDirection, type TrafficRanking } from '@/entities/usage-analytics'
+import { byteLabel, metricLabels } from '../model/traffic-ranking'
 import { RankingChart } from './traffic-ranking-chart'
 
 const utc = (s: string) => s.slice(0, 16).replace('T', ' ')
@@ -16,7 +16,7 @@ export function RankingCoverage({ data }: { data: TrafficRanking }) {
     Промежутки без записей не означают нулевой трафик.</p>
 }
 
-function ObservedIntervals({ buckets, metric }: { buckets: Bucket[]; metric: Direction }) {
+function ObservedIntervals({ buckets, metric }: { buckets: TrafficRankingBucket[]; metric: TrafficDirection }) {
   const { t } = useTranslation()
   const [offset, setOffset] = useState(0)
   const last = Math.max(0, Math.floor((buckets.length - 1) / PERIOD_PAGE) * PERIOD_PAGE)
@@ -44,11 +44,11 @@ function TodayNotice({ onHourly }: { onHourly: () => void }) {
 }
 
 export function RankingHistory({ data, metric, now, onHourly }: {
-  data: TrafficRanking; metric: Direction; now: number; onHourly: () => void
+  data: TrafficRanking; metric: TrafficDirection; now: number; onHourly: () => void
 }) {
   const { t } = useTranslation()
   if (!data.start || !data.end) return <p className="text-xs text-muted-foreground">{t('trafficHistory.allTime')}</p>
-  const hint = data.period === 'day' && includesCurrentDay(data.start, data.end, now)
+  const hint = data.period === 'day' && includesCurrentUtcObservationDay(data.start, data.end, now)
   return <div className="min-w-0 space-y-2">
     <p className="text-sm font-medium">Динамика трафика: {metricLabels[metric]}, {data.period === 'day' ? 'по дням' : 'по часам'}</p>
     {hint && <TodayNotice onHourly={onHourly} />}

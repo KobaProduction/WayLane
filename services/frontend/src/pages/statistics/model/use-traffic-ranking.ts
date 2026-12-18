@@ -1,6 +1,6 @@
 import { getErrorStatus } from '@/shared/lib/error-utils'
 import { useEffect, useState } from 'react'
-import { readTrafficRanking, type TrafficRanking } from '../api/traffic-ranking'
+import { readTrafficRanking, type TrafficRanking } from '@/entities/usage-analytics'
 import { loadHidden, noExclusions } from './traffic-ranking'
 
 type Result = { query: string; revision: number; data?: TrafficRanking; error?: string }

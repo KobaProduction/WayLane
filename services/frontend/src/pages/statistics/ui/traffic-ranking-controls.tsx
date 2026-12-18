@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import { Button } from '@/shared/ui/button'
-import type { Filters } from '../model/traffic-ranking'
-import type { AutonomousSummary } from '../api/analytics'
+import type { RankingFilters } from '@/entities/usage-analytics'
+import type { NodeTelemetrySummary } from '@/entities/node'
 import { metricLabels, subscriptionStates } from '../model/traffic-ranking'
 
 const inputClass = 'mt-1 block max-w-full rounded border bg-background px-2 py-1.5'
-type Props = { filters: Filters; patch: (update: Partial<Filters>) => void }
+type Props = { filters: RankingFilters; patch: (update: Partial<RankingFilters>) => void }
 type Choices = Record<string, string>
-type NodeChoices = { nodes: AutonomousSummary['nodes'] }
+type NodeChoices = { nodes: NodeTelemetrySummary['nodes'] }
 
 function Choice({ title, value, choices, onChange }: { title: string; value: string; choices: Choices; onChange: (value: string) => void }) {
   return <label className="text-sm">{title}
@@ -27,7 +27,7 @@ function WindowControls({ filters: f, patch }: Props) {
       <label className="text-sm">До, не включая (UTC)<input type="datetime-local" step="3600" className={inputClass}
         value={f.end} onChange={e => patch({ end: e.target.value })} /></label>
     </>}
-    {f.span !== 'all' && <Choice title="Шаг истории" value={f.period} onChange={v => patch({ period: v as Filters['period'] })}
+    {f.span !== 'all' && <Choice title="Шаг истории" value={f.period} onChange={v => patch({ period: v as RankingFilters['period'] })}
       choices={{ day: 'Дни UTC', hour: 'Часы UTC' }} />}
   </>
 }
@@ -57,9 +57,9 @@ function EntityFilters({ filters, patch, nodes }: Props & NodeChoices) {
 export function RankingControls({ filters: f, patch, nodes }: Props & NodeChoices) {
   return <><div className="flex flex-wrap items-end gap-3">
     <Choice title="Просмотр" value={f.group} choices={{ subscription: 'Подписки → ноды', node: 'Ноды → подписки' }}
-      onChange={v => patch({ group: v as Filters['group'] })} />
+      onChange={v => patch({ group: v as RankingFilters['group'] })} />
     <Choice title="Показатель рейтинга" value={f.metric} choices={metricLabels}
-      onChange={v => patch({ metric: v as Filters['metric'] })} />
+      onChange={v => patch({ metric: v as RankingFilters['metric'] })} />
     <WindowControls filters={f} patch={patch} />
     <Choice title="Текущий статус подписки" value={f.status} onChange={status => patch({ status })}
       choices={{ '': 'Все', ...subscriptionStates }} />

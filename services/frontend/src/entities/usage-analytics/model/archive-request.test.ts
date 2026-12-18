@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'bun:test'
-import { analyticsRange, boundedHistoryRange, historyQuery, matrixQuery } from './analytics-requests'
+import { analyticsRange, boundedHistoryRange, historyQuery, matrixQuery } from './archive-request'
 
 const now = Date.parse('2026-03-01T04:35:12Z')
 
 describe('statistics query windows', () => {
   test('makes all-time matrix independent and never substitutes an unrelated date range', () => {
     const request = {
-      tab: 'subscriptions', range: new URLSearchParams(), span: 'all', period: 'day' as const,
+      range: new URLSearchParams(), span: 'all', period: 'day' as const,
       nodeId: '4', subscriptionUuid: '', status: 'active', chosenNodeKey: '',
       excludedNodeKey: '8,9', excludedSubscriptionKey: 'test-sub',
     }
@@ -30,7 +30,7 @@ describe('statistics query windows', () => {
 
 test('archive history distinguishes all, none, and an exact subset', () => {
   const request = {
-    tab: 'nodes', range: new URLSearchParams({ start: '2026-03-01T00:00:00Z' }), span: '7',
+    range: new URLSearchParams({ start: '2026-03-01T00:00:00Z' }), span: '7',
     period: 'day' as const, nodeId: '', subscriptionUuid: '', status: '',
     excludedNodeKey: '8', excludedSubscriptionKey: '',
   }

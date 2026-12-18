@@ -1,21 +1,21 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { analyticsApi } from '../api/analytics'
+import { nodeTelemetryQueryKey, readNodeTelemetry } from '@/entities/node'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card'
-import type { GroupBy } from '../api/traffic-ranking'
-import { initialFilters, noExclusions, toggleHidden } from '../model/traffic-ranking'
+import { initialRankingFilters, type TrafficGroupBy } from '@/entities/usage-analytics'
+import { noExclusions, toggleHidden } from '../model/traffic-ranking'
 import { useHiddenGroups } from '../model/use-traffic-ranking'
 import { RankingControls } from './traffic-ranking-controls'
 import { RankingResults } from './traffic-ranking-results'
 
 export function TrafficRankingPanel() {
   const [now, setNow] = useState(Date.now)
-  const [filters, setFilters] = useState(() => initialFilters(now))
+  const [filters, setFilters] = useState(() => initialRankingFilters(now))
   const [hidden, setHidden] = useHiddenGroups()
-  const directory = useQuery({ queryKey: ['statistics-node-telemetry'], queryFn: ({ signal }) => analyticsApi.autonomousSummary(signal) })
-  const focus = (group: GroupBy, id: string) => setFilters(previous => ({ ...previous, [group === 'subscription' ? 'subscriptionId' : 'nodeId']: id }))
-  const toggle = (group: GroupBy, id: string) => setHidden(previous => toggleHidden(previous, group, id))
+  const directory = useQuery({ queryKey: nodeTelemetryQueryKey, queryFn: ({ signal }) => readNodeTelemetry(signal) })
+  const focus = (group: TrafficGroupBy, id: string) => setFilters(previous => ({ ...previous, [group === 'subscription' ? 'subscriptionId' : 'nodeId']: id }))
+  const toggle = (group: TrafficGroupBy, id: string) => setHidden(previous => toggleHidden(previous, group, id))
   const hiddenCount = hidden.node.length + hidden.subscription.length
   return <Card><CardHeader><CardTitle>Трафик подписок по нодам</CardTitle></CardHeader>
     <CardContent className="space-y-4">

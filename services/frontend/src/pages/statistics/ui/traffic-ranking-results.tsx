@@ -1,18 +1,21 @@
 import { useState } from 'react'
 import { Button } from '@/shared/ui/button'
-import type { GroupBy, RankingRow, TrafficRanking } from '../api/traffic-ranking'
-import { byteLabel, opposite, MAX_EXCLUDED, PAGE_SIZE, readableBytes, rankingQuery, sharePercent, subscriptionStates, type Exclusions, type Filters } from '../model/traffic-ranking'
+import {
+  oppositeTrafficGroup, rankingQuery, RANKING_MAX_EXCLUDED, RANKING_PAGE_SIZE,
+  type RankingExclusions, type RankingFilters, type TrafficGroupBy, type TrafficRankingRow, type TrafficRanking,
+} from '@/entities/usage-analytics'
+import { byteLabel, readableBytes, sharePercent, subscriptionStates } from '../model/traffic-ranking'
 import { useTrafficRanking } from '../model/use-traffic-ranking'
 import { RankingCoverage, RankingHistory } from './traffic-ranking-history'
 
-type View = { filters: Filters; hidden: Exclusions; now: number; revision: number; onHourly: () => void; toggle: (group: GroupBy, id: string) => void; focus: (group: GroupBy, id: string) => void }
+type View = { filters: RankingFilters; hidden: RankingExclusions; now: number; revision: number; onHourly: () => void; toggle: (group: TrafficGroupBy, id: string) => void; focus: (group: TrafficGroupBy, id: string) => void }
 type Props = View & { parent?: string }
 function PageButtons({ offset, more, move }: { offset: number; more: boolean; move: (offset: number) => void }) {
   if (!offset && !more) return null
   return <nav aria-label="Страницы рейтинга" className="flex items-center gap-2 text-sm">
-    <Button size="sm" variant="outline" disabled={!offset} onClick={() => move(Math.max(0, offset - PAGE_SIZE))}>Назад</Button>
-    <span>Страница {1 + offset / PAGE_SIZE}</span>
-    <Button size="sm" variant="outline" disabled={!more} onClick={() => move(offset + PAGE_SIZE)}>Далее</Button>
+    <Button size="sm" variant="outline" disabled={!offset} onClick={() => move(Math.max(0, offset - RANKING_PAGE_SIZE))}>Назад</Button>
+    <span>Страница {1 + offset / RANKING_PAGE_SIZE}</span>
+    <Button size="sm" variant="outline" disabled={!more} onClick={() => move(offset + RANKING_PAGE_SIZE)}>Далее</Button>
   </nav>
 }
 
@@ -24,7 +27,7 @@ function Amounts({ upload, download, total_bytes }: { upload: string; download: 
   </p>
 }
 
-function TrafficRow({ row, ceiling, view, group, drill }: { row: RankingRow; ceiling: string; view: View; group: GroupBy; drill: boolean }) {
+function TrafficRow({ row, ceiling, view, group, drill }: { row: TrafficRankingRow; ceiling: string; view: View; group: TrafficGroupBy; drill: boolean }) {
   const [expanded, setExpanded] = useState(false)
   const name = row.name || row.id
   const hidden = view.hidden[group].includes(row.id)
@@ -35,7 +38,7 @@ function TrafficRow({ row, ceiling, view, group, drill }: { row: RankingRow; cei
         <span className="min-w-0 break-all font-medium">{name}</span>}
       <div className="flex items-center gap-2">
       <button type="button" className="text-xs underline" onClick={() => view.focus(group, row.id)}>Фильтр по строке</button>
-      <button type="button" className="text-xs underline" disabled={!hidden && view.hidden[group].length >= MAX_EXCLUDED} onClick={() => view.toggle(group, row.id)}>{hidden ? 'Вернуть' : 'Скрыть'}</button>
+      <button type="button" className="text-xs underline" disabled={!hidden && view.hidden[group].length >= RANKING_MAX_EXCLUDED} onClick={() => view.toggle(group, row.id)}>{hidden ? 'Вернуть' : 'Скрыть'}</button>
       </div>
     </div>
     {row.name && row.name !== row.id && <p className="break-all font-mono text-xs text-muted-foreground">{row.id}</p>}
@@ -48,7 +51,7 @@ function TrafficRow({ row, ceiling, view, group, drill }: { row: RankingRow; cei
 }
 
 function LoadedRows({ view, data, parent }: { view: View; data: TrafficRanking; parent?: string }) {
-  const group = parent ? opposite(view.filters.group) : view.filters.group
+  const group = parent ? oppositeTrafficGroup(view.filters.group) : view.filters.group
   const caption = group === 'subscription' ? 'Подписки' : 'Ноды'
   const ceiling = { upload: data.total_upload, download: data.total_download, total_bytes: data.total_bytes }[view.filters.metric]
   return <div className="min-w-0 space-y-3">

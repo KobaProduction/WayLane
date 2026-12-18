@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { createInstance } from 'i18next'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { I18nextProvider } from 'react-i18next'
-import type { TrafficRanking } from '../api/traffic-ranking'
+import type { TrafficRanking } from '@/entities/usage-analytics'
 import { RankingCoverage, RankingHistory } from './traffic-ranking-history'
 
 // Mirrors the synthetic owner API fixture in test_traffic_ranking.py: 30 bytes measured

@@ -2,13 +2,14 @@ import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { hasPermission, isOwner, useAdmin } from '@/entities/administrator'
 import { getErrorStatus } from '@/shared/lib/error-utils'
-import { analyticsApi, type Catalog, type History, type Matrix } from '../api/analytics'
+import { archiveAnalyticsApi, analyticsRange, DAY_MS, type ArchiveCatalog, type ArchiveHistory, type ArchiveMatrix } from '@/entities/usage-analytics'
+import { nodeTelemetryQueryKey, readNodeTelemetry } from '@/entities/node'
 import { asDate, loadSettings, palette, type Direction } from './analytics-view'
-import { analyticsRange, DAY_MS, EMPTY_SERIES, fetchAnalyticsTab, isArchiveTab } from './analytics-requests'
+import { EMPTY_SERIES, fetchAnalyticsTab, isArchiveTab } from './analytics-requests'
 
-const noCatalog: Catalog = { nodes: [], subscriptions: [], catalog_truncated: false }
-const noHistory: History = { rows: [], truncated: false, direction_available: true, source: 'node_usages' }
-const noMatrix: Matrix = { rows: [], truncated: false, direction_available: false }
+const noCatalog: ArchiveCatalog = { nodes: [], subscriptions: [], catalog_truncated: false }
+const noHistory: ArchiveHistory = { rows: [], truncated: false, direction_available: true, source: 'node_usages' }
+const noMatrix: ArchiveMatrix = { rows: [], truncated: false, direction_available: false }
 
 function useArchiveDates() {
   const [span, setSpan] = useState('30')
@@ -91,7 +92,7 @@ function useArchiveQueries(canRead: boolean, source: ReturnType<typeof useAnalyt
   })
   const catalog = useQuery({
     queryKey: ['archive-statistics-catalog'], enabled: canRead && ['nodes', 'subscriptions', 'filters'].includes(request.tab),
-    queryFn: ({ signal }) => analyticsApi.catalog(signal),
+    queryFn: ({ signal }) => archiveAnalyticsApi.catalog(signal),
   })
   const refreshing = () => {
     if (request.span === 'all' || request.span === 'custom') void report.refetch()
@@ -102,15 +103,15 @@ function useArchiveQueries(canRead: boolean, source: ReturnType<typeof useAnalyt
 
 function useNodeTelemetry(canRead: boolean, tab: string) {
   const telemetry = useQuery({
-    queryKey: ['statistics-node-telemetry'],
+    queryKey: nodeTelemetryQueryKey,
     enabled: canRead && tab === 'telemetry',
-    queryFn: ({ signal }) => analyticsApi.autonomousSummary(signal),
+    queryFn: ({ signal }) => readNodeTelemetry(signal),
   })
   const error = telemetry.isError ? serviceError(telemetry.error, 'Не удалось получить состояние нод.') : ''
   return { telemetry, telemetryError: error }
 }
 
-function matrixGroups(rows: Matrix['rows'], orientation: 'node' | 'subscription') {
+function matrixGroups(rows: ArchiveMatrix['rows'], orientation: 'node' | 'subscription') {
   const grouped = new Map<string, { id: string; name: string; total: number; details: { id: string; name: string; total: number }[] }>()
   for (const row of rows) {
     const perNode = orientation === 'node'

@@ -1,60 +1,20 @@
 import { describe, expect, test } from 'bun:test'
 import { rankingError } from './use-traffic-ranking'
-import type { Bucket } from '../api/traffic-ranking'
-import { byteLabel, chartBars, includesCurrentDay, initialFilters, loadHidden, noExclusions, PAGE_SIZE, readableBytes, rankingQuery, sharePercent, toggleHidden } from './traffic-ranking'
+import { type TrafficRankingBucket } from '@/entities/usage-analytics'
+import { byteLabel, chartBars, loadHidden, noExclusions, readableBytes, sharePercent, toggleHidden } from './traffic-ranking'
 
-const now = Date.parse('2026-03-01T04:35:12Z')
-const defaults = initialFilters(now)
-const S = '10000000-0000-4000-8000-000000000001'
-const N = '20000000-0000-4000-8000-000000000002'
-const query = (filters = defaults, parent?: string, hidden = noExclusions()) =>
-  new URLSearchParams(rankingQuery(filters, hidden, PAGE_SIZE, now, parent)!)
-
-describe('observed UUID usage requests', () => {
-  test('ranks the whole database by the selected metric before paging and drilling', () => {
-    const parent = query({ ...defaults, metric: 'upload', status: 'active' }, S)
-    expect(parent.get('group_by')).toBe('node')
-    expect(parent.get('subscription_uuid')).toBe(S)
-    expect(parent.get('sort')).toBe('upload')
-    expect(parent.get('offset')).toBe(String(PAGE_SIZE))
-    expect(parent.get('status')).toBe('active')
-    expect(query({ ...defaults, group: 'node' }, N).get('node_uuid')).toBe(N)
-    expect(query({ ...defaults, nodeId: N, subscriptionId: S }, S).get('node_uuid')).toBe(N)
-  })
-  test('aligns presets to UTC hours, and allows all-time without arbitrary start/end', () => {
-    expect(query().get('start')).toBe('2026-02-22T05:00:00.000Z')
-    expect(query().get('end')).toBe('2026-03-01T05:00:00.000Z')
-    const all = query({ ...defaults, span: 'all' })
-    expect(all.get('all_time')).toBe('true')
-    expect(all.has('end')).toBe(false)
-  })
-  test('Today starts at UTC midnight, unlike the last 24 rolling hours', () => {
-    const today = query({ ...defaults, span: 'today', period: 'hour' })
-    expect(today.get('start')).toBe('2026-03-01T00:00:00.000Z')
-    expect(today.get('end')).toBe('2026-03-01T05:00:00.000Z')
-    expect(today.get('period')).toBe('hour')
-    expect(includesCurrentDay(today.get('start')!, today.get('end')!, now)).toBe(true)
-    expect(includesCurrentDay('2026-02-28T00:00:00Z', today.get('start')!, now)).toBe(false)
-  })
-  test('uses half-open exact custom hours; rejects impossible, reversed or excessive ranges', () => {
-    const custom = { ...defaults, span: 'custom', start: '2026-01-02T03:00', end: '2026-01-02T04:00' }
-    expect(query(custom).get('end')).toBe('2026-01-02T04:00:00.000Z')
-    for (const end of [custom.start, '', '2026-01-02T04:31', '2029-01-02T04:00']) {
-      expect(rankingQuery({ ...custom, end }, noExclusions(), 0, now)).toBeNull()
-    }
-  })
-  test('temporary inclusion does not destroy persistent explicit UUID exclusions', () => {
-    const hidden = toggleHidden(toggleHidden(noExclusions(), 'node', N), 'subscription', S)
-    expect(loadHidden(JSON.stringify(hidden))).toEqual(hidden)
-    expect(loadHidden('{"node":[12,"not-an-id"]}')).toEqual(noExclusions())
-    expect(query(defaults, undefined, hidden).get('exclude_node_uuids')).toBe(N)
-    expect(query({ ...defaults, include: true }, undefined, hidden).has('exclude_subscription_uuids')).toBe(false)
-    expect(toggleHidden(hidden, 'node', N).subscription).toEqual([S])
-  })
+test('local hidden-group preferences accept only explicit UUIDs and preserve other groups', () => {
+  const subscription = '10000000-0000-4000-8000-000000000001'
+  const node = '20000000-0000-4000-8000-000000000002'
+  const hidden = toggleHidden(toggleHidden(noExclusions(), 'node', node), 'subscription', subscription)
+  expect(loadHidden(JSON.stringify(hidden))).toEqual(hidden)
+  expect(loadHidden('{"node":[12,"not-an-id"]}')).toEqual(noExclusions())
+  expect(toggleHidden(hidden, 'node', node).subscription).toEqual([subscription])
 })
+
 describe('honest history', () => {
   const hour = (n: number) => '2026-01-02T0' + n + ':00:00Z'
-  const bucket = (n: number, total: string, incomplete = false): Bucket => ({
+  const bucket = (n: number, total: string, incomplete = false): TrafficRankingBucket => ({
     period_start: hour(n), total_bytes: total, upload: total, download: '0', sample_count: 1, incomplete,
   })
   test('observed partial buckets appear distinctly; unobserved gaps are not zero', () => {

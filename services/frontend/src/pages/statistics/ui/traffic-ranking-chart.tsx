@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import type { Direction, TrafficRanking } from '../api/traffic-ranking'
+import type { TrafficDirection, TrafficRanking } from '@/entities/usage-analytics'
 import { byteLabel, chartBars, readableBytes } from '../model/traffic-ranking'
 
 const fmtUtc = (value: string) => value.slice(0, 16).replace('T', ' ')
@@ -39,7 +39,7 @@ function TimeAxis({ start, end }: { start: string; end: string }) {
 }
 
 export function RankingChart({ data, metric, start, end }: {
-  data: TrafficRanking; metric: Direction; start: string; end: string
+  data: TrafficRanking; metric: TrafficDirection; start: string; end: string
 }) {
   const { t } = useTranslation()
   const bars = chartBars(data.buckets, metric, start, end, data.period)

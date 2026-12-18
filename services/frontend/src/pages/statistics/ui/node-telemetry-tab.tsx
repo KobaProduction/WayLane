@@ -3,12 +3,12 @@ import { formatBytes } from '@/shared/lib/formatByte'
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Button } from '@/shared/ui/button'
 import { TabsContent } from '@/shared/ui/tabs'
-import type { AutonomousSummary } from '../api/analytics'
+import type { NodeTelemetrySummary } from '@/entities/node'
 import type { useStatisticsModel } from '../model/use-statistics-model'
 
 type Model = ReturnType<typeof useStatisticsModel>
 
-function NodeSnapshots({ summary }: { summary: AutonomousSummary }) {
+function NodeSnapshots({ summary }: { summary: NodeTelemetrySummary }) {
   if (!summary.nodes.length) return <p className="text-sm">Нет зарегистрированных автономных узлов.</p>
   return <div className="space-y-2">
     <p className="text-sm">Зарегистрировано: {summary.registered_nodes}. С актуальной связью WSS: {summary.fresh_wss_nodes}.</p>

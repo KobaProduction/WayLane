@@ -5,7 +5,7 @@ import { Button } from '@/shared/ui/button'
 import { Checkbox } from '@/shared/ui/checkbox'
 import { Input } from '@/shared/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs'
-import type { DeviceEntry } from '../api/analytics'
+import type { DeviceStatisticsEntry } from '@/entities/usage-analytics'
 import { isArchiveTab } from '../model/analytics-requests'
 import type { Direction } from '../model/analytics-view'
 import { useStatisticsModel } from '../model/use-statistics-model'
@@ -17,7 +17,7 @@ import { formatBytes } from '@/shared/lib/formatByte'
 
 const fmt = (n: number) => formatBytes(n, 2)
 
-function Group({ title, rows }: { title: string; rows: DeviceEntry[] }) {
+function Group({ title, rows }: { title: string; rows: DeviceStatisticsEntry[] }) {
   return <Card><CardHeader><CardTitle>{title}</CardTitle></CardHeader><CardContent className="space-y-2">
     {rows.map(x => <p key={x.name} className="flex justify-between gap-3 border-b py-1 text-sm"><span className="truncate">{x.name}</span><b>{x.count}</b></p>)}
     {!rows.length && <p className="text-sm text-muted-foreground">Нет данных.</p>}

@@ -1,0 +1,51 @@
+import { describe, expect, test } from 'bun:test'
+import { includesCurrentUtcObservationDay, initialRankingFilters, rankingQuery, RANKING_PAGE_SIZE, type RankingExclusions } from './ranking-request'
+
+const now = Date.parse('2026-03-01T04:35:12Z')
+const defaults = initialRankingFilters(now)
+const S = '10000000-0000-4000-8000-000000000001'
+const N = '20000000-0000-4000-8000-000000000002'
+const query = (filters = defaults, parent?: string, hidden: RankingExclusions = { node: [], subscription: [] }) =>
+  new URLSearchParams(rankingQuery(filters, hidden, RANKING_PAGE_SIZE, now, parent)!)
+
+describe('observed UUID usage requests', () => {
+  test('ranks the whole database by the selected metric before paging and drilling', () => {
+    const parent = query({ ...defaults, metric: 'upload', status: 'active' }, S)
+    expect(parent.get('group_by')).toBe('node')
+    expect(parent.get('subscription_uuid')).toBe(S)
+    expect(parent.get('sort')).toBe('upload')
+    expect(parent.get('offset')).toBe(String(RANKING_PAGE_SIZE))
+    expect(parent.get('status')).toBe('active')
+    expect(query({ ...defaults, group: 'node' }, N).get('node_uuid')).toBe(N)
+    expect(query({ ...defaults, nodeId: N, subscriptionId: S }, S).get('node_uuid')).toBe(N)
+  })
+  test('aligns presets to UTC hours, and allows all-time without arbitrary start/end', () => {
+    expect(query().get('start')).toBe('2026-02-22T05:00:00.000Z')
+    expect(query().get('end')).toBe('2026-03-01T05:00:00.000Z')
+    const all = query({ ...defaults, span: 'all' })
+    expect(all.get('all_time')).toBe('true')
+    expect(all.has('end')).toBe(false)
+  })
+  test('Today starts at UTC midnight, unlike the last 24 rolling hours', () => {
+    const today = query({ ...defaults, span: 'today', period: 'hour' })
+    expect(today.get('start')).toBe('2026-03-01T00:00:00.000Z')
+    expect(today.get('end')).toBe('2026-03-01T05:00:00.000Z')
+    expect(today.get('period')).toBe('hour')
+    expect(includesCurrentUtcObservationDay(today.get('start')!, today.get('end')!, now)).toBe(true)
+    expect(includesCurrentUtcObservationDay('2026-02-28T00:00:00Z', today.get('start')!, now)).toBe(false)
+  })
+  test('uses half-open exact custom hours; rejects impossible, reversed or excessive ranges', () => {
+    const custom = { ...defaults, span: 'custom', start: '2026-01-02T03:00', end: '2026-01-02T04:00' }
+    expect(query(custom).get('end')).toBe('2026-01-02T04:00:00.000Z')
+    for (const end of [custom.start, '', '2026-01-02T04:31', '2029-01-02T04:00']) {
+      expect(rankingQuery({ ...custom, end }, { node: [], subscription: [] }, 0, now)).toBeNull()
+    }
+  })
+  test('emits the exact HTTP query and omits temporarily excluded UUIDs when requested', () => {
+    const hidden = { node: [N], subscription: [S] }
+    const exact = rankingQuery({ ...defaults, span: 'all', nodeId: N, status: 'active' }, hidden, 25, now)
+    expect(exact).toBe('group_by=subscription&sort=total_bytes&period=day&limit=25&offset=25&all_time=true&node_uuid='
+      + N + '&status=active&exclude_subscription_uuids=' + S + '&exclude_node_uuids=' + N)
+    expect(query({ ...defaults, include: true }, undefined, hidden).has('exclude_subscription_uuids')).toBe(false)
+  })
+})
