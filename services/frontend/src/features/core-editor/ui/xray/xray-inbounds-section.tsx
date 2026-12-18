@@ -1030,7 +1030,7 @@ function syncInboundTransportField(
     if (typeof current !== 'string' || current.trim() === '') form.setValue(name, '', options)
     return
   }
-  form.setValue(name, outboundSettingToString(transportHydrationValue(inbound, type, key), def), options)
+  form.setValue(name, outboundSettingToString(readInboundTransportField(getInboundTransportRecord(inbound), type, key), def), options)
 }
 
 function buildGeneratedInboundTag(protocol: string, network?: string, security?: string, port?: string): string {
