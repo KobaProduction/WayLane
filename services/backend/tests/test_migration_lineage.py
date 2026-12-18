@@ -72,12 +72,14 @@ def test_revision_map_cli_keeps_product_user_unavailable():
 
     backend_dir = Path(__file__).resolve().parents[1]
     history = ScriptDirectory.from_config(Config("alembic.ini"))
-    current_head = "1a6c837b572d"
+    current_head = "981f751a42ce"
+    mcp_revision = "1a6c837b572d"
     tls_revision = "e4ab9fc21d76"
     reconcile_revision = "d67e4cbf903a"
     merge_revision = "b84d1e6ac209"
     assert history.get_heads() == [current_head]
-    assert history.get_revision(current_head).down_revision == tls_revision
+    assert history.get_revision(current_head).down_revision == mcp_revision
+    assert history.get_revision(mcp_revision).down_revision == tls_revision
     assert history.get_revision(tls_revision).down_revision == reconcile_revision
     assert history.get_revision(reconcile_revision).down_revision == merge_revision
     assert set(history.get_revision(merge_revision).down_revision) == {
