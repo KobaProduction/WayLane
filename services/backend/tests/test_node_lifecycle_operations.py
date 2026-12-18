@@ -26,6 +26,7 @@ from app.routers.node_oci_settings_http import (
 from app.routers.node_registry import (
     create_classic_node,
     get_node_lifecycle_operation,
+    require_node_operation_permission,
     trigger_node_lifecycle_operation,
 )
 
@@ -289,3 +290,25 @@ def test_registry_format_rejects_external_urls_mutable_tags_and_unsafe_names():
         assert not valid_pinned_image(invalid)
         with pytest.raises(ValidationError):
             NodeOperationInput(action="update", image=invalid, expected_generation=0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("action", "permission"), [("reconnect", "reconnect"), ("update", "update")])
+async def test_lifecycle_actions_use_distinct_existing_role_permissions(monkeypatch, action, permission):
+    from app.routers import node_registry
+
+    calls = []
+
+    def authorize(resource, requested):
+        calls.append((resource, requested))
+
+        async def allowed(admin):
+            return admin
+
+        return allowed
+
+    monkeypatch.setattr(node_registry, "require_permission", authorize)
+    actor = object()
+    request = NodeOperationInput(action=action, expected_generation=0, image=IMAGE if action == "update" else None)
+    assert await require_node_operation_permission(request, actor) is actor
+    assert calls == [("nodes", permission)]

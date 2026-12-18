@@ -54,7 +54,7 @@ function RegistryBlazeSection({ node, admin, access, receipts }: Pick<RegistryEn
 
 function NodeRegistryEntry(props: RegistryEntryProps) {
   const { node, admin, access, detailTab, returnStatus, t, lifecycle, xray, renaming, decisions, receipts, observations, wssCheckedAt } = props
-  const { canRead, canApprove, canManageXray, canBindTLS, canReadEvents } = access
+  const { canRead, canApprove, canReconnect, canManageXray, canBindTLS, canReadEvents } = access
   const approved = node.status === 'approved'
   const overview = detailTab === 'overview'
   return (
@@ -63,8 +63,8 @@ function NodeRegistryEntry(props: RegistryEntryProps) {
         {overview && <NodeRegistryOverview {...{ node, canApprove, t, renaming, observations, wssCheckedAt }} />}
         {(overview || detailTab === 'cores') && approved && <NodeCoreInventory key={node.node_uuid} node={node} returnStatus={returnStatus} />}
         <NodeRegistrySubNavigation {...{ detailTab, returnStatus, t }} />
-        <NodeRegistryStatusNotes {...{ detailTab, node, t, canApprove, canManageXray }} />
-        {isRegistryOperationTab(detailTab) && canApprove && approved && <NodeRegistryOperations {...{ node, detailTab, canApprove, lifecycle, t }} />}
+        <NodeRegistryStatusNotes {...{ detailTab, node, t, canApprove, canReconnect, canManageXray }} />
+        {isRegistryOperationTab(detailTab) && approved && (canApprove || (detailTab === 'operations' && canReconnect)) && <NodeRegistryOperations {...{ node, detailTab, canApprove, canReconnect, lifecycle, t }} />}
         {detailTab === 'diagnostics' && <NodeRegistryDiagnostics {...{ node, canReadEvents, t, observations, wssCheckedAt }} />}
       </div>
       {isRegistryXrayTab(detailTab) && canManageXray && approved && <NodeRegistryXraySection {...{ node, detailTab, canBindTLS, xray }} />}
@@ -85,17 +85,17 @@ export default function NodeDiscoveryPanel({ detailNodeUuid }: { detailNodeUuid:
   const returnStatus = validRegistrationFilter(searchParams.get('returnStatus'))
   const { t } = useTranslation()
   const access = nodeRegistryAccess(admin)
-  const { canRead, canReadWss, canApprove, canManageXray } = access
+  const { canRead, canReadWss, canApprove, canReconnect, canManageXray } = access
   const { entries, initialLoaded, error, observations, wssCheckedAt, refresh } = useRegistryListing(canReadWss)
   const receipts = useUnresolvedNodeAssignments()
   const renaming = useNodeRenaming(canApprove, refresh)
   const decisions = useNodeDecision(canApprove, refresh)
-  const lifecycle = useNodeLifecycle(canApprove)
+  const lifecycle = useNodeLifecycle(canApprove, canReconnect)
   const xray = useNodeXrayRuntime(canManageXray)
   const currentNode = entries.find(node => node.node_uuid === detailNodeUuid)
   const returnUrl = returnStatus === 'all' ? '/nodes' : '/nodes?status=' + returnStatus
 
-  useRefreshRegistryListing(canRead, refresh)
+  useRefreshRegistryListing(canRead, canReadWss, refresh)
   useOpenedRegistrySection({ detailNodeUuid, detailTab, currentNode, canManageXray, lifecycle, xray })
 
   if (!canRead) return <p role="alert" className="px-4 py-6 text-sm text-muted-foreground">{t('nodes.details.noAccess', { defaultValue: 'Недостаточно прав для просмотра Node.' })}</p>

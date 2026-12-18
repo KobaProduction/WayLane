@@ -71,7 +71,8 @@ async def _rotate(db, preset, *, token=None):
     body = routes.CertificateRotation(certificate=certificate, private_key=private_key)
     if token is not None:
         return await routes.webhook_certificate_update(preset, body, authorization=f"Bearer {token}", db=db)
-    return await routes.rotate_certificate(preset, body, db=db)
+    manual = routes.ManualCertificateRotation(certificate=certificate, private_key=private_key)
+    return await routes.rotate_certificate(preset, manual, db=db)
 
 
 async def _state(db, node):

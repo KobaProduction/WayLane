@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { analyticsRange, boundedHistoryRange, matrixQuery } from './analytics-requests'
+import { analyticsRange, boundedHistoryRange, historyQuery, matrixQuery } from './analytics-requests'
 
 const now = Date.parse('2026-03-01T04:35:12Z')
 
@@ -26,4 +26,16 @@ describe('statistics query windows', () => {
       expect(analyticsRange('custom', from, to, now)).toBeNull()
     }
   })
+})
+
+test('archive history distinguishes all, none, and an exact subset', () => {
+  const request = {
+    tab: 'nodes', range: new URLSearchParams({ start: '2026-03-01T00:00:00Z' }), span: '7',
+    period: 'day' as const, nodeId: '', subscriptionUuid: '', status: '',
+    excludedNodeKey: '8', excludedSubscriptionKey: '',
+  }
+  expect(historyQuery({ ...request, chosenNodeKey: null })?.has('node_ids')).toBe(false)
+  expect(historyQuery({ ...request, chosenNodeKey: '' })).toBeNull()
+  expect(historyQuery({ ...request, chosenNodeKey: '2,22' })?.get('node_ids')).toBe('2,22')
+  expect(historyQuery({ ...request, chosenNodeKey: '2,22' })?.get('exclude_node_ids')).toBe('8')
 })

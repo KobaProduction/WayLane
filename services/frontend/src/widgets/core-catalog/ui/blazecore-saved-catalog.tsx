@@ -51,7 +51,7 @@ export function DocumentRowActions({ item, canEdit, canCopy, canDelete, canReadN
   const canOpen = canOpenSavedDocument(canEdit, item.editor_format)
   const canDuplicate = canCopy && item.editor_format === 'json-v1'
   const canStartBlank = canCopy && item.editor_format === 'unsupported'
-  return <div className="flex shrink-0 items-center gap-1 self-end sm:self-auto">
+  return <div className="flex shrink-0 items-center gap-1 self-end sm:self-auto" onClick={event => event.stopPropagation()}>
       {canOpen && <Button type="button" variant="outline" size="sm" onClick={onOpen}>Открыть редактор</Button>}
       {(canEdit || canDuplicate || canStartBlank || canDelete || canReadNodes) && <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -79,7 +79,7 @@ export function DocumentIdentity({ item, canEdit, onOpen }: Pick<DocumentRowProp
   const modern = item.editor_format === 'json-v1'
   const canOpen = canOpenSavedDocument(canEdit, item.editor_format)
   return <div className="space-y-1">
-    {canOpen ? <button type="button" className="text-start hover:underline focus-visible:underline" onClick={onOpen}>{item.name}</button> : item.name}
+    {canOpen ? <button type="button" className="text-start hover:underline focus-visible:underline" onClick={event => { event.stopPropagation(); onOpen() }}>{item.name}</button> : item.name}
     <p className="text-xs font-normal text-muted-foreground">{t(modern ? 'nodes.infrastructure.catalogDocumentV1' : 'nodes.infrastructure.legacyDocumentUnsupported')} · v{item.revision}</p>
     {!canOpen && <details className="text-xs font-normal">
       <summary className="cursor-pointer text-primary">{t('details')}</summary>
@@ -102,32 +102,48 @@ export function savedCatalogPermissions(admin: AdminDetails | null | undefined) 
   return { canCreate, canReadNodes, canEdit, canCopy, canDelete, canCapture }
 }
 
-function readSavedCatalog(canCapture: boolean) {
-  return Promise.all([
-    $fetch<{ items: Saved[] }>(library, { query: { include_editor_format: true } }),
-    canCapture ? $fetch<{ nodes: NodeChoice[] }>('/api/node-registry/nodes') : Promise.resolve({ nodes: [] }),
-  ])
+function readSavedCatalog() {
+  return $fetch<{ items: Saved[] }>(library, { query: { include_editor_format: true } })
+}
+
+function useCatalogNodeChoices(allowed: boolean) {
+  const [nodes, setNodes] = useState<NodeChoice[]>([])
+  const [nodesFailed, setNodesFailed] = useState(false)
+  const [revision, retry] = useState(0)
+  useEffect(() => {
+    if (!allowed) return
+    const controller = new AbortController()
+    setNodesFailed(false)
+    $fetch<{ nodes: NodeChoice[] }>('/api/node-registry/nodes', { signal: controller.signal }).then(result => {
+      if (!controller.signal.aborted) setNodes(result.nodes.filter(node => node.status === 'approved'))
+    }, () => {
+      if (controller.signal.aborted) return
+      setNodes([])
+      setNodesFailed(true)
+    })
+    return () => controller.abort()
+  }, [allowed, revision])
+  return { nodes, nodesFailed, retryNodes: () => retry(previous => previous + 1) }
 }
 
 function useCatalogDocuments(canCapture: boolean) {
   const [items, setItems] = useState<Saved[]>([])
-  const [nodes, setNodes] = useState<NodeChoice[]>([])
+  const choices = useCatalogNodeChoices(canCapture)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
   const load = useCallback(async () => {
     setLoading(true)
     setError(false)
     try {
-      const [configs, available] = await readSavedCatalog(canCapture)
+      const configs = await readSavedCatalog()
       setItems(configs.items)
-      setNodes(available.nodes.filter(node => node.status === 'approved'))
     } catch { setError(true) }
     finally { setLoading(false) }
-  }, [canCapture])
+  }, [])
   useEffect(() => { void load() }, [load])
 
 
-  return { items, nodes, loading, error, load }
+  return { items, ...choices, loading, error, load }
 }
 
 async function createSavedDocument({ createMode, name, nodeId }: { createMode: CreateMode; name: string; nodeId: string }) {
@@ -256,19 +272,20 @@ function savedCatalogColumns(catalog: CatalogView, t: ReturnType<typeof useTrans
 
 function SavedCatalogDocuments({ catalog }: CatalogContentProps) {
   const { t } = useTranslation()
-  const { search, setSearch, error, loading, items } = catalog
+  const { search, setSearch, error, loading, items, canEdit, openConfig } = catalog
   const visible = useMemo(() => filterSavedDocuments(items, search), [items, search])
   return <>
     <CoreCatalogToolbar query={search} setQuery={setSearch} refresh={() => void catalog.load()} refreshing={loading} />
     {error ? <p role="alert">{t('nodes.infrastructure.configurationLoadError')}</p>
       : <ListGenerator data={visible} columns={savedCatalogColumns(catalog, t)} getRowId={item => item.id}
+          onRowClick={canEdit ? item => { if (canOpenSavedDocument(canEdit, item.editor_format)) openConfig(item.id) } : undefined}
           className="gap-3" isLoading={loading} emptyState={<p className="p-5 text-muted-foreground">{t(items.length ? 'nodes.infrastructure.configurationNoMatches' : 'nodes.infrastructure.configurationEmpty')}</p>} />}
   </>
 }
 
 function SavedCatalogCreate({ catalog }: CatalogContentProps) {
   const { t } = useTranslation()
-  const { createMode, setCreateMode, saving, createDocument, nodeId, setNodeId, nodes, name, setName } = catalog
+  const { createMode, setCreateMode, saving, createDocument, nodeId, setNodeId, nodes, nodesFailed, retryNodes, name, setName } = catalog
   return <Dialog open={createMode !== null} onOpenChange={open => { if (!open && !saving) setCreateMode(null) }}>
       <DialogContent className="max-w-md">
         <DialogHeader>
@@ -276,6 +293,9 @@ function SavedCatalogCreate({ catalog }: CatalogContentProps) {
           <DialogDescription>{createMode === 'from-node' ? 'Сохраняется копия применённого профиля Node. Сам сервер не изменяется.' : t('nodes.infrastructure.newBlankDraftHint', { defaultValue: 'Creates a separate blank BlazeCore document. The original and its node assignments stay unchanged.' })}</DialogDescription>
         </DialogHeader>
         <form className="space-y-4" onSubmit={event => { event.preventDefault(); void createDocument() }}>
+          {createMode === 'from-node' && nodesFailed && <p role="alert" className="text-sm text-destructive">
+            Не удалось загрузить список узлов. <button type="button" className="underline" onClick={retryNodes}>Повторить</button>
+          </p>}
           {createMode === 'from-node' && <label className="block space-y-1 text-sm"><span>Сервер-источник</span>
             <select className="h-9 w-full rounded-md border bg-background px-2" value={nodeId} onChange={event => setNodeId(event.target.value)} disabled={saving}>
               <option value="">Выберите сервер</option>

@@ -114,6 +114,15 @@ class FakePorts:
 
 
 @pytest.mark.asyncio
+async def test_manual_rotation_conflicts_before_touching_newer_certificate():
+    ports = FakePorts()
+    with pytest.raises(ManagementError, match="revision changed") as error:
+        await ports.use_case().rotate(PRESET, MATERIAL, expected_revision=6)
+    assert error.value.kind == "conflict"
+    assert ports.events == [("read", PRESET)]
+
+
+@pytest.mark.asyncio
 async def test_rotation_protects_then_cas_queues_agents_and_commits_once():
     ports = FakePorts()
     ports.blocks = 3
@@ -283,7 +292,7 @@ async def test_rotation_keeps_stopped_agent_and_existing_config_untouched(certif
     await db.commit()
 
     outcome = await routes.rotate_certificate(
-        preset["id"], routes.CertificateRotation(certificate=cert, private_key=key), db=db,
+        preset["id"], routes.ManualCertificateRotation(certificate=cert, private_key=key, expected_revision=1), db=db,
     )
     assert (outcome["bound_agent_count"], outcome["agent_count"], outcome["deferred_agent_count"]) == (2, 1, 0)
     rows = (await db.execute(select(node_agent_xray_desired))).mappings()

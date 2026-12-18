@@ -5,7 +5,7 @@ import { byteLabel, opposite, MAX_EXCLUDED, PAGE_SIZE, readableBytes, rankingQue
 import { useTrafficRanking } from '../model/use-traffic-ranking'
 import { RankingCoverage, RankingHistory } from './traffic-ranking-history'
 
-type View = { filters: Filters; hidden: Exclusions; now: number; revision: number; onHourly: () => void; toggle: (group: GroupBy, id: string) => void }
+type View = { filters: Filters; hidden: Exclusions; now: number; revision: number; onHourly: () => void; toggle: (group: GroupBy, id: string) => void; focus: (group: GroupBy, id: string) => void }
 type Props = View & { parent?: string }
 function PageButtons({ offset, more, move }: { offset: number; more: boolean; move: (offset: number) => void }) {
   if (!offset && !more) return null
@@ -33,7 +33,10 @@ function TrafficRow({ row, ceiling, view, group, drill }: { row: RankingRow; cei
       {drill ? <button className="min-w-0 break-all text-left font-medium underline" type="button" aria-expanded={expanded}
         aria-label={'Раскрыть: ' + name} onClick={() => setExpanded(!expanded)}>{name}</button> :
         <span className="min-w-0 break-all font-medium">{name}</span>}
+      <div className="flex items-center gap-2">
+      <button type="button" className="text-xs underline" onClick={() => view.focus(group, row.id)}>Фильтр по строке</button>
       <button type="button" className="text-xs underline" disabled={!hidden && view.hidden[group].length >= MAX_EXCLUDED} onClick={() => view.toggle(group, row.id)}>{hidden ? 'Вернуть' : 'Скрыть'}</button>
+      </div>
     </div>
     {row.name && row.name !== row.id && <p className="break-all font-mono text-xs text-muted-foreground">{row.id}</p>}
     {group === 'subscription' && <p className="text-xs">{subscriptionStates[row.status ?? ''] || 'Текущий статус неизвестен'}</p>}

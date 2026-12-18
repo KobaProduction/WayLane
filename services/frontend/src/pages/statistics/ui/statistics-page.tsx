@@ -53,6 +53,33 @@ function AnalyticsToolbar({ model }: { model: StatisticsModel }) {
   )
 }
 
+const ARCHIVE_NODE_LIMIT = 20
+
+function ArchiveNodeSelection({ catalog, chosenNodes, setChosenNodes, colorOf }: Pick<StatisticsModel, 'catalog' | 'chosenNodes' | 'setChosenNodes' | 'colorOf'>) {
+  const all = chosenNodes === null
+  return <div className="space-y-2">
+    <div className="flex items-center gap-2">
+      <Button variant={all ? 'secondary' : 'outline'} size="sm" onClick={() => setChosenNodes(null)}>Все ноды</Button>
+      <Button variant={all ? 'outline' : 'secondary'} size="sm" onClick={() => setChosenNodes(previous => previous ?? [])}>Выбрать ноды</Button>
+      {!all && <Button variant="ghost" size="sm" disabled={!chosenNodes.length} onClick={() => setChosenNodes([])}>Снять выбор</Button>}
+    </div>
+    {!all && <div className="flex flex-wrap gap-2">
+      <span className="w-full text-xs text-muted-foreground">Выбрано {chosenNodes.length} из {ARCHIVE_NODE_LIMIT} возможных. {catalog.catalog_truncated && 'Справочник показан не полностью.'}</span>
+      {catalog.nodes.map(node => <label key={node.id} className="flex items-center gap-2 rounded border px-2 py-1 text-sm">
+        <Checkbox checked={chosenNodes.includes(node.id)} disabled={chosenNodes.length >= ARCHIVE_NODE_LIMIT && !chosenNodes.includes(node.id)}
+          onCheckedChange={checked => setChosenNodes(previous => updateArchiveSelection(previous, node.id, checked === true))} />
+        <span style={{ color: colorOf(node.id) }}>{node.name}</span>
+      </label>)}
+    </div>}
+  </div>
+}
+
+function updateArchiveSelection(previous: number[] | null, id: number, checked: boolean) {
+  const ids = previous ?? []
+  if (!checked) return ids.filter(value => value !== id)
+  return ids.length >= ARCHIVE_NODE_LIMIT ? ids : [...new Set([...ids, id])]
+}
+
 function NodeTrafficTab({ model }: { model: StatisticsModel }) {
   const { history, catalog, colorOf, metric, setMetric, chosenNodes, setChosenNodes } = model
   return (
@@ -65,15 +92,9 @@ function NodeTrafficTab({ model }: { model: StatisticsModel }) {
             <option value="download" disabled={!history.direction_available}>Получено</option>
           </select>
         </label>
-        <div className="flex flex-wrap gap-2">
-          {catalog.nodes.map(node => <label key={node.id} className="flex items-center gap-2 rounded border px-2 py-1 text-sm">
-            <Checkbox checked={!chosenNodes.length || chosenNodes.includes(node.id)} onCheckedChange={checked => {
-              const nodes = chosenNodes.length ? chosenNodes : catalog.nodes.slice(0, 20).map(n => n.id)
-              setChosenNodes(checked === true ? [...new Set([...nodes, node.id])].slice(0, 20) : nodes.filter(id => id !== node.id))
-            }} /><span style={{ color: colorOf(node.id) }}>{node.name}</span>
-          </label>)}
-        </div>
-        <HistoryChart rows={history.rows} nodes={catalog.nodes} direction={history.direction_available ? metric : 'total'} colorOf={colorOf} />
+        <ArchiveNodeSelection {...{ catalog, chosenNodes, setChosenNodes, colorOf }} />
+        {chosenNodes?.length === 0 ? <p role="status" className="text-sm text-muted-foreground">Выберите ноды для сравнения.</p>
+          : <HistoryChart rows={history.rows} nodes={catalog.nodes} direction={history.direction_available ? metric : 'total'} colorOf={colorOf} />}
         {!history.direction_available && <p className="text-sm text-muted-foreground">
           При исключении мостовых подписок показывается только суммарный трафик, без разделения по направлениям.
         </p>}
@@ -205,7 +226,7 @@ function ArchivePanels({ model }: { model: StatisticsModel }) {
     {archived && <AnalyticsToolbar model={model} />}
     {archived && <ReportFeedback model={model} />}
     {model.catalogError && <p role="alert" className="text-sm text-destructive">{model.catalogError}</p>}
-    {archived && model.ready && !model.error && model.validRange && <>
+    {archived && (model.ready || (model.tab === 'nodes' && model.chosenNodes?.length === 0)) && !model.error && model.validRange && <>
       {(model.history.truncated || model.matrix.truncated) && <p className="text-xs text-muted-foreground">
         Часть агрегатов ограничена для производительности; уточните фильтр.
       </p>}
@@ -220,22 +241,22 @@ function ArchivePanels({ model }: { model: StatisticsModel }) {
 
 export default function Statistics() {
   const model = useStatisticsModel()
-  if (!model.canRead) return <p className="p-6 text-sm">Общая статистика всех подписок доступна владельцу панели.</p>
+  if (!model.canReadArchive && !model.canReadTelemetry) return <p className="p-6 text-sm">Общая статистика всех подписок доступна владельцу панели.</p>
   return <div className="w-full space-y-4 pb-6">
     <PageHeader title="statistics" /><Separator />
     <div className="space-y-4 px-3 sm:px-4">
       <Tabs value={model.tab} onValueChange={model.setTab}>
         <TabsList className="h-auto flex-wrap">
-          <TabsTrigger value="live-usage">Трафик подписок и узлов</TabsTrigger>
-          <TabsTrigger value="subscriptions">Архив подписок</TabsTrigger>
-          <TabsTrigger value="nodes">Архив узлов</TabsTrigger>
-          <TabsTrigger value="telemetry">Состояние узлов</TabsTrigger>
-          <TabsTrigger value="devices">Устройства</TabsTrigger>
-          <TabsTrigger value="filters">Настройки архива</TabsTrigger>
+          {model.canReadArchive && <TabsTrigger value="live-usage">Трафик подписок и узлов</TabsTrigger>}
+          {model.canReadArchive && <TabsTrigger value="subscriptions">Архив подписок</TabsTrigger>}
+          {model.canReadArchive && <TabsTrigger value="nodes">Архив узлов</TabsTrigger>}
+          {model.canReadTelemetry && <TabsTrigger value="telemetry">Состояние узлов</TabsTrigger>}
+          {model.canReadArchive && <TabsTrigger value="devices">Устройства</TabsTrigger>}
+          {model.canReadArchive && <TabsTrigger value="filters">Настройки архива</TabsTrigger>}
         </TabsList>
-        <TabsContent value="live-usage" className="mt-4"><TrafficRankingPanel /></TabsContent>
-        <NodeTelemetryTab model={model} />
-        <ArchivePanels model={model} />
+        {model.canReadArchive && <TabsContent value="live-usage" className="mt-4"><TrafficRankingPanel /></TabsContent>}
+        {model.canReadTelemetry && <NodeTelemetryTab model={model} />}
+        {model.canReadArchive && <ArchivePanels model={model} />}
       </Tabs>
     </div>
   </div>

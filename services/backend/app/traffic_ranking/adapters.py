@@ -37,8 +37,8 @@ def select_facts(plan: Ranking):
 
 def identity(plan: Ranking):
     if plan.group_by == "node":
-        return HOURS.c.node_uuid, NODES.c.display_name, null(), NODES.c.display_name
-    return HOURS.c.subscription_uuid, null(), Subscription.status, Subscription.status
+        return HOURS.c.node_uuid, NODES.c.display_name, null(), (NODES.c.display_name,)
+    return HOURS.c.subscription_uuid, func.nullif(func.trim(Subscription.note), ""), Subscription.status, (Subscription.note, Subscription.status)
 
 
 def sums():
@@ -59,7 +59,7 @@ def groups(plan: Ranking):
         func.min(HOURS.c.bucket_start).label("first_observed"),
         func.max(HOURS.c.bucket_start).label("last_observed"),
     )
-    return selected.group_by(entity_id, extra_group).cte("ranked_dimensions")
+    return selected.group_by(entity_id, *extra_group).cte("ranked_dimensions")
 
 
 def summary(grouped):

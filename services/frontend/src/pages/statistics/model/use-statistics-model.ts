@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { isOwner, useAdmin } from '@/entities/administrator'
+import { hasPermission, isOwner, useAdmin } from '@/entities/administrator'
 import { getErrorStatus } from '@/shared/lib/error-utils'
 import { analyticsApi, type Catalog, type History, type Matrix } from '../api/analytics'
 import { asDate, loadSettings, palette, type Direction } from './analytics-view'
@@ -18,15 +18,16 @@ function useArchiveDates() {
   return { span, setSpan, from, setFrom, to, setTo, period, setPeriod }
 }
 
-function useStatisticsFilters() {
+function useStatisticsFilters(canReadArchive: boolean) {
   const dates = useArchiveDates()
-  const [tab, selectTab] = useState('live-usage')
+  const [selectedTab, selectTab] = useState('live-usage')
+  const tab = canReadArchive ? selectedTab : 'telemetry'
   const [subscriptionUuid, setSubscriptionUuid] = useState('')
   const [nodeId, setNodeId] = useState('')
   const [status, setStatus] = useState('')
   const [orientation, setOrientation] = useState<'node' | 'subscription'>('node')
   const [metric, setMetric] = useState<Direction>('total')
-  const [chosenNodes, setChosenNodes] = useState<number[]>([])
+  const [chosenNodes, setChosenNodes] = useState<number[] | null>(null)
   const setTab = (next: string) => {
     if (next !== 'subscriptions' && dates.span === 'all') dates.setSpan('30')
     selectTab(next)
@@ -68,7 +69,7 @@ function useAnalyticsRequest(filters: ReturnType<typeof useStatisticsFilters>, p
   return {
     validRange: range !== null,
     request: { tab, range: range ?? new URLSearchParams(), span, period, subscriptionUuid, nodeId, status,
-      chosenNodeKey: chosenNodes.join(','), excludedNodeKey, excludedSubscriptionKey },
+      chosenNodeKey: chosenNodes?.join(',') ?? null, excludedNodeKey, excludedSubscriptionKey },
     refreshWindow: () => setRequestedAt(Date.now()),
   }
 }
@@ -85,7 +86,7 @@ function useArchiveQueries(canRead: boolean, source: ReturnType<typeof useAnalyt
   const archived = isArchiveTab(request.tab)
   const report = useQuery({
     queryKey: ['archive-statistics', { ...request, range: request.range.toString() }],
-    enabled: canRead && archived && validRange,
+    enabled: canRead && archived && validRange && (request.tab !== 'nodes' || request.chosenNodeKey !== ''),
     queryFn: ({ signal }) => fetchAnalyticsTab(request, signal),
   })
   const catalog = useQuery({
@@ -127,19 +128,20 @@ function matrixGroups(rows: Matrix['rows'], orientation: 'node' | 'subscription'
 
 export function useStatisticsModel() {
   const { admin } = useAdmin()
-  const canRead = isOwner(admin)
-  const filters = useStatisticsFilters()
+  const canReadArchive = isOwner(admin)
+  const canReadTelemetry = hasPermission(admin, 'nodes', 'stats')
+  const filters = useStatisticsFilters(canReadArchive)
   const prefs = useAnalyticsPreferences()
   const request = useAnalyticsRequest(filters, prefs)
-  const archive = useArchiveQueries(canRead, request)
+  const archive = useArchiveQueries(canReadArchive, request)
   const { report, catalog, refresh } = archive
-  const telemetry = useNodeTelemetry(canRead, filters.tab)
+  const telemetry = useNodeTelemetry(canReadTelemetry, filters.tab)
   const data = report.data
   const matrix = data?.matrix ?? noMatrix
   const groups = useMemo(() => matrixGroups(matrix.rows, filters.orientation), [matrix.rows, filters.orientation])
   const error = report.isError ? serviceError(report.error, 'Не удалось загрузить архивную статистику.') : ''
   const catalogError = catalog.isError ? serviceError(catalog.error, 'Не удалось загрузить справочник архивных нод и подписок.') : ''
-  return { canRead, ...filters, ...prefs, ...telemetry, matrix, groups, refresh, error, catalogError,
+  return { canReadArchive, canReadTelemetry, ...filters, ...prefs, ...telemetry, matrix, groups, refresh, error, catalogError,
     validRange: request.validRange, loading: report.isFetching, ready: report.isSuccess,
     catalog: catalog.data ?? noCatalog, catalogReady: catalog.isSuccess,
     history: data?.history ?? noHistory, devices: data?.devices ?? null, trafficSeries: data?.trafficSeries ?? EMPTY_SERIES }

@@ -13,6 +13,7 @@ const either = (...permissions: Permission[]): Permission => admin => permission
 const both = (...permissions: Permission[]): Permission => admin => permissions.every(permission => permission(admin))
 const allow = () => true
 const deny = () => false
+const canReadStatistics = either(isOwner, permit('nodes', 'stats'))
 
 const landingRoutes: ReadonlyArray<readonly [string, Permission]> = [
   ['/', permit('system', 'read')],
@@ -25,6 +26,7 @@ const landingRoutes: ReadonlyArray<readonly [string, Permission]> = [
   ['/nodes', read('nodes')],
   ['/nodes/cores', read('cores')],
   ['/nodes/logs', permit('nodes', 'logs')],
+  ['/statistics', permit('nodes', 'stats')],
   ['/templates/subscriptions', read('templates')],
   ['/templates/client', read('client_templates')],
 ]
@@ -61,8 +63,9 @@ const routeRules: readonly RouteRule[] = [
   [exact('/subscriptions/hosts/balancers'), read('hosts')],
   [exact('/subscriptions/groups'), read('groups')],
   [prefix('/subscriptions'), permit('subscriptions', 'read')],
-  [exact('/statistics'), isOwner],
-  [prefix('/statistics/'), isOwner],
+  [exact('/statistics'), canReadStatistics],
+  [prefix('/statistics/'), canReadStatistics],
+  [prefix('/tls-presets'), permit('cores', 'read')],
   ...templateRules,
   [prefix('/admin-roles'), isOwner],
   [prefix('/admins'), read('admins')],

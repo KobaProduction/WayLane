@@ -82,7 +82,7 @@ function mainItems(admin: SidebarAdmin, canReadSystem: boolean): NavItem[] {
   return [
     ...visible(canReadSystem, { title: 'dashboard', url: '/', icon: LayoutDashboardIcon }),
     ...group('subscriptions', Ticket, subscriptionItems(admin)),
-    ...visible(isOwner(admin), { title: 'statistics', url: '/statistics', icon: PieChart }),
+    ...visible(isOwner(admin) || hasPermission(admin, 'nodes', 'stats'), { title: 'statistics', url: '/statistics', icon: PieChart }),
     ...visible(canReadResourcePage(admin, 'admins'), { title: 'admins.title', url: '/admins', icon: UserCog }),
     ...visible(isOwner(admin), { title: 'adminRoles.title', url: '/admin-roles', icon: UserKey }),
     ...visible(canReadResourcePage(admin, 'api_keys'), { title: 'apiKeys.title', url: '/api-keys', icon: Key }),

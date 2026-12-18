@@ -147,13 +147,13 @@ export function NodeRegistrySubNavigation({ detailTab, returnStatus, t }: Pick<R
   )
 }
 
-export function NodeRegistryStatusNotes({ detailTab, node, t, canApprove, canManageXray }: Pick<NodeRegistryAccess, 'canApprove' | 'canManageXray'> & { detailTab: RegistryPanelTab; node: NodeRegistration; t: RegistryTranslate }) {
+export function NodeRegistryStatusNotes({ detailTab, node, t, canApprove, canReconnect, canManageXray }: Pick<NodeRegistryAccess, 'canApprove' | 'canReconnect' | 'canManageXray'> & { detailTab: RegistryPanelTab; node: NodeRegistration; t: RegistryTranslate }) {
   return (
     <>
     {detailTab !== 'overview' && node.status !== 'approved' && <p role="status" className="text-sm text-muted-foreground">
       {t('nodes.details.notApproved', { defaultValue: 'Операции доступны после подтверждения Node.' })}
     </p>}
-    {isRegistryOperationTab(detailTab) && node.status === 'approved' && !canApprove && <p role="status" className="text-sm text-muted-foreground">
+    {isRegistryOperationTab(detailTab) && node.status === 'approved' && !canApprove && (detailTab !== 'operations' || !canReconnect) && <p role="status" className="text-sm text-muted-foreground">
       {t('nodes.details.noRegistryAccess', { defaultValue: 'Для управления Registry необходимы права изменения Node.' })}
     </p>}
     {isRegistryXrayTab(detailTab) && node.status === 'approved' &&

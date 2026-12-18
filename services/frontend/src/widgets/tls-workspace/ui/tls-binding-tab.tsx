@@ -6,7 +6,7 @@ import { TlsPresetPicker } from './tls-preset-picker'
 import type { TlsBinding, TlsTarget } from '@/entities/tls'
 import type { TlsWorkspaceState } from '../model/use-tls-workspace'
 
-function TlsBindingRow({ b, targets, busy, unbind }: { b: TlsBinding; targets: TlsTarget[]; busy: boolean; unbind: (binding: TlsBinding) => Promise<void> }) {
+function TlsBindingRow({ b, targets, busy, unbind, canUpdate }: { b: TlsBinding; targets: TlsTarget[]; busy: boolean; canUpdate: boolean; unbind: (binding: TlsBinding) => Promise<void> }) {
   return (
     <div className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm">
       <div className="min-w-0 flex-1 space-y-1">
@@ -15,7 +15,7 @@ function TlsBindingRow({ b, targets, busy, unbind }: { b: TlsBinding; targets: T
       </div>
       <div className="flex flex-wrap gap-2">
         <Link className="text-sm underline" to={`/nodes/registry/${encodeURIComponent(b.node_uuid)}?tab=tls`}>TLS на Node</Link>
-        <AlertDialog>
+        {canUpdate && <AlertDialog>
           <AlertDialogTrigger asChild>
             <Button variant="outline" size="sm" disabled={busy}>Отключить</Button>
           </AlertDialogTrigger>
@@ -29,13 +29,13 @@ function TlsBindingRow({ b, targets, busy, unbind }: { b: TlsBinding; targets: T
               <AlertDialogAction onClick={() => void unbind(b)}>Снять привязку</AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
-        </AlertDialog>
+        </AlertDialog>}
       </div>
     </div>
   )
 }
 
-export function TlsBindingTab({ state }: { state: TlsWorkspaceState }) {
+export function TlsBindingTab({ state, canUpdate }: { state: TlsWorkspaceState; canUpdate: boolean }) {
   const { activeId, presets, choosePreset, selectTab, targets, selectedTarget, setSelectedTarget, bind, unbind, busy, bindings, applyAll, applyResult } = state
   return (
     <TabsContent value="bindings" className="space-y-4">
@@ -47,7 +47,7 @@ export function TlsBindingTab({ state }: { state: TlsWorkspaceState }) {
       <section className="bg-card space-y-4 rounded-xl border p-5">
         <h2 className="font-semibold">Назначение на ноды</h2>
         <p className="text-muted-foreground text-sm">Выберите конкретный TLS-входящий интерфейс. Изменения применяются только к выбранным нодам.</p>
-        <div className="flex flex-col gap-3 sm:flex-row">
+        {canUpdate && <div className="flex flex-col gap-3 sm:flex-row">
           <select className="bg-background min-w-0 flex-1 rounded-md border p-2 text-sm" value={selectedTarget} onChange={e => setSelectedTarget(e.target.value)}>
             <option value="">Выберите ноду и TLS-inbound</option>
             {targets.map(t => <option key={t.node_uuid + ':' + t.inbound_tag} value={t.node_uuid + '|' + t.inbound_tag}>
@@ -55,14 +55,14 @@ export function TlsBindingTab({ state }: { state: TlsWorkspaceState }) {
             </option>)}
           </select>
           <Button disabled={busy || !selectedTarget} onClick={() => void bind()}>Подключить</Button>
-        </div>
-        {!targets.length && <p className="text-muted-foreground text-sm">У нод пока нет TLS-inbound. Добавьте TLS в редакторе <Link className="underline" to="/nodes/cores">ядра</Link>.</p>}
+        </div>}
+        {canUpdate && !targets.length && <p className="text-muted-foreground text-sm">У нод пока нет TLS-inbound. Добавьте TLS в редакторе <Link className="underline" to="/nodes/cores">ядра</Link>.</p>}
         <div className="space-y-2">
           {bindings.map(binding => (
-            <TlsBindingRow key={binding.node_uuid + ':' + binding.inbound_tag} b={binding} targets={targets} busy={busy} unbind={unbind} />
+            <TlsBindingRow key={binding.node_uuid + ':' + binding.inbound_tag} b={binding} targets={targets} busy={busy} unbind={unbind} canUpdate={canUpdate} />
           ))}
         </div>
-        <AlertDialog>
+        {canUpdate && <AlertDialog>
           <AlertDialogTrigger asChild>
             <Button variant="outline" disabled={busy || !bindings.length}>Повторно применить на всех привязанных Node</Button>
           </AlertDialogTrigger>
@@ -76,7 +76,7 @@ export function TlsBindingTab({ state }: { state: TlsWorkspaceState }) {
               <AlertDialogAction onClick={() => void applyAll()}>Поставить в очередь</AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
-        </AlertDialog>
+        </AlertDialog>}
         {!!applyResult.length && (
           <div aria-label="Результаты применения" className="space-y-2 text-sm">
             {applyResult.map(r => <div key={r.node_uuid} className="rounded-md border p-2">

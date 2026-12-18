@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { certificateExpiry, validTlsWorkspaceTab, type TlsPreset as Preset, type TlsTarget as Target, type TlsBinding as Binding, type TlsApplyResult as ApplyResult } from '@/entities/tls'
 import { $fetch } from '@/shared/api/http'
+import { tlsRotationNotice, type TlsRotationResult } from './tls-rotation-notice'
 
 const base = '/api/tls-presets'
 const errorMessage = (reason: unknown) =>
@@ -23,10 +24,11 @@ function useTlsDraftState(searchParams: URLSearchParams) {
   const [renamedName, setRenamedName] = useState('')
   const [certificate, setCertificate] = useState('')
   const [privateKey, setPrivateKey] = useState('')
+  const [draftRevision, setDraftRevision] = useState<number | null>(null)
   const [selectedTarget, setSelectedTarget] = useState('')
   const [webhookToken, setWebhookToken] = useState('')
   const [applyResult, setApplyResult] = useState<ApplyResult[]>([])
-  return { activeId, setActiveId, name, setName, renamedName, setRenamedName, certificate, setCertificate, privateKey, setPrivateKey, selectedTarget, setSelectedTarget, webhookToken, setWebhookToken, applyResult, setApplyResult }
+  return { activeId, setActiveId, name, setName, renamedName, setRenamedName, certificate, setCertificate, privateKey, setPrivateKey, draftRevision, setDraftRevision, selectedTarget, setSelectedTarget, webhookToken, setWebhookToken, applyResult, setApplyResult }
 }
 
 function useTlsMutationState() {
@@ -69,7 +71,7 @@ function bindTlsNavigation({ searchParams, setSearchParams, setAcmeOpened }: Ret
 }
 
 type TlsState = ReturnType<typeof useTlsCatalogState> & ReturnType<typeof useTlsDraftState> & ReturnType<typeof useTlsMutationState>
-type Context = TlsState & ReturnType<typeof bindTlsNavigation> & { bindings: Binding[] }
+type Context = TlsState & ReturnType<typeof bindTlsNavigation> & { bindings: Binding[]; selected: Preset | undefined }
 type Load = () => Promise<void>
 type Run = (action: Load) => Promise<void>
 
@@ -142,27 +144,28 @@ function createRecordResults({ setApplyResult, setNotice }: Pick<Context, 'setAp
   }
 }
 
-function bindChoosePreset({ presets, setRenamedName, setCertificate, setPrivateKey, setSelectedTarget, setWebhookToken, setApplyResult, setNotice, selectPreset }: Pick<Context, 'presets' | 'setRenamedName' | 'setCertificate' | 'setPrivateKey' | 'setSelectedTarget' | 'setWebhookToken' | 'setApplyResult' | 'setNotice' | 'selectPreset'>) {
+function bindChoosePreset({ presets, setRenamedName, setCertificate, setPrivateKey, setDraftRevision, setSelectedTarget, setWebhookToken, setApplyResult, setNotice, selectPreset }: Pick<Context, 'presets' | 'setRenamedName' | 'setCertificate' | 'setPrivateKey' | 'setDraftRevision' | 'setSelectedTarget' | 'setWebhookToken' | 'setApplyResult' | 'setNotice' | 'selectPreset'>) {
   return (id: string) => {
     setNotice('')
     selectPreset(id)
     setRenamedName(presets.find(item => item.id === id)?.name ?? '')
     setCertificate('')
     setPrivateKey('')
+    setDraftRevision(null)
     setWebhookToken('')
     setApplyResult([])
     setSelectedTarget('')
   }
 }
 
-function saveExistingCertificate({ activeId, certificate, privateKey, setApplyResult, setNotice }: Pick<Context, 'activeId' | 'certificate' | 'privateKey' | 'setApplyResult' | 'setNotice'>) {
+function saveExistingCertificate({ selected, certificate, privateKey, draftRevision, setApplyResult, setNotice }: Pick<Context, 'selected' | 'draftRevision' | 'certificate' | 'privateKey' | 'setApplyResult' | 'setNotice'>) {
   return async () => {
-    const result = await $fetch<{ revision: number; agent_count: number }>(base + '/' + activeId, {
-      method: 'PUT', body: { certificate, private_key: privateKey },
+    if (!selected || draftRevision === null) throw new Error('Сначала загрузите текущую ревизию сертификата.')
+    const result = await $fetch<TlsRotationResult>(base + '/' + selected.id, {
+      method: 'PUT', body: { certificate, private_key: privateKey, expected_revision: draftRevision },
     })
     setApplyResult([])
-    setNotice(result.agent_count ? `Обновление сертификата поставлено в очередь для ${result.agent_count} Node. TLS-handshake ещё не подтверждён.` : 'Сертификат сохранён; привязанных автономных Node нет.')
-
+    setNotice(tlsRotationNotice(result))
   }
 }
 
@@ -181,13 +184,14 @@ function saveNewCertificate({ name, setRenamedName, certificate, privateKey, set
 
 function bindSaveCertificate(context: Context, run: Run, load: Load) {
   return async () => {
-  const { activeId, certificate, privateKey, setCertificate, setPrivateKey } = context
+  const { activeId, certificate, privateKey, setCertificate, setPrivateKey, setDraftRevision } = context
     await run(async () => {
       if (!certificate.trim() || !privateKey.trim()) throw new Error('Укажите сертификат и закрытый ключ в формате PEM.')
       if (activeId) await saveExistingCertificate(context)()
       else await saveNewCertificate(context)()
       setCertificate('')
       setPrivateKey('')
+      setDraftRevision(null)
       await load()
     })
   }
@@ -274,7 +278,7 @@ async function postTlsWebhook(activeId: string, webhookToken: string, certificat
     body: JSON.stringify({ certificate, private_key: privateKey }),
   })
   if (!response.ok) throw new Error('Webhook отклонил обновление (HTTP ' + response.status + ')')
-  return await response.json() as { revision: number; agent_count: number }
+  return await response.json() as TlsRotationResult
 }
 
 function bindUpdateViaWebhook({ activeId, certificate, setCertificate, privateKey, setPrivateKey, webhookToken, setApplyResult, setNotice }: Pick<Context, 'activeId' | 'certificate' | 'setCertificate' | 'privateKey' | 'setPrivateKey' | 'webhookToken' | 'setApplyResult' | 'setNotice'>, run: Run, load: Load) {
@@ -287,7 +291,7 @@ function bindUpdateViaWebhook({ activeId, certificate, setCertificate, privateKe
       setCertificate('')
       setPrivateKey('')
       setApplyResult([])
-      setNotice(result.agent_count ? `Webhook принят; обновление отправлено в очередь для ${result.agent_count} Node.` : 'Webhook принят; подключённых автономных Node нет.')
+      setNotice(tlsRotationNotice(result))
       await load()
     })
   }
@@ -326,8 +330,16 @@ export function useTlsWorkspace() {
   const selected = state.presets.find(p => p.id === state.activeId)
   const expiry = certificateExpiry(selected?.not_after, Date.now())
   const bindings = state.allBindings.filter(binding => binding.preset_id === state.activeId)
-  const context = { ...nav, ...state, bindings }
-  return { ...context, tab: location.tab, acmeOpened: location.acmeOpened, selected, expiry, load, choosePreset: bindChoosePreset(context), ...bindTlsActions(context, load) }
+  const context = { ...nav, ...state, bindings, selected }
+  const trackDraft = (value: string, change: (value: string) => void) => {
+    if (value && selected) state.setDraftRevision(previous => previous ?? selected.revision)
+    change(value)
+  }
+  const fields = {
+    setCertificate: (value: string) => trackDraft(value, state.setCertificate),
+    setPrivateKey: (value: string) => trackDraft(value, state.setPrivateKey),
+  }
+  return { ...context, ...fields, tab: location.tab, acmeOpened: location.acmeOpened, selected, expiry, load, choosePreset: bindChoosePreset(context), ...bindTlsActions(context, load) }
 }
 
 export type TlsWorkspaceState = ReturnType<typeof useTlsWorkspace>

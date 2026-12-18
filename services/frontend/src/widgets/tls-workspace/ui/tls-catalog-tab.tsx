@@ -31,8 +31,10 @@ function TlsCertificateDetails({ selected, expiry }: Pick<TlsWorkspaceState, 'ex
   )
 }
 
-function TlsCertificateCatalog({ state }: { state: TlsWorkspaceState }) {
-  const { selectPreset, setName, setRenamedName, setCertificate, setPrivateKey, setWebhookToken, setApplyResult, presets, activeId, choosePreset, selected, expiry, renamedName, renamePreset, busy, bindings, deletePreset } = state
+type CatalogProps = { state: TlsWorkspaceState; permissions: Record<'create' | 'update' | 'delete', boolean> }
+
+function TlsCertificateCatalog({ state, permissions }: CatalogProps) {
+  const { selectPreset, setName, setRenamedName, setCertificate, setPrivateKey, setWebhookToken, setApplyResult, setDraftRevision, presets, activeId, choosePreset, selected, expiry, renamedName, renamePreset, busy, bindings, deletePreset } = state
   function startCertificate() {
     selectPreset('')
     setName('')
@@ -40,20 +42,21 @@ function TlsCertificateCatalog({ state }: { state: TlsWorkspaceState }) {
     setCertificate('')
     setPrivateKey('')
     setWebhookToken('')
+    setDraftRevision(null)
     setApplyResult([])
   }
   return (
     <section className="bg-card space-y-4 rounded-xl border p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="font-semibold">Каталог пресетов</h2>
-        <Button variant="outline" onClick={startCertificate}>Новый сертификат</Button>
+        {permissions.create && <Button variant="outline" onClick={startCertificate}>Новый сертификат</Button>}
       </div>
       <TlsPresetPicker presets={presets} value={activeId} onChange={choosePreset} />
       {selected && (
         <div className="flex flex-wrap gap-2">
-          <Input className="min-w-52 flex-1" value={renamedName} onChange={e => setRenamedName(e.target.value)} aria-label="Новое название пресета" />
-          <Button variant="outline" disabled={busy || !renamedName.trim()} onClick={() => void renamePreset()}>Переименовать</Button>
-          <AlertDialog>
+          {permissions.update && <><Input className="min-w-52 flex-1" value={renamedName} onChange={e => setRenamedName(e.target.value)} aria-label="Новое название пресета" />
+          <Button variant="outline" disabled={busy || !renamedName.trim()} onClick={() => void renamePreset()}>Переименовать</Button></>}
+          {permissions.delete && <AlertDialog>
             <AlertDialogTrigger asChild>
               <Button variant="destructive" disabled={busy || bindings.length > 0}>Удалить</Button>
             </AlertDialogTrigger>
@@ -67,7 +70,7 @@ function TlsCertificateCatalog({ state }: { state: TlsWorkspaceState }) {
                 <AlertDialogAction onClick={() => void deletePreset()}>Удалить пресет</AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>
-          </AlertDialog>
+          </AlertDialog>}
         </div>
       )}
       {selected && <TlsCertificateDetails selected={selected} expiry={expiry} />}
@@ -77,7 +80,9 @@ function TlsCertificateCatalog({ state }: { state: TlsWorkspaceState }) {
 }
 
 function TlsCertificatePem({ state }: { state: TlsWorkspaceState }) {
-  const { activeId, name, setName, certificate, setCertificate, privateKey, setPrivateKey, busy, saveCertificate } = state
+  const { activeId, name, setName, selected, draftRevision, setDraftRevision, certificate, setCertificate, privateKey, setPrivateKey, busy, saveCertificate } = state
+  const staleDraft = !!selected && draftRevision !== null && selected.revision !== draftRevision
+  const clearDraft = () => { setCertificate(''); setPrivateKey(''); setDraftRevision(null) }
   return (
     <section className="bg-card space-y-4 rounded-xl border p-5">
       <h2 className="font-semibold">{activeId ? 'Обновить сертификат' : 'Новый сертификат'}</h2>
@@ -98,9 +103,11 @@ function TlsCertificatePem({ state }: { state: TlsWorkspaceState }) {
         </label>
       </div>
       <p className="text-muted-foreground text-xs">Сертификат и ключ должны соответствовать друг другу и быть действительными. Закрытый ключ никогда не возвращается через API.</p>
+      {staleDraft && <p role="alert" className="text-sm text-destructive">Ревизия изменилась. Сбросьте ввод, проверьте сертификат и повторите замену.</p>}
+      {(certificate || privateKey) && <Button variant="ghost" disabled={busy} onClick={clearDraft}>Сбросить ввод</Button>}
       {activeId ? <AlertDialog>
         <AlertDialogTrigger asChild>
-          <Button disabled={busy || !certificate.trim() || !privateKey.trim()}>Заменить PEM и создать ревизию</Button>
+          <Button disabled={busy || staleDraft || !certificate.trim() || !privateKey.trim()}>Заменить PEM и создать ревизию</Button>
         </AlertDialogTrigger>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -118,9 +125,9 @@ function TlsCertificatePem({ state }: { state: TlsWorkspaceState }) {
   )
 }
 
-export function TlsCatalogTab({ state }: { state: TlsWorkspaceState }) {
+export function TlsCatalogTab({ state, permissions }: CatalogProps) {
   return <TabsContent value="catalog" className="space-y-4">
-    <TlsCertificateCatalog state={state} />
-    <TlsCertificatePem state={state} />
+    <TlsCertificateCatalog {...{ state, permissions }} />
+    {(state.activeId ? permissions.update : permissions.create) && <TlsCertificatePem state={state} />}
   </TabsContent>
 }

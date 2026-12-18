@@ -12,7 +12,7 @@ export interface AnalyticsRequest {
   nodeId: string
   subscriptionUuid: string
   status: string
-  chosenNodeKey: string
+  chosenNodeKey: string | null
   excludedNodeKey: string
   excludedSubscriptionKey: string
 }
@@ -70,12 +70,18 @@ async function fetchTrafficMatrix(params: AnalyticsRequest, signal: AbortSignal)
   return { matrix, trafficSeries }
 }
 
-async function fetchHistory(params: AnalyticsRequest, signal: AbortSignal): Promise<AnalyticsResult> {
+export function historyQuery(params: AnalyticsRequest) {
+  if (params.chosenNodeKey === '') return null
   const query = boundedHistoryRange(new URLSearchParams(params.range), params.span, params.period)
-  if (!query) return {}
-  if (params.chosenNodeKey) query.set('node_ids', params.chosenNodeKey)
+  if (!query) return null
+  if (params.chosenNodeKey !== null) query.set('node_ids', params.chosenNodeKey)
   setExclusionFilters(query, params)
-  return { history: await analyticsApi.history(query, signal) }
+  return query
+}
+
+async function fetchHistory(params: AnalyticsRequest, signal: AbortSignal): Promise<AnalyticsResult> {
+  const query = historyQuery(params)
+  return query ? { history: await analyticsApi.history(query, signal) } : {}
 }
 
 export async function fetchAnalyticsTab(params: AnalyticsRequest, signal: AbortSignal): Promise<AnalyticsResult> {

@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { NodeReleaseStatus, OFFICIAL_NODE_REPOSITORY, withNodeReleaseRepository, type NodeRegistration } from '@/entities/node'
 import { NodeRegistryCredentials } from '@/features/manage-node-credentials'
 import { Button } from '@/shared/ui/button'
@@ -10,6 +11,7 @@ type RegistryOperationsProps = {
   node: NodeRegistration
   detailTab: 'operations' | 'registry'
   canApprove: boolean
+  canReconnect: boolean
   lifecycle: RegistryLifecycle
   t: RegistryTranslate
 }
@@ -47,24 +49,31 @@ function NodeRegistryReleaseFields({ node, lifecycle }: RegistryReleaseProps) {
   )
 }
 
-function NodeRegistryReleaseActions({ node, lifecycle }: RegistryReleaseProps) {
+function NodeRegistryReleaseActions({ node, lifecycle, canApprove, canReconnect: mayReconnect }: RegistryReleaseProps & Pick<RegistryOperationsProps, 'canApprove' | 'canReconnect'>) {
   const { releaseStates, registryProfiles, releaseBusy, requestNodeLifecycle, loadNodeLifecycle, loadNodeRegistries } = lifecycle
   const operation = releaseStates[node.node_uuid]
+  useEffect(() => {
+    if (!operation || !['pending', 'queued', 'running'].includes(operation.status)) return
+    const handle = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void loadNodeLifecycle(node.node_uuid)
+    }, 3_000)
+    return () => window.clearInterval(handle)
+  }, [node.node_uuid, operation, loadNodeLifecycle])
   const busy = releaseBusy || !operation || ['pending', 'queued', 'running'].includes(operation?.status ?? '')
-  const canUpdate = !busy && Boolean(registryProfiles[node.node_uuid]) && Boolean(node.capabilities?.includes('node.release.v1'))
-  const canReconnect = !busy && Boolean(node.capabilities?.includes('node.reconnect.v1'))
+  const canUpdate = canApprove && !busy && Boolean(registryProfiles[node.node_uuid]) && Boolean(node.capabilities?.includes('node.release.v1'))
+  const canReconnect = mayReconnect && !busy && Boolean(node.capabilities?.includes('node.reconnect.v1'))
   return (
     <>
     <div className="flex flex-wrap gap-2">
-      <Button size="sm" disabled={!canUpdate}
+      {canApprove && <Button size="sm" disabled={!canUpdate}
         onClick={() => void requestNodeLifecycle(node.node_uuid, 'update')}>
         Обновить ПО узла
-      </Button>
-      <Button size="sm" variant="outline"
+      </Button>}
+      {mayReconnect && <Button size="sm" variant="outline"
         disabled={!canReconnect}
         onClick={() => void requestNodeLifecycle(node.node_uuid, 'reconnect')}>
         Переподключить узел
-      </Button>
+      </Button>}
       <Button size="sm" variant="ghost"
         onClick={() => { void loadNodeLifecycle(node.node_uuid); void loadNodeRegistries(node.node_uuid) }}>Обновить состояние</Button>
     </div>
@@ -91,7 +100,7 @@ function NodeImageRegistryCredentials({ node, canApprove, lifecycle }: Pick<Regi
   )
 }
 
-export function NodeRegistryOperations({ node, detailTab, canApprove, lifecycle, t }: RegistryOperationsProps) {
+export function NodeRegistryOperations({ node, detailTab, canApprove, canReconnect, lifecycle, t }: RegistryOperationsProps) {
   const updating = detailTab === 'operations'
   return (
     <div className="space-y-2 border-t pt-3">
@@ -103,9 +112,9 @@ export function NodeRegistryOperations({ node, detailTab, canApprove, lifecycle,
         <div className="space-y-3">
           {updating ? (
             <>
-              <p className="text-muted-foreground text-xs">{t('nodes.workspace.updateWarning')}</p>
-              <NodeRegistryReleaseFields node={node} lifecycle={lifecycle} />
-              <NodeRegistryReleaseActions node={node} lifecycle={lifecycle} />
+              {canApprove && <><p className="text-muted-foreground text-xs">{t('nodes.workspace.updateWarning')}</p>
+                <NodeRegistryReleaseFields node={node} lifecycle={lifecycle} /></>}
+              <NodeRegistryReleaseActions {...{ node, lifecycle, canApprove, canReconnect }} />
             </>
           ) : <NodeImageRegistryCredentials {...{ node, canApprove, lifecycle }} />}
         </div>

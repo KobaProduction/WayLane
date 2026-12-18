@@ -51,6 +51,7 @@ export default function NodeOnboardingDialog({ open, onOpenChange, onCreated }: 
   }, [open])
 
   const changeOpen = (next: boolean) => {
+    if (!next && busy) return
     if (!next && direct && !window.confirm(t('nodes.discardTokenConfirm'))) return
     if (!next) {
       setDirect(null)
@@ -90,7 +91,7 @@ export default function NodeOnboardingDialog({ open, onOpenChange, onCreated }: 
 
   return (
     <Dialog open={open} onOpenChange={changeOpen}>
-      <DialogContent className="max-h-[90vh] w-[calc(100vw-1.5rem)] max-w-2xl overflow-y-auto p-5 sm:p-6">
+      <DialogContent showCloseButton={!busy} className="max-h-[90vh] w-[calc(100vw-1.5rem)] max-w-2xl overflow-y-auto p-5 sm:p-6">
         <DialogHeader>
           <DialogTitle>{t('nodes.onboardingTitle')}</DialogTitle>
           <DialogDescription>{t('nodes.onboardingDescription')}</DialogDescription>

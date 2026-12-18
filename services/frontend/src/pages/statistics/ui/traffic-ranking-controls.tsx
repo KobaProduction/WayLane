@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import { Button } from '@/shared/ui/button'
 import type { Filters } from '../model/traffic-ranking'
+import type { AutonomousSummary } from '../api/analytics'
 import { metricLabels, subscriptionStates } from '../model/traffic-ranking'
 
 const inputClass = 'mt-1 block max-w-full rounded border bg-background px-2 py-1.5'
 type Props = { filters: Filters; patch: (update: Partial<Filters>) => void }
 type Choices = Record<string, string>
+type NodeChoices = { nodes: AutonomousSummary['nodes'] }
 
 function Choice({ title, value, choices, onChange }: { title: string; value: string; choices: Choices; onChange: (value: string) => void }) {
   return <label className="text-sm">{title}
@@ -32,13 +34,18 @@ function WindowControls({ filters: f, patch }: Props) {
 
 const uuidPattern = '[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
 
-function EntityFilters({ filters, patch }: Props) {
+function EntityFilters({ filters, patch, nodes }: Props & NodeChoices) {
   const [nodeId, setNode] = useState(filters.nodeId)
   const [subscriptionId, setSubscription] = useState(filters.subscriptionId)
   return <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
     event.preventDefault()
     patch({ nodeId: nodeId.toLowerCase(), subscriptionId: subscriptionId.toLowerCase() })
   }}>
+    {!!nodes.length && <label className="text-sm">Нода<select className={inputClass} value={nodeId}
+      onChange={event => setNode(event.target.value)}><option value="">Все ноды</option>
+      {nodeId && !nodes.some(node => node.node_uuid === nodeId) && <option value={nodeId}>{nodeId}</option>}
+      {nodes.map(node => <option key={node.node_uuid} value={node.node_uuid}>{node.display_name || node.node_uuid}</option>)}
+    </select></label>}
     <label className="text-sm">UUID подписки<input className={inputClass} pattern={uuidPattern} autoComplete="off"
       value={subscriptionId} onChange={event => setSubscription(event.target.value.trim())} /></label>
     <label className="text-sm">UUID ноды<input className={inputClass} pattern={uuidPattern} autoComplete="off"
@@ -47,7 +54,7 @@ function EntityFilters({ filters, patch }: Props) {
   </form>
 }
 
-export function RankingControls({ filters: f, patch }: Props) {
+export function RankingControls({ filters: f, patch, nodes }: Props & NodeChoices) {
   return <><div className="flex flex-wrap items-end gap-3">
     <Choice title="Просмотр" value={f.group} choices={{ subscription: 'Подписки → ноды', node: 'Ноды → подписки' }}
       onChange={v => patch({ group: v as Filters['group'] })} />
@@ -58,5 +65,5 @@ export function RankingControls({ filters: f, patch }: Props) {
       choices={{ '': 'Все', ...subscriptionStates }} />
     <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.include}
       onChange={e => patch({ include: e.target.checked })} />Временно включить скрытые</label>
-  </div><EntityFilters filters={f} patch={patch} /></>
+  </div><EntityFilters filters={f} patch={patch} nodes={nodes} /></>
 }

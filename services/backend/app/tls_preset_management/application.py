@@ -65,8 +65,13 @@ class TlsPresetManagement:
         if await self.store.has_blazecore_profiles(preset_id):
             raise ManagementError("conflict", "Unbind BlazeCore profiles before deleting this TLS preset")
 
-    async def rotate(self, preset_id: str, material: CertificateMaterial) -> RotationResult:
-        return await self._rotate(preset_id, await self._require(preset_id), material)
+    async def rotate(
+        self, preset_id: str, material: CertificateMaterial, *, expected_revision: int | None = None,
+    ) -> RotationResult:
+        state = await self._require(preset_id)
+        if expected_revision is not None and state.revision != expected_revision:
+            raise ManagementError("conflict", "TLS certificate revision changed; reload and review the current certificate")
+        return await self._rotate(preset_id, state, material)
 
     async def _rotate(
         self, preset_id: str, state: PresetControlState, material: CertificateMaterial,

@@ -47,14 +47,14 @@ test('unified access, read-only tabs and hosts/groups retain independent permiss
   assert.equal(canAccessRoute(directory, '/subscriptions/groups'), true)
 })
 
-test('business statistics require owner independently of node operations', () => {
+test('the statistics shell admits node telemetry operators without giving business access', () => {
   const nodeOperator = operator({ nodes: { read: true, stats: true } })
   const basic = operator({})
   const owner = { ...basic, role: { ...basic.role!, is_owner: true } } as AdminDetails
   assert.equal(firstAllowedRoute(nodeOperator), '/nodes')
   assert.equal(canAccessRoute(nodeOperator, '/nodes'), true)
-  assert.equal(canAccessRoute(nodeOperator, '/statistics'), false)
-  assert.equal(canAccessRoute(nodeOperator, '/statistics/'), false)
+  assert.equal(canAccessRoute(nodeOperator, '/statistics'), true)
+  assert.equal(canAccessRoute(nodeOperator, '/statistics/'), true)
   assert.equal(canAccessRoute(owner, '/statistics'), true)
   assert.equal(canAccessRoute(null, '/statistics'), false)
 })

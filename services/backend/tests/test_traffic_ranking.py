@@ -27,7 +27,7 @@ BIG = 2**53 + 3
 
 
 async def seed(db):
-    db.add_all([Subscription(uuid=A, proxy_settings={}), Subscription(uuid=B, status="on_hold", proxy_settings={})])
+    db.add_all([Subscription(uuid=A, proxy_settings={}, note="  Synthetic subscription  "), Subscription(uuid=B, status="on_hold", proxy_settings={})])
     values = {"secret_hash": "not-a-key", "agent_version": "test", "capabilities": {}, "created_at": START}
     await db.execute(
         insert(node_agent_registrations),
@@ -89,6 +89,7 @@ async def ranking(api, **params):
 async def test_rank_before_paging_and_exact_coverage(api):
     first = await ranking(api, period="hour", limit=1)
     assert (first["rows"][0]["id"], first["rows"][0]["status"]) == (str(A), "active")
+    assert first["rows"][0]["name"] == "Synthetic subscription"
     assert (first["total_groups"], first["total_upload"], first["total_download"], first["total_bytes"]) == (
         3,
         "19",

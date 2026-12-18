@@ -21,7 +21,7 @@ function useRegistryState() {
   return { registryProfiles, setRegistryProfiles, registryDraft, setRegistryDraft, registryBusy, setRegistryBusy, registryConfirmation, setRegistryConfirmation }
 }
 
-type LifecycleContext = ReturnType<typeof useReleaseState> & ReturnType<typeof useRegistryState> & { canApprove: boolean }
+type LifecycleContext = ReturnType<typeof useReleaseState> & ReturnType<typeof useRegistryState> & { canApprove: boolean; canReconnect: boolean }
 type RegistryRefresh = (uuid: string) => Promise<void>
 
 function bindLoadNodeLifecycle({ setReleaseStates }: Pick<LifecycleContext, 'setReleaseStates'>) {
@@ -37,9 +37,9 @@ function bindLoadNodeLifecycle({ setReleaseStates }: Pick<LifecycleContext, 'set
   }
 }
 
-function bindRequestNodeLifecycle({ releaseTargets, releaseStates, releaseBusy, setReleaseConfirmation, registryProfiles, canApprove }: Pick<LifecycleContext, 'releaseTargets' | 'releaseStates' | 'releaseBusy' | 'setReleaseConfirmation' | 'registryProfiles' | 'canApprove'>) {
+function bindRequestNodeLifecycle({ releaseTargets, releaseStates, releaseBusy, setReleaseConfirmation, registryProfiles, canApprove, canReconnect }: Pick<LifecycleContext, 'releaseTargets' | 'releaseStates' | 'releaseBusy' | 'setReleaseConfirmation' | 'registryProfiles' | 'canApprove' | 'canReconnect'>) {
   return async (uuid: string, action: 'update' | 'reconnect') => {
-    if (!canApprove || releaseBusy || !releaseStates[uuid] || ['pending', 'queued', 'running'].includes(releaseStates[uuid].status)) return
+    if (!(action === 'update' ? canApprove : canReconnect) || releaseBusy || !releaseStates[uuid] || ['pending', 'queued', 'running'].includes(releaseStates[uuid].status)) return
     const image = releaseTargets[uuid]?.trim() ?? ''
     if (action === 'update' && (!registryProfiles[uuid] || !approvedNodeReleaseImage(image,
       registryProfiles[uuid].map(profile => profile.repository)))) {
@@ -61,9 +61,9 @@ function postNodeLifecycle({ uuid, action, image, generation }: NonNullable<Life
   })
 }
 
-function bindConfirmNodeLifecycle({ releaseBusy, setReleaseBusy, releaseConfirmation, setReleaseConfirmation, canApprove }: Pick<LifecycleContext, 'releaseBusy' | 'setReleaseBusy' | 'releaseConfirmation' | 'setReleaseConfirmation' | 'canApprove'>, loadNodeLifecycle: RegistryRefresh) {
+function bindConfirmNodeLifecycle({ releaseBusy, setReleaseBusy, releaseConfirmation, setReleaseConfirmation, canApprove, canReconnect }: Pick<LifecycleContext, 'releaseBusy' | 'setReleaseBusy' | 'releaseConfirmation' | 'setReleaseConfirmation' | 'canApprove' | 'canReconnect'>, loadNodeLifecycle: RegistryRefresh) {
   return async () => {
-    if (!releaseConfirmation || !canApprove || releaseBusy) return
+    if (!releaseConfirmation || !(releaseConfirmation.action === 'update' ? canApprove : canReconnect) || releaseBusy) return
     const { uuid, action, image, generation } = releaseConfirmation
     setReleaseConfirmation(null)
     setReleaseBusy(true)
@@ -172,10 +172,10 @@ function bindConfirmRegistryDelete({ setReleaseTargets, registryBusy, setRegistr
   }
 }
 
-export function useNodeLifecycle(canApprove: boolean) {
+export function useNodeLifecycle(canApprove: boolean, canReconnect: boolean) {
   const release = useReleaseState()
   const registry = useRegistryState()
-  const context = { ...release, ...registry, canApprove }
+  const context = { ...release, ...registry, canApprove, canReconnect }
   const loadNodeLifecycle = bindLoadNodeLifecycle(context)
   const loadNodeRegistries = bindLoadNodeRegistries(context)
   return {

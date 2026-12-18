@@ -8,7 +8,7 @@ import { $fetch } from '@/shared/api/http'
 import { useAdmin } from '@/entities/administrator'
 import { hasPermission } from '@/entities/administrator'
 import { filterByRegistration, registrationCounts, validRegistrationFilter } from '@/entities/node'
-import { observedWssPresence } from '@/entities/node'
+import { NODE_STATUS_REFRESH_MS, observedWssPresence } from '@/entities/node'
 import type { NodeRegistration, NodeWssObservation, NodeWssSummary } from '@/entities/node'
 
 function useInventoryState() {
@@ -78,11 +78,15 @@ function useRegistrationOverview(canRead: boolean, canReadStats: boolean) {
     void refresh()
     const onRegistered = () => { void refresh() }
     window.addEventListener('waylane:nodes-refresh', onRegistered)
+    const interval = window.setInterval(() => {
+      if (canReadStats && document.visibilityState === 'visible') void refresh()
+    }, NODE_STATUS_REFRESH_MS)
     return () => {
       generation.current++
+      window.clearInterval(interval)
       window.removeEventListener('waylane:nodes-refresh', onRegistered)
     }
-  }, [generation, refresh])
+  }, [canReadStats, generation, refresh])
   return { ...state, refresh }
 }
 

@@ -28,7 +28,7 @@ from app.models.node_telemetry import Heartbeat
 from app.node_oci_settings.adapters import clear_shared_ghcr, save_shared_ghcr, shared_ghcr_metadata
 from app.utils import responses
 
-from .authentication import require_permission
+from .authentication import get_current, require_permission
 from .node_awg_http import awg_change, awg_control
 from .node_blazecore_http import blaze_control, desired_change, native_editor_http, profile_change
 from .node_enrollment_http import registry
@@ -259,6 +259,13 @@ async def get_node_lifecycle_operation(
     return {"node_uuid": str(node_uuid), **as_dict(row)}
 
 
+async def require_node_operation_permission(
+    body: NodeOperationInput, admin: AdminDetails = Depends(get_current),
+) -> AdminDetails:
+    action = "reconnect" if body.action == "reconnect" else "update"
+    return await require_permission("nodes", action)(admin)
+
+
 @node_registry_router.post(
     "/nodes/{node_uuid}/operation", status_code=202, response_model=NodeOperationAccepted,
     responses={
@@ -270,7 +277,7 @@ async def trigger_node_lifecycle_operation(
     node_uuid: UUID,
     body: NodeOperationInput,
     db: AsyncSession = Depends(get_db),
-    _: AdminDetails = Depends(require_permission("nodes", "update")),
+    _: AdminDetails = Depends(require_node_operation_permission),
 ):
     """Explicit operation generation; no host Docker or Agent reinstall."""
     return await queue_node_operation(db, node_uuid, body)

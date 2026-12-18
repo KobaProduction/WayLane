@@ -29,6 +29,10 @@ class CertificateRotation(BaseModel):
     private_key: str = Field(min_length=30, max_length=16384)
 
 
+class ManualCertificateRotation(CertificateRotation):
+    expected_revision: int | None = Field(default=None, strict=True, ge=1)
+
+
 class PresetRename(BaseModel):
     name: str = Field(min_length=1, max_length=120)
 
@@ -100,21 +104,23 @@ async def remove_tls_preset(
     await _http(use_case.delete(preset_id))
 
 
-async def _rotate(db: AsyncSession, preset_id: str, body: CertificateRotation) -> dict:
+async def _rotate(
+    db: AsyncSession, preset_id: str, body: CertificateRotation, *, expected_revision: int | None = None,
+) -> dict:
     """Rotate secrets and queue only UUID-first autonomous Node bindings."""
-    use_case = _management(db)
-    result = await _http(use_case.rotate(preset_id, CertificateMaterial(body.certificate, body.private_key)))
+    material = CertificateMaterial(body.certificate, body.private_key)
+    result = await _http(_management(db).rotate(preset_id, material, expected_revision=expected_revision))
     return _rotation_response(result)
 
 
 @router.put("/{preset_id}")
 async def rotate_certificate(
     preset_id: str,
-    body: CertificateRotation,
+    body: ManualCertificateRotation,
     db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
-    return await _rotate(db, preset_id, body)
+    return await _rotate(db, preset_id, body, expected_revision=body.expected_revision)
 
 
 @router.post("/{preset_id}/webhook-token")

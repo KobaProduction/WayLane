@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { validNodeDetailTab, validRegistrationFilter, type NodeRegistration, type NodeWssObservation, type NodeWssSummary } from '@/entities/node'
+import { NODE_STATUS_REFRESH_MS, validNodeDetailTab, validRegistrationFilter, type NodeRegistration, type NodeWssObservation, type NodeWssSummary } from '@/entities/node'
 import { $fetch } from '@/shared/api/http'
 import { useAdmin, hasPermission } from '@/entities/administrator'
 import type { TLSPresetSummary } from '@/features/manage-node-tls'
@@ -20,6 +20,7 @@ export function nodeRegistryAccess(admin: RegistryAdmin) {
     canReadWss: hasPermission(admin, 'nodes', 'stats'),
     canReadEvents: hasPermission(admin, 'nodes', 'logs'),
     canApprove: hasPermission(admin, 'nodes', 'update'),
+    canReconnect: hasPermission(admin, 'nodes', 'reconnect'),
     canManageXray: hasPermission(admin, 'nodes', 'update_core'),
     canBindTLS: hasPermission(admin, 'cores', 'update'),
   }
@@ -35,9 +36,10 @@ type NodeListSetters = {
   setInitialLoaded: (loaded: boolean) => void
 }
 
-async function refreshWssObservation({ setObservations, setWssCheckedAt }: NodeListSetters) {
+async function refreshWssObservation({ setObservations, setWssCheckedAt }: NodeListSetters, isCurrent: () => boolean) {
   try {
     const latest = await $fetch<NodeWssSummary>('/api/node-registry/analytics/summary')
+    if (!isCurrent()) return
     setObservations(latest.nodes)
     setWssCheckedAt(Date.now())
   } catch {
@@ -45,19 +47,20 @@ async function refreshWssObservation({ setObservations, setWssCheckedAt }: NodeL
   }
 }
 
-async function refreshNodeListing(canReadWss: boolean, setters: NodeListSetters) {
+async function refreshNodeListing(canReadWss: boolean, setters: NodeListSetters, isCurrent: () => boolean) {
   const { setEntries, setError, setObservations, setWssCheckedAt, setInitialLoaded } = setters
   try {
     const result = await $fetch<{ nodes: NodeRegistration[] }>('/api/node-registry/nodes')
+    if (!isCurrent()) return
     setEntries(result.nodes)
     setError('')
     setObservations(null)
     setWssCheckedAt(null)
-    if (canReadWss) await refreshWssObservation(setters)
+    if (canReadWss) await refreshWssObservation(setters, isCurrent)
   } catch (error) {
-    setError(error instanceof Error ? error.message : 'Не удалось загрузить узлы')
+    if (isCurrent()) setError(error instanceof Error ? error.message : 'Не удалось загрузить узлы')
   } finally {
-    setInitialLoaded(true)
+    if (isCurrent()) setInitialLoaded(true)
   }
 }
 
@@ -67,21 +70,31 @@ export function useRegistryListing(canReadWss: boolean) {
   const [error, setError] = useState('')
   const [observations, setObservations] = useState<NodeWssObservation[] | null>(null)
   const [wssCheckedAt, setWssCheckedAt] = useState<number | null>(null)
-  const refresh = () => refreshNodeListing(canReadWss, { setEntries, setError, setObservations, setWssCheckedAt, setInitialLoaded })
+  const generation = useRef(0)
+  const refresh = () => {
+    const id = ++generation.current
+    return refreshNodeListing(canReadWss, { setEntries, setError, setObservations, setWssCheckedAt, setInitialLoaded }, () => generation.current === id)
+  }
 
   return { entries, initialLoaded, error, observations, wssCheckedAt, refresh }
 }
 
 type Refresh = () => Promise<void>
 
-export function useRefreshRegistryListing(canRead: boolean, refresh: Refresh) {
+export function useRefreshRegistryListing(canRead: boolean, canReadWss: boolean, refresh: Refresh) {
   useEffect(() => {
     if (!canRead) return
     void refresh()
     const refreshOnRegistration = () => { void refresh() }
     window.addEventListener('waylane:nodes-refresh', refreshOnRegistration)
-    return () => window.removeEventListener('waylane:nodes-refresh', refreshOnRegistration)
-  }, [canRead])
+    const interval = window.setInterval(() => {
+      if (canReadWss && document.visibilityState === 'visible') void refresh()
+    }, NODE_STATUS_REFRESH_MS)
+    return () => {
+      window.clearInterval(interval)
+      window.removeEventListener('waylane:nodes-refresh', refreshOnRegistration)
+    }
+  }, [canRead, canReadWss])
 }
 
 type NodeDecision = 'approve' | 'revoke'

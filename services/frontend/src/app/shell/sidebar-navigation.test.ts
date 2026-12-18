@@ -31,7 +31,7 @@ test('host and group catalogs live under subscriptions without granting access t
 test('subscription statistics is owner-only; operational nodes and telemetry keep separate grants and symbols', () => {
   const technical = member({ nodes: { read: true, logs: true, stats: true } })
   const menu = sidebarNavigation(technical).navMain
-  assert.ok(!menu.some(item => item.url === '/statistics'))
+  assert.ok(menu.some(item => item.url === '/statistics'))
   const infrastructure = menu.find(item => item.title === 'nodes.infrastructure.title')?.items ?? []
   const nodes = infrastructure.find(item => item.url === '/nodes')
   const logs = infrastructure.find(item => item.url === '/nodes/logs')
