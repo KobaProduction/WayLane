@@ -6,8 +6,8 @@ import { isQualitySource } from './frontend-quality-scope.mjs'
 
 const maxBuffer = 128 * 1024 * 1024
 
-function git(root, args, input) {
-  const cmd = spawnSync('git', args, { cwd: root, input, maxBuffer, windowsHide: true })
+function git(root, args, input, env) {
+  const cmd = spawnSync('git', args, { cwd: root, input, maxBuffer, windowsHide: true, env })
   if (cmd.error) throw cmd.error
   if (cmd.status !== 0) throw new Error('Git index read failed: ' + cmd.stderr.toString().trim())
   return cmd.stdout
@@ -17,13 +17,13 @@ function nulItems(data) {
   return data.toString('utf8').split('\0').filter(Boolean)
 }
 
-function indexFiles(root) {
+function indexFiles(root, env) {
   const names = nulItems(git(root, [
     'diff', '--cached', '--name-only', '-z', '--relative', '--no-renames', '--diff-filter=ACMT', '--', '.',
-  ])).filter(isQualitySource)
+  ], undefined, env)).filter(isQualitySource)
   if (!names.length) return []
   const index = new Map()
-  for (const record of nulItems(git(root, ['ls-files', '--stage', '-z', '--', '.']))) {
+  for (const record of nulItems(git(root, ['ls-files', '--stage', '-z', '--', '.'], undefined, env))) {
     const tab = record.indexOf('\t')
     const [mode, id, stage] = record.slice(0, tab).split(' ')
     if (stage === '0') index.set(record.slice(tab + 1), { mode, id })
@@ -45,8 +45,8 @@ function safeDestination(scratch, name) {
   return destination
 }
 
-function loadBlobs(root, entries, scratch) {
-  const raw = git(root, ['cat-file', '--batch'], entries.map(entry => entry.id + '\n').join(''))
+function loadBlobs(root, entries, scratch, env) {
+  const raw = git(root, ['cat-file', '--batch'], entries.map(entry => entry.id + '\n').join(''), env)
   let cursor = 0
   for (const { name, id } of entries) {
     const headerEnd = raw.indexOf(10, cursor)
@@ -64,13 +64,13 @@ function loadBlobs(root, entries, scratch) {
   if (cursor !== raw.length) throw new Error('Unexpected extra bytes in staged source')
 }
 
-export async function withStagedFrontend(root, run) {
-  const entries = indexFiles(root)
+export async function withStagedFrontend(root, run, env = process.env) {
+  const entries = indexFiles(root, env)
   if (!entries.length) return run(root, [])
   const scratch = mkdtempSync(join(tmpdir(), 'waylane-staged-front-'))
   try {
     copyFileSync(join(root, 'biome.quality.json'), join(scratch, 'biome.quality.json'))
-    loadBlobs(root, entries, scratch)
+    loadBlobs(root, entries, scratch, env)
     return await run(scratch, entries.map(entry => entry.name).sort())
   } finally {
     rmSync(scratch, { recursive: true })

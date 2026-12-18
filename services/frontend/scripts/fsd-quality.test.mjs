@@ -221,11 +221,28 @@ test('nested callables get independent cognitive budgets', () => {
   assert.match(rejectedOutput, /calculateChild/)
 })
 
+function fixtureGitEnvironment(inherited) {
+  const result = spawnSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8' })
+  assert.equal(result.status, 0, result.stderr)
+  const repositoryVariables = new Set(result.stdout.trim().split(/\r?\n/).map(name => name.toUpperCase()))
+  assert.ok(repositoryVariables.has('GIT_DIR'))
+  return Object.fromEntries(Object.entries(inherited).filter(([name]) => !repositoryVariables.has(name.toUpperCase())))
+}
+
 test('staged quality scan uses Git index bytes, not the working copy', async () => {
   const repository = mkdtempSync(join(realpathSync(tmpdir()), 'waylane-quality-'))
   try {
+    // From a linked worktree hook, inherited Git variables point at the caller.
+    const foreign = join(repository, 'foreign-git')
+    const env = fixtureGitEnvironment({
+      ...process.env,
+      GIT_DIR: join(foreign, '.git'),
+      GIT_WORK_TREE: foreign,
+      GIT_INDEX_FILE: join(foreign, 'index'),
+      GIT_COMMON_DIR: foreign,
+    })
     const git = (...args) => {
-      const result = spawnSync('git', args, { cwd: repository, encoding: 'utf8' })
+      const result = spawnSync('git', args, { cwd: repository, encoding: 'utf8', env })
       assert.equal(result.status, 0, result.stderr)
     }
     const frontend = join(repository, 'services/frontend')
@@ -244,8 +261,9 @@ test('staged quality scan uses Git index bytes, not the working copy', async () 
       assert.equal(readFileSync(join(scanRoot, sourcePath), 'utf8'), 'export const staged = "ё";\n')
       assert.equal(existsSync(join(scanRoot, supportPath)), false)
       assert.equal(existsSync(join(scanRoot, 'src/shared/session.ts')), false)
-    })
+    }, env)
     assert.equal(existsSync(temporary), false)
+    assert.equal(existsSync(foreign), false)
   } finally {
     assert.match(basename(realpathSync(repository)), /^waylane-quality-[A-Za-z0-9]+$/)
     rmSync(repository, { recursive: true })
