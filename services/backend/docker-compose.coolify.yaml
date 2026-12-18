@@ -5,6 +5,9 @@ services:
     extends:
       file: docker-compose.yaml
       service: waylane-api
+    build:
+      args:
+        SOURCE_COMMIT: ${SOURCE_COMMIT:-}
     environment:
       DEPLOYMENT_ENVIRONMENT: ${DEPLOYMENT_ENVIRONMENT:?}
       POSTGRES_USERNAME: ${POSTGRES_USERNAME:-waylane}

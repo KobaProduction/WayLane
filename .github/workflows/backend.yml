@@ -119,4 +119,5 @@ jobs:
           file: ./services/backend/Dockerfile
           push: false
           platforms: linux/amd64
+          build-args: SOURCE_COMMIT=${{ github.sha }}
           tags: waylane-backend:ci

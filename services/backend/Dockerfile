@@ -67,6 +67,15 @@ RUN chmod +x /code/healthcheck.sh
 
 RUN chmod +x /code/start.sh
 
+# Coolify or CI supplies the actual Git commit. End-stage to retain build cache.
+ARG SOURCE_COMMIT=
+RUN set -eu; \
+    if [ -n "$SOURCE_COMMIT" ]; then \
+      test "${#SOURCE_COMMIT}" -eq 40; \
+      case "$SOURCE_COMMIT" in *[!0123456789abcdef]*) exit 1 ;; esac; \
+    fi; \
+    printf '%s\n' "$SOURCE_COMMIT" > /code/.waylane-build-revision
+
 ENTRYPOINT ["/code/start.sh"]
 
 EXPOSE 8000

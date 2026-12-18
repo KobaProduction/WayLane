@@ -6,6 +6,7 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
+        SOURCE_COMMIT: ${SOURCE_COMMIT:-}
         VITE_BASE_API: ${VITE_BASE_API:-/}
         NGINX_CONFIG: deploy/nginx.bundled.conf
     restart: unless-stopped

@@ -39,4 +39,5 @@ jobs:
           file: ./services/frontend/Dockerfile
           push: false
           platforms: linux/amd64
+          build-args: SOURCE_COMMIT=${{ github.sha }}
           tags: waylane-frontend:ci

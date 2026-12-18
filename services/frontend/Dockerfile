@@ -12,6 +12,18 @@ RUN bun run build:vendor-kits
 RUN bun run build
 RUN test -f build/index.html && test -d build/statics
 
+# Generate after Vite, so revision-only changes do not invalidate its cache.
+ARG SOURCE_COMMIT=
+RUN set -eu; \
+    rev=null; \
+    if [ -n "$SOURCE_COMMIT" ]; then \
+      test "${#SOURCE_COMMIT}" -eq 40; \
+      case "$SOURCE_COMMIT" in *[!0123456789abcdef]*) exit 1 ;; esac; \
+      rev="\"$SOURCE_COMMIT\""; \
+    fi; \
+    printf '{"component":"frontend","revision":%s}\n' "$rev" \
+      > build/waylane-build-info.json
+
 FROM nginxinc/nginx-unprivileged:1.28-alpine
 ARG NGINX_CONFIG=deploy/nginx.conf
 COPY ${NGINX_CONFIG} /etc/nginx/conf.d/default.conf

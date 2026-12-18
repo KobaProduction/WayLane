@@ -9,5 +9,6 @@ services:
       SERVICE_URL_FRONTEND_8080: /
     build:
       args:
+        SOURCE_COMMIT: ${SOURCE_COMMIT:-}
         VITE_BASE_API: ${VITE_BASE_API:-/}
         NGINX_CONFIG: deploy/nginx.bundled.conf

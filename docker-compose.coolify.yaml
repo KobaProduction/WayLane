@@ -31,6 +31,9 @@ services:
     extends:
       file: docker-compose.yaml
       service: backend
+    build:
+      args:
+        SOURCE_COMMIT: ${SOURCE_COMMIT:-}
     environment:
       POSTGRES_USER: ${POSTGRES_USERNAME:-waylane}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
@@ -50,6 +53,7 @@ services:
       context: ./services/frontend
       dockerfile: Dockerfile
       args:
+        SOURCE_COMMIT: ${SOURCE_COMMIT:-}
         VITE_BASE_API: /
         NGINX_CONFIG: deploy/nginx.bundled.conf
     restart: unless-stopped

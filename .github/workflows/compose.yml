@@ -11,6 +11,7 @@ on:
       - "deploy/external/**"
       - "deploy/node/**/*.yaml"
       - "services/frontend/deploy/nginx.bundled.conf"
+      - "scripts/check-deployed-pair.py"
       - "services/backend/docker-compose*.yaml"
       - "services/backend/compose_db_entrypoint.py"
       - "services/frontend/docker-compose*.yaml"
@@ -25,6 +26,7 @@ on:
       - "deploy/external/**"
       - "deploy/node/**/*.yaml"
       - "services/frontend/deploy/nginx.bundled.conf"
+      - "scripts/check-deployed-pair.py"
       - "services/backend/docker-compose*.yaml"
       - "services/backend/compose_db_entrypoint.py"
       - "services/frontend/docker-compose*.yaml"
@@ -128,6 +130,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build and start bundled management stack
+        env:
+          SOURCE_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
           docker compose -f docker-compose.yaml up -d --build --wait --wait-timeout 240
@@ -141,6 +145,7 @@ jobs:
             -H 'Content-Type: application/json' \
             -d '{"kind":"uncaught_error","route_group":"dashboard"}')"
           test "$code" = 401
+          python3 scripts/check-deployed-pair.py http://127.0.0.1:8080 --backend "$GITHUB_SHA" --frontend "$GITHUB_SHA"
           echo "Bundled same-origin authentication enforced"
       - name: Diagnostics (only on failure)
         if: failure()

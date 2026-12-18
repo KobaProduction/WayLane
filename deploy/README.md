@@ -171,19 +171,75 @@ Nginx logs are **not** an application telemetry source. Unauthenticated
 browser events are intentionally not submitted; initial login/owner
 diagnostics require server-side observation until an admin authenticates.
 
-## Validation, restarts and rollback
+## Local checks and CI boundaries
 
-1. Verify generic Compose and Coolify-inherited Compose for every resource.
-2. Check the Git revision and the dependency's manual-deployment policy before Deploy.
-3. Start PostgreSQL and validate login, durable volume and readiness.
-4. Start Backend, apply Alembic, verify authenticated API and the OTLP export
-   without exposing credentials.
-5. Start Frontend, verify HTTPS, same-origin `/api/` and WSS Upgrade.
-6. Register and approve the separately deployed VPN Node; verify identity,
-   core lifecycle and real client TCP/UDP traffic.
+Pre-push reads the ref updates sent by Git. It selects affected services from
+the workflow path filters (including shared contracts), then verifies the
+actual outgoing commit. When that is not the clean checkout, it uses an
+isolated temporary worktree. A new ref, or one whose received base is not
+available locally, takes the conservative full owner checks. SQLite and
+disposable PostgreSQL suites, image builds and the Compose deployment smoke
+remain separate CI checks; run the applicable local database suites before
+integrating backend behavior changes.
 
-Changes to Backend/Frontend may replace only their own containers.
-Keep PostgreSQL storage and the original database resource untouched until
-a separately authorized database upgrade. Roll back an application using
-its previous accepted Git revision; do not revert Alembic blindly or delete
-its persistent state. A healthy container does not prove consumer readiness.
+## Deployment acceptance: verify the pair, not just health
+
+DEV follows the two independent Watch Paths described above. GitHub CI does
+not gate the Coolify webhook, and healthy containers can run different commits.
+Record the expected full Git SHA of **each** resource from the change plan:
+when just one owner's paths changed, the other component can legitimately
+stay on its last accepted SHA. Check compatibility of both code/schema versions
+that may briefly coexist, and do not accept unexpected drift or mixed clients.
+
+The [Coolify Source commit availability setting](https://coolify.io/docs/applications/configuration/advanced)
+must allow the predefined, non-secret **SOURCE_COMMIT** during build for each
+active application. Verify it in the saved resource and generated build plan
+during an authorized rollout; do not set a hand-entered fake commit. The
+Compose files pass it as an optional Docker build argument. Tag builds pass the
+GitHub SHA. Other local builds can leave it unset; a null revision is explicitly
+unverified, not "latest." Neither endpoint reads arbitrary runtime variables.
+
+Once both expected resources finish deploying:
+
+1. Verify the parsed Compose, resource scopes and independent deployment logs.
+2. Run `python scripts/check-deployed-pair.py https://dev.waylane.koba.nexus
+   --backend <expected-backend-sha> --frontend <expected-frontend-sha>`.
+   It checks the uncached JSON routes `/api/build-info` and
+   `/waylane-build-info.json` over the same public ingress.
+3. Separately verify HTTPS, health, authorized read-only API and representative
+   panel reads using a scoped synthetic account. Do not copy tokens or dump
+   private subscription bodies into receipts. Check WSS and test tunnel traffic
+   only on explicitly authorized synthetic nodes.
+4. Save both observed SHAs, CI results and consumer checks. Missing identity,
+   stale cache, HTML fallback, authorization failure or differing expected SHA
+   leaves deployment unverified; investigate rather than changing data.
+
+## Schema-aware rollback and data continuity
+
+- Before any schema promotion, take a consistent database backup containing
+  the migration version and durable state. Verify it by restoring it to an
+  isolated instance, not the live DSN. Record the current and target revisions.
+  Keep historic revisions and test the application's normal startup, access
+  checks and representative reads of subscriptions, usage, pending and decided
+  MCP proposals, and outstanding device notifications on the restored copy.
+- **No blind app rollback across a migration.** Backend startup runs
+  `alembic upgrade head`. A historical image can fail before serving HTTP if
+  the database already knows a newer revision (for example
+  `ca8ca5f` only knows `e4ab9fc21d76`, not MCP's `1a6c837b572d`). In the
+  exact candidate checkout, from `services/backend`, run
+  `uv run --frozen python scripts/check_rollback_schema.py <recorded-db-revision>`.
+  The offline guard checks for the same single Alembic head; then rehearse the
+  candidate build against the restored backup. Passing the guard is not a
+  data-compatibility check.
+- If the target image cannot run with the recorded schema, prefer a forward
+  application fix built with the current migration bundle. A recovery image
+  with old application behavior and current migrations also needs a tested
+  compatibility plan. Restore through a separately approved data-recovery
+  procedure only when necessary; no automatic downgrade, destructive collector,
+  snapshot replacement or live database probe is part of app deployment.
+- Keep retention policies explicit. MCP needs an audit window and lifecycle
+  policy before separating active proposal quotas from stored decisions.
+  Historical usage during node deletion must have a durable key and a defined
+  retention/rollup policy (#34); do not promise recovery of already-erased
+  counters. Device outbox retention must preserve event-ID deduplication
+  across replay and must not silently erase outstanding notifications.
