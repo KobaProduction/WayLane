@@ -10,6 +10,7 @@ import {
   isSubscriptionDraftChanged, safeSubscriptionDetail, subscriptionEditDraft, subscriptionErrorStatus,
   subscriptionPatch, validSubscriptionLimit,
 } from '../model/subscription-edit'
+import { SubscriptionTrafficUsage } from './subscription-traffic-usage'
 import { SubscriptionGroupPicker } from './subscription-group-picker'
 
 type DetailProps = {
@@ -31,8 +32,8 @@ function SubscriptionReadDetails({ item }: { item: ProductSubscription }) {
   const { t } = useTranslation()
   return <dl className="grid gap-3 text-sm sm:grid-cols-2">
     <div><dt>{t('subscriptionExpiry')}</dt><dd>{item.expire_at ? new Date(item.expire_at).toLocaleString() : t('unlimited')}</dd></div>
-    <div><dt>{t('subscriptionDevices')}</dt><dd>{item.effective_device_limit ?? t('unlimited')}</dd></div>
-    <div><dt>{t('subscriptionOperator.trafficBytes')}</dt><dd>{item.traffic_limit?.toLocaleString() ?? t('unlimited')}</dd></div>
+    <div><dt>{t('subscriptionDevices')}</dt><dd>{item.device_tracking ? (item.effective_device_limit || t('unlimited')) : t('accessEditor.disabled')}</dd></div>
+    <div><dt>{t('subscriptionBrowse.traffic')}</dt><dd><SubscriptionTrafficUsage item={item} /></dd></div>
     <div><dt>{t('subscriptionOperator.groupAssignments')}</dt><dd>{item.group_ids.join(', ') || '—'}</dd></div>
   </dl>
 }

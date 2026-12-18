@@ -119,7 +119,7 @@ async def get_hosts(db: AsyncSession, query: HostListQuery | None = None) -> lis
         List[ProxyHost]: List of hosts sorted by the specified option.
     """
     query = query or HostListQuery()
-    stmt = select(ProxyHost).order_by(ProxyHost.priority.asc())
+    stmt = select(ProxyHost).order_by(ProxyHost.priority.asc(), ProxyHost.id.asc())
 
     if query.ids is not None:
         stmt = stmt.where(ProxyHost.id.in_(query.ids))

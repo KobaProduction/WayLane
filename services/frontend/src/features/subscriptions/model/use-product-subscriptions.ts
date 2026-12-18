@@ -6,14 +6,14 @@ import { hasPermission, useAdmin } from '@/entities/administrator'
 import { useCommandCreate } from '@/shared/lib/use-command-create'
 import {
   batchProductSubscriptions, createProductSubscription, deleteProductSubscriptionDevice, getProductSubscriptionDevices,
-  getProductSubscriptionLink, getProductSubscriptions, PRODUCT_SUBSCRIPTION_DEVICES,
+  getProductSubscriptionLink, PRODUCT_SUBSCRIPTION_DEVICES,
   PRODUCT_SUBSCRIPTIONS, resetProductSubscriptionDevices, rotateSubscriptionAccess,
 } from '../api/product-subscriptions'
-import { selectionHasManagedSubscription, type PendingSubscriptionAction, type ProductSubscription, type SingleSubscriptionAction, type SubscriptionBatchAction } from './product-subscriptions'
+import { type PendingSubscriptionAction, type ProductSubscription, type SingleSubscriptionAction, type SubscriptionBatchAction } from './product-subscriptions'
 import { singleActionSelection } from './subscription-detail-actions'
+import { useCatalogSelection } from './use-catalog-selection'
 
 type Text = ReturnType<typeof useTranslation>['t']
-const pageSize = 30
 
 function useSubscriptionRights() {
   const { admin } = useAdmin()
@@ -25,21 +25,8 @@ function useSubscriptionRights() {
   const canResetUsage = hasPermission(admin, 'subscriptions', 'reset_usage')
   const canReissue = hasPermission(admin, 'subscriptions', 'revoke_sub')
   const canBulk = canUpdate || canDelete || canResetUsage || canReissue
-  return { canReadDevices, canManageDevices, canCreate, canUpdate, canDelete, canResetUsage, canReissue, canBulk }
-}
-
-function useCatalogSelection() {
-  const [offset, setOffset] = useState(0)
-  const [selectedUuids, setSelectedUuids] = useState<string[]>([])
-  const list = useQuery({ queryKey: [...PRODUCT_SUBSCRIPTIONS, offset], queryFn: () => getProductSubscriptions(pageSize, offset) })
-  return {
-    list, offset, setOffset, pageSize, selectedUuids, setSelectedUuids,
-    selectedHasCoreManaged: selectionHasManagedSubscription(list.data?.items, selectedUuids),
-    toggleSelection: (uuid: string, checked: boolean) => {
-      setSelectedUuids(previous => checked ? [...previous.filter(id => id !== uuid), uuid] : previous.filter(id => id !== uuid))
-    },
-    changePage: (offset: number) => { setOffset(offset); setSelectedUuids([]) },
-  }
+  const canFilterGroups = hasPermission(admin, 'groups', 'read_simple') || hasPermission(admin, 'groups', 'read')
+  return { canReadDevices, canManageDevices, canCreate, canUpdate, canDelete, canResetUsage, canReissue, canBulk, canFilterGroups }
 }
 
 function useProductCreate(t: Text, canCreate: boolean, afterCreate: () => void) {

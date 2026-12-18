@@ -1,0 +1,15 @@
+import { expect, test } from 'bun:test'
+import { catalogApiQuery, readCatalogLocation, updateCatalogLocation } from './catalog-filters'
+
+test('subscription view keeps URL identity, sorted and deduplicated multi-group filters, and API wire names', () => {
+  const params = new URLSearchParams('subscription=example&uuid=AAAA-b&status=disabled&group=4&group=2&group=4&offset=60&sort=-used_traffic')
+  const filters = readCatalogLocation(params)
+  expect(filters).toEqual({ uuid: 'aaaa-b', status: 'disabled', groups: [2, 4], offset: 60, sort: '-used_traffic' })
+  expect(updateCatalogLocation(params, { ...filters, offset: 0 }).get('subscription')).toBe('example')
+  expect(catalogApiQuery(filters)).toBe('limit=30&offset=60&sort=-used_traffic&uuid_search=aaaa-b&technical_status=disabled&group_ids=2&group_ids=4')
+})
+
+test('inherited invalid URL filters never widen selected operator actions', () => {
+  const filters = readCatalogLocation(new URLSearchParams('offset=-2&sort=note&status=unlisted&group=NaN&group=0&uuid=nope!'))
+  expect(filters).toEqual({ offset: 0, sort: '-created_at', groups: [], uuid: '', status: '' })
+})

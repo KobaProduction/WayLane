@@ -9,17 +9,18 @@ import { Checkbox } from '@/shared/ui/checkbox'
 import { Input } from '@/shared/ui/input'
 import { useDebouncedSearch } from '@/shared/lib/use-debounced-search'
 import { getSubscriptionGroups, PRODUCT_SUBSCRIPTION_GROUPS } from '../api/product-subscriptions'
+import { catalogGroupLimit } from '../model/catalog-filters'
 import { subscriptionErrorStatus } from '../model/subscription-edit'
 
-type PickerProps = { selected: number[]; onSelect: (ids: number[]) => void; initial?: Readonly<Record<number, string>> }
+type PickerProps = { selected: number[]; onSelect: (ids: number[]) => void; initial?: Readonly<Record<number, string>>; catalog?: boolean }
 const limit = 20
 
-function useGroupOptions() {
+function useGroupOptions(catalog: boolean) {
   const { search, debouncedSearch, setSearch } = useDebouncedSearch()
   const [offset, setOffset] = useState(0)
   const result = useQuery({
-    queryKey: [...PRODUCT_SUBSCRIPTION_GROUPS, debouncedSearch ?? '', offset],
-    queryFn: ({ signal }) => getSubscriptionGroups(debouncedSearch ?? '', limit, offset, signal),
+    queryKey: [...PRODUCT_SUBSCRIPTION_GROUPS, catalog, debouncedSearch ?? '', offset],
+    queryFn: ({ signal }) => getSubscriptionGroups(debouncedSearch ?? '', limit, offset, signal, catalog),
     retry: false,
   })
   const changeSearch = (term: string) => { setOffset(0); setSearch(term) }
@@ -28,7 +29,7 @@ function useGroupOptions() {
 
 type Options = ReturnType<typeof useGroupOptions>
 
-function GroupPickerHeader({ model }: { model: Options }) {
+function GroupPickerHeader({ model, catalog }: { model: Options; catalog: boolean }) {
   const { t } = useTranslation()
   const { admin } = useAdmin()
   const canManage = canReadResourcePage(admin, 'groups')
@@ -40,13 +41,13 @@ function GroupPickerHeader({ model }: { model: Options }) {
     <Button type="button" size="sm" variant="outline" onClick={() => void model.result.refetch()} disabled={model.result.isFetching}>
       {t('subscriptionOperator.refresh')}
     </Button>
-    {canManage && <Button asChild size="sm" variant="outline">
+    {canManage && !catalog && <Button asChild size="sm" variant="outline">
       <Link to="/subscriptions/groups" target="_blank" rel="noopener">{t('subscriptionOperator.groupAddLink')}</Link>
     </Button>}
   </div>
 }
 
-function SelectedGroups({ selected, onSelect, names }: PickerProps & { names: Readonly<Record<number, string>> }) {
+function SelectedGroups({ selected, onSelect, names, catalog }: PickerProps & { names: Readonly<Record<number, string>> }) {
   const { t } = useTranslation()
   if (!selected.length) return null
   return <div className="space-y-1">
@@ -56,11 +57,11 @@ function SelectedGroups({ selected, onSelect, names }: PickerProps & { names: Re
       <Button type="button" variant="ghost" size="sm" aria-label={t('remove') + ': ' + (names[id] || id)}
         onClick={() => onSelect(selected.filter(value => value !== id))}>×</Button>
     </li>)}</ul>
-    {selected.some(id => !names[id]) && <p className="text-muted-foreground text-xs">{t('subscriptionOperator.groupsPreserved')}</p>}
+    {!catalog && selected.some(id => !names[id]) && <p className="text-muted-foreground text-xs">{t('subscriptionOperator.groupsPreserved')}</p>}
   </div>
 }
 
-function GroupChoices({ model, selected, onSelect, remember }: PickerProps & {
+function GroupChoices({ model, selected, onSelect, remember, catalog }: PickerProps & {
   model: Options; remember: (id: number, name: string) => void
 }) {
   const { t } = useTranslation()
@@ -72,7 +73,7 @@ function GroupChoices({ model, selected, onSelect, remember }: PickerProps & {
   if (!result.data.groups.length) return <p className="text-muted-foreground text-sm">{t('subscriptionOperator.groupEmpty')}</p>
   return <ul className="max-h-36 overflow-auto rounded border">{result.data.groups.map(group => <li key={group.id}>
     <label className="flex min-h-9 items-center gap-2 px-2 py-1 text-sm">
-      <Checkbox checked={selected.includes(group.id)} onCheckedChange={checked => {
+      <Checkbox disabled={catalog && selected.length >= catalogGroupLimit && !selected.includes(group.id)} checked={selected.includes(group.id)} onCheckedChange={checked => {
         remember(group.id, group.name)
         onSelect(checked === true ? [...selected, group.id] : selected.filter(value => value !== group.id))
       }} />{group.name}
@@ -80,17 +81,17 @@ function GroupChoices({ model, selected, onSelect, remember }: PickerProps & {
   </li>)}</ul>
 }
 
-export function SubscriptionGroupPicker({ selected, onSelect, initial }: PickerProps) {
+export function SubscriptionGroupPicker({ selected, onSelect, initial, catalog = false }: PickerProps) {
   const { t } = useTranslation()
-  const model = useGroupOptions()
+  const model = useGroupOptions(catalog)
   const [seen, setSeen] = useState<Record<number, string>>({})
   const names = { ...initial, ...seen, ...Object.fromEntries((model.result.data?.groups ?? []).map(group => [group.id, group.name])) }
   return <fieldset className="space-y-2">
-    <legend className="font-medium text-sm">{t('subscriptionOperator.groupAssignments')}</legend>
-    <GroupPickerHeader model={model} />
-    <GroupChoices {...{ model, selected, onSelect }} remember={(id, name) => setSeen(old => ({ ...old, [id]: name }))} />
+    <legend className="font-medium text-sm">{t(catalog ? 'subscriptionBrowse.groups' : 'subscriptionOperator.groupAssignments')}</legend>
+    <GroupPickerHeader model={model} catalog={catalog} />
+    <GroupChoices {...{ model, selected, onSelect, catalog }} remember={(id, name) => setSeen(old => ({ ...old, [id]: name }))} />
     <BoundedPageNavigation offset={model.offset} limit={limit} total={model.result.data?.total ?? 0}
       onOffset={model.setOffset} busy={model.result.isFetching} />
-    <SelectedGroups {...{ selected, onSelect, names }} />
+    <SelectedGroups {...{ selected, onSelect, names, catalog }} />
   </fieldset>
 }

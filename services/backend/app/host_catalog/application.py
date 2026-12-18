@@ -14,6 +14,7 @@ from app.host_catalog.domain import (
     HostEditRejected,
     HostEntry,
     HostMissing,
+    HostOrderConflict,
     HostRenderCandidate,
     HostStillReferenced,
     HostTemplateMissing,
@@ -25,6 +26,7 @@ from app.host_catalog.ports import (
     HostConfigSource,
     HostDeletionStore,
     HostEditingStore,
+    HostPriorityStore,
     HostStatusStore,
     HostWriteEffects,
 )
@@ -144,6 +146,8 @@ class HostEditing[Payload]:
         existing = await self.store.prepare_batch()
         if len(ids) != len(changing):
             raise HostEditRejected("Duplicate host IDs")
+        if not changing.issubset(existing):
+            raise HostMissing
         effective = {draft.id: draft for draft in drafts if draft.id is not None and draft.id in existing}
         for draft in drafts:
             await self._validate_draft(draft, draft.id, effective)
@@ -244,3 +248,18 @@ class HostBalancerChanges:
             raise HostBalancerMissing
         await self.store.commit()
         self.invalidate()
+
+
+async def change_host_order(
+    store: HostPriorityStore, effects: HostWriteEffects, expected: dict[int, int], ordered: list[int],
+) -> None:
+    if len(ordered) != len(expected) or set(ordered) != set(expected):
+        raise HostEditRejected("Expected order and requested order must contain the same unique host IDs")
+    current = await store.lock_priorities()
+    if current != expected:
+        raise HostOrderConflict
+    changes = {host_id: index for index, host_id in enumerate(ordered) if current[host_id] != index}
+    await store.save_priorities(changes)
+    if changes:
+        await effects.refresh_cache(HostChange.BATCH_MODIFIED, [])
+        effects.announce(HostChange.BATCH_MODIFIED, [])

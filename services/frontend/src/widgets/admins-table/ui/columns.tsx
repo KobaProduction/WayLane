@@ -139,13 +139,14 @@ function AdminUsedTrafficCell({ admin }: { admin: AdminDetails }) {
 
 function adminStatusActions(admin: AdminDetails, options: ColumnSetupProps) {
   const owner = isOwner(admin)
-  const nonDestructiveActionCount = Number(!!options.onEdit) + Number(!!options.onResetUsage) + Number(!owner && !!options.toggleStatus)
-  return { owner, nonDestructiveActionCount, canDeleteAdmin: !owner && admin.username !== options.currentAdminUsername && !!options.onDelete }
+  const canChangeStatus = !owner && admin.username !== options.currentAdminUsername && !!options.toggleStatus
+  const nonDestructiveActionCount = Number(!!options.onEdit) + Number(!!options.onResetUsage) + Number(canChangeStatus)
+  return { canChangeStatus, nonDestructiveActionCount, canDeleteAdmin: !owner && admin.username !== options.currentAdminUsername && !!options.onDelete }
 }
 
 function DesktopAdminMenu({ admin, options }: { admin: AdminDetails; options: ColumnSetupProps }) {
   const { t, onEdit, onDelete, toggleStatus, onResetUsage } = options
-  const { owner: isOwnerTarget, nonDestructiveActionCount, canDeleteAdmin } = adminStatusActions(admin, options)
+  const { canChangeStatus, nonDestructiveActionCount, canDeleteAdmin } = adminStatusActions(admin, options)
   const isDisabled = getAdminStatus(admin) === 'disabled'
   if (nonDestructiveActionCount === 0 && !canDeleteAdmin) return null
   return (
@@ -181,7 +182,7 @@ function DesktopAdminMenu({ admin, options }: { admin: AdminDetails; options: Co
               {t('admins.reset')}
             </DropdownMenuItem>
           )}
-          {!isOwnerTarget && toggleStatus && (
+          {canChangeStatus && toggleStatus && (
             <DropdownMenuItem
               onSelect={e => {
                 e.preventDefault()

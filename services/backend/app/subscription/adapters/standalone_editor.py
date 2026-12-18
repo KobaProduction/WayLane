@@ -1,5 +1,7 @@
 """Narrow SQL/read projection for a standalone subscription's operator editor."""
 
+import re
+
 from sqlalchemy import func, select
 
 from app.db import AsyncSession
@@ -24,6 +26,12 @@ def can_browse_group_options(admin: AdminDetails) -> bool:
     subscription_write = any(_allows(admin, "subscriptions", action) for action in ("create", "update"))
     group_read = any(_allows(admin, "groups", action) for action in ("read_simple", "read"))
     return subscription_write and group_read
+
+
+def can_filter_groups(admin: AdminDetails) -> bool:
+    return _allows(admin, "subscriptions", "read") and any(
+        _allows(admin, "groups", action) for action in ("read_simple", "read")
+    )
 
 
 def can_prepare_manual_subscription(admin: AdminDetails) -> bool:
@@ -54,16 +62,24 @@ def standalone_version(row: Subscription) -> str:
     ))
 
 
+def _group_name_match(db: AsyncSession, term: str):
+    if db.get_bind().dialect.name == "sqlite":
+        return Group.name.regexp_match("(?i)" + re.escape(term))
+    return Group.name.icontains(term, autoescape=True)
+
+
 async def browse_group_options(
-    db: AsyncSession, admin: AdminDetails, *, search: str, limit: int, offset: int,
+    db: AsyncSession, admin: AdminDetails, *, search: str, limit: int, offset: int, include_disabled: bool = False,
 ) -> GroupsSimpleResponse:
-    stmt = select(Group.id, Group.name).where(Group.is_disabled.is_(False))
+    stmt = select(Group.id, Group.name)
+    if not include_disabled:
+        stmt = stmt.where(Group.is_disabled.is_(False))
     allowed = apply_group_access(admin, None)
     if allowed is not None:
         stmt = stmt.where(Group.id.in_(allowed))
     term = search.strip()
     if term:
-        stmt = stmt.where(func.lower(Group.name).contains(term.lower(), autoescape=True))
+        stmt = stmt.where(_group_name_match(db, term))
     count = (await db.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
     ordered = stmt.order_by(func.lower(Group.name), Group.id).offset(offset).limit(limit)
     rows = (await db.execute(ordered)).all()

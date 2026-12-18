@@ -128,13 +128,6 @@ function masqueForForm(settings: HostTransport['masque_settings']) {
   }
 }
 
-function masqueForOrder(settings: HostTransport['masque_settings']) {
-  if (!settings) return undefined
-  return {
-    remote_dns: settings.remote_dns ?? [],
-    xmux: settings.xmux ?? undefined,
-  }
-}
 
 function xhttpForForm(settings: HostTransport['xhttp_settings']) {
   if (!settings) return undefined
@@ -144,31 +137,12 @@ function xhttpForForm(settings: HostTransport['xhttp_settings']) {
   }
 }
 
-function xhttpForOrder(settings: HostTransport['xhttp_settings']) {
-  if (!settings) return undefined
-  return {
-    ...xhttpFields(settings),
-    xmux: settings.xmux ?? undefined,
-  }
-}
 
 export function transportForForm(settings: BaseHost['transport_settings']) {
   if (!settings) return undefined
   return {
     masque_settings: masqueForForm(settings.masque_settings),
     xhttp_settings: xhttpForForm(settings.xhttp_settings),
-    grpc_settings: toGrpc(settings.grpc_settings),
-    kcp_settings: toKcp(settings.kcp_settings),
-    tcp_settings: toTcp(settings.tcp_settings),
-    websocket_settings: toWebSocket(settings.websocket_settings),
-  }
-}
-
-export function transportForOrder(settings: BaseHost['transport_settings']) {
-  if (!settings) return undefined
-  return {
-    masque_settings: masqueForOrder(settings.masque_settings),
-    xhttp_settings: xhttpForOrder(settings.xhttp_settings),
     grpc_settings: toGrpc(settings.grpc_settings),
     kcp_settings: toKcp(settings.kcp_settings),
     tcp_settings: toTcp(settings.tcp_settings),

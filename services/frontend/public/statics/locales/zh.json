@@ -1,4 +1,5 @@
 {
+  "subscriptionBrowse": {"uuid": "订阅 ID", "order": "排序方式", "traffic": "已用 / 限额", "groups": "按组筛选", "groupsSummary": "已选组数：{{count}}", "reset": "清除筛选", "filters": "订阅筛选", "unknown": "无数据", "trafficPair": "已用：{{used}}。限额：{{limit}}", "orders": {"-created_at": "最新优先", "created_at": "最早优先", "expire_at": "最早到期", "-expire_at": "最晚到期", "used_traffic": "用量最低", "-used_traffic": "用量最高"}},
   "managementReview": {
     "disabled": "此服务器未启用 MCP 管理。",
     "title": "MCP 提案",
@@ -1205,6 +1206,9 @@
   "createdAt": "创建时间",
   "editedAt": "修改时间",
   "admins": {
+    "collapseDetails": "收起管理员详情",
+    "expandDetails": "展开管理员详情",
+    "bulkAppliedPartial": "已应用于所选 {{requested}} 名管理员中的 {{count}} 名",
     "title": "管理员",
     "description": "管理系统管理员",
     "passkeys": "通行密钥",

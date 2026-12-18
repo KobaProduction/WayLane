@@ -5,13 +5,6 @@ import type { TFunction } from 'i18next'
 import { toast } from 'sonner'
 import { useBulkDeleteAdmins, useBulkDisableAdmins, useBulkEnableAdmins, useBulkResetAdminsUsage } from '@/shared/api/generated'
 
-interface BulkAdminActionsOptions {
-  selectedAdminIds: number[]
-  selectedEnableEligibleIds: number[]
-  selectedDisableEligibleIds: number[]
-  onComplete: () => void
-}
-
 const bulkCopy = {
   delete: {
     success: 'admins.bulkDeleteSuccess', done: '{{count}} admins deleted successfully.',
@@ -34,23 +27,30 @@ const bulkCopy = {
 type BulkAdminRequest = (args: { data: { ids: number[] } }) => Promise<{ count: number }>
 
 function bulkAdminHandler(
-  action: keyof typeof bulkCopy, ids: number[], request: BulkAdminRequest,
+  action: keyof typeof bulkCopy, request: BulkAdminRequest,
   t: TFunction, complete: () => void,
 ) {
-  return async () => {
+  return async (ids: number[]) => {
     if (!ids.length) return
     const copy = bulkCopy[action]
     try {
       const response = await request({ data: { ids } })
-      toast.success(t('success', { defaultValue: 'Success' }), {
-        description: t(copy.success, { count: response.count, defaultValue: copy.done }),
-      })
+      reportBulkResult(t, copy, response.count, ids.length)
       complete()
     } catch (error: any) {
       toast.error(t('error', { defaultValue: 'Error' }), {
         description: error?.data?.detail || error?.message || t(copy.failed, { defaultValue: copy.problem }),
       })
     }
+  }
+}
+
+function reportBulkResult(t: TFunction, copy: (typeof bulkCopy)[keyof typeof bulkCopy], applied: number, requested: number) {
+  const description = t(copy.success, { count: applied, defaultValue: copy.done })
+  if (applied < requested) {
+    toast.info(t('admins.bulkAppliedPartial', { count: applied, requested }), { description })
+  } else {
+    toast.success(t('success', { defaultValue: 'Success' }), { description })
   }
 }
 
@@ -62,20 +62,26 @@ function useBulkAdminMutations() {
   return { bulkDeleteAdminsMutation, bulkResetAdminsUsageMutation, bulkDisableAdminsMutation, bulkEnableAdminsMutation }
 }
 
-export function useAdminBulkActions(options: BulkAdminActionsOptions) {
+export function useAdminBulkActions(onComplete: () => void) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const mutations = useBulkAdminMutations()
   const complete = useCallback(() => {
-    options.onComplete()
+    onComplete()
     void queryClient.invalidateQueries({ queryKey: ['/api/admins'] })
     void queryClient.invalidateQueries({ queryKey: ['waylane-product-subscriptions'] })
-  }, [options.onComplete, queryClient])
+  }, [onComplete, queryClient])
   return {
-    ...mutations,
-    handleBulkDelete: bulkAdminHandler('delete', options.selectedAdminIds, mutations.bulkDeleteAdminsMutation.mutateAsync, t, complete),
-    handleBulkResetUsage: bulkAdminHandler('reset', options.selectedAdminIds, mutations.bulkResetAdminsUsageMutation.mutateAsync, t, complete),
-    handleBulkDisable: bulkAdminHandler('disable', options.selectedDisableEligibleIds, mutations.bulkDisableAdminsMutation.mutateAsync, t, complete),
-    handleBulkEnable: bulkAdminHandler('enable', options.selectedEnableEligibleIds, mutations.bulkEnableAdminsMutation.mutateAsync, t, complete),
+    delete: describeAdminBulkRequest('delete', mutations.bulkDeleteAdminsMutation, t, complete),
+    reset: describeAdminBulkRequest('reset', mutations.bulkResetAdminsUsageMutation, t, complete),
+    disable: describeAdminBulkRequest('disable', mutations.bulkDisableAdminsMutation, t, complete),
+    enable: describeAdminBulkRequest('enable', mutations.bulkEnableAdminsMutation, t, complete),
   }
+}
+
+function describeAdminBulkRequest(
+  action: keyof typeof bulkCopy, mutation: { mutateAsync: BulkAdminRequest; isPending: boolean },
+  t: TFunction, complete: () => void,
+) {
+  return { run: bulkAdminHandler(action, mutation.mutateAsync, t, complete), pending: mutation.isPending }
 }

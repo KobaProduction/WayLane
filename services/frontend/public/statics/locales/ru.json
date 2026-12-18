@@ -1,4 +1,5 @@
 {
+  "subscriptionBrowse": {"uuid": "Идентификатор подписки", "order": "Сортировка", "traffic": "Расход / лимит", "groups": "Фильтр по группам", "groupsSummary": "Выбрано групп: {{count}}", "reset": "Сбросить фильтры", "filters": "Фильтры подписок", "unknown": "Нет данных", "trafficPair": "Израсходовано: {{used}}. Лимит: {{limit}}", "orders": {"-created_at": "Сначала новые", "created_at": "Сначала старые", "expire_at": "Раньше истекают", "-expire_at": "Позже истекают", "used_traffic": "Меньший расход", "-used_traffic": "Больший расход"}},
   "managementReview": {
     "disabled": "Управление через MCP выключено на этом сервере.",
     "title": "Предложения MCP",
@@ -1227,6 +1228,9 @@
   "details": "Детали",
   "editedAt": "Изменено",
   "admins": {
+    "collapseDetails": "Свернуть сведения об администраторе",
+    "expandDetails": "Развернуть сведения об администраторе",
+    "bulkAppliedPartial": "Применено к {{count}} из {{requested}} выбранных администраторов",
     "title": "Администраторы",
     "description": "Управление системными администраторами",
     "passkeys": "Ключи доступа",

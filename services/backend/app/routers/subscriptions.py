@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import UUID4, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.db import AsyncSession, get_db
@@ -32,10 +32,11 @@ from app.models.subscription_models import (
     SubscriptionsUsageQuery,
     SubscriptionUpdateChart,
 )
-from app.operation.permissions import PermissionDenied, enforce_permission, is_scope_all
+from app.operation.permissions import PermissionDenied, apply_group_access, enforce_permission, is_scope_all
 from app.operator_context.adapters import BaseOperation, OperatorType
 from app.settings import hwid_settings, subscription_settings
 from app.subscription.adapters.admin_devices import AdminDeviceOperation
+from app.subscription.adapters.catalog import read_catalog
 from app.subscription.adapters.entitlement import SqlEntitlement
 from app.subscription.adapters.legacy import read_alias
 from app.subscription.adapters.link_edits import SqlLinkEdits
@@ -48,6 +49,7 @@ from app.subscription.adapters.standalone_editor import (
     browse_group_options,
     can_browse_group_options,
     can_edit_standalone,
+    can_filter_groups,
     can_prepare_manual_subscription,
     editable_current_groups,
     standalone_version,
@@ -63,6 +65,7 @@ from app.subscription.application.usage_reset import (
     reset_global_usage,
     reset_scoped_usage,
 )
+from app.subscription.domain.catalog import CatalogFilter, CatalogOrder
 from app.subscription.domain.entitlement import (
     EntitlementConflict,
     EntitlementRevision,
@@ -265,14 +268,16 @@ async def _require_active_groups(
 @router.get("/group-options", response_model=GroupsSimpleResponse)
 async def subscription_group_options(
     search: str = Query(default="", max_length=128),
+    for_catalog: bool = False,
     limit: int = Query(default=30, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_db),
     admin: AdminDetails = Depends(get_current),
 ):
-    if not can_browse_group_options(admin):
+    permitted = can_filter_groups(admin) if for_catalog else can_browse_group_options(admin)
+    if not permitted:
         raise HTTPException(403, "Permission to browse subscription groups is required")
-    return await browse_group_options(db, admin, search=search, limit=limit, offset=offset)
+    return await browse_group_options(db, admin, search=search, limit=limit, offset=offset, include_disabled=for_catalog)
 
 
 @router.post("", response_model=SubscriptionSummary, status_code=status.HTTP_201_CREATED)
@@ -360,27 +365,31 @@ async def update_subscription_policy(
         raise HTTPException(code, message) from None
 
 
+def _catalog_groups(admin: AdminDetails, groups: list[int] | None) -> tuple[int, ...] | None:
+    if not groups:
+        return None
+    if not can_filter_groups(admin):
+        raise HTTPException(403, "Permission to filter subscription groups is required")
+    allowed = apply_group_access(admin, groups)
+    return tuple(groups if allowed is None else allowed)
+
+
 @router.get("", response_model=SubscriptionPage)
 async def list_subscriptions(
     limit: int = Query(default=30, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    uuid_search: str = Query(default="", max_length=36, pattern=r"^([0-9A-Fa-f][0-9A-Fa-f-]*)?$"),
+    technical_status: SubscriptionStatus | None = None,
+    sort: CatalogOrder = CatalogOrder.newest,
+    group_ids: Annotated[list[Annotated[int, Field(gt=0)]] | None, Query(max_length=100)] = None,
     db: AsyncSession = Depends(get_db),
     admin: AdminDetails = Depends(require_permission("subscriptions", "read")),
 ):
-    query = _scoped_statement(admin)
-    rows = (
-        (
-            await db.execute(
-                query.order_by(Subscription.created_at.desc(), Subscription.uuid).limit(limit).offset(offset)
-            )
-        )
-        .scalars()
-        .all()
+    filters = CatalogFilter(
+        uuid_search, _catalog_groups(admin, group_ids), technical_status.value if technical_status else None, sort,
     )
-    total = (await db.execute(select(func.count()).select_from(query.order_by(None).subquery()))).scalar_one()
-    return SubscriptionPage(
-        items=[await _summary(subscription) for subscription in rows], total=total, limit=limit, offset=offset
-    )
+    rows, total = await read_catalog(db, _scoped_statement(admin), filters, limit=limit, offset=offset)
+    return SubscriptionPage(items=[await _summary(row) for row in rows], total=total, limit=limit, offset=offset)
 
 
 async def require_core_usage_key(

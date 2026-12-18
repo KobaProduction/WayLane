@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router'
 import { ChevronRight, CircleCheck, CircleMinus, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import {
-  safeSubscriptionDetail, SubscriptionDetails, SubscriptionGroupPicker, SubscriptionLinks, SubscriptionPaymentAction, subscriptionStatusKey, submitProductSubscription,
+  safeSubscriptionDetail, SubscriptionCatalogFilters, SubscriptionDetails, SubscriptionGroupPicker, SubscriptionLinks, SubscriptionPaymentAction, SubscriptionTrafficUsage, subscriptionStatusKey, submitProductSubscription,
   useProductSubscriptions, type PendingSubscriptionAction, type ProductSubscription, type ProductSubscriptionsModel, type SubscriptionBatchAction,
 } from '@/features/subscriptions'
 import PageHeader from '@/shared/ui/page-header'
@@ -16,7 +16,6 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/shared/ui/alert-dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/shared/ui/table'
 import ViewToggle, { type ViewMode } from '@/shared/ui/view-toggle'
-import { useIsMobile } from '@/shared/lib/use-mobile'
 
 import { openFromRow, useCatalogDialogFocus, useSubscriptionDetailNavigation } from '../model/use-subscription-detail-navigation'
 import { subscriptionDetailSearch } from '../model/subscription-detail-location'
@@ -29,13 +28,12 @@ type ItemProps = ModelProps & OpenItem & { item: ProductSubscription }
 const viewModeKey = 'view-mode:subscriptions'
 
 function useCatalogViewMode() {
-  const mobile = useIsMobile()
   const [stored, setStored] = useState<ViewMode | undefined>(() => {
     const value = typeof window !== 'undefined' ? window.localStorage.getItem(viewModeKey) : null
     return value === 'list' || value === 'grid' ? value : undefined
   })
   const choose = (view: ViewMode) => { setStored(view); window.localStorage.setItem(viewModeKey, view) }
-  return { mode: stored ?? (mobile ? 'grid' : 'list'), choose }
+  return { mode: stored ?? 'list', choose }
 }
 
 function CatalogBulkActions({ model }: ModelProps) {
@@ -68,14 +66,6 @@ function CatalogBulkActions({ model }: ModelProps) {
 function productDeviceLimit(item: ProductSubscription, t: Text) {
   if (!item.device_tracking) return t('accessEditor.disabled')
   return [item.device_limit === null ? t('accessEditor.inherited') : '', item.effective_device_limit || t('unlimited')].filter(Boolean).join(' · ')
-}
-
-function trafficLimit(item: ProductSubscription, t: Text) {
-  if (!item.traffic_limit) return t('unlimited')
-  const units = ['bytes', 'kibibytes', 'mebibytes', 'gibibytes', 'tebibytes', 'pebibytes']
-  const order = Math.min(units.length - 1, Math.floor(Math.log(item.traffic_limit) / Math.log(1024)))
-  const amount = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(item.traffic_limit / (1024 ** order))
-  return t('subscriptionOperator.units.' + units[order], { amount })
 }
 
 function EntitlementBadge({ model: { t }, item }: Pick<ItemProps, 'model' | 'item'>) {
@@ -114,7 +104,7 @@ function SubscriptionCard(props: ItemProps) {
     <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
       <div><dt className="text-muted-foreground text-xs">{t('subscriptionExpiry')}</dt><dd>{expiry(item, t)}</dd></div>
       <div><dt className="text-muted-foreground text-xs">{t('subscriptionDevices')}</dt><dd>{productDeviceLimit(item, t)}</dd></div>
-      <div><dt className="text-muted-foreground text-xs">{t('subscriptionTraffic')}</dt><dd>{trafficLimit(item, t)}</dd></div>
+      <div><dt className="text-muted-foreground text-xs">{t('subscriptionBrowse.traffic')}</dt><dd><SubscriptionTrafficUsage item={item} /></dd></div>
       <div><dt className="text-muted-foreground text-xs">{t('subscriptionOperator.technicalStatus')}</dt><dd>{t(subscriptionStatusKey(item.technical_status))}</dd></div>
     </dl>
   </article>
@@ -133,23 +123,30 @@ function SubscriptionTableRow(props: ItemProps) {
   return <TableRow onClick={openFromRow} className="cursor-pointer">
     {rights.canBulk && <TableCell data-selection-cell><CatalogItemCheck {...props} /></TableCell>}
     <TableCell><CatalogItemIdentity {...props} /></TableCell>
-    <TableCell><EntitlementBadge {...props} /></TableCell>
-    <TableCell>{t(subscriptionStatusKey(item.technical_status))}</TableCell>
-    <TableCell>{expiry(item, t)}</TableCell>
-    <TableCell>{productDeviceLimit(item, t)}</TableCell>
-    <TableCell>{trafficLimit(item, t)}</TableCell>
+    <TableCell className="whitespace-normal"><EntitlementBadge {...props} /></TableCell>
+    <TableCell className="hidden md:table-cell">{t(subscriptionStatusKey(item.technical_status))}</TableCell>
+    <TableCell className="hidden md:table-cell">{expiry(item, t)}</TableCell>
+    <TableCell className="hidden md:table-cell">{productDeviceLimit(item, t)}</TableCell>
+    <TableCell className="whitespace-normal"><SubscriptionTrafficUsage item={item} /></TableCell>
   </TableRow>
 }
+
+const catalogColumns = [
+  { label: 'subscriptionUuid', css: 'w-2/5 whitespace-normal md:w-1/4' },
+  { label: 'subscriptionOperator.entitlementLabel', css: 'whitespace-normal' },
+  { label: 'subscriptionOperator.technicalStatus', css: 'hidden whitespace-normal md:table-cell' },
+  { label: 'subscriptionExpiry', css: 'hidden whitespace-normal md:table-cell' },
+  { label: 'subscriptionDevices', css: 'hidden whitespace-normal md:table-cell' },
+  { label: 'subscriptionBrowse.traffic', css: 'whitespace-normal' },
+]
 
 function SubscriptionTable({ model, remember }: ModelProps & OpenItem) {
   const { t, rights, page } = model
   return <div className="rounded border">
-    <Table className="min-w-[760px]" aria-label={t('subscriptions')}>
+    <Table className="table-fixed" aria-label={t('subscriptions')}>
       <TableHeader><TableRow>
-        {rights.canBulk && <TableHead scope="col"><span className="sr-only">{t('subscriptionOperator.selectPage')}</span></TableHead>}
-        {['subscriptionUuid', 'subscriptionOperator.entitlementLabel', 'subscriptionOperator.technicalStatus',
-          'subscriptionExpiry', 'subscriptionDevices', 'subscriptionTraffic'].map(key =>
-          <TableHead scope="col" key={key}>{t(key)}</TableHead>)}
+        {rights.canBulk && <TableHead scope="col" className="w-10"><span className="sr-only">{t('subscriptionOperator.selectPage')}</span></TableHead>}
+        {catalogColumns.map(({ label, css }) => <TableHead scope="col" key={label} className={css}>{t(label)}</TableHead>)}
       </TableRow></TableHeader>
       <TableBody>{page.list.data?.items.map(item => <SubscriptionTableRow key={item.uuid} {...{ item, model, remember }} />)}</TableBody>
     </Table>
@@ -170,6 +167,7 @@ function CatalogRows({ model, remember }: ModelProps & OpenItem) {
           </Button>
         </div>
       </div>
+      <SubscriptionCatalogFilters filters={model.page.filters} onChange={model.page.filter} canFilterGroups={model.rights.canFilterGroups} />
       <CatalogBulkActions model={model} />
       {list.isPending ? <p className="text-muted-foreground text-sm">{t('loading')}</p> : null}
       {list.isError ? <p role="alert" className="text-destructive text-sm">{t('subscriptionRequestFailed')}</p> : null}

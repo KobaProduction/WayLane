@@ -8,10 +8,10 @@ export const PRODUCT_SUBSCRIPTIONS = ['waylane-product-subscriptions'] as const
 export const PRODUCT_SUBSCRIPTION_GROUPS = ['waylane-subscription-groups'] as const
 export const PRODUCT_SUBSCRIPTION_DEVICES = ['waylane-product-subscription-devices'] as const
 
-export const getProductSubscriptions = (limit: number, offset: number) =>
-  fetcher<ProductSubscriptionList>(`/api/subscriptions?limit=${limit}&offset=${offset}`)
-export const getSubscriptionGroups = (search: string, limit: number, offset: number, signal: AbortSignal) =>
-  fetcher<SubscriptionGroups>('/api/subscriptions/group-options', { query: { search, limit, offset }, signal })
+export const getProductSubscriptions = (query: string, signal: AbortSignal) =>
+  fetcher<ProductSubscriptionList>('/api/subscriptions?' + query, { signal })
+export const getSubscriptionGroups = (search: string, limit: number, offset: number, signal: AbortSignal, forCatalog = false) =>
+  fetcher<SubscriptionGroups>('/api/subscriptions/group-options', { query: { search, limit, offset, for_catalog: forCatalog || undefined }, signal })
 export const getProductSubscription = (uuid: string, signal: AbortSignal) =>
   fetcher<ProductSubscription>(`/api/subscriptions/${encodeURIComponent(uuid)}`, { signal })
 export const patchProductSubscription = (uuid: string, data: ProductSubscriptionPatch) =>

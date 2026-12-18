@@ -2,7 +2,7 @@ import { ColumnDef, RowSelectionState, type Header, type Row, type Table as Tabl
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/shared/ui/table'
 import { cn } from '@/shared/lib/utils'
 import useDirDetection from '@/shared/lib/use-dir-detection'
-import { useState, memo, useCallback, useEffect, type MouseEvent } from 'react'
+import { useState, memo, useCallback, type MouseEvent } from 'react'
 import { ChevronDown, Edit2, Power, PowerOff, RefreshCw, Trash2, UserRound, UserRoundKey, MoreVertical, Users } from 'lucide-react'
 import { Button } from '@/shared/ui/button'
 import { getAdminStatus, type AdminDetails } from '@/entities/administrator'
@@ -22,8 +22,8 @@ interface DataTableProps<TData extends AdminDetails> {
   onToggleStatus?: (admin: AdminDetails) => void
   setStatusToggleDialogOpen: (isOpen: boolean) => void
   onResetUsage?: (admin: AdminDetails) => void
-  onSelectionChange?: (selectedUsernames: string[]) => void
-  resetSelectionKey?: number
+  onSelectionChange?: (selectedIds: number[]) => void
+  selectedIds?: number[]
   enableSelection?: boolean
   isLoading?: boolean
   isFetching?: boolean
@@ -241,19 +241,16 @@ function AdminTableEmpty({ columns }: { columns: number }) {
   </TableCell></TableRow>
 }
 
-function useAdminTableSelection(onSelectionChange: DataTableProps<AdminDetails>['onSelectionChange'], resetSelectionKey: number) {
-  const [rowSelection, setRowSelection] = useState<RowSelectionState>({})
-  const handleRowSelectionChange = useCallback((updater: RowSelectionState | ((old: RowSelectionState) => RowSelectionState)) => {
-    setRowSelection(previous => {
-      const next = typeof updater === 'function' ? updater(previous) : updater
-      onSelectionChange?.(Object.entries(next).filter(([, selected]) => selected).map(([rowId]) => rowId))
-      return next
-    })
-  }, [onSelectionChange])
-  useEffect(() => {
-    setRowSelection({})
-    onSelectionChange?.([])
-  }, [onSelectionChange, resetSelectionKey])
+function adminSelectionState(ids: number[]): RowSelectionState {
+  return Object.fromEntries(ids.map(id => [String(id), true]))
+}
+
+function useAdminTableSelection(ids: number[], onSelectionChange: DataTableProps<AdminDetails>['onSelectionChange']) {
+  const rowSelection = adminSelectionState(ids)
+  const handleRowSelectionChange = (updater: RowSelectionState | ((old: RowSelectionState) => RowSelectionState)) => {
+    const next = typeof updater === 'function' ? updater(rowSelection) : updater
+    onSelectionChange?.(Object.entries(next).filter(([, selected]) => selected).map(([rowId]) => Number(rowId)))
+  }
   return { rowSelection, handleRowSelectionChange }
 }
 
@@ -264,7 +261,7 @@ function useAdminRowActivation(onEdit: ExpandedAdminProps['onEdit']) {
   const toggle = useCallback((rowId: string) => setExpandedRow(previous => previous === rowId ? null : rowId), [])
   const activate = useCallback((event: MouseEvent, row: AdminDetails) => {
     if ((event.target as HTMLElement).closest(ignoredRowControls)) return
-    if (window.innerWidth < 768) toggle(row.username)
+    if (window.innerWidth < 768) toggle(adminRowId(row))
     else onEdit?.(row)
   }, [onEdit, toggle])
   return { expandedRow, toggle, activate }
@@ -273,13 +270,15 @@ function useAdminRowActivation(onEdit: ExpandedAdminProps['onEdit']) {
 type AdminRowController = ReturnType<typeof useAdminRowActivation>
 
 function AdminExpandChevron({ expanded, rowId, toggle }: { expanded: boolean; rowId: string; toggle: AdminRowController['toggle'] }) {
+  const { t } = useTranslation()
   return (
-    <div className="chevron flex cursor-pointer items-center justify-center" onClick={event => {
+    <button type="button" className="chevron flex cursor-pointer items-center justify-center" aria-expanded={expanded}
+      aria-label={expanded ? t('admins.collapseDetails') : t('admins.expandDetails')} onClick={event => {
       event.stopPropagation()
       toggle(rowId)
     }}>
-      <ChevronDown className={cn('h-3.5 w-3.5', expanded && 'rotate-180')} />
-    </div>
+      <ChevronDown aria-hidden="true" className={cn('h-3.5 w-3.5', expanded && 'rotate-180')} />
+    </button>
   )
 }
 
@@ -318,12 +317,16 @@ function AdminTableBody<TData extends AdminDetails>({ table, props, controller, 
   return <>{rows.map(row => <AdminTableDataRow key={row.id} row={row} props={props} controller={controller} isRTL={isRTL} />)}</>
 }
 
+function adminRowId(row: AdminDetails) {
+  return row.id === undefined || row.id === null ? 'unavailable:' + row.username : String(row.id)
+}
+
 export function DataTable<TData extends AdminDetails>(props: DataTableProps<TData>) {
-  const { columns, data, currentAdminUsername, onEdit, onSelectionChange, resetSelectionKey = 0, enableSelection = true } = props
-  const { rowSelection, handleRowSelectionChange } = useAdminTableSelection(onSelectionChange, resetSelectionKey)
+  const { columns, data, currentAdminUsername, onEdit, onSelectionChange, selectedIds = [], enableSelection = true } = props
+  const { rowSelection, handleRowSelectionChange } = useAdminTableSelection(selectedIds, onSelectionChange)
   const table = useReactTable({
-    data, columns, getRowId: row => row.username, getCoreRowModel: getCoreRowModel(),
-    enableRowSelection: row => enableSelection && !isOwner(row.original) && row.original.username !== currentAdminUsername,
+    data, columns, getRowId: adminRowId, getCoreRowModel: getCoreRowModel(),
+    enableRowSelection: row => enableSelection && typeof row.original.id === 'number' && !isOwner(row.original) && row.original.username !== currentAdminUsername,
     onRowSelectionChange: handleRowSelectionChange, state: { rowSelection },
   })
   const isRTL = useDirDetection() === 'rtl'

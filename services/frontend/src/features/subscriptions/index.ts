@@ -11,3 +11,5 @@ export type { PendingSubscriptionAction, ProductSubscription, SubscriptionBatchA
 export { detailActionOptions } from './model/subscription-detail-actions'
 export { GroupSubscriptionMembers } from './ui/group-subscription-members'
 export { subscriptionStatusKey } from './model/product-subscriptions'
+export { SubscriptionCatalogFilters } from './ui/subscription-catalog-filters'
+export { SubscriptionTrafficUsage } from './ui/subscription-traffic-usage'

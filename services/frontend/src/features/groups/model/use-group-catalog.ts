@@ -1,4 +1,4 @@
-import { useBulkDeleteGroups, useGetAllGroups, useModifyGroup } from '@/shared/api/generated'
+import { useBulkDeleteGroups, useGetAllGroups } from '@/shared/api/generated'
 import { GroupResponse } from '@/shared/api/generated'
 import { useState } from 'react'
 import { groupFormDefaultValues, groupFormSchema, type GroupFormValues } from './group-form'
@@ -94,12 +94,14 @@ function toggleMessage(group: GroupResponse, t: Text, success: boolean) {
 }
 
 function useToggleGroup(t: Text, canUpdateGroups: boolean) {
-  const mutate = useModifyGroup()
+  const { mutateAsync: enable } = useBulkEnableGroups()
+  const { mutateAsync: disable } = useBulkDisableGroups()
   return async (group: GroupResponse) => {
     if (!canUpdateGroups) return
     try {
-      await mutate.mutateAsync({ groupId: group.id,
-        data: { name: group.name, inbound_tags: group.inbound_tags, is_disabled: !group.is_disabled } })
+      const write = group.is_disabled ? enable : disable
+      await write({ data: { ids: [group.id] } })
+      void queryClient.invalidateQueries({ queryKey: ['/api/group/' + group.id] })
       toast.success(t('success', { defaultValue: 'Success' }), { description: toggleMessage(group, t, true) })
       refreshGroups()
     } catch {

@@ -1,7 +1,7 @@
 import type { BaseHost, CreateHost, ProxyHostALPN, ProxyHostFingerprint } from '@/shared/api/generated'
 import { mapHostFragmentSettingsForForm, mapHostTransportSettingsForApi, type HostFormValues } from './host-form'
 import { muxFromHost, muxToApi } from './host-mux-codec'
-import { transportForForm, transportForOrder } from './host-transport-codec'
+import { transportForForm } from './host-transport-codec'
 
 function editableList<T>(value: T | T[] | null | undefined): T[] {
   if (Array.isArray(value)) return value
@@ -181,55 +181,4 @@ export function hostToPayload(formData: HostFormValues, data: readonly BaseHost[
     fragment_settings: fragmentsForApi(formData.fragment_settings),
     noise_settings: noiseForApi(formData.noise_settings),
   }
-}
-
-function orderingDestination(host: BaseHost) {
-  return {
-    id: host.id,
-    remark: host.remark || '',
-    address: host.address || [],
-    port: host.port,
-    inbound_tag: host.inbound_tag || '',
-    status: host.status || [],
-    host: host.host || [],
-    sni: host.sni || [],
-    path: host.path || '',
-  }
-}
-
-function orderingSecurity(host: BaseHost) {
-  return {
-    security: host.security || 'inbound_default',
-    alpn: host.alpn || [],
-    fingerprint: host.fingerprint || '',
-    allowinsecure: host.allowinsecure || false,
-    is_disabled: host.is_disabled || false,
-    random_user_agent: host.random_user_agent || false,
-    use_sni_as_host: host.use_sni_as_host || false,
-    vless_route: host.vless_route || undefined,
-  } satisfies Partial<CreateHost>
-}
-
-function orderedHost(host: BaseHost, index: number): CreateHost {
-  return {
-    ...orderingDestination(host),
-    ...orderingSecurity(host),
-    priority: index, // New priority based on position
-    ech: host.ech,
-    pinned_peer_cert_sha256: host.pinned_peer_cert_sha256 || undefined,
-    verify_peer_cert_by_name: host.verify_peer_cert_by_name || undefined,
-    subscription_templates: host.subscription_templates ?? undefined,
-    fragment_settings: host.fragment_settings,
-    noise_settings: host.noise_settings,
-    mux_settings: muxFromHost<undefined>(host.mux_settings, undefined),
-    transport_settings: transportForOrder(host.transport_settings),
-    wireguard_overrides: host.wireguard_overrides ?? undefined,
-    http_headers: host.http_headers || {},
-    final_mask_settings: host.final_mask_settings ?? undefined,
-    cipher_suites: host.cipher_suites ?? undefined,
-  }
-}
-
-export function hostsInOrder(updatedHosts: readonly BaseHost[]): CreateHost[] {
-  return updatedHosts.map(orderedHost)
 }

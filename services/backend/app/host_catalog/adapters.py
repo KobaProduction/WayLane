@@ -6,6 +6,7 @@ from sqlalchemy import delete, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.db import AsyncSession
+from app.db.base import begin_immediate_if_sqlite
 from app.db.crud.client_template import get_client_template_by_id
 from app.db.crud.host import (
     create_host,
@@ -327,3 +328,20 @@ class SqlHostBalancerStore:
 
     async def rollback(self) -> None:
         await self.db.rollback()
+
+
+class SqlHostPriorityOrder:
+    def __init__(self, db: AsyncSession) -> None:
+        self.db = db
+        self.rows: dict[int, ProxyHost] = {}
+
+    async def lock_priorities(self) -> dict[int, int]:
+        await begin_immediate_if_sqlite(self.db)
+        statement = select(ProxyHost).order_by(ProxyHost.id).with_for_update().execution_options(populate_existing=True)
+        self.rows = {host.id: host for host in (await self.db.scalars(statement)).all()}
+        return {host.id: host.priority for host in self.rows.values()}
+
+    async def save_priorities(self, changes: dict[int, int]) -> None:
+        for host_id, priority in changes.items():
+            self.rows[host_id].priority = priority
+        await self.db.commit()

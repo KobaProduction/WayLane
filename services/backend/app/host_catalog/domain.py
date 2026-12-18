@@ -114,3 +114,7 @@ class HostStillReferenced(Exception):
 
 def download_dependents(hosts: list[HostEntry], deleted_ids: set[int]) -> list[HostEntry]:
     return [host for host in hosts if host.id not in deleted_ids and host.download_host_id in deleted_ids]
+
+
+class HostOrderConflict(Exception):
+    """The visible host order changed while the operator was preparing an edit."""

@@ -10,6 +10,8 @@ export interface ProductSubscription {
   group_ids: number[]
   technical_status: string | null
   expire_at: string | null
+  used_traffic?: number | null
+  last_traffic_at?: string | null
   traffic_limit: number | null
   effective_device_limit: number | null
   device_tracking: boolean

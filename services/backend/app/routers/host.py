@@ -1,6 +1,8 @@
 from contextlib import asynccontextmanager
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.db import AsyncSession, get_db
 from app.host_catalog.adapters import (
@@ -8,17 +10,19 @@ from app.host_catalog.adapters import (
     RuntimeHostWrites,
     SqlHostDeletion,
     SqlHostEditing,
+    SqlHostPriorityOrder,
     SqlHostStatus,
     draft_from_input,
     read_host,
     read_hosts,
 )
-from app.host_catalog.application import HostDeletion, HostEditing, HostStatusChanges
+from app.host_catalog.application import HostDeletion, HostEditing, HostStatusChanges, change_host_order
 from app.host_catalog.domain import (
     DownloadHostMissing,
     EmptyHostSelection,
     HostEditRejected,
     HostMissing,
+    HostOrderConflict,
     HostStillReferenced,
     HostTemplateMissing,
 )
@@ -38,7 +42,11 @@ async def _host_request(db: AsyncSession):
     try:
         yield
     except HostMissing as exc:
+        await db.rollback()
         raise HTTPException(404, "Host not found") from exc
+    except HostOrderConflict as exc:
+        await db.rollback()
+        raise HTTPException(409, "Host order changed; refresh the host catalog") from exc
     except HostTemplateMissing as exc:
         raise HTTPException(404, "Client template not found") from exc
     except EmptyHostSelection as exc:
@@ -171,6 +179,33 @@ async def modify_hosts(
     async with _host_request(db):
         await editor.modify_batch(drafts)
     return effects.batch_views()
+
+
+class PrioritySnapshot(BaseModel):
+    id: Annotated[int, Field(gt=0)]
+    priority: int
+    model_config = ConfigDict(extra="forbid")
+
+
+class HostPriorityRequest(BaseModel):
+    expected: list[PrioritySnapshot] = Field(min_length=1, max_length=1000)
+    ordered: list[Annotated[int, Field(gt=0)]] = Field(min_length=1, max_length=1000)
+    model_config = ConfigDict(extra="forbid")
+
+
+@router.post("s/order", status_code=status.HTTP_204_NO_CONTENT, responses={409: responses._409})
+async def reorder_hosts(
+    request: HostPriorityRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: AdminDetails = Depends(require_permission("hosts", "update")),
+):
+    expected = {item.id: item.priority for item in request.expected}
+    if len(expected) != len(request.expected):
+        raise HTTPException(400, "Duplicate host IDs")
+    store = SqlHostPriorityOrder(db)
+    effects = RuntimeHostWrites(db, admin.username, store.rows.__getitem__)
+    async with _host_request(db):
+        await change_host_order(store, effects, expected, request.ordered)
 
 
 @router.post(

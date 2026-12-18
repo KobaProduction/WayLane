@@ -2,8 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import type { TFunction } from 'i18next'
-import { hostStatusPayload } from '@/entities/host'
-import { type BaseHost, modifyHost, removeHost } from '@/shared/api/generated'
+import { bulkDisableHosts, bulkEnableHosts, type BaseHost, removeHost } from '@/shared/api/generated'
 
 interface HostMenuOptions {
   host: BaseHost
@@ -31,7 +30,8 @@ function bindToggleStatus({ host, canUpdate, onDataChanged }: HostMenuOptions, t
   return async () => {
     if (!canUpdate || !host.id) return
     try {
-      await modifyHost(host.id, hostStatusPayload(host))
+      const change = host.is_disabled ? bulkEnableHosts : bulkDisableHosts
+      await change({ ids: [host.id] })
       notifyStatusChanged(host, t)
       onDataChanged?.()
     } catch {
