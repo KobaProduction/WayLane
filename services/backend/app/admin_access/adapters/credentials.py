@@ -2,8 +2,9 @@
 from collections.abc import Awaitable, Callable, Mapping
 from uuid import UUID
 
+from app.admin_access.adapters.principal_metrics import PrincipalMetrics, project_principal
 from app.db import AsyncSession
-from app.db.crud.admin import build_admin_details, get_admin
+from app.db.crud.admin import get_admin
 from app.db.models import Admin, APIKey
 from app.models.admin import AdminDetails, AdminRoleData, AdminStatus, AdminValidationResult, verify_password
 from app.models.admin_role import RolePermissions
@@ -55,7 +56,7 @@ class SQLKeyAdmission:
         *,
         prefix: str,
         key_lookup: Callable[[AsyncSession, str], Awaitable[APIKey | None]],
-        metrics: Callable[[AsyncSession, int], Awaitable[tuple[int, int]]] | None,
+        metrics: Callable[[AsyncSession, int], Awaitable[PrincipalMetrics]] | None,
     ):
         self.db = db
         self._raw_key = raw_key
@@ -79,10 +80,8 @@ class SQLKeyAdmission:
 
     async def principal(self, key: APIKey) -> AdminDetails:
         admin = key.admin
-        if self.metrics is not None:
-            total, archived = await self.metrics(self.db, admin.id)
-            return build_admin_details(admin, total_users=total, reseted_usage=archived)
-        return build_admin_details(admin)
+        metrics = await self.metrics(self.db, admin.id) if self.metrics is not None else None
+        return project_principal(admin, metrics)
 
     def inherits_grants(self, key: APIKey) -> bool:
         return key.inherit_permissions

@@ -3,9 +3,9 @@ from datetime import UTC
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
-from sqlalchemy import func, select
 
 from app.admin_access.adapters.credentials import SQLKeyAdmission, SQLLoginAdmission
+from app.admin_access.adapters.principal_metrics import read_principal_metrics
 from app.admin_access.adapters.session_tokens import get_admin_payload, get_admin_token_binding
 from app.admin_access.adapters.sessions import SQLSessionDirectory
 from app.admin_access.application.sessions import resolve_api_key, resolve_credentials, resolve_session, validate_login
@@ -21,7 +21,7 @@ from app.admin_access.domain.sessions import (
 from app.credential_material.adapters.signing_key import get_secret_key
 from app.db import AsyncSession, get_db
 from app.db.crud.api_key import API_KEY_PREFIX, get_api_key_by_raw_key
-from app.db.models import Admin, AdminUsageLogs, Subscription
+from app.db.models import Admin
 from app.models.admin import AdminDetails, AdminRoleData, AdminValidationResult
 from app.models.admin_role import RoleAccess, RoleFeatures, RoleLimits, RolePermissions
 from app.operation.permissions import PermissionDenied, enforce_permission, is_scope_all
@@ -78,20 +78,6 @@ def _extract_api_key(request: Request) -> str | None:
     return None
 
 
-async def _build_admin_metrics(db: AsyncSession, admin_id: int) -> tuple[int, int]:
-    total_users = (
-        await db.execute(select(func.count(Subscription.uuid)).where(Subscription.admin_id == admin_id))
-    ).scalar() or 0
-    reseted_usage = (
-        await db.execute(
-            select(func.coalesce(func.sum(AdminUsageLogs.used_traffic_at_reset), 0)).where(
-                AdminUsageLogs.admin_id == admin_id
-            )
-        )
-    ).scalar() or 0
-    return int(total_users), int(reseted_usage)
-
-
 async def get_admin_from_api_key(db: AsyncSession, raw_key: str, *, with_metrics: bool = False) -> AdminDetails | None:
     return await _get_admin_from_api_key_internal(db, raw_key, with_metrics=with_metrics)
 
@@ -105,7 +91,7 @@ async def _get_admin_from_api_key_internal(
         raw_key,
         prefix=API_KEY_PREFIX,
         key_lookup=get_api_key_by_raw_key,
-        metrics=_build_admin_metrics if with_metrics else None,
+        metrics=read_principal_metrics if with_metrics else None,
     )
     return await resolve_api_key(admission)
 
