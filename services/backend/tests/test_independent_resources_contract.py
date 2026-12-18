@@ -4,6 +4,7 @@ These checks verify SOURCE only; actual Coolify parsing, Shared variable
 resolution, network membership and live resource isolation require acceptance.
 """
 
+import re
 from pathlib import Path
 
 import yaml
@@ -74,7 +75,14 @@ def test_frontend_same_origin_api_and_node_wss_proxy():
     assert "location /api/" in conf
     assert "resolver 127.0.0.11 valid=10s" in conf
     assert "set $waylane_api_upstream waylane-api:8000;" in conf
-    assert conf.count("proxy_pass http://$waylane_api_upstream;") == 3
+    locations = re.findall(r"^    location ([^\n{]+) \{\n(.*?)^    \}", conf, re.MULTILINE | re.DOTALL)
+    proxied = {location: body for location, body in locations if "proxy_pass " in body}
+    mcp = r"~ ^/(?:mcp|\.well-known/oauth-protected-resource/mcp)$"
+    assert set(proxied) == {"= /api/node-control/control/ws", "/api/", "/sub/", mcp}
+    assert conf.count("proxy_pass ") == len(proxied)
+    assert all("proxy_pass http://$waylane_api_upstream;" in body for body in proxied.values())
+    assert "access_log off;" in proxied[mcp]
+    assert 'add_header Cache-Control "no-store" always;' in proxied[mcp]
     ws = conf.split("location = /api/node-control/control/ws {", 1)[1].split("location /api/", 1)[0]
     assert "proxy_set_header Upgrade $http_upgrade;" in ws
     assert 'proxy_set_header Connection "upgrade";' in ws

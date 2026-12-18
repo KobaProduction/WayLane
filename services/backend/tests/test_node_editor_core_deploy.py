@@ -179,20 +179,20 @@ def test_bound_preset_secret_only_goes_to_agent_payload(tmp_path, monkeypatch):
 
 
 def test_proxy_exposure_fails_closed_without_credentials():
-    from app.routers.node_xray_resources import validate_local_proxy_exposure
+    from app.xray_resources.domain import validate_editor_core
     safe = local_socks()
-    validate_local_proxy_exposure(safe)
+    validate_editor_core(safe)
     public = json.loads(json.dumps(safe))
     public["inbounds"][0]["listen"] = "0.0.0.0"
     with pytest.raises(ValueError, match="public unauthenticated"):
-        validate_local_proxy_exposure({**public, "inbounds": [
+        validate_editor_core({**public, "inbounds": [
             {**public["inbounds"][0], "settings": {"auth": "noauth"}}
         ]})
-    validate_local_proxy_exposure(public)
+    validate_editor_core(public)
     public["inbounds"][0].pop("listen")
     public["inbounds"][0]["settings"].pop("accounts")
     with pytest.raises(ValueError, match="public unauthenticated"):
-        validate_local_proxy_exposure(public)
+        validate_editor_core(public)
 
 
 def test_assigned_profile_cannot_be_deleted_without_reassigning(tmp_path, monkeypatch):
