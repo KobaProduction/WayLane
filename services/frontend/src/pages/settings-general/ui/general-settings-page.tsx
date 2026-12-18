@@ -178,7 +178,7 @@ export default function General() {
     return (
       <div className="flex min-h-[400px] items-center justify-center p-4 sm:py-6 lg:py-8">
         <div className="space-y-3 text-center">
-          <div className="text-lg text-red-500">⚠️</div>
+          <div aria-hidden="true" className="text-lg text-red-500">⚠️</div>
           <p className="text-sm text-red-500">{t('settings.general.loadFailed')}</p>
         </div>
       </div>
@@ -198,13 +198,10 @@ export default function General() {
 
           <div className="flex flex-wrap items-center justify-between gap-3 py-3">
             <div>
-              <h3 className="text-base font-semibold">Управление автономными Node</h3>
-              <p className="text-muted-foreground text-sm">
-                Перезапуск, конфигурация Xray и состояние WSS управляются отдельно для каждой Node.
-                Глобальная команда PasarGuard для принудительного переподключения всех серверов удалена.
-              </p>
+              <h3 className="text-base font-semibold">{t('settings.general.nodeManagement.title')}</h3>
+              <p className="text-muted-foreground text-sm">{t('settings.general.nodeManagement.description')}</p>
             </div>
-            <Link className="rounded border px-4 py-2 text-sm underline" to="/nodes">Открыть Node Registry</Link>
+            <Link className="rounded border px-4 py-2 text-sm underline" to="/nodes">{t('settings.general.nodeManagement.openRegistry')}</Link>
           </div>
 
           <SubscriptionFormActions onCancel={handleCancel} isSaving={isSaving} className="mt-auto sm:mt-auto" />

@@ -8,7 +8,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const namespaces = new Set(['subscriptionsTable', 'subscriptionOperator', 'subscriptionBrowse', 'catalogFeedback', 'managementReview', 'groupCatalog', 'hostBalancer', 'trafficHistory', 'listControls', 'draftExit', 'adminRoles', 'workersHealth'])
 const nestedNamespaces = ['nodes.infrastructure']
 const languages = ['en', 'ru', 'fa', 'zh']
-const adminPath = /^src\/(?:widgets\/admins-table|features\/admins|pages\/admins)\//
+const operatorCopyPath = /^src\/(?:widgets\/admins-table|features\/(?:admins|register-node)|pages\/(?:admins|settings-general))\//
 const sourceKey = /^[\w-]+(?:\.[\w-]+)*$/
 
 function* sources(directory) {
@@ -27,7 +27,7 @@ export function codeKeys(path, code) {
     if (ts.isStringLiteralLike(node) && sourceKey.test(node.text)) {
       const first = node.text.split('.')[0]
       if ((node.text.includes('.') && namespaces.has(first)) || nestedNamespaces.some(prefix => node.text.startsWith(prefix + '.'))) keys.add(node.text)
-      if (adminPath.test(path) && ts.isCallExpression(node.parent) &&
+      if (operatorCopyPath.test(path) && ts.isCallExpression(node.parent) &&
           node.parent.arguments[0] === node && /(?:^|\.)t$/.test(node.parent.expression.getText(file))) keys.add(node.text)
     }
     ts.forEachChild(node, visit)

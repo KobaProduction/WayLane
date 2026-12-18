@@ -5414,7 +5414,7 @@
   "nodes.autoApproveNote": "Automatically approve servers with this token (trusted environments only).",
   "nodes.createInvitation": "Create invitation",
   "nodes.classicSetupExplanation": "Generate a dedicated server token. Save it before closing this dialog and use it when installing the agent.",
-  "nodes.createClassic": "Create Classic node",
+  "nodes.createClassic": "Create node with a dedicated token",
   "nodes.tokenReady": "Token created",
   "nodes.copyToken": "Copy",
   "nodes.tokenOnceWarning": "This token is shown only once. After closing the dialog it cannot be retrieved again. Keep it in a secure location.",
@@ -5496,7 +5496,7 @@
   "nodes.tokens.description": "Discovery invitations and shared GitHub Container Registry access",
   "nodes.tokens.discoveryTitle": "Discovery tokens",
   "nodes.tokens.discoveryDescription": "Issue invitations, control automatic approval, and disable old tokens. The secret is shown only once on creation or rotation.",
-  "nodes.tokens.discoverySetupHint": "Discovery invitations are managed in the Tokens tab. Create one, copy its value and supply it when installing a new Discovery Node.",
+  "nodes.tokens.discoverySetupHint": "Create an invitation in the Tokens tab, copy its value and use it when installing the new node.",
   "nodes.tokens.openTab": "Open Tokens",
   "nodes.tokens.lifetime": "Invitation validity",
   "nodes.tokens.noExpiry": "No expiry",
@@ -5553,5 +5553,11 @@
     "discard": "Discard changes",
     "savingTitle": "Template is saving",
     "savingDescription": "Wait until saving finishes before leaving the editor."
-  }
+  },
+  "nodes.discoveryModeTitle": "Invitation-based registration",
+  "nodes.classicModeTitle": "Registration with a dedicated token",
+  "nodes.onboardingNodeId": "Node ID: {{uuid}}",
+  "settings.general.nodeManagement.title": "Autonomous nodes",
+  "settings.general.nodeManagement.description": "Manage restarts, Xray configuration and the WSS connection for each node separately. There is no global command to reconnect all servers.",
+  "settings.general.nodeManagement.openRegistry": "Open node registry"
 }

@@ -90,16 +90,16 @@ function registrationResponse(route, registration, path) {
   return route.fulfill({ json: {} })
 }
 
-async function fixture(admin, { capabilityStatus = 200, failManagementAsset = false, approvalReceipt, blaze, settings, registration } = {}) {
+async function fixture(admin, { capabilityStatus = 200, failManagementAsset = false, approvalReceipt, blaze, settings, registration, language = 'en' } = {}) {
   const page = await browser.newPage({ locale: 'en-US', serviceWorkers: 'block' })
   page.setDefaultTimeout(20000)
   const reads = new Set()
   const assets = new Set()
   const documents = { count: 0 }
-  await page.addInitScript(value => {
-    localStorage.setItem('token', value)
-    localStorage.setItem('i18nextLng', 'en')
-  }, token)
+  await page.addInitScript(({ sessionToken, locale }) => {
+    localStorage.setItem('token', sessionToken)
+    localStorage.setItem('i18nextLng', locale)
+  }, { sessionToken: token, locale: language })
   await page.routeWebSocket('**/*', socket => socket.close())
   await page.route('**/*', route => {
     const req = route.request()
@@ -282,7 +282,7 @@ async function openNodeOnboarding(page, classic = true) {
   await page.getByRole('button', { name: title('nodes.addNode'), exact: true }).first().click()
   const dialog = page.getByRole('dialog', { name: title('nodes.onboardingTitle'), exact: true })
   await dialog.waitFor()
-  if (classic) await dialog.getByRole('button', { name: /^Classic/ }).click()
+  if (classic) await dialog.getByRole('button').filter({ hasText: title('nodes.classicModeTitle') }).click()
   return dialog
 }
 
@@ -304,7 +304,7 @@ async function delayedNodeRegistration() {
   const receipt = dialog.locator('#node-onboarding-token')
   await receipt.waitFor()
   assert.equal(await receipt.inputValue(), registrationToken)
-  await dialog.getByText('UUID: ' + registrationId, { exact: true }).waitFor()
+  await dialog.getByText(title('nodes.onboardingNodeId').replace('{{uuid}}', registrationId), { exact: true }).waitFor()
   page.once('dialog', dialog => dialog.dismiss())
   await page.keyboard.press('Escape')
   assert.equal(await receipt.inputValue(), registrationToken)
@@ -315,8 +315,8 @@ async function delayedNodeRegistration() {
   await inventory.waitFor()
   assert.equal(await inventory.getAttribute('href'), '#/nodes/registry/' + registrationId)
   const reopened = await openNodeOnboarding(page, false)
-  assert.equal(await reopened.getByRole('button', { name: /^Discovery/ }).getAttribute('aria-pressed'), 'true')
-  await reopened.getByRole('button', { name: /^Classic/ }).click()
+  assert.equal(await reopened.getByRole('button').filter({ hasText: title('nodes.discoveryModeTitle') }).getAttribute('aria-pressed'), 'true')
+  await reopened.getByRole('button').filter({ hasText: title('nodes.classicModeTitle') }).click()
   assert.equal(await reopened.locator('#node-onboarding-token').count(), 0, 'new dialog must not retain one-time receipts')
   assert.equal(registration.postCount, 1)
   await page.close()
@@ -342,6 +342,38 @@ async function lateNodeReceiptAfterNavigation() {
   await page.close()
 }
 
+
+async function localizedOnboardingAndSettings() {
+  for (const language of ['en', 'ru', 'fa', 'zh']) {
+    const dictionary = JSON.parse(await readFile(new URL('../public/statics/locales/' + language + '.json', import.meta.url), 'utf8'))
+    const text = key => {
+      const value = dictionary[key] ?? key.split('.').reduce((entry, part) => entry?.[part], dictionary)
+      assert.ok(value, language + ': ' + key)
+      return value
+    }
+    const registration = registrationFixture()
+    registration.respond.resolve()
+    const { page } = await fixture(owner, { registration, language, settings: {
+      draft: { default_method: 'aes-256-gcm', on_hold_timeout_action: 'activate' }, reads: 0, writes: [],
+    } })
+    await page.goto(app('/settings/general'))
+    await page.getByRole('heading', { name: text('settings.general.nodeManagement.title'), exact: true }).waitFor()
+    await page.getByText(text('settings.general.nodeManagement.description'), { exact: true }).waitFor()
+    await page.getByRole('link', { name: text('settings.general.nodeManagement.openRegistry'), exact: true }).click()
+    await page.getByRole('button', { name: text('nodes.addNode'), exact: true }).first().click()
+    const dialog = page.getByRole('dialog', { name: text('nodes.onboardingTitle'), exact: true })
+    await dialog.getByText(text('nodes.discoveryModeTitle'), { exact: true }).waitFor()
+    await dialog.getByText(text('nodes.tokens.discoverySetupHint'), { exact: true }).waitFor()
+    await dialog.getByText(text('nodes.classicModeTitle'), { exact: true }).click()
+    await dialog.getByRole('button', { name: text('nodes.createClassic'), exact: true }).click()
+    await dialog.getByText(text('nodes.onboardingNodeId').replace('{{uuid}}', registrationId), { exact: true }).waitFor()
+    await dialog.getByText(text('nodes.tokenOnceWarning'), { exact: true }).waitFor()
+    assert.equal(await dialog.locator('#node-onboarding-token').inputValue(), registrationToken)
+    assert.equal(registration.postCount, 1)
+    await page.close()
+  }
+}
+
 async function singleChunkRecovery() {
   const { page, documents } = await fixture(owner, { failManagementAsset: true })
   await page.goto(app('/nodes/cores/approvals'))
@@ -363,8 +395,9 @@ try {
   await savedSettingsWithUnconfirmedRefresh()
   await delayedNodeRegistration()
   await lateNodeReceiptAfterNavigation()
+  await localizedOnboardingAndSettings()
   await singleChunkRecovery()
-  console.log('PASS production SPA: lazy editor, mounted route guard, current-session 401 vs 403, one-shot approval receipt, BlazeCore two-tab conflict, saved settings readback, one-shot node registration, one stale-chunk reload')
+  console.log('PASS production SPA: lazy editor, mounted route guard, current-session 401 vs 403, one-shot approval receipt, BlazeCore two-tab conflict, saved settings readback, one-shot node registration, four operator locales, one stale-chunk reload')
 } finally {
   await browser?.close()
   await new Promise((resolve, reject) => server.httpServer.close(error => error ? reject(error) : resolve()))

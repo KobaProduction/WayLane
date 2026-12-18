@@ -28,3 +28,21 @@ test('administrator role messages are checked even when resolved dynamically', a
   delete dictionaries.fa.adminRoles.limitedBehavior.disconnectUsersWhenDisabled.title
   assert.deepEqual((await inspectLocales(dictionaries, [])).broken, ['fa: ' + roleKey])
 })
+
+test('onboarding and general settings do not fall back to another locale', async () => {
+  const onboarding = 'nodes.onboardingNodeId'
+  const settings = 'settings.general.nodeManagement.openRegistry'
+  const dialog = `{t('${onboarding}', { uuid: node.node_uuid })}`
+  const general = `{t('${settings}')}`
+  assert.deepEqual([...codeKeys('src/features/register-node/ui/node-onboarding-dialog.tsx', dialog)], [onboarding])
+  assert.deepEqual([...codeKeys('src/pages/settings-general/ui/general-settings-page.tsx', general)], [settings])
+  const dictionaries = Object.fromEntries(['ru', 'en', 'fa', 'zh'].map(lng => [lng, {
+    [onboarding]: 'Node ID: {{uuid}}',
+    [settings]: 'Node registry',
+  }]))
+  delete dictionaries.fa[onboarding]
+  delete dictionaries.zh[settings]
+  assert.deepEqual((await inspectLocales(dictionaries, [onboarding, settings])).broken, [
+    'fa: ' + onboarding, 'zh: ' + settings,
+  ])
+})

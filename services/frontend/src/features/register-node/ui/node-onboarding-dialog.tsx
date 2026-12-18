@@ -24,7 +24,7 @@ function OneTimeNodeToken({ direct, copy }: { direct: DirectToken; copy: () => v
   return (
     <div className="space-y-3 rounded-lg border border-primary/30 bg-primary/5 p-4" role="status">
       <p className="flex items-center gap-2 text-sm font-medium"><CheckCircle2 className="h-4 w-4" />{t('nodes.tokenReady')}</p>
-      <p className="break-all text-xs text-muted-foreground">UUID: {direct.node_uuid}</p>
+      <p className="break-all text-xs text-muted-foreground">{t('nodes.onboardingNodeId', { uuid: direct.node_uuid })}</p>
       <Label htmlFor="node-onboarding-token">NODE_TOKEN</Label>
       <div className="flex flex-col gap-2 sm:flex-row">
         <Input id="node-onboarding-token" value={direct.node_token} readOnly autoComplete="off"
@@ -106,14 +106,14 @@ export default function NodeOnboardingDialog({ open, onOpenChange, onCreated }: 
             className={`flex min-h-24 items-start gap-3 rounded-lg border p-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-primary ${mode === 'discovery' ? 'border-primary bg-primary/5' : 'hover:bg-muted/40'}`}
             onClick={() => { if (direct && !window.confirm(t('nodes.discardTokenConfirm'))) return; setMode('discovery'); setDirect(null) }}>
             <RadioTower className="mt-0.5 h-5 w-5 shrink-0" aria-hidden />
-            <span><strong className="block text-sm">Discovery</strong>
+            <span><strong className="block text-sm">{t('nodes.discoveryModeTitle')}</strong>
               <span className="text-muted-foreground mt-1 block text-xs">{t('nodes.discoveryModeDescription')}</span></span>
           </button>
           <button type="button" disabled={busy} aria-pressed={mode === 'classic'}
             className={`flex min-h-24 items-start gap-3 rounded-lg border p-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-primary ${mode === 'classic' ? 'border-primary bg-primary/5' : 'hover:bg-muted/40'}`}
             onClick={() => setMode('classic')}>
             <Server className="mt-0.5 h-5 w-5 shrink-0" aria-hidden />
-            <span><strong className="block text-sm">Classic</strong>
+            <span><strong className="block text-sm">{t('nodes.classicModeTitle')}</strong>
               <span className="text-muted-foreground mt-1 block text-xs">{t('nodes.classicModeDescription')}</span></span>
           </button>
         </div>

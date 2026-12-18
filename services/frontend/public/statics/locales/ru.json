@@ -5378,7 +5378,7 @@
   "nodes.autoApproveNote": "Подтверждать серверы с этим токеном автоматически (используйте только в доверенной среде).",
   "nodes.createInvitation": "Создать приглашение",
   "nodes.classicSetupExplanation": "Получите индивидуальный токен сервера. Сохраните его до закрытия окна и задайте при установке агента.",
-  "nodes.createClassic": "Создать Classic-узел",
+  "nodes.createClassic": "Создать узел с индивидуальным токеном",
   "nodes.tokenReady": "Токен создан",
   "nodes.copyToken": "Копировать",
   "nodes.tokenOnceWarning": "Токен показывается только сейчас. После закрытия окна получить его снова нельзя. Сохраните его в защищённом месте.",
@@ -5460,7 +5460,7 @@
   "nodes.tokens.description": "Discovery-приглашения и общий доступ к GitHub Container Registry",
   "nodes.tokens.discoveryTitle": "Discovery-токены",
   "nodes.tokens.discoveryDescription": "Выпускайте приглашения для новых нод, управляйте автоподтверждением и отключайте старые токены. Токен доступен только при создании или ротации.",
-  "nodes.tokens.discoverySetupHint": "Приглашения создаются во вкладке «Токены». Выпустите токен, скопируйте его и укажите при установке новой Discovery-ноды.",
+  "nodes.tokens.discoverySetupHint": "Создайте приглашение во вкладке «Токены», скопируйте его значение и укажите при установке нового узла.",
   "nodes.tokens.openTab": "Перейти к токенам",
   "nodes.tokens.lifetime": "Срок действия приглашения",
   "nodes.tokens.noExpiry": "Без срока действия",
@@ -5517,5 +5517,12 @@
     "discard": "Отклонить изменения",
     "savingTitle": "Шаблон сохраняется",
     "savingDescription": "Дождитесь окончания сохранения, прежде чем выйти из редактора."
-  }
+  },
+  "nodes.discoveryModeTitle": "Подключение по приглашению",
+  "nodes.classicModeTitle": "Подключение с индивидуальным токеном",
+  "nodes.onboardingNodeId": "Идентификатор узла: {{uuid}}",
+  "settings.general.loadFailed": "Не удалось загрузить общие настройки.",
+  "settings.general.nodeManagement.title": "Автономные узлы",
+  "settings.general.nodeManagement.description": "Перезапуск, конфигурация Xray и состояние соединения WSS управляются отдельно для каждого узла. Общей команды переподключения всех серверов нет.",
+  "settings.general.nodeManagement.openRegistry": "Открыть список узлов"
 }
