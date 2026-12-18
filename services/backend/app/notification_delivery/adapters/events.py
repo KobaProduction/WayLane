@@ -167,7 +167,8 @@ async def admin_usage_limit_reached(admin, usage_percentage, threshold):
     await _publish("admin", "usage_limit_warning", lambda: _emit("admin.usage_limit_warning", "admin", getattr(admin, "id", None), None))
 
 
-async def admin_login(username, password, client_ip, success):
+async def admin_login(username: str) -> None:
+    """Keep the username as the deduplication key; no credential data is accepted."""
     await _publish("admin", "login", lambda: _emit("admin.login", "admin", None, None))
 
 

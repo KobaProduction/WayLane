@@ -10,7 +10,7 @@ from httpx import ASGITransport, AsyncClient
 from app.admin_access.application.sessions import issue_password_token
 from app.admin_access.domain.sessions import DisabledAccount, PasswordRejected
 from app.models.admin import AdminStatus, AdminValidationResult
-from app.routers import admin
+from app.routers import admin, authentication
 
 
 class _TokenPort:
@@ -96,7 +96,6 @@ async def test_password_route_keeps_exact_status_audit_and_credential_binding(mo
     monkeypatch.setattr(admin, "validate_admin", validate)
     monkeypatch.setattr(admin.notification, "admin_login", audit)
     monkeypatch.setattr(admin, "create_admin_token", signer)
-    monkeypatch.setattr(admin, "get_client_ip", lambda _request: "192.0.2.4")
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.post("/api/admin/token", data={"username": "submitted", "password": "test-proof"})
@@ -105,13 +104,23 @@ async def test_password_route_keeps_exact_status_audit_and_credential_binding(mo
     if http_status == 200:
         assert response.json()["access_token"] == "signed"
         signer.assert_awaited_once_with(9, "canonical", "synthetic-binding")
-        audit.assert_called_once_with("canonical", "", "192.0.2.4", True)
+        audit.assert_called_once_with("canonical")
     elif http_status in (401, 403):
         assert response.json() == {"detail": detail}
         assert response.headers["WWW-Authenticate"] == "Bearer"
-        audit.assert_called_once_with("submitted", "test-proof", "192.0.2.4", False)
+        audit.assert_called_once_with("submitted")
         signer.assert_not_called()
     else:
         assert response.json() == {"detail": detail}
         audit.assert_not_called()
         signer.assert_not_called()
+
+
+@pytest.mark.parametrize("debug", [False, True])
+def test_environment_admin_resolution_uses_same_debug_policy(monkeypatch, debug):
+    settings = SimpleNamespace(sudoers={"fixture-admin": "fixture-value"})
+    monkeypatch.setattr(authentication, "auth_settings", settings)
+    monkeypatch.setattr(authentication, "runtime_settings", SimpleNamespace(debug=debug))
+    identity = authentication._environment_identity("fixture-admin")
+    assert (identity is not None) == authentication._environment_admin_enabled() == debug
+    assert authentication._environment_identity("unconfigured") is None

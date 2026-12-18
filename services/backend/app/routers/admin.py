@@ -1,7 +1,7 @@
 import asyncio
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 
 from app.admin_access.adapters.directory_service import AdminOperation
@@ -28,7 +28,6 @@ from app.models.admin import (
 from app.models.stats import SubscriptionUsageStatsList
 from app.notification_delivery.adapters import events as notification
 from app.operator_context.adapters import BaseOperation, OperatorType
-from app.routers.dependencies.request_context import get_client_ip
 from app.subscription.adapters.management import SubscriptionManagementOperation
 from app.utils import responses
 
@@ -45,10 +44,9 @@ admin_operator = AdminOperation(BaseOperation(OperatorType.API), lambda: Subscri
 
 
 class _PasswordTokenIssue:
-    def __init__(self, request: Request, credentials: OAuth2PasswordRequestForm, db: AsyncSession):
+    def __init__(self, credentials: OAuth2PasswordRequestForm, db: AsyncSession):
         self._credentials = credentials
         self._db = db
-        self._client_ip = get_client_ip(request)
 
     async def verify_credentials(self) -> AdminValidationResult | None:
         return await validate_admin(self._db, self._credentials.username, self._credentials.password)
@@ -58,14 +56,10 @@ class _PasswordTokenIssue:
         return account.status == AdminStatus.disabled
 
     def audit_failure(self) -> None:
-        asyncio.create_task(
-            notification.admin_login(
-                self._credentials.username, self._credentials.password, self._client_ip, False
-            )
-        )
+        asyncio.create_task(notification.admin_login(self._credentials.username))
 
     def audit_success(self, account: AdminValidationResult) -> None:
-        asyncio.create_task(notification.admin_login(account.username, "", self._client_ip, True))
+        asyncio.create_task(notification.admin_login(account.username))
 
     @staticmethod
     async def issue(account: AdminValidationResult) -> str:
@@ -74,11 +68,11 @@ class _PasswordTokenIssue:
 
 @router.post("/token", response_model=Token, dependencies=[Depends(responses.prevent_credential_caching)])
 async def admin_token(
-    request: Request, form_data: OAuth2PasswordRequestForm = Depends(), db: AsyncSession = Depends(get_db)
+    form_data: OAuth2PasswordRequestForm = Depends(), db: AsyncSession = Depends(get_db),
 ):
     """Authenticate an admin and issue a token."""
     try:
-        token = await issue_password_token(_PasswordTokenIssue(request, form_data, db))
+        token = await issue_password_token(_PasswordTokenIssue(form_data, db))
     except PasswordRejected as error:
         raise HTTPException(401, str(error), headers={"WWW-Authenticate": "Bearer"}) from error
     except DisabledAccount as error:

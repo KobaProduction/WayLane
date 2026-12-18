@@ -110,8 +110,12 @@ async def _get_admin_from_api_key_internal(
     return await resolve_api_key(admission)
 
 
+def _environment_admin_enabled() -> bool:
+    return runtime_settings.debug
+
+
 def _environment_identity(username: str) -> AdminDetails | None:
-    if username in auth_settings.sudoers:
+    if _environment_admin_enabled() and username in auth_settings.sudoers:
         return AdminDetails(username=username, role=_ENV_ADMIN_ROLE)
     return None
 
@@ -272,7 +276,7 @@ async def require_owner(admin: AdminDetails = Depends(get_current)):
 async def validate_admin(db: AsyncSession, username: str, password: str) -> AdminValidationResult | None:
     """Validate admin credentials against the database, with env admin fallback."""
     admission = SQLLoginAdmission(
-        db, username, password, environment=lambda: auth_settings.sudoers, debug=lambda: runtime_settings.debug
+        db, username, password, environment=lambda: auth_settings.sudoers, debug=_environment_admin_enabled,
     )
     try:
         return await validate_login(admission)

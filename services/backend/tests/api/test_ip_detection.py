@@ -2,7 +2,7 @@ from fastapi import FastAPI, Request
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from app.middlewares import setup_middleware
-from app.routers.admin import get_client_ip
+from app.routers.dependencies.request_context import get_client_ip
 from config import server_settings
 from tests.api import client
 
