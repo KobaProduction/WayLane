@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
 import { RadioTower, Server, ShieldAlert, Copy, CheckCircle2 } from 'lucide-react'
@@ -46,34 +46,39 @@ export default function NodeOnboardingDialog({ open, onOpenChange, onCreated }: 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  useEffect(() => {
-    if (!open) setDirect(null)
-  }, [open])
+  const dialogSession = useRef(0)
+  const requestInFlight = useRef(false)
 
-  const changeOpen = (next: boolean) => {
-    if (!next && busy) return
-    if (!next && direct && !window.confirm(t('nodes.discardTokenConfirm'))) return
-    if (!next) {
+  useLayoutEffect(() => {
+    if (!open) {
       setDirect(null)
       setMode('discovery')
       setError('')
     }
+    return () => { dialogSession.current += 1 }
+  }, [open])
+
+  const changeOpen = (next: boolean) => {
+    if (!next && requestInFlight.current) return
+    if (!next && direct && !window.confirm(t('nodes.discardTokenConfirm'))) return
     onOpenChange(next)
   }
 
   const createClassic = async () => {
-    if (busy) return
+    if (requestInFlight.current || !open) return
+    const session = dialogSession.current
+    requestInFlight.current = true
     setBusy(true)
     setError('')
     try {
-      const reply = await $fetch<DirectToken>(
-        '/api/node-registry/classic', { method: 'POST' },
-      )
-      setDirect(reply)
-      toast.success(t('nodes.classicCreated'))
+      const reply = await $fetch<DirectToken>('/api/node-registry/classic', { method: 'POST', retry: 0 })
+      if (session === dialogSession.current) {
+        setDirect(reply)
+        toast.success(t('nodes.classicCreated'))
+      }
       onCreated()
-    } catch { setError(t('nodes.onboardingFailed')) }
-    finally { setBusy(false) }
+    } catch { if (session === dialogSession.current) setError(t('nodes.onboardingFailed')) }
+    finally { requestInFlight.current = false; setBusy(false) }
   }
 
   const goToTokens = () => {

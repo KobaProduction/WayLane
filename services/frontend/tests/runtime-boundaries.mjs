@@ -59,7 +59,38 @@ function blazeResponse(route, serverState, pathname) {
   return route.fulfill({ json: {} })
 }
 
-async function fixture(admin, { capabilityStatus = 200, failManagementAsset = false, approvalReceipt, blaze, settings } = {}) {
+const registrationId = '93b1f024-0e22-4367-8901-d4c2ed44f2bd'
+const registrationToken = 'synthetic-only-once-receipt'
+const registrationName = 'Synthetic freshly registered node'
+const registryPath = '/api/node-registry'
+
+function registrationFixture() {
+  const submitted = Promise.withResolvers()
+  const respond = Promise.withResolvers()
+  return { submitted, respond, postCount: 0, created: false }
+}
+
+function registrationResponse(route, registration, path) {
+  const method = route.request().method()
+  if (method === 'POST' && path === registryPath + '/classic') {
+    registration.postCount++
+    registration.submitted.resolve()
+    return registration.respond.promise.then(() => {
+      registration.created = true
+      return route.fulfill({ status: 201, json: { node_uuid: registrationId, node_token: registrationToken } })
+    })
+  }
+  if (method !== 'GET') return route.abort()
+  if (path === registryPath + '/nodes') return route.fulfill({ json: { nodes: registration.created ? [{
+    node_uuid: registrationId, display_name: registrationName, connection_mode: 'classic', status: 'approved',
+    capabilities: [], last_seen_at: null, reported_ipv4: null, reported_ipv6: null,
+  }] : [] } })
+  if (path === registryPath + '/analytics/summary') return route.fulfill({ json: { nodes: [], fresh_wss_nodes: 0 } })
+  if (path === registryPath + '/discovery-tokens') return route.fulfill({ json: { invitations: [] } })
+  return route.fulfill({ json: {} })
+}
+
+async function fixture(admin, { capabilityStatus = 200, failManagementAsset = false, approvalReceipt, blaze, settings, registration } = {}) {
   const page = await browser.newPage({ locale: 'en-US', serviceWorkers: 'block' })
   page.setDefaultTimeout(20000)
   const reads = new Set()
@@ -82,6 +113,7 @@ async function fixture(admin, { capabilityStatus = 200, failManagementAsset = fa
     }
     if (pathname === '/api/telemetry/browser' && req.method() === 'POST') return route.fulfill({ status: 204 })
     if (blaze && (pathname === blazePath || pathname.startsWith(blazePath + '/'))) return blazeResponse(route, blaze, pathname)
+    if (registration && pathname.startsWith(registryPath + '/')) return registrationResponse(route, registration, pathname)
     if (approvalReceipt && pathname === approvalPath + '/decision' && req.method() === 'POST') {
       approvalReceipt.sent.push(req.postDataJSON())
       approvalReceipt.confirmation = req.headers()['x-waylane-approval']
@@ -246,6 +278,70 @@ async function savedSettingsWithUnconfirmedRefresh() {
   await page.close()
 }
 
+async function openNodeOnboarding(page, classic = true) {
+  await page.getByRole('button', { name: title('nodes.addNode'), exact: true }).first().click()
+  const dialog = page.getByRole('dialog', { name: title('nodes.onboardingTitle'), exact: true })
+  await dialog.waitFor()
+  if (classic) await dialog.getByRole('button', { name: /^Classic/ }).click()
+  return dialog
+}
+
+async function delayedNodeRegistration() {
+  const registration = registrationFixture()
+  const { page } = await fixture(owner, { registration })
+  await page.goto(app('/nodes'))
+  const dialog = await openNodeOnboarding(page)
+  const create = dialog.getByRole('button', { name: title('nodes.createClassic'), exact: true })
+  await Promise.all([registration.submitted.promise, create.click()])
+  assert.equal(await create.isDisabled(), true)
+  assert.equal(await dialog.getByRole('button', { name: title('subscriptionAccess.ui.close'), exact: true }).count(), 0)
+  await page.keyboard.press('Escape')
+  await page.mouse.click(2, 2)
+  await dialog.waitFor()
+  assert.equal(registration.postCount, 1)
+  assert.equal(await dialog.locator('#node-onboarding-token').count(), 0)
+  registration.respond.resolve()
+  const receipt = dialog.locator('#node-onboarding-token')
+  await receipt.waitFor()
+  assert.equal(await receipt.inputValue(), registrationToken)
+  await dialog.getByText('UUID: ' + registrationId, { exact: true }).waitFor()
+  page.once('dialog', dialog => dialog.dismiss())
+  await page.keyboard.press('Escape')
+  assert.equal(await receipt.inputValue(), registrationToken)
+  page.once('dialog', dialog => dialog.accept())
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  const inventory = page.getByRole('link', { name: registrationName, exact: true })
+  await inventory.waitFor()
+  assert.equal(await inventory.getAttribute('href'), '#/nodes/registry/' + registrationId)
+  const reopened = await openNodeOnboarding(page, false)
+  assert.equal(await reopened.getByRole('button', { name: /^Discovery/ }).getAttribute('aria-pressed'), 'true')
+  await reopened.getByRole('button', { name: /^Classic/ }).click()
+  assert.equal(await reopened.locator('#node-onboarding-token').count(), 0, 'new dialog must not retain one-time receipts')
+  assert.equal(registration.postCount, 1)
+  await page.close()
+}
+
+async function lateNodeReceiptAfterNavigation() {
+  const registration = registrationFixture()
+  const { page } = await fixture(owner, { registration })
+  await page.goto(app('/nodes/tokens'))
+  await page.goto(app('/nodes'))
+  const dialog = await openNodeOnboarding(page)
+  await Promise.all([registration.submitted.promise, dialog.getByRole('button', { name: title('nodes.createClassic'), exact: true }).click()])
+  // Browser history can close a controlled dialog without asking it for permission.
+  await page.goBack()
+  await page.waitForURL(app('/nodes/tokens'))
+  await dialog.waitFor({ state: 'hidden' })
+  registration.respond.resolve()
+  await page.goto(app('/nodes'))
+  await page.getByRole('link', { name: registrationName, exact: true }).waitFor()
+  const reopened = await openNodeOnboarding(page)
+  assert.equal(await reopened.locator('#node-onboarding-token').count(), 0, 'response belongs to the closed flow, not this new one')
+  assert.equal(registration.postCount, 1)
+  await page.close()
+}
+
 async function singleChunkRecovery() {
   const { page, documents } = await fixture(owner, { failManagementAsset: true })
   await page.goto(app('/nodes/cores/approvals'))
@@ -265,8 +361,10 @@ try {
   await lostApprovalReceipt()
   await competingBlazeWriters()
   await savedSettingsWithUnconfirmedRefresh()
+  await delayedNodeRegistration()
+  await lateNodeReceiptAfterNavigation()
   await singleChunkRecovery()
-  console.log('PASS production SPA: lazy editor, mounted route guard, current-session 401 vs 403, one-shot approval receipt, BlazeCore two-tab conflict, saved settings readback, one stale-chunk reload')
+  console.log('PASS production SPA: lazy editor, mounted route guard, current-session 401 vs 403, one-shot approval receipt, BlazeCore two-tab conflict, saved settings readback, one-shot node registration, one stale-chunk reload')
 } finally {
   await browser?.close()
   await new Promise((resolve, reject) => server.httpServer.close(error => error ? reject(error) : resolve()))
