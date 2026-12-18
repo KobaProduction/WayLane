@@ -12,6 +12,7 @@ on:
       - "deploy/node/**/*.yaml"
       - "services/frontend/deploy/nginx.bundled.conf"
       - "scripts/check-deployed-pair.py"
+      - "scripts/test_deployed_pair.py"
       - "services/backend/docker-compose*.yaml"
       - "services/backend/compose_db_entrypoint.py"
       - "services/frontend/docker-compose*.yaml"
@@ -27,6 +28,7 @@ on:
       - "deploy/node/**/*.yaml"
       - "services/frontend/deploy/nginx.bundled.conf"
       - "scripts/check-deployed-pair.py"
+      - "scripts/test_deployed_pair.py"
       - "services/backend/docker-compose*.yaml"
       - "services/backend/compose_db_entrypoint.py"
       - "services/frontend/docker-compose*.yaml"
@@ -52,6 +54,8 @@ jobs:
       OTEL_BEARER_TOKEN: synthetic-ci-otel-token
     steps:
       - uses: actions/checkout@v4
+      - name: Verify build-pair checker rejects unknown or stale metadata
+        run: python3 scripts/test_deployed_pair.py
       - name: Verify Docker Compose files and extensions
         run: |
           set -euo pipefail

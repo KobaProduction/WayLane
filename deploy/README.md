@@ -226,11 +226,13 @@ Once both expected resources finish deploying:
   `alembic upgrade head`. A historical image can fail before serving HTTP if
   the database already knows a newer revision (for example
   `ca8ca5f` only knows `e4ab9fc21d76`, not MCP's `1a6c837b572d`). In the
-  exact candidate checkout, from `services/backend`, run
-  `uv run --frozen python scripts/check_rollback_schema.py <recorded-db-revision>`.
-  The offline guard checks for the same single Alembic head; then rehearse the
-  candidate build against the restored backup. Passing the guard is not a
-  data-compatibility check.
+  current checkout, from `services/backend`, run
+  `uv run --frozen python scripts/check_rollback_schema.py <recorded-db-revision>
+  --migrations <trusted-candidate>/services/backend/app/db/migrations`.
+  Point it to the actual candidate, including if that old checkout has no
+  checker itself. The offline guard requires the same single Alembic head.
+  Then rehearse against the restored backup: a match alone is not proof of
+  data compatibility.
 - If the target image cannot run with the recorded schema, prefer a forward
   application fix built with the current migration bundle. A recovery image
   with old application behavior and current migrations also needs a tested
