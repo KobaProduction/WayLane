@@ -10,6 +10,7 @@ from app.group_catalog.adapters import (
     emit_group_modification,
     emit_group_removal,
     emit_group_status,
+    group_response,
     group_subscription_page,
     read_groups,
     read_groups_simple,
@@ -76,9 +77,8 @@ async def _bulk_group_status(
     store = SqlGroupCommands(db, sync_subscriptions)
     async with _group_request(db):
         changed = await GroupCommands(store).set_disabled(requested, allowed or [], is_disabled=disabled)
-    for entry in changed:
-        group = GroupResponse.model_validate(store.rows[entry.id])
-        emit_group_status(entry, group, admin.username, disabled=disabled)
+    for details in changed:
+        emit_group_status(group_response(details), admin.username, disabled=disabled)
     return BulkGroupsActionResponse(groups=[entry.name for entry in changed], count=len(changed))
 
 
@@ -112,7 +112,7 @@ async def create_group(
         403: Forbidden - If not authorized admin
     """
     details = await _group_editor(db).create(_group_draft(new_group))
-    group = GroupResponse.model_validate(details)
+    group = group_response(details)
     emit_group_creation(group, admin.username)
     return group
 
@@ -196,7 +196,7 @@ async def get_group(
     """
     async with _group_request(db):
         details = await _group_editor(db).get(group_id, accessible=_may_read_group(admin, group_id))
-    return GroupResponse.model_validate(details)
+    return group_response(details)
 
 
 @router.get(
@@ -253,7 +253,7 @@ async def modify_group(
         details = await _group_editor(db).modify(
             group_id, _group_draft(modified_group), accessible=_may_read_group(admin, group_id)
         )
-    group = GroupResponse.model_validate(details)
+    group = group_response(details)
     emit_group_modification(group, admin.username)
     return group
 

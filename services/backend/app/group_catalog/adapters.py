@@ -103,13 +103,36 @@ async def load_selected_members(db: AsyncSession, ids: Sequence[UUID]) -> list[S
     return members
 
 
+def _details(row: Group) -> GroupDetails:
+    return GroupDetails(row.id, row.name, row.inbound_tags, row.is_disabled, row.total_users)
+
+
+def group_response(details: GroupDetails) -> GroupResponse:
+    # Keep the existing API field while using subscription terminology internally.
+    return GroupResponse(id=details.id, name=details.name, inbound_tags=details.inbound_tags,
+                         is_disabled=details.is_disabled, total_users=details.total_subscriptions)
+
+
+class SqlEditableGroup:
+    def __init__(self, db: AsyncSession, row: Group) -> None:
+        self.db = db
+        self.row = row
+
+    def details(self) -> GroupDetails:
+        return _details(self.row)
+
+    async def update(self, draft: GroupDraft) -> None:
+        values = GroupModify(name=draft.name, inbound_tags=draft.inbound_tags, is_disabled=draft.is_disabled)
+        self.row = await modify_group(self.db, self.row, values)
+
+
 class SqlGroupCommands:
     def __init__(
         self, db: AsyncSession, publish: Callable[[list[Subscription]], Awaitable[None]]
     ) -> None:
         self.db = db
         self.publish = publish
-        self.rows: dict[int, Group] = {}
+        self._selected_rows: dict[int, Group] = {}
 
     @staticmethod
     def _entry(group: Group) -> GroupEntry:
@@ -117,28 +140,20 @@ class SqlGroupCommands:
 
     async def one(self, group_id: int) -> GroupEntry | None:
         row = await get_group_by_id(self.db, group_id)
-        if row is None:
-            return None
-        self.rows[row.id] = row
-        return self._entry(row)
+        return self._entry(row) if row is not None else None
 
-    def details(self, group_id: int) -> GroupDetails:
-        row = self.rows[group_id]
-        return GroupDetails(row.id, row.name, row.inbound_tags, row.is_disabled, row.total_users)
+    async def editable(self, group_id: int) -> SqlEditableGroup | None:
+        row = await get_group_by_id(self.db, group_id)
+        return SqlEditableGroup(self.db, row) if row is not None else None
 
-    async def create(self, draft: GroupDraft) -> int:
+    async def create(self, draft: GroupDraft) -> GroupDetails:
         values = GroupCreate(name=draft.name, inbound_tags=draft.inbound_tags, is_disabled=draft.is_disabled)
         row = await create_group(self.db, values)
-        self.rows[row.id] = row
-        return row.id
-
-    async def update(self, group_id: int, draft: GroupDraft) -> None:
-        values = GroupModify(name=draft.name, inbound_tags=draft.inbound_tags, is_disabled=draft.is_disabled)
-        self.rows[group_id] = await modify_group(self.db, self.rows[group_id], values)
+        return _details(row)
 
     async def selected(self, ids: list[int]) -> list[GroupEntry]:
         rows = await get_groups_by_ids(self.db, ids, load_users=False, load_inbounds=False)
-        self.rows = {row.id: row for row in rows}
+        self._selected_rows = {row.id: row for row in rows}
         return [self._entry(row) for row in rows]
 
     async def lock_and_check_assignments(self, ids: list[int]) -> bool:
@@ -164,14 +179,15 @@ class SqlGroupCommands:
         # Existing CRUD owns the deletion commit, including the ACL cleanup.
         await remove_groups(self.db, ids)
 
-    async def stage_disabled(self, ids: list[int], is_disabled: bool) -> None:
-        rows = [self.rows[group_id] for group_id in ids]
+    async def stage_disabled(self, ids: list[int], is_disabled: bool) -> list[GroupDetails]:
+        rows = [self._selected_rows[group_id] for group_id in ids]
         for row in rows:
             row.is_disabled = is_disabled
         await self.db.flush()
         for row in rows:
             await self.db.refresh(row)
             await load_group_attrs(self.db, row)
+        return [_details(row) for row in rows]
 
     async def reconcile_members(self, ids: Sequence[UUID]) -> SqlGroupReconciliation:
         return SqlGroupReconciliation(self.db, await load_selected_members(self.db, ids), self.publish)
@@ -199,6 +215,6 @@ def emit_group_removal(group: GroupEntry, username: str) -> None:
     asyncio.create_task(notification.remove_group(group.id, username))
 
 
-def emit_group_status(entry: GroupEntry, group: GroupResponse, username: str, *, disabled: bool) -> None:
+def emit_group_status(group: GroupResponse, username: str, *, disabled: bool) -> None:
     asyncio.create_task(notification.modify_group(group, username))
-    logger.info(f'Group "{entry.name}" bulk {"disabled" if disabled else "enabled"} by admin "{username}"')
+    logger.info(f'Group "{group.name}" bulk {"disabled" if disabled else "enabled"} by admin "{username}"')

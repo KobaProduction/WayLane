@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -35,6 +36,7 @@ from app.db.models import (
     subscriptions_groups_association,
     template_group_association,
 )
+from app.group_catalog import adapters as group_store
 from app.group_catalog.adapters import load_selected_members
 from app.models.group import BulkGroupSelection, GroupListQuery, GroupResponse
 from app.models.proxy import ShadowsocksMethods
@@ -149,6 +151,22 @@ async def test_get_group_by_id_and_load_group_attrs_do_not_load_users(db_session
     await load_group_attrs(db_session, group)
     assert group.total_users == USERS
     assert "subscriptions" in sa_inspect(group).unloaded
+
+
+@pytest.mark.asyncio
+async def test_bulk_group_status_projects_persisted_group_without_store_internals(db_session, monkeypatch):
+    group_id = (await db_session.execute(select(Group.id).where(Group.name == "big"))).scalar_one()
+    actor = SimpleNamespace(is_owner=True, username="fixture")
+    emitted = []
+    monkeypatch.setattr(group_store, "sync_users_allocations", AsyncMock())
+    monkeypatch.setattr(group_routes, "sync_subscriptions", AsyncMock())
+    monkeypatch.setattr(group_routes, "emit_group_status", lambda group, *_, **__: emitted.append(group))
+
+    updated = await group_routes._bulk_group_status(db_session, BulkGroupSelection(ids=[group_id]), actor, disabled=True)
+    persisted = await group_routes.get_group(group_id, db_session, actor)
+    assert updated.groups == ["big"] and updated.count == 1
+    assert emitted == [persisted]
+    assert persisted.is_disabled is True and persisted.total_users == USERS
 
 
 @pytest.mark.asyncio

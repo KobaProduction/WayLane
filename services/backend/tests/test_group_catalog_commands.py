@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, Mock, call
 import pytest
 
 from app.group_catalog.application import GroupCommands
-from app.group_catalog.domain import GroupAllocationError, GroupAssigned, GroupEntry, GroupMissing
+from app.group_catalog.domain import GroupAllocationError, GroupAssigned, GroupDetails, GroupEntry, GroupMissing
 from app.group_catalog.ports import GroupCommandStore, GroupReconciliation
 
 
@@ -43,7 +43,9 @@ async def test_group_state_only_publishes_changes_after_allocation_and_commit(fa
     trace.attach_mock(store, "store")
     trace.attach_mock(batch, "batch")
     changed = GroupEntry(4, "changed", False)
+    persisted = GroupDetails(4, "changed", ["native"], True, 2)
     store.selected.return_value = [GroupEntry(3, "already disabled", True), changed]
+    store.stage_disabled.return_value = [persisted]
     store.reconcile_groups.return_value = batch
     command = GroupCommands(store)
 
@@ -52,7 +54,7 @@ async def test_group_state_only_publishes_changes_after_allocation_and_commit(fa
         with pytest.raises(GroupAllocationError, match="no free addresses"):
             await command.set_disabled([3, 4], [3, 4], is_disabled=True)
     else:
-        assert await command.set_disabled([3, 4], [3, 4], is_disabled=True) == [changed]
+        assert await command.set_disabled([3, 4], [3, 4], is_disabled=True) == [persisted]
 
     expected = [
         call.store.selected([3, 4]),
@@ -69,6 +71,7 @@ async def test_group_state_only_publishes_changes_after_allocation_and_commit(fa
 async def test_group_idempotent_state_no_reconcile_publish_or_commit():
     store = AsyncMock(spec=GroupCommandStore)
     store.selected.return_value = [GroupEntry(3, "already enabled", False)]
+    store.stage_disabled.return_value = []
 
     assert await GroupCommands(store).set_disabled([3], [3], is_disabled=False) == []
 

@@ -246,8 +246,8 @@ async def modify_group(db: AsyncSession, db_group: Group, modified_group: GroupM
     return db_group
 
 
-async def get_group_subscription_uuids(db: AsyncSession, group_ids: list[int]) -> list[str]:
-    """Distinct usernames of the members of any of the groups, without hydrating Subscription rows."""
+async def get_group_subscription_uuids(db: AsyncSession, group_ids: list[int]) -> list[UUID]:
+    """Distinct subscription UUIDs across the groups, without hydrating Subscription rows."""
     uuids: set[UUID] = set()
     # 10k group ids per query: asyncpg caps a statement at 32767 bind parameters.
     for start in range(0, len(group_ids), 10_000):

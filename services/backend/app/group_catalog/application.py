@@ -1,7 +1,7 @@
 from collections.abc import Awaitable, Callable
 
 from app.group_catalog.domain import GroupAssigned, GroupDetails, GroupDraft, GroupEntry, GroupMissing
-from app.group_catalog.ports import GroupCommandStore, GroupEditingStore, GroupReconciliation
+from app.group_catalog.ports import EditableGroup, GroupCommandStore, GroupEditingStore, GroupReconciliation
 
 
 class GroupCommands:
@@ -37,11 +37,10 @@ class GroupCommands:
 
     async def set_disabled(
         self, requested_ids: list[int], visible_ids: list[int], *, is_disabled: bool
-    ) -> list[GroupEntry]:
+    ) -> list[GroupDetails]:
         groups = await self._selected(requested_ids, visible_ids)
-        changes = [group for group in groups if group.is_disabled != is_disabled]
-        ids = [group.id for group in changes]
-        await self.store.stage_disabled(ids, is_disabled)
+        ids = [group.id for group in groups if group.is_disabled != is_disabled]
+        changes = await self.store.stage_disabled(ids, is_disabled)
         if ids:
             await self._reconcile(await self.store.reconcile_groups(ids))
         return changes
@@ -59,27 +58,28 @@ class GroupEditing:
         self.store = store
         self.validate_inbounds = validate_inbounds
 
-    async def _require_visible(self, group_id: int, accessible: bool) -> None:
-        if not accessible or await self.store.one(group_id) is None:
+    async def _require_visible(self, group_id: int, accessible: bool) -> EditableGroup:
+        group = await self.store.editable(group_id) if accessible else None
+        if group is None:
             raise GroupMissing
+        return group
 
     async def get(self, group_id: int, *, accessible: bool) -> GroupDetails:
-        await self._require_visible(group_id, accessible)
-        return self.store.details(group_id)
+        group = await self._require_visible(group_id, accessible)
+        return group.details()
 
     async def create(self, draft: GroupDraft) -> GroupDetails:
         if draft.inbound_tags is not None:
             await self.validate_inbounds(draft.inbound_tags)
-        group_id = await self.store.create(draft)
-        return self.store.details(group_id)
+        return await self.store.create(draft)
 
     async def modify(self, group_id: int, draft: GroupDraft, *, accessible: bool) -> GroupDetails:
-        await self._require_visible(group_id, accessible)
+        group = await self._require_visible(group_id, accessible)
         if draft.inbound_tags is not None:
             await self.validate_inbounds(draft.inbound_tags)
-        await self.store.update(group_id, draft)
+        await group.update(draft)
         batch = await self.store.reconcile_groups([group_id])
         await batch.allocate()
         await self.store.commit()
         await batch.publish()
-        return self.store.details(group_id)
+        return group.details()

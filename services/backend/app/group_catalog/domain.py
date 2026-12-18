@@ -21,7 +21,7 @@ class GroupDetails:
     name: str
     inbound_tags: list[str]
     is_disabled: bool
-    total_users: int
+    total_subscriptions: int
 
 
 class GroupMissing(Exception):
