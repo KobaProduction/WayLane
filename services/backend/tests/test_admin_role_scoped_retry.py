@@ -280,7 +280,7 @@ def test_postgres_role_scope_joins_canonical_uuid_without_selecting_secrets():
     compiled = statement.compile(dialect=postgresql.dialect())
     sql = str(compiled)
     assert "SELECT DISTINCT node_agent_xray_managed_inbounds.node_uuid" in sql
-    assert "subscriptions_groups.subscription_uuid = subscriptions.uuid" in sql
+    assert f"{subscriptions_groups_association.name}.subscription_uuid = subscriptions.uuid" in sql
     assert "admins.role_id" in sql and "admins.status" in sql
     assert "proxy_settings" not in sql and "secret_hash" not in sql
     assert 41 in compiled.params.values()
@@ -327,7 +327,7 @@ async def _seed_manual_scope(sessions, node):
             proxy_settings={"vless": {"id": str(uuid4())}},
         ))
         await db.commit()
-    return fixture.active_subject, public
+    return fixture, public
 
 
 async def _revoke_after_manual_payload(sessions, node, subject, public):
@@ -355,6 +355,7 @@ async def _fixture_runtime_report(sessions, node, expected_status, **values):
         await db.commit()
         receipt = await read_manual_sync(SqlManualSync(db), node, NOW)
         assert receipt["status"] == expected_status
+        return receipt
 
 
 async def _assert_deferred_preserved(sessions, node, action, generation):
@@ -371,8 +372,11 @@ async def _resume_deliberately(sessions, node, terminal_state):
         return 11
     superseded = terminal_state == "stopped"
     action, generation = ("stop", 12) if superseded else (MANUAL_SYNC_ACTION, 11)
-    await _fixture_runtime_report(sessions, node, "unavailable", action=action, generation=generation,
-                                  runtime_status=terminal_state)
+    outcome = await _fixture_runtime_report(
+        sessions, node, "unavailable" if superseded else "failed",
+        action=action, generation=generation, runtime_status=terminal_state,
+    )
+    assert outcome["reason"] == ("runtime_unsettled" if superseded else terminal_state)
     await _assert_deferred_preserved(sessions, node, action, generation)
     await _fixture_runtime_report(sessions, node, "ready", action="restart", generation=generation + 1,
                                   applied_generation=generation + 1, runtime_status="running")
@@ -383,8 +387,8 @@ async def _resume_deliberately(sessions, node, terminal_state):
 @pytest.mark.parametrize("terminal_state", ["running", "error", "requires_restart", "stopped"])
 async def test_revocation_after_manual_payload_survives_until_ack_or_explicit_recovery(sessions, terminal_state):
     node = AFFECTED[0]
-    subject, public = await _seed_manual_scope(sessions, node)
-    await _revoke_after_manual_payload(sessions, node, subject, public)
+    fixture, public = await _seed_manual_scope(sessions, node)
+    await _revoke_after_manual_payload(sessions, node, fixture.active_subject, public)
     assert await _tick(sessions, NOW) == 0  # original manual operation still in flight
     applied = await _resume_deliberately(sessions, node, terminal_state)
     assert await _tick(sessions, NOW + timedelta(seconds=30)) == 1
@@ -396,3 +400,20 @@ async def test_revocation_after_manual_payload_survives_until_ack_or_explicit_re
         assert corrected["inbounds"][0]["settings"]["clients"] == []
         assert not await _queued(db)
         assert await db.scalar(select(state.c.requested_revision)) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["error", "requires_restart"])
+async def test_role_revocation_after_failed_manual_sync_creates_only_its_scoped_retry(sessions, failure):
+    node = AFFECTED[0]
+    fixture, _ = await _seed_manual_scope(sessions, node)
+    async with sessions() as db:
+        await queue_manual_sync(SqlManualSync(db), node, ManualSyncRequest(10, None, True), NOW)
+        assert not await _queued(db)
+    report = await _fixture_runtime_report(sessions, node, "failed", runtime_status=failure)
+    assert report["reason"] == failure
+    await _edit(sessions, fixture.role_id, disconnect_users_when_disabled=True)
+    await _assert_deferred_preserved(sessions, node, MANUAL_SYNC_ACTION, 11)
+    async with sessions() as db:
+        assert await db.scalar(select(state.c.requested_revision)) == 0
+        assert not await managed_xray_admission(db, [fixture.active_subject], NOW)

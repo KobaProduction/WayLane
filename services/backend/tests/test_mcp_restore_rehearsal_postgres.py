@@ -5,7 +5,6 @@ from dataclasses import dataclass, field
 from uuid import uuid4
 
 import pytest
-import pytest_asyncio
 from alembic.util import CommandError
 from sqlalchemy import text
 from sqlalchemy.engine import URL
@@ -60,9 +59,9 @@ class _FixtureClones:
             await self.control.exec_driver_sql(f"DROP DATABASE {quote(name)}")
 
 
-@pytest_asyncio.fixture
-async def clone_cluster(postgres_disposable_url):
-    url = postgres_disposable_url
+@asynccontextmanager
+async def _clone_cluster(url: URL):
+    # Open and close asyncpg on the same event loop that runs the rehearsal.
     if not url.password:
         pytest.fail("The disposable PostgreSQL fixture requires explicit local credentials")
     engine = create_async_engine(
@@ -123,7 +122,12 @@ async def _prepare_pre_mcp(clones, old_bundle):
     return source, expected[1]
 
 
-async def test_postgres_clone_rejects_an_old_bundle_and_retains_mcp_receipts(clone_cluster, tmp_path):
+async def test_postgres_clone_rejects_an_old_bundle_and_retains_mcp_receipts(postgres_disposable_url, tmp_path):
+    async with _clone_cluster(postgres_disposable_url) as clones:
+        await _exercise_restore(clones, tmp_path)
+
+
+async def _exercise_restore(clone_cluster, tmp_path):
     with pytest.raises(ValueError, match="allocated by this fixture"):
         await clone_cluster.create("waylane_ci")
     old_bundle = before_mcp_bundle(tmp_path / "before-mcp")

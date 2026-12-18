@@ -99,13 +99,13 @@ def test_frontend_same_origin_api_and_node_wss_proxy():
         assert "log_format waylane_json" not in config
         assert '"service.name"' not in config
         assert "/api/telemetry/browser" not in config
-    reporter = (ROOT / "services/frontend/src/shared/lib/browser-diagnostics.ts").read_text()
+    reporter = (ROOT / "services/frontend/src/app/browser/browser-diagnostics.ts").read_text()
     assert "/api/telemetry/browser" in reporter
     assert "timeout: 3000" in reporter
     assert "retry: 0" in reporter
     boundary = (ROOT / "services/frontend/src/app/routing/error-boundary.tsx").read_text()
     assert "reportReactRenderFailure()" in boundary
-    recovery = (ROOT / "services/frontend/src/shared/lib/chunk-recovery.ts").read_text()
+    recovery = (ROOT / "services/frontend/src/app/browser/chunk-recovery.ts").read_text()
     assert "reportChunkLoadFailure()" in recovery
 
 

@@ -303,12 +303,20 @@ def test_xray_desired_generation_and_authentication(tmp_path):
 
 
 def test_node_registry_has_no_compatibility_routes():
-    from app.routers.node_registry import node_registry_router, node_control_router
-    paths = {route.path for route in [*node_registry_router.routes, *node_control_router.routes]}
+    from fastapi import FastAPI
+
+    from app.routers.node_registry import node_control_router, node_registry_router
+
+    panel = FastAPI()
+    panel.include_router(node_registry_router)
+    panel.include_router(node_control_router)
+    paths = panel.openapi()["paths"]
+    sync = "/api/node-registry/{node_uuid}/xray/subscriptions/sync"
+    assert set(paths[sync]) == {"get", "post"}
     assert {"/api/node-registry/classic", "/api/node-registry/nodes",
             "/api/node-registry/discovery-tokens",
             "/api/node-registry/discovery-tokens/{invitation_id}/revoke",
-            "/api/node-registry/nodes/{node_uuid}/xray"} <= paths
+            "/api/node-registry/nodes/{node_uuid}/xray"} <= paths.keys()
     assert not any(p.startswith("/api/agent") or p.startswith("/api/node-discovery") for p in paths)
 
 

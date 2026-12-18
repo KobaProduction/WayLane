@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 
-from sqlalchemy import Select, select
+from sqlalchemy import Select, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin_access.domain.roles import RoleRefreshImpact
@@ -19,6 +19,7 @@ from app.db.models import (
     subscriptions_groups_association,
 )
 from app.db.subscription_reconcile import stage_scoped_retries
+from app.node_subscription_sync.domain import MANUAL_SYNC_ACTION
 
 
 def _affected_tags(impact: RoleRefreshImpact) -> Select[tuple[str]]:
@@ -47,7 +48,9 @@ def _scoped_nodes(impact: RoleRefreshImpact) -> Select[tuple[str]]:
         .join(node_agent_xray_desired, desired.node_uuid == bindings.node_uuid)
         .join(node_agent_registrations, registrations.node_uuid == bindings.node_uuid)
         .where(bindings.inbound_tag.in_(_affected_tags(impact)), registrations.status == "approved")
-        .where(desired.runtime_status.not_in(["stopped", "error"]), desired.action != "stop")
+        .where(desired.runtime_status != "stopped", desired.action != "stop")
+        # A failed strict sync does not cancel later policy changes on this approved, opted-in Node.
+        .where(or_(desired.runtime_status != "error", desired.action == MANUAL_SYNC_ACTION))
         .distinct()
     )
 

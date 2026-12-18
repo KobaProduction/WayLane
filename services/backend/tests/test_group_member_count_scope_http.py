@@ -10,7 +10,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db import Base, get_db
-from app.db.models import Admin, Group, Subscription
+from app.db.models import Admin, AdminRole, Group, Subscription
 from app.group_catalog import adapters as store
 from app.models.admin import AdminDetails
 from app.routers import group
@@ -33,8 +33,11 @@ async def seed(engine, sessions) -> Sample:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     async with sessions() as db:
-        own = Admin(username="count-own", hashed_password="unused")
-        other = Admin(username="count-other", hashed_password="unused")
+        role = AdminRole(name="fixture-group-count")
+        db.add(role)
+        await db.flush()
+        own = Admin(username="count-own", hashed_password="unused", role_id=role.id)
+        other = Admin(username="count-other", hashed_password="unused", role_id=role.id)
         mixed = Group(name="mixed", inbounds=[])
         foreign = Group(name="foreign-only", inbounds=[])
         db.add_all([own, other, mixed, foreign])
