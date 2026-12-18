@@ -81,8 +81,11 @@ def indexed_package_markers(paths: list[str], entries: dict[str, tuple[str, str]
 
 
 def write_snapshot(repo: Path, root: Path, paths: list[str], entries: dict[str, tuple[str, str]]) -> None:
+    # Ruff recognizes tracked root modules (e.g. config.py) as first-party by file presence.
+    # Mirror their index blobs for discovery, without linting any additional targets.
+    root_modules = {name for name in entries if "/" not in name and name.endswith(".py")}
     files = {}
-    for name in sorted(set(paths) | CONFIG | indexed_package_markers(paths, entries)):
+    for name in sorted(set(paths) | CONFIG | root_modules | indexed_package_markers(paths, entries)):
         mode, digest = entries[name]
         if mode not in {"100644", "100755"}:
             raise ValueError(f"{name}: staged lint inputs must be regular files")
