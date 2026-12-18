@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 
 from app.db import AsyncSession, get_db
 from app.db.crud.settings import (
@@ -52,10 +52,13 @@ async def get_general_settings(
     },
 )
 async def modify_settings(
-    modify: SettingsUpdate, db: AsyncSession = Depends(get_db), _=Depends(require_permission("settings", "update")),
+    modify: SettingsUpdate, response: Response,
+    db: AsyncSession = Depends(get_db), _=Depends(require_permission("settings", "update")),
 ):
     try:
-        return _public_settings(await write_settings_view(db, modify))
+        saved, refreshed = await write_settings_view(db, modify)
+        response.headers["X-WayLane-Settings-Refresh"] = "confirmed" if refreshed else "unconfirmed"
+        return _public_settings(saved)
     except SubscriptionSettingsOwnedElsewhere as exc:
         raise HTTPException(410, "Use PUT /api/subscription-access for subscription configuration") from exc
     except WebhookSecretUnavailable as exc:

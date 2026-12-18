@@ -36,14 +36,15 @@ async def test_refresh_failure_does_not_publish_or_repeat_commit():
     repository.commit_patch.return_value = {"general": None, "subscription": None}
     effects = AsyncMock()
     effects.refresh_local.side_effect = RuntimeError("fixture refresh failure")
-    with pytest.raises(RuntimeError, match="fixture refresh failure"):
-        await write_general_settings(SettingsPatch({}), repository, effects)
+    result = await write_general_settings(SettingsPatch({}), repository, effects)
+    assert result.refreshed is False
     repository.commit_patch.assert_awaited_once()
     effects.announce_refresh.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_settings_route_retains_auth_guard_projection_and_after_commit_order(tmp_path, monkeypatch):
+@pytest.mark.parametrize("interrupt_refresh", [False, True])
+async def test_settings_route_retains_auth_guard_projection_and_after_commit_order(tmp_path, monkeypatch, interrupt_refresh):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'settings-ports.db'}")
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     app = FastAPI()
@@ -68,6 +69,8 @@ async def test_settings_route_retains_auth_guard_projection_and_after_commit_ord
             assert current.general["blazecore_usage_billing_enabled"] is True
             assert current.subscription["custom_variables"] == variables
         calls.append("refresh")
+        if interrupt_refresh:
+            raise ConnectionError("isolated refresh failure")
 
     async def publish(topic, message):
         assert calls == ["refresh"]
@@ -107,7 +110,9 @@ async def test_settings_route_retains_auth_guard_projection_and_after_commit_ord
             response = await http.put(path, json=body)
             assert response.status_code == 200, response.text
             assert response.json()["general"]["custom_variables"] == variables
-            assert calls == ["refresh", "publish"]
+            expected = "unconfirmed" if interrupt_refresh else "confirmed"
+            assert response.headers["X-WayLane-Settings-Refresh"] == expected
+            assert calls == (["refresh"] if interrupt_refresh else ["refresh", "publish"])
             after = await http.get(path + "/general")
             assert after.status_code == 200 and after.json()["on_hold_timeout_action"] == "disable"
             assert after.json()["custom_variables"] == variables

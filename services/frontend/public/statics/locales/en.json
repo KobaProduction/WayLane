@@ -698,6 +698,7 @@
   "manageHosts": "Manage and control hosts",
   "manageSettings": "Manage and control settings",
   "settings": {
+    "refreshUnconfirmed": "Settings saved. Applying them to running services is not yet confirmed.",
     "trafficAccounting": {
       "title": "Traffic accounting",
       "description": "Configure how WayLane accounts for traffic on subscription-managed Xray inbounds. Changes apply to this panel without restarting services.",
@@ -718,6 +719,7 @@
     },
     "title": "Settings",
     "general": {
+      "loadFailed": "Could not load general settings.",
       "title": "General",
       "description": "Configure basic settings for your system",
       "loadError": "Failed to load general settings. Please try again.",

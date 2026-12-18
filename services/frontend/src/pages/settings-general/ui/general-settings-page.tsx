@@ -128,7 +128,7 @@ function GeneralSettingsFields({ form }: { form: UseFormReturn<GeneralSettingsFo
 
 export default function General() {
   const { t } = useTranslation()
-  const { isLoading, error, updateSettings, isSaving } = useSettingsContext()
+  const { updateSettings, isSaving } = useSettingsContext()
   const { data: generalSettings, isLoading: isGeneralLoading, error: generalError } = useGetGeneralSettings()
 
 
@@ -177,16 +177,14 @@ export default function General() {
     toast.success(t('settings.general.cancelSuccess'))
   }
 
-  const loadError = error || generalError
+  if (isGeneralLoading) return <GeneralSettingsSkeleton />
 
-  if (isLoading || isGeneralLoading) return <GeneralSettingsSkeleton />
-
-  if (loadError) {
+  if (generalError && !generalSettings) {
     return (
       <div className="flex min-h-[400px] items-center justify-center p-4 sm:py-6 lg:py-8">
         <div className="space-y-3 text-center">
           <div className="text-lg text-red-500">⚠️</div>
-          <p className="text-sm text-red-500">Error loading settings</p>
+          <p className="text-sm text-red-500">{t('settings.general.loadFailed')}</p>
         </div>
       </div>
     )

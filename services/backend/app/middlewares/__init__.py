@@ -18,6 +18,7 @@ def setup_middleware(app: FastAPI):
         allow_credentials=allow_credentials,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["X-WayLane-Settings-Refresh"],
     )
     if server_settings.proxy_headers:
         app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=server_settings.forwarded_allow_ips)

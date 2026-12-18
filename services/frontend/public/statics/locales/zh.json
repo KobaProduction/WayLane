@@ -670,6 +670,7 @@
   "manageHosts": "管理和控制主机",
   "manageSettings": "管理和控制设置",
   "settings": {
+    "refreshUnconfirmed": "设置已保存，尚未确认已应用到正在运行的服务。",
     "trafficAccounting": {
       "title": "流量计量",
       "description": "配置 WayLane 对订阅管理的 Xray 入站流量的计量。无需重启服务即可生效。",
@@ -769,6 +770,7 @@
       "saveError": "保存订阅设置失败",
       "cancelSuccess": "已取消更改并恢复原始设置",
       "general": {
+      "loadFailed": "无法加载常规设置。",
         "title": "常规设置",
         "description": "配置基本订阅参数",
         "urlPrefix": "URL 前缀",

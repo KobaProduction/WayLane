@@ -46,7 +46,7 @@ async def load_general_settings_view(db: AsyncSession) -> General:
     return General.model_validate(saved)
 
 
-async def write_settings_view(db: AsyncSession, settings: SettingsSchema) -> SettingsSchema:
+async def write_settings_view(db: AsyncSession, settings: SettingsSchema) -> tuple[SettingsSchema, bool]:
     patch = SettingsPatch(settings.model_dump(exclude_none=True))
-    saved = await write_general_settings(patch, SqlSettingsRepository(db), CacheRefreshEffects())
-    return SettingsSchema.model_validate(saved)
+    result = await write_general_settings(patch, SqlSettingsRepository(db), CacheRefreshEffects())
+    return SettingsSchema.model_validate(result.saved), result.refreshed
