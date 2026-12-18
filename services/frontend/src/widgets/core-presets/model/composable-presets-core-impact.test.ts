@@ -25,7 +25,8 @@ test('Reusable block editor fetches Backend native kind schema and reuses PasarG
 
   assert.match(panel, /useComposableCatalog\(\)/)
   assert.match(panel, /<ComposablePresetEditor\b/)
-  assert.match(state, /\$fetch<BlockCapabilities>\(endpoint \+ '\/capabilities'/)
+  assert.match(state, /usePresetResource<BlockCapabilities>\(endpoint \+ '\/capabilities'\)/)
+  assert.match(state, /\$fetch<T>\(path, \{ signal, retry: 0 \}\)/)
   assert.ok(views.includes('capabilities.blazecore.map'))
   assert.match(views, /<JsonCodeEditorPanel\b/)
   assert.doesNotMatch([panel, views].join('\n'), /<Textarea\b/)
