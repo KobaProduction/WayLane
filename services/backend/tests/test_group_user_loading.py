@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
@@ -38,6 +38,7 @@ from app.db.models import (
 )
 from app.group_catalog import adapters as group_store
 from app.group_catalog.adapters import load_selected_members
+from app.models.admin import AdminDetails, AdminRoleData
 from app.models.group import BulkGroupSelection, GroupListQuery, GroupResponse
 from app.models.proxy import ShadowsocksMethods
 from app.models.subscription_models import BulkSubscription, BulkSubscriptionsProxy, SubscriptionListQuery
@@ -79,6 +80,25 @@ async def db_session():
         yield session
 
     await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_member_page_keeps_uuid_objects_until_json_projection(db_session):
+    group_id = (await db_session.execute(select(Group.id).where(Group.name == "big"))).scalar_one()
+    page = await group_store.group_subscription_page(
+        db_session, group_id, owner_id=None, assigned=True, search="", offset=1, limit=2,
+    )
+    assert page.total == USERS and len(page.subscription_ids) == 2
+    assert all(isinstance(item, UUID) for item in page.subscription_ids)
+    invisible = await group_store.group_subscription_page(
+        db_session, group_id, owner_id=1234, assigned=True, search="", offset=0, limit=2,
+    )
+    assert invisible.subscription_ids == () and invisible.total == 0
+    response = await group_routes.group_subscriptions(
+        group_id, assigned=True, search="", offset=1, limit=2, db=db_session,
+        admin=AdminDetails(username="group-test-owner", role=AdminRoleData(is_owner=True)),
+    )
+    assert response.model_dump(mode="json") == {"uuids": list(map(str, page.subscription_ids)), "total": USERS}
 
 
 def _record_statements(session):

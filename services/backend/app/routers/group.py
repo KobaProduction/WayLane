@@ -215,7 +215,10 @@ async def group_subscriptions(
     async with _group_request(db):
         await _group_editor(db).get(group_id, accessible=_may_read_group(admin, group_id))
     owner_id = None if is_scope_all(admin, "subscriptions", "read") else admin.id
-    return await group_subscription_page(db, group_id, owner_id=owner_id, assigned=assigned, search=search, offset=offset, limit=limit)
+    page = await group_subscription_page(
+        db, group_id, owner_id=owner_id, assigned=assigned, search=search, offset=offset, limit=limit,
+    )
+    return GroupSubscriptionPage(uuids=list(page.subscription_ids), total=page.total)
 
 
 @router.put(

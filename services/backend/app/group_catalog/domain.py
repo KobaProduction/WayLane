@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from uuid import UUID
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +23,12 @@ class GroupDetails:
     inbound_tags: list[str]
     is_disabled: bool
     total_subscriptions: int
+
+
+@dataclass(frozen=True, slots=True)
+class GroupMemberPage:
+    subscription_ids: tuple[UUID, ...]
+    total: int
 
 
 class GroupMissing(Exception):

@@ -19,7 +19,7 @@ from app.db.crud.group import (
 from app.db.crud.subscription import get_subscriptions
 from app.db.crud.wireguard import sync_users_allocations
 from app.db.models import Group, Subscription, subscriptions_groups_association
-from app.group_catalog.domain import GroupAllocationError, GroupDetails, GroupDraft, GroupEntry
+from app.group_catalog.domain import GroupAllocationError, GroupDetails, GroupDraft, GroupEntry, GroupMemberPage
 from app.models.group import (
     GroupCreate,
     GroupListQuery,
@@ -29,7 +29,6 @@ from app.models.group import (
     GroupSimpleListQuery,
     GroupsResponse,
     GroupsSimpleResponse,
-    GroupSubscriptionPage,
 )
 from app.models.subscription_models import SubscriptionListQuery
 from app.notification_delivery.adapters import events as notification
@@ -40,7 +39,7 @@ logger = get_logger("group-operation")
 
 async def group_subscription_page(
     db: AsyncSession, group_id: int, *, owner_id: int | None, assigned: bool, search: str, offset: int, limit: int,
-) -> GroupSubscriptionPage:
+) -> GroupMemberPage:
     member = Subscription.groups.any(Group.id == group_id)
     rows = select(Subscription.uuid).where(member if assigned else ~member)
     if owner_id is not None:
@@ -50,7 +49,7 @@ async def group_subscription_page(
         rows = rows.where(normalized.contains(term.replace("-", "").lower(), autoescape=True))
     count = (await db.execute(select(func.count()).select_from(rows.subquery()))).scalar_one()
     uuids = (await db.execute(rows.order_by(Subscription.uuid).offset(offset).limit(limit))).scalars().all()
-    return GroupSubscriptionPage(uuids=list(uuids), total=count)
+    return GroupMemberPage(tuple(uuids), count)
 
 
 async def read_groups(db: AsyncSession, query: GroupListQuery) -> GroupsResponse:
