@@ -13,6 +13,8 @@ i18n
       debug: import.meta.env.NODE_ENV === 'development',
       returnNull: false,
       fallbackLng: 'en',
+      // Outside a browser there is no origin for loading relative locale URLs.
+      resources: typeof document === 'undefined' ? {} : undefined,
       interpolation: {
         escapeValue: false,
       },
@@ -35,6 +37,7 @@ i18n
       if (err) {
         console.error('i18next initialization error:', err)
       }
+      if (typeof document === 'undefined') return
       const lang = i18n.language
       document.documentElement.lang = lang
       document.documentElement.setAttribute('dir', i18n.dir())

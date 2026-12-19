@@ -43,6 +43,26 @@ def test_preflight_validates_then_persists_one_candidate_and_confirmation_is_tra
     asyncio.run(run())
 
 
+def test_swap_inventory_is_bounded_and_never_stores_a_partial_oversized_plan():
+    async def run():
+        plans = create_autospec(PlanStore, instance=True)
+        apply = CheckedApply(plans, create_autospec(ProfileStore, instance=True), clock=lambda: 123,
+                             new_operation=lambda: "op", allowed_errors=set())
+        objects = [{"section": "settings", "name": f"a~/b{i}", "operation": "changed"} for i in range(256)]
+        receipt = {"operation_id": str(uuid4()), "mode": "swap", "epoch": str(uuid4()),
+                   "native_generation": "9", "sections": ["settings"], "objects": objects}
+        extra = dict(objects[0], name="overflow")
+        for invalid in ([*objects, extra], [*objects[:-1], dict(extra, section="routing")]):
+            with pytest.raises(ValueError, match="Invalid change inventory"):
+                await apply.receive("n", 4, dict(receipt, objects=invalid))
+        plans.store_receipt.assert_not_awaited()
+        await apply.receive("n", 4, receipt)
+        plans.store_receipt.assert_awaited_once()
+        assert plans.store_receipt.await_args.args[-1]["objects"] == objects
+
+    asyncio.run(run())
+
+
 def test_saved_assignment_requires_confirmation_and_uses_archived_source_for_rollback():
     async def run():
         target = create_autospec(AssignmentTarget, instance=True)

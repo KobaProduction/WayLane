@@ -2,10 +2,12 @@
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import insert, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.blazecore_control.domain.archive import ARCHIVE_LAUNCHER
@@ -22,6 +24,7 @@ from app.blazecore_replacement.domain import PROVIDER, Artifact, Baseline, Opera
 from app.blazecore_usage.adapters import BLAZE_ACCESS_CAPABILITY, blaze_credential_digest
 from app.db.base import Base
 from app.db.models import node_agent_blazecore_usage as usage, node_agent_registrations as registrations
+from app.node_binary_transport import adapters as transport
 from app.node_binary_transport.adapters import AgentBinarySession, new_message
 
 NOW = datetime(2026, 12, 18, 19, 0, tzinfo=UTC)
@@ -135,3 +138,25 @@ async def test_transport_settles_only_a_new_accepted_current_report(monkeypatch)
                         payload={"epoch": EPOCH, "revision": "1", "runtime_generation": "8", "subjects": []})
     await session._receive_blazecore_access(older)
     assert len(attempted) == 1 and attempted[0].generation == 8 and attempted[0].access_revision == "2"
+
+
+@pytest.mark.asyncio
+async def test_failed_settlement_retries_only_on_an_accepted_report_then_deduplicates(monkeypatch):
+    session = AgentBinarySession(NODE, "synthetic-only")
+    session._session_capabilities = {
+        BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY, transport.BLAZE_REPLACE_ACTIVATION,
+    }
+    session._last_sent_blaze_generation = 8
+    record = AsyncMock(side_effect=[True, False, True, True])
+    finish = AsyncMock(side_effect=[SQLAlchemyError("temporary storage failure"), None])
+    monkeypatch.setattr(session, "_record_current_blaze_access", record)
+    monkeypatch.setattr(transport, "SessionLocal", MagicMock())
+    monkeypatch.setattr(transport.SqlReplacement, "finish_access", finish)
+    message = new_message("blazecore_access", NODE, generation=8, core_id=BLAZE_CORE_ID,
+                          payload={"epoch": EPOCH, "revision": "2", "runtime_generation": "9", "subjects": []})
+    for attempts in (1, 1, 2, 2):
+        await session._receive_blazecore_access(message)
+        assert finish.await_count == attempts
+    first, retry = (call.args[1] for call in finish.await_args_list)
+    assert first is not retry
+    assert replace(first, received_at=retry.received_at) == retry

@@ -1,3 +1,5 @@
+import type { BlazeInstall } from '@/features/manage-server-runtime'
+
 export type ReleaseChannel = 'stable' | 'prerelease'
 export type ReleaseAvailability = 'selectable' | 'incompatible_node' | 'needs_stop' | 'registry_unavailable' | 'unverified'
 type CatalogStatus = 'ready' | 'partial' | 'unavailable'
@@ -19,11 +21,7 @@ export type ReleaseCatalog = {
   releases: OfficialRelease[]
   historical: HistoricalRelease[]
 }
-export type ReleaseCommand = {
-  action: 'deploy'
-  expected_generation: number
-  release: { id: string; catalog_revision: string; expected_digest: string }
-}
+export type ReleaseCommand = BlazeInstall
 
 const canonical = /^ghcr\.io\/kobaproduction\/blazecore@(sha256:[0-9a-f]{64})$/
 const historyImage = /^ghcr\.io\/(?:arthurkoba|kobaproduction)\/blazecore@sha256:[0-9a-f]{64}$/

@@ -247,6 +247,7 @@ class AgentBinarySession:
         self._last_sent_official_blaze: tuple[int, str, str] | None = None
         self._archive_blaze_generation: int | None = None
         self._blaze_report: tuple[int, BlazeAccessReport, float] | None = None
+        self._retry_blaze_settlement = False
         self._blaze_sync: BlazeSyncAttempt | None = None
         self._scope_attempts: dict[str, BlazeSyncAttempt] = {}
         self._blaze_retired_epochs: set[str] = set()
@@ -448,7 +449,7 @@ class AgentBinarySession:
         if not await self._record_current_blaze_access(message.generation, report):
             return
         self._remember_blaze_report(prior, message.generation, report)
-        if prior is None or prior[:2] != (message.generation, report):
+        if self._retry_blaze_settlement or prior is None or prior[:2] != (message.generation, report):
             await self._settle_blaze_replacement(observe_grants(message.generation, report, received_at))
 
     async def _record_current_blaze_access(self, generation: int, report: BlazeAccessReport) -> bool:
@@ -463,13 +464,16 @@ class AgentBinarySession:
             return False
 
     async def _settle_blaze_replacement(self, seen: GrantObservation) -> None:
+        self._retry_blaze_settlement = False
         if BLAZE_REPLACE_ACTIVATION not in self._session_capabilities:
             return
         try:
             async with SessionLocal() as db:
                 await SqlReplacement(db).finish_access(self.node_uuid, seen)
-        except (SQLAlchemyError, ReplacementConflict):
-            # Keep existing control alive; an unverified replacement is not ready.
+        except SQLAlchemyError:
+            # Retry only on a newly accepted observation, never replay cached lease evidence.
+            self._retry_blaze_settlement = True
+        except ReplacementConflict:
             return
 
     def _require_blaze_access(self, message: pb.Envelope) -> None:

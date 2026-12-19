@@ -1,5 +1,6 @@
 import type { StandaloneCoreId } from '@/entities/node'
 import { $fetch } from '@/shared/api/http'
+import { queuedGeneration, type BlazeInstall } from '../model/blaze-install'
 
 type Target = { engine: StandaloneCoreId; expected_generation: number }
 type Choice = { release_id: string; catalog_revision: string; expected_digest?: string | null }
@@ -21,6 +22,11 @@ async function waitForReceipt(path: string, receipt: Receipt, signal?: AbortSign
   return result.events
 }
 
+export async function queueBlazeRelease(base: string, command: BlazeInstall, signal?: AbortSignal) {
+  const receipt = await $fetch<unknown>(base, { method: 'PUT', body: command, retry: 0, timeout: 90000, signal })
+  return queuedGeneration(command, receipt)
+}
+
 export async function runCommand({ uuid, operation, target, choice }: Command, signal?: AbortSignal) {
   const base = '/api/node-registry/nodes/' + encodeURIComponent(uuid)
   if (operation === 'reset' && target.engine === 'blazecore') {
@@ -30,8 +36,9 @@ export async function runCommand({ uuid, operation, target, choice }: Command, s
   if (operation === 'install' && target.engine === 'blazecore') {
     if (!choice?.expected_digest) throw new Error('No verified image')
     const { release_id: id, catalog_revision, expected_digest } = choice
-    await $fetch(base + '/blazecore', { method: 'PUT', retry: 0, timeout: 90000,
-      body: { action: 'deploy', expected_generation: target.expected_generation, release: { id, catalog_revision, expected_digest } } })
+    await queueBlazeRelease(base + '/blazecore', {
+      action: 'deploy', expected_generation: target.expected_generation, release: { id, catalog_revision, expected_digest },
+    }, signal)
     return []
   }
   const path = base + '/runtime/' + operation

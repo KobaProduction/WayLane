@@ -1,11 +1,11 @@
 import { useMemo, useRef, useState } from 'react'
+import { queueBlazeRelease } from '@/features/manage-server-runtime'
 import { confirmedArchiveRuntime } from './blaze-archive-replacement'
 import { blazeQueueOutcomeUnknown } from './blaze-node-profile'
 import {
   confirmedBlazeRuntime, exactReleaseConfirmation, releaseCommand, releaseMayStart,
   type OfficialRelease, type ReleaseCommand,
 } from './blaze-release-catalog'
-import { queueBlazeRelease } from './blaze-release-command'
 import { useBlazeReleaseCatalog } from './use-blaze-release-catalog'
 import type { BlazeNodePanelState } from './use-blaze-node-panel'
 
