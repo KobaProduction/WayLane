@@ -22,6 +22,19 @@ class NodeMachineMetrics(BaseModel):
     disk_free_bytes: int = Field(ge=0)
     load_1: float = Field(ge=0, le=100000)
     uptime_seconds: float = Field(ge=0, le=1000000000)
+    agent_version: str | None = Field(default=None, pattern=r"^(?:dev|[0-9]+[.][0-9]+(?:[.][0-9]+)?(?:[.-][a-zA-Z0-9]+)*)$", max_length=32)
+    internal_ips: list[str] | None = Field(default=None, max_length=32)
+
+    @field_validator("internal_ips")
+    @classmethod
+    def private_addresses(cls, values):
+        addresses = []
+        for value in values or []:
+            ip = ip_address(value)
+            if not ip.is_private or ip.is_link_local or ip.is_loopback or ip.is_unspecified or ip.is_multicast:
+                raise ValueError("Invalid internal address")
+            addresses.append(str(ip))
+        return list(dict.fromkeys(addresses))
 
 
 class Heartbeat(BaseModel):

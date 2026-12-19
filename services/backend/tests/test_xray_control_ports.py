@@ -70,7 +70,7 @@ def test_raw_config_detaches_saved_profile_while_restart_reuses_it():
         state.current.return_value = Current(3, "running", "old", config, "region", 2)
         await service.change(Change("n", "restart", None, None, None))
         state.write_and_commit.assert_awaited_once_with(
-            "n", Queued(4, "restart", "old", config, "region", 2), expected_generation=3,
+            "n", Queued(4, "restart", "old", config, "region", 2, preserve_document=True), expected_generation=3,
         )
         guard.raw.assert_not_awaited()
         state.write_and_commit.reset_mock()

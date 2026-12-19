@@ -4,7 +4,8 @@ ARG TARGETARCH
 WORKDIR /src
 COPY services/node/go.mod services/node/go.sum ./
 COPY services/node/*.go ./
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -o /out/waylane-node .
+ARG NODE_VERSION=dev
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-X main.version=$NODE_VERSION" -o /out/waylane-node .
 
 # Replaceable Node: Docker CLI only. Stable Agent owns RootlessKit/dockerd.
 FROM docker:29.5-cli

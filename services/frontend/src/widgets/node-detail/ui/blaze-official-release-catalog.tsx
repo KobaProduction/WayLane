@@ -30,7 +30,7 @@ function serverPendingVersion(state: BlazeNodePanelState, view: View) {
   const life = state.lifecycle
   if (life?.status !== 'pending' || life.action !== 'deploy') return null
   const tag = view.catalog.value?.releases.find(row => row.image === life.image)?.tag
-  return { name: tag ?? life.image, generation: life.generation }
+  return { name: tag ?? 'BlazeCore', generation: life.generation }
 }
 
 function PendingRelease({ state, view }: { state: BlazeNodePanelState; view: View }) {
@@ -50,7 +50,7 @@ function RuntimeReceipt({ state, view }: { state: BlazeNodePanelState; view: Vie
   const { t } = useTranslation()
   const last = useLastRuntime(view.confirmed)
   if (!last) return <p className="text-sm">{t('nodes.blazecore.releaseCatalogNoReport')}</p>
-  const version = last.version ?? view.catalog.value?.historical.find(row => row.image === last.image)?.label ?? last.image
+  const version = last.version ?? view.catalog.value?.historical.find(row => row.image === last.image)?.label ?? t('serverInfo.unknown')
   const message = view.confirmed ? 'nodes.blazecore.releaseCatalogActive' : 'nodes.blazecore.releaseCatalogLastReport'
   return <p className="text-sm">
     {t(message)}: <bdi className="break-all">{version}</bdi> · {t('nodes.blazecore.releaseCatalogGeneration', { generation: last.generation })}
@@ -95,7 +95,7 @@ function HistoricalReleases({ view }: { view: View }) {
   return <details>
     <summary className="cursor-pointer text-sm">{t('nodes.blazecore.releaseCatalogHistorical')}</summary>
     <ul className="space-y-1 text-xs text-muted-foreground">
-      {historical.map(row => <li key={row.id} className="break-all"><bdi>{row.label}</bdi> · <bdi>{row.image}</bdi></li>)}
+      {historical.map(row => <li key={row.id} className="break-all"><bdi>{row.label}</bdi></li>)}
     </ul>
   </details>
 }

@@ -89,7 +89,11 @@ func verifiedReplacementProfile(base, image string, j blazeProfileJournal, rt bl
 		return false
 	}
 	known, err := blazeBootstrapConfig(image, string(secret))
-	return err == nil && bytes.Equal(known, raw)
+	if err == nil && bytes.Equal(known, raw) {
+		return true
+	}
+	tagged, err := taggedDocument(known)
+	return err == nil && bytes.Equal(tagged, raw)
 }
 
 func (r *blazeChildRuntime) activateArchiveReplacement(

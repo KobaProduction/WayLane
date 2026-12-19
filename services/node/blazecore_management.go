@@ -117,9 +117,11 @@ type blazeSubjectSnapshot struct {
 	Download       string  `json:"download"`
 }
 type blazeAccessSnapshot struct {
-	Epoch    string                 `json:"epoch"`
-	Revision uint64                 `json:"revision"`
-	Subjects []blazeSubjectSnapshot `json:"subjects"`
+	Tag        string                 `json:"tag,omitempty"`
+	Generation uint64                 `json:"generation,omitempty"`
+	Epoch      string                 `json:"epoch"`
+	Revision   uint64                 `json:"revision"`
+	Subjects   []blazeSubjectSnapshot `json:"subjects"`
 }
 type blazeCredential struct {
 	Protocol string `json:"protocol"`

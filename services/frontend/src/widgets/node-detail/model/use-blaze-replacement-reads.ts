@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
-import { fetchArchiveReleases, fetchReplacement } from './blaze-archive-replacement-api'
-import type { ArchiveCatalog, BlazeReplacement, ReplacementPhase } from './blaze-archive-replacement'
+import { fetchReplacement } from './blaze-archive-replacement-api'
+import type { BlazeReplacement, ReplacementPhase } from './blaze-archive-replacement'
 
 type Read<T> = { value: T | null; pending: boolean; failed: boolean }
 type SetRead<T> = Dispatch<SetStateAction<Read<T>>>
@@ -143,20 +143,10 @@ function useTerminalLifecycleRefresh(value: BlazeReplacement | null, nodeUuid: s
   return observe
 }
 
-export type BlazeArchiveCatalogReader = typeof fetchArchiveReleases
-
-export function useBlazeReplacementReads(base: string, nodeUuid: string, refreshLifecycle: () => Promise<void>, source = fetchArchiveReleases) {
-  const readCatalogue = useCallback((signal: AbortSignal) => source(base, signal), [base, source])
+export function useBlazeReplacementReads(base: string, nodeUuid: string, refreshLifecycle: () => Promise<void>) {
   const readOperation = useCallback((signal: AbortSignal) => fetchReplacement({ base, nodeUuid }, signal), [base, nodeUuid])
-  const catalog = useScopedRead<ArchiveCatalog>(readCatalogue)
   const operation = useScopedRead<BlazeReplacement>(readOperation)
   useReplacementPolling(operation.value, nodeUuid, operation.poll)
-  const onTerminal = useTerminalLifecycleRefresh(operation.value, nodeUuid, refreshLifecycle)
-  const refreshAll = async () => {
-    const catalogRead = catalog.refresh()
-    const fresh = await operation.refresh()
-    await Promise.all([catalogRead, onTerminal(fresh?.value ?? null) ?? refreshLifecycle()])
-    return fresh
-  }
-  return { catalog, operation, refreshAll }
+  useTerminalLifecycleRefresh(operation.value, nodeUuid, refreshLifecycle)
+  return { operation }
 }

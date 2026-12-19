@@ -1,3 +1,4 @@
+import { nodeAddresses, releaseLabel } from '@/entities/node'
 import type { ReactNode } from 'react'
 import type { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
@@ -88,9 +89,9 @@ export function NodeRegistryOverview({ node, canApprove, t, renaming, observatio
         <Badge variant={connection === 'recent' ? 'green' : 'outline'}>
           {t('nodes.workspace.connectionLabel')}: {t('nodes.workspace.connection.' + connection)}
         </Badge>
-        <Badge variant={node.status === 'approved' ? 'outline' : node.status === 'pending' ? 'yellow' : 'red'}>
-          {t('nodes.workspace.registration')}: {t('nodes.nodeStatus.' + node.status)}
-        </Badge>
+        {node.status !== 'approved' && <Badge variant={node.status === 'pending' ? 'yellow' : 'red'}>
+          {t('serverInfo.' + node.status)}
+        </Badge>}
         {wssCheckedAt !== null && <span className="text-xs text-muted-foreground">{t('nodes.workspace.checkedAt')}: {new Date(wssCheckedAt).toLocaleTimeString()}</span>}
       </div>
       {canApprove && !(node.node_uuid in nameEditors) && <Button size="sm" variant="outline"
@@ -113,9 +114,10 @@ export function NodeRegistryOverview({ node, canApprove, t, renaming, observatio
     <section aria-label={t('nodes.workspace.serverInfo')}>
       <Card>
         <CardContent className="p-4">
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-3 lg:grid-cols-4">
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-3 lg:grid-cols-5">
             {[
-              [t('nodes.publicAddress'), node.reported_ipv4 ?? node.reported_ipv6 ?? '—'],
+              [t('serverInfo.external'), nodeAddresses(node).external.join(' · ') || '—'],
+              [t('serverInfo.internal'), nodeAddresses(node).internal.join(' · ') || '—'],
               [t('nodes.workspace.cpu'), node.machine_metrics?.cpu_logical_count ?? '—'],
               [t('nodes.workspace.memory'), node.machine_metrics ? (node.machine_metrics.memory_total_bytes / 1024 ** 3).toFixed(1) + ' GiB' : '—'],
               [t('nodes.workspace.load'), node.machine_metrics?.load_1.toFixed(2) ?? '—'],
@@ -147,15 +149,16 @@ export function NodeRegistryDiagnostics({ node, canReadEvents, t, wssCheckedAt, 
           <Table><TableBody>
             {[
               ['UUID', node.node_uuid],
-              [t('nodes.workspace.registration'), t('nodes.nodeStatus.' + node.status)],
-              [t('nodes.workspace.registrationMode'), node.connection_mode === 'classic' ? 'Classic' : 'Discovery'],
+              [t('nodes.workspace.registration'), t('serverInfo.' + node.status)],
+              [t('nodes.workspace.registrationMode'), t(node.connection_mode === 'classic' ? 'serverInfo.modeClassic' : 'serverInfo.modeDiscovery')],
               [t('nodes.lastSeen'), node.last_seen_at ? new Date(node.last_seen_at).toLocaleString() : '—'],
-              [t('nodes.workspace.reportedVersion'), node.node_version],
+              [t('serverInfo.node'), releaseLabel(node.node_version) ?? '—'],
+              [t('serverInfo.agent'), releaseLabel(node.machine_metrics?.agent_version) ?? '—'],
               ['WSS', t('nodes.workspace.connection.' + observedWssPresence(node.node_uuid, wssCheckedAt, observations))],
               [t('nodes.workspace.checkedAt'), wssCheckedAt !== null ? new Date(wssCheckedAt).toLocaleString() : '—'],
-              [t('nodes.innerImage'), node.node_image ?? t('nodes.imageUnknown')],
               [t('nodes.connectionAddress'), node.observed_ip ?? '—'],
-              [t('nodes.publicAddress'), node.reported_ipv4 ?? node.reported_ipv6 ?? '—'],
+              [t('serverInfo.external'), nodeAddresses(node).external.join(' · ') || '—'],
+              [t('serverInfo.internal'), nodeAddresses(node).internal.join(' · ') || '—'],
               [t('nodes.capabilities'), node.capabilities?.join(', ') || '—'],
               ['OS', node.machine_metrics ? node.machine_metrics.os + '/' + node.machine_metrics.arch : '—'],
             ].map(([label, value]) => <TableRow key={label}><TableCell className="w-[32%] py-1.5 text-xs text-muted-foreground">{label}</TableCell><TableCell className="break-all py-1.5 text-xs">{value}</TableCell></TableRow>)}
@@ -170,18 +173,22 @@ export function NodeRegistryDiagnostics({ node, canReadEvents, t, wssCheckedAt, 
 const registrySettingsTitle = {
   cores: 'nodes.workspace.cores',
   'core-versions': 'nodeCoreVersions.title',
+  'core-logs': 'runtime.logs',
   operations: 'nodes.details.registrationAccess',
 } as const
 type SettingsBracket = keyof typeof registrySettingsTitle
 
 type SettingsNavigationProps = Pick<RegistryHeaderProps, 'detailTab' | 'returnStatus' | 't'> & {
-  node: NodeRegistration; canApprove: boolean; canSync: boolean
+  node: NodeRegistration; canApprove: boolean; canSync: boolean; canReadEvents: boolean
 }
 
-function visibleNodeSettings({ node, canApprove, canSync }: SettingsNavigationProps): SettingsBracket[] {
+function visibleNodeSettings({ node, canApprove, canSync, canReadEvents }: SettingsNavigationProps): SettingsBracket[] {
   const hasRegistrationActions = (canApprove && node.status !== 'revoked') || canSync
   if (node.status !== 'approved') return hasRegistrationActions ? ['operations'] : []
-  return hasRegistrationActions ? ['cores', 'core-versions', 'operations'] : ['cores', 'core-versions']
+  const tabs: SettingsBracket[] = ['cores', 'core-versions']
+  if (canReadEvents) tabs.push('core-logs')
+  if (hasRegistrationActions) tabs.push('operations')
+  return tabs
 }
 
 function CoreConfigurationNavigation({ detailTab, returnStatus, t }: SettingsNavigationProps) {

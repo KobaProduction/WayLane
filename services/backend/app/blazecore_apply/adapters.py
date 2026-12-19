@@ -20,11 +20,13 @@ from app.core_catalog_fields.domain.codec import project_record
 from app.core_configs_catalog.adapters import repository
 from app.core_configs_catalog.adapters.document import encode_source, is_document_source, read_source
 from app.core_configs_catalog.adapters.preset_bindings import compiled_saved_entries
+from app.core_configs_catalog.domain import editable_managed_xhttp
+from app.db.crud.settings import read_blazecore_traffic_accounting
 from app.db.editor_history import snapshot
 from app.db.models import blazecore_apply_plans as plans, core_editor_history as history
 from app.tls_material.adapters.vault import decrypt_private_key, encrypt_private_key
 
-from .domain import ArchiveDisposition, RevisionKey, active_archive_disposition, owns_rollback_profile
+from .domain import ApplyConflict, ArchiveDisposition, RevisionKey, active_archive_disposition, owns_rollback_profile
 
 
 class WriteNativeProfile(Protocol):
@@ -102,6 +104,11 @@ class BackendProfiles:
 
     async def candidate(self, profile, entries, revision):
         validate_document_entries(entries, profile["ports"] if profile else {})
+        if any(editable_managed_xhttp(entry) for entry in entries):
+            if profile and profile["ports"]:
+                raise ApplyConflict("Inbound groups cannot be combined with node-wide public listeners")
+            if (await read_blazecore_traffic_accounting(self.db, lock=True)).enabled:
+                raise ApplyConflict("BlazeCore traffic accounting does not support inbound groups")
         return await document_profile_payload(self.db, {**(profile or {"ports": {}, "host": None}), "revision": revision + 1,
                                           "encrypted_native_config": encode_source(entries)})
 

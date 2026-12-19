@@ -8,7 +8,7 @@ import { CatalogPageNavigation } from './catalog-page-navigation'
 import { blankBlazeCoreBody, suggestBlankBlazeCoreName } from '../model/blank-blazecore-draft'
 import { useSavedCatalogPage, type SavedCoreDocument as Saved } from '../model/use-saved-catalog-page'
 import { CoreCatalogFeedback } from './core-catalog-feedback'
-import { CoreCatalogToolbar } from './core-catalog-toolbar'
+import { SearchToolbar } from '@/shared/ui/search-toolbar'
 import { CatalogDocumentName, catalogCreatedColumn, catalogIdentityColumn } from './core-catalog-columns'
 import { CatalogActionMenu } from './catalog-action-menu'
 import { SavedRemovalStatus, useSavedRemovalGuard } from './saved-removal-guard'
@@ -232,9 +232,9 @@ function SavedCatalogDocuments({ catalog }: CatalogContentProps) {
   const { search, setSearch, error, loading, items, canEdit, openConfig, offset } = catalog
   const status = error ? 'error' : loading ? 'loading' : 'ready'
   return <>
-    <CoreCatalogToolbar query={search} setQuery={setSearch} refresh={() => void catalog.load()} refreshing={loading}>
+    <SearchToolbar query={search} setQuery={setSearch} refresh={() => void catalog.load()} refreshing={loading}>
       <CaptureFromNode catalog={catalog} />
-    </CoreCatalogToolbar>
+    </SearchToolbar>
     <CoreCatalogFeedback status={status} refreshing={loading} retry={() => void catalog.load()}
       empty={!items.length} filtered={!!search.trim() || !!offset} clear={() => setSearch('')} />
     {status !== 'error' && <ListGenerator data={items} columns={savedCatalogColumns(catalog, t)} getRowId={item => item.id}

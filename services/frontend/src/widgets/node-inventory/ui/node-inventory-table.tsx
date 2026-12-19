@@ -1,49 +1,113 @@
-import type { MouseEvent } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate } from 'react-router'
-import { observedWssPresence, type NodeRegistration, type NodeWssObservation, type validRegistrationFilter } from '@/entities/node'
-import { Badge } from '@/shared/ui/badge'
-import { Card } from '@/shared/ui/card'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/shared/ui/table'
+import { useNavigate } from 'react-router'
+import { DndContext, closestCenter, type DragEndEvent } from '@dnd-kit/core'
+import { SortableContext, arrayMove, rectSortingStrategy, verticalListSortingStrategy } from '@dnd-kit/sortable'
+import { ArrowUpToLine } from 'lucide-react'
+import { selectedAssignments, wssObservationState, type NodeRegistration, type NodeTelemetrySummary, type ServerAssignment, type validRegistrationFilter } from '@/entities/node'
+import { ListGenerator, type ListColumn } from '@/shared/ui/list-generator'
+import { ListGeneratorGrid } from '@/shared/ui/list-generator-grid'
+import { SortableGridItem } from '@/shared/ui/sortable-grid-item'
+import { BulkActionsBar } from '@/shared/ui/bulk-actions-bar'
+import type { ViewMode } from '@/shared/ui/view-toggle'
+import { Addresses, Identity, NodeActions, NodeCard, Usage, Versions, type ServerRow } from './server-row'
 
-type Filter = ReturnType<typeof validRegistrationFilter>
-type Props = { nodes: NodeRegistration[]; filter: Filter; checkedAt: number | null; observations: NodeWssObservation[] | null }
-
-function detailPath(uuid: string, filter: Filter) {
-  const path = '/nodes/registry/' + encodeURIComponent(uuid)
-  return filter === 'all' ? path : path + '?returnStatus=' + encodeURIComponent(filter)
+type Props = {
+  nodes: NodeRegistration[]
+  filter: ReturnType<typeof validRegistrationFilter>
+  profiles?: Map<string, ServerAssignment[]>
+  checkedAt: number | null
+  observations: NodeTelemetrySummary['nodes'] | null
+  mode: ViewMode
+  filtered: boolean
+  editable: boolean
 }
 
-export function canOpenNodeFromRow(event: MouseEvent<HTMLTableRowElement>): boolean {
-  if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false
-  if (!(event.target instanceof Element) || event.target.closest('a, button, input, select, textarea, [role="button"]')) return false
-  return window.getSelection()?.isCollapsed !== false
+const storage = 'view-order:nodes'
+const rowId = (row: ServerRow) => row.node.node_uuid
+
+function initialOrder(): string[] {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem(storage) ?? '[]')
+    return Array.isArray(ids) ? ids.filter(id => typeof id === 'string') : []
+  } catch { return [] }
 }
 
-function NodeInventoryRow({ node, filter, checkedAt, observations }: Omit<Props, 'nodes'> & { node: NodeRegistration }) {
+function serverRows({ nodes, filter, profiles, observations, checkedAt }: Props, order: string[]): ServerRow[] {
+  const ranks = new Map(order.map((id, index) => [id, index]))
+  const stats = new Map(observations?.map(item => [item.node_uuid, item]))
+  const suffix = filter === 'all' ? '' : '?returnStatus=' + encodeURIComponent(filter)
+  return nodes.map(node => {
+    const observation = stats.get(node.node_uuid)
+    const assignments = selectedAssignments(profiles?.get(node.node_uuid) ?? [])
+    return {
+      node, observation, assignments, known: !!profiles, presence: wssObservationState(observation, checkedAt),
+      path: '/nodes/registry/' + encodeURIComponent(node.node_uuid) + suffix,
+    }
+  }).sort((a, b) => (ranks.get(rowId(a)) ?? Infinity) - (ranks.get(rowId(b)) ?? Infinity))
+}
+
+function useColumns(): ListColumn<ServerRow>[] {
+  const { t } = useTranslation()
+  return [
+    { id: 'name', header: t('name'), width: '2fr', cell: row => <div className="space-y-1">
+      <Identity row={row} /><div className="space-y-1 md:hidden"><Addresses row={row} /><Versions row={row} /></div>
+    </div> },
+    { id: 'address', header: t('address'), width: '2fr', hideOnMobile: true,
+      cell: row => <div onClick={event => event.stopPropagation()}><Addresses row={row} /></div> },
+    { id: 'version', header: t('serverInfo.versions'), width: '3fr', hideOnMobile: true, cell: row => <Versions row={row} /> },
+    { id: 'usage', header: t('usageLabel'), width: '2fr', hideOnMobile: true, cell: row => <Usage row={row} /> },
+    { id: 'actions', header: '', width: '64px', align: 'end', hideOnMobile: true, cell: row => <NodeActions row={row} /> },
+  ]
+}
+
+function useOrdering(props: Props) {
+  const [order, setOrder] = useState(initialOrder)
+  const data = serverRows(props, order)
+  const ids = data.map(rowId)
+  const sortingDisabled = props.filtered || ids.length < 2
+  function save(next: string[]) {
+    setOrder(next)
+    try { localStorage.setItem(storage, JSON.stringify(next)) } catch { /* Session-only ordering. */ }
+  }
+  function move({ active, over }: DragEndEvent) {
+    if (sortingDisabled || !over || active.id === over.id) return
+    const from = ids.indexOf(String(active.id))
+    const to = ids.indexOf(String(over.id))
+    if (from >= 0 && to >= 0) save(arrayMove(ids, from, to))
+  }
+  return { data, ids, sortingDisabled, save, move }
+}
+
+export function NodeInventoryTable(props: Props) {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const wss = observedWssPresence(node.node_uuid, checkedAt, observations)
-  const target = detailPath(node.node_uuid, filter)
-  return <TableRow className="cursor-pointer" onClick={event => { if (canOpenNodeFromRow(event)) navigate(target) }}>
-    <TableCell className="font-medium"><Link className="text-primary underline-offset-4 hover:underline" to={target}>{node.display_name}</Link></TableCell>
-    <TableCell><Badge variant={wss === 'recent' ? 'green' : 'outline'}>{t('nodes.workspace.connection.' + wss)}</Badge></TableCell>
-    <TableCell className="whitespace-nowrap tabular-nums">{node.reported_ipv4 ?? node.reported_ipv6 ?? '—'}</TableCell>
-    <TableCell><Badge variant="outline">{t('nodes.nodeStatus.' + node.status)}</Badge></TableCell>
-  </TableRow>
-}
-
-export function NodeInventoryTable({ nodes, ...scope }: Props) {
-  const { t } = useTranslation()
-  return <Card className="min-w-0 overflow-hidden">
-    <Table className="min-w-[420px]">
-      <TableHeader><TableRow>
-        <TableHead>{t('nodes.details.title')}</TableHead>
-        <TableHead>{t('nodes.workspace.connectionLabel')}</TableHead>
-        <TableHead>{t('nodes.publicAddress')}</TableHead>
-        <TableHead>{t('nodes.workspace.registration')}</TableHead>
-      </TableRow></TableHeader>
-      <TableBody>{nodes.map(node => <NodeInventoryRow key={node.node_uuid} node={node} {...scope} />)}</TableBody>
-    </Table>
-  </Card>
+  const columns = useColumns()
+  const { data, ids, sortingDisabled, save, move } = useOrdering(props)
+  const [selected, select] = useState<string[]>([])
+  const grid = props.mode === 'grid'
+  const selection = {
+    enableSelection: props.editable, selectedRowIds: selected,
+    onSelectionChange: (values: (string | number)[]) => select(values.map(String)),
+  }
+  function moveSelected() {
+    const chosen = new Set(selected)
+    save([...ids.filter(id => chosen.has(id)), ...ids.filter(id => !chosen.has(id))])
+    select([])
+  }
+  return <>
+    {props.editable && <BulkActionsBar selectedCount={selected.length} onClear={() => select([])}
+      actions={[{ key: 'first', label: t('nodeInventory.moveFirst'), icon: ArrowUpToLine, direct: true,
+        disabled: props.filtered, onClick: moveSelected }]} />}
+    <DndContext collisionDetection={closestCenter} onDragEnd={move}>
+      <SortableContext items={ids} strategy={grid ? rectSortingStrategy : verticalListSortingStrategy}>
+        {grid ? <ListGeneratorGrid data={data} getRowId={rowId} {...selection} injectSelectionProps className="gap-4"
+          renderItem={row => props.editable
+            ? <SortableGridItem id={rowId(row)} disabled={sortingDisabled}><NodeCard row={row} /></SortableGridItem>
+            : <NodeCard row={row} />} />
+          : <ListGenerator data={data} columns={columns} getRowId={rowId} {...selection} className="gap-1.5" rowClassName="py-2"
+            enableSorting={props.editable} sortingDisabled={sortingDisabled} onRowClick={row => navigate(row.path)} />}
+      </SortableContext>
+    </DndContext>
+  </>
 }

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -59,4 +60,66 @@ func reportPublicIP(ctx context.Context, client *http.Client) (string, string) {
 		ipv6 = observed
 	}
 	return ipv4, ipv6
+}
+
+type publicAddresses struct{ ipv4, ipv6 string }
+
+var currentAddresses atomic.Pointer[publicAddresses]
+
+func observePublicAddresses(ctx context.Context) {
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	ticker := time.NewTicker(15 * time.Minute)
+	defer ticker.Stop()
+	for {
+		v4, v6 := reportPublicIP(ctx, client)
+		currentAddresses.Store(&publicAddresses{v4, v6})
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func addPublicAddresses(payload map[string]any) {
+	addresses := currentAddresses.Load()
+	if addresses == nil {
+		return
+	}
+	if addresses.ipv4 != "" {
+		payload["reported_ipv4"] = addresses.ipv4
+	}
+	if addresses.ipv6 != "" {
+		payload["reported_ipv6"] = addresses.ipv6
+	}
+}
+
+// Return the addresses in the Node network namespace, including multiple
+// private interfaces. An address observed by the Panel may be a proxy.
+func internalAddresses() []string {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return []string{}
+	}
+	return privateAddresses(addrs)
+}
+
+func privateAddresses(addrs []net.Addr) []string {
+	ips := []string{}
+	seen := map[string]bool{}
+	for _, addr := range addrs {
+		network, ok := addr.(*net.IPNet)
+		if !ok || !network.IP.IsPrivate() || !network.IP.IsGlobalUnicast() {
+			continue
+		}
+		value := network.IP.String()
+		if !seen[value] {
+			seen[value] = true
+			ips = append(ips, value)
+			if len(ips) == 32 {
+				break
+			}
+		}
+	}
+	return ips
 }

@@ -1,4 +1,4 @@
-import type { NodeRegistration } from '@/entities/node'
+import { nodeSupportsCore, type NodeRegistration } from '@/entities/node'
 import { assignmentError, isUnresolvedAssignment, planAssignment, recheckAssignmentStatus, type AssignmentPlan } from '@/features/apply-core-profile'
 import { $fetch } from '@/shared/api/http'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -16,7 +16,7 @@ export interface BlazeNodePanelProps {
 }
 
 function nodeBlazeCapabilities(node: NodeRegistration) {
-  const supported = node.capabilities.includes('blazecore.json.v1')
+  const supported = nodeSupportsCore(node, 'blazecore')
   const nativeEditorSupported = node.capabilities.includes('blazecore.native-config')
   const savedPlanSupported = blazeDocumentTransport(node.capabilities)
   const managed = ['blazecore.management.v1', 'blazecore.access.v1', 'blazecore.profile.v1'].every(c => node.capabilities.includes(c))
@@ -232,7 +232,7 @@ type ProfileView = ReturnType<typeof blazeProfileState>
 
 class BlazePlanBlocked extends Error {}
 
-async function buildBlazePreview(node: NodeRegistration, lifecycle: Lifecycle, profile: Profile, config: SavedConfig) {
+export async function buildBlazePreview(node: NodeRegistration, lifecycle: Lifecycle, profile: Profile, config: SavedConfig) {
   const url = '/api/core-configurations/blazecore/' + encodeURIComponent(config.id)
   const target = { node_uuid: node.node_uuid, display_name: node.display_name, generation: lifecycle.generation, profile_revision: profile.revision }
   const available = await $fetch<BlazePlanTargets>(url + '/assignments', { retry: 0, timeout: 10000 })

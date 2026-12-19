@@ -1,4 +1,6 @@
-import { validRegistrationFilter, type NodeRegistration, type NodeWssObservation, NodeCoreInventory, nodeSupportsCore, validNodeDetailTab } from '@/entities/node'
+import { CoreLogs } from '@/features/manage-server-runtime'
+import { useServerAssignments, confirmedRunning, validRegistrationFilter, type ServerAssignment, type NodeRegistration, type NodeWssObservation, NodeCoreInventory, nodeSupportsCore, validNodeDetailTab } from '@/entities/node'
+import { ServerCoreForm } from './server-core-form'
 import { NodeCoreVersions } from './node-core-versions'
 import { NodeBlazeCorePanel } from './node-blazecore-panel'
 import { useTranslation } from 'react-i18next'
@@ -25,6 +27,8 @@ import { NodeRegistryXraySection } from './node-registry-panel-xray'
 
 type RegistryEntryContext = {
   admin: RegistryAdmin
+  active?: ServerAssignment
+  pending: boolean
   access: NodeRegistryAccess
   detailTab: RegistryPanelTab
   returnStatus: RegistryReturnStatus
@@ -54,27 +58,48 @@ function RegistryBlazeSection({ node, admin, access, receipts }: Pick<RegistryEn
   )
 }
 
+function RunningCoreSettings({ context, active }: { context: RegistryEntryProps; active: ServerAssignment }) {
+  const { detailTab, node, admin, receipts, access, xray } = context
+  const { canRead, canManageXray, canBindTLS } = access
+  return <>
+      {isRegistryXrayTab(detailTab) && active.engine === 'xray' && canManageXray && <NodeRegistryXraySection {...{ node, detailTab, canBindTLS, xray }} />}
+      {detailTab === 'core-versions' && canRead && <NodeCoreVersions node={node} engine={active.engine}
+        canManage={canManageXray && hasPermission(admin, 'cores', 'read')} unresolved={receipts.unresolvedProfiles[node.node_uuid]} />}
+      {detailTab === 'blazecore' && active.engine === 'blazecore' && canRead && nodeSupportsCore(node, 'blazecore') && <RegistryBlazeSection {...{ node, admin, access, receipts }} />}
+  </>
+}
+
+function needsSelection(tab: RegistryPanelTab, active?: ServerAssignment) {
+  if (tab === 'overview') return true
+  if (tab === 'xray' || tab === 'tls') return active?.engine !== 'xray'
+  if (tab === 'blazecore') return active?.engine !== 'blazecore'
+  return !active && (tab === 'cores' || tab === 'core-versions')
+}
+
 function NodeRegistryEntry(props: RegistryEntryProps) {
-  const { node, admin, access, detailTab, returnStatus, t, xray, renaming, decisions, receipts, observations, wssCheckedAt } = props
-  const { canRead, canApprove, canManageXray, canBindTLS, canReadEvents } = access
+  const { node, admin, access, detailTab, returnStatus, t, renaming, decisions, receipts, observations, wssCheckedAt } = props
+  const { canApprove, canManageXray, canReadEvents } = access
   const approved = node.status === 'approved'
   const overview = detailTab === 'overview'
+  const { active, pending } = props
+  const showForm = needsSelection(detailTab, active)
   const canSync = approved && canManageXray && hasScopeAll(admin, 'subscriptions', 'read')
   return (
     <div className="min-w-0 space-y-4">
       <div className="min-w-0 space-y-3">
         {overview && <NodeRegistryOverview {...{ node, canApprove, t, renaming, observations, wssCheckedAt }} />}
-        <NodeRegistrySubNavigation {...{ node, canApprove, canSync, detailTab, returnStatus, t }} />
-        {detailTab === 'cores' && approved && <NodeCoreInventory key={node.node_uuid} node={node} returnStatus={returnStatus} canManage={canManageXray} />}
+        {showForm && approved && hasPermission(admin, 'cores', 'read') &&
+          <ServerCoreForm node={node} receipts={receipts} canManage={canManageXray} />}
+        <NodeRegistrySubNavigation {...{ node, canApprove, canSync, canReadEvents, detailTab, returnStatus, t }} />
+        {detailTab === 'core-logs' && approved && canReadEvents && (active
+          ? <CoreLogs row={active} /> : <p className="text-sm text-muted-foreground">{t(pending ? 'nodes.workspace.loading' : 'serverInfo.notRunning')}</p>)}
+        {detailTab === 'cores' && approved && active && <NodeCoreInventory key={node.node_uuid} node={node} returnStatus={returnStatus} canManage={canManageXray} />}
         <NodeRegistryStatusNotes {...{ detailTab, node, t, canManageXray }} />
         {detailTab === 'diagnostics' && <NodeRegistryDiagnostics {...{ node, canReadEvents, t, observations, wssCheckedAt }} />}
       </div>
       {detailTab === 'operations' && canSync &&
         <NodeSubscriptionSync key={node.node_uuid} nodeUuid={node.node_uuid} nodeName={node.display_name} t={t} />}
-      {isRegistryXrayTab(detailTab) && canManageXray && approved && <NodeRegistryXraySection {...{ node, detailTab, canBindTLS, xray }} />}
-      {detailTab === 'core-versions' && approved && canRead && <NodeCoreVersions node={node}
-        canManage={canManageXray && hasPermission(admin, 'cores', 'read')} unresolved={receipts.unresolvedProfiles[node.node_uuid]} />}
-      {detailTab === 'blazecore' && approved && canRead && nodeSupportsCore(node, 'blazecore') && <RegistryBlazeSection {...{ node, admin, access, receipts }} />}
+      {approved && active && <RunningCoreSettings context={props} active={active} />}
       {overview && canApprove && node.status === 'pending' && (
         <Button size="sm" disabled={decisions.loading} onClick={() => void decisions.decide(node.node_uuid, 'approve')}>{t('nodes.details.approve')}</Button>
       )}
@@ -99,13 +124,15 @@ export default function NodeRegistryPanel({ detailNodeUuid }: { detailNodeUuid: 
   const xray = useNodeXrayRuntime(canManageXray)
   const returnUrl = returnStatus === 'all' ? '/nodes' : '/nodes?status=' + returnStatus
 
-  useOpenedRegistrySection({ detailNodeUuid, detailTab, currentNode, canManageXray, xray })
+  const assignments = useServerAssignments(canRead && hasPermission(admin, 'cores', 'read'))
+  const active = assignments.data?.get(detailNodeUuid)?.find(confirmedRunning)
+  useOpenedRegistrySection({ detailNodeUuid, detailTab, currentNode, canManageXray: canManageXray && active?.engine === 'xray', xray })
 
   if (!canRead) return <Alert variant="destructive" className="m-4 w-auto sm:mx-6">
     <AlertDescription>{t('nodes.details.noAccess')}</AlertDescription>
   </Alert>
 
-  const context = { admin, access, detailTab, returnStatus, t, xray, renaming, decisions, receipts, observations, wssCheckedAt }
+  const context = { active, pending: assignments.isPending, admin, access, detailTab, returnStatus, t, xray, renaming, decisions, receipts, observations, wssCheckedAt }
   return (
     <div className="min-w-0 px-4 py-3 sm:px-6 sm:py-4">
       <NodeRegistryHeader {...{ currentNode, returnUrl, t, detailTab, returnStatus, refresh }} loading={decisions.loading} canManageRegistration={canApprove} />

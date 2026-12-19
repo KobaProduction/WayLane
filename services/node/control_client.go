@@ -11,6 +11,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -147,7 +148,7 @@ func controlDesiredFromPayload(payload *structpb.Struct) (xrayDesired, error) {
 	return desired, nil
 }
 func controlTelemetryPayload(state string) (map[string]any, error) {
-	capabilities := []string{"docker.rootless.inspect", "xray.protobuf.binary", "xray.stats.readonly"}
+	capabilities := []string{coreRuntimeCapability, "docker.rootless.inspect", "xray.protobuf.binary", "xray.stats.readonly"}
 	if xraySubscriptionSyncSupported() {
 		capabilities = append(capabilities, xraySubscriptionSyncCapability)
 	}
@@ -160,12 +161,14 @@ func controlTelemetryPayload(state string) (map[string]any, error) {
 		cancel()
 	}
 	if blazeDriverSupported() {
-		capabilities = append(capabilities, blazeCapability, blazeManagementCapability, blazeAccessCapability, blazeProfileCapability, blazeReleaseSelectionCapability, blazeNativeCapability, blazeDocumentCapability, blazeSwapCapability)
+		capabilities = append(capabilities, blazeCapability, blazeManagementCapability, blazeAccessCapability, blazeProfileCapability, blazeReleaseSelectionCapability, blazeNativeCapability, blazeDocumentCapability, blazeSwapCapability, blazeTaggedCapability)
 	}
 	check, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	raw, err := json.Marshal(map[string]any{"node_version": version,
-		"node_image":      readCurrentAgentNodeImage(check),
+	image, agent := readAgentVersions(check)
+	nodeVersion := strings.TrimPrefix(strings.TrimPrefix(version, "node-v"), "agent-v")
+	raw, err := json.Marshal(map[string]any{"node_version": nodeVersion,
+		"node_image":      image,
 		"capabilities":    capabilities,
 		"machine_metrics": collectNodeRuntimeMetrics(state)})
 	if err != nil {
@@ -173,6 +176,19 @@ func controlTelemetryPayload(state string) (map[string]any, error) {
 	}
 	var result map[string]any
 	err = json.Unmarshal(raw, &result)
+	if err == nil {
+		addPublicAddresses(result)
+		if metrics, ok := result["machine_metrics"].(map[string]any); ok {
+			if agent != "" {
+				metrics["agent_version"] = agent
+			}
+			ips := []any{}
+			for _, address := range internalAddresses() {
+				ips = append(ips, address)
+			}
+			metrics["internal_ips"] = ips
+		}
+	}
 	return result, err
 }
 func runControlStream(ctx context.Context, stream binaryStream, ident identity, state, socket string) error {
@@ -207,6 +223,7 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 	var releaseReportMu sync.Mutex
 	var lastReleaseReport string
 	var controlHelloAccepted atomic.Bool
+	var runtimeNegotiated atomic.Bool
 	sendReleaseReport := func() error {
 		if !controlHelloAccepted.Load() {
 			return nil
@@ -254,9 +271,6 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 		return nil
 	}
 	blazeOfficialSupported := officialBlazeDriverSupported(drivers)
-	archiveDriverAvailable := blazeArchiveDriverSupported(drivers)
-	archiveJobs := newBlazeReplacementStream(ctx, ident.UUID, drivers, send)
-	defer archiveJobs.close()
 	xrayJobs := newXrayReleaseStream(ctx, ident.UUID, drivers, send)
 	defer xrayJobs.close()
 	sendTelemetry := func() error {
@@ -264,13 +278,15 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 		if err != nil {
 			return err
 		}
+		if !runtimeNegotiated.Load() {
+			if metrics, ok := payload["machine_metrics"].(map[string]any); ok {
+				delete(metrics, "agent_version")
+				delete(metrics, "internal_ips")
+			}
+		}
 		if blazeOfficialSupported {
 			capabilities, _ := payload["capabilities"].([]any)
 			payload["capabilities"] = append(capabilities, blazeOfficialImageCapability)
-		}
-		if archiveDriverAvailable {
-			capabilities, _ := payload["capabilities"].([]any)
-			payload["capabilities"] = append(capabilities, blazeArchiveCapability, blazeReplacementCapability, blazeActivationCapability)
 		}
 		if xrayJobs.supported() {
 			capabilities, _ := payload["capabilities"].([]any)
@@ -287,6 +303,7 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 	var blazeNativeNegotiated atomic.Bool
 	var blazeDocumentNegotiated atomic.Bool
 	var blazeOfficialNegotiated bool
+	var blazeTaggedNegotiated atomic.Bool
 	sendBlazeAccess := func() error {
 		if !blazeAccessNegotiated.Load() {
 			return nil
@@ -300,6 +317,9 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 		generation, payload, err := driver.ReadAccess(check)
 		if err != nil || payload == nil {
 			return nil
+		}
+		if !blazeTaggedNegotiated.Load() {
+			delete(payload, "scopes")
 		}
 		if !blazeProfileNegotiated.Load() {
 			delete(payload, "applied_sync_id")
@@ -374,9 +394,16 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 			document := false
 			swap := false
 			blazeOfficialNegotiated = false
-			archiveJobs.negotiate(reply, archiveDriverAvailable)
+			runtimeNegotiated.Store(false)
+			blazeTaggedNegotiated.Store(false)
 			if reply.Payload != nil {
 				for _, capability := range reply.Payload.GetFields()["server_capabilities"].GetListValue().GetValues() {
+					if capability.GetStringValue() == coreRuntimeCapability {
+						runtimeNegotiated.Store(true)
+					}
+					if capability.GetStringValue() == blazeTaggedCapability {
+						blazeTaggedNegotiated.Store(true)
+					}
 					if capability.GetStringValue() == blazeOfficialImageCapability {
 						blazeOfficialNegotiated = blazeOfficialSupported
 					}
@@ -469,10 +496,6 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 			if err := xrayJobs.dispatch(reply); err != nil {
 				return err
 			}
-		case blazeReplacementKind:
-			if err := archiveJobs.dispatch(reply); err != nil {
-				return err
-			}
 		case blazeProfileKind:
 			documentEnvelope := documentBlazeEnvelope(reply)
 			if documentEnvelope && !blazeDocumentNegotiated.Load() {
@@ -510,6 +533,9 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 				return err
 			}
 		case blazeSyncKind:
+			if reply.Payload.GetFields()["inbound"] != nil && !blazeTaggedNegotiated.Load() {
+				return errors.New("BlazeCore scoped access was not negotiated")
+			}
 			if !blazeAccessNegotiated.Load() {
 				return errors.New("BlazeCore access was not negotiated")
 			}
@@ -524,6 +550,22 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 			cancel()
 			if err := sendBlazeAccess(); err != nil {
 				return err
+			}
+		case "core_command":
+			if !runtimeNegotiated.Load() {
+				return errors.New("core commands not negotiated")
+			}
+			result, err := executeCoreCommand(ctx, drivers, reply)
+			if err != nil {
+				return err
+			}
+			if err = send(result); err != nil {
+				return err
+			}
+			if reply.CoreID == blazeCoreID && result.Status == "ok" && reply.Operation != "logs" {
+				if err = sendBlazeAccess(); err != nil {
+					return err
+				}
 			}
 		case "desired":
 			if officialBlazeEnvelope(reply) && !blazeOfficialNegotiated {
@@ -576,6 +618,7 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 // A single outbound binary WebSocket carries the entire Node management
 // protocol. There is no transport switch, gRPC dial, or HTTP control fallback.
 func runBinaryControl(ctx context.Context, origin string, ident identity, state, socket string) error {
+	go observePublicAddresses(ctx)
 	// Reconcile only an already durable local cutover, once per Node process
 	// before data/control reports. No remote command or new install is needed.
 	recovery := &xrayCoreDriver{stateDir: state, socket: socket}

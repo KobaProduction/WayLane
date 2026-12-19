@@ -53,11 +53,12 @@ type blazeEngine interface {
 }
 
 type blazeCoreDriver struct {
-	engine        blazeEngine
-	stateDir      string
-	mu            sync.Mutex
-	accessReceipt blazeSyncReceipt
-	replacementMu sync.Mutex
+	engine         blazeEngine
+	stateDir       string
+	mu             sync.Mutex
+	accessReceipt  blazeSyncReceipt
+	scopedReceipts map[string]blazeSyncReceipt
+	replacementMu  sync.Mutex
 }
 
 func decodeBlazeDesired(payload *structpb.Struct) (blazeDesired, error) {

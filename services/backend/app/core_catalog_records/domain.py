@@ -17,6 +17,7 @@ class Metadata(TypedDict):
     created_at: datetime | None
     updated_at: datetime | None
     editor_format: NotRequired[Literal["json-v1", "unsupported"]]
+    xray_compatible: NotRequired[bool]
 
 
 class RecordChange(TypedDict):

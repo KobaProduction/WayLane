@@ -21,7 +21,7 @@ export function resolveCoreDocumentIdentity(coreId: string | undefined, requeste
   if (!coreId || (requestedEngine && !knownEngine(requestedEngine))) return null
 
   if (coreId === 'new') {
-    const engine = requestedEngine === 'blazecore' ? 'blazecore' : 'xray'
+    const engine = requestedEngine === 'xray' ? 'xray' : 'blazecore'
     return { documentId: 'new', engine, key: 'new:' + engine }
   }
 

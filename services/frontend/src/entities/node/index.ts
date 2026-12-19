@@ -20,3 +20,6 @@ export { readNodeReleaseOperation, sendNodeReleaseOperation } from './api/releas
 export { nodeResourceSnapshot } from './model/node-resource-snapshot'
 export { readNodeRegistration } from './api/read-node-registration'
 export { NODE_CORES, nodeSupportsCore, type StandaloneCoreId } from './model/standalone-cores'
+export { useServerAssignments } from './api/use-server-assignments'
+export { selectedAssignments, confirmedRunning, confirmedStopped, type ServerAssignment } from './model/server-assignments'
+export { nodeAddresses, releaseLabel } from './model/node-addresses'

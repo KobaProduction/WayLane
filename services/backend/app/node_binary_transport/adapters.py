@@ -46,17 +46,9 @@ from app.blazecore_profile.domain import BLAZE_PROFILE_CAPABILITY, BLAZE_SWAP_CA
 from app.blazecore_replacement.adapters import SqlReplacement
 from app.blazecore_replacement.adapters.grant_reconciliation import GrantObservation, observe_grants
 from app.blazecore_replacement.adapters.guard import replacement_switching
-from app.blazecore_replacement.adapters.wire import (
-    KIND as BLAZE_REPLACE_KIND,
-    RESULT as BLAZE_REPLACE_RESULT,
-    payload as replacement_payload,
-    received as replacement_received,
-)
-from app.blazecore_replacement.application import Replacement
 from app.blazecore_replacement.domain import (
     ACTIVATION as BLAZE_REPLACE_ACTIVATION,
     ARCHIVE_CAPABILITY as BLAZE_ARCHIVE_CAPABILITY,
-    CAPABILITY as BLAZE_REPLACE_CAPABILITY,
     Conflict as ReplacementConflict,
 )
 from app.blazecore_usage.adapters import (
@@ -71,6 +63,13 @@ from app.blazecore_usage.adapters import (
     remember_issued_grants,
 )
 from app.controlpb import control_pb2 as pb
+from app.core_configs_catalog.adapters.scoped_grants import (
+    TAGGED_CAPABILITY,
+    requires_scopes,
+    scoped_grants,
+    scoped_request,
+)
+from app.core_runtime.adapters import node_commands as core_commands
 from app.db.base import SessionLocal
 from app.db.models import (
     node_agent_blazecore_desired,
@@ -203,6 +202,7 @@ class BlazeSyncAttempt:
     revision: str
     sent_at: float
     sync_id: str | None
+    expiries: tuple[int, ...] = ()
 
 
 def _xray_pin_payload(xray) -> dict[str, str]:
@@ -245,10 +245,10 @@ class AgentBinarySession:
     def _reset_blaze_delivery(self) -> None:
         self._last_sent_blaze_generation = 0
         self._last_sent_official_blaze: tuple[int, str, str] | None = None
-        self._last_sent_replacement: tuple[str, str] | None = None
         self._archive_blaze_generation: int | None = None
         self._blaze_report: tuple[int, BlazeAccessReport, float] | None = None
         self._blaze_sync: BlazeSyncAttempt | None = None
+        self._scope_attempts: dict[str, BlazeSyncAttempt] = {}
         self._blaze_retired_epochs: set[str] = set()
         self._blaze_profile_sent: tuple[int, int, str] | None = None
         self._plan_sent: str | None = None
@@ -271,10 +271,10 @@ class AgentBinarySession:
     def _handler(self, kind: str) -> Callable[[pb.Envelope], Awaitable[None]]:
         handlers = {
             "telemetry": self._receive_telemetry,
+            "core_command_result": self._core_command_result,
             "blazecore_plan_result": self._receive_blazecore_plan_result,
             "blazecore_config_result": self._receive_blazecore_config_result,
             "blazecore_access": self._receive_blazecore_access,
-            BLAZE_REPLACE_RESULT: self._receive_blaze_replacement,
             XRAY_INSTALL_RESULT: self._receive_xray_release_install,
             "usage": self._receive_usage,
             "node_action_report": self._receive_node_action_report,
@@ -312,9 +312,10 @@ class AgentBinarySession:
                 "hello_ack", self.node_uuid, payload={
                     "transport_protocol": "protobuf-v1", "binary_only": True,
                     "server_capabilities": [BLAZE_ACCESS_CAPABILITY, BLAZE_PROFILE_CAPABILITY,
+                                            OFFICIAL_IMAGE_CAPABILITY, TAGGED_CAPABILITY, core_commands.CAPABILITY,
                                             BLAZE_NATIVE_CAPABILITY, BLAZE_DOCUMENT_CAPABILITY,
-                                            BLAZE_SWAP_CAPABILITY, BLAZE_REPLACE_CAPABILITY,
-                                            BLAZE_REPLACE_ACTIVATION, XRAY_INSTALL_CAPABILITY, XRAY_INSTALL_OBSERVE],
+                                            BLAZE_SWAP_CAPABILITY,
+                                            XRAY_INSTALL_CAPABILITY, XRAY_INSTALL_OBSERVE],
                 }
             )
         )
@@ -344,7 +345,7 @@ class AgentBinarySession:
             "last_seen_at": datetime.now(UTC),
         }
         if body.machine_metrics:
-            metrics = body.machine_metrics.model_dump()
+            metrics = body.machine_metrics.model_dump(exclude_none=True)
             changes["machine_metrics"] = stored_machine_metrics(metrics, changes["last_seen_at"])
             adoption = classic_hostname_adoption(self.node_uuid, body.machine_metrics.hostname)
             if adoption is not None:
@@ -438,6 +439,8 @@ class AgentBinarySession:
                 MessageToDict(message.payload, preserving_proto_field_name=True))
         except ValidationError as exc:
             raise ValueError("invalid BlazeCore access snapshot") from exc
+        if report.scopes is not None and TAGGED_CAPABILITY not in self._session_capabilities:
+            raise ValueError("Inbound access was not negotiated")
         prior = self._blaze_report
         if not self._is_fresh_blaze_report(prior, message.generation, report):
             return
@@ -517,34 +520,6 @@ class AgentBinarySession:
             raise ValueError("Invalid private Node release report") from exc
         async with SessionLocal() as db:
             await accept_node_operation_report(db, self.node_uuid, message.generation, report)
-
-    async def _receive_blaze_replacement(self, message: pb.Envelope) -> None:
-        if message.core_id != BLAZE_CORE_ID or BLAZE_REPLACE_CAPABILITY not in self._session_capabilities:
-            raise ValueError("BlazeCore replacement was not negotiated")
-        if message.operation == "confirm" and not self._may_activate_blaze_archive():
-            raise ValueError("BlazeCore activation was not negotiated")
-        try:
-            outcome = await self._record_blaze_replacement(message)
-        except (ReplacementConflict, ReplacementValidationError):
-            return
-        except (DBAPIError, SQLAlchemyError, SQLAlchemyTimeoutError) as exc:
-            self._last_sent_replacement = None
-            logger.warning("BlazeCore replacement receipt unavailable (%s)", type(exc).__name__)
-            return
-        if outcome is not None and outcome.phase == "reconciling":
-            self._last_sent_blaze_generation = outcome.target_generation
-            self._archive_blaze_generation = outcome.target_generation
-            self._blaze_report = None
-            self._blaze_sync = None
-
-    async def _record_blaze_replacement(self, message: pb.Envelope):
-        action, result = replacement_received(message.operation, message.status,
-            MessageToDict(message.payload, preserving_proto_field_name=True), error_code=message.error_code)
-        if self._last_sent_replacement != (result.operation_id, action):
-            return None
-        async with SessionLocal() as db:
-            return await Replacement(SqlReplacement(db), int(time.time())).report(
-                self.node_uuid, message.generation, action, result, confirm_sent_on_session=action == "confirm")
 
     async def _receive_result(self, message: pb.Envelope) -> None:
         self._validate_core_result(message)
@@ -673,7 +648,7 @@ class AgentBinarySession:
 
         profile = await self._blaze_profile(db, generation, lock=True)
         plan = await pending(db, self.node_uuid, generation)
-        if await self._maybe_send_blaze_profile_check(db, generation, modern, plan):
+        if await self._maybe_send_blaze_profile_check(db, generation, modern, plan, report):
             return None
         queued = bool(plan and plan["status"] == "queued")
         profile = await self._choose_blaze_profile(db, generation, profile, plan, queued, modern)
@@ -688,13 +663,19 @@ class AgentBinarySession:
         await db.commit()
         return key, payload
 
-    async def _maybe_send_blaze_profile_check(self, db, generation, modern, plan) -> bool:
+    async def _maybe_send_blaze_profile_check(self, db, generation, modern, plan, report) -> bool:
         if not modern or not plan or plan["status"] != "checking" or plan["operation_id"] == self._plan_sent:
             return False
         from app.tls_material.adapters.vault import decrypt_private_key
 
         request = json.loads(decrypt_private_key(plan["candidate"]))
         request["operation_id"] = plan["operation_id"]
+        if (scoped_request(request) and report.scopes is None) or (report.scopes is not None and request["ports"]):
+            from app.core_configs_catalog.adapters.apply_plan import receive
+            await receive(db, self.node_uuid, generation, {
+                "operation_id": plan["operation_id"], "error_code": "profile_restart_required",
+            })
+            return True
         request["allow_swap"] = True
         await db.commit()
         await self.outgoing.put(new_message(
@@ -787,12 +768,13 @@ class AgentBinarySession:
                        expected_epoch=receipt["epoch"], expected_runtime=receipt["native_generation"])
 
     async def _push_blaze_access(self) -> None:
-        """Use the existing desired publisher for lease renewal, not a second worker."""
         current = self._available_blaze_report({BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY})
         if current is None:
             return
         generation, report, _ = current
         now = datetime.now(UTC)
+        if report.scopes is not None:
+            return await self._push_scoped_access(current, now)
         async with SessionLocal() as db:
             if await lock_running_blaze(db, self.node_uuid, generation) is None:
                 return
@@ -807,6 +789,40 @@ class AgentBinarySession:
                      **({"profile_revision": profile_revision, "sync_id": sync_id} if profile_revision else {})},
         ))
         self._blaze_sync = BlazeSyncAttempt(key, report.revision, time.monotonic(), sync_id)
+
+    async def _push_scoped_access(self, current, now):
+        generation, report, _ = current
+        async with SessionLocal() as db:
+            if await lock_running_blaze(db, self.node_uuid, generation) is None:
+                return
+            profile = await self._blaze_profile(db, generation)
+            if not profile or not await self._blaze_profile_allows_grants(db, profile, report, now):
+                return
+            grants = await scoped_grants(db, profile, report.scopes, now)
+        self._scope_attempts = {k: v for k, v in self._scope_attempts.items() if k in grants}
+        for tag, rows in grants.items():
+            if self._blaze_report is not current or self.outgoing.full():
+                return
+            await self._send_scope(generation, report, tag, rows, str(profile["revision"]))
+
+    async def _send_scope(self, generation, report, tag, grants, revision):
+        scope = report.scopes[tag]
+        if not grants and not scope.active:
+            return
+        key = self._grant_key(generation, report, (tag, revision, report.runtime_generation), grants)
+        previous = self._scope_attempts.get(tag)
+        expiries = tuple(int(g["expires_at"]) for g in grants)
+        if previous and previous.key == key and not any(a < b for a, b in zip(expiries, previous.expiries)):
+            matched = str(scope.applied_sync_id) == previous.sync_id and scope.active == len(grants)
+            if time.monotonic() - previous.sent_at < (RENEW_SECONDS if matched else 5):
+                return
+        sync_id = str(uuid.uuid4())
+        payload = {"epoch": str(report.epoch), "revision": scope.revision, "grants": grants,
+                   "inbound": tag, "runtime_generation": report.runtime_generation,
+                   "profile_revision": revision, "sync_id": sync_id}
+        await self.outgoing.put(new_message("blazecore_sync", self.node_uuid, core_id=BLAZE_CORE_ID,
+                                            generation=generation, operation="replace", payload=payload))
+        self._scope_attempts[tag] = BlazeSyncAttempt(key, scope.revision, time.monotonic(), sync_id, expiries)
 
     async def _blaze_profile_allows_grants(self, db, profile, report, now) -> bool:
         if profile is None:
@@ -852,6 +868,8 @@ class AgentBinarySession:
     async def _prepare_blaze_access(self, db, generation, report, now):
         profile = await self._blaze_profile(db, generation)
         profile_ready = await self._blaze_profile_allows_grants(db, profile, report, now)
+        if requires_scopes(profile):
+            profile_ready = False
         grants = await build_blaze_grants(db, self.node_uuid, generation, now,
             protocols=set(profile["ports"]) if profile else set()) if profile_ready else []
         profile_revision = str(profile["revision"]) if profile and profile_ready else None
@@ -891,6 +909,24 @@ class AgentBinarySession:
         await check_agent(self.node_uuid, self._secret)
         return True
 
+    async def _core_command_result(self, message):
+        if core_commands.CAPABILITY not in self._session_capabilities:
+            raise ValueError("Core commands not negotiated")
+        payload = MessageToDict(message.payload, preserving_proto_field_name=True)
+        async with SessionLocal() as db:
+            await core_commands.receive_result(db, self.node_uuid, message, payload)
+
+    async def _push_core_commands(self, db):
+        if core_commands.CAPABILITY not in self._session_capabilities:
+            return
+        for row in await core_commands.claim(db, self.node_uuid):
+            request = dict(row["request"])
+            await self.outgoing.put(new_message(
+                "core_command", self.node_uuid, core_id=row["engine"] + "/default",
+                generation=row["generation"], operation=row["operation"],
+                payload={"operation_id": row["operation_id"], "request": request},
+            ))
+
     async def push_desired(self) -> None:
         if not self._started:
             return
@@ -907,44 +943,9 @@ class AgentBinarySession:
             ).where(node_agent_registrations.c.node_uuid == self.node_uuid))).scalar_one_or_none() or []
             await self._push_xray(db)
             await self._push_node_operation(db)
+            await self._push_core_commands(db)
             await self._push_blaze_desired(db, node_capabilities)
-        await self._push_blaze_replacement()
         await self._push_xray_release_install()
-
-    async def _push_blaze_replacement(self) -> None:
-        if BLAZE_REPLACE_CAPABILITY not in self._session_capabilities:
-            return
-        try:
-            async with SessionLocal() as db:
-                next_op = await Replacement(SqlReplacement(db), int(time.time())).dispatch(
-                    self.node_uuid, may_activate=self._may_activate_blaze_archive())
-        except ReplacementConflict:
-            return
-        except (DBAPIError, SQLAlchemyError, SQLAlchemyTimeoutError) as exc:
-            logger.warning("BlazeCore replacement dispatch unavailable (%s)", type(exc).__name__)
-            return
-        if next_op is None:
-            return
-        op, action = next_op
-        key = (op.operation_id, action)
-        if self._last_sent_replacement == key:
-            return
-        await self._send_pending_replacement(op, action, key)
-
-    def _may_activate_blaze_archive(self) -> bool:
-        required = {BLAZE_REPLACE_ACTIVATION, BLAZE_ARCHIVE_CAPABILITY, BLAZE_ACCESS_CAPABILITY, BLAZE_PROFILE_CAPABILITY}
-        return required <= self._session_capabilities
-
-    async def _send_pending_replacement(self, op, action, key) -> None:
-        if action == "confirm" and (op.commit_deadline is None or time.time() >= op.commit_deadline):
-            return
-        try:
-            body = replacement_payload(op, action)
-        except ReplacementConflict:
-            return
-        self._last_sent_replacement = key
-        await self.outgoing.put(new_message(BLAZE_REPLACE_KIND, self.node_uuid, core_id=BLAZE_CORE_ID,
-            generation=op.baseline.generation, operation=action, payload=body))
 
     async def _receive_xray_release_install(self, message: pb.Envelope) -> None:
         if message.core_id != CORE_ID or not self._may_install_xray_release():
@@ -1028,6 +1029,8 @@ class AgentBinarySession:
 
     def _may_publish_xray(self, xray, generation: int) -> bool:
         if xray is None or generation <= self._last_sent_generation or xray.get("release_install_operation_id"):
+            return False
+        if xray["action"] in {"install", "reset"}:
             return False
         if xray.get("release_install_image") and XRAY_INSTALL_CAPABILITY not in self._session_capabilities:
             return False

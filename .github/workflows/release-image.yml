@@ -83,6 +83,9 @@ jobs:
         with:
           context: .
           file: ./services/${{ needs.detect.outputs.component }}/${{ needs.detect.outputs.component }}.Dockerfile
+          build-args: |
+            AGENT_VERSION=${{ github.ref_name }}
+            NODE_VERSION=${{ github.ref_name }}
           push: true
           platforms: linux/amd64
           tags: ${{ steps.meta.outputs.tags }}

@@ -318,7 +318,7 @@ func applyXrayDesired(ctx context.Context, socket, dir string, current xrayLocal
 	if err != nil {
 		return next, err
 	}
-	if err := validXrayConfig(desired.Config); err != nil {
+	if err := validXrayConfig(desired.Config); err != nil && !(string(desired.Config) == xrayBootstrap && xrayReleaseImageRE.MatchString(image)) {
 		return next, err
 	}
 	address := xrayControlSocket

@@ -39,8 +39,7 @@ from app.db.models import (
     node_agent_blazecore_desired as desired,
     node_agent_registrations as registrations,
 )
-from app.models.admin import AdminDetails, AdminRoleData
-from app.routers.node_blazecore_replacement_http import _activation_ready
+from app.routers.node_blazecore_replacement_http import _view, router
 
 ARTIFACT = Artifact(PROVIDER, "gh:42", "v0.33", "0.33", "b" * 40, 31, "blazecore-linux-amd64.tar.gz", 1024,
                     "sha256:" + "c" * 64, ARCHIVE_LAUNCHER)
@@ -185,21 +184,16 @@ async def test_expired_confirm_unlocks_only_when_authoritatively_never_dispatche
 
 
 @pytest.mark.asyncio
-async def test_activation_view_only_for_same_current_writer_with_matching_readonly_baseline():
+async def test_legacy_archive_history_is_read_only_even_for_prepared_releases():
     store = MemoryStore()
     now = int(datetime.now(UTC).timestamp())
     service = Replacement(store, now)
     op = await service.prepare(BASELINE.node_uuid, 9, 7, 2, ARTIFACT)
-    owner = AdminDetails(id=9, username="fixture", role=AdminRoleData(is_owner=True))
-    other_owner = owner.model_copy(update={"id": 10})
-    delegated = owner.model_copy(update={"role": None})
-    assert not await _activation_ready(store, op, owner)
     ready = await service.report(BASELINE.node_uuid, 7, "prepare", prepared_receipt(op))
-    assert await _activation_ready(store, ready, owner)
-    assert not await _activation_ready(store, ready, other_owner)
-    assert not await _activation_ready(store, ready, delegated)
-    store.baseline = replace(BASELINE, group_id=11)
-    assert not await _activation_ready(store, ready, owner)
+    assert _view(ready)["activation_ready"] is False
+    assert [(r.path, r.methods) for r in router.routes] == [
+        ("/nodes/{node_uuid}/blazecore/replacement", {"GET"}),
+    ]
     assert store.op == ready and store.adopted is None
 
 

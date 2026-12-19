@@ -6,7 +6,7 @@ import { Input } from '@/shared/ui/input'
 
 type Props = { query: string; setQuery: (value: string) => void; refresh: () => void; refreshing: boolean; children?: ReactNode }
 
-export function CoreCatalogToolbar({ query, setQuery, refresh, refreshing, children }: Props) {
+export function SearchToolbar({ query, setQuery, refresh, refreshing, children }: Props) {
   const { t } = useTranslation()
   return <div className="flex flex-wrap items-center gap-2 md:gap-3">
     <div className="relative min-w-32 flex-1 md:max-w-md">

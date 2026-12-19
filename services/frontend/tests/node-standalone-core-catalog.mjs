@@ -26,8 +26,10 @@ const common = {
 }
 const primaryRow = {
   ...common, node_uuid: instance, display_name: 'Synthetic Eastern node', reported_ipv4: '192.0.2.21',
-  connection_mode: 'discovery',
-  capabilities: ['xray.protobuf.binary', 'xray.official-release-install.v1', 'blazecore.json.v1',
+  connection_mode: 'discovery', node_version: '0.1.0-dev.20261219.2',
+  machine_metrics: { agent_version: '0.1.0-dev.20261219.1', internal_ips: ['192.168.65.3', 'fd00::3'],
+    memory_total_bytes: 4096, load_1: 0.3, cpu_logical_count: 2 },
+  capabilities: ['core.runtime.v1', 'xray.protobuf.binary', 'xray.official-release-install.v1', 'blazecore.private-socks.v1',
     'blazecore.replacement.v1', 'awg.protobuf.binary'],
 }
 const secondRow = {
@@ -100,7 +102,11 @@ function apiAnswer(url, state) {
     return detailAnswer(path, state) ?? engineAnswer(url, state)
   }
   if (path === legacyMetadata) return state.actor !== noAccess ? ok({ cores: [info], total: 1 }) : forbidden
-  if (path === '/api/cores') return ok({ cores: [], total: 0 })
+  if (path === '/api/cores/server-assignments') return ok({ assignments: [
+    { ...xray, action: 'deploy', node_uuid: instance, engine: 'xray', core_version: '26.11.9', config_id: null, name: null },
+  ] })
+  if (path === '/api/core-configurations/blazecore/catalog-page') return ok({ items: [], next_offset: null })
+  if (path === '/api/cores/simple' || path === '/api/cores') return ok({ cores: [], total: 0 })
   return ok({})
 }
 
@@ -143,7 +149,7 @@ async function fixture(browser, origin, actor) {
 
 const list = page => page.getByRole('region', { name: 'Node list', exact: true })
 const named = (page, name) => page.getByRole('heading', { name, exact: true })
-const row = (page, item) => list(page).getByRole('row').filter({ hasText: item.display_name })
+const row = (page, item) => list(page).getByRole('link', { name: item.display_name, exact: true })
 const inventory = page => page.getByRole('region', { name: workspace.cores, exact: true })
 const versions = page => page.getByRole('region', { name: coreLabels.title, exact: true })
 const observeGet = (page, path) => page.waitForResponse(response =>
@@ -155,25 +161,37 @@ async function openByPointerAndKeyboard({ page, state, goto }) {
   await named(page, 'Nodes').waitFor()
   await row(page, primaryRow).waitFor()
   await row(page, secondRow).waitFor()
+  await list(page).getByText('0.1.0-dev.20261219.2', { exact: true }).waitFor()
+  await list(page).getByText('0.1.0-dev.20261219.1', { exact: true }).waitFor()
+  await list(page).getByText('Xray 26.11.9', { exact: true }).waitFor()
+  await list(page).locator('summary').first().click()
+  await list(page).getByText('fd00::3', { exact: true }).waitFor()
   const before = nodeReads(state).length
   const [detailRead] = await Promise.all([
     observeGet(page, detail(instance)),
-    row(page, primaryRow).getByRole('cell', { name: primaryRow.reported_ipv4, exact: true }).click(),
+    row(page, primaryRow).click(),
   ])
   assert.equal(detailRead.status(), 200)
   await named(page, primaryRow.display_name).waitFor()
   assert.match(new URL(page.url()).hash, new RegExp('/' + instance + '\\?returnStatus=approved$'))
   await page.getByText(primaryRow.reported_ipv4, { exact: true }).waitFor()
   assert.equal(await named(page, secondRow.display_name).count(), 0)
-  assert.equal(await inventory(page).count(), 0, 'VPN controls belong to settings, not the initial overview.')
+  assert.equal(await inventory(page).count(), 0, 'Detailed controls belong to settings.')
+  assert.equal(await page.locator('#server-engine').count(), 0)
+  await page.getByRole('combobox', { name: label('core.configuration'), exact: true }).waitFor()
   assert.deepEqual(nodeReads(state).slice(before), [detail(instance)])
   const back = page.getByRole('link', { name: details.back, exact: true })
   assert.equal(await back.getAttribute('href'), '#/nodes?status=approved')
   await back.click()
-  const second = row(page, secondRow).getByRole('link', { name: secondRow.display_name, exact: true })
+  await list(page).getByLabel(label('listView'), { exact: true }).click()
+  await list(page).getByText(label('usageLabel'), { exact: true }).waitFor()
+  const second = row(page, secondRow)
   await second.focus()
   await Promise.all([observeGet(page, detail(otherId)), page.keyboard.press('Enter')])
   await named(page, secondRow.display_name).waitFor()
+  await page.locator('#server-version').waitFor()
+  assert.equal(await page.locator('#server-config').count(), 0)
+
   assert.equal(await named(page, primaryRow.display_name).count(), 0)
   assert.equal(await page.getByText(primaryRow.reported_ipv4, { exact: true }).count(), 0)
 }
@@ -192,12 +210,8 @@ async function settingsOnlyOffersSupportedEngines({ page, state, goto }) {
   await rows.filter({ hasText: 'BlazeCore' }).getByText(workspace.notConfigured, { exact: true }).waitFor()
   assert.deepEqual(await rows.locator('td:first-child').allTextContents(), ['Xray', 'BlazeCore'])
   await configuration.getByRole('link', { name: coreLabels.title, exact: true }).click()
-  const engines = versions(page).getByRole('combobox', { name: coreLabels.engine, exact: true })
-  await engines.click()
-  const options = page.getByRole('listbox').getByRole('option')
-  await options.first().waitFor()
-  assert.deepEqual(await options.allTextContents(), ['Xray', 'BlazeCore'])
-  await page.keyboard.press('Escape')
+  await versions(page).waitFor()
+  assert.equal(await versions(page).getByRole('combobox', { name: coreLabels.engine, exact: true }).count(), 0)
   assert.equal(await page.locator('a[href="#/nodes/wireguard"]').count(), 0)
   assert.equal(await configuration.locator('a[href*="tab=registry"]').count(), 0)
   assert.equal(await configuration.getByRole('link', { name: 'Updates', exact: true }).count(), 0)
@@ -210,7 +224,7 @@ async function readOnlyAndExactScope({ page, state, goto }) {
   await inventory(page).getByRole('row').filter({ hasText: 'BlazeCore' }).waitFor()
   assert.equal(await inventory(page).getByRole('link', { name: workspace.manage, exact: true }).count(), 0)
   await goto(routeTo(instance) + '?tab=core-versions')
-  await versions(page).getByRole('combobox', { name: coreLabels.engine, exact: true }).waitFor()
+  await versions(page).waitFor()
   assert.equal(await versions(page).getByRole('button', { name: coreLabels.install, exact: true }).count(), 0)
   assert.equal(state.reads.includes('/api/node-registry/analytics/summary'), false)
   assert.equal(state.reads.includes(directory), false)
@@ -244,16 +258,35 @@ async function retiredBookmarkKeepsMetadataReadOnly({ page, state, goto }) {
   await page.waitForURL(/#\/nodes$/)
   await named(page, 'Nodes').waitFor()
   await goto('/nodes/cores?engine=legacy')
-  const archived = page.getByRole('listitem').filter({ hasText: info.name })
+  const archived = page.getByText(info.name, { exact: true }).locator('../..')
   await archived.waitFor()
   assert.equal(await archived.getByRole('button').count(), 0)
   assert.equal(await archived.getByRole('link').count(), 0)
   const picker = page.getByRole('group', { name: dictionary.nodes.infrastructure.catalogEngineNav, exact: true })
-  assert.deepEqual(await picker.getByRole('button').allTextContents(), ['Xray', 'BlazeCore'])
+  assert.equal(await picker.count(), 0)
+  await page.getByRole('link', { name: dictionary.serverCore.library, exact: true }).last().waitFor()
   assert.ok(state.reads.includes(legacyMetadata))
 }
 
+async function runtimeActionsRequireConfirmation({ page, state, goto }) {
+  await goto('/nodes')
+  await list(page).getByText('Xray 26.11.9', { exact: true }).waitFor()
+  const actions = list(page).getByRole('button', { name: dictionary.nodes.actions, exact: true }).first()
+  for (const action of ['restart', 'reset']) {
+    if (!await page.getByRole('menu').isVisible()) await actions.click()
+    const menu = page.getByRole('menu')
+    await menu.getByRole('menuitem', { name: dictionary.runtime.logs, exact: true }).waitFor()
+    await menu.getByRole('menuitem', { name: dictionary.runtime[action], exact: true }).click()
+    const dialog = page.getByRole('alertdialog')
+    await dialog.getByText(/Synthetic Eastern node/).waitFor()
+    await dialog.getByRole('button', { name: dictionary.cancel, exact: true }).click()
+    await dialog.waitFor({ state: 'hidden' })
+    assert.deepEqual(state.writes, [])
+  }
+}
+
 const cases = [
+  [runtimeActionsRequireConfirmation, owner],
   [openByPointerAndKeyboard, owner], [settingsOnlyOffersSupportedEngines, owner],
   [readOnlyAndExactScope, viewer], [permissionDenialPreventsRequests, noAccess], [retiredBookmarkKeepsMetadataReadOnly, owner],
 ]

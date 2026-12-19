@@ -43,17 +43,19 @@ class Change:
 @dataclass(frozen=True)
 class Deploy:
     node: str
-    core: int
+    core: int | str
     expected_generation: int
     image: str | None
+    revision: int | None = None
 
 
 @dataclass(frozen=True)
 class SavedProfile:
-    key: int
+    key: int | str
     name: str
     public_config: dict = field(repr=False)
     image: str | None
+    revision: int | None = None
 
 
 @dataclass(frozen=True)
@@ -63,7 +65,9 @@ class Queued:
     image: str
     config: dict | None = field(repr=False)
     region: str | None = None
-    source: int | None = None
+    source: int | str | None = None
+    revision: int | None = None
+    preserve_document: bool = False
 
     def acknowledgement(self):
         return {"generation": self.generation, "status": "pending", "action": self.action,
@@ -71,6 +75,10 @@ class Queued:
 
 
 def check_desired_change(command: Change, previous: Current | None):
+    if command.action != "reconfigure" and command.expected_generation is not None and (
+        not previous or previous.generation != command.expected_generation
+    ):
+        raise StateConflict("Xray generation changed; reload Node status before applying")
     if command.action != "reconfigure":
         return
     if previous is None or command.expected_generation != previous.generation:
@@ -97,14 +105,15 @@ def desired_queue(command: Change, previous: Current | None, default_image: str)
         command.image or (previous.image if previous else default_image), config,
         command.region if command.region is not None else (previous.region if previous else None),
         previous.source if previous and command.config is None else None,
+        preserve_document=command.config is None,
     )
 
 
 def deploy_queue(profile: SavedProfile, previous: Current | None, default_image: str) -> Queued:
     return Queued(
         previous.generation + 1 if previous else 1, "deploy",
-        profile.image or (previous.image if previous else default_image), profile.public_config,
-        previous.region if previous else None, profile.key,
+        previous.image if previous and previous.status == "running" else profile.image or default_image, profile.public_config,
+        previous.region if previous else None, profile.key, profile.revision,
     )
 
 

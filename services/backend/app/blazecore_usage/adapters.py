@@ -89,7 +89,23 @@ class BlazeAccessSample(BaseModel):
         return exact_uint64(value) if value is not None else None
 
 
+class BlazeScopeReport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: DecimalUint64
+    active: int = Field(ge=0, le=MAX_EPOCH_SUBJECTS)
+    applied_sync_id: UUID4 | None = None
+
+    @field_validator("revision")
+    @classmethod
+    def exact_counter(cls, value):
+        return exact_uint64(value)
+
+
+ScopeTag = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")]
+
+
 class BlazeAccessReport(BaseModel):
+    scopes: dict[ScopeTag, BlazeScopeReport] | None = Field(default=None, max_length=63)
     model_config = ConfigDict(extra="forbid")
     epoch: UUID4
     revision: DecimalUint64

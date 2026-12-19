@@ -5,7 +5,7 @@ import { Button } from '@/shared/ui/button'
 import { LoaderButton } from '@/shared/ui/loader-button'
 import { useTranslation } from 'react-i18next'
 import { UseFormReturn } from 'react-hook-form'
-import { useCreateGroup, useModifyGroup, useGetInbounds } from '@/shared/api/generated'
+import { useCreateGroup, useModifyGroup } from '@/shared/api/generated'
 import { toast } from 'sonner'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem } from '@/shared/ui/command'
 import { Badge } from '@/shared/ui/badge'
@@ -15,7 +15,8 @@ import { cn } from '@/shared/lib/utils'
 import { queryClient } from '@/shared/lib/query-client'
 import useDynamicErrorHandler from '@/shared/lib/use-dynamic-errors'
 import type { GroupFormValues } from '../model/group-form'
-import { useEffect } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { $fetch } from '@/shared/api/http'
 
 interface GroupModalProps {
   isDialogOpen: boolean
@@ -25,28 +26,14 @@ interface GroupModalProps {
   editingGroupId?: number
 }
 
-function useGroupInbounds({ form, isDialogOpen }: GroupModalProps) {
-  const { data: inbounds, isLoading: isLoadingInbounds } = useGetInbounds({
-    query: {
-      enabled: isDialogOpen,
-    },
+function useGroupInbounds({ isDialogOpen }: GroupModalProps) {
+  const path = '/api/groups/inbound-options'
+  const { data: inbounds, isLoading: isLoadingInbounds, isError } = useQuery({
+    queryKey: [path],
+    enabled: isDialogOpen,
+    queryFn: ({ signal }) => $fetch<string[]>(path, { signal, retry: 0 }),
   })
-
-  useEffect(() => {
-    if (!isDialogOpen || isLoadingInbounds || !inbounds) return
-
-    const currentTags = form.getValues('inbound_tags') || []
-    const availableInbounds = new Set(inbounds)
-    const validTags = currentTags.filter(tag => availableInbounds.has(tag))
-
-    if (validTags.length === currentTags.length) return
-
-    form.setValue('inbound_tags', validTags, {
-      shouldDirty: false,
-      shouldValidate: true,
-    })
-  }, [form, inbounds, isDialogOpen, isLoadingInbounds])
-  return { inbounds, isLoadingInbounds }
+  return { inbounds, isLoadingInbounds, isError }
 }
 
 function refreshGroupCatalog(id: number | false | undefined) {
@@ -143,7 +130,7 @@ function InboundPicker({ currentTags, inbounds, isLoadingInbounds, onChange }: {
 export default function GroupModal(props: GroupModalProps) {
   const { isDialogOpen, onOpenChange, form, editingGroup } = props
   const { t } = useTranslation()
-  const { inbounds, isLoadingInbounds } = useGroupInbounds(props)
+  const { inbounds, isLoadingInbounds, isError } = useGroupInbounds(props)
   const { onSubmit, saving } = useGroupSave(props)
   return (
     <Dialog open={isDialogOpen} onOpenChange={onOpenChange}>
@@ -171,6 +158,7 @@ export default function GroupModal(props: GroupModalProps) {
                   </FormItem>
                 )}
               />
+              {isError && <p role="alert" className="text-sm text-destructive">{t('nodes.details.loadFailed')}</p>}
               <FormField
                 control={form.control}
                 name="inbound_tags"
@@ -184,6 +172,7 @@ export default function GroupModal(props: GroupModalProps) {
               </Button>
               <LoaderButton
                 type="submit"
+                disabled={isError || isLoadingInbounds}
                 isLoading={saving}
                 loadingText={editingGroup ? t('modifying') : t('creating')}
                 className="bg-primary hover:bg-primary/90"

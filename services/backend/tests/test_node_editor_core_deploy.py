@@ -9,10 +9,10 @@ from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.core_configs_catalog.adapters.server_assignments import server_assignments
 from app.db.base import Base
 from app.db.core_presets import core_preset_bindings, core_presets
 from app.db.models import CoreConfig, CoreType, node_agent_registrations, node_agent_xray_desired
-from app.tls_material.adapters.vault import encrypt_private_key
 from app.routers.node_registry import (
     EditorCoreDeployInput,
     XrayDesiredInput,
@@ -24,6 +24,7 @@ from app.routers.node_registry import (
     get_desired_xray,
     set_desired_xray,
 )
+from app.tls_material.adapters.vault import encrypt_private_key
 
 
 def local_socks():
@@ -61,6 +62,11 @@ def test_save_core_deploy_rejects_stale_and_preserves_source(tmp_path):
                 row = (await db.execute(select(node_agent_xray_desired))).mappings().one()
                 assert row["source_core_id"] == core.id
                 assert row["config"] == local_socks()
+                assert await server_assignments(db) == [{
+                    "node_uuid": str(node_uuid), "engine": "xray", "action": "deploy", "generation": 1,
+                    "applied_generation": 0, "runtime_status": "pending", "reported_at": None,
+                    "config_id": str(core.id), "name": core.name, "profile_revision": None, "core_version": None,
+                }]
                 public = await get_desired_xray(node_uuid, db=db, _=object())
                 assert public["source_core_id"] == core.id
                 assert "config" not in public

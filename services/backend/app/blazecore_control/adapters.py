@@ -19,6 +19,7 @@ from app.blazecore_usage.adapters import invalidate_blaze_billing, lock_running_
 from app.core_configs_catalog.adapters.apply_plan import reject_queued
 from app.core_configs_catalog.adapters.document import is_document_source
 from app.db.base import begin_immediate_if_sqlite
+from app.db.core_occupancy import core_slot_available
 from app.db.crud.settings import read_blazecore_traffic_accounting
 from app.db.models import (
     Group,
@@ -68,6 +69,8 @@ class SQLBlazeState:
         await self.db.execute(statement)
 
     async def write_desired(self, command, generation, *, exists):
+        if command.action != "stop" and not await core_slot_available(self.db, command.node, starting_xray=False):
+            raise StateConflict("Stop Xray and wait for confirmation before starting BlazeCore")
         fields = {"generation": generation, "action": command.action, "image": command.image,
                   "config": _deployment_config(command),
                   "runtime_status": "pending", "last_error": None, "reported_at": None, "updated_at": datetime.now(UTC)}

@@ -3,6 +3,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from app.core_configs_catalog.adapters.inbound_options import shared_inbound_names
 from app.db import AsyncSession, get_db
 from app.group_catalog.adapters import (
     SqlGroupCommands,
@@ -41,6 +42,7 @@ from app.models.group import (
 )
 from app.operation.permissions import PermissionDenied, apply_group_access, enforce_permission, is_scope_all
 from app.subscription.adapters.delivery_runtime import sync_subscriptions
+from app.system_monitoring.adapters import read_inbound_names
 from app.utils import responses
 
 from .authentication import require_permission
@@ -64,8 +66,21 @@ async def _group_request(db: AsyncSession):
         raise HTTPException(400, str(exc)) from exc
 
 
+@router.get("s/inbound-options", response_model=list[str])
+async def group_inbound_options(
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("system", "read")),
+):
+    names = set(await read_inbound_names())
+    return sorted(names | await shared_inbound_names(db))
+
+
 def _group_editor(db: AsyncSession) -> GroupEditing:
-    return GroupEditing(SqlGroupCommands(db, sync_subscriptions), require_runtime_inbounds)
+    async def validate(tags):
+        shared = await shared_inbound_names(db)
+        await require_runtime_inbounds([tag for tag in tags if tag not in shared])
+
+    return GroupEditing(SqlGroupCommands(db, sync_subscriptions), validate)
 
 
 def _group_draft(group: GroupCreate | GroupModify) -> GroupDraft:

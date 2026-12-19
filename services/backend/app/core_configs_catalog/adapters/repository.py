@@ -16,6 +16,7 @@ from app.db.models import (
     node_agent_blazecore_desired,
     node_agent_blazecore_profiles,
     node_agent_registrations,
+    node_xray_document_sources,
 )
 
 
@@ -382,7 +383,8 @@ async def delete_unassigned(db: AsyncSession, config_id: str, expected_revision:
     used = (await db.execute(select(node_agent_blazecore_profiles.c.node_uuid).where(
         node_agent_blazecore_profiles.c.source_config_id == config_id,
     ).limit(1))).first()
-    if used is not None:
+    if used is not None or await db.scalar(select(node_xray_document_sources.c.node_uuid).where(
+            node_xray_document_sources.c.config_id == config_id).limit(1)):
         return "assigned"
     await db.execute(delete(blazecore_preset_bindings).where(
         blazecore_preset_bindings.c.config_id == config_id,

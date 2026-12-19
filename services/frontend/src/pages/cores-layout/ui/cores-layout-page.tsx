@@ -12,6 +12,7 @@ function useCatalogCreate(selected: string | null, onIndex: boolean) {
   const canCreate = hasPermission(admin, 'cores', 'create') && !isArchivedCoreHint(selected)
   const create = useCallback(() => {
     if (!canCreate) return
+    if (!selected) return void navigate(CORE_CONFIGURATIONS_PATH + '/new')
     const engine = selected === 'blazecore' ? 'blazecore' : 'xray'
     if (engine === 'xray' && onIndex && getCoresListUseConfigModal()) {
       window.dispatchEvent(new CustomEvent('openCoreDialog'))

@@ -7,8 +7,10 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core_configs_catalog.adapters.xray_document import bind_document, shared_profile
 from app.core_preset_management.domain import CorePresetError
 from app.db.base import begin_immediate_if_sqlite
+from app.db.core_occupancy import core_slot_available
 from app.db.crud.core import lock_core_config_for_projection
 from app.db.models import CoreConfig, node_agent_registrations, node_agent_xray_desired
 from app.db.xray_desired import compare_write, insert_initial
@@ -27,7 +29,7 @@ class SQLControlState:
     async def node(self, node):
         fields = node_agent_registrations.c
         row = (await self.db.execute(select(fields.status, fields.capabilities).where(
-            fields.node_uuid == node))).one_or_none()
+            fields.node_uuid == node).with_for_update())).one_or_none()
         return Node(bool(row and row.status == "approved"), bool(row and
                     "xray.protobuf.binary" in (row.capabilities or [])))
 
@@ -50,9 +52,12 @@ class SQLControlState:
         return dict(row) if row is not None else None
 
     async def write_and_commit(self, node, queued, *, expected_generation):
+        if queued.action != "stop" and not await core_slot_available(self.db, node, starting_xray=True):
+            raise StateConflict("Stop BlazeCore and wait for confirmation before starting Xray")
         values = {
             "generation": queued.generation, "action": queued.action, "image_version": queued.image,
-            "config": queued.config, "region": queued.region, "source_core_id": queued.source,
+            "config": queued.config, "region": queued.region,
+            "source_core_id": queued.source if isinstance(queued.source, int) else None,
             "runtime_status": "pending", "last_error": None, "updated_at": datetime.now(UTC),
         }
         changed = (await insert_initial(self.db, node, values) if expected_generation is None
@@ -60,6 +65,7 @@ class SQLControlState:
         if not changed:
             await self.db.rollback()
             return False
+        await bind_document(self.db, node, queued)
         await self.db.commit()
         return True
 
@@ -84,6 +90,8 @@ class SQLProfileGuard:
             raise StateConflict(str(exc)) from exc
 
     async def saved(self, request):
+        if isinstance(request.core, str):
+            return await shared_profile(self.db, request, self.validate_deploy)
         try:
             # Keep the refreshed ORM row referenced while building the public profile.
             locked = await lock_core_config_for_projection(self.db, request.core, shared=True)

@@ -12,22 +12,17 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import and_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.inbound_admission import admitted_subscription_pairs as _admitted_subscription_pairs
 from app.db.models import (
-    Admin,
-    AdminRole,
-    Group,
     ProxyInbound,
     Subscription,
-    inbounds_groups_association,
     node_agent_registrations,
     node_agent_xray_desired,
     node_agent_xray_managed_inbounds,
-    subscriptions_groups_association,
 )
-from app.db.subscription_admission import subscription_admission_predicates
 from app.observability.operations import emit
 from app.xray_admission_projection import domain as projection
 from app.xray_admission_projection.application import materialize
@@ -70,24 +65,6 @@ async def managed_inbound_tags(db: AsyncSession, node_uuid: str) -> list[str]:
         .order_by(node_agent_xray_managed_inbounds.c.inbound_tag)
         .limit(MAX_MANAGED_INBOUNDS + 1)
     )).scalars())
-
-
-def _admitted_subscription_pairs(now: datetime):
-    # The same current admission criteria serve WSS materialization and mutation review.
-    return (
-        select(ProxyInbound.tag.label("inbound_tag"), Subscription.uuid.label("subscription_uuid"))
-        .select_from(Subscription)
-        .join(subscriptions_groups_association,
-              subscriptions_groups_association.c.subscription_uuid == Subscription.uuid)
-        .join(Group, and_(Group.id == subscriptions_groups_association.c.groups_id,
-                          Group.is_disabled.is_(False)))
-        .join(inbounds_groups_association,
-              inbounds_groups_association.c.group_id == Group.id)
-        .join(ProxyInbound, ProxyInbound.id == inbounds_groups_association.c.inbound_id)
-        .outerjoin(Admin, Admin.id == Subscription.admin_id)
-        .outerjoin(AdminRole, AdminRole.id == Admin.role_id)
-        .where(*subscription_admission_predicates(now))
-    )
 
 
 async def managed_xray_admission(db: AsyncSession, subjects: Sequence[UUID], now: datetime) -> set[UUID]:

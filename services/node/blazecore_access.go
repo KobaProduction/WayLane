@@ -36,11 +36,13 @@ type blazeWireGrant struct {
 }
 
 type blazeWireSync struct {
-	Epoch           string           `json:"epoch"`
-	Revision        string           `json:"revision"`
-	Grants          []blazeWireGrant `json:"grants"`
-	ProfileRevision string           `json:"profile_revision,omitempty"`
-	SyncID          string           `json:"sync_id,omitempty"`
+	Inbound          string           `json:"inbound,omitempty"`
+	NativeGeneration string           `json:"runtime_generation,omitempty"`
+	Epoch            string           `json:"epoch"`
+	Revision         string           `json:"revision"`
+	Grants           []blazeWireGrant `json:"grants"`
+	ProfileRevision  string           `json:"profile_revision,omitempty"`
+	SyncID           string           `json:"sync_id,omitempty"`
 }
 
 type blazeSyncReceipt struct {
@@ -90,6 +92,13 @@ func decodeBlazeSync(message *controlEnvelope, now time.Time) (blazeAccessSnapsh
 	if wire.ProfileRevision == "" && wire.SyncID != "" {
 		return prior, nil, errors.New("unexpected profile sync identity")
 	}
+	if wire.Inbound != "" || wire.NativeGeneration != "" {
+		generation, e := blazeParseUint(wire.NativeGeneration)
+		if e != nil || generation == 0 || !validScope(wire.Inbound) || wire.ProfileRevision == "" {
+			return prior, nil, errors.New("invalid BlazeCore inbound scope")
+		}
+		prior.Tag, prior.Generation = wire.Inbound, generation
+	}
 	prior.Epoch = wire.Epoch
 	prior.Revision = revision
 	seenSubjects := map[string]bool{}
@@ -108,7 +117,7 @@ func decodeBlazeSync(message *controlEnvelope, now time.Time) (blazeAccessSnapsh
 		seenSubjects[g.SubscriptionUUID] = true
 		seenKeys[g.CredentialUUID] = true
 		credentials := []blazeCredential{{Protocol: "vless", UUID: g.CredentialUUID}}
-		if len(g.Credentials) > 2 || (len(g.Credentials) > 0 && wire.ProfileRevision == "") {
+		if (wire.Inbound != "" && len(g.Credentials) != 0) || len(g.Credentials) > 2 || (len(g.Credentials) > 0 && wire.ProfileRevision == "") {
 			return prior, nil, errors.New("unnegotiated BlazeCore protocol credentials")
 		}
 		protocols := map[string]bool{}
@@ -190,7 +199,7 @@ func (d *blazeCoreDriver) ReconcileAccess(ctx context.Context, message *controlE
 	}
 	// A downgraded Panel cannot renew grants on an already-public
 	// profile. Empty replacement is always permitted for revocation.
-	if len(grants) > 0 {
+	if len(grants) > 0 || prior.Tag != "" {
 		base := filepath.Join(d.stateDir, "blazecore", fmt.Sprintf("g-%d", state.AppliedGeneration))
 		j, e := readBlazeProfileJournal(base)
 		if e != nil {
@@ -222,6 +231,14 @@ func (d *blazeCoreDriver) ReconcileAccess(ctx context.Context, message *controlE
 		} else if profileRevision != "" {
 			return errors.New("BlazeCore profile not applied")
 		}
+	}
+	if prior.Tag == "" && len(grants) > 0 {
+		if _, tagged, err := d.scopeNames(state); err != nil || tagged {
+			return errBlazeUnsupported
+		}
+	}
+	if prior.Tag != "" {
+		return d.replaceScoped(ctx, state, m, prior, grants, message)
 	}
 	current, err := m.Access(ctx)
 	if err != nil {
@@ -278,6 +295,9 @@ func (d *blazeCoreDriver) ReadAccess(ctx context.Context) (uint64, map[string]an
 	}
 	if r := d.accessReceipt; r.ID != "" && r.Epoch == snapshot.Epoch && r.Revision == snapshot.Revision && r.Generation == uint64(state.AppliedGeneration) {
 		payload["applied_sync_id"] = r.ID
+	}
+	if err = d.reportScopes(ctx, state, m, runtime, payload); err != nil {
+		return 0, nil, err
 	}
 	return uint64(state.AppliedGeneration), payload, nil
 }

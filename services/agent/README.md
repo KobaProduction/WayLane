@@ -12,7 +12,7 @@ explicit Node release replaces that child. A child stuck in Docker's
 `restarting` state is not considered ready. A subsequently published immutable
 Node image can be installed independently without restarting Agent. The stable Agent API v1
 uses only a private Unix socket at NODE_STATE_DIR/control/agent.sock:
-- GET /v1/node: current chosen Node image
+- GET /v1/node: current chosen Node image and the running Agent version
 - PUT /v1/node/release with JSON api_version=1 and pinned image digest.
 No inbound TCP management listener is created. Updates pull before cutover
 and attempt rollback to the prior Node image on startup failure.

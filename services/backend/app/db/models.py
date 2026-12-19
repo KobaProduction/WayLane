@@ -784,6 +784,20 @@ Index("ix_node_agent_registrations_status", node_agent_registrations.c.status)
 
 # Desired Xray state is separate from legacy Node/Core records.
 # Only the authenticated Agent may reconcile this on its private Docker.
+node_core_commands = Table(
+    "node_core_commands", Base.metadata,
+    Column("node_uuid", String(36), ForeignKey("node_agent_registrations.node_uuid", ondelete="CASCADE"), primary_key=True),
+    Column("operation", String(16), primary_key=True),
+    Column("operation_id", String(36), nullable=False, unique=True),
+    Column("generation", Integer, nullable=False),
+    Column("engine", String(16), nullable=False),
+    Column("status", String(16), nullable=False),
+    Column("request", JSON(), nullable=False),
+    Column("events", JSON(), nullable=False),
+    Column("expires_at", BigInteger, nullable=False),
+)
+
+
 node_agent_xray_desired = Table(
     "node_agent_xray_desired",
     Base.metadata,
@@ -1037,6 +1051,14 @@ blazecore_saved_configs = Table(
     Column("native_summary", JSON(), nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
+
+node_xray_document_sources = Table(
+    "node_xray_document_sources", Base.metadata,
+    Column("node_uuid", String(36), ForeignKey("node_agent_xray_desired.node_uuid", ondelete="CASCADE"), primary_key=True),
+    Column("config_id", String(36), ForeignKey("blazecore_saved_configs.id", ondelete="RESTRICT"), nullable=False),
+    Column("revision", Integer, nullable=False),
 )
 
 

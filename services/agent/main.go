@@ -22,6 +22,9 @@ import (
 	"time"
 )
 
+// Set by the Agent image build, independently of the managed Node.
+var agentVersion = "dev"
+
 const (
 	nodeContainer = "waylane-node-runtime"
 	nodeSeed      = "waylane-node-seed:bootstrap"
@@ -465,7 +468,7 @@ func (m *manager) serve(ctx context.Context) error {
 	mux.HandleFunc("GET /v1/node", func(w http.ResponseWriter, r *http.Request) {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		_ = json.NewEncoder(w).Encode(map[string]any{"api_version": 1, "image": m.image})
+		_ = json.NewEncoder(w).Encode(map[string]any{"api_version": 1, "image": m.image, "agent_version": agentVersion})
 	})
 	m.registerReleaseRoutes(mux, ctx)
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}

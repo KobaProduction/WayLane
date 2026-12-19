@@ -8,7 +8,7 @@ import useDirDetection from '@/shared/lib/use-dir-detection'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Card } from '@/shared/ui/card'
 import { CoreCatalogFeedback } from './core-catalog-feedback'
-import { CoreCatalogToolbar } from './core-catalog-toolbar'
+import { SearchToolbar } from '@/shared/ui/search-toolbar'
 import { cn } from '@/shared/lib/utils'
 import ViewToggle from '@/shared/ui/view-toggle'
 import { ListGenerator } from '@/shared/ui/list-generator'
@@ -227,9 +227,9 @@ type SearchControls = {
 
 function CatalogSearchToolbar(props: SearchControls) {
   const { searchQuery, setSearchQuery, viewMode, setViewMode, handleRefreshClick, isFetching } = props
-  return <CoreCatalogToolbar query={searchQuery} setQuery={setSearchQuery} refresh={handleRefreshClick} refreshing={isFetching}>
+  return <SearchToolbar query={searchQuery} setQuery={setSearchQuery} refresh={handleRefreshClick} refreshing={isFetching}>
     <ViewToggle value={viewMode} onChange={setViewMode} />
-  </CoreCatalogToolbar>
+  </SearchToolbar>
 }
 
 type ResultsProps = Pick<CoresProps, 'onDeleteCore' | 'onDuplicateCore'> & {

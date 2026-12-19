@@ -4,7 +4,8 @@ ARG TARGETARCH
 WORKDIR /src
 COPY services/agent/go.mod ./
 COPY services/agent/*.go ./
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -o /out/waylane-agent .
+ARG AGENT_VERSION=dev
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-X main.agentVersion=$AGENT_VERSION" -o /out/waylane-agent .
 
 FROM --platform=$BUILDPLATFORM golang:1.27.1-alpine AS node-seed-build
 ARG TARGETOS
@@ -12,7 +13,8 @@ ARG TARGETARCH
 WORKDIR /src
 COPY services/node/go.mod services/node/go.sum ./
 COPY services/node/*.go ./
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -o /out/waylane-node .
+ARG NODE_VERSION=dev
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-X main.version=$NODE_VERSION" -o /out/waylane-node .
 
 FROM docker:29.5-dind-rootless
 COPY --from=agent-build --chown=1000:1000 /out/waylane-agent /usr/local/bin/waylane-agent

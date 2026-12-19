@@ -502,6 +502,12 @@ func (d *blazeCoreDriver) applyDocumentProfile(ctx context.Context, message *con
 		return blazeProfileFailure(p.Revision, "profile_unavailable")
 	}
 	candidate, err := materializeBlazeDocumentProfile(p, m.secret)
+	if err == nil {
+		candidate, err = m.checkedDocument(ctx, base, candidate, len(p.Ports) != 0)
+		if errors.Is(err, errBlazeUnsupported) {
+			return blazeProfileFailure(p.Revision, "profile_restart_required")
+		}
+	}
 	if err != nil {
 		return blazeProfileFailure(p.Revision, "invalid_profile")
 	}

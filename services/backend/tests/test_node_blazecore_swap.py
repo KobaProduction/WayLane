@@ -118,7 +118,7 @@ def test_swap_plan_is_bound_to_runtime_and_current_session(tmp_path, monkeypatch
             assert {BLAZE_DOCUMENT_CAPABILITY, BLAZE_SWAP_CAPABILITY} <= set(
                 MessageToDict(hello.payload)["server_capabilities"]
             )
-            session._blaze_report = (3, SimpleNamespace(epoch=epoch), time.monotonic())
+            session._blaze_report = (3, SimpleNamespace(epoch=epoch, scopes=None), time.monotonic())
             key = RevisionKey(node, config_id, 3, 0, 2)
             if failure == "legacy_active":
                 await advertise(MODERN)

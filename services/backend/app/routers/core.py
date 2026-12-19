@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from app.core_configs_catalog.adapters.server_assignments import server_assignments
 from app.core_editor_history import application as history_service
 from app.core_editor_history.adapters import SQLRestoreTarget, SQLVersionHistory
 from app.core_editor_history.domain import HistoryDocument, RestoreConflict, RevisionUnavailable
@@ -198,6 +199,15 @@ async def restore_editor_version(
     except (ValueError, IntegrityError) as exc:
         await db.rollback()
         raise HTTPException(409, "Revision incompatible with current configuration") from exc
+
+
+@router.get("s/server-assignments")
+async def list_server_assignments(
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("nodes", "read")),
+    __: AdminDetails = Depends(require_permission("cores", "read")),
+):
+    return {"assignments": await server_assignments(db)}
 
 
 @router.get("s/assignment-summary")

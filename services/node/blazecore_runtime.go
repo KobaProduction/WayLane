@@ -140,7 +140,7 @@ func (r *blazeChildRuntime) startBlaze(ctx context.Context, generation int, imag
 	if err = r.pullAndCheckBlazeVersion(ctx, image, version); err != nil {
 		return err
 	}
-	bindings, err := r.stageBlazeBootstrap(generation, image)
+	bindings, err := r.stageBlazeBootstrap(generation, image, version)
 	if err != nil {
 		return err
 	}
@@ -171,7 +171,7 @@ type blazeBootstrapBindings struct {
 	run    string
 }
 
-func (r *blazeChildRuntime) stageBlazeBootstrap(generation int, image string) (blazeBootstrapBindings, error) {
+func (r *blazeChildRuntime) stageBlazeBootstrap(generation int, image, version string) (blazeBootstrapBindings, error) {
 	var bindings blazeBootstrapBindings
 	base, err := r.generationDir(generation)
 	if err != nil {
@@ -185,11 +185,11 @@ func (r *blazeChildRuntime) stageBlazeBootstrap(generation int, image string) (b
 	if err = os.Mkdir(bindings.run, 0700); err != nil {
 		return bindings, err
 	}
-	bindings.config, err = writeBlazeBootstrap(base, image)
+	bindings.config, err = writeBlazeBootstrap(base, image, version)
 	return bindings, err
 }
 
-func writeBlazeBootstrap(base, image string) (string, error) {
+func writeBlazeBootstrap(base, image, version string) (string, error) {
 	secret, err := newBlazeSecret()
 	if err != nil {
 		return "", err
@@ -198,6 +198,9 @@ func writeBlazeBootstrap(base, image string) (string, error) {
 		return "", err
 	}
 	content, err := blazeBootstrapConfig(image, secret)
+	if err == nil && blazeOfficialImageRE.MatchString(image) && taggedRelease(version) {
+		content, err = taggedDocument(content)
+	}
 	if err != nil {
 		return "", err
 	}

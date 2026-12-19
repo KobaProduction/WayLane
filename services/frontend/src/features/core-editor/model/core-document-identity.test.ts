@@ -16,8 +16,8 @@ describe('canonical Core document identity', () => {
     expect(resolve('17', 'unknown')).toBeNull()
   })
 
-  test('defaults new docs to Xray and supports legacy kind links without creating standalone WG', () => {
-    expect(resolve('new', null)?.engine).toBe('xray')
+  test('defaults new docs to the shared JSON editor and supports legacy kind links without creating standalone WG', () => {
+    expect(resolve('new', null)?.engine).toBe('blazecore')
     expect(resolve('new', requestedCoreEngine(new URLSearchParams('kind=blazecore')))?.engine).toBe('blazecore')
     expect(resolve('new', requestedCoreEngine(new URLSearchParams('kind=blazecore&engine=xray')))?.engine).toBe('xray')
     expect(resolve('new', 'wg')).toBeNull()

@@ -26,12 +26,14 @@ from app.models.node_registry import NodeRegistrationView, SharedGHCRWrite
 from app.models.node_telemetry import Heartbeat
 from app.node_oci_settings.adapters import clear_shared_ghcr, save_shared_ghcr, shared_ghcr_metadata
 from app.utils import responses
+from app.xray_control.domain import Deploy as XrayDeploy
 
 from .authentication import get_current, require_permission
 from .node_blazecore_catalog_http import CatalogView, release_catalog, verified_desired
 from .node_blazecore_http import blaze_control, native_editor_http, profile_change
 from .node_blazecore_replacement_http import router as blazecore_replacement_router
 from .node_core_releases_http import router as core_releases_router
+from .node_core_runtime_http import router as core_runtime_router
 from .node_enrollment_http import registry
 from .node_lifecycle_http import (
     NodeOperationAccepted,
@@ -368,7 +370,7 @@ async def enroll(
 async def heartbeat(
     body: Heartbeat, request: Request, x_node_secret: str = Header(), db: AsyncSession = Depends(get_db)
 ):
-    metrics = body.machine_metrics.model_dump() if body.machine_metrics is not None else None
+    metrics = body.machine_metrics.model_dump(exclude_none=True) if body.machine_metrics is not None else None
     with registry(db) as route:
         return await route.heartbeat(str(body.node_uuid), x_node_secret, body.node_version,
                                      body.capabilities, observed_ip(request), metrics,
@@ -434,6 +436,26 @@ async def set_desired_xray(
 ):
     with xray_control(db, _validate_editor_xray) as control:
         return await control.change(xray_desired_change(node_uuid, body))
+
+
+class SharedDocumentDeployInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    config_id: UUID
+    expected_revision: int = Field(strict=True, ge=1)
+    expected_generation: int = Field(strict=True, ge=0)
+
+
+@node_registry_router.put("/nodes/{node_uuid}/xray/from-document")
+async def deploy_shared_document(
+    node_uuid: UUID,
+    body: SharedDocumentDeployInput,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("nodes", "update_core")),
+    __: AdminDetails = Depends(require_permission("cores", "read")),
+):
+    request = XrayDeploy(str(node_uuid), str(body.config_id), body.expected_generation, None, body.expected_revision)
+    with xray_control(db, _validate_editor_xray) as control:
+        return await control.deploy(request)
 
 
 class EditorCoreDeployInput(BaseModel):
@@ -778,4 +800,5 @@ async def agent_xray_report(
 node_registry_router.include_router(manual_subscription_sync_router)
 node_registry_router.include_router(blazecore_replacement_router)
 node_registry_router.include_router(core_releases_router)
+node_registry_router.include_router(core_runtime_router)
 node_registry_router.include_router(xray_install_router)

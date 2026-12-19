@@ -93,7 +93,7 @@ export function NodeCoreInventory({ node, returnStatus, canManage }: { node: Nod
             <TableCell className="py-1.5 text-muted-foreground">{core.protocols}</TableCell>
             <TableCell className="py-1.5"><Badge variant={observationBadge[status] ?? 'outline'}>{tr(status)}</Badge></TableCell>
             <TableCell className="whitespace-nowrap py-1.5 text-xs tabular-nums text-muted-foreground">{value?.reported_at ? new Date(value.reported_at).toLocaleString() : '—'}</TableCell>
-            <TableCell className="py-1.5 text-end">{supported && canManage ?
+            <TableCell className="py-1.5 text-end">{supported && canManage && status === 'reportedRunning' ?
               <Link to={'?tab=' + core.id + suffix} className="text-sm font-medium text-primary underline-offset-4 hover:underline">{tr('manage')}</Link> : '—'}</TableCell>
           </TableRow>
         })}</TableBody>

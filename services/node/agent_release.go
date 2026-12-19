@@ -144,32 +144,38 @@ func agentReleaseTelemetry(ctx context.Context) (map[string]any, error) {
 
 // Node image is non-secret metadata, independently reported by the private Agent.
 func readCurrentAgentNodeImage(ctx context.Context) string {
+	image, _ := readAgentVersions(ctx)
+	return image
+}
+
+func readAgentVersions(ctx context.Context) (string, string) {
 	client, err := agentReleaseClient()
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	defer client.CloseIdleConnections()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, privateAgentOrigin+"/v1/node", nil)
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return ""
+		return "", ""
 	}
 	var doc struct {
-		APIVersion int    `json:"api_version"`
-		Image      string `json:"image"`
+		APIVersion   int    `json:"api_version"`
+		AgentVersion string `json:"agent_version"`
+		Image        string `json:"image"`
 	}
 	if json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&doc) != nil || doc.APIVersion != 1 {
-		return ""
+		return "", ""
 	}
 	if doc.Image == "waylane-node-seed:bootstrap" || imageRepository(doc.Image) != "" {
-		return doc.Image
+		return doc.Image, strings.TrimPrefix(doc.AgentVersion, "agent-v")
 	}
-	return ""
+	return "", ""
 }

@@ -2,6 +2,8 @@ import type { RegistrationStatus } from './node-registry-overview'
 
 export type NodeRuntimeMetrics = {
   scope: 'agent-runtime'
+  agent_version?: string | null
+  internal_ips?: string[] | null
   hostname: string
   os: string
   arch: string

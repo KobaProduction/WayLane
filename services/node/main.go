@@ -24,7 +24,8 @@ import (
 	"time"
 )
 
-const version = "0.1.0"
+// Docker release builds supply their exact version via the linker.
+var version = "dev"
 
 type identity struct {
 	UUID       string

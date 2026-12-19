@@ -47,7 +47,9 @@ jobs:
           platforms: linux/amd64
           push: true
           provenance: mode=min
-          build-args: SOURCE_COMMIT=${{ steps.source.outputs.revision }}
+          build-args: |
+            SOURCE_COMMIT=${{ steps.source.outputs.revision }}
+            NODE_VERSION=${{ github.ref_name }}
           tags: ghcr.io/kobaproduction/waylane-node:${{ github.ref_name }}
       - name: Verify published pin and record Node release receipt
         id: receipt

@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { Navigate, useSearchParams } from 'react-router'
+import { Link, Navigate, useSearchParams } from 'react-router'
 import Cores from './cores-list'
 import { useDeleteCoreConfig, useCreateCoreConfig, type CoreResponse, type CoreResponseList } from '@/shared/api/generated'
 import { $fetch } from '@/shared/api/http'
@@ -12,7 +12,8 @@ import { AlertTriangle } from 'lucide-react'
 import BlazeCoreSavedCatalog from './blazecore-saved-catalog'
 import LegacyCoreCatalog from './legacy-core-catalog'
 import { CORE_CONFIGURATIONS_PATH, configurationCatalogState, isSavedBlazeCoreId, numericCoreEngine } from '@/entities/core-config'
-import { activeCatalogEngines, catalogEngine, type ActiveCatalogEngine, type CatalogEngine } from '../model/catalog-engines'
+import { VpnLibrary } from './vpn-library'
+import { catalogEngine, type CatalogEngine } from '../model/catalog-engines'
 import { Button } from '@/shared/ui/button'
 import { useAdmin } from '@/entities/administrator'
 import { hasPermission } from '@/entities/administrator'
@@ -123,22 +124,6 @@ function catalogRedirect(engine: CatalogEngine, query: URLSearchParams) {
   return query.get('presets') ? '/nodes/presets' : null
 }
 
-function useCatalogEngine() {
-  const [searchParams, setSearchParams] = useSearchParams()
-  const engine = catalogEngine(searchParams.get('engine') ?? searchParams.get('kind'))
-  function setEngine(nextEngine: CatalogEngine) {
-    setSearchParams(previous => {
-      const next = new URLSearchParams(previous)
-      next.delete('kind')
-      next.delete('config')
-      if (nextEngine === 'xray') next.delete('engine')
-      else next.set('engine', nextEngine)
-      return next
-    })
-  }
-  return { engine, setEngine, redirect: catalogRedirect(engine, searchParams) }
-}
-
 function NumericCoreCatalog() {
   const { admin } = useAdmin()
   const canCreate = hasPermission(admin, 'cores', 'create')
@@ -160,21 +145,18 @@ function NumericCoreCatalog() {
   </>
 }
 
-function EnginePicker({ engine, select }: { engine: CatalogEngine; select: (engine: ActiveCatalogEngine) => void }) {
-  const { t } = useTranslation()
-  const labels: Record<ActiveCatalogEngine, string> = { xray: 'Xray', blazecore: 'BlazeCore' }
-  return <div role="group" aria-label={t('nodes.infrastructure.catalogEngineNav', { defaultValue: 'Core configuration types' })}
-    className="flex flex-wrap gap-2 border-b pb-3">
-    {activeCatalogEngines.map(id => <Button key={id} variant={engine === id ? 'default' : 'outline'} size="sm"
-      aria-pressed={engine === id} onClick={() => select(id)}>{labels[id]}</Button>)}
-  </div>
-}
-
 export default function CoresIndexPage() {
-  const { engine, setEngine, redirect } = useCatalogEngine()
+  const { t } = useTranslation()
+  const [params] = useSearchParams()
+  const hint = params.get('engine') ?? params.get('kind')
+  const engine = catalogEngine(hint)
+  const redirect = catalogRedirect(engine, params)
   if (redirect) return <Navigate to={redirect} replace />
+  if (!hint) return <VpnLibrary />
   return <div className="flex flex-col gap-3 px-4">
-    <EnginePicker engine={engine} select={setEngine} />
+    <Button asChild size="sm" variant="link" className="self-start px-0">
+      <Link to={CORE_CONFIGURATIONS_PATH}>{t('serverCore.library')}</Link>
+    </Button>
     {engine === 'blazecore' ? <BlazeCoreSavedCatalog /> : engine === 'legacy'
       ? <LegacyCoreCatalog /> : <NumericCoreCatalog />}
   </div>

@@ -59,13 +59,13 @@ type RuntimeControlProps = { state: BlazeNodePanelState; archive: ArchiveView }
 
 function replacementCutoverUncertain(archive: ArchiveView): boolean {
   const phase = archive.current?.phase
-  return archive.write.confirming || phase === 'confirming' || phase === 'reconciling' || phase === 'rollback_unknown'
+  return phase === 'confirming' || phase === 'reconciling' || phase === 'rollback_unknown'
 }
 
 function BlazeRuntimeControls({ state, archive }: RuntimeControlProps) {
   const { lifecycle, tr } = state
   const stopBlocked = activeReplacementTransaction(archive.current) || (archiveNodeCapable(state)
-    && (archive.write.busy || archive.write.result === 'unknown' || archive.reads.operation.pending || archive.reads.operation.failed))
+    && (archive.reads.operation.pending || archive.reads.operation.failed))
   const uncertain = replacementCutoverUncertain(archive)
   const showRuntimeBadge = !uncertain && (lifecycle?.execution_provider !== BLAZE_ARCHIVE_PROVIDER || archive.archiveConfirmed)
   return <>
@@ -254,7 +254,7 @@ function BlazeNativeProfile({ state }: { state: BlazeNodePanelState }) {
 export function NodeBlazeCorePanel(props: BlazeNodePanelProps) {
   const state = useBlazeNodePanel(props)
   const archive = useBlazeArchiveReplacement(state)
-  const profileState = archive.write.busy || replacementCutoverUncertain(archive)
+  const profileState = replacementCutoverUncertain(archive)
     ? { ...state, canManage: false, canEdit: false, canSave: false, canPlan: false } : state
   const { tr, t, busy, refresh, supported, managed, error, lifecycle, running, base, canReadSettings } = state
   return <section className="min-w-0 space-y-3 border-t pt-3" aria-label="BlazeCore">

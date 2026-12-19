@@ -135,6 +135,9 @@ func writeArchiveStageBootstrap(p *blazeArchivePrepared) error {
 		return errBlazeArchiveStage
 	}
 	raw, err := blazeManagedDocumentConfig(blazeContainerSocketDir, secret)
+	if err == nil && taggedRelease(p.Release.Version) {
+		raw, err = taggedDocument(raw)
+	}
 	if err != nil {
 		return errBlazeArchiveStage
 	}

@@ -27,7 +27,7 @@ type BlazeEditorState = ReturnType<typeof useBlazeEditorState>
 
 function BlazeEditorHeader({ state }: { state: BlazeEditorState }) {
   const { t, tr, navigate, nameDraft, canEdit, savingDocument, saved, creating, nameTouched, setNameDraft } = state
-  return <CoreDocumentHeader engine="BlazeCore" back={() => navigate(coreConfigurationListUrl('blazecore'))}>
+  return <CoreDocumentHeader engine="VPN" notes={<p className="text-xs text-muted-foreground">{t('vpnLibrary.compatibility')}</p>} back={() => navigate(coreConfigurationListUrl())}>
     <Input aria-label={t('coreConfigModal.namePlaceholder')} className="h-10 font-medium" value={nameDraft} maxLength={128}
       disabled={savingDocument || !saved || (!canEdit && !state.revisionConflict)} readOnly={state.revisionConflict} placeholder={creating ? t('coreConfigModal.namePlaceholder') : saved?.name || tr('pageFallbackName')}
       onChange={event => { nameTouched.current = event.target.value !== saved?.name; setNameDraft(event.target.value) }} />
@@ -250,7 +250,7 @@ export default function BlazeCoreEditorAdapter({ documentId, renderAssignments }
           (!!protectedEntries && protectedBase?.revision === saved?.revision)),
         onSave: () => { void saveDocument() },
         onDiscard: discardDocument,
-        onCancel: () => navigate(coreConfigurationListUrl('blazecore')),
+        onCancel: () => navigate(coreConfigurationListUrl()),
       }}
     />
 

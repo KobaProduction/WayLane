@@ -870,11 +870,16 @@ async def list_blazecore_catalog_page(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0,
     search: Annotated[str, Query(max_length=1024)] = "",
+    compatibility: bool = False,
     db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_permission("cores", "read")),
 ) -> CatalogPage:
     try:
-        return await read_catalog_page(db, CatalogPageQuery(limit=limit, offset=offset, search=search))
+        page = await read_catalog_page(db, CatalogPageQuery(limit=limit, offset=offset, search=search))
+        if compatibility:
+            from app.core_configs_catalog.adapters.xray_document import annotate_compatibility
+            await annotate_compatibility(db, page["items"])
+        return page
     except RecordConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except CatalogFormatUnavailable as exc:

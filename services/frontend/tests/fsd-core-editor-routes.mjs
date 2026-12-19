@@ -108,7 +108,7 @@ const responses = new Map([
   ['/api/core-presets/bindings', []],
   ['/api/node-registry/nodes', { nodes: [sourceNode, pendingNode] }],
   [blazeCatalogApi, { items: [blaze] }],
-  [boundedCatalogApi, { items: [blaze], next_offset: null }],
+  [boundedCatalogApi, { items: [{ ...blaze, xray_compatible: true }], next_offset: null }],
   [blazeApi, blaze],
   ['/api/core-configurations/blazecore/' + unsupportedId, { id: unsupportedId, name: 'Historical saved configuration', revision: 2, editor_format: 'unsupported' }],
   ['/api/core-configurations/blazecore/' + untaggedId, { id: untaggedId, name: 'Untagged original configuration', revision: 1 }],
@@ -230,10 +230,10 @@ try {
   const picker = catalogPage.getByRole('group', { name: label('nodes.infrastructure.catalogEngineNav'), exact: true })
   await goto(catalogPage, catalog)
   await title(catalogPage, 'coreConfigurations.title').waitFor()
-  assert.deepEqual(await picker.getByRole('button').allTextContents(), ['Xray', 'BlazeCore'])
-  await catalogDateCell(catalogPage, xray).waitFor()
-  await catalogPage.getByRole('button', { name: xray.name, exact: true }).press('Enter')
-  await catalogPage.waitForURL(appUrl(catalog + '/17?engine=xray'))
+  assert.equal(await picker.count(), 0)
+  await catalogPage.getByRole('link', { name: blaze.name, exact: true }).waitFor()
+  await catalogPage.getByRole('link', { name: xray.name, exact: true }).press('Enter')
+  await catalogPage.waitForURL(appUrl(catalog + '/17'))
   const fromXrayList = workspace(catalogPage, 'xray', 17)
   await nameInput(fromXrayList).waitFor()
   assert.equal(await nameInput(fromXrayList).inputValue(), xray.name)
@@ -241,7 +241,8 @@ try {
   await saveAndReloadName(catalogPage, fromXrayList, xrayRename, xray.revision + 1)
   await button(fromXrayList, 'back').click()
   await catalogPage.waitForURL(appUrl(catalog))
-  await picker.getByRole('button', { name: 'BlazeCore', exact: true }).click()
+  await button(catalogPage, 'vpnLibrary.manage').click()
+  await catalogPage.getByRole('menuitem', { name: label('vpnLibrary.blazecore'), exact: true }).click()
   await catalogDateCell(catalogPage, blaze).waitFor()
   await button(catalogPage, 'coreConfigurations.capture').click()
   const capture = catalogPage.getByRole('dialog', { name: label('coreConfigurations.capture'), exact: true })
@@ -262,7 +263,7 @@ try {
   const blazeRename = 'Renamed synthetic BlazeCore configuration'
   await saveAndReloadName(catalogPage, fromBlazeList, blazeRename, blaze.revision + 1)
   await button(fromBlazeList, 'back').click()
-  await catalogPage.waitForURL(appUrl(catalog + '?engine=blazecore'))
+  await catalogPage.waitForURL(appUrl(catalog))
   assert.ok(bounded.reads.has(boundedCatalogApi) && !bounded.reads.has(blazeCatalogApi))
   assert.ok(!bounded.reads.has('/api/core/' + blazeId))
   const [xrayWrite, blazeWrite] = rename.accepted
