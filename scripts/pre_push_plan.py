@@ -26,6 +26,7 @@ POLICY_FILES = {"scripts/pre_push_plan.py", "scripts/test_pre_push_plan.py"}
 MAIN_CI_ORIGIN = "https://github.com/KobaProduction/WayLane.git"
 MAIN_REF = "refs/heads/main"
 NODE_WORKFLOW = ".github/workflows/node.yml"
+MAIN_CI_DOCS = frozenset({"deploy/node/README.md", "services/agent/README.md"})
 
 
 def git(root, *args, check=True):
@@ -142,9 +143,24 @@ def remote_main(root):
     return fields[0]
 
 
+def existing_main_ci_doc_edit(root, old, target, path):
+    if path not in MAIN_CI_DOCS:
+        return False
+    # Existing regular non-executable files only. files_between uses --no-renames,
+    # so moved protected content exposes its original path as well.
+    return all(
+        git(root, "ls-tree", revision, "--", f":(literal){path}").stdout.split()[:2]
+        == [b"100644", b"blob"]
+        for revision in (old, target)
+    )
+
+
 def check_main_node_workflow(root, old, target, paths):
     forbidden = (".github/workflows/", "deploy/", "services/agent/", "services/node/scripts/")
-    if not paths or any(item.casefold().startswith(forbidden) for item in paths):
+    if not paths or any(
+        path.casefold().startswith(forbidden) and not existing_main_ci_doc_edit(root, old, target, path)
+        for path in paths
+    ):
         raise ValueError("Windows main CI does not allow workflow, rollout, Agent or Node gate changes")
     before = git(root, "show", f"{old}:{NODE_WORKFLOW}").stdout.decode("utf-8")
     after = git(root, "show", f"{target}:{NODE_WORKFLOW}").stdout.decode("utf-8")

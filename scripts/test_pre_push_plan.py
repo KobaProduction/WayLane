@@ -74,6 +74,47 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(push_plan(self.repo, [row]), {head: {"backend", "frontend", "compose", "agent", "node"}})
         self.assertEqual(self.windows_ci([row]), {head: {"backend", "frontend", "compose"}})
 
+    def test_windows_main_accepts_only_existing_regular_deployment_readme_edits_with_go_change(self):
+        self.commit("deploy/node/README.md", "# Deploy docs")
+        self.base = self.commit("services/agent/README.md", "# Agent docs")
+        self.commit("deploy/node/README.md", "# Updated deploy docs")
+        docs = self.commit("services/agent/README.md", "# Updated Agent docs")
+        with self.assertRaisesRegex(ValueError, "Node Go change"):
+            self.windows_ci([self.main_ci_update(docs)])
+        head = self.commit("services/node/a.go", "")
+        row = self.main_ci_update(head)
+        default = push_plan(self.repo, [row])[head]
+        self.assertTrue({"agent", "node"} <= default)
+        self.assertEqual(self.windows_ci([row]), {head: default - {"agent", "node"}})
+
+    def test_windows_main_rejects_new_or_executable_deployment_readmes(self):
+        self.base = self.commit("deploy/node/README.md", "# Existing")
+        self.commit("services/node/a.go", "")
+        head = self.commit("services/agent/README.md", "# New")
+        with self.assertRaisesRegex(ValueError, "rollout"):
+            self.windows_ci([self.main_ci_update(head)])
+        git(self.repo, "reset", "--hard", "HEAD^")
+        git(self.repo, "update-index", "--chmod=+x", "deploy/node/README.md")
+        git(self.repo, "commit", "-m", "Change existing README to executable")
+        mode = git(self.repo, "rev-parse", "HEAD").stdout.decode().strip()
+        with self.assertRaisesRegex(ValueError, "rollout"):
+            self.windows_ci([self.main_ci_update(mode)])
+
+    def test_windows_main_rejects_protected_runtime_rename_even_into_allowlisted_readme(self):
+        self.commit("deploy/node/README.md", "# Existing")
+        self.base = self.commit("deploy/node/runtime.yml", "{}")
+        self.commit("services/node/a.go", "")
+        git(self.repo, "rm", "deploy/node/README.md")
+        git(self.repo, "commit", "-m", "Delete existing README")
+        deleted = git(self.repo, "rev-parse", "HEAD").stdout.decode().strip()
+        with self.assertRaisesRegex(ValueError, "rollout"):
+            self.windows_ci([self.main_ci_update(deleted)])
+        git(self.repo, "mv", "deploy/node/runtime.yml", "deploy/node/README.md")
+        git(self.repo, "commit", "-m", "Move protected runtime to README")
+        renamed = git(self.repo, "rev-parse", "HEAD").stdout.decode().strip()
+        with self.assertRaisesRegex(ValueError, "rollout"):
+            self.windows_ci([self.main_ci_update(renamed)])
+
     def test_windows_main_rejects_other_routes_and_stale_base(self):
         head = self.commit("services/node/a.go", "")
         row = self.main_ci_update(head)
