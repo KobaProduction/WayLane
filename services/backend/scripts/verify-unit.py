@@ -12,11 +12,24 @@ BACKEND = Path(__file__).resolve().parents[1]
 # counts (including parametrizations) in sync when intentionally changing this set.
 COLLECTION = {
     "tests/test_admin_limit_policy.py": 4,
+    "tests/test_api_key_crypto.py": 2,
+    "tests/test_awg_control_ports.py": 2,
+    "tests/test_blazecore_confirmed_grant.py": 7,
+    "tests/test_blazecore_document_compat.py": 3,
+    "tests/test_blazecore_usage_policy.py": 12,
+    "tests/test_checked_apply_ownership.py": 5,
+    "tests/test_checked_receipt_main_compat.py": 15,
     "tests/test_composable_preset_domain.py": 8,
     "tests/test_core_catalog_assignment_eligibility.py": 9,
     "tests/test_core_preset_material_policy.py": 3,
     "tests/test_node_classic_naming_policy.py": 4,
+    "tests/test_notification_capacity_policy.py": 3,
     "tests/test_reporting_period_domain.py": 5,
+    "tests/test_subscription_account_edits.py": 2,
+    "tests/test_subscription_feed_statistics.py": 2,
+    "tests/test_subscription_format_boundaries.py": 3,
+    "tests/test_subscription_head_policy_clean.py": 3,
+    "tests/test_wireguard_pool_usage.py": 7,
 }
 
 
