@@ -80,7 +80,8 @@ function elements(f) {
 async function startClient(f) {
   const { page, labels } = f
   await page.goto(f.url(subscriptionRoute), { waitUntil: 'domcontentloaded' })
-  await page.getByRole('button', { name: labels['templates.clientTemplates'] ?? labels.templates.clientTemplates ?? 'Client Templates', exact: true }).click()
+  const tabs = page.getByRole('navigation', { name: labels.navigationUX.workspaceSections, exact: true })
+  await tabs.getByRole('link', { name: labels['templates.clientTemplates'], exact: true }).click()
   await page.waitForURL(f.url(clientRoute))
   const { edit, name, title } = elements(f)
   const create = page.getByRole('button', { name: labels.clientTemplates.addTemplate, exact: true })
