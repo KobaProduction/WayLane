@@ -62,41 +62,30 @@ the HTTP schema; this product contract is not a second API definition.
 - Frontend source follows strict Feature-Sliced Design and the configured
   frontend architecture and quality checks. Use public slice entry points.
 - The repository's staged pre-commit hook runs the configured lint commands.
-  Do not bypass it. A passing pre-commit hook is not full verification: run the
-  affected services' native checks and the root pre-push check before
-  integrating a branch. CI requires the native builds and tests. When backend
-  behavior or transactions change, verify the required local SQLite and
-  disposable PostgreSQL suites; never test against a deployed database.
+  Do not bypass it. Pre-commit is not full verification: follow the Git
+  delivery policy below for local units and stock GitHub checks. Backend
+  SQLite/API and PostgreSQL integration use only disposable fixtures in CI;
+  never test against a deployed database.
 
 ## Git delivery — validated direct push to main
 
 For this repository, the operator selected **local validation followed by a
 direct push to `main`**, without opening or extending pull requests by default.
-Use the current authorized checkout, verify the affected service owners with
-their native tests/build checks plus the root pre-push gate, and publish ordinary
-fast-forward commits directly to `origin/main`. Do not force-push, bypass
-hooks, or rewrite history. Confirm remote `main` still matches the tested
-base before sending commits.
+Use the current authorized checkout and ordinary fast-forward pushes to
+`origin/main`. Pre-commit still runs staged project lint. For existing canonical
+`main`, pre-push checks the exact outgoing tree and runs layout and complete
+portable unit suites for affected Backend and Frontend owners. GitHub Actions
+runs the unchanged full service gates on that same pushed commit: build,
+integration and platform-dependent checks, including Linux Node and Agent.
+When the hook cannot prove unchanged matching CI, it keeps the stock local
+checks. Other refs and releases retain their original checks.
 
-This direct workflow applies only while GitHub and the active transport allow
-writing to `main`. If branch protection, mandatory review or tool restrictions
-prevent it, stop and report the restriction; do not bypass it by switching
-credentials or transport. The operator authorizes GitHub App push-triggered Backend/Frontend DEV
-deployments under this auto-deploy policy. Pushing does **not** authorize
-manual Dependency/Node redeployments, independent production migrations,
-Node enrollment or traffic cutover.
-
-If the operator explicitly wants the Node/Agent Linux checks to run on
-GitHub rather than using WSL, set `WAYLANE_LINUX_MAIN_CI=1` for one ordinary
-native Windows push. The hook accepts only a single fast-forward update of
-the existing `main` on canonical WayLane `origin`, with real matching Go
-changes and unchanged workflow and runtime verification files. It still runs
-local Backend, Frontend and layout checks. The unchanged GitHub Node workflow
-runs stock Node and Agent Linux checks for that exact main push. Configured
-DEV autodeploy may start before CI concludes; report any failed or pending
-check rather than calling the release green. This mode does not apply to
-tags, other refs, non-fast-forward updates or manual deployment. Without the
-explicit flag, the regular pre-push checks are unchanged.
+Do not force-push, bypass hooks, or rewrite history. Confirm remote `main`
+still matches the tested base before pushing. If protection or permissions
+forbid a direct push, stop instead of changing the transport. The configured
+Backend/Frontend DEV autodeploy may begin before CI concludes. Do not call
+the release green before GitHub Actions finishes. Do not manually redeploy
+Node, Agent, dependencies or production without separate authorization.
 
 ## Agent -> Node -> Core architecture
 

@@ -1,12 +1,15 @@
 """Contract tests for the real Git input to pre-push, using a local tiny repo."""
+from contextlib import nullcontext
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 
 from unittest.mock import patch
 
 from pre_push_plan import (
-    MAIN_CI_ORIGIN, exact_checkout, git, included, push_plan, windows_main_ci_plan, workflow_push_paths,
+    MAIN_CI_ORIGIN, exact_checkout, git, included, main_ci_push_plan, push_plan, verify_tree,
+    windows_main_ci_plan, workflow_push_paths,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,12 +30,12 @@ class PlannerTests(unittest.TestCase):
             (workflows / f"{name}.yml").write_bytes((ROOT / workflows.relative_to(self.repo) / f"{name}.yml").read_bytes())
         self.base = self.commit("README.md", "main")
 
-    def commit(self, path, body):
+    def commit(self, path, body, message="Synthetic input"):
         file = self.repo / path
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(body, encoding="utf-8")
         git(self.repo, "add", ".")
-        git(self.repo, "commit", "-m", "Synthetic input")
+        git(self.repo, "commit", "-m", message)
         return git(self.repo, "rev-parse", "HEAD").stdout.decode().strip()
 
     def test_contract_only_non_head_push_uses_exact_committed_tree(self):
@@ -138,6 +141,94 @@ class PlannerTests(unittest.TestCase):
         head = self.commit(file, changed)
         with self.assertRaisesRegex(ValueError, "workflow"):
             self.windows_ci([self.main_ci_update(head)])
+
+    def test_normal_main_moves_only_stock_duplicates_to_ci(self):
+        git(self.repo, "remote", "add", "origin", MAIN_CI_ORIGIN)
+        for file in ("services/backend/a.py", "services/frontend/a.ts", "services/node/main.go",
+                     "services/agent/main.go", "docker-compose.yaml"):
+            head = self.commit(file, "")
+        row = self.main_ci_update(head)
+        self.assertEqual(push_plan(self.repo, [row]), {head: {"backend", "frontend", "node", "agent", "compose"}})
+        with patch("pre_push_plan.remote_main", side_effect=AssertionError("Unexpected network request")):
+            self.assertEqual(main_ci_push_plan(self.repo, [row], "origin", MAIN_CI_ORIGIN),
+                             ({head: {"compose"}}, {"backend", "frontend", "node", "agent"}))
+
+    def test_normal_non_main_or_untrusted_origin_preserves_stock_checks(self):
+        git(self.repo, "remote", "add", "origin", MAIN_CI_ORIGIN)
+        head = self.commit("services/node/a.go", "")
+        main = self.main_ci_update(head)
+        for rows, remote, url in (
+            ([main], "origin", "https://github.com/example/mirror.git"),
+            ([main], "other", MAIN_CI_ORIGIN),
+            ([self.main_ci_update(head, ref="refs/heads/development")], "origin", MAIN_CI_ORIGIN),
+            ([self.main_ci_update(head, old=EMPTY)], "origin", MAIN_CI_ORIGIN),
+            ([self.main_ci_update(head, ref="refs/tags/node-v1")], "origin", MAIN_CI_ORIGIN),
+            ([main, main], "origin", MAIN_CI_ORIGIN),
+        ):
+            with self.subTest(rows=rows, remote=remote, url=url):
+                self.assertEqual(main_ci_push_plan(self.repo, rows, remote, url),
+                                 (push_plan(self.repo, rows), set()))
+
+    def test_normal_main_does_not_rely_on_skipped_ci_or_changed_gate(self):
+        git(self.repo, "remote", "add", "origin", MAIN_CI_ORIGIN)
+        for path, message in (("services/node/a.go", "Synthetic [skip ci]"),
+                              ("services/backend/scripts/verify.sh", "Synthetic gate"),
+                              (".github/workflows/node.yml", "Synthetic workflow")):
+            old = git(self.repo, "rev-parse", "HEAD").stdout.decode().strip()
+            body = (self.repo / path).read_text() + "\n" if path.endswith(".yml") else ""
+            head = self.commit(path, body, message)
+            row = self.main_ci_update(head, old=old)
+            with self.subTest(path=path):
+                self.assertEqual(main_ci_push_plan(self.repo, [row], "origin", MAIN_CI_ORIGIN),
+                                 (push_plan(self.repo, [row]), set()))
+
+    def test_normal_main_retains_the_check_when_stock_command_is_missing(self):
+        git(self.repo, "remote", "add", "origin", MAIN_CI_ORIGIN)
+        workflow = ".github/workflows/frontend.yml"
+        body = (self.repo / workflow).read_text().replace("      - run: ./scripts/verify.sh", "      - run: ./other.sh")
+        old = self.commit(workflow, body)
+        self.commit("services/backend/a.py", "")
+        head = self.commit("services/frontend/a.ts", "")
+        row = self.main_ci_update(head, old=old)
+        self.assertEqual(main_ci_push_plan(self.repo, [row], "origin", MAIN_CI_ORIGIN),
+                         ({head: {"frontend"}}, {"backend"}))
+
+    def test_tooling_only_uses_local_units_and_policy_test_with_exact_ci_owners(self):
+        git(self.repo, "remote", "add", "origin", MAIN_CI_ORIGIN)
+        self.commit("services/backend/scripts/verify-unit.py", "# backend units")
+        self.commit("services/frontend/scripts/verify-fast.sh", "# frontend units")
+        head = self.commit(".githooks/pre-push", "# default portable unit hook")
+        row = self.main_ci_update(head)
+        self.assertEqual(main_ci_push_plan(self.repo, [row], "origin", MAIN_CI_ORIGIN),
+                         ({head: {"push-policy"}}, {"backend", "frontend"}))
+        head = self.commit("services/agent/verify.sh", "# protected runtime gate")
+        row = self.main_ci_update(head)
+        self.assertEqual(main_ci_push_plan(self.repo, [row], "origin", MAIN_CI_ORIGIN),
+                         (push_plan(self.repo, [row]), set()))
+
+    def test_tooling_accepts_only_browser_fixtures_invoked_by_unchanged_frontend_ci(self):
+        git(self.repo, "remote", "add", "origin", MAIN_CI_ORIGIN)
+        self.commit(".githooks/pre-push", "# normal unit hook")
+        invoked = self.commit("services/frontend/tests/template-draft-ux.mjs", "// current browser contract")
+        row = self.main_ci_update(invoked)
+        self.assertEqual(main_ci_push_plan(self.repo, [row], "origin", MAIN_CI_ORIGIN),
+                         ({invoked: {"push-policy"}}, {"backend", "frontend"}))
+        uninvoked = self.commit("services/frontend/tests/other-fixture.mjs", "// not in CI")
+        row = self.main_ci_update(uninvoked)
+        self.assertEqual(main_ci_push_plan(self.repo, [row], "origin", MAIN_CI_ORIGIN),
+                         (push_plan(self.repo, [row]), set()))
+
+    def test_local_runner_runs_affected_units_and_layout_but_no_linux_build(self):
+        with patch("pre_push_plan.exact_checkout", return_value=nullcontext(self.repo)), patch(
+            "pre_push_plan.subprocess.run",
+        ) as invoke:
+            verify_tree(self.repo, self.base, {"push-policy"}, "git-bash", {"frontend", "node", "agent"})
+        commands = [call.args[0] for call in invoke.call_args_list]
+        self.assertEqual(commands, [
+            [sys.executable, "scripts/test_pre_push_plan.py"],
+            ["git-bash", "-c", "./scripts/verify-fast.sh"],
+            [sys.executable, "scripts/verify-layout.py"],
+        ])
 
     def test_infrastructure_path_exclusion_uses_workflow_order(self):
         source = (ROOT / ".github/workflows/node.yml").read_text()

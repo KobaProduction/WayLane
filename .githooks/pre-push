@@ -5,12 +5,14 @@ python="services/backend/.venv/bin/python"
 if [[ ! -x "$python" ]]; then
   if [[ -x services/backend/.venv/Scripts/python.exe ]]; then
     python="services/backend/.venv/Scripts/python.exe"
+  elif command -v python >/dev/null; then
+    python=python
   else
     python=python3
   fi
 fi
 case "${WAYLANE_LINUX_MAIN_CI:-0}" in
-  0) "$python" scripts/pre_push_plan.py "$BASH" ;;
+  0) "$python" scripts/pre_push_plan.py "$BASH" --remote "${1:-}" --url "${2:-}" ;;
   1) "$python" scripts/pre_push_plan.py "$BASH" --windows-main-linux-ci --remote "${1:-}" --url "${2:-}" ;;
   *) echo "pre-push: invalid WAYLANE_LINUX_MAIN_CI value" >&2; exit 1 ;;
 esac

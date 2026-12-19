@@ -1,6 +1,7 @@
 """Resolve Git's outgoing ref updates and verify the actual committed trees.
 
 Paths come from existing workflow push filters, not a second owner manifest.
+Canonical main keeps portable unit tests local and full service checks in verified CI.
 Full offline/PG suites, Docker builds and Compose smoke remain CI gates.
 """
 import argparse
@@ -27,6 +28,27 @@ MAIN_CI_ORIGIN = "https://github.com/KobaProduction/WayLane.git"
 MAIN_REF = "refs/heads/main"
 NODE_WORKFLOW = ".github/workflows/node.yml"
 MAIN_CI_DOCS = frozenset({"deploy/node/README.md", "services/agent/README.md"})
+UNIT_VERIFY = {
+    "backend": "uv run --frozen --group dev python scripts/verify-unit.py",
+    "frontend": "./scripts/verify-fast.sh",
+}
+CI_OWNERS = {"backend": "backend", "frontend": "frontend", "node": "node", "agent": "node"}
+UNIT_POLICY_FILES = POLICY_FILES | {
+    ".githooks/pre-push", "AGENTS.md",
+    "services/backend/scripts/verify-unit.py", "services/backend/scripts/pytest-unit.ini",
+    "services/frontend/scripts/verify-fast.sh",
+}
+CI_GATE_FILES = UNIT_POLICY_FILES | {
+    "scripts/verify-layout.py", "services/backend/scripts/lint.py",
+    "services/backend/scripts/verify.sh", "services/frontend/scripts/verify.sh", "services/agent/verify.sh",
+}
+CI_GATE_PREFIXES = (".github/", ".githooks/", "services/node/scripts/")
+CI_PATH_LIMIT = 3000  # GitHub Actions push path filtering limit.
+CI_SKIP = re.compile(r"\[(?:skip ci|ci skip|no ci|skip actions|actions skip)\]|^[ \t]*skip-checks:[ \t]*true\b",
+                     re.I | re.M)
+VERIFY_JOB = re.compile(r"(?ms)^  verify:\n(.*?)(?=^  [a-z][a-z_0-9-]*:|\Z)")
+FRONTEND_FIXTURE = re.compile(r"services/frontend/tests/[a-z0-9-]+\.mjs")
+CI_FIXTURE = re.compile(r"(?m)^ +(?:WAYLANE_VISUAL_BUILD=build )?node (tests/[a-z0-9-]+\.mjs)$")
 
 
 def git(root, *args, check=True):
@@ -195,6 +217,96 @@ def windows_main_ci_plan(root, incoming, remote, url):
     return {sha: push_plan(root, rows)[sha] - {"node", "agent"}}
 
 
+def unit_policy_update(paths):
+    return ".githooks/pre-push" in paths and all(FRONTEND_FIXTURE.fullmatch(path)
+                                                for path in paths - UNIT_POLICY_FILES)
+
+
+def has_stock_ci_steps(source, owner, component):
+    job = VERIFY_JOB.search(source)
+    if not job or re.search(r"(?m)^ +(?:if|continue-on-error):", job[1]):
+        return False
+    body = job[1]
+    if "    runs-on: ubuntu-latest\n" not in body:
+        return False
+    if f"        working-directory: services/{owner}\n" not in body:
+        return False
+    if component == "agent":
+        return ("      - name: Verify stable Agent source\n"
+                "        working-directory: services/agent\n"
+                "        run: ./verify.sh\n") in body
+    if component == "backend" and "        run: python ../../scripts/test_pre_push_plan.py\n" not in body:
+        return False
+    commands = {line.strip().removeprefix("- ").removeprefix("run: ")
+                for line in body.splitlines() if line.strip().startswith(("run: ", "- run: "))}
+    return set(VERIFY[component]) <= commands
+
+
+def ci_covers(root, old, target, paths, component):
+    owner = CI_OWNERS[component]
+    path = f".github/workflows/{owner}.yml"
+    before = git(root, "show", f"{old}:{path}", check=False)
+    after = git(root, "show", f"{target}:{path}", check=False)
+    if before.returncode or after.returncode or before.stdout != after.stdout:
+        return False
+    source = after.stdout.decode("utf-8")
+    push = source.split("\n  push:\n", 1)[-1].split("\n  pull_request:", 1)[0]
+    if not re.search(r"(?m)^    branches: \[main(?:, [\w/-]+)*\]$", push):
+        return False
+    try:
+        paths_match = any(included(item, workflow_push_paths(source)) for item in paths)
+    except (IndexError, ValueError):
+        return False
+    if not paths_match or not has_stock_ci_steps(source, owner, component):
+        return False
+    if component == "frontend" and unit_policy_update(paths):
+        invoked = {f"services/frontend/{path}" for path in CI_FIXTURE.findall(VERIFY_JOB.search(source)[1])}
+        return paths - UNIT_POLICY_FILES <= invoked
+    return True
+
+
+def ci_main_range(root, rows, remote, url):
+    if len(rows) != 1 or remote != "origin" or url != MAIN_CI_ORIGIN:
+        return None
+    local, sha, ref, old = rows[0].split()
+    if local == "(delete)" or ref != MAIN_REF or old == sha or not old.strip("0"):
+        return None
+    try:
+        canonical_remote(root)
+    except (ValueError, subprocess.SubprocessError):
+        return None
+    # Git supplies the exact receiving ref from this push session. Its
+    # receive-pack still enforces the update if main advances after this hook.
+    if git(root, "merge-base", "--is-ancestor", old, sha, check=False).returncode:
+        return None
+    paths = files_between(root, old, sha)
+    if not paths or len(paths) > CI_PATH_LIMIT:
+        return None
+    if not unit_policy_update(paths) and (
+        paths & CI_GATE_FILES or any(path.casefold().startswith(CI_GATE_PREFIXES) for path in paths)
+    ):
+        return None
+    messages = git(root, "log", "--format=%B", f"{old}..{sha}").stdout.decode("utf-8", errors="replace")
+    return None if CI_SKIP.search(messages) else (old, sha, paths)
+
+
+def main_ci_push_plan(root, incoming, remote, url):
+    rows = list(incoming)
+    plan = push_plan(root, rows)
+    candidate = ci_main_range(root, rows, remote, url)
+    if candidate is None:
+        return plan, set()
+    old, sha, paths = candidate
+    if unit_policy_update(paths):
+        # This exact tooling-only range contains no Node, Agent or Compose inputs.
+        units = set(UNIT_VERIFY)
+        if all(ci_covers(root, old, sha, paths, owner) for owner in units):
+            return {sha: {"push-policy"}}, units
+        return plan, set()
+    deferred = {owner for owner in plan[sha] & CI_OWNERS.keys() if ci_covers(root, old, sha, paths, owner)}
+    return {sha: plan[sha] - deferred}, deferred
+
+
 def is_clean_target(root, revision):
     return (git(root, "rev-parse", "HEAD").stdout.decode("ascii").strip() == revision
             and not git(root, "status", "--porcelain").stdout)
@@ -216,14 +328,20 @@ def exact_checkout(root, revision):
             git(root, "worktree", "remove", str(checkout))
 
 
-def verify_tree(root, revision, checks, shell):
-    print(f"[pre-push] {revision} affected checks: {', '.join(sorted(checks)) or 'layout only'}", flush=True)
+def verify_tree(root, revision, checks, shell, deferred=()):
+    units = UNIT_VERIFY.keys() & set(deferred)
+    print(f"[pre-push] {revision} local full checks: {', '.join(sorted(checks)) or 'none'}; "
+          f"portable units: {', '.join(sorted(units)) or 'none'}; layout", flush=True)
     with exact_checkout(root, revision) as checkout:
-        for component, checks_for_component in VERIFY.items():
-            if component in checks:
-                for command in checks_for_component:
-                    subprocess.run([shell, "-c", command], cwd=checkout / "services" / component,
-                                   env=git_env(), check=True)
+        if "push-policy" in checks:
+            subprocess.run([sys.executable, "scripts/test_pre_push_plan.py"], cwd=checkout, env=git_env(), check=True)
+        for component in VERIFY:
+            commands = VERIFY[component] if component in checks else ()
+            if component in units:
+                commands = (UNIT_VERIFY[component],)
+            for command in commands:
+                subprocess.run([shell, "-c", command], cwd=checkout / "services" / component,
+                               env=git_env(), check=True)
         subprocess.run([sys.executable, "scripts/verify-layout.py"], cwd=checkout, env=git_env(), check=True)
     if "compose" in checks:
         print("[pre-push] Compose validation and deployment smoke run separately in GitHub CI", flush=True)
@@ -239,19 +357,21 @@ def main():
     args = parser.parse_args()
     root = Path.cwd()
     try:
+        rows = list(sys.stdin)
+        if (args.remote is None) != (args.url is None):
+            raise ValueError("Remote name and URL must be supplied together")
         if args.windows_main_linux_ci:
-            plan = windows_main_ci_plan(root, sys.stdin, args.remote, args.url)
-            print("[pre-push] Explicit Windows main: Node and Agent use the unchanged GitHub Linux checks "
-                  "on this exact SHA after push. DEV may start before those checks finish.", flush=True)
-        else:
-            if args.remote is not None or args.url is not None:
-                raise ValueError("Remote arguments require the explicit Windows main CI mode")
-            plan = push_plan(root, sys.stdin)
+            windows_main_ci_plan(root, rows, args.remote, args.url)
+        plan, deferred = main_ci_push_plan(root, rows, args.remote, args.url)
+        if deferred and not args.plan_only:
+            owners = ", ".join(sorted(deferred))
+            print(f"[pre-push] GitHub main CI runs full stock checks: {owners}. "
+                  "Verify the exact pushed SHA in GitHub Actions.", flush=True)
         for revision, checks in plan.items():
             if args.plan_only:
                 print(revision, ",".join(sorted(checks)))
             else:
-                verify_tree(root, revision, checks, args.shell)
+                verify_tree(root, revision, checks, args.shell, deferred)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"Pre-push refused: {error}\n")
 
