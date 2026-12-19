@@ -10,6 +10,7 @@ from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import begin_immediate_if_sqlite
+from app.db.crud.core import active_numeric_cores
 from app.db.models import (
     CoreConfig,
     CoreType,
@@ -103,11 +104,13 @@ class _SqlAssignedXray:
 
     async def lock_assignments(self, target: str | None) -> list[AssignedRuntime]:
         await begin_immediate_if_sqlite(self.db)
+        eligible_core = select(CoreConfig.id).where(CoreConfig.id == self.core_id, active_numeric_cores()).exists()
         rows = (await self.db.execute(
             select(node_agent_xray_desired)
             .join(node_agent_registrations,
                   node_agent_xray_desired.c.node_uuid == node_agent_registrations.c.node_uuid)
             .where(node_agent_xray_desired.c.source_core_id == self.core_id,
+                   eligible_core,
                    node_agent_registrations.c.status == "approved",
                    *([node_agent_xray_desired.c.node_uuid == target] if target is not None else []))
             .order_by(node_agent_xray_desired.c.node_uuid)
@@ -122,7 +125,8 @@ class _SqlAssignedXray:
         return await _targeted_assignment_available(self.db, self._rows[node])
 
     async def lock_revision(self) -> int | None:
-        return await self.db.scalar(select(CoreConfig.revision).where(CoreConfig.id == self.core_id).with_for_update())
+        return await self.db.scalar(select(CoreConfig.revision)
+                                    .where(CoreConfig.id == self.core_id, active_numeric_cores()).with_for_update())
 
     async def validated_public_config(self) -> dict:
         _, public_config = await editor_core_json(self.db, self.core_id)

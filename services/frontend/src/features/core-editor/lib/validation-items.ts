@@ -38,20 +38,12 @@ export function formatXrayProfilePath(path: string, profile: Profile | null | un
 
 /** Same semantics as the “Validation errors” list (not warnings / info-only). */
 export function filterValidationListBlockingErrors(items: readonly ValidationListItem[]): ValidationListItem[] {
-  return items.filter(i => {
-    if (i.source === 'core-kit') return i.issue.severity !== 'warning' && i.issue.severity !== 'info'
-    if (i.source === 'xray') return i.issue.severity !== 'warning' && i.issue.severity !== 'info'
-    return true
-  })
+  return items.filter(({ issue }) => issue.severity !== 'warning' && issue.severity !== 'info')
 }
 
 export function formatValidationListItemLine(row: ValidationListItem): string {
-  if (row.source === 'core-kit') return `${row.issue.path}: ${row.issue.message}`
-  if (row.source === 'xray') {
-    const code = row.issue.code ? ` [${row.issue.code}]` : ''
-    return `${row.issue.path}: ${row.issue.message}${code}`
-  }
-  return `${row.issue.path}: ${row.issue.message}`
+  const code = row.source === 'xray' && row.issue.code ? ` [${row.issue.code}]` : ''
+  return `${row.issue.path}: ${row.issue.message}${code}`
 }
 
 export function formatValidationListItemsToastLines(items: ValidationListItem[], limit = 8): string {

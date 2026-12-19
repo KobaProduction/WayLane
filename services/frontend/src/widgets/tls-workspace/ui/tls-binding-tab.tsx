@@ -1,3 +1,4 @@
+import { coreConfigurationListUrl } from '@/entities/core-config'
 import { Link } from 'react-router'
 import { TabsContent } from '@/shared/ui/tabs'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/shared/ui/alert-dialog'
@@ -56,7 +57,7 @@ export function TlsBindingTab({ state, canUpdate }: { state: TlsWorkspaceState; 
           </select>
           <Button disabled={busy || !selectedTarget} onClick={() => void bind()}>Подключить</Button>
         </div>}
-        {canUpdate && !targets.length && <p className="text-muted-foreground text-sm">У нод пока нет TLS-inbound. Добавьте TLS в редакторе <Link className="underline" to="/nodes/cores">ядра</Link>.</p>}
+        {canUpdate && !targets.length && <p className="text-muted-foreground text-sm">У нод пока нет TLS-inbound. Добавьте TLS в редакторе <Link className="underline" to={coreConfigurationListUrl()}>ядра</Link>.</p>}
         <div className="space-y-2">
           {bindings.map(binding => (
             <TlsBindingRow key={binding.node_uuid + ':' + binding.inbound_tag} b={binding} targets={targets} busy={busy} unbind={unbind} canUpdate={canUpdate} />

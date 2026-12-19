@@ -21,7 +21,7 @@ router = APIRouter(tags=["Composable Preset Blocks"], prefix="/api/composable-pr
 class NewBlock(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=120)
-    engine: Literal["any", "xray", "blazecore", "wg"]
+    engine: Literal["any", "xray", "blazecore"]
     kind: str = Field(pattern=r"^[a-z][a-z0-9._-]{0,62}$", max_length=63)
     schema_version: Literal[1] = 1
     document: Any

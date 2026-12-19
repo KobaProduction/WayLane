@@ -94,12 +94,24 @@ class SQLRegistry:
         result = await self.db.execute(update(nodes).where(nodes.c.node_uuid == node).values(display_name=name))
         return result.rowcount == 1
 
-    async def list_nodes(self):
+    @staticmethod
+    def _public_nodes():
         fields = ("node_uuid", "display_name", "status", "agent_version", "node_image", "last_seen_at", "observed_ip",
                   "reported_ipv4", "reported_ipv6", "capabilities", "machine_metrics", "invitation_id")
-        columns = [nodes.c[name] for name in fields]
-        rows = (await self.db.execute(select(*columns).order_by(nodes.c.created_at.desc()))).mappings()
-        return [dict(row, machine_metrics=read_machine_metrics(row["machine_metrics"])[0]) for row in rows]
+        return select(*(nodes.c[name] for name in fields))
+
+    @staticmethod
+    def _node_view(row):
+        return dict(row, machine_metrics=read_machine_metrics(row["machine_metrics"])[0])
+
+    async def list_nodes(self):
+        rows = (await self.db.execute(self._public_nodes().order_by(nodes.c.created_at.desc()))).mappings()
+        return [self._node_view(row) for row in rows]
+
+    async def node(self, node: str):
+        query = self._public_nodes().where(nodes.c.node_uuid == node)
+        row = (await self.db.execute(query)).mappings().one_or_none()
+        return self._node_view(row) if row is not None else None
 
     async def commit(self):
         await self.db.commit()

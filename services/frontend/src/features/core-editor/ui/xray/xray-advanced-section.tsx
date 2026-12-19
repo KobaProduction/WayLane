@@ -20,7 +20,6 @@ interface JsonValidationState {
 }
 
 const xrayModelAdapter = getCoreEditorAdapter('xray')
-const wireGuardModelAdapter = getCoreEditorAdapter('wg')
 
 type AdvancedTab = XrayRawTab
 
@@ -49,7 +48,6 @@ function projectForTab(fullConfig: Record<string, unknown> | null, tab: Advanced
 }
 
 function useRawDraftSource() {
-  const kind = useCoreEditorStore(s => s.kind)
   const monacoJson = useCoreEditorStore(s => s.monacoJson)
   const setMonacoJson = useCoreEditorStore(s => s.setMonacoJson)
   const rawSectionPending = useCoreEditorStore(s => s.rawSectionPending)
@@ -58,26 +56,17 @@ function useRawDraftSource() {
   const rawPending = rawSectionPending || monacoDirty
   const xrayProfile = useCoreEditorStore(s => s.xrayProfile)
   const xrayBaseline = useCoreEditorStore(s => s.xrayBaseline)
-  const wgDraft = useCoreEditorStore(s => s.wgDraft)
-  const wgBaseline = useCoreEditorStore(s => s.wgBaseline)
-  return { kind, monacoJson, setMonacoJson, rawSectionPending, setRawSectionPending, rawPending, xrayProfile, xrayBaseline, wgDraft, wgBaseline }
+  return { monacoJson, setMonacoJson, rawSectionPending, setRawSectionPending, rawPending, xrayProfile, xrayBaseline }
 }
 
 type Source = ReturnType<typeof useRawDraftSource>
 type Text = ReturnType<typeof useTranslation>['t']
 
-function useRawTabs(kind: Source['kind']) {
+function useRawTabs() {
   const [showDiff, setShowDiff] = useState(false)
   const [activeTab, setActiveTab] = useState<AdvancedTab>('all')
-  const [tabDraft, setTabDraft] = useState<string>('')
-  const filterTabsAvailable = kind === 'xray'
-  const effectiveTab: AdvancedTab = filterTabsAvailable ? activeTab : 'all'
-  useEffect(() => {
-    if (!filterTabsAvailable && activeTab !== 'all') {
-      setActiveTab('all')
-    }
-  }, [filterTabsAvailable, activeTab])
-  return { showDiff, setShowDiff, activeTab, setActiveTab, tabDraft, setTabDraft, filterTabsAvailable, effectiveTab }
+  const [tabDraft, setTabDraft] = useState('')
+  return { showDiff, setShowDiff, activeTab, setActiveTab, tabDraft, setTabDraft }
 }
 
 type TabsState = ReturnType<typeof useRawTabs>
@@ -100,55 +89,55 @@ function rawValidationMessage(result: Exclude<ReturnType<typeof readXrayRawTab>,
 
 type Validation = ReturnType<typeof useRawValidation>
 
-function useRawTabEffects({ monacoJson, rawSectionPending }: Source, { effectiveTab, setTabDraft, tabDraft, showDiff }: TabsState, validation: Validation) {
+function useRawTabEffects({ monacoJson, rawSectionPending }: Source, { activeTab, setTabDraft, tabDraft, showDiff }: TabsState, validation: Validation) {
   const { validateJsonContent } = validation
   useEffect(() => {
-    if (effectiveTab === 'all' || rawSectionPending) return
+    if (activeTab === 'all' || rawSectionPending) return
     const full = safeParseObject(monacoJson)
-    const slice = projectForTab(full, effectiveTab)
+    const slice = projectForTab(full, activeTab)
     setTabDraft(JSON.stringify(slice ?? [], null, 2))
-  }, [effectiveTab, monacoJson, rawSectionPending, setTabDraft])
+  }, [activeTab, monacoJson, rawSectionPending, setTabDraft])
   useEffect(() => {
     if (showDiff) return
-    const value = effectiveTab === 'all' ? monacoJson : tabDraft
-    validateJsonContent(value, effectiveTab)
-  }, [monacoJson, tabDraft, effectiveTab, showDiff, validateJsonContent])
+    const value = activeTab === 'all' ? monacoJson : tabDraft
+    validateJsonContent(value, activeTab)
+  }, [monacoJson, tabDraft, activeTab, showDiff, validateJsonContent])
 }
 
 function useMonacoValidation(tabs: TabsState, validation: Validation) {
-  const { effectiveTab, tabDraft } = tabs
+  const { activeTab, tabDraft } = tabs
   const { setJsonValidation, validateJsonContent } = validation
   const handleEditorValidation = useCallback(
     (markers: {message: string}[]) => {
-      const value = effectiveTab === 'all' ? useCoreEditorStore.getState().monacoJson : tabDraft
-      const result = validateJsonContent(value, effectiveTab)
+      const value = activeTab === 'all' ? useCoreEditorStore.getState().monacoJson : tabDraft
+      const result = validateJsonContent(value, activeTab)
       if (!result.ok && result.reason !== 'syntax') return
       if (markers[0]) {
         setJsonValidation({ isValid: false, error: markers[0].message })
         toast.error(markers[0].message, { duration: 3000 })
       }
     },
-    [effectiveTab, tabDraft, validateJsonContent, setJsonValidation],
+    [activeTab, tabDraft, validateJsonContent, setJsonValidation],
   )
   return handleEditorValidation
 }
 
 type RawSourceWriter = Pick<Source, 'setMonacoJson' | 'monacoJson' | 'setRawSectionPending'>
-type RawTabWriter = Pick<TabsState, 'effectiveTab' | 'setTabDraft'>
+type RawTabWriter = Pick<TabsState, 'activeTab' | 'setTabDraft'>
 function editRawTab(source: RawSourceWriter, tabs: RawTabWriter, validate: Validation['validateJsonContent'], value: string) {
-  const { effectiveTab, setTabDraft } = tabs
-  if (effectiveTab === 'all') return
+  const { activeTab, setTabDraft } = tabs
+  if (activeTab === 'all') return
   setTabDraft(value)
-  const result = validate(value, effectiveTab)
+  const result = validate(value, activeTab)
   const full = safeParseObject(source.monacoJson)
   if (!result.ok || !Array.isArray(result.parsed) || !full) return source.setRawSectionPending(true)
-  const merged = mergeXrayRawSection(full, effectiveTab, result.parsed)
+  const merged = mergeXrayRawSection(full, activeTab, result.parsed)
   source.setMonacoJson(JSON.stringify(merged, null, 2), { dirty: true })
   source.setRawSectionPending(false)
 }
 
 function useRawChange(source: Source, tabs: TabsState, validation: Validation) {
-  const { effectiveTab, setTabDraft } = tabs
+  const { activeTab, setTabDraft } = tabs
   const { setMonacoJson, monacoJson, setRawSectionPending } = source
   const { validateJsonContent } = validation
   const handleAllJsonChange = useCallback((value: string) => {
@@ -157,47 +146,45 @@ function useRawChange(source: Source, tabs: TabsState, validation: Validation) {
     setRawSectionPending(!result.ok)
   }, [setMonacoJson, setRawSectionPending, validateJsonContent])
   const handleTabJsonChange = useCallback((value: string) => {
-    editRawTab({ setMonacoJson, monacoJson, setRawSectionPending }, { effectiveTab, setTabDraft }, validateJsonContent, value)
-  }, [effectiveTab, monacoJson, setMonacoJson, setRawSectionPending, setTabDraft, validateJsonContent])
-  return effectiveTab === 'all' ? handleAllJsonChange : handleTabJsonChange
+    editRawTab({ setMonacoJson, monacoJson, setRawSectionPending }, { activeTab, setTabDraft }, validateJsonContent, value)
+  }, [activeTab, monacoJson, setMonacoJson, setRawSectionPending, setTabDraft, validateJsonContent])
+  return activeTab === 'all' ? handleAllJsonChange : handleTabJsonChange
 }
 
-function projectedDiff(kind: Source['kind'], tab: AdvancedTab, wg: Source['wgDraft'], xray: Source['xrayProfile']): JsonValue {
+function projectedDiff(tab: AdvancedTab, profile: Source['xrayProfile']): JsonValue {
+  if (!profile) return {}
   try {
-    let full: unknown
-    if (kind === 'wg' && wg) full = wireGuardModelAdapter.serializeDocument(wg)
-    else if (kind === 'xray' && xray) full = xrayModelAdapter.serializeDocument(xray)
-    else return {} as JsonValue
-    const cloned = JSON.parse(JSON.stringify(full)) as Record<string, unknown>
+    const config = xrayModelAdapter.serializeDocument(profile)
+    const cloned = JSON.parse(JSON.stringify(config)) as Record<string, unknown>
     return (projectForTab(cloned, tab) ?? {}) as JsonValue
   } catch {
-    return {} as JsonValue
+    return {}
   }
 }
 
-function useRawDiff({ kind, wgBaseline, xrayBaseline, wgDraft, xrayProfile }: Source, tab: AdvancedTab) {
-  const beforeJson = useMemo(() => projectedDiff(kind, tab, wgBaseline, xrayBaseline), [kind, tab, wgBaseline, xrayBaseline])
-  const afterJson = useMemo(() => projectedDiff(kind, tab, wgDraft, xrayProfile), [kind, tab, wgDraft, xrayProfile])
+function useRawDiff({ xrayBaseline, xrayProfile }: Source, tab: AdvancedTab) {
+  const beforeJson = useMemo(() => projectedDiff(tab, xrayBaseline), [tab, xrayBaseline])
+  const afterJson = useMemo(() => projectedDiff(tab, xrayProfile), [tab, xrayProfile])
   return { beforeJson, afterJson }
 }
 
 function useAdvancedRawEditor() {
   const { t } = useTranslation()
   const source = useRawDraftSource()
-  const tabs = useRawTabs(source.kind)
+  const tabs = useRawTabs()
   const validation = useRawValidation(t)
   useCoreDraftMonacoSync()
   useRawTabEffects(source, tabs, validation)
   const handleEditorValidation = useMonacoValidation(tabs, validation)
   const editorOnChange = useRawChange(source, tabs, validation)
-  const diff = useRawDiff(source, tabs.effectiveTab)
-  const editorValue = tabs.effectiveTab === 'all' ? source.monacoJson : tabs.tabDraft
+  const diff = useRawDiff(source, tabs.activeTab)
+  const editorValue = tabs.activeTab === 'all' ? source.monacoJson : tabs.tabDraft
   return { ...tabs, ...diff, t, jsonValidation: validation.jsonValidation, rawPending: source.rawPending, editorValue, editorOnChange, handleEditorValidation }
 }
 
 export function XrayAdvancedSection() {
   const dir = useDirDetection()
-  const { t, showDiff, setShowDiff, rawPending, filterTabsAvailable, activeTab, setActiveTab, beforeJson, afterJson,
+  const { t, showDiff, setShowDiff, rawPending, activeTab, setActiveTab, beforeJson, afterJson,
     editorValue, editorOnChange, handleEditorValidation, jsonValidation } = useAdvancedRawEditor()
   return (
     <div className="space-y-4">
@@ -226,24 +213,22 @@ export function XrayAdvancedSection() {
         </div>
       </div>
 
-      {filterTabsAvailable && (
-        <Tabs dir={dir} value={activeTab} onValueChange={value => { if (!rawPending) setActiveTab(value as AdvancedTab) }} className="min-w-0">
-          <div className="-mx-1 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            <TabsList dir={dir} className="inline-flex h-10 w-auto">
-              <TabsTrigger value="all" className="px-3" disabled={rawPending && activeTab !== 'all'}>
-                {t('coreEditor.advanced.tabs.all', { defaultValue: 'All' })}
+      <Tabs dir={dir} value={activeTab} onValueChange={value => { if (!rawPending) setActiveTab(value as AdvancedTab) }} className="min-w-0">
+        <div className="-mx-1 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <TabsList dir={dir} className="inline-flex h-10 w-auto">
+            <TabsTrigger value="all" className="px-3" disabled={rawPending && activeTab !== 'all'}>
+              {t('coreEditor.advanced.tabs.all', { defaultValue: 'All' })}
+            </TabsTrigger>
+            {FILTER_TABS.map(tab => (
+              <TabsTrigger key={tab} value={tab} className="px-3" disabled={rawPending && activeTab !== tab}>
+                {tab === 'inbounds' && t('coreEditor.section.inbounds', { defaultValue: 'Inbounds' })}
+                {tab === 'outbounds' && t('coreEditor.section.outbounds', { defaultValue: 'Outbounds' })}
+                {tab === 'routing' && t('coreEditor.advanced.tabs.routingRules', { defaultValue: 'Routing Rules' })}
               </TabsTrigger>
-              {FILTER_TABS.map(tab => (
-                <TabsTrigger key={tab} value={tab} className="px-3" disabled={rawPending && activeTab !== tab}>
-                  {tab === 'inbounds' && t('coreEditor.section.inbounds', { defaultValue: 'Inbounds' })}
-                  {tab === 'outbounds' && t('coreEditor.section.outbounds', { defaultValue: 'Outbounds' })}
-                  {tab === 'routing' && t('coreEditor.advanced.tabs.routingRules', { defaultValue: 'Routing Rules' })}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </div>
-        </Tabs>
-      )}
+            ))}
+          </TabsList>
+        </div>
+      </Tabs>
 
       <XrayDraftImport active={activeTab === 'all' && !showDiff} />
       {showDiff ? (

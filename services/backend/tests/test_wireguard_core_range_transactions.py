@@ -15,10 +15,12 @@ from app.core_mutation.adapters import command as operation
 from app.core_runtime.adapters.keypair import generate_wireguard_keypair
 from app.core_wireguard_deployment.adapters import SqlWireGuardSubnetInventory
 from app.db.base import Base
-from app.db.models import CoreConfig
+from app.db.crud.wireguard import reconcile_wireguard_subnets, sync_users_allocations
+from app.db.models import CoreConfig, CoreType, Subscription, WireGuardSubnet
 from app.models.core import CoreCreate
 from app.routers import core as routes
 from tests.test_tls_preset_postgres import wait_for_lock
+from tests.wireguard_fixtures import xray_wireguard
 
 ACTOR = SimpleNamespace(username="synthetic-wg-fixture")
 SHARED = "10.121.0.1/24"
@@ -47,9 +49,7 @@ def _plain(name):
 
 def _wireguard(name, address):
     key, _ = generate_wireguard_keypair()
-    return CoreCreate(name=name, type="wg", config={
-        "interface_name": name, "private_key": key, "listen_port": 51820, "address": [address],
-    })
+    return CoreCreate(name=name, type="xray", config=xray_wireguard(name, key, [address]))
 
 
 def _xray_wireguard(name, address, *, exclude=None):
@@ -124,6 +124,24 @@ async def test_sqlite_guard_does_not_restart_the_callers_write_transaction(sessi
         default = await db.get(CoreConfig, core.id, populate_existing=True)
         assert default.revision == 1 and default.config == core.config
         assert await _names(db) == {"default", "first", "identical"}
+
+
+@pytest.mark.asyncio
+async def test_retired_distinct_subnet_and_peer_state_survive_native_reconciliation(sessions):
+    archived = CoreConfig(name="history", type=CoreType.wg,
+                          config={"interface_name": "retired", "address": ["198.19.0.1/24"]})
+    pool = WireGuardSubnet(network="198.19.0.0/24", next_offset=8, free_offsets=[3])
+    user = Subscription(proxy_settings={"wireguard": {"peer_ips": ["198.19.0.2/32"]}})
+    async with sessions() as db:
+        db.add_all([archived, pool, user])
+        await db.commit()
+        assert await sync_users_allocations(db, [user], tags_by_subscription={user.uuid: {"retired"}}) == []
+        assert await reconcile_wireguard_subnets(db) == []
+        await db.commit()
+        await db.refresh(pool)
+        await db.refresh(user)
+        assert user.proxy_settings["wireguard"]["peer_ips"] == ["198.19.0.2/32"]
+        assert pool.next_offset == 8 and pool.free_offsets == [3]
 
 
 @pytest.mark.asyncio

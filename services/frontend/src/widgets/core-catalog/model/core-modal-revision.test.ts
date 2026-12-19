@@ -6,7 +6,7 @@ import { catalogModalSaveBlock } from './core-modal-model'
 
 function item(id: number, revision: number | undefined): CoreResponse & { revision?: number } {
   return {
-    id, revision, name: 'Local test config', type: 'wg', config: {},
+    id, revision, name: 'Local test config', type: 'xray', config: {},
     created_at: '2026-12-17T00:00:00Z', exclude_inbound_tags: [], fallbacks_inbound_tags: [],
   }
 }

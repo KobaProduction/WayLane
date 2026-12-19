@@ -1,3 +1,4 @@
+import { coreConfigurationListUrl } from '@/entities/core-config'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { useTranslation } from 'react-i18next'
@@ -28,7 +29,7 @@ export function SavedRemovalStatus({ guard }: { guard: RemovalGuard }) {
           {node.display_name} ({node.node_uuid})
         </Link>
       </li>)}</ul>
-      <Link to="/nodes/cores?engine=blazecore" className="text-primary underline">{t('nodes.infrastructure.configurations')}</Link>
+      <Link to={coreConfigurationListUrl('blazecore')} className="text-primary underline">{t('nodes.infrastructure.configurations')}</Link>
     </>}
   </section>
 }

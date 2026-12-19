@@ -1,11 +1,22 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { CoreEditorSelect } from '../shared/core-editor-select'
 import { referenceChange, referenceChoices, type NamedRuleOwner } from '../../model/blaze/named-rule-body'
 import type { BlazeRuleChange } from '../../lib/blaze-document-draft'
 
 type Props = {
   owner: NamedRuleOwner; owners: NamedRuleOwner[]; ready: boolean
   stage: (change: BlazeRuleChange) => Promise<void>
+}
+
+function referencePositionOptions(owner: NamedRuleOwner, tr: (key: string) => string) {
+  const full = owner.rules.length >= 64
+  const tail = { value: 'insert:' + owner.rules.length, label: tr('ruleReferenceAtEnd'), disabled: full }
+  const before = owner.rules.flatMap(row => [
+    { value: 'insert:' + row.index, label: tr('ruleReferenceBefore') + ' ' + (row.index + 1), disabled: full },
+    ...(row.kind === 'reference' ? [{ value: 'replace:' + row.index, label: tr('ruleReferenceReplace') + ' ' + (row.index + 1) }] : []),
+  ])
+  return [tail, ...before]
 }
 
 export function NamedRuleBodyReference({ owner, owners, ready, stage }: Props) {
@@ -24,24 +35,11 @@ export function NamedRuleBodyReference({ owner, owners, ready, stage }: Props) {
     const change = referenceChange(owner, owners, position, reference)
     if (ready && change) await stage(change)
   }
-  return <div className="flex flex-wrap items-end gap-2 text-xs">
-    <label className="grid gap-1">{tr('ruleReferencePosition')}
-      <select value={position} disabled={!ready} className="rounded border bg-background p-1"
-        onChange={event => setDraft({ owner, position: event.target.value })}>
-        <option value="" disabled>—</option>
-        <option value={addPosition} disabled={owner.rules.length >= 64}>{tr('ruleReferenceAtEnd')}</option>
-        {owner.rules.map(row => <optgroup key={row.index} label={String(row.index + 1)}>
-          <option value={'insert:' + row.index} disabled={owner.rules.length >= 64}>{tr('ruleReferenceBefore')} {row.index + 1}</option>
-          {row.kind === 'reference' && <option value={'replace:' + row.index}>{tr('ruleReferenceReplace')} {row.index + 1}</option>}
-        </optgroup>)}
-      </select>
-    </label>
-    <label className="grid gap-1">{tr('ruleReferenceStage')}
-      <select value="" disabled={!ready || !position} className="rounded border bg-background p-1"
-        onChange={event => void pick(event.target.value)}>
-        <option value="">—</option>
-        {choices.map(name => <option key={name} value={name} disabled={currentReference === name}>{name}</option>)}
-      </select>
-    </label>
+  return <div className="grid gap-2 sm:grid-cols-2">
+    <CoreEditorSelect label={tr('ruleReferencePosition')} value={position} disabled={!ready}
+      onValueChange={value => setDraft({ owner, position: value })}
+      options={referencePositionOptions(owner, tr)} />
+    <CoreEditorSelect label={tr('ruleReferenceStage')} disabled={!ready || !position} onValueChange={value => void pick(value)}
+      options={choices.map(name => ({ value: name, label: name, disabled: currentReference === name }))} />
   </div>
 }

@@ -1,6 +1,5 @@
 import { CommandGroup, CommandItem, CommandSeparator } from '@/shared/ui/command'
-import { selectCoreEditorHasActualChanges, useBlazeCommands, useCoreEditorStore, type WgCoreSection, type XrayCoreSection } from '@/features/core-editor'
-import { useMemo } from 'react'
+import { selectCoreEditorHasActualChanges, useBlazeCommands, useCoreEditorStore, type XrayCoreSection } from '@/features/core-editor'
 import { useTranslation } from 'react-i18next'
 import { searchValue } from './command-model'
 
@@ -15,23 +14,16 @@ const xraySections: { id: XrayCoreSection; labelKey: string; defaultLabel: strin
   { id: 'advanced', labelKey: 'coreEditor.section.advanced', defaultLabel: 'Advanced (JSON)' },
 ]
 
-const wgSections: { id: WgCoreSection; labelKey: string; defaultLabel: string }[] = [
-  { id: 'inbounds', labelKey: 'coreEditor.section.inbounds', defaultLabel: 'Inbounds' },
-  { id: 'advanced', labelKey: 'coreEditor.section.advanced', defaultLabel: 'Advanced (JSON)' },
-]
-
 const blazeSections = ['inbounds', 'outbounds', 'routing', 'dns', 'presets', 'advanced', 'assignments'] as const
 
 export default function EditorCommandItems({ close }: { close: () => void }) {
   const { t } = useTranslation()
   const blaze = useBlazeCommands(state => state.current)
-  const kind = useCoreEditorStore(s => s.kind)
   const setActiveSection = useCoreEditorStore(s => s.setActiveSection)
   const discardDraft = useCoreEditorStore(s => s.discardDraft)
   const hasActualChanges = useCoreEditorStore(selectCoreEditorHasActualChanges)
   const syncMonacoFromDraft = useCoreEditorStore(s => s.syncMonacoFromDraft)
 
-  const coreSections = useMemo(() => (kind === 'wg' ? wgSections : xraySections), [kind])
   if (blaze) {
     return <>
       <CommandSeparator />
@@ -55,7 +47,7 @@ export default function EditorCommandItems({ close }: { close: () => void }) {
     <>
       <CommandSeparator />
       <CommandGroup heading={t('coreEditor.command.sections', { defaultValue: 'Sections' })}>
-        {coreSections.map(section => {
+        {xraySections.map(section => {
           const label = t(section.labelKey, { defaultValue: section.defaultLabel })
           return (
             <CommandItem

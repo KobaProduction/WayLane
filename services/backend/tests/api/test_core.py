@@ -22,6 +22,7 @@ from tests.api.helpers import (
     unique_name,
 )
 from tests.api.sample_data import XRAY_CONFIG as xray_config
+from tests.wireguard_fixtures import xray_wireguard
 
 
 def test_core_create(access_token):
@@ -37,8 +38,8 @@ def test_core_create(access_token):
     delete_core(access_token, core["id"])
 
 
-def test_wireguard_core_create(access_token):
-    """Test that a WireGuard core can be created."""
+def test_standalone_wireguard_core_create_is_refused(access_token):
+    """Standalone WireGuard is no longer an admitted numeric Core type."""
 
     private_key, _ = generate_wireguard_keypair()
     wireguard_config = {
@@ -49,18 +50,10 @@ def test_wireguard_core_create(access_token):
         "peer_keepalive_seconds": 25,
     }
 
-    core = create_core(
-        access_token,
-        name=unique_name("wireguard_core"),
-        config=wireguard_config,
-        type="wg",
-        fallbacks=[],
-    )
-    assert core["config"]["interface_name"] == wireguard_config["interface_name"]
-    assert core["type"] == "wg"
-    assert core["exclude_inbound_tags"] == []
-    assert core["fallbacks_inbound_tags"] == []
-    delete_core(access_token, core["id"])
+    denied = client.post("/api/core", headers=auth_headers(access_token), json={
+        "name": unique_name("wireguard_core"), "type": "wg", "config": wireguard_config,
+    })
+    assert denied.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
 
 
 def test_wireguard_core_create_skips_user_scan_and_allocates_on_group(
@@ -83,19 +76,11 @@ def test_wireguard_core_create_skips_user_scan_and_allocates_on_group(
     wg_core = create_core(
         access_token,
         name=unique_name("wireguard_create_fast"),
-        config={
-            "interface_name": interface_name,
-            "private_key": private_key,
-            "listen_port": 51820,
-            "address": ["10.70.0.1/24"],
-        },
-        type="wg",
+        config=xray_wireguard(interface_name, private_key, ["10.70.0.1/24"], port=51820),
         fallbacks=[],
     )
     try:
-        usage = client.get("/api/wireguard/subnets", headers=auth_headers(access_token))
-        assert usage.status_code == status.HTTP_200_OK
-        assert any(row["subnet"] == "10.70.0.0/24" for row in usage.json())
+        assert client.get("/api/wireguard/subnets", headers=auth_headers(access_token)).status_code == 404
         # Merely adding a node/core must not silently mutate subscriptions.
         after_create = asyncio.run(_wireguard_settings())
         assert after_create.get("peer_ips") == before.get("peer_ips")
@@ -200,13 +185,7 @@ def test_inbound_details_include_wireguard_metadata(access_token):
     core = create_core(
         access_token,
         name=unique_name("wireguard_core_details"),
-        config={
-            "interface_name": interface_name,
-            "private_key": private_key,
-            "listen_port": 51820,
-            "address": ["10.9.0.1/24"],
-        },
-        type="wg",
+        config=xray_wireguard(interface_name, private_key, ["10.9.0.1/24"], port=51820),
         fallbacks=[],
     )
 

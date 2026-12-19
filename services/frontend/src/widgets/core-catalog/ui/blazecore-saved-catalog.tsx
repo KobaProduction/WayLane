@@ -1,20 +1,25 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { Copy, EllipsisVertical, Pencil, Plus, Server, Trash2, Users } from 'lucide-react'
+import { Copy, Pencil, Plus, Server, Trash2, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { savedBlazeCoreEditorUrl } from '@/entities/core-config'
 import { ListGenerator, type ListColumn } from '@/shared/ui/list-generator'
-import { Pagination, PaginationContent, PaginationItem, PaginationNext, PaginationPrevious } from '@/shared/ui/pagination'
+import { CatalogPageNavigation } from './catalog-page-navigation'
 import { blankBlazeCoreBody, suggestBlankBlazeCoreName } from '../model/blank-blazecore-draft'
 import { useSavedCatalogPage, type SavedCoreDocument as Saved } from '../model/use-saved-catalog-page'
+import { CoreCatalogFeedback } from './core-catalog-feedback'
 import { CoreCatalogToolbar } from './core-catalog-toolbar'
-import { catalogIdentityColumn } from './core-catalog-columns'
+import { CatalogDocumentName, catalogCreatedColumn, catalogIdentityColumn } from './core-catalog-columns'
+import { CatalogActionMenu } from './catalog-action-menu'
 import { SavedRemovalStatus, useSavedRemovalGuard } from './saved-removal-guard'
 import { $fetch } from '@/shared/api/http'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu'
+import { DropdownMenuItem, DropdownMenuSeparator } from '@/shared/ui/dropdown-menu'
+import { Label } from '@/shared/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
+import useDirDetection from '@/shared/lib/use-dir-detection'
 import { useAdmin } from '@/entities/administrator'
 import { useTranslation } from 'react-i18next'
 import { hasPermission, type AdminDetails } from '@/entities/administrator'
@@ -46,25 +51,18 @@ export function DocumentRowActions({ item, canEdit, canCopy, canDelete, canReadN
   const canDuplicate = canCopy && item.editor_format === 'json-v1'
   const canStartBlank = canCopy && item.editor_format === 'unsupported'
   return <div className="flex shrink-0 items-center gap-1 self-end sm:self-auto" onClick={event => event.stopPropagation()}>
-      {canOpen && <Button type="button" variant="outline" size="sm" onClick={onOpen}>Открыть редактор</Button>}
-      {(canEdit || canDuplicate || canStartBlank || canDelete || canReadNodes) && <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button type="button" variant="ghost" size="icon" aria-label={`Действия с конфигурацией ${item.name}`}>
-            <EllipsisVertical className="size-4" aria-hidden="true" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          {canReadNodes && canOpen && <DropdownMenuItem onSelect={onUsage}><Users className="size-4" />Где используется</DropdownMenuItem>}
-          {canReadNodes && <DropdownMenuItem asChild><Link to="/nodes"><Server className="size-4" />Перейти к серверам</Link></DropdownMenuItem>}
+      {canOpen && <Button type="button" variant="outline" size="sm" onClick={onOpen}>{t('coreConfigurations.openEditor')}</Button>}
+      {(canEdit || canDuplicate || canStartBlank || canDelete || canReadNodes) && <CatalogActionMenu name={item.name}>
+          {canReadNodes && canOpen && <DropdownMenuItem onSelect={onUsage}><Users className="size-4" />{t('coreEditor.blaze.assignments')}</DropdownMenuItem>}
+          {canReadNodes && <DropdownMenuItem asChild><Link to="/nodes"><Server className="size-4" />{t('coreConfigurations.goToNodes')}</Link></DropdownMenuItem>}
           {(canReadNodes && (canEdit || canCopy || canDelete)) && <DropdownMenuSeparator />}
-          {canEdit && <DropdownMenuItem onSelect={() => onAction('rename')}><Pencil className="size-4" />Переименовать</DropdownMenuItem>}
+          {canEdit && <DropdownMenuItem onSelect={() => onAction('rename')}><Pencil className="size-4" />{t('coreConfigurations.rename')}</DropdownMenuItem>}
           {canStartBlank && <DropdownMenuItem onSelect={onNewDraft}>
             <Plus className="size-4" />{t('nodes.infrastructure.newBlankDraft', { defaultValue: 'New blank draft' })}
           </DropdownMenuItem>}
-          {canDuplicate && <DropdownMenuItem onSelect={() => onAction('copy')}><Copy className="size-4" />Создать копию</DropdownMenuItem>}
-          {canDelete && <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => onAction('delete')}><Trash2 className="size-4" />Удалить</DropdownMenuItem>}
-        </DropdownMenuContent>
-      </DropdownMenu>}
+          {canDuplicate && <DropdownMenuItem onSelect={() => onAction('copy')}><Copy className="size-4" />{t('duplicate')}</DropdownMenuItem>}
+          {canDelete && <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => onAction('delete')}><Trash2 className="size-4" />{t('delete')}</DropdownMenuItem>}
+      </CatalogActionMenu>}
     </div>
 }
 
@@ -73,7 +71,7 @@ export function DocumentIdentity({ item, canEdit, onOpen }: Pick<DocumentRowProp
   const modern = item.editor_format === 'json-v1'
   const canOpen = canOpenSavedDocument(canEdit, item.editor_format)
   return <div className="space-y-1">
-    {canOpen ? <button type="button" className="text-start hover:underline focus-visible:underline" onClick={event => { event.stopPropagation(); onOpen() }}>{item.name}</button> : item.name}
+    <CatalogDocumentName name={item.name} open={canOpen ? onOpen : undefined} />
     <p className="text-xs font-normal text-muted-foreground">{t(modern ? 'nodes.infrastructure.catalogDocumentV1' : 'nodes.infrastructure.legacyDocumentUnsupported')} · v{item.revision}</p>
     {!canOpen && <details className="text-xs font-normal">
       <summary className="cursor-pointer text-primary">{t('details')}</summary>
@@ -147,19 +145,19 @@ function useSavedCatalogDrafts() {
 type SavedCatalogDrafts = ReturnType<typeof useSavedCatalogDrafts>
 type CatalogPermissions = ReturnType<typeof savedCatalogPermissions>
 type CatalogDocuments = ReturnType<typeof useSavedCatalogPage> & ReturnType<typeof useCatalogNodeChoices>
-type CatalogContext = SavedCatalogDrafts & CatalogPermissions & CatalogDocuments & { navigate: ReturnType<typeof useNavigate> }
+type CatalogContext = SavedCatalogDrafts & CatalogPermissions & CatalogDocuments & { navigate: ReturnType<typeof useNavigate>; t: ReturnType<typeof useTranslation>['t'] }
 
 async function createDocument(state: CatalogContext) {
-  const { canCreate, createMode, name, nodeId, saving, setSaving, setCreateMode, canEdit, navigate, load } = state
+  const { canCreate, createMode, name, nodeId, saving, setSaving, setCreateMode, canEdit, navigate, load, t } = state
   if (!canCreate || !createMode || !name.trim() || saving || (createMode === 'from-node' && !nodeId)) return
   setSaving(true)
   try {
     const created = await createSavedDocument({ createMode, name, nodeId })
     setCreateMode(null)
-    toast.success('Конфигурация сохранена в каталоге, без изменения Node.')
+    toast.success(t('coreConfigurations.saved'))
     await load()
     if (canOpenSavedDocument(canEdit, created.editor_format)) openSavedConfig(navigate, created.id)
-  } catch { toast.error('Не удалось создать документ. Проверьте имя и исходный профиль.') }
+  } catch { toast.error(t('coreConfigurations.captureFailed')) }
   finally { setSaving(false) }
 }
 
@@ -176,13 +174,11 @@ function createCommands(state: CatalogContext) {
 }
 
 function actionError(kind: DocumentAction['kind']) {
-  return kind === 'delete'
-    ? 'Нельзя удалить назначенный или изменённый документ. Проверьте использование и ревизию.'
-    : 'Не удалось сохранить: проверьте имя и ревизию документа.'
+  return kind === 'delete' ? 'coreConfigurations.deleteFailed' : 'coreConfigurations.writeFailed'
 }
 
 async function performDocumentAction(state: CatalogContext) {
-  const { action, saving, actionName, setSaving, load, canEdit, navigate, setAction } = state
+  const { action, saving, actionName, setSaving, load, canEdit, navigate, setAction, t } = state
   if (!action || saving) return
   const { kind } = action
   if (kind !== 'delete' && !actionName.trim()) return
@@ -191,17 +187,17 @@ async function performDocumentAction(state: CatalogContext) {
     const result = await documentActionRequest(action, actionName)
     await load()
     if (result && canOpenSavedDocument(canEdit, action.item.editor_format)) openSavedConfig(navigate, result.id)
-    toast.success(kind === 'delete' ? 'Неиспользуемый документ удалён.' : 'Изменения сохранены в каталоге. Node не изменён.')
+    toast.success(t(kind === 'delete' ? 'coreConfigurations.deleted' : 'coreConfigurations.saved'))
     setAction(null)
-  } catch { toast.error(actionError(kind)) }
+  } catch { toast.error(t(actionError(kind))) }
   finally { setSaving(false) }
 }
 
 function catalogDocumentActions(state: CatalogContext) {
-  const { setAction, setActionName } = state
+  const { setAction, setActionName, t } = state
   function startAction(kind: DocumentAction['kind'], item: Saved) {
     setAction({ kind, item })
-    setActionName(kind === 'copy' ? `${item.name} — копия` : kind === 'rename' ? item.name : '')
+    setActionName(kind === 'copy' ? t('coreConfigurations.copyName', { name: item.name }) : kind === 'rename' ? item.name : '')
   }
 
   return { startAction, performAction: () => performDocumentAction(state), openConfig: (id: string, tab?: 'assignments') => openSavedConfig(state.navigate, id, tab) }
@@ -210,87 +206,79 @@ function catalogDocumentActions(state: CatalogContext) {
 type CatalogView = CatalogContext & ReturnType<typeof createCommands> & ReturnType<typeof catalogDocumentActions>
 type CatalogContentProps = { catalog: CatalogView }
 
-function SavedCatalogToolbar({ catalog }: CatalogContentProps) {
-  const { canCreate, canCapture, showCreate } = catalog
-  return <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-base font-semibold">Конфигурации BlazeCore</h2>
-          <p className="text-sm text-muted-foreground">Сохранённые документы отдельно от серверов. Редактирование не запускает ядро.</p>
-        </div>
-        <div className="flex items-center gap-2">
-          {canCreate && <Button type="button" size="sm" onClick={() => showCreate('blank')}><Plus className="me-2 size-4" />Создать документ</Button>}
-          {canCapture && <DropdownMenu>
-            <DropdownMenuTrigger asChild><Button type="button" size="icon" variant="outline" aria-label="Другие способы создания конфигурации"><EllipsisVertical className="size-4" /></Button></DropdownMenuTrigger>
-            <DropdownMenuContent align="end"><DropdownMenuItem onSelect={() => showCreate('from-node')}><Server className="size-4" />Сохранить с сервера</DropdownMenuItem></DropdownMenuContent>
-          </DropdownMenu>}
-        </div>
-      </div>
+function CaptureFromNode({ catalog }: CatalogContentProps) {
+  const { t } = useTranslation()
+  if (!catalog.canCapture) return null
+  return <Button type="button" variant="outline" size="sm" onClick={() => catalog.showCreate('from-node')}>
+    <Server className="size-4" aria-hidden="true" />{t('coreConfigurations.capture')}
+  </Button>
 }
 
 function savedCatalogColumns(catalog: CatalogView, t: ReturnType<typeof useTranslation>['t']): ListColumn<Saved>[] {
   const { canEdit, canCopy, canDelete, canReadNodes, openConfig, startAction, showCreate } = catalog
   const name = catalogIdentityColumn<Saved>(t, item => <DocumentIdentity item={item} canEdit={canEdit}
     onOpen={() => openConfig(item.id)} />, () => 'BlazeCore')
-  if (!canEdit && !canCopy && !canDelete && !canReadNodes) return [name]
-  return [name, { id: 'actions', header: '', width: 'auto', align: 'end',
+  const created = catalogCreatedColumn<Saved>(t, item => item.created_at)
+  if (!canEdit && !canCopy && !canDelete && !canReadNodes) return [name, created]
+  return [name, created, { id: 'actions', header: '', width: 'auto', align: 'end',
     cell: item => <DocumentRowActions {...{item, canEdit, canCopy, canDelete, canReadNodes}}
       onOpen={() => openConfig(item.id)} onUsage={() => openConfig(item.id, 'assignments')}
       onNewDraft={() => showCreate('blank', suggestBlankBlazeCoreName(item.name))} onAction={kind => startAction(kind, item)} />,
   }]
 }
 
-function CatalogPageNavigation({ loading, offset, previous, nextOffset, setOffset }: CatalogDocuments) {
-  const { t } = useTranslation()
-  if (!offset && nextOffset === null) return null
-  return <Pagination aria-label={t('previous') + ' / ' + t('next')}>
-    <PaginationContent>
-      <PaginationItem><PaginationPrevious aria-label={t('previous')} disabled={!offset || loading} onClick={previous} /></PaginationItem>
-      <PaginationItem><PaginationNext aria-label={t('next')} disabled={nextOffset === null || loading}
-        onClick={() => { if (nextOffset !== null) setOffset(nextOffset) }} /></PaginationItem>
-    </PaginationContent>
-  </Pagination>
-}
-
 function SavedCatalogDocuments({ catalog }: CatalogContentProps) {
   const { t } = useTranslation()
   const { search, setSearch, error, loading, items, canEdit, openConfig, offset } = catalog
-  const emptyLabel = search.trim() || offset ? 'nodes.infrastructure.configurationNoMatches' : 'nodes.infrastructure.configurationEmpty'
+  const status = error ? 'error' : loading ? 'loading' : 'ready'
   return <>
-    <CoreCatalogToolbar query={search} setQuery={setSearch} refresh={() => void catalog.load()} refreshing={loading} />
-    {error ? <p role="alert">{t('nodes.infrastructure.configurationLoadError')}</p>
-      : <ListGenerator data={items} columns={savedCatalogColumns(catalog, t)} getRowId={item => item.id}
-          onRowClick={canEdit ? item => { if (canOpenSavedDocument(canEdit, item.editor_format)) openConfig(item.id) } : undefined}
-          className="gap-3" isLoading={loading} emptyState={<p className="p-5 text-muted-foreground">{t(emptyLabel)}</p>} />}
-    <CatalogPageNavigation {...catalog} />
+    <CoreCatalogToolbar query={search} setQuery={setSearch} refresh={() => void catalog.load()} refreshing={loading}>
+      <CaptureFromNode catalog={catalog} />
+    </CoreCatalogToolbar>
+    <CoreCatalogFeedback status={status} refreshing={loading} retry={() => void catalog.load()}
+      empty={!items.length} filtered={!!search.trim() || !!offset} clear={() => setSearch('')} />
+    {status !== 'error' && <ListGenerator data={items} columns={savedCatalogColumns(catalog, t)} getRowId={item => item.id}
+      onRowClick={canEdit ? item => { if (canOpenSavedDocument(canEdit, item.editor_format)) openConfig(item.id) } : undefined}
+      className="gap-3" isLoading={loading} showEmptyState={false} />}
+    <CatalogPageNavigation canPrevious={offset > 0} canNext={catalog.nextOffset !== null} loading={loading}
+      previous={catalog.previous} next={() => { if (catalog.nextOffset !== null) catalog.setOffset(catalog.nextOffset) }} />
   </>
+}
+
+function SourceNodeChoice({ catalog }: CatalogContentProps) {
+  const { nodeId, setNodeId, nodes, saving } = catalog
+  const { t } = useTranslation()
+  const dir = useDirDetection()
+  return <div className="min-w-0 space-y-2">
+    <Label id="saved-core-source-node-label" htmlFor="saved-core-source-node">{t('coreConfigurations.sourceNode')}</Label>
+    <Select dir={dir} value={nodeId} onValueChange={setNodeId} disabled={saving}>
+      <SelectTrigger id="saved-core-source-node" aria-labelledby="saved-core-source-node-label"><SelectValue placeholder={t('coreConfigurations.chooseNode')} /></SelectTrigger>
+      <SelectContent>{nodes.map(node => <SelectItem key={node.node_uuid} value={node.node_uuid}>{node.display_name}</SelectItem>)}</SelectContent>
+    </Select>
+    {!nodes.length && <p className="text-xs text-muted-foreground">{t('coreConfigurations.noNodes')}</p>}
+  </div>
 }
 
 function SavedCatalogCreate({ catalog }: CatalogContentProps) {
   const { t } = useTranslation()
-  const { createMode, setCreateMode, saving, createDocument, nodeId, setNodeId, nodes, nodesFailed, retryNodes, name, setName } = catalog
+  const { createMode, setCreateMode, saving, createDocument, nodeId, nodesFailed, retryNodes, name, setName } = catalog
   return <Dialog open={createMode !== null} onOpenChange={open => { if (!open && !saving) setCreateMode(null) }}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>{createMode === 'from-node' ? 'Сохранить профиль сервера' : t('nodes.infrastructure.newBlankDraft', { defaultValue: 'New blank draft' })}</DialogTitle>
-          <DialogDescription>{createMode === 'from-node' ? 'Сохраняется копия применённого профиля Node. Сам сервер не изменяется.' : t('nodes.infrastructure.newBlankDraftHint', { defaultValue: 'Creates a separate blank BlazeCore document. The original and its node assignments stay unchanged.' })}</DialogDescription>
+          <DialogTitle>{t(createMode === 'from-node' ? 'coreConfigurations.capture' : 'nodes.infrastructure.newBlankDraft')}</DialogTitle>
+          <DialogDescription>{t(createMode === 'from-node' ? 'coreConfigurations.captureDescription' : 'nodes.infrastructure.newBlankDraftHint')}</DialogDescription>
         </DialogHeader>
         <form className="space-y-4" onSubmit={event => { event.preventDefault(); void createDocument() }}>
           {createMode === 'from-node' && nodesFailed && <p role="alert" className="text-sm text-destructive">
-            Не удалось загрузить список узлов. <button type="button" className="underline" onClick={retryNodes}>Повторить</button>
+            {t('coreConfigurations.nodesLoadFailed')} <Button type="button" variant="link" className="h-auto p-0" onClick={retryNodes}>{t('retry')}</Button>
           </p>}
-          {createMode === 'from-node' && <label className="block space-y-1 text-sm"><span>Сервер-источник</span>
-            <select className="h-9 w-full rounded-md border bg-background px-2" value={nodeId} onChange={event => setNodeId(event.target.value)} disabled={saving}>
-              <option value="">Выберите сервер</option>
-              {nodes.map(node => <option key={node.node_uuid} value={node.node_uuid}>{node.display_name}</option>)}
-            </select>
-            {!nodes.length && <span className="block text-xs text-muted-foreground">Нет доступных одобренных серверов.</span>}
-          </label>}
-          <label className="block space-y-1 text-sm"><span>Название конфигурации</span>
-            <Input autoFocus maxLength={128} value={name} onChange={event => setName(event.target.value)} disabled={saving} placeholder="Например, Основной BlazeCore" />
+          {createMode === 'from-node' && <SourceNodeChoice catalog={catalog} />}
+          <label className="block space-y-1 text-sm"><span>{t('coreConfigModal.name')}</span>
+            <Input autoFocus maxLength={128} value={name} onChange={event => setName(event.target.value)} disabled={saving} placeholder={t('coreConfigModal.namePlaceholder')} />
           </label>
           <DialogFooter>
-            <Button type="button" variant="outline" disabled={saving} onClick={() => setCreateMode(null)}>Отмена</Button>
-            <Button type="submit" disabled={!name.trim() || saving || (createMode === 'from-node' && !nodeId)}>{saving ? 'Сохранение…' : 'Создать документ'}</Button>
+            <Button type="button" variant="outline" disabled={saving} onClick={() => setCreateMode(null)}>{t('cancel')}</Button>
+            <Button type="submit" disabled={!name.trim() || saving || (createMode === 'from-node' && !nodeId)}>{t(saving ? 'loading' : 'nodes.infrastructure.createConfiguration')}</Button>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -340,15 +328,15 @@ function SavedCatalogAction({ catalog }: CatalogContentProps) {
 /** Saved documents remain separate from node runtime. */
 export default function BlazeCoreSavedCatalog() {
   const navigate = useNavigate()
+  const { t } = useTranslation()
   const { admin } = useAdmin()
   const permissions = savedCatalogPermissions(admin)
   const documents = useSavedCatalogPage(permissions.canRead)
   const choices = useCatalogNodeChoices(permissions.canCapture)
   const drafts = useSavedCatalogDrafts()
-  const state = { navigate, ...permissions, ...documents, ...choices, ...drafts }
+  const state = { navigate, t, ...permissions, ...documents, ...choices, ...drafts }
   const catalog = { ...state, ...createCommands(state), ...catalogDocumentActions(state) }
-  return <section className="min-w-0 space-y-4" aria-label="Каталог конфигураций BlazeCore">
-    <SavedCatalogToolbar catalog={catalog} />
+  return <section className="min-w-0 space-y-4" aria-label={t('coreConfigurations.blazeCatalogue')}>
     <SavedCatalogDocuments catalog={catalog} />
     <SavedCatalogCreate catalog={catalog} />
     <SavedCatalogAction catalog={catalog} />

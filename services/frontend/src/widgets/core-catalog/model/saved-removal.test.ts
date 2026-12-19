@@ -4,7 +4,7 @@ import { activeCatalogEngines, catalogEngine } from './catalog-engines'
 
 test('only active engines offered while old metadata bookmarks remain readable', () => {
   expect(activeCatalogEngines).toEqual(['xray', 'blazecore'])
-  expect(catalogEngine('wg')).toBe('wg')
+  expect(catalogEngine('wg')).toBe('legacy')
   expect(catalogEngine('legacy')).toBe('legacy')
 })
 

@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { Button } from '@/shared/ui/button'
 import { Badge } from '@/shared/ui/badge'
 import { Textarea } from '@/shared/ui/textarea'
+import { Input } from '@/shared/ui/input'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/shared/ui/alert-dialog'
 import { CoreEditorDataTable } from '../shared/core-editor-data-table'
 import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
@@ -85,7 +86,7 @@ function DNSResolversDialog(props: EditorProps) {
         {pending ? tr('groupSaving') : tr('draftStage')}
       </Button>}>
       {newGroup && <label className="mb-3 block text-sm">{tr('outboundName')}
-        <input className="block w-full rounded-md border bg-background p-2" value={groupName} dir="ltr"
+        <Input value={groupName} dir="ltr" disabled={pending}
           onChange={event => setGroupName(event.target.value)} maxLength={63} /></label>}
       <div className="mb-2 flex flex-wrap gap-1">{snapshot?.scopes?.filter(item => item.name && item.name !== editing.name).map(group =>
         <Button type="button" key={group.name} variant="outline" size="sm" onClick={() => setDnsInput(group.name)}>{group.name}</Button>)}</div>

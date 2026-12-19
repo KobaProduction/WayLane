@@ -7,50 +7,52 @@ import { toast } from 'sonner'
 import { getCoreEditorAdapter, type CoreEditorModelIssue } from '../lib/core-editor-adapters'
 import { selectCoreEditorHasActualChanges } from '../lib/core-editor-change-state'
 import { classifyCoreRefetch, coreServerFingerprint, loadedNumericCoreRevision } from '../lib/core-editor-session'
-import { apiCoreTypeToKind, isSupportedCoreEditorKind } from '../lib/core-kind'
+import { isSupportedCoreEditorKind } from '../lib/core-kind'
 import { useXrayPersistValidation } from './use-xray-persist-validation-items'
 import { useEditorUndo } from './use-editor-undo'
 import { useCoreEditorStore } from './core-editor-store'
 import { importXrayHistoryDraft, loadedXrayRevision } from './xray-editor-history'
-import { numericCoreWriteFence } from '@/entities/core-config'
+import { coreConfigurationDocumentUrl, coreConfigurationListUrl, numericCoreWriteFence } from '@/entities/core-config'
 
 const xrayModelAdapter = getCoreEditorAdapter('xray')
-const wireGuardModelAdapter = getCoreEditorAdapter('wg')
 
 type EditorTranslation = ReturnType<typeof useTranslation>['t']
 type PersistValidation = ReturnType<typeof useXrayPersistValidation>
 type EditorStore = ReturnType<typeof useCoreEditorStore.getState>
 
+async function readScopedXrayDocument(id: number, signal: AbortSignal) {
+  const document = await getCoreConfig(id, { signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) })
+  if (document?.id !== id) throw new Error('Saved Xray configuration does not match the requested ID')
+  return document
+}
+
 function useCoreDocumentQuery(coreIdParam?: string) {
   const isNew = coreIdParam === 'new'
   const numericId = coreIdParam && !isNew ? Number(coreIdParam) : NaN
   const validId = Number.isSafeInteger(numericId) && numericId > 0
-  const { data: coreData, isLoading, isError, isFetching, refetch } = useGetCoreConfig(validId ? numericId : 0, {
+  const { data, isLoading, isError, isFetching, refetch } = useGetCoreConfig(validId ? numericId : 0, {
     query: {
       enabled: validId,
       retry: false,
       networkMode: 'always',
-      queryFn: ({ signal }) => getCoreConfig(numericId, { signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) }),
+      queryFn: ({ signal }) => readScopedXrayDocument(numericId, signal),
     },
   })
-  return { isNew, numericId, validId, coreData, isLoading, isError, isFetching, refetch }
+  const coreData = data?.id === numericId ? data : undefined
+  return { isNew, numericId, validId, coreData, isLoading, isError: isError || (!!data && !coreData), isFetching, refetch }
 }
 
 type CoreQuery = ReturnType<typeof useCoreDocumentQuery>
 
 function useDocumentStoreState() {
   const hydrated = useCoreEditorStore(s => s.hydrated)
-  const kind = useCoreEditorStore(s => s.kind)
   const coreName = useCoreEditorStore(s => s.coreName)
   const hasActualChanges = useCoreEditorStore(selectCoreEditorHasActualChanges)
   const serverBaseline = useCoreEditorStore(s => s.serverHydratedFingerprint)
   const rawPending = useCoreEditorStore(s => s.monacoDirty || s.rawSectionPending)
-  const restartNodes = useCoreEditorStore(s => s.restartNodes)
-  const setRestartNodes = useCoreEditorStore(s => s.setRestartNodes)
   const xrayProfile = useCoreEditorStore(s => s.xrayProfile)
-  const wgDraft = useCoreEditorStore(s => s.wgDraft)
   const xrayImportWarnings = useCoreEditorStore(s => s.xrayImportWarnings)
-  return { hydrated, kind, coreName, hasActualChanges, serverBaseline, rawPending, restartNodes, setRestartNodes, xrayProfile, wgDraft, xrayImportWarnings }
+  return { hydrated, coreName, hasActualChanges, serverBaseline, rawPending, xrayProfile, xrayImportWarnings }
 }
 
 function useDocumentStoreActions() {
@@ -70,7 +72,7 @@ function useDocumentLifecycle({ reset, initNew }: DocumentActions, isNew: boolea
   // Search-only navigation must not recreate a document and discard edited fields.
   useEffect(() => {
     const state = useCoreEditorStore.getState()
-    if (isNew && (!state.hydrated || !state.isNew)) initNew('xray')
+    if (isNew && (!state.hydrated || !state.isNew)) initNew()
   }, [isNew, initNew])
 }
 
@@ -117,24 +119,17 @@ function useDocumentServerHydration(
 }
 
 function usePreSaveIssues(state: DocumentState, items: PersistValidation['items']): CoreEditorModelIssue[] {
-  const { hydrated, kind, wgDraft, xrayProfile } = state
-  return useMemo(() => {
-    if (!hydrated) return []
-    if (kind === 'wg' && wgDraft) {
-      const result = wireGuardModelAdapter.validateDocument(wgDraft)
-      return result.status === 'invalid' ? result.issues : []
-    }
-    return kind === 'xray' && xrayProfile ? items : []
-  }, [hydrated, kind, wgDraft, xrayProfile, items])
+  const { hydrated, xrayProfile } = state
+  return hydrated && xrayProfile ? items : []
 }
 
 function useDocumentEditHistory(state: DocumentState, saving: boolean) {
-  const { coreName, xrayProfile, wgDraft, rawPending, hydrated } = state
+  const { coreName, xrayProfile, rawPending, hydrated } = state
   const excludeInboundTags = useCoreEditorStore(s => s.excludeInboundTags)
   const fallbacksInboundTags = useCoreEditorStore(s => s.fallbacksInboundTags)
   const baseline = useCoreEditorStore(s => s.persistedSnapshot)
-  const undoDraft = useMemo(() => ({ coreName, xrayProfile, wgDraft, excludeInboundTags, fallbacksInboundTags }),
-    [coreName, xrayProfile, wgDraft, excludeInboundTags, fallbacksInboundTags])
+  const undoDraft = useMemo(() => ({ coreName, xrayProfile, excludeInboundTags, fallbacksInboundTags }),
+    [coreName, xrayProfile, excludeInboundTags, fallbacksInboundTags])
   return useEditorUndo(undoDraft, baseline, snapshot => {
     useCoreEditorStore.setState({ ...snapshot, dirty: true })
     useCoreEditorStore.getState().syncMonacoFromDraft()
@@ -145,7 +140,7 @@ async function currentServerMatches(query: CoreQuery, state: EditorStore, t: Edi
   if (!query.validId) return false
   // Re-read for an actionable conflict message, then let Xray's revision CAS close the race.
   const { data } = await query.refetch({ throwOnError: true })
-  if (data && isSupportedCoreEditorKind(data.type) && apiCoreTypeToKind(data.type) === state.kind &&
+  if (data && isSupportedCoreEditorKind(data.type) &&
       coreServerFingerprint(data) === state.serverHydratedFingerprint) return true
   toast.error(t('coreEditor.session.serverChanged'))
   return false
@@ -157,23 +152,18 @@ function invalidDocumentMessage(issues: readonly CoreEditorModelIssue[], t: Edit
 }
 
 function validateSaveDocument(state: EditorStore, validation: PersistValidation, t: EditorTranslation): Record<string, unknown> | null {
-  if (state.kind === 'wg' && state.wgDraft) {
-    const result = wireGuardModelAdapter.validateDocument(state.wgDraft)
-    if (result.status === 'valid') return result.document
-    invalidDocumentMessage(result.status === 'invalid' ? result.issues : [], t)
-  } else if (state.kind === 'xray' && state.xrayProfile) {
-    const result = xrayModelAdapter.validateDocument(state.xrayProfile, { presetBindings: validation.bindings })
-    if (result.status === 'valid') return result.document
-    invalidDocumentMessage(result.status === 'invalid' ? result.issues : [], t)
-  }
+  if (!state.xrayProfile) return null
+  const result = xrayModelAdapter.validateDocument(state.xrayProfile, { presetBindings: validation.bindings })
+  if (result.status === 'valid') return result.document
+  invalidDocumentMessage(result.status === 'invalid' ? result.issues : [], t)
   return null
 }
 
 function savedDocumentPayload(state: EditorStore, name: string, config: Record<string, unknown>) {
   return {
-    name, type: state.kind, config,
-    exclude_inbound_tags: state.kind === 'xray' ? state.excludeInboundTags : [],
-    fallbacks_inbound_tags: state.kind === 'xray' ? state.fallbacksInboundTags : [],
+    name, type: 'xray' as const, config,
+    exclude_inbound_tags: state.excludeInboundTags,
+    fallbacks_inbound_tags: state.fallbacksInboundTags,
   }
 }
 
@@ -219,7 +209,7 @@ type SaveProgress = ReturnType<typeof useSaveProgress>
 function useCreatedDocumentNavigation(saving: boolean, hasActualChanges: boolean, navigate: ReturnType<typeof useNavigate>) {
   const [createdId, setCreatedId] = useState<number>()
   useEffect(() => {
-    if (createdId && !saving && !hasActualChanges) void navigate('/nodes/cores/' + createdId + '?engine=xray', { replace: true })
+    if (createdId && !saving && !hasActualChanges) void navigate(coreConfigurationDocumentUrl(createdId, 'xray'), { replace: true })
   }, [createdId, saving, hasActualChanges, navigate])
   return setCreatedId
 }
@@ -241,7 +231,6 @@ function acceptSavedCore(ctx: SaveContext, name: string, result: NonNullable<Cor
   queryClient.setQueryData(getGetCoreConfigQueryKey(result.id), result)
   if (query.isNew) useCoreEditorStore.getState().markClean()
   else store.initFromCore(result, { preserveNavigation: true })
-  store.setRestartNodes(false)
   toast.success(t(query.isNew ? 'coreConfigModal.createSuccess' : 'coreConfigModal.editSuccess', { name }))
   void queryClient.invalidateQueries({ queryKey: ['/api/cores'] })
   void queryClient.invalidateQueries({ queryKey: ['/api/cores/simple'] })
@@ -259,12 +248,12 @@ async function persistEditedDocument(ctx: SaveContext, state: EditorStore, name:
   const { createMutation, modifyMutation } = ctx.progress
   const result = ctx.query.isNew
     ? await createMutation.mutateAsync({ data })
-    : await modifyMutation.mutateAsync({ coreId: ctx.query.numericId, data, params: { restart_nodes: state.kind === 'wg' && state.restartNodes } })
+    : await modifyMutation.mutateAsync({ coreId: ctx.query.numericId, data, params: { restart_nodes: false } })
   acceptSavedCore(ctx, name, result)
 }
 
-function canUseSaveSnapshot(state: EditorStore, isNew: boolean): boolean {
-  return !state.monacoDirty && !state.rawSectionPending && state.hydrated && (!isNew || state.kind === 'xray')
+function canUseSaveSnapshot(state: EditorStore): boolean {
+  return !state.monacoDirty && !state.rawSectionPending && state.hydrated
 }
 
 function beginDocumentNameValidation(ctx: SaveContext, name: string): boolean {
@@ -277,7 +266,7 @@ async function submitDocument(ctx: SaveContext): Promise<void> {
   const { progress, saveBlocked } = ctx
   if (progress.savingRef.current || saveBlocked) return
   const state = useCoreEditorStore.getState()
-  if (!canUseSaveSnapshot(state, ctx.query.isNew)) return
+  if (!canUseSaveSnapshot(state)) return
   if (!ctx.query.isNew && (ctx.revision === null ||
     loadedNumericCoreRevision(ctx.query.coreData, state.serverHydratedFingerprint) !== ctx.revision)) return
   const name = state.coreName.trim()
@@ -294,7 +283,6 @@ async function submitDocument(ctx: SaveContext): Promise<void> {
 
 function discardEditorDraftByUser({ store, progress }: SaveContext): void {
   store.discardDraft()
-  store.setRestartNodes(false)
   progress.setNameSubmitAttempted(false)
 }
 
@@ -306,7 +294,7 @@ function updateDocumentName({ store, progress }: SaveContext, value: string): vo
 function stageXrayVersion(ctx: SaveContext, archivedRevision: number, draft: unknown): void {
   const live = useCoreEditorStore.getState()
   const currentRevision = loadedXrayRevision(ctx.query.coreData, live.serverHydratedFingerprint)
-  if (ctx.progress.savingRef.current || live.kind !== 'xray' || live.coreId !== ctx.query.numericId ||
+  if (ctx.progress.savingRef.current || live.coreId !== ctx.query.numericId ||
     currentRevision === null || currentRevision !== ctx.revision || archivedRevision > currentRevision ||
     !Number.isSafeInteger(archivedRevision) || archivedRevision < 1 || selectCoreEditorHasActualChanges(live)) {
     throw new Error(ctx.t('coreEditor.session.serverChanged'))
@@ -320,7 +308,7 @@ function stageXrayVersion(ctx: SaveContext, archivedRevision: number, draft: unk
 
 function useDocumentEditorCommands(ctx: SaveContext, navigate: ReturnType<typeof useNavigate>) {
   const { progress, store, query, t } = ctx
-  const handleBack = useCallback(() => navigate('/nodes/cores'), [navigate])
+  const handleBack = useCallback(() => navigate(coreConfigurationListUrl()), [navigate])
   return {
     handleBack,
     handleDiscard: () => discardEditorDraftByUser(ctx),

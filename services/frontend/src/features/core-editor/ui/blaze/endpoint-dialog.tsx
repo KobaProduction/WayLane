@@ -2,6 +2,8 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
+import { Textarea } from '@/shared/ui/textarea'
+import { CoreEditorSelect, coreEditorOptions } from '../shared/core-editor-select'
 import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
 import type { BlazeEntryChange } from '../../lib/blaze-document-draft'
 
@@ -89,9 +91,9 @@ function transportDescription(mode: Transport) {
   return mode.tls ? 'TCP · TLS' : 'TCP'
 }
 
-type EndpointFieldsProps = { mode: Transport; draft: EndpointDraft; field: Field; change: ChangeField; invalid: boolean }
+type EndpointFieldsProps = { mode: Transport; draft: EndpointDraft; field: Field; change: ChangeField; invalid: boolean; pending: boolean }
 
-function EndpointTransportFields({ mode, draft, field, change, invalid }: EndpointFieldsProps) {
+function EndpointTransportFields({ mode, draft, field, change, invalid, pending }: EndpointFieldsProps) {
   const { t } = useTranslation()
   const { create, tls, shadow, quic, outbound, webPath, ciphers, udp } = mode
   return <>
@@ -101,19 +103,14 @@ function EndpointTransportFields({ mode, draft, field, change, invalid }: Endpoi
       {(tls || shadow || quic) && outbound && field('sni', 'SNI')}
       {shadow && field('wrapper_password', 'ShadowTLS · ' + t('coreEditor.presentation.password'), true)}
       {webPath && field('path', t('coreEditor.blaze.transportPath'))}
-      {!!ciphers.length && <label className="block">{t('coreEditor.blaze.cipherLabel')}
-        <select className="block w-full rounded-md border bg-background p-2" value={draft.cipher}
-          onChange={event => change('cipher', event.target.value)}>
-          <option value="">{create ? 'aes-128-gcm' : t('coreEditor.presentation.keep')}</option>
-          {ciphers.filter(value => !create || value !== 'aes-128-gcm').map(value => <option key={value}>{value}</option>)}
-        </select></label>}
-      {udp && <label className="block">UDP
-        <select className="block w-full rounded-md border bg-background p-2" value={draft.udp}
-          onChange={event => change('udp', event.target.value)}>
-          <option value="">{create ? t('coreEditor.blaze.dnsDefault') : t('coreEditor.presentation.keep')}</option>
-          <option value="on">{t('coreEditor.blaze.nativeRuleAllow')}</option>
-          <option value="off">{t('coreEditor.blaze.nativeRuleBlock')}</option>
-        </select></label>}
+      {!!ciphers.length && <CoreEditorSelect label={t('coreEditor.blaze.cipherLabel')} value={draft.cipher} disabled={pending}
+        options={[{ value: '', label: create ? 'aes-128-gcm' : t('coreEditor.presentation.keep') },
+          ...coreEditorOptions(ciphers.filter(value => !create || value !== 'aes-128-gcm'))]}
+        onValueChange={value => change('cipher', value)} />}
+      {udp && <CoreEditorSelect label="UDP" value={draft.udp} disabled={pending}
+        options={[{ value: '', label: create ? t('coreEditor.blaze.dnsDefault') : t('coreEditor.presentation.keep') },
+          { value: 'on', label: t('coreEditor.blaze.nativeRuleAllow') }, { value: 'off', label: t('coreEditor.blaze.nativeRuleBlock') }]}
+        onValueChange={value => change('udp', value)} />}
   </>
 }
 
@@ -126,7 +123,7 @@ function EndpointCredentialFields({ mode, draft, field, change }: EndpointFields
       {password && field('password', t('coreEditor.presentation.password'), true)}
       {pair && (['certificate', 'private_key'] as const).map(field => <label key={field} className="block">
         {t('coreEditor.presentation.' + field)} · PEM
-        <textarea className="block min-h-20 w-full rounded-md border bg-background p-2 font-mono text-xs"
+        <Textarea className="min-h-20 font-mono text-xs"
           dir="ltr" autoComplete="off" spellCheck={false} value={draft[field]}
           onChange={event => change(field, event.target.value)} />
       </label>)}
@@ -164,7 +161,7 @@ export function EndpointDialog(props: EndpointProps) {
         onChange={event => change(key, event.target.value)} />
     </label>
   )
-  const fields = { mode, draft, field, change, invalid }
+  const fields = { mode, draft, field, change, invalid, pending }
   return <CoreEditorFormDialog isDialogOpen onOpenChange={open => { if (!open && !pending) onClose() }}
     title={endpointLabels[item.kind]} description={transportDescription(mode)} showDescription
     initialData={initial} getCurrentData={() => draft} inlinePersistValidation={false} size="md"

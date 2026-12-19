@@ -5,6 +5,12 @@ import hmac
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+RETIRED_AWG_CAPABILITIES = frozenset({"awg.protobuf.binary", "awg.peer.endpoint.v1"})
+
+
+def active_capabilities(capabilities: list[str] | None) -> list[str]:
+    return [value for value in (capabilities or ()) if value not in RETIRED_AWG_CAPABILITIES]
+
 
 class UnknownInvitation(Exception):
     pass

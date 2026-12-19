@@ -5,6 +5,7 @@ import { access, readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { chromium } from 'playwright'
 import { openFixtureServer } from './fsd-visual-parity.mjs'
+import { chooseSharedSelect, closeSharedSelect, openSharedSelect } from './shared-core-select-fixture.mjs'
 
 const build = process.env.WAYLANE_VISUAL_BUILD
 assert.ok(build, 'Expected an exact production build, not a dev server.')
@@ -63,7 +64,7 @@ function nodeRegistration(state) {
 
 function reads(path, state, engine) {
   if (path === '/api/admin') return actor
-  if (path === '/api/node-registry/nodes') return { nodes: [nodeRegistration(state)] }
+  if (path === nodeBase) return nodeRegistration(state)
   if (path === base) return state.runtime
   if (path === base + '/profile') return state.profile
   if (path === base + '/access') return { group_id: 7, generation: state.runtime.generation, experimental: true, billing: false }
@@ -128,6 +129,11 @@ async function fixture(browser, origin) {
 const section = page => page.getByRole('region', { name: labels.title, exact: true })
 const version = page => section(page).getByRole('combobox', { name: labels.version, exact: true })
 const engine = page => section(page).getByRole('combobox', { name: labels.engine, exact: true })
+const channels = page => section(page).getByRole('combobox', { name: labels.channel, exact: true })
+async function chooseRelease(page, release) {
+  await chooseSharedSelect(page, channels(page), labels.channels[release.channel])
+  await chooseSharedSelect(page, version(page), release.tag)
+}
 const button = (page, message) => section(page).getByRole('button', { name: message, exact: true })
 const text = (page, message) => section(page).getByText(message)
 const running = (page, value = labels.notConfirmed) => section(page)
@@ -147,7 +153,7 @@ async function observePhase(page, phase) {
 }
 
 async function install(page) {
-  await version(page).selectOption(archive.id)
+  await chooseRelease(page, archive)
   await text(page, labels.disruption).waitFor()
   const posted = waitForWrite(page, replacement)
   await button(page, labels.install).click()
@@ -159,8 +165,11 @@ async function exactReplacement({ page, state, goto, gotoLegacy }) {
   await goto()
   if (state.runtime.execution_provider === provider) {
     await running(page, priorArchive.version).waitFor()
-    const activeOption = version(page).getByRole('option', { name: priorArchive.tag + ' · ' + labels.channels.stable, exact: true })
+    await chooseSharedSelect(page, channels(page), labels.channels.stable)
+    const options = await openSharedSelect(page, version(page))
+    const activeOption = options.getByRole('option', { name: priorArchive.tag, exact: true })
     assert.ok(await activeOption.isDisabled(), 'The current immutable artifact is not a replacement choice')
+    await closeSharedSelect(page, options)
   }
   await install(page)
   await text(page, labels.outcomes.waiting).waitFor()
@@ -255,11 +264,11 @@ async function navigateWithoutConfirm({ page, state, goto }) {
   await goto()
   await install(page)
   await text(page, labels.outcomes.waiting).waitFor()
-  await engine(page).selectOption('xray')
+  await chooseSharedSelect(page, engine(page), 'Xray')
   await text(page, labels.unavailable).waitFor()
   state.operation = prepared
-  await engine(page).selectOption('blazecore')
-  await version(page).selectOption(priorArchive.id)
+  await chooseSharedSelect(page, engine(page), 'BlazeCore')
+  await chooseRelease(page, priorArchive)
   await text(page, labels.outcomes.failed).waitFor()
   assert.ok(await button(page, labels.install).isDisabled())
   assert.equal(state.writes.length, 1, 'Changing core type disarms the old intent')

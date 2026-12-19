@@ -7,6 +7,7 @@ import { access } from 'node:fs/promises'
 import { chromium } from 'playwright'
 import { resolve } from 'node:path'
 import { openFixtureServer } from './fsd-visual-parity.mjs'
+import { chooseSharedSelect, closeSharedSelect, openSharedSelect } from './shared-core-select-fixture.mjs'
 
 const build = process.env.WAYLANE_VISUAL_BUILD
 assert.ok(build, 'Set WAYLANE_VISUAL_BUILD to the exact production bundle, not a dev server.')
@@ -15,6 +16,7 @@ await access(resolve(build, 'index.html'))
 const node = 'f317f541-1df4-4b1f-b2ba-aeadae3a79be'
 const otherNode = 'f317f542-1df4-4b1f-b2ba-aeadae3a79be'
 const syntheticEpoch = '8e3ed47d-5659-4882-a58e-eb04638ef110'
+const assignedBlazeProfile = '37710f6c-68a5-4b2c-9ae8-f5f7e5bd55b9'
 const xrayOp = '9254bb25-6769-49d2-b8cf-a7732bc9ac04'
 const priorXrayOp = '9254bb25-6769-49d2-b8cf-a7732bc9ac03'
 const blazeOp = '9254bb25-6769-49d2-b8cf-a7732bc9ac05'
@@ -49,7 +51,8 @@ const owner = { id: 21, username: 'Synthetic operator', status: 'active',
 const observer = { ...owner, role: { id: 2, name: 'Read only', is_owner: false,
   permissions: { nodes: { read: true, update_core: false }, cores: { read: true } } } }
 const priorProfile = { configured: true, status: 'applied', generation: 11, revision: 3, applied_revision: 3,
-  host: 'synthetic.invalid', ports: { vless: 24443 }, preset_id: null, reported_at: now }
+  host: 'synthetic.invalid', ports: { vless: 24443 }, preset_id: null, reported_at: now,
+  source_config_id: assignedBlazeProfile, source_config_revision: 8 }
 
 function registration() {
   return { node_uuid: node, display_name: 'Synthetic dual-core Node', capabilities: requiredCaps, status: 'approved',
@@ -87,9 +90,10 @@ function catalogue(engine) {
   const release = current[engine]
   const preview = { ...release, id: 'gh:6102', tag: 'v26.12.4', version: '26.12.4',
     channel: 'prerelease', status: 'unverified', reason: 'image_unverified' }
+  const verifiedPreview = { ...preview, id: 'gh:6103', tag: 'v26.12.5', version: '26.12.5', status: 'preparable', reason: null }
   return { catalog_revision: revisions[engine], observed_at: now, status: engine === 'xray' ? 'partial' : 'ready',
     channels: { stable: 'listed', prerelease: engine === 'xray' ? 'listed' : 'not_published', nightly: 'not_published' },
-    releases: engine === 'xray' ? [release, preview] : [release] }
+    releases: engine === 'xray' ? [release, preview, verifiedPreview] : [release] }
 }
 
 function bodyFor(engine) {
@@ -175,19 +179,19 @@ async function fixture(browser, origin) {
 const section = page => page.getByRole('region', { name: 'Core versions', exact: true })
 const type = page => section(page).getByRole('combobox', { name: 'Core type', exact: true })
 const choices = page => section(page).getByRole('combobox', { name: 'Official version', exact: true })
+const channels = page => section(page).getByRole('combobox', { name: 'Release channel', exact: true })
 const install = page => section(page).getByRole('button', { name: 'Install', exact: true })
 const refresh = page => section(page).getByRole('button', { name: 'Refresh status', exact: true })
 const running = page => section(page).getByRole('status', { name: 'Running version', exact: true })
 const versionText = value => new RegExp('^v?' + value.replaceAll('.', '\\.') + '$')
-const versionOption = (page, engine) => choices(page).getByRole('option', { name: current[engine].tag + ' · Stable', exact: true })
 const waitRead = (page, path) => page.waitForResponse(reply =>
   reply.request().method() === 'GET' && new URL(reply.url()).pathname === path)
 const waitWrite = (page, path) => page.waitForResponse(reply =>
   reply.request().method() === 'POST' && new URL(reply.url()).pathname === path)
 
 async function choose(page, engine) {
-  await versionOption(page, engine).waitFor({ state: 'attached' })
-  await choices(page).selectOption(current[engine].id)
+  await chooseSharedSelect(page, channels(page), 'Stable')
+  await chooseSharedSelect(page, choices(page), current[engine].tag)
 }
 async function requestInstallation(f, engine) {
   const { page, state } = f
@@ -246,17 +250,28 @@ async function ordinaryXrayGenerationIsNotMeasured(f, receipt) {
 async function xrayThroughUnifiedSelector(f) {
   const { page, state, goto } = f
   await goto('xray')
-  await versionOption(page, 'xray').waitFor({ state: 'attached' })
   await running(page).getByText(versionText(earlier.xray)).waitFor()
-  assert.ok(await choices(page).getByRole('option', { name: 'v26.12.4 · Prerelease', exact: true }).isDisabled())
+  await section(page).getByText('73', { exact: true }).waitFor()
   await section(page).getByText('No official Nightly is published for this core.', { exact: true }).waitFor()
-  assert.equal(await choices(page).getByRole('option', { name: /· Nightly$/ }).count(), 0,
+  const published = await openSharedSelect(page, channels(page))
+  assert.equal(await published.getByRole('option', { name: 'Nightly', exact: true }).count(), 0,
     'A published prerelease is not a distinct official Nightly.')
-  await type(page).selectOption('blazecore')
-  await versionOption(page, 'blazecore').waitFor({ state: 'attached' })
-  assert.equal(await versionOption(page, 'xray').count(), 0)
+  await published.getByRole('option', { name: 'Prerelease', exact: true }).click()
+  await published.waitFor({ state: 'hidden' })
+  const previews = await openSharedSelect(page, choices(page))
+  assert.ok(await previews.getByRole('option', { name: 'v26.12.4', exact: true }).isDisabled())
+  assert.equal(await previews.getByRole('option', { name: xray.tag, exact: true }).count(), 0)
+  await previews.getByRole('option', { name: 'v26.12.5', exact: true }).click()
+  await previews.waitFor({ state: 'hidden' })
+  await chooseSharedSelect(page, channels(page), 'Stable')
+  assert.ok(await install(page).isDisabled(), 'A release is not carried across channels.')
+  await chooseSharedSelect(page, type(page), 'BlazeCore')
+  const blazeOptions = await openSharedSelect(page, choices(page))
+  await blazeOptions.getByRole('option', { name: blaze.tag, exact: true }).waitFor()
+  assert.equal(await blazeOptions.getByRole('option', { name: xray.tag, exact: true }).count(), 0)
+  await closeSharedSelect(page, blazeOptions)
   assert.deepEqual(state.writes, [])
-  await type(page).selectOption('xray')
+  await chooseSharedSelect(page, type(page), 'Xray')
   await requestInstallation(f, 'xray')
   await preparedConfirmation(f, 'xray')
   const reported = operation('xray', 'running', { result_generation: 18, result_version: xray.version,
@@ -295,7 +310,9 @@ async function blazeThroughUnifiedSelector(f) {
   state.groupGeneration = 12
   await reread(f, 'blazecore')
   await provesRunning(f, 'blazecore', blaze.version)
+  await section(f.page).getByText(assignedBlazeProfile, { exact: true }).waitFor()
   assert.equal(state.profile.revision, 3)
+  assert.equal(state.profile.source_config_revision, 8)
   assert.equal(state.life.xray.generation, 17)
 }
 async function staleXraySelectionCannotConfirm(f) {

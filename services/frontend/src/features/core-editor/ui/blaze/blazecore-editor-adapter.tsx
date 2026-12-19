@@ -4,7 +4,7 @@ import { CoreDocumentHeader } from '../shell/core-document-header'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import PageHeader from '@/shared/ui/page-header'
-import { NATIVE_TEMPLATE_TYPES } from '@/entities/core-config'
+import { coreConfigurationListUrl, NATIVE_TEMPLATE_TYPES } from '@/entities/core-config'
 import { getCoreEditorAdapter } from '../../lib/core-editor-adapters'
 import { emptyProjection } from '../../lib/blaze-protected-file'
 import type { BlazeCoreSection } from '../../lib/core-section-nav'
@@ -27,7 +27,7 @@ type BlazeEditorState = ReturnType<typeof useBlazeEditorState>
 
 function BlazeEditorHeader({ state }: { state: BlazeEditorState }) {
   const { t, tr, navigate, nameDraft, canEdit, savingDocument, saved, creating, nameTouched, setNameDraft } = state
-  return <CoreDocumentHeader engine="BlazeCore" back={() => navigate('/nodes/cores?engine=blazecore')}>
+  return <CoreDocumentHeader engine="BlazeCore" back={() => navigate(coreConfigurationListUrl('blazecore'))}>
     <Input aria-label={t('coreConfigModal.namePlaceholder')} className="h-10 font-medium" value={nameDraft} maxLength={128}
       disabled={savingDocument || !saved || (!canEdit && !state.revisionConflict)} readOnly={state.revisionConflict} placeholder={creating ? t('coreConfigModal.namePlaceholder') : saved?.name || tr('pageFallbackName')}
       onChange={event => { nameTouched.current = event.target.value !== saved?.name; setNameDraft(event.target.value) }} />
@@ -250,7 +250,7 @@ export default function BlazeCoreEditorAdapter({ documentId, renderAssignments }
           (!!protectedEntries && protectedBase?.revision === saved?.revision)),
         onSave: () => { void saveDocument() },
         onDiscard: discardDocument,
-        onCancel: () => navigate('/nodes/cores?engine=blazecore'),
+        onCancel: () => navigate(coreConfigurationListUrl('blazecore')),
       }}
     />
 

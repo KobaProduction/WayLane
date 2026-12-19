@@ -10,7 +10,7 @@ import { GROUP_MEMBERSHIPS } from '../api/group-memberships'
 import { groupMembershipChange } from '../model/group-membership'
 import { subscriptionErrorStatus } from '../model/subscription-edit'
 
-type Review = { uuid: string; assign: boolean; group: { id: number; name: string; is_disabled?: boolean }; close: () => void; restoreFocus: () => void }
+type Review = { uuid: string; assign: boolean; group: { id: number; name: string; is_disabled?: boolean }; close: (saved?: boolean) => void; restoreFocus: () => void }
 
 function MembershipDecision({ item, group, uuid, assign, close }: Review & { item: Subscription }) {
   const { t } = useTranslation()
@@ -22,7 +22,7 @@ function MembershipDecision({ item, group, uuid, assign, close }: Review & { ite
       for (const queryKey of [GROUP_MEMBERSHIPS, SUBSCRIPTION_QUERY_KEY, ['/api/groups'], [`/api/group/${group.id}`]]) {
         void cache.invalidateQueries({ queryKey })
       }
-      toast.success(t('groupCatalog.membershipSaved')); close()
+      toast.success(t('groupCatalog.membershipSaved')); close(true)
     },
   })
   const valid = !!change && !!groupMembershipChange(item, uuid, group.id, assign) && !(assign && group.is_disabled)
@@ -31,7 +31,7 @@ function MembershipDecision({ item, group, uuid, assign, close }: Review & { ite
     {!valid && <p role="status">{t(!assign && item.group_ids.length === 1 && item.group_ids[0] === group.id
       ? 'groupCatalog.lastGroup' : 'groupCatalog.notEditable')}</p>}
     {write.isError && <p role="alert">{t(conflict ? 'subscriptionOperator.editConflict' : 'subscriptionRequestFailed')}</p>}
-    <DialogFooter><Button variant="outline" type="button" onClick={close} disabled={write.isPending}>{t('cancel')}</Button>
+    <DialogFooter><Button variant="outline" type="button" onClick={() => close()} disabled={write.isPending}>{t('cancel')}</Button>
       {valid && <Button type="button" disabled={write.isPending || conflict} onClick={() => write.mutate(change)}>
         {t(assign ? 'groupCatalog.assign' : 'groupCatalog.detach')}
       </Button>}

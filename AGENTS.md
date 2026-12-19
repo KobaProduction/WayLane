@@ -104,7 +104,8 @@ The installation has exactly two outer Compose services: one-shot privileged
 bootstrap and a stable non-root Agent. Agent owns private rootless Docker
 Engine 29.5+ and independently versioned Node lifecycle/recovery.
 Node is a separate inner container with the only outbound binary WSS to Panel,
-and manages VPN Cores (AWG, WireGuard, Xray and future engines) as siblings.
+and manages Xray and BlazeCore VPN Cores as siblings. Native protocols inside
+those engines are not separate Node Cores.
 There is no additional host daemon or host Docker socket.
 Agent's private Unix API v1 updates Node without reinstalling Agent.
 

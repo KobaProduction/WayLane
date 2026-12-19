@@ -19,7 +19,7 @@ test('infrastructure, settings policy and subscription permissions remain indepe
   assert.deepEqual(links(operator, 'subscriptions'), ['/subscriptions/access'])
   assert.deepEqual(links(operator, 'settings.title'), ['/settings/theme'])
   const catalog = member({ cores: { read: true }, settings: { read_general: true, update: true } })
-  assert.deepEqual(links(catalog, 'nodes.infrastructure.title'), ['/nodes/cores', '/nodes/presets', '/nodes/wireguard', '/tls-presets'])
+  assert.deepEqual(links(catalog, 'nodes.infrastructure.title'), ['/core-configurations', '/nodes/presets', '/tls-presets'])
   assert.deepEqual(links(catalog, 'settings.title'), ['/settings/general', '/settings/theme'])
 })
 
@@ -31,13 +31,22 @@ test('host and group catalogs live under subscriptions without granting access t
 test('subscription statistics is owner-only; operational nodes and telemetry keep separate grants and symbols', () => {
   const technical = member({ nodes: { read: true, logs: true, stats: true } })
   const menu = sidebarNavigation(technical).navMain
-  assert.ok(menu.some(item => item.url === '/statistics'))
+  assert.deepEqual(menu.find(item => item.url === '/statistics')?.items?.map(item => item.url), ['/statistics/node-status'])
   const infrastructure = menu.find(item => item.title === 'nodes.infrastructure.title')?.items ?? []
   const nodes = infrastructure.find(item => item.url === '/nodes')
   const logs = infrastructure.find(item => item.url === '/nodes/logs')
-  assert.equal(nodes?.title, 'navigationUX.autonomousNodes')
+  assert.equal(nodes?.title, 'nodes.directoryTitle')
   assert.equal(logs?.title, 'navigationUX.telemetry')
   assert.notEqual(nodes?.icon, logs?.icon)
   const owner = { ...technical, role: { ...technical.role, is_owner: true } } as AdminDetails
-  assert.ok(sidebarNavigation(owner).navMain.some(item => item.url === '/statistics'))
+  assert.equal(sidebarNavigation(owner).navMain.find(item => item.url === '/statistics')?.items?.length, 5)
+  assert.ok(links(owner, 'settings.title')?.includes('/settings/archive'))
+  assert.ok(!links(technical, 'settings.title')?.includes('/settings/archive'))
+})
+
+test('every operator gets one localized source link; community access is unchanged', () => {
+  const visitor = member({})
+  const owner = { ...visitor, role: { ...visitor.role, is_owner: true } } as AdminDetails
+  assert.deepEqual(sidebarNavigation(visitor).support.map(item => item.title), ['navigationUX.projectSource'])
+  assert.deepEqual(sidebarNavigation(owner).support.map(item => item.title), ['documentation', 'discussionGroup', 'navigationUX.projectSource'])
 })

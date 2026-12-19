@@ -1,15 +1,56 @@
 import { useMemo, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, useSearchParams } from 'react-router'
+import { useSearchParams } from 'react-router'
 import { Button } from '@/shared/ui/button'
-import { Badge } from '@/shared/ui/badge'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/shared/ui/table'
+import { Alert, AlertDescription } from '@/shared/ui/alert'
+import { Card, CardContent } from '@/shared/ui/card'
+import { Skeleton } from '@/shared/ui/skeleton'
 import { $fetch } from '@/shared/api/http'
 import { useAdmin } from '@/entities/administrator'
 import { hasPermission } from '@/entities/administrator'
 import { filterByRegistration, registrationCounts, validRegistrationFilter } from '@/entities/node'
-import { NODE_STATUS_REFRESH_MS, observedWssPresence } from '@/entities/node'
+import { NODE_STATUS_REFRESH_MS } from '@/entities/node'
 import type { NodeRegistration, NodeWssObservation, NodeWssSummary } from '@/entities/node'
+import { NodeInventoryTable } from './node-inventory-table'
+
+const registrationFilters = ['all', 'approved', 'pending', 'revoked'] as const
+type RegistrationFilter = typeof registrationFilters[number]
+
+function registrationFilterParams(params: URLSearchParams, status: RegistrationFilter) {
+  const next = new URLSearchParams(params)
+  if (status === 'all') next.delete('status')
+  else next.set('status', status)
+  return next
+}
+
+type NodeFiltersProps = {
+  selected: RegistrationFilter
+  counts: ReturnType<typeof registrationCounts>
+  select: (status: RegistrationFilter) => void
+}
+
+function NodeRegistrationFilters({ selected, counts, select }: NodeFiltersProps) {
+  const { t } = useTranslation()
+  return <div role="group" className="flex min-w-0 flex-wrap gap-1" aria-label={t('nodes.registryOverview.stats')}>
+    {registrationFilters.map(status => <Button key={status} type="button" size="sm"
+      variant={selected === status ? 'secondary' : 'ghost'} aria-pressed={selected === status}
+      onClick={() => select(status)}>
+      {t('nodes.registryOverview.' + status)}
+      <span className="tabular-nums text-muted-foreground">{counts[status]}</span>
+    </Button>)}
+  </div>
+}
+
+function EmptyNodeInventory({ description, showCreate }: { description: string; showCreate?: boolean }) {
+  const { t } = useTranslation()
+  return <Card>
+    <CardContent className="space-y-3 p-6 text-center">
+      <p role="status" className="text-sm text-muted-foreground">{description}</p>
+      {showCreate && <Button type="button" size="sm" variant="outline"
+        onClick={() => window.dispatchEvent(new Event('openNodeDialog'))}>{t('nodes.addNode')}</Button>}
+    </CardContent>
+  </Card>
+}
 
 function useInventoryState() {
   const [nodes, setNodes] = useState<NodeRegistration[]>([])
@@ -40,10 +81,6 @@ function updateRegistrations(state: InventoryState, nodes: NodeRegistration[]) {
   state.setCheckedAt(null)
 }
 
-function inventoryLoadFailure(reason: unknown) {
-  return reason instanceof Error ? reason.message : 'Не удалось получить реестр Node'
-}
-
 function finishInventoryLoad(state: InventoryState, current: () => boolean) {
   if (!current()) return
   state.setLoaded(true)
@@ -61,8 +98,8 @@ function loadInventory(canRead: boolean, canReadStats: boolean, state: Inventory
       if (!current()) return
       updateRegistrations(state, result.nodes)
       if (canReadStats) await refreshWss(state, current)
-    } catch (reason) {
-      if (current()) state.setError(inventoryLoadFailure(reason))
+    } catch {
+      if (current()) state.setError('nodes.details.loadFailed')
     } finally {
       finishInventoryLoad(state, current)
     }
@@ -101,69 +138,35 @@ export default function NodeRegistryList() {
   const filter = validRegistrationFilter(params.get('status'))
   const { nodes, observations, checkedAt, error, loading, loaded, refresh } = useRegistrationOverview(canRead, canReadStats)
 
-
-  if (!canRead) return <p className="p-4 text-sm text-muted-foreground" role="alert">{t('nodes.details.noAccess', { defaultValue: 'Недостаточно прав для просмотра Node.' })}</p>
+  if (!canRead) return <Alert variant="destructive" className="m-4 w-auto sm:mx-6">
+    <AlertDescription>{t('nodes.details.noAccess')}</AlertDescription>
+  </Alert>
 
   const counts = registrationCounts(nodes)
   const visible = filterByRegistration(nodes, filter)
   const checkedLabel = checkedAt !== null ? new Date(checkedAt).toLocaleTimeString() : null
   return (
-    <section className="min-w-0 space-y-3 px-4 py-3" aria-label={t('nodes.registryOverview.title', { defaultValue: 'Реестр узлов' })}>
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="flex flex-wrap items-center gap-1" aria-label={t('nodes.registryOverview.stats')}>
-          {(['all', 'approved', 'pending', 'revoked'] as const).map(status => (
-            <Button key={status} type="button" size="sm" variant={filter === status ? 'secondary' : 'ghost'} aria-pressed={filter === status}
-              onClick={() => {
-                const next = new URLSearchParams(params)
-                if (status === 'all') next.delete('status')
-                else next.set('status', status)
-                setParams(next, { replace: true })
-              }}>
-              {t('nodes.registryOverview.' + status)} <span className="ml-1 tabular-nums text-muted-foreground">{counts[status]}</span>
-            </Button>
-          ))}
-        </div>
-        <Button type="button" variant="outline" size="sm" className="ml-auto" onClick={() => void refresh()} disabled={loading}>
+    <section className="min-w-0 space-y-3 px-4 py-3 sm:px-6 sm:py-4" aria-label={t('nodes.registryOverview.title')}>
+      <div className="flex flex-wrap items-center gap-2 border-b pb-3">
+        <NodeRegistrationFilters selected={filter} counts={counts}
+          select={status => setParams(registrationFilterParams(params, status), { replace: true })} />
+        <Button type="button" variant="outline" size="sm" className="ms-auto" onClick={() => void refresh()} disabled={loading}>
           {t('nodes.workspace.refresh')}
         </Button>
       </div>
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      {!loaded && !error && <p role="status" className="text-sm text-muted-foreground">{t('nodes.details.loading', { defaultValue: 'Загрузка данных Node…' })}</p>}
-      {loaded && !error && nodes.length === 0 && <div className="space-y-3 rounded-lg border border-dashed p-8 text-center">
-        <p className="text-sm text-muted-foreground">{t('nodes.emptyHint')}</p>
-        {canCreate && <Button variant="outline" onClick={() => window.dispatchEvent(new Event('openNodeDialog'))}>{t('nodes.addNode')}</Button>}
+      {error && <Alert variant="destructive"><AlertDescription>{t(error)}</AlertDescription></Alert>}
+      {!loaded && !error && <div role="status" className="space-y-2">
+        <span className="sr-only">{t('nodes.details.loading')}</span>
+        <Skeleton aria-hidden="true" className="h-28 w-full" />
       </div>}
-      {loaded && !error && nodes.length > 0 && visible.length === 0 && (
-        <p className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground" role="status">
-          {t('nodes.registryOverview.noMatches', { defaultValue: 'Узлов с таким статусом нет.' })}
-        </p>
-      )}
+      {loaded && !error && nodes.length === 0 &&
+        <EmptyNodeInventory description={t('nodes.emptyHint')} showCreate={canCreate} />}
+      {loaded && !error && nodes.length > 0 && visible.length === 0 &&
+        <EmptyNodeInventory description={t('nodes.registryOverview.noMatches')} />}
       {visible.length > 0 && <div className="space-y-2">
         {checkedLabel && <p className="text-xs text-muted-foreground">{t('nodes.workspace.checkedAt')}: {checkedLabel}</p>}
-        <div className="min-w-0 rounded-lg border">
-          <Table className="min-w-[590px]">
-            <TableHeader><TableRow>
-              <TableHead>{t('nodes.details.title')}</TableHead>
-              <TableHead>{t('nodes.workspace.connectionLabel')}</TableHead>
-              <TableHead>{t('nodes.publicAddress')}</TableHead>
-              <TableHead>{t('nodes.workspace.registration')}</TableHead>
-              <TableHead className="text-end">{t('nodes.workspace.action')}</TableHead>
-            </TableRow></TableHeader>
-            <TableBody>{visible.map(node => {
-              const wss = observedWssPresence(node.node_uuid, checkedAt, observations)
-              const target = '/nodes/registry/' + encodeURIComponent(node.node_uuid) + (filter === 'all' ? '' : '?returnStatus=' + filter)
-              return <TableRow key={node.node_uuid}>
-                <TableCell className="font-medium"><Link className="text-primary hover:underline" to={target}>{node.display_name}</Link></TableCell>
-                <TableCell><Badge variant={wss === 'recent' ? 'green' : 'outline'}>{t('nodes.workspace.connection.' + wss)}</Badge></TableCell>
-                <TableCell className="whitespace-nowrap tabular-nums">{node.reported_ipv4 ?? node.reported_ipv6 ?? '—'}</TableCell>
-                <TableCell>{t('nodes.nodeStatus.' + node.status)}</TableCell>
-                <TableCell className="text-end"><Link className="text-primary font-medium hover:underline" to={target}>{t('nodes.details.open')}</Link></TableCell>
-              </TableRow>
-            })}</TableBody>
-          </Table>
-        </div>
+        <NodeInventoryTable nodes={visible} {...{ filter, checkedAt, observations }} />
       </div>}
-
     </section>
   )
 }

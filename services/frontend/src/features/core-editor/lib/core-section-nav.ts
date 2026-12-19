@@ -1,16 +1,9 @@
 import type { LucideIcon } from 'lucide-react'
 import { ArrowDownToLine, ArrowUpFromLine, Braces, Globe, Link2, Layers, Scale, Server, Waypoints, Webhook } from 'lucide-react'
-import type { WgCoreSection, XrayCoreSection } from '../model/core-editor-sections'
+import type { XrayCoreSection } from '../model/core-editor-sections'
 
 export type XraySectionNavItem = {
   id: XrayCoreSection
-  labelKey: string
-  defaultLabel: string
-  icon: LucideIcon
-}
-
-export type WgSectionNavItem = {
-  id: WgCoreSection
   labelKey: string
   defaultLabel: string
   icon: LucideIcon
@@ -28,12 +21,6 @@ export const XRAY_CORE_SECTION_NAV: XraySectionNavItem[] = [
   { id: 'assignments', labelKey: 'coreEditor.blaze.assignments', defaultLabel: 'Assignments', icon: Server },
   { id: 'advanced', labelKey: 'coreEditor.section.advanced', defaultLabel: 'Advanced', icon: Braces },
 ]
-
-export const WG_CORE_SECTION_NAV: WgSectionNavItem[] = [
-  { id: 'inbounds', labelKey: 'coreEditor.section.inbounds', defaultLabel: 'Inbounds', icon: ArrowDownToLine },
-  { id: 'advanced', labelKey: 'coreEditor.section.advanced', defaultLabel: 'Advanced', icon: Braces },
-]
-
 
 /** BlazeCore uses the common Core Editor navigation vocabulary.
  * Engine-specific sections stay data-adapted, never Xray-JSON disguised as native. */

@@ -1,8 +1,9 @@
+import { isCoreConfigurationEditor } from '../routing/core-configuration-path'
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator, CommandShortcut } from '@/shared/ui/command'
 import { useCommandPaletteStore } from '@/shared/lib/use-command-palette-store'
 import { useAdmin } from '@/entities/administrator'
 import useDirDetection from '@/shared/lib/use-dir-detection'
-import { Suspense, useCallback, useEffect, useMemo } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef } from 'react'
 import { lazyWithChunkRecovery } from '../browser/chunk-recovery'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate } from 'react-router'
@@ -11,16 +12,33 @@ import { ThemeCommandGroup } from './theme-command-group'
 
 const EditorCommandItems = lazyWithChunkRecovery(() => import('./editor-command-items'))
 
+function usePaletteFocus() {
+  const previous = useRef<HTMLElement | null>(null)
+  const remember = () => {
+    const element = document.activeElement
+    previous.current = element instanceof HTMLElement && element !== document.body ? element : null
+  }
+  const restore = (event: Event) => {
+    const element = previous.current
+    previous.current = null
+    if (!element?.isConnected) return
+    event.preventDefault()
+    element.focus({ preventScroll: true })
+  }
+  return { remember, restore }
+}
+
 export function CommandPalette() {
   const { t } = useTranslation()
   const dir = useDirDetection()
+  const paletteFocus = usePaletteFocus()
   const navigate = useNavigate()
   const location = useLocation()
   const { admin } = useAdmin()
   const open = useCommandPaletteStore(s => s.open)
   const setOpen = useCommandPaletteStore(s => s.setOpen)
   const requestCreate = useCommandPaletteStore(s => s.requestCreate)
-  const isCoreEditor = /^\/nodes\/cores\/(?!approvals\/?$)[^/]+\/?$/.test(location.pathname)
+  const isCoreEditor = isCoreConfigurationEditor(location.pathname)
   const navItems = useMemo(() => commandNavigation(admin), [admin])
   const createItems = useMemo(() => commandCreation(admin), [admin])
 
@@ -55,7 +73,8 @@ export function CommandPalette() {
   )
 
   return (
-    <CommandDialog open={open} onOpenChange={setOpen}>
+    <CommandDialog open={open} onOpenChange={setOpen} title={t('commandPalette.dialogTitle')}
+      onOpenAutoFocus={paletteFocus.remember} onCloseAutoFocus={paletteFocus.restore}>
       <div dir={dir}>
         <CommandInput placeholder={t('commandPalette.placeholder', { defaultValue: 'Search pages, actions, theme…' })} />
         <CommandList>
@@ -63,8 +82,9 @@ export function CommandPalette() {
           <CommandGroup heading={t('commandPalette.navigate', { defaultValue: 'Navigate' })}>
             {navItems.map(item => {
               const label = t(item.title)
+              const section = item.sectionTitle ? t(item.sectionTitle) : undefined
               return (
-                <CommandItem key={item.url} value={searchValue(label, item.title, item.url, 'navigate')} onSelect={() => go(item.url)}>
+                <CommandItem key={item.url} value={searchValue(label, section, item.title, item.url, 'navigate')} onSelect={() => go(item.url)}>
                   <item.icon />
                   {label}
                 </CommandItem>

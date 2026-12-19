@@ -51,21 +51,21 @@ The control session supports:
 Bounded server queues protect memory. The Node persists its applied
 generation; repeated commands after reconnect must not execute again.
 Unknown versions/cores, stale generations, wrong identities, revoked
-credentials and text frames are rejected. AmneziaWG 3.1 and plain WireGuard
-share the independently persisted `awg/default` driver on Linux amd64.
-Optional per-peer `endpoint` uses literal IPv4:port or bracketed IPv6:port.
-The Panel validates it and requires `awg.peer.endpoint.v1` both in the saved
-Node capability and freshly negotiated session before delivering such a profile.
-The Node independently validates and encodes the endpoint through private UAPI.
-Endpoint-free profiles retain the previous capability contract; routing and
-firewall changes are not implied.
+credentials and text frames are rejected. Core operations are scoped to
+Xray and BlazeCore. The Node advertises capabilities independently of DEV/PROD
+origin; the Panel sends only explicitly authorized desired generations to an
+approved Node with the corresponding current-session capability. Enrollment
+does not start a Core. The control channel never carries client VPN traffic
+and does not publish child Core TCP/UDP ports.
 
-The Node advertises protocol capability independently of DEV/PROD origin.
-The Panel sends only explicitly authorized desired generations to an approved
-capability-advertising Node. No AWG Core starts at enrollment. **AWG data-plane
-acceptance remains separate**: rootless TUN, routing, peer handshake, recovery
-and bidirectional client tests must pass on the target host. The control channel never
-carries client VPN traffic and does not publish child core TCP/UDP ports.
+The former standalone WireGuard/AmneziaWG driver used `awg/default` and the
+`awg.protobuf.binary` and `awg.peer.endpoint.v1` capability strings. These
+identifiers are retired, not reassigned. The common Protobuf envelope is
+unchanged. Roll out the Panel before the matching Node so obsolete operations
+are not dispatched on reconnect. A structurally valid legacy result from an
+older Node receives a stale acknowledgement; it does not update runtime state.
+Stored legacy records are not converted or removed. Native WireGuard/AmneziaWG
+protocol settings of a supported Core are independent from this retired lifecycle.
 
 
 ## Optional subscription admission for autonomous Xray inbounds
@@ -180,7 +180,7 @@ Enrollment/telemetry does not create a Core. The stable Agent is unchanged.
   immutable `ghcr.io/arthurkoba/blazecore@sha256:<digest>` image. The operator
   must verify official Stable/Nightly publication; a syntactically valid digest
   is not evidence of publication. No mutable tag or user-supplied configuration is accepted.
-- Backend owns `node_agent_blazecore_desired`, independent from Xray/AWG.
+- Backend owns `node_agent_blazecore_desired`, independent from Xray.
   A deploy is allowed only initially or after confirmed stop. Explicit stop
   may supersede a failed or pending command. The publisher requires both
   saved and freshly advertised capability; the result must refer to a

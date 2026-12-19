@@ -1,3 +1,4 @@
+import { coreConfigurationDocumentUrl } from '@/entities/core-config'
 
 import { Link } from 'react-router'
 import { ChevronDown, Plus, RotateCcw } from 'lucide-react'
@@ -183,8 +184,8 @@ function NativeJsonField({ model, props }: Part) {
   }
   return (
     <div className="min-w-0 overflow-hidden rounded-md border">
-      {issue && mode === 'edit' && <button type="button" className="block w-full break-all p-2 text-start text-sm text-destructive"
-        onClick={goToIssue}>{tr('checkRejected')} · <code dir="ltr">{issue.pointer}</code></button>}
+      {issue && mode === 'edit' && <Button type="button" variant="ghost" className="h-auto w-full justify-start whitespace-normal break-all p-2 text-start text-destructive"
+        onClick={goToIssue}>{tr('checkRejected')} · <code dir="ltr">{issue.pointer}</code></Button>}
       <JsonCodeEditorPanel onMount={instance => { codeEditor.current = instance; goToIssue() }} value={value}
         onChange={update}
         readOnly={mode === 'inspect' || pending || !canEdit || (mode === 'edit' && !protectedSnapshot)}
@@ -210,7 +211,7 @@ function NativeActionsFooter({ model, configId }: { model: NativeTemplateEditor;
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
       <div className="flex flex-wrap gap-3 text-sm">
-        <Link to={`/nodes/cores/${configId}?engine=blazecore&tab=presets`} className="text-primary hover:underline">{tr('presetNativeOverlayLink')}</Link>
+        <Link to={coreConfigurationDocumentUrl(configId, 'blazecore', 'presets')} className="text-primary hover:underline">{tr('presetNativeOverlayLink')}</Link>
         <Link to="/nodes/presets?section=blocks" className="text-primary hover:underline">{tr('presetCatalog')}</Link>
       </div>
       {mode !== 'inspect' && <div className="flex flex-wrap gap-2">

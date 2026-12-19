@@ -2,7 +2,7 @@ import * as React from 'react'
 import { ChevronLeft, ChevronRight, MoreHorizontal } from 'lucide-react'
 
 import { cn } from '@/shared/lib/utils'
-import { ButtonProps, buttonVariants } from './button'
+import { Button, type ButtonProps } from './button'
 import { useTranslation } from 'react-i18next'
 
 const Pagination = ({ className, ...props }: React.ComponentProps<'nav'>) => (
@@ -24,26 +24,16 @@ type PaginationLinkProps = {
   React.ComponentProps<'button'>
 
 const PaginationLink = ({ className, isActive, size = 'icon', ...props }: PaginationLinkProps) => (
-  <button
-    aria-current={isActive ? 'page' : undefined}
-    className={cn(
-      buttonVariants({
-        variant: isActive ? 'outline' : 'ghost',
-        size,
-      }),
-      size === 'icon' && 'h-9 w-auto min-w-9 px-2 tabular-nums',
-      className,
-    )}
-    {...props}
-  />
+  <Button type="button" aria-current={isActive ? 'page' : undefined} variant={isActive ? 'outline' : 'ghost'} size={size}
+    className={cn(size === 'icon' && 'h-9 w-auto min-w-9 px-2 tabular-nums', className)} {...props} />
 )
 PaginationLink.displayName = 'PaginationLink'
 
 const PaginationPrevious = ({ className, ...props }: React.ComponentProps<typeof PaginationLink>) => {
   const { t } = useTranslation()
   return (
-    <PaginationLink aria-label="Go to previous page" size="default" className={cn('gap-1 pl-2.5', className)} {...props}>
-      <ChevronLeft className="h-4 w-4" />
+    <PaginationLink aria-label={t('previous')} size="default" className={cn('gap-1 ps-2.5', className)} {...props}>
+      <ChevronLeft aria-hidden="true" className="size-4 rtl:rotate-180" />
       <span>{t('previous')}</span>
     </PaginationLink>
   )
@@ -53,9 +43,9 @@ PaginationPrevious.displayName = 'PaginationPrevious'
 const PaginationNext = ({ className, ...props }: React.ComponentProps<typeof PaginationLink>) => {
   const { t } = useTranslation()
   return (
-    <PaginationLink aria-label="Go to next page" size="default" className={cn('gap-1 pr-2.5', className)} {...props}>
+    <PaginationLink aria-label={t('next')} size="default" className={cn('gap-1 pe-2.5', className)} {...props}>
       <span>{t('next')}</span>
-      <ChevronRight className="h-4 w-4" />
+      <ChevronRight aria-hidden="true" className="size-4 rtl:rotate-180" />
     </PaginationLink>
   )
 }

@@ -1,15 +1,11 @@
-import type { CoreKind } from '@waylane/core-kit'
 import type { ValidationListItem } from './validation-items'
-import type { WgCoreSection, XrayCoreSection } from '../model/core-editor-store'
+import type { XrayCoreSection } from '../model/core-editor-store'
 
-export type ValidationSection = XrayCoreSection | WgCoreSection | 'other'
+export type ValidationSection = XrayCoreSection | 'other'
 
 /** Keep unknown paths visible without guessing which form owns them. */
-export function validationSection(kind: CoreKind, path: string): ValidationSection {
+export function validationSection(path: string): ValidationSection {
   const root = path.split('/')[1]
-  if (kind === 'wg') {
-    return ['interface_name', 'interfaceName', 'private_key', 'privateKey', 'public_key', 'publicKey', 'pre_shared_key', 'preSharedKey', 'listen_port', 'listenPort', 'address', 'mtu', 'engine', 'amnezia'].includes(root) ? 'inbounds' : 'other'
-  }
   switch (root) {
     case 'inbounds': return 'inbounds'
     case 'outbounds': return 'outbounds'
@@ -26,10 +22,10 @@ export function validationRowPrefix(collection: 'inbounds' | 'outbounds' | 'rout
   return `/${collection}/${index + (collection === 'inbounds' || collection === 'outbounds' ? 1 : 0)}`
 }
 
-export function groupValidationIssues(kind: CoreKind, items: readonly ValidationListItem[]) {
+export function groupValidationIssues(items: readonly ValidationListItem[]) {
   const groups = new Map<ValidationSection, ValidationListItem[]>()
   for (const item of items) {
-    const section = validationSection(kind, item.issue.path)
+    const section = validationSection(item.issue.path)
     const group = groups.get(section) ?? []
     group.push(item)
     groups.set(section, group)

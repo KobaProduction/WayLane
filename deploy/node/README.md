@@ -186,21 +186,20 @@ independent WAN client, UDP and TUN traffic, and whole-host reboot
 recovery remain unverified; an accepted TCP handshake is not proof of
 all VPN transports.
 
-## AmneziaWG 3.1 and plain WireGuard — same DEV/PROD runtime
+## Supported Core runtimes
 
-The Node registers the AWG command driver on Linux amd64, using the official
-pinned AmneziaWG-Go 3.1 image through its private rootless Docker daemon.
-No DEV flags or HTTP bypass are required. The Panel must authenticate an
-approved Node and receive its AWG capability before issuing an explicitly
-authorized desired generation; no Core is started merely by enrollment.
-Persistent per-Core state is independent from Xray. Actual TUN, address/route
-setup, UDP listener, handshake, routing, client traffic and rollback must be
-accepted on the selected DEV host before declaring AWG data-plane readiness.
-Rootless host networking does not grant physical-host NET_ADMIN; a failure
-must be diagnosed without weakening the stable Agent or modifying unrelated
-interfaces and services. The driver rejects existing host interface names and
-privileged UDP ports before launch. The outer Compose publishes no UDP ports.
-Do not declare a successful VPN from driver capability or a UAPI socket.
+The Node manages Xray and BlazeCore; enrollment starts neither Core. The
+classic and discovery installations keep the same two outer services:
+bootstrap and the stable Agent. Neither Compose variant installs a standalone
+WireGuard or AmneziaWG engine. WireGuard/AmneziaWG settings supported natively
+by Xray or BlazeCore remain part of that engine's own configuration.
+
+Update the Panel before rolling out a Node without the retired standalone
+driver, so old desired operations are not replayed. If a node was previously
+configured with a standalone profile, account for the existing runtime before
+upgrading it. Removal of support does not stop or delete existing children,
+remove saved data, or reinterpret a profile as another Core. Any transition
+of an existing node requires a separate operator-approved rollout.
 
 ## Isolated development pilot — 2026-11-12
 
@@ -260,7 +259,7 @@ separate observability channel. Node enrollment, remote control transport
 and telemetry passed acceptance on 2026-11-12. A first non-public Xray
 Core action and TCP proxy egress passed on 2026-11-13 (see below).
 **Public VPN access and end-user client traffic are not accepted.**
-That historical pilot did not test AmneziaWG.
+That historical pilot covered Xray only.
 
 ## Minimal Xray TCP example — 2026-11-13
 
@@ -342,49 +341,54 @@ First check Docker `restartCount`, the actual error in Agent logs and the
 private Rootless Docker health. Running status is not equivalent to a healthy
 Node/Xray; validate the existing private SOCKS5 traffic separately.
 
-### Operator Tokens tab: Discovery invitation lifecycle and shared GHCR read access
+### Discovery invitations and shared Node image access
 
-**WayLane → Nodes → Tokens** is the dedicated operator surface for:
+Discovery invitations are managed in `/nodes/tokens`. An operator can create,
+rename, expire, disable, re-enable or rotate a token. The database stores
+SHA-256 hashes, not plaintext. Only creation and rotation return the new
+token once. Revocation or rotation does not change installed Node identities,
+Agents or Core configuration.
 
-- Discovery invitations: create a new token, set its expiration and
-  auto-approval policy, rename, change expiration, disable/re-enable, or
-  rotate its secret. The database stores SHA-256 token hashes, not plaintext.
-  Only creation and rotation return the new token once. Rotating invalidates
-  the old token for future enrollment without changing already enrolled
-  Node identities, agents, or their Core configuration.
-- GitHub Container Registry: one optional **shared** `ghcr.io` read identity
-  (`username` and GitHub PAT) for the official immutable
-  `ghcr.io/kobaproduction/waylane-node` image. The token is encrypted with
-  the Backend's existing Fernet vault; the API exposes only repository,
-  username, configured status, and update time. Operators may replace or
-  delete the stored token but can never retrieve the original plaintext from
-  a GET endpoint. The UI only accepts a *new* password on replacement.
+The separate infrastructure page `/nodes/registries` accepts one optional
+WayLane-wide GitHub Container Registry identity for **pulling the official
+Node service image** `ghcr.io/kobaproduction/waylane-node`. Use a dedicated
+account with access to that package and a token with package-read permission
+only. Do not enter a general GitHub, organization admin, publish or delete
+credential. Backend encrypts the token and returns only repository, username,
+configured status and update time. Replacement and deletion are write-only;
+the original value is never returned by the settings API.
 
-The new Backend Alembic revision `c4bd1a9fa212` adds
-`node_shared_registry_credentials`; the token value must **not** be copied to
-an Agent/Node ENV, Compose or Coolify resource secret. The backend selects
-per-Node GHCR credentials first when they exist (backwards compatibility),
-then falls back to the shared GHCR identity. Each authenticated WSS Node
-update receives only the credentials for its exact selected immutable
-repository. The Agent uses its temporary private Docker CLI credential file
-for that pull. Custom/private operator Registries continue using per-Node
-credentials; the shared GHCR identity is not forwarded for them.
+The installed Agent bootstraps the first Node from its bundled seed. Shared
+registry access is not an enrollment prerequisite and is not used to list,
+verify or install Xray and BlazeCore Core versions. An inaccessible Core
+artifact does not prompt for Node image credentials.
+
+Backend stores this identity in `node_shared_registry_credentials`
+(Alembic `c4bd1a9fa212`). Never copy the token into Node/Agent environment,
+Compose or Coolify settings. For an explicitly authorized update of the
+**Node service**, the Backend selects any existing per-Node override first
+and otherwise uses the shared identity for the canonical repository only.
+The configured credential is passed transiently to the selected Node over
+authenticated WSS and then to its Agent over the private Unix socket. It is
+not placed in either service's persistent state. The transport does not
+mint a short-lived access grant or verify upstream token scopes: using a
+dedicated package-read credential is an operational requirement.
 
 The official Node release CI remains independent of these credentials: its
 GitHub Actions publisher uses the job-scoped `GITHUB_TOKEN`. A live GHCR
 read/pull is not accepted by a source-level test alone; provision a read-only
 PAT and test an actual immutable release with the target Node when available.
 
-### Registry settings belong to an individual Node, not deployment ENV
+### Existing private Node image registry compatibility
 
-Each Node is configured in **WayLane → Nodes → selected Node →
-Version / Update / WSS → Registry for this Node**. The built-in
-`ghcr.io/kobaproduction/waylane-node` always remains available, and the
-operator may add multiple **full OCI image repository paths** such as
-`registry.example.com:5000/waylane/node` per Node. Different Node UUIDs may
-use completely different repositories and credentials. No global
-`WAYLANE_NODE_EXTRA_IMAGE_REPOSITORY` and no manual Coolify environment
-variables are used for this configuration.
+The Node detail card does not configure registries or update the Node service
+or Agent. Per-Node registry settings cannot be created, edited, selected as a
+default or deleted through the operator API. Existing approved custom image
+repositories and their encrypted pull credentials are retained for previously
+configured Nodes. They are scoped to that Node and are not shared by the Core
+catalogs. The canonical `ghcr.io/kobaproduction/waylane-node` remains the built-in
+Node image source. No global mirror variable or manual Coolify environment
+override is required.
 
 The Node Registry stores each Node's repository, **preferred default source**,
 and optional username/password in its existing Backend PostgreSQL; passwords
@@ -405,7 +409,8 @@ completes. Neither Agent's persisted release journal nor the durable Node
 identity contains registry passwords. Agent only records the non-secret names
 of approved repositories previously used on that installation in its private
 0600 state so that a restart or rollback can still recognize the installed
-image. The protected UI is the authoritative owner of future release choices.
+image. These are separately authorized infrastructure release choices, not
+controls or credentials for Core installation.
 
 All release targets must be immutable `<full-repository>@sha256:<64 lowercase
 hex>` references; no `latest`, arbitrary image, URL scheme or host-only
@@ -486,8 +491,9 @@ reconnect command; use the existing authorized Coolify Agent recovery workflow
 instead of introducing a public Agent management listener.
 
 The Node digest published by the `node-v*` workflow must be pullable from
-inside Agent's private Rootless Docker registry context. The Agent obtains pull-only credentials for the requested Node release from
-the authenticated WSS operation and uses a short-lived tmpfs Docker config.
+inside Agent's private Rootless Docker registry context. If private access
+is required, the Agent uses the configured package-read credential for that
+operation and an ephemeral tmpfs Docker configuration.
 If the chosen Registry remains inaccessible, the update fails in `pulling`
 with `image_unavailable` **before** the existing Node is stopped.
 Publishing a tag or building an image does not automatically deploy that image

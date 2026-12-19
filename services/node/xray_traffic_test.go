@@ -52,7 +52,10 @@ func TestReadOnlyTrafficIsAlwaysAdvertised(t *testing.T) {
 	}
 	found := false
 	for _, value := range list {
-		if value == "xray.stats.readonly" {
+		switch value {
+		case "awg.protobuf.binary", "awg.peer.endpoint.v1":
+			t.Fatalf("retired standalone VPN capability remains advertised: %q", value)
+		case "xray.stats.readonly":
 			found = true
 		}
 	}

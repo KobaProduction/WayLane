@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { createElement, Fragment } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createInstance } from 'i18next'
@@ -23,7 +24,8 @@ function coreOperator(permissions: { read?: boolean; update?: boolean }) {
 
 test('read-only catalog shows safe metadata without navigating into update-protected editor APIs', async () => {
   const i18n = createInstance()
-  await i18n.init({ lng: 'en', resources: { en: { translation: { details: 'Details' } } } })
+  const translation = JSON.parse(readFileSync('public/statics/locales/en.json', 'utf8'))
+  await i18n.init({ lng: 'en', resources: { en: { translation } } })
   const noop = () => {}
   const fixture = {
     id: 'legacy-id', name: 'Safe record', revision: 3, updated_at: '',
@@ -47,13 +49,13 @@ test('read-only catalog shows safe metadata without navigating into update-prote
   const editor = coreOperator({ read: true, update: true })
   const modern = render(editor, 'json-v1')
   assert.match(modern, /<button[^>]*>Safe record<\/button>/)
-  assert.match(modern, /<button[^>]*>Открыть редактор<\/button>/)
+  assert.match(modern, /<button[^>]*>Open editor<\/button>/)
   assert.doesNotMatch(modern, /<details\b/)
 
   const legacy = render(editor, 'unsupported')
   assert.match(legacy, /<details[\s\S]*safe-listener/)
   assert.doesNotMatch(legacy, /<button[^>]*>Safe record<\/button>/)
-  assert.doesNotMatch(legacy, /Открыть редактор/)
+  assert.doesNotMatch(legacy, /Open editor/)
 })
 
 test('canonical shared Core editor dispatch accepts only native UUID document IDs', () => {
@@ -62,6 +64,6 @@ test('canonical shared Core editor dispatch accepts only native UUID document ID
   assert.equal(isSavedBlazeCoreId('new'), false)
   assert.equal(isSavedBlazeCoreId('73213a45%2fother'), false)
   assert.equal(isSavedBlazeCoreId(undefined), false)
-  assert.equal(savedBlazeCoreEditorUrl('73213a45-2195-457c-adea-deead27c02b4'), '/nodes/cores/73213a45-2195-457c-adea-deead27c02b4?engine=blazecore')
-  assert.equal(savedBlazeCoreEditorUrl('73213a45-2195-457c-adea-deead27c02b4', 'assignments'), '/nodes/cores/73213a45-2195-457c-adea-deead27c02b4?engine=blazecore&tab=assignments')
+  assert.equal(savedBlazeCoreEditorUrl('73213a45-2195-457c-adea-deead27c02b4'), '/core-configurations/73213a45-2195-457c-adea-deead27c02b4?engine=blazecore')
+  assert.equal(savedBlazeCoreEditorUrl('73213a45-2195-457c-adea-deead27c02b4', 'assignments'), '/core-configurations/73213a45-2195-457c-adea-deead27c02b4?engine=blazecore&tab=assignments')
 })

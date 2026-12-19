@@ -24,7 +24,7 @@ export function NodeXrayCoreAssignment({ cores, selectedCoreId, onCoreChange, cu
       <h3 className="text-sm font-semibold">Конфигурация Xray</h3>
     </div>
     {current?.source_core_id != null && <p className="text-xs text-muted-foreground">
-      Выбран для Node: <Link className="text-primary underline" to={`/nodes/cores/${current.source_core_id}`}>
+      Выбран для Node: <Link className="text-primary underline" to={`/core-configurations/${current.source_core_id}`}>
         {applied?.name ?? `Core #${current.source_core_id}`}
       </Link>
     </p>}
@@ -34,7 +34,7 @@ export function NodeXrayCoreAssignment({ cores, selectedCoreId, onCoreChange, cu
         <option value="">Выберите Xray Core</option>
         {cores.map(core => <option key={core.id} value={core.id}>{core.name}</option>)}
       </select>
-      {validSelection && <Link className="text-sm text-primary underline" to={`/nodes/cores/${selectedCoreId}`}>Открыть редактор</Link>}
+      {validSelection && <Link className="text-sm text-primary underline" to={`/core-configurations/${selectedCoreId}`}>Открыть редактор</Link>}
       <AlertDialog>
         <AlertDialogTrigger asChild>
           <Button size="sm" disabled={busy || !current || !validSelection}>Применить профиль</Button>

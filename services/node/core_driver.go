@@ -19,8 +19,7 @@ type coreApplyResult struct {
 	BlazeOfficial *blazeOfficialReceipt
 }
 
-// xrayCoreDriver preserves the original Xray generation semantics. A future
-// AWG driver must own a distinct state directory and generation namespace.
+// xrayCoreDriver owns the Xray child and its independent generation state.
 type xrayCoreDriver struct {
 	socket    string
 	stateDir  string

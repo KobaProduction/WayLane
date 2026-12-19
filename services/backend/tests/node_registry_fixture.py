@@ -13,7 +13,7 @@ from app.routers.node_registry import node_control_router, node_registry_router
 
 
 @asynccontextmanager
-async def node_http(tmp_path, *, extra_routers=()):
+async def node_http(tmp_path, *, extra_routers=(), actor=None):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'node-http.db'}")
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     app = FastAPI()
@@ -27,7 +27,7 @@ async def node_http(tmp_path, *, extra_routers=()):
             yield session
 
     app.dependency_overrides[get_db] = db
-    app.dependency_overrides[get_current] = lambda: SimpleNamespace(is_owner=True)
+    app.dependency_overrides[get_current] = lambda: actor or SimpleNamespace(is_owner=True)
     try:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)

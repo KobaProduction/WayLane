@@ -1,5 +1,5 @@
 export { default, default as CoreEditorPage } from './ui/core-editor-page'
-export { useCoreEditorStore, type WgCoreSection, type XrayCoreSection } from './model/core-editor-store'
+export { useCoreEditorStore, type XrayCoreSection } from './model/core-editor-store'
 export { selectCoreEditorHasActualChanges } from './lib/core-editor-change-state'
 export { useBlazeCommands } from './model/blaze-editor-commands'
 export { VlessAdvancedGenerationModal, type VlessKeyVariant } from './ui/shared/vless-advanced-generation-modal'

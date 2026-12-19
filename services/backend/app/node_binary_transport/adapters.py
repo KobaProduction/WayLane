@@ -22,7 +22,6 @@ from pydantic import ValidationError as ReplacementValidationError
 from sqlalchemy import case, select, update
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError, TimeoutError as SQLAlchemyTimeoutError
 
-from app.awg_control.domain.endpoint import AWG_ENDPOINT_CAPABILITY, requires_peer_endpoint
 from app.blazecore_control.domain.archive import decode_archive_config
 from app.blazecore_control.domain.official import (
     OFFICIAL_IMAGE_CAPABILITY,
@@ -74,7 +73,6 @@ from app.blazecore_usage.adapters import (
 from app.controlpb import control_pb2 as pb
 from app.db.base import SessionLocal
 from app.db.models import (
-    node_agent_awg_desired,
     node_agent_blazecore_desired,
     node_agent_blazecore_profiles,
     node_agent_operations,
@@ -88,7 +86,7 @@ from app.models.node_telemetry import Heartbeat
 from app.node_core_results.adapters import SQLResultStore
 from app.node_core_results.application import accept_result
 from app.node_core_results.domain import CoreResult, VerifiedBlazeRelease
-from app.node_enrollment.domain import classic_hostname_adoption
+from app.node_enrollment.domain import active_capabilities, classic_hostname_adoption
 from app.node_subscription_sync.domain import MANUAL_SYNC_ACTION, MANUAL_SYNC_CAPABILITY
 from app.observability.operations import emit
 from app.xray_admission_projection.adapters import MAX_MANAGED_INBOUNDS, managed_inbound_tags
@@ -111,6 +109,7 @@ from app.xray_release_install.domain import (
 PROTOCOL_VERSION = 1
 MAX_BINARY_FRAME = 2_000_000
 CORE_ID = "xray/default"
+RETIRED_AWG_CORE_ID = "awg/default"
 _XRAY_SYNC_CAPABILITIES = frozenset({"xray.protobuf.binary", MANUAL_SYNC_CAPABILITY})
 _XRAY_SYNC_ERRORS = frozenset({
     "xray_sync_invalid", "xray_sync_stale", "xray_sync_not_live",
@@ -227,7 +226,7 @@ class AgentBinarySession:
         self._secret = secret
         self._started = False
         self._reset_xray_delivery()
-        self._reset_blaze_and_awg_delivery()
+        self._reset_blaze_delivery()
         self._last_sent_operation_generation = 0
         self._last_sent_operation_at = 0.0
         self._session_capabilities: set[str] = set()
@@ -243,8 +242,7 @@ class AgentBinarySession:
         self._last_xray_release_install: tuple[str, str, int] | None = None
         self._xray_preparation_retry_generation: int | None = None
 
-    def _reset_blaze_and_awg_delivery(self) -> None:
-        self._last_sent_awg_generation = 0
+    def _reset_blaze_delivery(self) -> None:
         self._last_sent_blaze_generation = 0
         self._last_sent_official_blaze: tuple[int, str, str] | None = None
         self._last_sent_replacement: tuple[str, str] | None = None
@@ -324,9 +322,7 @@ class AgentBinarySession:
     async def _receive_telemetry(self, message: pb.Envelope) -> None:
         payload = MessageToDict(message.payload, preserving_proto_field_name=True)
         body = Heartbeat(node_uuid=uuid.UUID(self.node_uuid), **payload)
-        # Desired AWG updates are gated by CURRENT-session telemetry, not
-        # a possibly stale capability from a previous Node deployment.
-        self._session_capabilities = set(body.capabilities)
+        self._session_capabilities = set(active_capabilities(body.capabilities))
         changes = self._heartbeat_changes(body)
         async with SessionLocal() as db:
             await db.execute(
@@ -343,7 +339,7 @@ class AgentBinarySession:
     def _heartbeat_changes(self, body) -> dict:
         changes = {
             "agent_version": body.node_version,
-            "capabilities": body.capabilities,
+            "capabilities": active_capabilities(body.capabilities),
             "node_image": body.node_image,
             "last_seen_at": datetime.now(UTC),
         }
@@ -458,7 +454,7 @@ class AgentBinarySession:
                 return await record_blaze_report(db, self.node_uuid, generation, report)
         except (SQLAlchemyError, BlazeAccountingError) as exc:
             # A failed optional diagnostic/accounting write must stop lease renewal,
-            # not terminate otherwise healthy Xray/AWG control.
+            # not terminate otherwise healthy control.
             self._blaze_report = None
             logger.warning("BlazeCore access observation unavailable (%s)", type(exc).__name__)
             return False
@@ -552,7 +548,15 @@ class AgentBinarySession:
 
     async def _receive_result(self, message: pb.Envelope) -> None:
         self._validate_core_result(message)
-        core = {CORE_ID: "xray", "awg/default": "awg", BLAZE_CORE_ID: "blazecore"}[message.core_id]
+        if message.core_id == RETIRED_AWG_CORE_ID:
+            await self.outgoing.put(new_message(
+                "ack", self.node_uuid, generation=message.generation, core_id=message.core_id, status="stale",
+            ))
+            return
+        await self._record_core_result(message)
+
+    async def _record_core_result(self, message: pb.Envelope) -> None:
+        core = "xray" if message.core_id == CORE_ID else "blazecore"
         if message.operation == MANUAL_SYNC_ACTION and not self._matches_manual_xray_report(message):
             await self._send_result_ack(message, core, "stale")
             return
@@ -615,7 +619,7 @@ class AgentBinarySession:
         ))
 
     def _validate_core_result(self, message: pb.Envelope) -> None:
-        if message.core_id not in (CORE_ID, "awg/default", BLAZE_CORE_ID) or message.generation <= 0:
+        if message.core_id not in (CORE_ID, RETIRED_AWG_CORE_ID, BLAZE_CORE_ID) or message.generation <= 0:
             raise ValueError("unknown core result")
         if message.status not in {"running", "stopped", "error", "requires_restart"}:
             raise ValueError("invalid core status")
@@ -904,7 +908,6 @@ class AgentBinarySession:
             await self._push_xray(db)
             await self._push_node_operation(db)
             await self._push_blaze_desired(db, node_capabilities)
-            await self._push_awg(db, node_capabilities)
         await self._push_blaze_replacement()
         await self._push_xray_release_install()
 
@@ -1239,39 +1242,6 @@ class AgentBinarySession:
             table.c.node_uuid == self.node_uuid, table.c.generation == desired["generation"],
         ).values(runtime_status="error", last_error="blazecore_invalid_config", reported_at=datetime.now(UTC)))
         await db.commit()
-
-    async def _push_awg(self, db, node_capabilities) -> None:
-        # AWG is independent from Xray and sent only to an approved Node
-        # that has explicitly advertised an accepted AWG capability.
-        if ("awg.protobuf.binary" not in node_capabilities or
-                "awg.protobuf.binary" not in self._session_capabilities):
-            return
-        awg = (
-            (await db.execute(select(node_agent_awg_desired).where(
-                node_agent_awg_desired.c.node_uuid == self.node_uuid
-            ))).mappings().one_or_none()
-        )
-        if not awg or awg["generation"] <= self._last_sent_awg_generation:
-            return
-        if requires_peer_endpoint(awg["config"]) and (
-            AWG_ENDPOINT_CAPABILITY not in node_capabilities
-            or AWG_ENDPOINT_CAPABILITY not in self._session_capabilities
-        ):
-            return
-        await self._send_awg_desired(awg)
-
-    async def _send_awg_desired(self, awg) -> None:
-        await self.outgoing.put(new_message(
-            "desired", self.node_uuid, core_id="awg/default",
-            generation=int(awg["generation"]), operation=awg["action"],
-            payload={
-                "configured": True,
-                "generation": awg["generation"],
-                "action": awg["action"],
-                "config": awg["config"],
-            },
-        ))
-        self._last_sent_awg_generation = int(awg["generation"])
 
     async def publisher(self) -> None:
         """Send desired changes and bounded protobuf heartbeats (no text ping)."""

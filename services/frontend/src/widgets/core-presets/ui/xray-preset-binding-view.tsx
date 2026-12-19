@@ -1,3 +1,4 @@
+import { coreConfigurationDocumentUrl } from '@/entities/core-config'
 import type { RefObject } from 'react'
 import { Link } from 'react-router'
 import { Button } from '@/shared/ui/button'
@@ -83,7 +84,7 @@ function PresetBindingUses({ kind, canReadNodes, canUpdate, canAct, cores, group
               {canUpdate && <TableHead className="h-8 text-end"><span className="sr-only">{tx('applyButton')}</span></TableHead>}
             </TableRow></TableHeader>
             <TableBody>{groupedBindings.map(group => <TableRow key={group.coreId}>
-              <TableCell className="py-1.5 min-w-0 break-words">{canUpdate ? <Link className="font-medium text-primary hover:underline" to={`/nodes/cores/${group.coreId}`}>{cores.find(c=>c.core_id===group.coreId)?.core_name ?? `Core #${group.coreId}`}</Link> : <span>{cores.find(c=>c.core_id===group.coreId)?.core_name ?? `Core #${group.coreId}`}</span>}</TableCell>
+              <TableCell className="py-1.5 min-w-0 break-words">{canUpdate ? <Link className="font-medium text-primary hover:underline" to={coreConfigurationDocumentUrl(group.coreId, 'xray')}>{cores.find(c=>c.core_id===group.coreId)?.core_name ?? `Core #${group.coreId}`}</Link> : <span>{cores.find(c=>c.core_id===group.coreId)?.core_name ?? `Core #${group.coreId}`}</span>}</TableCell>
               <TableCell className="py-1.5 break-all text-xs text-muted-foreground">{group.items.map(item => item.inbound_tag === '__routing__' ? tx('routing') : item.inbound_tag).join(', ')}</TableCell>
               {canUpdate && <TableCell className="py-1 text-end">
                 <AlertDialog>

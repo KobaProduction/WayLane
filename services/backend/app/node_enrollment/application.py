@@ -13,6 +13,7 @@ from .domain import (
     RevokedRegistration,
     UnknownInvitation,
     UnknownRegistration,
+    active_capabilities,
     belongs_to_node,
     classic_placeholder,
     expiry,
@@ -28,14 +29,22 @@ class Registry:
     async def list_invites(self):
         return {"invitations": await self.store.list_invites()}
 
+    @staticmethod
+    def public_node(row):
+        entry = dict(row)
+        entry["connection_mode"] = "classic" if entry.pop("invitation_id") is None else "discovery"
+        entry["node_version"] = entry.pop("agent_version")
+        entry["capabilities"] = active_capabilities(entry["capabilities"])
+        return entry
+
     async def list_nodes(self):
-        rows = []
-        for row in await self.store.list_nodes():
-            entry = dict(row)
-            entry["connection_mode"] = "classic" if entry.pop("invitation_id") is None else "discovery"
-            entry["node_version"] = entry.pop("agent_version")
-            rows.append(entry)
-        return {"nodes": rows}
+        return {"nodes": [self.public_node(row) for row in await self.store.list_nodes()]}
+
+    async def node(self, node: str):
+        row = await self.store.node(node)
+        if row is None:
+            raise UnknownRegistration("Unknown Node identity")
+        return self.public_node(row)
 
     async def create_invite(self, label, lifetime_hours, auto_approve):
         raw, now = self.issue_token(), self.clock()
@@ -89,7 +98,7 @@ class Registry:
 
     async def heartbeat(self, node, secret, version, capabilities, observed_ip, metrics, ipv4, ipv6):
         row = await self.authenticated(node, secret, approved_only=False)
-        changes = {"agent_version": version, "observed_ip": observed_ip, "capabilities": capabilities,
+        changes = {"agent_version": version, "observed_ip": observed_ip, "capabilities": active_capabilities(capabilities),
                    "last_seen_at": self.clock()}
         # An absent measurement does not erase the last observed value.
         for key, value in (("machine_metrics", metrics), ("reported_ipv4", ipv4), ("reported_ipv6", ipv6)):

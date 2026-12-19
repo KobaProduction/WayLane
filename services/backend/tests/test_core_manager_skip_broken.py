@@ -5,24 +5,20 @@ import pytest
 from app.core_runtime.adapters.keypair import generate_wireguard_keypair
 from app.core_runtime.adapters.registry import CoreManager
 from app.db.models import CoreType
+from tests.wireguard_fixtures import xray_wireguard
 
 
 @pytest.mark.asyncio
 async def test_initialize_skips_broken_cores(monkeypatch):
-    """A bad xray/wg config must not abort startup — only that core is skipped."""
+    """An invalid or retired numeric config must not abort the Xray projection."""
     manager = CoreManager()
 
     private_key, _ = generate_wireguard_keypair()
     good = SimpleNamespace(
         id=1,
         name="ok",
-        type=CoreType.wg,
-        config={
-            "interface_name": "wg0",
-            "private_key": private_key,
-            "listen_port": 51820,
-            "address": ["10.0.0.1/24"],
-        },
+        type=CoreType.xray,
+        config=xray_wireguard("wg0", private_key, ["10.0.0.1/24"]),
         exclude_inbound_tags=set(),
         fallbacks_inbound_tags=set(),
     )
@@ -35,8 +31,11 @@ async def test_initialize_skips_broken_cores(monkeypatch):
         fallbacks_inbound_tags=set(),
     )
 
+    invalid = SimpleNamespace(id=3, name="invalid", type=CoreType.xray, config="wrong",
+                              exclude_inbound_tags=set(), fallbacks_inbound_tags=set())
+
     async def fake_get_core_configs(db, query):
-        return [good, broken], 2
+        return [good, broken, invalid], 3
 
     monkeypatch.setattr("app.core_runtime.adapters.registry.get_core_configs", fake_get_core_configs)
     monkeypatch.setattr("app.core_runtime.adapters.registry.router.register_handler", lambda *_: None)

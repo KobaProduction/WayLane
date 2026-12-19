@@ -1,3 +1,4 @@
+import { coreConfigurationListUrl } from '@/entities/core-config'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
@@ -148,7 +149,7 @@ function SavedPlanTargetPicker({ state }: { state: BlazeNodePanelState }) {
         </select>
       </label>
       <div className="flex flex-wrap gap-2">
-        <Link className="inline-flex min-h-9 items-center rounded-md border px-3 text-sm hover:bg-muted" to="/nodes/cores?engine=blazecore">
+        <Link className="inline-flex min-h-9 items-center rounded-md border px-3 text-sm hover:bg-muted" to={coreConfigurationListUrl('blazecore')}>
           {editor('openCoreCatalog')}
         </Link>
         <Button size="sm" disabled={!canPlan || !selectedSavedConfig || checking} onClick={() => void checkAssignment()}>

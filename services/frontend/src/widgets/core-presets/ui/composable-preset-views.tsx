@@ -1,3 +1,4 @@
+import { coreConfigurationDocumentUrl } from '@/entities/core-config'
 import { useMemo, type Dispatch, type SetStateAction } from 'react'
 import { Link } from 'react-router'
 import type { ColumnDef } from '@tanstack/react-table'
@@ -88,7 +89,7 @@ function ComposablePresetImpact({ impact, impactError, tx, t }: PresetImpactProp
       {!!impact.dependent_cores?.length && <div className="space-y-2">
         <h5 className="text-sm font-semibold">{t('coreEditor.blaze.presetDependentCores')}</h5>
         <div className="grid gap-2 sm:grid-cols-2">
-          {impact.dependent_cores.map(item => <Link key={item.id} to={`/nodes/cores/${item.id}?tab=presets`}
+          {impact.dependent_cores.map(item => <Link key={item.id} to={coreConfigurationDocumentUrl(item.id, 'xray', 'presets')}
             className="min-w-0 rounded-md border p-3 text-sm text-primary hover:bg-muted/40 hover:underline">
             <span className="block break-words font-medium">{item.name}</span>
             <span className="text-xs text-muted-foreground">v{item.revision} · {item.engine === 'xray' ? 'Xray' : 'BlazeCore'}</span>

@@ -5,7 +5,7 @@ type RestoreDraft = NonNullable<CoreEditorSession['openVersion']>
 export type CoreEditorArchivedDraft = Parameters<RestoreDraft>[1]
 
 export type CoreEditorHistoryTarget = {
-  engine: Exclude<CoreEditorSession['engine'], 'wg'>
+  engine: CoreEditorSession['engine']
   identifier: string
   revision: number
 }
@@ -17,7 +17,7 @@ export function isDocumentRevision(value: number | null): value is number {
 export function editorHistoryTarget(session: CoreEditorSession | null): CoreEditorHistoryTarget | null {
   if (!session) return null
   const { engine, documentId, revision, openVersion } = session
-  if (engine === 'wg' || !documentId || !isDocumentRevision(revision) || !openVersion) return null
+  if (!documentId || !isDocumentRevision(revision) || !openVersion) return null
   const document = resolveCoreDocumentIdentity(String(documentId), engine)
   if (document?.engine !== engine || document.documentId === 'new') return null
   return { engine, identifier: document.documentId, revision }

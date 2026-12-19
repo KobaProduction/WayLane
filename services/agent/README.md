@@ -129,14 +129,20 @@ Unexpected Node/Core process crashes now have a bounded three-retry restart
 policy instead of indefinitely looping on a broken release; the existing
 healthcheck and user-visible operation state distinguish runtime failures.
 
-### Per-Node Registry credentials
+### Optional credentials for independent Node service releases
 
-Registry configuration is edited under the Node's record in the Panel, not
-with global Compose/Coolify variables. Backend stores encrypted credentials
-for each Node UUID and sends them only over authenticated binary WSS when
-an operator queues a matching immutable release. Agent validates the exact
-repository, persists only a private 0600 non-secret list of previously used
-image repositories and runs one authenticated Docker pull using a temporary
-`/tmp` (tmpfs) CLI configuration with `--password-stdin`. Pull credentials
-never enter Agent's persistent image/release journal, Node env or Docker argv.
-No new public management listener or rootful Docker socket is introduced.
+The bundled Node seed requires no registry identity. Later, an explicit
+Node service release can use the Panel's shared read identity for the official
+repository or an existing approved private repository scoped to that Node.
+Settings and duties are outside the Node detail and Core-version workflows.
+The shared identity is not forwarded to a Core or custom registry.
+
+Backend stores encrypted credentials and passes the selected credential over
+the authenticated operation to that Node and its private Agent. Agent checks
+the exact repository, keeps a private 0600 non-secret list of previously used
+repositories and pulls one immutable image using a temporary `/tmp` (tmpfs)
+Docker CLI configuration with `--password-stdin`. Credentials do not enter the
+persistent release journal, Node environment or Docker process arguments.
+Use only a dedicated pull identity; the operation does not turn a broad token
+into a package-scoped one. No public management listener or rootful Docker
+socket is introduced.

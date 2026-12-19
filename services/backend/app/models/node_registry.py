@@ -1,9 +1,28 @@
-"""Write-only per-Node and shared OCI registry credential request schemas."""
+"""Public Node registration and write-only OCI credential request schemas."""
+
+from datetime import datetime
+from typing import Any, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.node_oci_settings.domain import safe_registry_text
 from app.node_oci_settings.domain.images import valid_repository
+
+
+class NodeRegistrationView(BaseModel):
+    node_uuid: UUID
+    display_name: str
+    status: str
+    node_version: str
+    node_image: str | None
+    last_seen_at: datetime | None
+    observed_ip: str | None
+    reported_ipv4: str | None
+    reported_ipv6: str | None
+    capabilities: list[str]
+    machine_metrics: dict[str, Any] | None
+    connection_mode: Literal["classic", "discovery"]
 
 
 class RegistryUpdate(BaseModel):

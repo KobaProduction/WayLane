@@ -2,12 +2,11 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { CORE_EDITOR_ADAPTERS, getCoreEditorAdapter, resolveCoreEditorEngine } from './core-editor-adapters'
-import { validationSection } from './validation-location'
 
 const source = (path: string) => readFileSync(`src/features/core-editor/${path}`, 'utf8')
 
-test('Unified editor keeps JSON forms for Xray, WireGuard and BlazeCore without conflating native formats', () => {
-  assert.deepEqual(Object.keys(CORE_EDITOR_ADAPTERS), ['xray', 'wg', 'blazecore'])
+test('Unified editor keeps JSON forms for Xray and BlazeCore without conflating native formats', () => {
+  assert.deepEqual(Object.keys(CORE_EDITOR_ADAPTERS), ['xray', 'blazecore'])
   for (const engine of Object.keys(CORE_EDITOR_ADAPTERS) as Array<keyof typeof CORE_EDITOR_ADAPTERS>) {
     assert.equal(getCoreEditorAdapter(engine).userDocumentFormat, 'json')
     assert.ok(getCoreEditorAdapter(engine).sections.some(section => section.id === 'advanced'))
@@ -17,17 +16,14 @@ test('Unified editor keeps JSON forms for Xray, WireGuard and BlazeCore without 
     assert.equal(typeof getCoreEditorAdapter(engine).serializeDocument, 'function')
     assert.equal(typeof getCoreEditorAdapter(engine).validateDocument, 'function')
   }
-  assert.equal(getCoreEditorAdapter('wg').nativeConfigFormat, 'wireguard')
   assert.equal(getCoreEditorAdapter('blazecore').nativeConfigFormat, 'json')
   assert.equal(getCoreEditorAdapter('blazecore').capabilities.advancedMode, 'guarded-document-and-fragments')
-  assert.deepEqual(getCoreEditorAdapter('wg').sections.map(section => section.id), ['inbounds', 'advanced'])
-  assert.equal(validationSection('wg', '/privateKey'), 'inbounds')
 })
 
 test('saved document identity wins over a stale engine query', () => {
   const uuid = '73213a45-2195-457c-adea-deead27c02b4'
   assert.equal(resolveCoreEditorEngine('17', 'xray'), 'xray')
-  assert.equal(resolveCoreEditorEngine('17', 'wg'), 'xray')
+  assert.equal(resolveCoreEditorEngine('17', 'wg'), null)
   assert.equal(resolveCoreEditorEngine('17', 'blazecore'), 'xray')
   assert.equal(resolveCoreEditorEngine(uuid, 'xray'), 'blazecore')
   assert.equal(resolveCoreEditorEngine(uuid, null), 'blazecore')
@@ -35,7 +31,7 @@ test('saved document identity wins over a stale engine query', () => {
   assert.equal(resolveCoreEditorEngine('17', 'unknown'), null)
 })
 
-test('Xray, WireGuard and BlazeCore enter one route and share one editor workspace', () => {
+test('Xray and BlazeCore enter one route and share one editor workspace', () => {
   const route = source('ui/core-editor-page.tsx')
   const pasarguard = source('ui/xray/xray-editor-adapter.tsx')
   const blaze = source('ui/blaze/blazecore-editor-adapter.tsx')
@@ -51,9 +47,9 @@ test('Xray, WireGuard and BlazeCore enter one route and share one editor workspa
   assert.ok(route.includes('documentId={document.documentId}'))
   assert.ok(pasarguard.includes('<CoreEditorWorkspace'))
   assert.ok(blaze.includes('<CoreEditorWorkspace'))
-  assert.ok(pasarguard.includes('showRestart: getCoreEditorAdapter(kind).capabilities.nodeRestart && !isNew'))
+  assert.ok(!pasarguard.includes('showRestart'))
   assert.ok(workspace.includes('capabilities.sectionActionSlot && !saving'))
-  assert.ok(source('model/use-xray-editor-document.ts').includes("restart_nodes: state.kind === 'wg' && state.restartNodes"))
+  assert.ok(source('model/use-xray-editor-document.ts').includes('restart_nodes: false'))
   assert.ok(workspace.includes('session: CoreEditorSession'))
   assert.ok(workspace.includes('data-core-engine={session.engine}'))
   assert.ok(workspace.includes('useBlocker'))
@@ -85,11 +81,10 @@ test('shared tabs use roving focus and arrow/Home/End activation for LTR and RTL
   assert.ok(tabs.includes('tabs[next].click()'))
 })
 
-test('WireGuard PSK generator is reused by three engine forms, without exposing keys in preset metadata', () => {
+test('WireGuard PSK generator is reused by native protocol forms, without exposing keys in preset metadata', () => {
   const control = source('ui/shared/wireguard-psk-input.tsx')
   assert.ok(control.includes('generateWireGuardPresharedKey'))
   for (const path of [
-    'ui/wg/wireguard-form.tsx',
     'ui/blaze/wireguard-editor.tsx',
     'ui/blaze/blazecore-egress-hop-fields.tsx',
     'ui/xray/outbound-wireguard-settings.tsx',

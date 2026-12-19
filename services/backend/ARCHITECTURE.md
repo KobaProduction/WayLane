@@ -167,8 +167,8 @@ SQL/NATS/credentials belong to concrete adapters, not the domain.
 
 The migrated application boundary covers subscription decisions, device
 admission, account selection and batch changes; saved-config drafts and
-checked application; node enrollment, read-only observability, BlazeCore and
-AWG control; identity roles, delegated API keys, and individual administrator
+checked application; node enrollment, read-only observability, Xray and
+BlazeCore control; identity roles, delegated API keys, and individual administrator
 account creation, modification and removal. This is not a declaration that all
 routes, repository methods, rendering formats or jobs have been extracted.
 

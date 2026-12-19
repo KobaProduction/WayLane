@@ -44,7 +44,6 @@ function parsedConfig(values: CoreConfigFormValues, form: CoreForm) {
 }
 
 function validCoreWrite(body: CoreWriteBody, form: CoreForm, t: TFunction) {
-  if (body.type === 'wg') return true
   const unknown = findUnknownApiServices(body.config)
   if (!unknown.length) return true
   configError(form, apiServicesUnknownMessage(unknown, t))

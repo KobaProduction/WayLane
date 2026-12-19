@@ -1,5 +1,7 @@
 import type { AdminDetails } from '@/shared/api/generated'
 import { canReadResourcePage, hasPermission, isOwner } from '@/entities/administrator'
+import { archiveSettingsPath, canReadStatisticsSection, statisticsSections } from './statistics-paths'
+import { canonicalCoreConfigurationPath, coreConfigurationsRoot } from './core-configuration-path'
 
 type Permission = (admin: AdminDetails) => boolean
 type MatchRoute = (pathname: string) => boolean
@@ -24,7 +26,7 @@ const landingRoutes: ReadonlyArray<readonly [string, Permission]> = [
   ['/subscriptions/groups', read('groups')],
   ['/admins', read('admins')],
   ['/nodes', read('nodes')],
-  ['/nodes/cores', read('cores')],
+  [coreConfigurationsRoot, read('cores')],
   ['/nodes/logs', permit('nodes', 'logs')],
   ['/statistics', permit('nodes', 'stats')],
   ['/templates/subscriptions', read('templates')],
@@ -39,12 +41,11 @@ const templateRules: readonly RouteRule[] = [
 ]
 
 const nodeRules: readonly RouteRule[] = [
-  [exact('/nodes/cores'), read('cores')],
-  [exact('/nodes/cores/new'), permit('cores', 'create')],
-  [exact('/nodes/cores/approvals'), isOwner],
-  [prefix('/nodes/cores/'), permit('cores', 'update')],
+  [exact(coreConfigurationsRoot), read('cores')],
+  [exact(coreConfigurationsRoot + '/new'), permit('cores', 'create')],
+  [exact(coreConfigurationsRoot + '/approvals'), isOwner],
+  [prefix(coreConfigurationsRoot + '/'), permit('cores', 'update')],
   [exact('/nodes/presets'), read('cores')],
-  [prefix('/nodes/wireguard'), read('cores')],
   [prefix('/nodes/logs'), permit('nodes', 'logs')],
   [prefix('/nodes/tokens'), permit('nodes', 'read')],
   [exact('/nodes/registries'), permit('nodes', 'read')],
@@ -64,13 +65,16 @@ const routeRules: readonly RouteRule[] = [
   [exact('/subscriptions/groups'), read('groups')],
   [prefix('/subscriptions'), permit('subscriptions', 'read')],
   [exact('/statistics'), canReadStatistics],
-  [prefix('/statistics/'), canReadStatistics],
+  [exact('/statistics/'), canReadStatistics],
+  ...statisticsSections.map(({ id, path }): RouteRule => [exact(path), admin => canReadStatisticsSection(admin, id)]),
+  [prefix('/statistics/'), deny],
   [prefix('/tls-presets'), permit('cores', 'read')],
   ...templateRules,
   [prefix('/admin-roles'), isOwner],
   [prefix('/admins'), read('admins')],
   [prefix('/api-keys'), read('api_keys')],
   ...nodeRules,
+  [exact(archiveSettingsPath), isOwner],
   [prefix('/settings/general'), both(permit('settings', 'read_general'), permit('settings', 'update'))],
   [exact('/settings'), allow],
   [prefix('/settings'), both(permit('settings', 'read'), permit('settings', 'update'))],
@@ -84,5 +88,6 @@ export function firstAllowedRoute(admin: AdminDetails | null | undefined) {
 
 export function canAccessRoute(admin: AdminDetails | null | undefined, pathname: string) {
   if (!admin) return false
-  return routeRules.find(([matches]) => matches(pathname))?.[1](admin) ?? true
+  const canonical = canonicalCoreConfigurationPath(pathname.replace(/\/+$/, '') || '/')
+  return routeRules.find(([matches]) => matches(canonical))?.[1](admin) ?? true
 }

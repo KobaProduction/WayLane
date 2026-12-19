@@ -6,11 +6,11 @@ from sqlalchemy import false, func, select, text, update
 from sqlalchemy.exc import DBAPIError
 
 from app.core_wireguard_deployment.application import WireGuardPeerReconciliation
-from app.core_wireguard_deployment.domain import DeployedSubnets, InterfaceLayout
+from app.core_wireguard_deployment.domain import DeployedSubnets, InterfaceLayout, interface_networks
 from app.db import AsyncSession
 from app.db.crud.subscription import get_subscriptions_by_uuid_batch
-from app.db.crud.wireguard import reconcile_wireguard_subnets, wg_core_interfaces, wg_core_subnets
-from app.db.models import CoreConfig
+from app.db.crud.wireguard import reconcile_wireguard_subnets, retired_wg_addresses, wg_core_interfaces, wg_core_subnets
+from app.db.models import CoreConfig, CoreType
 from app.models.core import CoreCreate
 from app.subscription.adapters.delivery_runtime import sync_subscriptions
 
@@ -92,9 +92,16 @@ class SqlWireGuardSubnetInventory:
             # Locking read is current even if prior authentication established a repeatable-read snapshot.
             query = query.with_for_update(read=True)
         for core in (await self.db.scalars(query.execution_options(populate_existing=True))).all():
-            networks = tuple(network for interface in wireguard_layout(core) for network in interface)
+            networks = self._occupied_ranges(core)
             if networks:
                 yield DeployedSubnets(core.name, networks)
+
+    @staticmethod
+    def _occupied_ranges(core: CoreConfig):
+        if core.type == CoreType.wg:
+            # Keep historical ranges reserved for overlap checks without rendering or granting them.
+            return tuple(interface_networks(retired_wg_addresses(core.config)))
+        return tuple(network for interface in wireguard_layout(core) for network in interface)
 
 
 class _SqlWireGuardPeerChanges:

@@ -6,10 +6,9 @@ import { useCoreEditorStore } from './core-editor-store'
 
 export function useXrayPersistValidation() {
   const hydrated = useCoreEditorStore(s => s.hydrated)
-  const kind = useCoreEditorStore(s => s.kind)
   const profile = useCoreEditorStore(s => s.xrayProfile)
   const coreId = useCoreEditorStore(s => s.coreId)
-  const enabled = hydrated && kind === 'xray' && !!profile
+  const enabled = hydrated && !!profile
   const query = useListCoreBindings({ query: { enabled: enabled && coreId !== null } })
   const readiness = enabled ? bindingReadiness(coreId, query) : 'ready'
   const bindings = useMemo(() => readiness === 'ready' && enabled ? verifiedBindings(query.data, coreId) : [],

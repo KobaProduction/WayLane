@@ -5,10 +5,10 @@ import { isJsonRecord, readXrayRawTab } from './xray-raw-draft'
 const xray = getCoreEditorAdapter('xray')
 const MAX_DRAFT_FILE_BYTES = 256 * 1024
 
-type DraftStatus = Pick<CoreEditorStoreState, 'isNew' | 'kind' | 'hydrated' | 'dirty' | 'monacoDirty' | 'rawSectionPending'>
+type DraftStatus = Pick<CoreEditorStoreState, 'isNew' | 'hydrated' | 'dirty' | 'monacoDirty' | 'rawSectionPending'>
 
 export function isNewXrayDraft(state: DraftStatus) {
-  return state.hydrated && state.isNew && state.kind === 'xray'
+  return state.hydrated && state.isNew
 }
 
 export function acceptsXrayDraftFile(state: DraftStatus) {

@@ -10,32 +10,20 @@ import PageHeader from '@/shared/ui/page-header'
 import { useXrayEditorDocument } from '../../model/use-xray-editor-document'
 import { useEditorTabUrl } from '../../model/use-editor-tab-url'
 import type { SectionHeaderAddPulse } from '../../model/use-section-header-add-pulse'
-import type { WgCoreSection, XrayCoreSection } from '../../model/core-editor-sections'
+import type { XrayCoreSection } from '../../model/core-editor-sections'
 import { CoreEditorWorkspace } from '../shell/core-editor-workspace'
 import { CoreSectionTabs } from '../shell/core-section-sidebar'
 import { PersistValidationContext } from '../shared/persist-validation-context'
 import { CoreValidationOverview } from '../shared/validation-summary'
-import { WireGuardCoreForm } from '../wg/wireguard-form'
 import { CoreEditorLoadingSkeleton } from './core-editor-loading-skeleton'
-import { XrayAdvancedSection } from './xray-advanced-section'
 import { XrayAssignments } from './xray-assignments'
 import { XrayCoreEditor } from './xray-core-editor'
 
 type EditorDocument = ReturnType<typeof useXrayEditorDocument>
 type KeyTranslator = ReturnType<typeof useTranslation>['t']
-type EditorTab = XrayCoreSection | WgCoreSection
+type EditorTab = XrayCoreSection
 type HeaderConfig = { title: string; description: string; buttonText?: string }
 
-const WIREGUARD_HEADERS: Partial<Record<WgCoreSection, HeaderConfig>> = {
-    inbounds: {
-      title: 'coreEditor.section.inbounds',
-      description: 'coreEditor.sectionDesc.wgInterface',
-    },
-    advanced: {
-      title: 'coreEditor.section.advanced',
-      description: 'coreEditor.sectionDesc.advanced',
-    },
-  }
 const XRAY_HEADERS: Partial<Record<XrayCoreSection, HeaderConfig>> = {
     inbounds: {
       title: 'coreEditor.section.inbounds',
@@ -83,8 +71,8 @@ const XRAY_HEADERS: Partial<Record<XrayCoreSection, HeaderConfig>> = {
     },
   }
 
-function headerForSection(kind: EditorDocument['kind'], section: EditorTab): HeaderConfig | undefined {
-  return kind === 'wg' ? WIREGUARD_HEADERS[section as WgCoreSection] : XRAY_HEADERS[section as XrayCoreSection]
+function headerForSection(section: EditorTab): HeaderConfig | undefined {
+  return XRAY_HEADERS[section]
 }
 
 function useVisitedXrayAssignments(canRead: boolean, activeSection: EditorTab) {
@@ -99,16 +87,16 @@ function useXrayAdapterState(documentId: string) {
   const { t } = useTranslation()
   const { admin } = useAdmin()
   const document = useXrayEditorDocument(documentId)
-  const { kind, validId } = document
-  const canReadAssignments = getCoreEditorAdapter(kind).capabilities.assignments && validId &&
+  const { validId } = document
+  const canReadAssignments = getCoreEditorAdapter('xray').capabilities.assignments && validId &&
     hasPermission(admin, 'nodes', 'read') && hasPermission(admin, 'cores', 'read')
   const canApplyAssignments = canReadAssignments && hasPermission(admin, 'nodes', 'update_core')
-  const canOpenHistory = kind === 'xray' && hasPermission(admin, 'cores', 'read') && hasPermission(admin, 'cores', 'update')
+  const canOpenHistory = hasPermission(admin, 'cores', 'read') && hasPermission(admin, 'cores', 'update')
   const activeSection = useEditorTabUrl(canReadAssignments)
   const [headerAddPulse, setHeaderAddPulse] = useState<SectionHeaderAddPulse>({ target: '', n: 0 })
   const [headerAddEpoch, setHeaderAddEpoch] = useState(0)
   const visitedAssignments = useVisitedXrayAssignments(canReadAssignments, activeSection)
-  useLayoutEffect(() => { setHeaderAddEpoch(value => value + 1) }, [activeSection, kind])
+  useLayoutEffect(() => { setHeaderAddEpoch(value => value + 1) }, [activeSection])
   const issueHeaderAdd = () => setHeaderAddPulse(previous => ({ target: String(activeSection), n: previous.n + 1 }))
   return { t, document, canReadAssignments, canApplyAssignments, canOpenHistory, visitedAssignments,
     activeSection, headerAddPulse, headerAddEpoch, issueHeaderAdd }
@@ -118,14 +106,14 @@ type XrayAdapterProps = { model: ReturnType<typeof useXrayAdapterState> }
 
 function XrayEditorHeader({ model }: XrayAdapterProps) {
   const { t, document } = model
-  const { kind, coreName, handleBack, handleNameChange, nameRequiredMessage, showNameRequired, xrayImportWarnings } = document
-  const notes = kind === 'xray' && xrayImportWarnings.length > 0 && <Alert>
+  const { coreName, handleBack, handleNameChange, nameRequiredMessage, showNameRequired, xrayImportWarnings } = document
+  const notes = xrayImportWarnings.length > 0 && <Alert>
     <AlertTitle>{t('coreEditor.importWarnings')}</AlertTitle>
     <AlertDescription><ul className="list-inside list-disc text-sm">
       {xrayImportWarnings.slice(0, 6).map((w, index) => <li key={index}>{w}</li>)}
     </ul></AlertDescription>
   </Alert>
-  return <CoreDocumentHeader engine={kind === 'wg' ? 'AmneziaWG / WireGuard' : 'Xray'} back={handleBack} notes={notes}>
+  return <CoreDocumentHeader engine="Xray" back={handleBack} notes={notes}>
     <Input value={coreName} onChange={event => handleNameChange(event.target.value)} isError={showNameRequired}
       className="h-10 font-medium" placeholder={showNameRequired ? nameRequiredMessage : t('coreConfigModal.namePlaceholder')}
       aria-label={t('coreConfigModal.namePlaceholder')} aria-invalid={showNameRequired} />
@@ -139,12 +127,12 @@ function xrayEditorRouteStage(document: EditorDocument): XrayRouteStage {
   if (!isNew && validId && isLoading) return 'loading'
   if (!isNew && validId && !hydrated && (isError || !coreData)) return 'error'
   if (!isNew && !validId) return 'invalid'
-  if (unsupportedType && !hydrated) return 'unsupported'
+  if (unsupportedType) return 'unsupported'
   if (!hydrated) return 'hydrating'
   return 'ready'
 }
 
-function EditorLoadingState({ kind }: { kind?: 'wg' | 'xray' }) {
+function EditorLoadingState({ kind }: { kind?: 'xray' }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <CoreEditorLoadingSkeleton coreKind={kind} />
@@ -154,9 +142,9 @@ function EditorLoadingState({ kind }: { kind?: 'wg' | 'xray' }) {
 
 function XrayEditorUnavailable({ model, stage }: XrayAdapterProps & { stage: Exclude<XrayRouteStage, 'ready'> }) {
   const { t, document } = model
-  const { coreData, isFetching, handleBack, refetch } = document
+  const { isFetching, handleBack, refetch } = document
   if (stage === 'loading') return <EditorLoadingState />
-  if (stage === 'hydrating') return <EditorLoadingState kind={coreData?.type === 'wg' ? 'wg' : 'xray'} />
+  if (stage === 'hydrating') return <EditorLoadingState kind="xray" />
   if (stage === 'unsupported') return (
     <div className="space-y-4 p-4">
       <Alert variant="destructive"><AlertDescription>{t('coreEditor.session.unsupportedType')}</AlertDescription></Alert>
@@ -177,7 +165,7 @@ function XrayEditorUnavailable({ model, stage }: XrayAdapterProps & { stage: Exc
 }
 
 function XrayEditorSectionHeader({ model }: XrayAdapterProps) {
-  const section = headerForSection(model.document.kind, model.activeSection)
+  const section = headerForSection(model.activeSection)
   if (!section) return null
   return (
     <PageHeader title={section.title} description={section.description}
@@ -243,7 +231,6 @@ function XrayAssignmentWorkspace({ model }: XrayAdapterProps) {
 
 function XrayEditorSectionContent({ model }: XrayAdapterProps) {
   const { document, activeSection, headerAddPulse, headerAddEpoch } = model
-  if (document.kind === 'wg') return activeSection === 'advanced' ? <XrayAdvancedSection /> : <WireGuardCoreForm />
   return <>
     {activeSection !== 'assignments' && <XrayCoreEditor headerAddPulse={headerAddPulse} headerAddEpoch={headerAddEpoch}
       onPresetPendingChange={document.handlePresetPendingChange} />}
@@ -264,7 +251,7 @@ function XrayWorkspaceMain({ model }: XrayAdapterProps) {
 
 function xrayWorkspaceIdentity(d: EditorDocument) {
   return {
-    engine: d.kind,
+    engine: 'xray' as const,
     documentId: d.isNew || !d.validId ? null : d.numericId,
     revision: d.revision,
     name: d.coreName,
@@ -276,7 +263,6 @@ function xrayWorkspaceIdentity(d: EditorDocument) {
 }
 
 function xrayWorkspaceSession(d: EditorDocument, t: KeyTranslator, canOpenHistory: boolean): ComponentProps<typeof CoreEditorWorkspace>['session'] {
-  const { kind, isNew } = d
   return {
     ...xrayWorkspaceIdentity(d),
     undo: d.undo,
@@ -288,9 +274,6 @@ function xrayWorkspaceSession(d: EditorDocument, t: KeyTranslator, canOpenHistor
     onCancel: d.handleBack,
     saving: d.saving,
     isSaving: d.isSaving,
-    showRestart: getCoreEditorAdapter(kind).capabilities.nodeRestart && !isNew,
-    restartNodes: d.restartNodes,
-    onRestartChange: d.setRestartNodes,
   }
 }
 
@@ -302,7 +285,7 @@ function XrayLoadedWorkspace({ model }: XrayAdapterProps) {
         <PersistValidationContext.Provider value={document.preSaveIssues}>
           <CoreEditorWorkspace
             header={<XrayEditorHeader model={model} />}
-            sectionHeader={headerForSection(document.kind, model.activeSection) ? <XrayEditorSectionHeader model={model} /> : undefined}
+            sectionHeader={headerForSection(model.activeSection) ? <XrayEditorSectionHeader model={model} /> : undefined}
             tabs={<CoreSectionTabs canReadAssignments={canReadAssignments} />}
             main={<XrayWorkspaceMain model={model} />}
             session={xrayWorkspaceSession(document, t, canOpenHistory)}

@@ -16,6 +16,8 @@ test('normal route progress retains its conservative fake-progress cap', () => {
   assert.equal(advanceRouteProgress(89), 90)
   assert.equal(advanceRouteProgress(90), 90)
   assert.equal(shouldCompleteRouteProgress('/nodes/cores'), true)
+  assert.equal(shouldCompleteRouteProgress('/core-configurations'), true)
+  assert.equal(shouldCompleteRouteProgress('/core-configurations/16'), false)
   assert.equal(shouldCompleteRouteProgress('/nodes/cores/16'), false)
   assert.equal(shouldCompleteRouteProgress('/settings/theme'), true)
   assert.equal(shouldCompleteRouteProgress('/subscriptions/access/hwid'), false)

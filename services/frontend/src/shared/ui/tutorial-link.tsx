@@ -1,5 +1,6 @@
 import { HelpCircle } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { Button } from './button'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './tooltip'
 
 export function TutorialLink({ href }: { href: string }) {
@@ -9,15 +10,11 @@ export function TutorialLink({ href }: { href: string }) {
     <TooltipProvider>
       <Tooltip>
         <TooltipTrigger asChild>
-          <a
-            href={href}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-primary hover:border-primary/40 hover:bg-primary/5 hover:text-primary focus-visible:ring-ring inline-flex h-7 w-7 items-center justify-center rounded-md border-0 transition-colors hover:border-2 focus-visible:ring-2 focus-visible:outline-none"
-            aria-label={label}
-          >
-            <HelpCircle className="h-4 w-4" />
-          </a>
+          <Button asChild variant="ghost" size="icon" className="text-primary hover:bg-primary/5 hover:text-primary">
+            <a href={href} target="_blank" rel="noopener noreferrer" aria-label={label}>
+              <HelpCircle aria-hidden="true" />
+            </a>
+          </Button>
         </TooltipTrigger>
         <TooltipContent>
           <p>{label}</p>

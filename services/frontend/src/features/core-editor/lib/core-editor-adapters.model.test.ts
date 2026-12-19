@@ -16,17 +16,18 @@ test('Xray adapter round-trips the Xray model and preserves unmodeled top-level 
   if (validation.status === 'invalid') assert.ok(validation.issues.length > 0)
 })
 
-test('WireGuard adapter round-trips its own draft and keeps unknown native options', () => {
-  const adapter = getCoreEditorAdapter('wg')
-  const config = adapter.serializeDocument(adapter.createEmpty()) as Record<string, unknown>
-  config.future_native_option = { mode: 'preserve' }
-  const parsed = adapter.parseDocument(config)
+test('BlazeCore adapter keeps native WireGuard and Amnezia fields rather than creating a separate core', () => {
+  const adapter = getCoreEditorAdapter('blazecore')
+  const entries = { version: 1, inbounds: { 'fixture-native-wg': {
+    protocol: { type: 'wireguard', amnezia: { jc: 2, jmin: 40, jmax: 70 },
+      private_key: { $waylane_protected: 'synthetic-reference' } },
+  } } }
+  const parsed = adapter.parseDocument(entries)
   assert.equal(parsed.ok, true)
   if (!parsed.ok) return
-  const roundTrip = adapter.serializeDocument(parsed.model) as Record<string, unknown>
-  assert.deepEqual(roundTrip.future_native_option, config.future_native_option)
-  assert.equal(adapter.validateDocument(parsed.model).status, 'valid')
+  assert.deepEqual(adapter.serializeDocument(parsed.model), entries)
 })
+
 
 test('BlazeCore adapter preserves protected native entries and delegates admission to Backend', () => {
   const adapter = getCoreEditorAdapter('blazecore')

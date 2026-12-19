@@ -1,4 +1,4 @@
-/** Real hash routes and editor controls; all APIs are synthetic and read-only. */
+/** Real hash routes and editor controls; only two explicitly scoped synthetic saves are allowed. */
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
@@ -8,7 +8,8 @@ process.env.VITE_BASE_API = '/'
 process.env.WAYLANE_LOCAL_DEV_API = ''
 process.env.BASE_URL = '/'
 
-const catalog = '/nodes/cores'
+const catalog = '/core-configurations'
+const legacyCatalog = '/nodes/cores'
 const blazeId = '93b1f024-0e22-4367-8901-d4c2ed44f2bd'
 const unsupportedId = 'b7dd19a8-9d1c-4e27-ba41-44c688862b16'
 const untaggedId = '5ad66e3a-6a1e-4e1b-83c9-92d9f9aeb8db'
@@ -16,7 +17,12 @@ const nodeId = 'cffdb921-0815-4530-901f-cb8ed94515ea'
 const blazeCatalogApi = '/api/core-configurations/blazecore'
 const boundedCatalogApi = blazeCatalogApi + '/catalog-page'
 const blazeApi = blazeCatalogApi + '/' + blazeId
-const blaze = { id: blazeId, name: 'FSD Blaze fixture', revision: 7, editor_format: 'json-v1', native_summary: { listener_count: 0, names: [] } }
+const sourceNode = { node_uuid: nodeId, status: 'approved', display_name: 'Approved fixture node' }
+const pendingNode = { node_uuid: '509df1bd-11aa-4368-bb5c-17bdfa0270d5', status: 'pending', display_name: 'Pending fixture node' }
+const xrayApi = '/api/core/17'
+const blazeSaveApi = blazeApi + '/editor-document'
+const blaze = { id: blazeId, name: 'FSD Blaze fixture', revision: 7, editor_format: 'json-v1',
+  created_at: '2026-01-02T00:00:00Z', native_summary: { listener_count: 0, names: [] } }
 const xray = {
   id: 17, type: 'xray', revision: 9, name: 'FSD Xray fixture', created_at: '2026-01-01T00:00:00Z',
   config: { log: { loglevel: 'warning' }, inbounds: [], outbounds: [{ tag: 'DIRECT', protocol: 'freedom' }] },
@@ -69,9 +75,30 @@ const legacyAssignments = [{
   node_uuid: nodeId, display_name: 'FSD Xray assigned server', registration_status: 'approved',
   runtime_status: 'running', generation: 3, applied_generation: 3, outbound_tags: ['direct'], latency_supported: false,
 }]
+function savedCoreRenames() {
+  const documents = new Map([[xrayApi, xray], [blazeApi, blaze]])
+  const accepted = []
+  function handle(route, url) {
+    const request = route.request()
+    if (request.method() !== 'PUT') return route.abort()
+    const path = url.pathname === xrayApi ? xrayApi : url.pathname === blazeSaveApi ? blazeApi : null
+    if (path === null) return route.abort()
+    const document = documents.get(path)
+    const body = request.postDataJSON()
+    if (body.expected_revision !== document.revision) return route.fulfill({ status: 409, json: { detail: 'Synthetic revision changed' } })
+    const config = path === xrayApi ? { config: body.config } : {}
+    const saved = { ...document, ...config, name: body.name, revision: document.revision + 1 }
+    documents.set(path, saved)
+    accepted.push({ path: url.pathname, query: url.search, body })
+    return route.fulfill({ json: saved })
+  }
+  return { documents, accepted, handle }
+}
+
 const responses = new Map([
   ['/api/cores', { total: 3, count: 3, cores: [xray, secondXray, savedWg] }],
-  ['/api/cores/simple', [xray, secondXray, savedWg]],
+  ['/api/cores/simple', { total: 2, cores: [xray, secondXray] }],
+  ['/api/cores/legacy', { total: 1, cores: [{ id: savedWg.id, type: savedWg.type, name: savedWg.name }] }],
   ['/api/core/17', xray],
   ['/api/core/18', secondXray],
   [tlsMetadataPath, [tlsMetadata]],
@@ -79,6 +106,7 @@ const responses = new Map([
   ['/api/node-registry/cores/17/assignments', { assignments: legacyAssignments }],
   ['/api/node-registry/cores/18/assignments', { assignments: [] }],
   ['/api/core-presets/bindings', []],
+  ['/api/node-registry/nodes', { nodes: [sourceNode, pendingNode] }],
   [blazeCatalogApi, { items: [blaze] }],
   [boundedCatalogApi, { items: [blaze], next_offset: null }],
   [blazeApi, blaze],
@@ -109,12 +137,12 @@ try {
   await server.listen()
   const origin = 'http://127.0.0.1:' + server.httpServer.address().port
   const appUrl = path => origin + '/#' + path
-  browser = await chromium.launch().catch(error => {
+  browser = await chromium.launch({ executablePath: process.env.WAYLANE_QA_CHROMIUM_BINARY || undefined }).catch(error => {
     if (process.platform !== 'win32') throw error
     return chromium.launch({ channel: 'msedge' })
   })
 
-  async function fixture(user, size, blockedLegacy = false, catalogReply) {
+  async function fixture(user, size, blockedLegacy = false, catalogReply, documentOverrides = new Map(), writeFixture) {
     // Use the real, bundled phone-sized Ace editor; no CDN or remote backend.
     const page = await browser.newPage({ viewport: { width: 720, height: 900 }, locale: 'en-US', serviceWorkers: 'block' })
     await setupVisualPage(page, size ?? 'tablet')
@@ -132,7 +160,7 @@ try {
       if (url.origin !== origin) return route.abort()
       if (!['GET', 'HEAD'].includes(request.method())) {
         if (url.pathname.startsWith('/api/')) writes.push(request.method() + ' ' + url.pathname)
-        return route.abort()
+        return writeFixture ? writeFixture(route, url) : route.abort()
       }
       if (!url.pathname.startsWith('/api/')) return route.continue()
       reads.add(url.pathname)
@@ -142,6 +170,7 @@ try {
       if (blockedLegacy && url.pathname === blazeApi + '/assignments') {
         return route.fulfill({ json: { items: [], count: 0, targets: [], blocked: [blockedLegacyTarget] } })
       }
+      if (documentOverrides.has(url.pathname)) return route.fulfill({ json: documentOverrides.get(url.pathname) })
       if (responses.has(url.pathname)) return route.fulfill({ json: responses.get(url.pathname) })
       if (/^\/api\/core\//.test(url.pathname) || url.pathname.startsWith('/api/core-configurations/blazecore/')) {
         return route.fulfill({ status: 404, json: { detail: 'No synthetic document for this path' } })
@@ -159,9 +188,23 @@ try {
   )
   const nameInput = scope => scope.getByRole('textbox', { name: label('coreConfigModal.namePlaceholder'), exact: true })
   const goto = async (page, path) => { await page.goto(appUrl(path)) }
-  const clean = ({ errors, writes }) => {
+  const clean = ({ errors, writes }, allowedWrites = []) => {
     assert.deepEqual(errors, [], stage + ': browser errors')
-    assert.deepEqual(writes, [], stage + ': no API mutations')
+    assert.deepEqual(writes, allowedWrites, stage + ': no additional API mutations')
+  }
+
+  const catalogDateCell = (page, item) => page.locator('[style*="--list-cols-desktop"]')
+    .filter({ has: page.getByRole('button', { name: item.name, exact: true }) })
+    .locator('time[datetime="' + item.created_at + '"]')
+
+  async function saveAndReloadName(page, editor, newName, revision) {
+    await nameInput(editor).fill(newName)
+    await button(editor, 'save').click()
+    await editor.and(page.locator('[data-core-document-revision="' + revision + '"]')).waitFor()
+    assert.equal(await nameInput(editor).inputValue(), newName)
+    await page.reload()
+    await editor.and(page.locator('[data-core-document-revision="' + revision + '"]')).waitFor()
+    assert.equal(await nameInput(editor).inputValue(), newName)
   }
 
   stage = 'Blaze catalog refuses old API and oversized pages without eager fallback'
@@ -172,23 +215,102 @@ try {
   ]) {
     const mixed = await fixture(admin, undefined, false, reply)
     await goto(mixed.page, catalog + '?engine=blazecore')
-    await mixed.page.getByText(label('nodes.infrastructure.configurationLoadError'), { exact: true }).waitFor()
+    const failure = mixed.page.getByRole('alert').filter({ hasText: label('nodes.infrastructure.configurationLoadError') })
+    await button(failure, 'nodes.infrastructure.refresh').waitFor()
     assert.equal(await mixed.page.getByText(blaze.name, { exact: true }).count(), 0)
     assert.ok(mixed.reads.has(boundedCatalogApi) && !mixed.reads.has(blazeCatalogApi))
     clean(mixed)
     await mixed.page.close()
   }
-  stage = 'Blaze catalog reads a legitimate bounded page'
-  const bounded = await fixture(admin)
-  await goto(bounded.page, catalog + '?engine=blazecore')
-  await bounded.page.getByText(blaze.name, { exact: true }).waitFor()
+  stage = 'the shared catalog opens, saves and reloads Xray and BlazeCore without touching a Node'
+  const rename = savedCoreRenames()
+  const bounded = await fixture(admin, undefined, false, undefined, rename.documents, rename.handle)
+  const catalogPage = bounded.page
+  await catalogPage.setViewportSize({ width: 1152, height: 900 })
+  const picker = catalogPage.getByRole('group', { name: label('nodes.infrastructure.catalogEngineNav'), exact: true })
+  await goto(catalogPage, catalog)
+  await title(catalogPage, 'coreConfigurations.title').waitFor()
+  assert.deepEqual(await picker.getByRole('button').allTextContents(), ['Xray', 'BlazeCore'])
+  await catalogDateCell(catalogPage, xray).waitFor()
+  await catalogPage.getByRole('button', { name: xray.name, exact: true }).press('Enter')
+  await catalogPage.waitForURL(appUrl(catalog + '/17?engine=xray'))
+  const fromXrayList = workspace(catalogPage, 'xray', 17)
+  await nameInput(fromXrayList).waitFor()
+  assert.equal(await nameInput(fromXrayList).inputValue(), xray.name)
+  const xrayRename = 'Renamed synthetic Xray configuration'
+  await saveAndReloadName(catalogPage, fromXrayList, xrayRename, xray.revision + 1)
+  await button(fromXrayList, 'back').click()
+  await catalogPage.waitForURL(appUrl(catalog))
+  await picker.getByRole('button', { name: 'BlazeCore', exact: true }).click()
+  await catalogDateCell(catalogPage, blaze).waitFor()
+  await button(catalogPage, 'coreConfigurations.capture').click()
+  const capture = catalogPage.getByRole('dialog', { name: label('coreConfigurations.capture'), exact: true })
+  const nodeChoice = capture.getByRole('combobox', { name: label('coreConfigurations.sourceNode'), exact: true })
+  await nodeChoice.press('Enter')
+  await catalogPage.getByRole('option', { name: sourceNode.display_name, exact: true }).waitFor()
+  assert.equal(await catalogPage.getByRole('option', { name: pendingNode.display_name, exact: true }).count(), 0)
+  await catalogPage.getByRole('option', { name: sourceNode.display_name, exact: true }).click()
+  await nodeChoice.getByText(sourceNode.display_name, { exact: true }).waitFor()
+  await button(capture, 'cancel').click()
+  await capture.waitFor({ state: 'hidden' })
+  await catalogPage.getByRole('button', { name: blaze.name, exact: true }).click()
+  await catalogPage.waitForURL(appUrl(catalog + '/' + blazeId + '?engine=blazecore'))
+  const fromBlazeList = workspace(catalogPage, 'blazecore', blazeId)
+  await catalogPage.waitForFunction(({ id, value }) =>
+    document.querySelector('[data-core-document-id="' + id + '"] input')?.value === value, { id: blazeId, value: blaze.name })
+  assert.equal(await nameInput(fromBlazeList).inputValue(), blaze.name)
+  const blazeRename = 'Renamed synthetic BlazeCore configuration'
+  await saveAndReloadName(catalogPage, fromBlazeList, blazeRename, blaze.revision + 1)
+  await button(fromBlazeList, 'back').click()
+  await catalogPage.waitForURL(appUrl(catalog + '?engine=blazecore'))
   assert.ok(bounded.reads.has(boundedCatalogApi) && !bounded.reads.has(blazeCatalogApi))
-  clean(bounded)
+  assert.ok(!bounded.reads.has('/api/core/' + blazeId))
+  const [xrayWrite, blazeWrite] = rename.accepted
+  assert.deepEqual(rename.accepted.map(write => [write.path, write.query, write.body.expected_revision, write.body.name]), [
+    [xrayApi, '?restart_nodes=false', xray.revision, xrayRename],
+    [blazeSaveApi, '', blaze.revision, blazeRename],
+  ])
+  assert.equal(xrayWrite.body.type, 'xray')
+  assert.ok(xrayWrite.body.config.outbounds.some(outbound => outbound.tag === 'DIRECT' && outbound.protocol === 'freedom'))
+  assert.deepEqual(Object.fromEntries(Object.entries(blazeWrite.body)
+    .filter(([key]) => key !== 'name' && key !== 'expected_revision')), {
+    inbound_changes: [], egress_changes: [], anti_dpi_changes: [], preset_binding_changes: [],
+    entry_changes: [], routing_links: [], group_policies: [], dns_changes: [], rule_changes: [],
+  })
+  clean(bounded, ['PUT ' + xrayApi, 'PUT ' + blazeSaveApi])
   await bounded.page.close()
+  stage = 'saved configuration routes reject another document and allow a safe retry'
+  const overrides = new Map([
+    ['/api/core/17', secondXray],
+    [blazeApi, { ...blaze, id: unsupportedId, name: 'Different synthetic Blaze document' }],
+  ])
+  const scoped = await fixture(admin, undefined, false, undefined, overrides)
+  await goto(scoped.page, catalog + '/17?engine=xray')
+  await scoped.page.getByRole('alert').filter({ hasText: label('coreEditor.loadFailed') }).waitFor()
+  assert.equal(await nameInput(workspace(scoped.page, 'xray', 17)).count(), 0)
+  overrides.delete('/api/core/17')
+  await button(scoped.page, 'nodes.infrastructure.refresh').click()
+  await scoped.page.waitForFunction(({ name, placeholder }) =>
+    document.querySelector('input[aria-label="' + placeholder + '"]')?.value === name,
+    { name: xray.name, placeholder: label('coreConfigModal.namePlaceholder') })
+  await goto(scoped.page, catalog + '/' + blazeId + '?engine=blazecore')
+  await scoped.page.getByRole('alert').filter({ hasText: label('coreEditor.blaze.pageLoadError') }).waitFor()
+  const scopedBlaze = workspace(scoped.page, 'blazecore', blazeId)
+  assert.equal(await nameInput(scopedBlaze).inputValue(), '')
+  assert.equal(await nameInput(scopedBlaze).isDisabled(), true)
+  assert.ok(!scoped.reads.has(blazeApi + '/inbounds'))
+  overrides.delete(blazeApi)
+  await button(scoped.page, 'coreEditor.blaze.pageRetry').click()
+  await scoped.page.waitForFunction(({ id, name }) =>
+    document.querySelector('[data-core-document-id="' + id + '"] input')?.value === name, { id: blazeId, name: blaze.name })
+  clean(scoped)
+  await scoped.page.close()
+
   const owner = await fixture(admin)
   const { page, reads } = owner
-  stage = 'stored Xray document beats stale URL hints'
-  await goto(page, catalog + '/17?engine=wg')
+  stage = 'the old numeric deep link preserves tab and chooses Xray despite a stale active-engine hint'
+  await goto(page, legacyCatalog + '/17?engine=blazecore&tab=inbounds')
+  await page.waitForURL(appUrl(catalog + '/17?engine=blazecore&tab=inbounds'))
   const x = workspace(page, 'xray', 17)
   await nameInput(x).waitFor()
   assert.equal(await nameInput(x).inputValue(), xray.name)
@@ -204,7 +326,7 @@ try {
   assert.ok(reads.has('/api/node-registry/cores/17/assignments'))
   assert.equal(await button(x, 'coreEditor.blaze.applyPlan').count(), 0)
   assert.equal(await x.locator('#restart-nodes').count(), 0)
-  await goto(page, catalog + '/17?engine=wg')
+  await goto(page, catalog + '/17?engine=xray')
 
   stage = 'Xray visual/JSON and navigation cancellation retain the draft'
   await nameInput(x).fill('Unsaved Xray name')
@@ -242,11 +364,17 @@ try {
   assert.equal(owner.readCounts.get(tlsMetadataPath), 1)
   clean(owner)
 
+  stage = 'standalone historical WireGuard stays metadata-only even with a mixed old backend'
+  await goto(page, legacyCatalog + '?engine=wg')
+  await page.waitForURL(appUrl(catalog + '?engine=legacy'))
+  await page.getByText(savedWg.name, { exact: true }).waitFor()
+  assert.ok(!reads.has('/api/core/19'))
   await goto(page, catalog + '/19?engine=xray')
-  const wg = workspace(page, 'wg', 19)
-  await nameInput(wg).waitFor()
-  assert.equal(await nameInput(wg).inputValue(), savedWg.name)
+  await page.getByText(label('coreEditor.session.unsupportedType'), { exact: true }).waitFor()
+  assert.equal(await workspace(page, 'wg', 19).count(), 0)
+  assert.equal(await workspace(page, 'xray', 19).count(), 0)
   assert.ok(reads.has('/api/core/19'))
+  clean(owner)
 
   async function checkXrayRawShape(tabName, invalidValue, errorKey) {
     const subject = await fixture(admin)
@@ -307,8 +435,8 @@ try {
   await freshXray.page.close()
 
   stage = 'Blaze legacy URL and protected JSON remain native'
-  await goto(page, catalog + '?engine=blazecore&config=' + blazeId)
-  await page.waitForURL(appUrl(catalog + '/' + blazeId + '?engine=blazecore'))
+  await goto(page, legacyCatalog + '?engine=blazecore&config=' + blazeId + '&tab=outbounds')
+  await page.waitForURL(appUrl(catalog + '/' + blazeId + '?engine=blazecore&tab=outbounds'))
   const b = workspace(page, 'blazecore', blazeId)
   await b.locator('input').first().waitFor()
   await goto(page, catalog + '/' + blazeId + '?engine=xray')
@@ -411,10 +539,10 @@ try {
 
   const newOwner = await fixture(admin)
   await goto(newOwner.page, catalog + '/new?engine=wg')
-  await newOwner.page.waitForURL(appUrl(catalog))
+  await newOwner.page.waitForURL(appUrl(catalog + '?engine=legacy'))
   assert.equal(await workspace(newOwner.page, 'wg').count(), 0)
   await goto(newOwner.page, catalog + '/new?kind=wg')
-  await newOwner.page.waitForURL(appUrl(catalog))
+  await newOwner.page.waitForURL(appUrl(catalog + '?engine=legacy'))
   assert.equal(await workspace(newOwner.page, 'wg').count(), 0)
   await goto(newOwner.page, catalog + '/new?engine=xray')
   const newXray = workspace(newOwner.page, 'xray')
@@ -436,7 +564,7 @@ try {
     /^\/api\/core\/\d+$/.test(path) || /^\/api\/core-configurations\/blazecore\/[0-9a-f]{8}-/i.test(path)), [])
   assert.ok(!newOwner.reads.has(newApi + '/assignments'))
   clean(newOwner)
-  console.log('WayLane Universal Editor routes, drafts, protected JSON, and assignment permissions passed with synthetic APIs.')
+  console.log('WayLane Universal Editor routes, Xray and BlazeCore revision-checked saves, drafts, protected JSON, and assignment permissions passed with synthetic APIs.')
 } catch (error) {
   throw new Error('Universal Editor parity failed: ' + stage, { cause: error })
 } finally {

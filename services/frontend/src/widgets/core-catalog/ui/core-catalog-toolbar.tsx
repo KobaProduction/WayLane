@@ -12,7 +12,8 @@ export function CoreCatalogToolbar({ query, setQuery, refresh, refreshing, child
     <div className="relative min-w-32 flex-1 md:max-w-md">
       <Search className="pointer-events-none absolute start-2 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
       <Input aria-label={t('search')} placeholder={t('search')} className="ps-8 pe-9" value={query} onChange={event => setQuery(event.target.value)} />
-      {query && <button type="button" className="absolute end-2 top-1/2 -translate-y-1/2" onClick={() => setQuery('')} aria-label={t('clear')}><X className="size-4" /></button>}
+      {query && <Button type="button" size="icon" variant="ghost" className="absolute end-1 top-1/2 -translate-y-1/2"
+        onClick={() => setQuery('')} aria-label={t('clear')}><X aria-hidden="true" /></Button>}
     </div>
     <Button type="button" size="icon-md" variant="outline" aria-label={t('autoRefresh.refreshNow')} disabled={refreshing} onClick={refresh}>
       <RefreshCw className={refreshing ? 'size-4 animate-spin' : 'size-4'} />

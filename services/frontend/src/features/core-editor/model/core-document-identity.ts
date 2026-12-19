@@ -1,27 +1,26 @@
-export type CoreEditorEngineId = 'xray' | 'wg' | 'blazecore'
-type RouteEngine = Exclude<CoreEditorEngineId, 'wg'>
+import { coreConfigurationDocumentId, isArchivedCoreHint } from '@/entities/core-config'
+
+export type CoreEditorEngineId = 'xray' | 'blazecore'
 
 export interface CoreDocumentIdentity {
   documentId: string
-  engine: RouteEngine
+  engine: CoreEditorEngineId
   key: string
 }
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const positiveId = /^\d+$/
-const knownEngine = (value: string) => value === 'xray' || value === 'blazecore' || value === 'wg'
+const knownEngine = (value: string) => value === 'xray' || value === 'blazecore'
 
 /**
  * A saved document's ID selects its API family; engine/kind hints cannot
- * send it to the other API. The numeric adapter reads the actual saved type
- * before hydrating, including an older server's existing WG records.
+ * send it to the other API. Recognized archived types have no editor;
+ * an older API returning a non-Xray numeric document is also rejected.
  */
 export function resolveCoreDocumentIdentity(coreId: string | undefined, requestedEngine: string | null): CoreDocumentIdentity | null {
   if (!coreId || (requestedEngine && !knownEngine(requestedEngine))) return null
 
   if (coreId === 'new') {
-    // Embedded WireGuard remains available, but this is not a new-doc engine.
-    if (requestedEngine === 'wg') return null
     const engine = requestedEngine === 'blazecore' ? 'blazecore' : 'xray'
     return { documentId: 'new', engine, key: 'new:' + engine }
   }
@@ -38,7 +37,7 @@ export function resolveCoreDocumentIdentity(coreId: string | undefined, requeste
   return null
 }
 
-export function resolveCoreEditorEngine(coreId: string | undefined, requestedEngine: string | null): RouteEngine | null {
+export function resolveCoreEditorEngine(coreId: string | undefined, requestedEngine: string | null): CoreEditorEngineId | null {
   return resolveCoreDocumentIdentity(coreId, requestedEngine)?.engine ?? null
 }
 
@@ -52,9 +51,9 @@ interface RouteLocation {
 }
 
 function locationIdentity(location: RouteLocation) {
-  const match = /^\/nodes\/cores\/([^/]+)\/?$/.exec(location.pathname)
-  if (!match) return null
-  return resolveCoreDocumentIdentity(match[1], requestedCoreEngine(new URLSearchParams(location.search)))
+  const id = coreConfigurationDocumentId(location.pathname)
+  const engine = requestedCoreEngine(new URLSearchParams(location.search))
+  return isArchivedCoreHint(engine) ? null : resolveCoreDocumentIdentity(id, engine)
 }
 
 export function shouldBlockCoreEditorTransition(

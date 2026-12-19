@@ -11,6 +11,7 @@ from tests.api.helpers import (
     get_inbounds,
     unique_name,
 )
+from tests.wireguard_fixtures import xray_wireguard
 
 
 def test_host_create(access_token):
@@ -154,13 +155,7 @@ def test_wireguard_host_create(access_token):
     core = create_core(
         access_token,
         name=unique_name("wireguard_host_core"),
-        config={
-            "interface_name": interface_name,
-            "private_key": private_key,
-            "listen_port": 51820,
-            "address": ["10.10.0.1/24"],
-        },
-        type="wg",
+        config=xray_wireguard(interface_name, private_key, ["10.10.0.1/24"], port=51820),
         fallbacks=[],
     )
 

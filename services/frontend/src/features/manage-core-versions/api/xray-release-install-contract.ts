@@ -10,7 +10,10 @@ export type XrayInstallReceipt = {
   base_generation: number; expires_at: string; activation_ready: boolean; result_generation: number | null
   result_version: string | null; active_generation?: number | null; active_version?: string | null
 }
-export type XrayRuntimeRead = { generation: number; applied_generation: number | null; runtime_status: string; reported_at: string | null }
+export type XrayRuntimeRead = {
+  generation: number; applied_generation: number | null; runtime_status: string; reported_at: string | null
+  source_core_id?: number | null
+}
 
 function sequence(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
@@ -44,6 +47,8 @@ export function parseXrayInstallReceipt(raw: unknown, nodeUuid: string): XrayIns
 export function parseXrayRuntime(raw: unknown): XrayRuntimeRead | null {
   if (!isRecord(raw) || raw.configured !== true || !sequence(raw.generation) || typeof raw.runtime_status !== 'string') return null
   const { generation, applied_generation, runtime_status, reported_at } = raw
+  const source = raw.source_core_id
   return { generation, applied_generation: sequence(applied_generation) ? applied_generation : null,
-    runtime_status, reported_at: wireStamp(reported_at) ? reported_at : null }
+    runtime_status, reported_at: wireStamp(reported_at) ? reported_at : null,
+    ...(source === null || sequence(source) ? { source_core_id: source } : {}) }
 }

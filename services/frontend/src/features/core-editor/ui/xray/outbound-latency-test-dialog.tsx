@@ -57,7 +57,7 @@ export function OutboundLatencyTestDialog({
 
   return <CoreEditorFormDialog
     isDialogOpen={open} onOpenChange={onOpenChange}
-    title="Состояние outbound на автономных Node"
+    title="Состояние исходящих подключений на узлах"
     leadingIcon={<Gauge className="h-5 w-5" />}
     size="lg" inlinePersistValidation={false}
     footerExtra={<Button variant="outline" onClick={() => void refresh()} disabled={loading || !coreId}>
@@ -67,7 +67,7 @@ export function OutboundLatencyTestDialog({
       <p className="text-muted-foreground">
         Показывается фактически подтверждённая ревизия Xray и теги outbound из
         назначенного профиля. Это не измерение задержки соединения:
-        штатный автономный WSS-контракт пока не предоставляет RTT конкретного outbound.
+        штатный канал управления пока не предоставляет RTT конкретного outbound.
         Ранее использовавшийся числовой NodeService RPC удалён.
       </p>
       {scope?.mode === 'single' && <p className="font-mono">Outbound: {scope.outboundTag}</p>}

@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu'
-import { Button } from '@/shared/ui/button'
-import { Copy, MoreVertical, Pencil, Trash2 } from 'lucide-react'
+import { DropdownMenuItem, DropdownMenuSeparator } from '@/shared/ui/dropdown-menu'
+import { Copy, Pencil, Trash2 } from 'lucide-react'
+import { CatalogActionMenu } from './catalog-action-menu'
 import { CoreResponse } from '@/shared/api/generated'
 
 interface CoreActionsMenuProps {
@@ -31,45 +31,36 @@ export default function CoreActionsMenu({ core, onEdit, onDuplicate, onDelete, c
   if (!hasActions) return null
 
   return (
-    <div className={className} onClick={e => e.stopPropagation()}>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button type="button" variant="ghost" size="icon" aria-label={t('nodes.infrastructure.configurationActions', { name: core.name })}>
-            <MoreVertical className="h-4 w-4" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          {canUpdate && (
-            <DropdownMenuItem
-              onSelect={e => {
-                e.stopPropagation()
-                onEdit(core)
-              }}
-            >
-              <Pencil className="mr-2 h-4 w-4" />
-              {t('edit')}
-            </DropdownMenuItem>
-          )}
-          {canCreate && onDuplicate && (
-            <DropdownMenuItem
-              onSelect={e => {
-                e.stopPropagation()
-                onDuplicate()
-              }}
-            >
-              <Copy className="mr-2 h-4 w-4" />
-              {t('duplicate')}
-            </DropdownMenuItem>
-          )}
-          {(canUpdate || (canCreate && onDuplicate)) && canDelete && onDelete && <DropdownMenuSeparator />}
-          {canDelete && onDelete && (
-            <DropdownMenuItem onSelect={handleDeleteClick} className="text-destructive">
-              <Trash2 className="mr-2 h-4 w-4" />
-              {t('delete')}
-            </DropdownMenuItem>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
+    <CatalogActionMenu name={core.name} className={className}>
+      {canUpdate && (
+        <DropdownMenuItem
+          onSelect={e => {
+            e.stopPropagation()
+            onEdit(core)
+          }}
+        >
+          <Pencil className="mr-2 h-4 w-4" />
+          {t('edit')}
+        </DropdownMenuItem>
+      )}
+      {canCreate && onDuplicate && (
+        <DropdownMenuItem
+          onSelect={e => {
+            e.stopPropagation()
+            onDuplicate()
+          }}
+        >
+          <Copy className="mr-2 h-4 w-4" />
+          {t('duplicate')}
+        </DropdownMenuItem>
+      )}
+      {(canUpdate || (canCreate && onDuplicate)) && canDelete && onDelete && <DropdownMenuSeparator />}
+      {canDelete && onDelete && (
+        <DropdownMenuItem onSelect={handleDeleteClick} className="text-destructive">
+          <Trash2 className="mr-2 h-4 w-4" />
+          {t('delete')}
+        </DropdownMenuItem>
+      )}
+    </CatalogActionMenu>
   )
 }

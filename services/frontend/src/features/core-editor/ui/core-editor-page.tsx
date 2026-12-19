@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react'
+import { coreConfigurationListUrl, isArchivedCoreHint } from '@/entities/core-config'
 import { Navigate, useParams, useSearchParams } from 'react-router'
 import { requestedCoreEngine, resolveCoreDocumentIdentity, type CoreDocumentIdentity } from '../model/core-document-identity'
 import BlazeCoreEditorAdapter, { type BlazeCoreEditorAdapterProps } from './blaze/blazecore-editor-adapter'
@@ -18,8 +19,10 @@ const editorWorkspaces: Record<CoreDocumentIdentity['engine'], ComponentType<Rou
 export default function CoreEditorPage({ renderBlazeAssignments }: CoreEditorPageProps) {
   const { coreId } = useParams<{ coreId: string }>()
   const [searchParams] = useSearchParams()
-  const document = resolveCoreDocumentIdentity(coreId, requestedCoreEngine(searchParams))
-  if (!document) return <Navigate replace to="/nodes/cores" />
+  const engine = requestedCoreEngine(searchParams)
+  if (isArchivedCoreHint(engine)) return <Navigate replace to={coreConfigurationListUrl('legacy')} />
+  const document = resolveCoreDocumentIdentity(coreId, engine)
+  if (!document) return <Navigate replace to={coreConfigurationListUrl()} />
   const Workspace = editorWorkspaces[document.engine]
   return <Workspace key={document.key} documentId={document.documentId} renderAssignments={renderBlazeAssignments} />
 }

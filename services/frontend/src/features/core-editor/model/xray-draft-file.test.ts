@@ -6,12 +6,11 @@ const file = (text: string) => new File([text], 'profile.json', { type: 'applica
 
 describe('Xray import stages only a valid fresh draft', () => {
   test('saved, stale, and dirty document states are excluded', () => {
-    const clean = { kind: 'xray' as const, hydrated: true, isNew: true, dirty: false, monacoDirty: false, rawSectionPending: false }
+    const clean = { hydrated: true, isNew: true, dirty: false, monacoDirty: false, rawSectionPending: false }
     expect(acceptsXrayDraftFile(clean)).toBe(true)
     for (const patch of [{ isNew: false }, { hydrated: false }, { dirty: true }, { monacoDirty: true }, { rawSectionPending: true }]) {
       expect(acceptsXrayDraftFile({ ...clean, ...patch })).toBe(false)
     }
-    expect(acceptsXrayDraftFile({ ...clean, kind: 'wg' })).toBe(false)
   })
 
   test('accepts same validated native Xray model without rewriting uploaded text', async () => {

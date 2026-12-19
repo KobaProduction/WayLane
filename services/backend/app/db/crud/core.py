@@ -1,4 +1,4 @@
-from sqlalchemy import case, delete, func, select, update
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core_ordering.application import CoreOrdering
@@ -24,6 +24,10 @@ def _build_core_simple_sort_clause(sort_option: CoreSimpleSortOption):
     return column.desc() if sort_option.value.startswith("-") else column.asc()
 
 
+def active_numeric_cores():
+    return or_(CoreConfig.type == CoreType.xray, CoreConfig.type.is_(None))
+
+
 async def get_core_config_by_id(db: AsyncSession, core_id: int) -> CoreConfig | None:
     """
     Retrieves a core configuration by its ID.
@@ -35,7 +39,8 @@ async def get_core_config_by_id(db: AsyncSession, core_id: int) -> CoreConfig | 
     Returns:
         Optional[CoreConfig]: The CoreConfig object if found, None otherwise.
     """
-    return (await db.execute(select(CoreConfig).where(CoreConfig.id == core_id))).unique().scalar_one_or_none()
+    query = select(CoreConfig).where(CoreConfig.id == core_id, active_numeric_cores())
+    return (await db.execute(query)).unique().scalar_one_or_none()
 
 
 async def create_core_config(
@@ -85,7 +90,7 @@ async def lock_core_config_for_projection(
     """Lock and reload one Core on the caller's transaction; do not commit."""
     result = await db.execute(
         select(CoreConfig)
-        .where(CoreConfig.id == core_id)
+        .where(CoreConfig.id == core_id, active_numeric_cores())
         .with_for_update(read=shared)
         .execution_options(populate_existing=True)
     )
@@ -105,7 +110,7 @@ async def stage_core_config_revision(db: AsyncSession, core: CoreConfig, expecte
     }
     result = await db.execute(
         update(CoreConfig)
-        .where(CoreConfig.id == core.id, CoreConfig.revision == expected)
+        .where(CoreConfig.id == core.id, CoreConfig.revision == expected, active_numeric_cores())
         .values(**fields, revision=expected + 1)
         .execution_options(synchronize_session=False)
     )
@@ -169,7 +174,7 @@ async def get_core_configs(db: AsyncSession, query: CoreListQuery) -> tuple[list
             - list[CoreConfig]: A list of CoreConfig objects
             - int: The total count of core configurations
     """
-    stmt = select(CoreConfig).order_by(CoreConfig.sort_order.asc(), CoreConfig.id.asc())
+    stmt = select(CoreConfig).where(active_numeric_cores()).order_by(CoreConfig.sort_order.asc(), CoreConfig.id.asc())
     if query.type is not None:
         stmt = stmt.where(CoreConfig.type == query.type)
     if query.ids:
@@ -184,7 +189,7 @@ async def get_core_configs(db: AsyncSession, query: CoreListQuery) -> tuple[list
 
 
 async def get_unsupported_core_metadata(db: AsyncSession, offset: int, limit: int) -> tuple[list, int]:
-    legacy = CoreConfig.type.in_((CoreType.singbox, CoreType.mtproto))
+    legacy = CoreConfig.type.in_((CoreType.wg, CoreType.singbox, CoreType.mtproto))
     total = await db.scalar(select(func.count()).select_from(CoreConfig).where(legacy))
     rows = await db.execute(
         select(CoreConfig.id, CoreConfig.name, CoreConfig.type)
@@ -233,7 +238,7 @@ async def get_cores_simple(
 
 
 def _simple_core_query(query: CoreSimpleListQuery):
-    stmt = select(CoreConfig.id, CoreConfig.name, CoreConfig.type)
+    stmt = select(CoreConfig.id, CoreConfig.name, CoreConfig.type).where(active_numeric_cores())
 
     if query.ids:
         stmt = stmt.where(CoreConfig.id.in_(query.ids))
@@ -258,7 +263,7 @@ class _SqlCoreOrderStore:
         await begin_immediate_if_sqlite(self.db)
         result = await self.db.execute(
             select(CoreConfig.id)
-            .where(CoreConfig.id.in_(ordered_ids))
+            .where(CoreConfig.id.in_(ordered_ids), active_numeric_cores())
             .order_by(CoreConfig.id.asc())
             .with_for_update()
         )

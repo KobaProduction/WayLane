@@ -218,14 +218,18 @@ async def test_core_type_filter_and_legacy_metadata_are_server_owned(tmp_path, m
             db.add_all([CoreConfig(name=kind.value, type=kind, config={"private": "synthetic-canary"})
                         for kind in (CoreType.xray, CoreType.wg, CoreType.singbox, CoreType.mtproto)])
             await db.commit()
-        for kind in (CoreType.xray, CoreType.wg):
-            result = await client.get("/api/cores", params={"type": kind.value, "limit": 1})
-            assert result.status_code == 200 and [item["type"] for item in result.json()["cores"]] == [kind.value]
-        assert (await client.get("/api/cores", params={"type": "invalid"})).status_code == 422
-        listing = await client.get("/api/cores/legacy", params={"limit": 1})
-        assert listing.status_code == 200 and listing.json()["total"] == 2
-        assert listing.json()["cores"][0]["type"] in ("singbox", "mtproto")
-        assert "synthetic-canary" not in listing.text and "config" not in listing.json()["cores"][0]
+        active = await client.get("/api/cores", params={"type": "xray", "limit": 4})
+        assert active.status_code == 200 and [item["type"] for item in active.json()["cores"]] == ["xray"]
+        for retired_or_invalid in ("wg", "invalid"):
+            denied = await client.get("/api/cores", params={"type": retired_or_invalid})
+            assert denied.status_code == 422
+        page = await client.get("/api/cores/legacy", params={"limit": 1})
+        assert page.status_code == 200 and page.json()["total"] == 3 and len(page.json()["cores"]) == 1
+        listing = await client.get("/api/cores/legacy", params={"limit": 3})
+        assert listing.status_code == 200
+        assert {item["type"] for item in listing.json()["cores"]} == {"wg", "singbox", "mtproto"}
+        assert "synthetic-canary" not in listing.text
+        assert all(set(item) == {"id", "name", "type"} for item in listing.json()["cores"])
 
 
 

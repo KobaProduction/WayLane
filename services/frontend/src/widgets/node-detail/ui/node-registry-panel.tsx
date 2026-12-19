@@ -1,25 +1,26 @@
-import { validRegistrationFilter, type NodeRegistration, type NodeWssObservation, NodeCoreInventory, validNodeDetailTab } from '@/entities/node'
+import { validRegistrationFilter, type NodeRegistration, type NodeWssObservation, NodeCoreInventory, nodeSupportsCore, validNodeDetailTab } from '@/entities/node'
 import { NodeCoreVersions } from './node-core-versions'
 import { NodeBlazeCorePanel } from './node-blazecore-panel'
 import { useTranslation } from 'react-i18next'
-import { Link, useSearchParams } from 'react-router'
+import { useSearchParams } from 'react-router'
 import { useAdmin, hasPermission, hasScopeAll } from '@/entities/administrator'
 import { NodeSubscriptionSync } from '@/features/manage-node-subscription-sync'
 import { Button } from '@/shared/ui/button'
+import { Alert, AlertDescription } from '@/shared/ui/alert'
 import { Card, CardContent } from '@/shared/ui/card'
-import { useNodeLifecycle } from '../model/use-node-lifecycle'
+import { Skeleton } from '@/shared/ui/skeleton'
+import { useNodeRegistration } from '../model/use-node-registration'
 import { useNodeXrayRuntime } from '../model/use-node-xray-runtime'
 import {
-  isRegistryOperationTab, isRegistryXrayTab, nodeRegistryAccess, useNodeDecision, useNodeRenaming, useOpenedRegistrySection,
-  useRefreshRegistryListing, useRegistryListing, useUnresolvedNodeAssignments,
-  type NodeRegistrationActions, type NodeRegistryAccess, type NodeRenaming, type RegistryAdmin, type RegistryLifecycle,
+  isRegistryXrayTab, nodeRegistryAccess, useNodeDecision, useNodeRenaming, useOpenedRegistrySection,
+  useUnresolvedNodeAssignments,
+  type NodeRegistrationActions, type NodeRegistryAccess, type NodeRenaming, type RegistryAdmin,
   type RegistryPanelTab, type RegistryReturnStatus, type RegistryXray, type UnresolvedNodeAssignments,
 } from './node-registry-panel-state'
 import {
   NodeRegistryDiagnostics, NodeRegistryHeader, NodeRegistryOverview, NodeRegistryStatusNotes, NodeRegistrySubNavigation,
   RevokeNodeRegistration, type RegistryTranslate,
 } from './node-registry-panel-overview'
-import { NodeRegistryConfirmations, NodeRegistryOperations } from './node-registry-panel-operations'
 import { NodeRegistryXraySection } from './node-registry-panel-xray'
 
 type RegistryEntryContext = {
@@ -28,7 +29,6 @@ type RegistryEntryContext = {
   detailTab: RegistryPanelTab
   returnStatus: RegistryReturnStatus
   t: RegistryTranslate
-  lifecycle: RegistryLifecycle
   xray: RegistryXray
   renaming: NodeRenaming
   decisions: NodeRegistrationActions
@@ -55,74 +55,71 @@ function RegistryBlazeSection({ node, admin, access, receipts }: Pick<RegistryEn
 }
 
 function NodeRegistryEntry(props: RegistryEntryProps) {
-  const { node, admin, access, detailTab, returnStatus, t, lifecycle, xray, renaming, decisions, receipts, observations, wssCheckedAt } = props
-  const { canRead, canApprove, canReconnect, canManageXray, canBindTLS, canReadEvents } = access
+  const { node, admin, access, detailTab, returnStatus, t, xray, renaming, decisions, receipts, observations, wssCheckedAt } = props
+  const { canRead, canApprove, canManageXray, canBindTLS, canReadEvents } = access
   const approved = node.status === 'approved'
   const overview = detailTab === 'overview'
+  const canSync = approved && canManageXray && hasScopeAll(admin, 'subscriptions', 'read')
   return (
     <div className="min-w-0 space-y-4">
       <div className="min-w-0 space-y-3">
         {overview && <NodeRegistryOverview {...{ node, canApprove, t, renaming, observations, wssCheckedAt }} />}
-        {(overview || detailTab === 'cores') && approved && <NodeCoreInventory key={node.node_uuid} node={node} returnStatus={returnStatus} />}
-        <NodeRegistrySubNavigation {...{ detailTab, returnStatus, t }} />
-        <NodeRegistryStatusNotes {...{ detailTab, node, t, canApprove, canReconnect, canManageXray }} />
-        {isRegistryOperationTab(detailTab) && approved && (canApprove || (detailTab === 'operations' && canReconnect)) && <NodeRegistryOperations {...{ node, detailTab, canApprove, canReconnect, lifecycle, t }} />}
+        <NodeRegistrySubNavigation {...{ node, canApprove, canSync, detailTab, returnStatus, t }} />
+        {detailTab === 'cores' && approved && <NodeCoreInventory key={node.node_uuid} node={node} returnStatus={returnStatus} canManage={canManageXray} />}
+        <NodeRegistryStatusNotes {...{ detailTab, node, t, canManageXray }} />
         {detailTab === 'diagnostics' && <NodeRegistryDiagnostics {...{ node, canReadEvents, t, observations, wssCheckedAt }} />}
       </div>
-      {detailTab === 'operations' && approved && canManageXray && hasScopeAll(admin, 'subscriptions', 'read') &&
+      {detailTab === 'operations' && canSync &&
         <NodeSubscriptionSync key={node.node_uuid} nodeUuid={node.node_uuid} nodeName={node.display_name} t={t} />}
       {isRegistryXrayTab(detailTab) && canManageXray && approved && <NodeRegistryXraySection {...{ node, detailTab, canBindTLS, xray }} />}
       {detailTab === 'core-versions' && approved && canRead && <NodeCoreVersions node={node}
         canManage={canManageXray && hasPermission(admin, 'cores', 'read')} unresolved={receipts.unresolvedProfiles[node.node_uuid]} />}
-      {detailTab === 'blazecore' && approved && canRead && <RegistryBlazeSection {...{ node, admin, access, receipts }} />}
+      {detailTab === 'blazecore' && approved && canRead && nodeSupportsCore(node, 'blazecore') && <RegistryBlazeSection {...{ node, admin, access, receipts }} />}
       {overview && canApprove && node.status === 'pending' && (
-        <Button size="sm" disabled={decisions.loading} onClick={() => void decisions.decide(node.node_uuid, 'approve')}>Подтвердить</Button>
+        <Button size="sm" disabled={decisions.loading} onClick={() => void decisions.decide(node.node_uuid, 'approve')}>{t('nodes.details.approve')}</Button>
       )}
-      {detailTab === 'operations' && canApprove && node.status !== 'revoked' && <RevokeNodeRegistration node={node} actions={decisions} />}
+      {detailTab === 'operations' && canApprove && node.status !== 'revoked' && <RevokeNodeRegistration node={node} actions={decisions} t={t} />}
     </div>
   )
 }
 
-/** Autonomous WayLane Node registration and supported core controls. */
-export default function NodeDiscoveryPanel({ detailNodeUuid }: { detailNodeUuid: string }) {
+/** Node details and capability-scoped Core controls. */
+export default function NodeRegistryPanel({ detailNodeUuid }: { detailNodeUuid: string }) {
   const { admin } = useAdmin()
   const [searchParams] = useSearchParams()
   const detailTab = validNodeDetailTab(searchParams.get('tab'))
   const returnStatus = validRegistrationFilter(searchParams.get('returnStatus'))
   const { t } = useTranslation()
   const access = nodeRegistryAccess(admin)
-  const { canRead, canReadWss, canApprove, canReconnect, canManageXray } = access
-  const { entries, initialLoaded, error, observations, wssCheckedAt, refresh } = useRegistryListing(canReadWss)
+  const { canRead, canReadWss, canApprove, canManageXray } = access
+  const { node: currentNode, status, observations, wssCheckedAt, refresh } = useNodeRegistration(detailNodeUuid, canRead, canReadWss)
   const receipts = useUnresolvedNodeAssignments()
   const renaming = useNodeRenaming(canApprove, refresh)
   const decisions = useNodeDecision(canApprove, refresh)
-  const currentNode = entries.find(node => node.node_uuid === detailNodeUuid)
-  const operationNode = canRead && detailTab === 'operations' ? currentNode : undefined
-  const lifecycle = useNodeLifecycle(canApprove, canReconnect, operationNode)
   const xray = useNodeXrayRuntime(canManageXray)
   const returnUrl = returnStatus === 'all' ? '/nodes' : '/nodes?status=' + returnStatus
 
-  useRefreshRegistryListing(canRead, canReadWss, refresh)
-  useOpenedRegistrySection({ detailNodeUuid, detailTab, currentNode, canManageXray, lifecycle, xray })
+  useOpenedRegistrySection({ detailNodeUuid, detailTab, currentNode, canManageXray, xray })
 
-  if (!canRead) return <p role="alert" className="px-4 py-6 text-sm text-muted-foreground">{t('nodes.details.noAccess', { defaultValue: 'Недостаточно прав для просмотра Node.' })}</p>
+  if (!canRead) return <Alert variant="destructive" className="m-4 w-auto sm:mx-6">
+    <AlertDescription>{t('nodes.details.noAccess')}</AlertDescription>
+  </Alert>
 
-  const context = { admin, access, detailTab, returnStatus, t, lifecycle, xray, renaming, decisions, receipts, observations, wssCheckedAt }
+  const context = { admin, access, detailTab, returnStatus, t, xray, renaming, decisions, receipts, observations, wssCheckedAt }
   return (
-    <Card className="mx-4 my-3 min-w-0 border-0 shadow-none sm:mx-6 sm:my-4">
-      <NodeRegistryHeader {...{ currentNode, returnUrl, t, detailTab, returnStatus, refresh }} loading={decisions.loading} />
-      <CardContent className="space-y-4 px-0">
-        {error && <p role="alert" className="text-destructive text-sm">{error}</p>}
-        {!initialLoaded && !error && <p role="status" className="text-sm text-muted-foreground">{t('nodes.details.loading', { defaultValue: 'Загрузка данных Node…' })}</p>}
-        {initialLoaded && !currentNode && !error && <div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">
-          {t('nodes.details.notFound', { defaultValue: 'Node не найдена в реестре.' })}
-          <Link to={returnUrl} className="ml-2 text-primary underline">{t('nodes.details.back', { defaultValue: 'К списку узлов' })}</Link>
+    <div className="min-w-0 px-4 py-3 sm:px-6 sm:py-4">
+      <NodeRegistryHeader {...{ currentNode, returnUrl, t, detailTab, returnStatus, refresh }} loading={decisions.loading} canManageRegistration={canApprove} />
+      <div className="space-y-4">
+        {status === 'failed' && <Alert variant="destructive"><AlertDescription>{t('nodes.details.loadFailed')}</AlertDescription></Alert>}
+        {status === 'loading' && <div role="status">
+          <span className="sr-only">{t('nodes.details.loading')}</span>
+          <Skeleton aria-hidden="true" className="h-28 w-full" />
         </div>}
-        <div className="space-y-3">
-          {entries.filter(node => node.node_uuid === detailNodeUuid).map(node => <NodeRegistryEntry key={node.node_uuid} node={node} {...context} />)}
-        </div>
-      </CardContent>
-      <NodeRegistryConfirmations lifecycle={lifecycle} t={t} />
-    </Card>
+        {status === 'missing' && <Card><CardContent className="p-6 text-sm text-muted-foreground">
+          {t('nodes.details.notFound')}
+        </CardContent></Card>}
+        {currentNode && <NodeRegistryEntry key={currentNode.node_uuid} node={currentNode} {...context} />}
+      </div>
+    </div>
   )
 }

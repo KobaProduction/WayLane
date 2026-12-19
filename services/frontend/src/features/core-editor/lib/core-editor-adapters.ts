@@ -1,22 +1,18 @@
 import type { CoreKitValidationIssue } from '@waylane/core-kit'
 import type { Issue, Profile } from '@waylane/xray-config-kit'
 import type { ManagedCorePresetBinding } from './xray-adapter'
-import type { WireGuardCoreDraft, WireGuardValidationIssue } from '@waylane/wireguard-config-kit'
 import type { LucideIcon } from 'lucide-react'
-import { BLAZE_CORE_SECTION_NAV, WG_CORE_SECTION_NAV, XRAY_CORE_SECTION_NAV } from './core-section-nav'
+import { BLAZE_CORE_SECTION_NAV, XRAY_CORE_SECTION_NAV } from './core-section-nav'
 import {
   createNewXrayProfile, importRawToProfile, profileToPersistedConfig, validateProfileForPersist,
 } from './xray-adapter'
-import {
-  createNewWireGuardDraft, draftToPersistedConfig, getWireGuardPersistConfig, wireGuardConfigToDraft,
-} from './wireguard-adapter'
 
 import type { CoreEditorEngineId } from '../model/core-document-identity'
 export { resolveCoreEditorEngine, type CoreEditorEngineId } from '../model/core-document-identity'
 
 export type CoreEditorJsonShape = 'object'
 export type CoreEditorAdvancedMode = 'full-document' | 'guarded-document-and-fragments'
-export type CoreEditorPresetMode = 'typed' | 'typed-protected' | 'not-yet-connected'
+export type CoreEditorPresetMode = 'typed' | 'typed-protected'
 
 export interface CoreEditorSectionDefinition {
   readonly id: string
@@ -30,7 +26,6 @@ export interface CoreEditorAdapterCapabilities {
   readonly advancedMode: CoreEditorAdvancedMode
   readonly presetMode: CoreEditorPresetMode
   readonly assignments: boolean
-  readonly nodeRestart: boolean
   readonly sectionActionSlot: boolean
 }
 
@@ -42,7 +37,6 @@ export interface CoreEditorAdapterIssue {
 export type CoreEditorModelIssue =
   | { source: 'core-kit'; issue: CoreKitValidationIssue }
   | { source: 'xray'; issue: Issue }
-  | { source: 'wireguard'; issue: WireGuardValidationIssue }
 
 export type CoreEditorParseResult<TModel> =
   | { ok: true; model: TModel; warnings: string[]; errors: CoreEditorAdapterIssue[] }
@@ -55,19 +49,16 @@ type CoreEditorValidationResult<Document> =
 
 type CoreEditorValidationContext = {
   xray: { readonly presetBindings?: readonly ManagedCorePresetBinding[] }
-  wg: never
   blazecore: never
 }
 
 type CoreEditorDocumentByEngine = {
   xray: Record<string, unknown>
-  wg: Record<string, unknown>
   blazecore: BlazeDocument
 }
 
 export type CoreEditorModelByEngine = {
   xray: Profile
-  wg: WireGuardCoreDraft
   blazecore: BlazeDocument
 }
 
@@ -76,7 +67,7 @@ export interface CoreEditorAdapter<Engine extends CoreEditorEngineId> {
   readonly engine: Engine
   readonly label: string
   readonly userDocumentFormat: 'json'
-  readonly nativeConfigFormat: 'json' | 'wireguard'
+  readonly nativeConfigFormat: 'json'
   readonly jsonShape: CoreEditorJsonShape
   readonly sections: readonly CoreEditorSectionDefinition[]
   readonly capabilities: CoreEditorAdapterCapabilities
@@ -102,7 +93,7 @@ const xrayAdapter: CoreEditorAdapter<'xray'> = {
   sections: XRAY_CORE_SECTION_NAV,
   capabilities: {
     visualEditor: true, advancedMode: 'full-document', presetMode: 'typed',
-    assignments: true, nodeRestart: false, sectionActionSlot: false,
+    assignments: true, sectionActionSlot: false,
   },
   createEmpty: createNewXrayProfile,
   clone: cloneJson,
@@ -131,36 +122,6 @@ const xrayAdapter: CoreEditorAdapter<'xray'> = {
   },
 }
 
-const wireGuardAdapter: CoreEditorAdapter<'wg'> = {
-  engine: 'wg',
-  label: 'WireGuard / AmneziaWG',
-  userDocumentFormat: 'json',
-  nativeConfigFormat: 'wireguard',
-  jsonShape: 'object',
-  sections: WG_CORE_SECTION_NAV,
-  capabilities: {
-    visualEditor: true, advancedMode: 'full-document', presetMode: 'not-yet-connected',
-    assignments: false, nodeRestart: true, sectionActionSlot: false,
-  },
-  createEmpty: createNewWireGuardDraft,
-  clone: cloneJson,
-  parseDocument(raw) {
-    const parsed = wireGuardConfigToDraft(raw)
-    return parsed.ok
-      ? { ok: true, model: parsed.draft, warnings: [], errors: [] }
-      : { ok: false, issues: [{ path: '/', message: parsed.message }] }
-  },
-  serializeDocument: draftToPersistedConfig,
-  validateDocument(model) {
-    const result = getWireGuardPersistConfig(model)
-    if (result.ok) return { status: 'valid', document: result.config }
-    if ('draftIssues' in result) {
-      return { status: 'invalid', issues: (result.draftIssues ?? []).map(issue => ({ source: 'wireguard' as const, issue })) }
-    }
-    return { status: 'invalid', issues: (result.kitIssues ?? []).map(issue => ({ source: 'core-kit' as const, issue })) }
-  },
-}
-
 export type BlazeDocument = { version: 1 } & Record<string, unknown>
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -175,7 +136,7 @@ const blazeCoreAdapter: CoreEditorAdapter<'blazecore'> = {
   sections: BLAZE_CORE_SECTION_NAV,
   capabilities: {
     visualEditor: true, advancedMode: 'guarded-document-and-fragments',
-    presetMode: 'typed-protected', assignments: true, nodeRestart: false, sectionActionSlot: true,
+    presetMode: 'typed-protected', assignments: true, sectionActionSlot: true,
   },
   createEmpty: () => ({ version: 1, inbounds: {}, outbounds: {}, routing: {} }),
   clone: cloneJson,
@@ -202,7 +163,6 @@ type CoreEditorAdapterRegistry = { [Engine in CoreEditorEngineId]: CoreEditorAda
 
 export const CORE_EDITOR_ADAPTERS: CoreEditorAdapterRegistry = {
   xray: xrayAdapter,
-  wg: wireGuardAdapter,
   blazecore: blazeCoreAdapter,
 }
 

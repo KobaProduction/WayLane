@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
+import { coreConfigurationDocumentUrl } from '@/entities/core-config'
 
 const readUi = (file: string) => readFileSync(`src/features/core-editor/ui/blaze/${file}`, 'utf8')
 const readModel = (file: string) => readFileSync(`src/features/core-editor/model/${file}`, 'utf8')
@@ -22,7 +23,11 @@ test('Native overlays use the protected binding API, not unexpanded native JSON'
   assert.ok(panel.includes('presetChooseField'))
   assert.ok(panel.includes('manualPointer'))
   assert.ok(actions.includes('/preset-bindings'))
-  assert.ok(native.includes('?engine=blazecore&tab=presets'))
+  assert.match(native, /coreConfigurationDocumentUrl\(configId, 'blazecore', 'presets'\)/)
+  const documentId = '73213a45-2195-457c-adea-deead27c02b4'
+  assert.equal(coreConfigurationDocumentUrl(documentId, 'blazecore', 'presets'),
+    '/core-configurations/' + documentId + '?engine=blazecore&tab=presets')
+  assert.ok(actions.includes('if (!previewMatchesBinding(state.preview, props.revision, input)) return'))
   assert.ok(template.includes('protectedNativeJsonOutline'))
   assert.ok(native.includes('nativeInspectMode'))
   assert.ok(native.includes('presetNativeOverlayLink'))

@@ -1,3 +1,5 @@
+import { coreConfigurationDocumentUrl } from './core-configuration-routes'
+
 /** Saved document navigation keeps the chosen engine and unrelated search params. */
 export function selectSavedDocument(current: URLSearchParams, id: string | null): URLSearchParams {
   const next = new URLSearchParams(current)
@@ -14,7 +16,5 @@ export function isSavedBlazeCoreId(id: string | undefined): boolean {
 
 /** Legacy catalogue deep links resolve to the shared editor route without losing context. */
 export function savedBlazeCoreEditorUrl(id: string, tab?: 'inbounds' | 'assignments'): string {
-  const query = new URLSearchParams({ engine: 'blazecore' })
-  if (tab === 'assignments') query.set('tab', 'assignments')
-  return `/nodes/cores/${id}?${query}`
+  return coreConfigurationDocumentUrl(id, 'blazecore', tab === 'assignments' ? tab : undefined)
 }

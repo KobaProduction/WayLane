@@ -5,6 +5,7 @@ export type SavedCoreDocument = {
   name: string
   revision: number
   native_summary: { listener_count?: number; names?: string[] }
+  created_at?: string
   updated_at: string
   editor_format?: 'json-v1' | 'unsupported'
 }
@@ -33,6 +34,7 @@ function decodeDocument(value: unknown): SavedCoreDocument {
     name: value.name,
     revision: value.revision,
     native_summary: decodeSummary(value.native_summary),
+    created_at: typeof value.created_at === 'string' ? value.created_at : undefined,
     updated_at: typeof value.updated_at === 'string' ? value.updated_at : '',
     editor_format: format === 'json-v1' || format === 'unsupported' ? format : undefined,
   }

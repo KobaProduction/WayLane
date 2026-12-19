@@ -27,6 +27,7 @@ from tests.api.helpers import (
     unique_name,
 )
 from tests.api.sample_data import XRAY_CONFIG
+from tests.wireguard_fixtures import xray_wireguard
 
 
 def setup_groups(access_token: str, count: int = 1):
@@ -294,13 +295,7 @@ def test_wireguard_subscription_outputs_are_consistent(access_token, core_sync_h
     core = create_core(
         access_token,
         name=unique_name("wireguard_subscription_core"),
-        config={
-            "interface_name": interface_name,
-            "private_key": interface_private_key,
-            "listen_port": 51820,
-            "address": ["10.30.0.1/24"],
-        },
-        type="wg",
+        config=xray_wireguard(interface_name, interface_private_key, ["10.30.0.1/24"], port=51820),
         fallbacks=[],
     )
 
@@ -375,13 +370,7 @@ def test_xray_subscription_includes_wireguard_outbound(access_token, core_sync_h
     core = create_core(
         access_token,
         name=unique_name("wireguard_xray_core"),
-        config={
-            "interface_name": interface_name,
-            "private_key": interface_private_key,
-            "listen_port": 51820,
-            "address": ["10.30.0.1/24"],
-        },
-        type="wg",
+        config=xray_wireguard(interface_name, interface_private_key, ["10.30.0.1/24"], port=51820),
         fallbacks=[],
     )
 
@@ -430,7 +419,7 @@ def test_xray_subscription_includes_wireguard_outbound(access_token, core_sync_h
         assert settings["address"][0].startswith("10.")
         assert settings["address"][0].endswith("/32")
         assert settings["domainStrategy"] == "ForceIP"
-        assert "mtu" not in settings
+        assert settings["mtu"] == 1420
         peers = settings["peers"]
         assert len(peers) == 1
         peer = peers[0]
@@ -612,21 +601,13 @@ def test_xray_subscription_template_override_isolated_per_host(access_token, cor
 
 def test_singbox_subscription_includes_wireguard_endpoint(access_token, core_sync_headers):
     interface_private_key, interface_public_key = generate_wireguard_keypair()
-    pre_shared_key, _ = generate_wireguard_keypair()
     interface_name = unique_name("wg_singbox_subscription")
     endpoint = "198.51.100.12"
 
     core = create_core(
         access_token,
         name=unique_name("wireguard_singbox_core"),
-        config={
-            "interface_name": interface_name,
-            "private_key": interface_private_key,
-            "pre_shared_key": pre_shared_key,
-            "listen_port": 51820,
-            "address": ["10.30.0.1/24"],
-        },
-        type="wg",
+        config=xray_wireguard(interface_name, interface_private_key, ["10.30.0.1/24"], port=51820),
         fallbacks=[],
     )
 
@@ -679,7 +660,7 @@ def test_singbox_subscription_includes_wireguard_endpoint(access_token, core_syn
         assert peer["address"] == endpoint
         assert peer["port"] == 10001
         assert peer["public_key"] == interface_public_key
-        assert peer["pre_shared_key"] == pre_shared_key
+        assert peer.get("pre_shared_key") is None
         assert peer["allowed_ips"] == ["0.0.0.0/0", "::/0"]
         assert peer["persistent_keepalive_interval"] == 30
         assert peer["reserved"] == [0, 0, 0]

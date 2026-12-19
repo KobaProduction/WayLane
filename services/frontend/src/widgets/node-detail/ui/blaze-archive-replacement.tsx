@@ -1,5 +1,5 @@
-import { CoreVersionSelection, type CoreInstallStatus, type CoreVersionEvidence } from '@/features/manage-core-versions'
-import { confirmedArchiveRuntime } from '../model/blaze-archive-replacement'
+import { CoreVersionSelection, type CoreConfigurationEvidence, type CoreInstallStatus, type CoreVersionEvidence } from '@/features/manage-core-versions'
+import { confirmedArchiveRuntime, replacementFence } from '../model/blaze-archive-replacement'
 import { fetchBlazeCoreVersions } from '../model/blaze-core-version-catalog'
 import { confirmedBlazeRuntime } from '../model/blaze-release-catalog'
 import {
@@ -50,12 +50,27 @@ async function refreshBlazeSelection(view: View) {
   if (write.result !== 'unknown' || replacementWriteObserved(write.attempt, fresh.value)) write.setResult('idle')
 }
 
-export function BlazeArchiveReplacement({ state }: { state: BlazeArchiveTarget }) {
+function blazeConfiguration(state: BlazeArchiveTarget): CoreConfigurationEvidence {
+  const { lifecycle, profile } = state
+  if (state.busy) return { status: 'loading' }
+  if (state.error || !profile || !replacementFence(lifecycle, profile)) return { status: 'unavailable' }
+  if (!profile.configured) return { status: 'notAssigned' }
+  const id = profile.source_config_id
+  if (id === null) return { status: 'onNode' }
+  if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) return { status: 'unavailable' }
+  const revision = profile.source_config_revision
+  return { status: 'assigned', id, revision: typeof revision === 'number' && Number.isSafeInteger(revision) && revision > 0 ? revision : undefined }
+}
+
+type Props = { state: BlazeArchiveTarget; configurationHref?: string }
+
+export function BlazeArchiveReplacement({ state, configurationHref }: Props) {
   const view = useBlazeArchiveReplacement(state, fetchBlazeCoreVersions)
   const { catalog } = view.reads
   const status = catalog.pending ? 'loading' : catalog.failed || catalog.value?.status === 'unavailable' ? 'unavailable' : 'ready'
   return <CoreVersionSelection status={status} nightly={catalog.value?.nightly} versions={scopedBlazeVersions(state, view)}
     selected={view.selectedId} select={view.select} evidence={versionEvidence(state, view)}
+    configuration={blazeConfiguration(state)} configurationHref={state.node.capabilities.includes('blazecore.private-socks.v1') ? configurationHref : undefined}
     installStatus={installNotification(state, view)} busy={view.write.busy} canInstall={state.canManage}
     install={view.choice ? () => { if (view.choice) view.write.install(view.choice) } : null}
     refresh={() => void refreshBlazeSelection(view)} />

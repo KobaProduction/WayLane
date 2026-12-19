@@ -1,6 +1,5 @@
 /** Only omitted legacy discriminators use the historical Xray default. */
-export function numericCoreEngine(discriminator: unknown): 'xray' | 'wg' | null {
-  if (discriminator === 'wg') return 'wg'
+export function numericCoreEngine(discriminator: unknown): 'xray' | null {
   return discriminator === 'xray' || discriminator == null ? 'xray' : null
 }
 

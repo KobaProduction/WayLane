@@ -7,11 +7,14 @@ from app.db.models import CoreType
 
 from .validators import AwareDatetime, ListValidator, StringArrayValidator
 
+type NumericCoreEngine = Literal[CoreType.xray]
+type ArchivedCoreEngine = Literal[CoreType.wg, CoreType.singbox, CoreType.mtproto]
+
 
 class CoreBase(BaseModel):
     name: str
     config: dict
-    type: CoreType | None = Field(default=None)
+    type: NumericCoreEngine | None = Field(default=None)
     exclude_inbound_tags: set[str]
     fallbacks_inbound_tags: set[str]
 
@@ -31,7 +34,6 @@ class CoreBase(BaseModel):
 class CoreCreate(CoreBase):
     expected_revision: int | None = Field(default=None, ge=1)
     name: str | None = Field(max_length=256, default=None)
-    type: CoreType | None = Field(default=None)
     exclude_inbound_tags: set | None = Field(default=None)
     fallbacks_inbound_tags: set | None = Field(default=None)
 
@@ -67,7 +69,7 @@ class CoreSimple(BaseModel):
 
     id: int
     name: str
-    type: CoreType | None = None
+    type: NumericCoreEngine | None = None
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -75,6 +77,17 @@ class CoresSimpleResponse(BaseModel):
     """Response model for lightweight core list."""
 
     cores: list[CoreSimple]
+    total: int
+
+
+class ArchivedCoreMetadata(BaseModel):
+    id: int
+    name: str
+    type: ArchivedCoreEngine
+
+
+class ArchivedCoresResponse(BaseModel):
+    cores: list[ArchivedCoreMetadata]
     total: int
 
 
@@ -107,7 +120,7 @@ class CoreSimpleSortOption(str, Enum):
 
 
 class CoreListQuery(BaseModel):
-    type: Literal["xray", "wg"] | None = None
+    type: NumericCoreEngine | None = None
     ids: list[int] | None = None
     offset: int | None = None
     limit: int | None = None

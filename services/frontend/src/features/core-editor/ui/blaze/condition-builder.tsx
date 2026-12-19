@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next'
 import { Plus, X } from 'lucide-react'
 import { Button } from '@/shared/ui/button'
 import { Textarea } from '@/shared/ui/textarea'
+import { CoreEditorSelect } from '../shared/core-editor-select'
 import { condition, isGroup, kinds, type Condition, type ConditionKind } from '../../lib/blaze-conditions'
 
 export function ConditionBuilder({ node, change, depth = 0, path = '1', remove }: {
@@ -25,14 +26,11 @@ export function ConditionBuilder({ node, change, depth = 0, path = '1', remove }
   return <div className={depth ? 'min-w-0 space-y-2 border-s-2 ps-2' : 'min-w-0 space-y-2'}>
     <div className="flex items-center gap-2">
       <span className="text-xs tabular-nums text-muted-foreground">{path}</span>
-      <select className="h-9 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm"
-        aria-label={tr('nativeRuleCondition') + ' ' + path} value={node.kind}
-        onChange={event => switchKind(event.target.value as ConditionKind)}>
-        {kinds.map(key => <option key={key} value={key}
-          disabled={(depth >= 8 && isGroup(key)) || (node.children.length > 1 && !['any', 'all'].includes(key))}>
-          {tr('nativeRuleKind_' + key)}
-        </option>)}
-      </select>
+      <CoreEditorSelect<ConditionKind> className="flex-1" hideLabel label={tr('nativeRuleCondition') + ' ' + path}
+        value={node.kind} onValueChange={switchKind} options={kinds.map(key => ({
+          value: key, label: tr('nativeRuleKind_' + key),
+          disabled: (depth >= 8 && isGroup(key)) || (node.children.length > 1 && !['any', 'all'].includes(key)),
+        }))} />
       {remove && <Button type="button" size="icon" className="size-8" variant="ghost"
         aria-label={tr('conditionRemove') + ' ' + path} onClick={remove}><X className="size-4" /></Button>}
     </div>

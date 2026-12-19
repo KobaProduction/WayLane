@@ -6,11 +6,10 @@ import { useTranslation } from 'react-i18next'
 import { type CoreConfigModalProps } from '../model/core-modal-model'
 import { useCoreKeyTools } from '../model/use-core-key-tools'
 import { useCoreDocument } from '../model/use-core-document'
-import { useCoreTemplates } from '../model/use-core-templates'
 import { useCoreConfigActions } from '../model/use-core-config-actions'
 import { useCoreModalClose, useInitializeCoreModal, useCoreEditorEnvironment } from '../model/use-core-modal-lifecycle'
 import { CoreKeyDialogs } from './core-key-dialogs'
-import { CoreIdentityFields, CoreJsonPane, CoreWireGuardOptions } from './core-config-fields'
+import { CoreIdentityFields, CoreJsonPane } from './core-config-fields'
 import { CoreXrayOptions } from './core-xray-options'
 import { CoreGenerationTabs } from './core-generation-tabs'
 import { CoreConfigActions, CoreDiscardDialog } from './core-config-actions'
@@ -21,7 +20,6 @@ export default function CoreConfigModal(props: CoreConfigModalProps) {
   const isMobile = useIsMobile()
   const tools = useCoreKeyTools()
   const document = useCoreDocument(form)
-  const templates = useCoreTemplates(form, document, tools.setGeneratedWireGuardKeyPair)
   const actions = useCoreConfigActions(props)
   const { isCodeEditorFullscreen, setIsCodeEditorFullscreen } = useCoreModalClose(isDialogOpen, document, tools)
   useInitializeCoreModal(isDialogOpen, form, editingCore, isMobile)
@@ -47,11 +45,8 @@ export default function CoreConfigModal(props: CoreConfigModalProps) {
                 <CoreJsonPane form={form} document={document} isDialogOpen={isDialogOpen} setIsCodeEditorFullscreen={setIsCodeEditorFullscreen} />
                 <div className="space-y-4">
                   <CoreIdentityFields form={form} />
-                  <CoreWireGuardOptions isXrayBackend={document.isXrayBackend} tools={tools} {...templates} />
-                  {document.isXrayBackend && <>
-                    <CoreXrayOptions form={form} document={document} />
-                    <CoreGenerationTabs tools={tools} />
-                  </>}
+                  <CoreXrayOptions form={form} document={document} />
+                  <CoreGenerationTabs tools={tools} />
                 </div>
               </div>
             </div>

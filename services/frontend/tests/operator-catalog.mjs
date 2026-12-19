@@ -30,7 +30,7 @@ const urlFor = (origin, path) => origin + '/#' + path
 try {
   await server.listen()
   const origin = 'http://127.0.0.1:' + server.httpServer.address().port
-  browser = await chromium.launch().catch(error => {
+  browser = await chromium.launch({ executablePath: process.env.WAYLANE_QA_CHROMIUM_BINARY || undefined }).catch(error => {
     if (process.platform !== 'win32') throw error
     return chromium.launch({ channel: 'msedge' })
   })

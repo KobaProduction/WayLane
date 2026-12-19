@@ -25,40 +25,18 @@ Rootless privileged ports below 1024 and real external traffic acceptance
 still require separate verification.
 
 The internal `coreDriver` dispatches desired-state Protobuf commands by exact
-`core_id`. Xray is always registered; AWG and the experimental BlazeCore
-private SOCKS5 driver are registered on Linux amd64. DEV and PROD use the same feature contract.
-The capability advertises implemented command support, not host/runtime or
-VPN traffic acceptance. Only an authorized explicit desired command starts
-an AWG Core; enrollment never starts one by itself.
+`core_id`. Xray is always registered; BlazeCore is registered on Linux amd64.
+These are the only standalone managed cores. DEV and PROD use the same
+feature contract. Registration advertises implemented control operations,
+not host runtime or traffic acceptance. Enrollment never starts a Core.
 
-AmneziaWG 3.1 and plain WireGuard share the AWG driver and private UAPI.
-Plain WireGuard profiles cannot contain AWG obfuscation parameters. Peer
-and server private keys never appear in Docker CLI arguments.
-
-Peer `endpoint` is optional and accepts a literal IPv4:port or bracketed
-IPv6:port, validated by Backend and Node before the private UAPI request.
-The new `awg.peer.endpoint.v1` capability is required for these profiles;
-endpoint-free profiles retain the existing protocol. DNS names and scope zones
-are not accepted. Do not downgrade a Node with persisted endpoint profiles.
-Endpoint changes use the existing complete peer-set reconfigure, not a Core
-restart. This does not install routes, policy rules, NAT or TProxy rules.
-
-The driver has independent persisted generations, last accepted configuration,
-result status, peer replacement and owned-container stop/recovery. The child
-requires NET_ADMIN in its private rootless user namespace and /dev/net/tun.
-An already-used host interface name or privileged UDP port is rejected
-before any child launch. A matching private UAPI socket is required for
-health; interface identity, port, MTU and address changes require an
-explicit restart. No existing host VPN, global privilege or firewall
-setting is modified by Node enrollment.
-
-The pinned Linux amd64 image and control driver are source-tested.
-Host networking by itself does not grant NET_ADMIN in the physical host
-network namespace. TUN creation, routing, UDP peer handshake, and actual
-client traffic remain mandatory live acceptance on the selected DEV host;
-do not weaken the outer Agent isolation to make AWG start. Plain WireGuard
-and AWG require their own data-plane tests. The AWG image provenance is
-documented in LICENSE.AMNEZIAWG (https://github.com/amnezia-vpn/amneziawg-go).
+The previous standalone AmneziaWG/WireGuard driver is retired. Coordinate
+with the Panel so it does not dispatch retired desired records before
+upgrading a Node. The Node upgrade does not stop or delete any old child,
+private state, or operator data. Any cleanup of an existing retired child
+requires a separately authorized operator action. Native protocol support
+within Xray or BlazeCore is independent of standalone driver availability.
+The historical upstream notice remains in [LICENSE.AMNEZIAWG](LICENSE.AMNEZIAWG).
 
 The Node initiates the single outbound binary-Protobuf WSS to Panel.
 Node identity and Core state persist across updates. Agent controls Node
@@ -143,7 +121,7 @@ Node release remain distinct gates.
 
 The operator can edit bounded native BlazeCore JSON through Monaco/Ace
 in the existing Node UI, including templated Reality/TLS, Hysteria2/QUIC,
-WireGuard/AmneziaWG, outbound proxy chains, and native client groups with
+native WireGuard, outbound proxy chains, and native client groups with
 round-robin, selector or URL-test policies. Inline named PEM data is allowed;
 references to arbitrary files, host TUN configuration and global kernel
 routing settings are excluded. The editor is not an Xray converter: the

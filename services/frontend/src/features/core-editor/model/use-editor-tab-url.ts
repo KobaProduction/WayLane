@@ -2,11 +2,10 @@ import { useLayoutEffect, useRef } from 'react'
 import { useSearchParams } from 'react-router'
 import { CORE_EDITOR_ADAPTERS } from '../lib/core-editor-adapters'
 import { useCoreEditorStore } from './core-editor-store'
-import type { WgCoreSection, XrayCoreSection } from './core-editor-sections'
+import type { XrayCoreSection } from './core-editor-sections'
 
-type ActiveEditorTab = XrayCoreSection | WgCoreSection
-type EditorKind = ReturnType<typeof useCoreEditorStore.getState>['kind']
-type TrackedEditorTab = { requested: string; scope: string }
+type ActiveEditorTab = XrayCoreSection
+type TrackedEditorTab = { requested: string; canReadAssignments: boolean }
 type SetTabSearch = ReturnType<typeof useSearchParams>[1]
 
 function writeEditorTab(setSearch: SetTabSearch, section: ActiveEditorTab): void {
@@ -19,34 +18,32 @@ function writeEditorTab(setSearch: SetTabSearch, section: ActiveEditorTab): void
 }
 
 function syncEditorTab(
-  last: { current: TrackedEditorTab | null }, requested: string, kind: EditorKind,
+  last: { current: TrackedEditorTab | null }, requested: string,
   section: ActiveEditorTab, canReadAssignments: boolean, setSearch: SetTabSearch,
 ): void {
-  const scope = kind + ':' + canReadAssignments
-  const allowed = (id: string) => CORE_EDITOR_ADAPTERS[kind].sections.some(item => item.id === id) &&
+  const allowed = (id: string) => CORE_EDITOR_ADAPTERS.xray.sections.some(item => item.id === id) &&
     (id !== 'assignments' || canReadAssignments)
-  if (last.current?.requested !== requested || last.current?.scope !== scope) {
+  if (last.current?.requested !== requested || last.current?.canReadAssignments !== canReadAssignments) {
     const next = allowed(requested) ? requested as ActiveEditorTab : 'inbounds'
-    last.current = { requested, scope }
+    last.current = { requested, canReadAssignments }
     if (section !== next) useCoreEditorStore.getState().setActiveSection(next)
     return
   }
   if (requested === section || !allowed(section)) return
-  last.current = { requested: section, scope }
+  last.current = { requested: section, canReadAssignments }
   writeEditorTab(setSearch, section)
 }
 
 export function useEditorTabUrl(canReadAssignments: boolean) {
   const [search, setSearch] = useSearchParams()
   const requested = search.get('tab') || 'inbounds'
-  const kind = useCoreEditorStore(s => s.kind)
   const hydrated = useCoreEditorStore(s => s.hydrated)
   const activeSection = useCoreEditorStore(s => s.activeSection)
   const rawPending = useCoreEditorStore(s => s.monacoDirty || s.rawSectionPending)
   const last = useRef<TrackedEditorTab | null>(null)
   useLayoutEffect(() => {
     if (!hydrated || rawPending) return
-    syncEditorTab(last, requested, kind, activeSection, canReadAssignments, setSearch)
-  }, [activeSection, canReadAssignments, hydrated, kind, rawPending, requested, setSearch])
+    syncEditorTab(last, requested, activeSection, canReadAssignments, setSearch)
+  }, [activeSection, canReadAssignments, hydrated, rawPending, requested, setSearch])
   return activeSection
 }

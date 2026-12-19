@@ -54,9 +54,6 @@ export function CoreEditorWorkspace({
       onDiscard={session.onDiscard}
       onCancel={session.onCancel}
       saving={saving}
-      showRestart={capabilities.nodeRestart && session.showRestart}
-      restartNodes={session.restartNodes ?? false}
-      onRestartChange={session.onRestartChange ?? (() => {})}
     />
 
   return <>

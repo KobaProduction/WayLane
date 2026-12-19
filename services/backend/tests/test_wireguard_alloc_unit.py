@@ -18,10 +18,12 @@ from app.db.crud.wireguard import (
     wg_namespaces,
 )
 from app.models.core import CoreType
+from tests.wireguard_fixtures import xray_wireguard
 
 
 def core(interface_name, addresses):
-    return SimpleNamespace(type=CoreType.wg, config={"interface_name": interface_name, "address": addresses})
+    return SimpleNamespace(type=CoreType.xray, config=xray_wireguard(interface_name, "unused", addresses),
+                           exclude_inbound_tags=(), fallbacks_inbound_tags=())
 
 
 def pool_row(next_offset=1, free_offsets=None):

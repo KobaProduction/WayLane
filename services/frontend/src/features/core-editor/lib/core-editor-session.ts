@@ -22,12 +22,9 @@ export interface CoreEditorSession {
   }) => Promise<void>
   /** Optional authoritative refresh supplied by adapters which can reload their document. */
   readonly reload?: () => Promise<unknown>
-  readonly showRestart?: boolean
-  readonly restartNodes?: boolean
   onSave: () => void
   onDiscard: () => void
   onCancel: () => void
-  onRestartChange?: (value: boolean) => void
 }
 
 function canonicalJson(value: unknown): unknown {

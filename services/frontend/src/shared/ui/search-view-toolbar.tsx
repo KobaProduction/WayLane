@@ -1,4 +1,5 @@
 import { Plus, RefreshCw, Search, X } from 'lucide-react'
+import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import useDirDetection from '../lib/use-dir-detection'
 import { cn } from '../lib/utils'
@@ -26,20 +27,21 @@ export function SearchViewToolbar({ controls, onRefresh, topPadding, action }: S
   const { t } = useTranslation()
   const dir = useDirDetection()
   const refreshLabel = t('autoRefresh.refreshNow')
+  const search = useRef<HTMLInputElement>(null)
+  const clearSearch = () => {
+    setSearchQuery('')
+    search.current?.focus()
+  }
   return (
     <div dir={dir} className={cn('flex items-center gap-2', topPadding && 'pt-4', 'md:gap-4')}>
       <div className="relative min-w-0 flex-1 md:w-[calc(100%/3-10px)] md:flex-none">
-        <Search className={cn('absolute', dir === 'rtl' ? 'right-2' : 'left-2', 'text-muted-foreground top-1/2 h-4 w-4 -translate-y-1/2')} />
-        <Input aria-label={t('search')} placeholder={t('search')} value={searchQuery} onChange={e => setSearchQuery(e.target.value)} className={cn('pr-10 pl-8', dir === 'rtl' && 'pr-8 pl-10')} />
+        <Search aria-hidden="true" className="text-muted-foreground pointer-events-none absolute start-2 top-1/2 size-4 -translate-y-1/2" />
+        <Input ref={search} dir={dir} aria-label={t('search')} placeholder={t('search')} value={searchQuery} onChange={e => setSearchQuery(e.target.value)} className="ps-8 pe-10" />
         {searchQuery && (
-          <button
-            type="button"
-            aria-label={t('listControls.clearSearch')}
-            onClick={() => setSearchQuery('')}
-            className={cn('absolute', dir === 'rtl' ? 'left-2' : 'right-2', 'text-muted-foreground hover:text-foreground top-1/2 -translate-y-1/2')}
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <Button type="button" variant="ghost" size="icon" aria-label={t('listControls.clearSearch')}
+            onClick={clearSearch} className="text-muted-foreground absolute end-1 top-1/2 -translate-y-1/2">
+            <X aria-hidden="true" />
+          </Button>
         )}
       </div>
       <div className="flex flex-shrink-0 items-center gap-2">

@@ -45,6 +45,7 @@ from app.operator_context.adapters import OperatorType
 from app.subscription.adapters import management as subscription_operation
 from app.subscription.adapters.management import SubscriptionManagementOperation
 from tests.usage_fixtures import session_factory  # noqa: F401
+from tests.wireguard_fixtures import xray_wireguard
 
 
 def _user(label: str, **kwargs) -> Subscription:
@@ -431,7 +432,7 @@ async def test_apply_template_reset_locks_wireguard_pools_before_user_rows(sessi
             data_limit=5_000,
             reset_usages=True,
         )
-        core = CoreConfig(name="wg", config={"interface_name": "wg0", "address": ["10.77.0.1/24"]}, type=CoreType.wg)
+        core = CoreConfig(name="wg", config=xray_wireguard("wg0", "unused", ["10.77.0.1/24"]), type=CoreType.xray)
         db_user = _user("applied", used_traffic=3_000, data_limit=1_000, status=SubscriptionStatus.limited)
         db.add_all([inbound, template_group, other_group, template, core, db_user])
         await db.flush()

@@ -6,10 +6,10 @@ import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy import delete, select
 
-from app.core_runtime.adapters.keypair import generate_wireguard_keypair
 from app.db.core_presets import core_preset_bindings
 from app.db.models import (
     CoreConfig,
+    CoreType,
     node_agent_registrations,
     node_agent_xray_desired,
     node_agent_xray_managed_inbounds,
@@ -107,16 +107,14 @@ def test_attached_preset_blocks_type_change_before_writes_and_allows_same_type(b
     before = snapshot(core_id)
     request = {"type": "wg", "config": {"bogus": True}, "expected_revision": before[1]}
     denied = update_core(headers, core_id, **request)
-    assert denied.status_code == 409, denied.text
-    assert denied.json()["detail"] == "Cannot change core backend type while managed Xray presets are attached"
+    assert denied.status_code == 422, denied.text
     assert snapshot(core_id) == before
 
     node_id = assign_fixture_node(core_id, before[3])
     try:
         assigned = snapshot(core_id)
         denied = update_core(headers, core_id, **request)
-        assert denied.status_code == 409, denied.text
-        assert denied.json()["detail"] == "Core is assigned to an autonomous Node; apply another profile first"
+        assert denied.status_code == 422, denied.text
         assert snapshot(core_id) == assigned
     finally:
         unassign_fixture_node(node_id)
@@ -140,29 +138,14 @@ def test_attached_preset_blocks_type_change_before_writes_and_allows_same_type(b
     assert "privateKey" not in projected
 
 
-def test_unbound_profile_can_change_to_a_valid_type(access_token):
+def test_unbound_profile_cannot_change_to_a_retired_type(access_token):
     headers = auth_headers(access_token)
     core_id = create_core(access_token, config=core_example())["id"]
     try:
         before = snapshot(core_id)
-        private, _ = generate_wireguard_keypair()
-        config = {
-            "interface_name": unique_name("wg_type_change"), "private_key": private,
-            "listen_port": 51820, "address": ["198.18.11.1/24"],
-        }
-        denied = update_core(headers, core_id, type="wg", config=config, expected_revision=before[1])
-        assert denied.status_code == 409, denied.text
-        assert denied.json()["detail"] == "Xray configuration must contain an inbound list"
+        denied = update_core(headers, core_id, type="wg", config={"inbounds": []}, expected_revision=before[1])
+        assert denied.status_code == 422, denied.text
         assert snapshot(core_id) == before
-
-        # The existing managed-admission check requires an inbound list even for unassigned profiles.
-        config["inbounds"] = []
-        changed = update_core(headers, core_id, type="wg", config=config, expected_revision=before[1])
-        assert changed.status_code == 200, changed.text
-        after = snapshot(core_id)
-        assert after[0] == "wg" and after[1] == before[1] + 1
-        assert after[3] == config
-        assert not after[4] and not after[5]
     finally:
         delete_core(access_token, core_id)
 
@@ -226,16 +209,9 @@ def test_deleted_core_history_cannot_reattach_to_reused_id(access_token, monkeyp
             delete_core(access_token, core_id)
 
 
-@pytest.mark.parametrize("backend", ["wg", "xray"])
-def test_numeric_editor_omitted_type_keeps_stored_engine_and_checks_the_loaded_revision(access_token, backend):
+def test_numeric_editor_omitted_type_keeps_stored_engine_and_checks_the_loaded_revision(access_token):
     headers = auth_headers(access_token)
-    config = core_example()
-    if backend == "wg":
-        private, _ = generate_wireguard_keypair()
-        config = {
-            "interface_name": unique_name("wg_fence"), "private_key": private,
-            "listen_port": 51820, "address": ["198.18.11.1/24"],
-        }
+    config, backend = core_example(), "xray"
     core = create_core(access_token, config=config, type=backend)
     core_id, revision = core["id"], core["revision"]
     try:
@@ -264,23 +240,36 @@ def register_managed_fixture_inbound(node_id):
     asyncio.run(insert())
 
 
-def test_native_wireguard_edit_refuses_inconsistent_existing_xray_bindings(access_token):
+def test_retired_numeric_core_remains_metadata_only_and_bound_data_is_untouched(access_token):
     headers = auth_headers(access_token)
-    private, _ = generate_wireguard_keypair()
-    config = {
-        "interface_name": unique_name("wg_fence"), "private_key": private,
-        "listen_port": 51820, "address": ["198.18.11.1/24"],
-    }
-    core = create_core(access_token, config=config, type="wg")
-    core_id = core["id"]
+    config = {"interface_name": unique_name("archived"), "private_key": "synthetic-archive-marker",
+              "listen_port": 51820, "address": ["198.18.11.1/24"]}
+
+    async def create_archived():
+        async with TestSession.begin() as session:
+            row = CoreConfig(name=unique_name("archive"), config=config, type=CoreType.wg)
+            session.add(row)
+            await session.flush()
+            return row.id, row.name
+
+    async def remove_fixture(identifier):
+        async with TestSession.begin() as session:
+            await session.execute(delete(CoreConfig).where(CoreConfig.id == identifier))
+
+    core_id, name = asyncio.run(create_archived())
     node = assign_fixture_node(core_id, core_example())
     try:
         register_managed_fixture_inbound(node)
         previous = snapshot(core_id)
-        refused = update_core(headers, core_id, config=config, name="Rejected", expected_revision=core["revision"])
-        assert refused.status_code == 409
-        assert refused.json()["detail"] == "A native document cannot serve assigned Xray managed inbounds"
+        assert client.get(f"/api/core/{core_id}", headers=headers).status_code == 404
+        assert update_core(headers, core_id, config=core_example()).status_code == 404
+        assert client.delete(f"/api/core/{core_id}", headers=headers).status_code in {404, 409}
+        active = client.get("/api/cores/simple", headers=headers).json()["cores"]
+        assert core_id not in {row["id"] for row in active}
+        archived = client.get("/api/cores/legacy", headers=headers)
+        assert {"id": core_id, "name": name, "type": "wg"} in archived.json()["cores"]
+        assert "synthetic-archive-marker" not in archived.text
         assert snapshot(core_id) == previous
     finally:
         unassign_fixture_node(node)
-        delete_core(access_token, core_id)
+        asyncio.run(remove_fixture(core_id))

@@ -16,10 +16,10 @@ test('validation paths respect the kits one-based detour and zero-based nested r
 })
 test('every issue retains its own section or an explicit other group', () => {
   const rows=[item('/routing/rules/0'),item('/routing/balancers/0'),item('/dns/servers/0'),item('/'),item('/raw/patches/0'),item('/inbounds/2')]
-  const groups=groupValidationIssues('xray',rows)
+  const groups=groupValidationIssues(rows)
   assert.deepEqual([...groups.keys()],['routing','balancers','dns','other','advanced','inbounds'])
   assert.equal([...groups.values()].flat().length,rows.length)
-  assert.equal(validationSection('wg','/listenPort'),'inbounds')
-  assert.equal(validationSection('wg','/amnezia/h1'),'inbounds')
-  assert.equal(validationSection('wg','/unknown'),'other')
+  assert.equal(validationSection('/inbounds/1/settings/secretKey'),'inbounds')
+  assert.equal(validationSection('/outbounds/1/settings/peers'),'outbounds')
+  assert.equal(validationSection('/listenPort'),'other')
 })

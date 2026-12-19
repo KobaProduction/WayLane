@@ -17,7 +17,7 @@ let browser
 try {
   await server.listen()
   const origin = 'http://127.0.0.1:' + server.httpServer.address().port
-  browser = await chromium.launch().catch(error => {
+  browser = await chromium.launch({ executablePath: process.env.WAYLANE_QA_CHROMIUM_BINARY || undefined }).catch(error => {
     if (process.platform !== 'win32') throw error
     return chromium.launch({ channel: 'msedge' })
   })
@@ -215,22 +215,27 @@ try {
     await page.waitForTimeout(1100)
     await captureVisual(page, 'settled-desktop-groups')
 
-    await visit('/statistics', 'statistics')
-    await page.getByText(historyNode.name, { exact: true }).waitFor()
-    const line = page.locator('svg .recharts-line-curve')
-    await line.waitFor({ state: 'attached' })
-    // Wait beyond the chart animation; the same full, unmasked viewport is captured.
-    await page.waitForTimeout(2500)
-    const series = await line.evaluateAll(lines => lines.map(path => ({
-      stroke: path.getAttribute('stroke'), strokeWidth: path.getAttribute('stroke-width'),
-      path: path.getAttribute('d'), renderedLength: path.getTotalLength(),
-    })))
-    assert.equal(series.length, 1)
-    assert.equal(series[0].stroke, '#dc2626')
-    assert.ok(series[0].renderedLength > 0)
-    console.log('SETTLED_STATISTICS_SERIES ' + JSON.stringify(series))
+    const measuredSamples = await assertArchiveChart()
+    console.log('SETTLED_STATISTICS_SAMPLES ' + JSON.stringify(measuredSamples))
     await captureVisual(page, 'settled-desktop-statistics')
     assertClean(owner, 'settled visual diagnostics')
+  }
+
+  async function assertArchiveChart() {
+    await visit('/statistics/node-archive', 'statisticsSections.nodeArchive')
+    await page.getByRole('rowheader', { name: historyNode.name, exact: true }).waitFor()
+    const chart = page.getByRole('img', { name: message('trafficHistory.chartLabel'), exact: true })
+    const points = chart.locator('svg g.recharts-scatter-symbol > path')
+    await points.nth(1).waitFor({ state: 'visible' })
+    const samples = await points.evaluateAll(paths => paths.map(path => ({
+      fill: path.getAttribute('fill'), renderedLength: path.getTotalLength(),
+    })))
+    assert.equal(samples.length, 2, 'Render exactly the two measured observations.')
+    assert.ok(samples.every(point => point.fill === '#dc2626' && point.renderedLength > 0))
+    assert.equal(await chart.locator('svg .recharts-line-curve').count(), 0, 'Do not connect unobserved intervals.')
+    assert.equal(reads.has('/api/business-analytics/catalog'), true)
+    assert.equal(reads.has('/api/business-analytics/nodes'), true)
+    return samples
   }
 
   async function runPrimaryRouteParity() {
@@ -242,11 +247,7 @@ try {
   await page.getByRole('button', { name: message('apiKeys.createKey'), exact: true }).waitFor()
   assert.equal(reads.has('/api/api_keys'), true)
   await captureVisual(page, 'desktop-api-keys')
-  await visit('/statistics', 'statistics')
-  await page.getByText(historyNode.name, { exact: true }).waitFor()
-  await page.locator('svg .recharts-line-curve').waitFor({ state: 'attached' })
-  assert.equal(reads.has('/api/business-analytics/catalog'), true)
-  assert.equal(reads.has('/api/business-analytics/nodes'), true)
+  await assertArchiveChart()
   await captureVisual(page, 'desktop-statistics')
   await visit('/subscriptions/groups', 'groups')
   await page.getByText('FSD Fixture Alpha', { exact: true }).waitFor()
@@ -255,9 +256,9 @@ try {
   await page.getByPlaceholder(message('search'), { exact: true }).fill('FSD Fixture Alpha')
   await page.getByText('FSD Fixture Beta', { exact: true }).waitFor({ state: 'hidden' })
   await page.getByText('FSD Fixture Alpha', { exact: true }).waitFor()
-  await follow(page, '/templates', '/templates/subscriptions', 'templates.title')
+  await follow(page, '/templates', '/templates/subscriptions', 'templates.subscriptionTemplates')
   await page.getByRole('heading', { name: message('templates.noTemplates'), exact: true }).waitFor()
-  await visit('/templates/client', 'clientTemplates.title')
+  await visit('/templates/client', 'templates.clientTemplates')
   await page.getByRole('heading', { name: message('clientTemplates.noTemplates'), exact: true }).waitFor()
   assert.equal(reads.has('/api/groups'), true)
   assert.equal(reads.has('/api/subscription_templates'), true)
@@ -292,7 +293,7 @@ try {
   await follow(operator.page, '/settings/general', '/subscriptions', 'subscriptions')
   await follow(operator.page, '/settings', '/settings/theme')
   await operator.page.getByText(message('theme.mode'), { exact: true }).waitFor()
-  await follow(operator.page, '/templates', '/templates/client', 'clientTemplates.title')
+  await follow(operator.page, '/templates', '/templates/client', 'templates.clientTemplates')
   await follow(operator.page, '/api-keys', '/api-keys', 'apiKeys.title')
   await operator.page.getByRole('heading', { name: message('apiKeys.noKeys'), exact: true }).waitFor()
   assert.equal(await operator.page.getByRole('button', { name: message('apiKeys.createKey'), exact: true }).count(), 0)
@@ -336,7 +337,12 @@ try {
   console.log('WayLane FSD routes, Unified Access reads, permissions and locale/theme persistence passed against synthetic read-only APIs.')
   }
 
-  if (process.env.WAYLANE_VISUAL_SETTLED) await captureSettledDiagnostics()
+  if (process.env.WAYLANE_STATS_ARCHIVE_CHART_ONLY === '1') {
+    await assertArchiveChart()
+    assertClean(owner, 'archive chart')
+    await page.close()
+    console.log('Archive node comparison, two measured traffic points, no interpolated curve, and scoped archive GETs passed.')
+  } else if (process.env.WAYLANE_VISUAL_SETTLED) await captureSettledDiagnostics()
   else if (process.env.WAYLANE_VISUAL_HISTORICAL) await captureHistoricalCommonRoutes()
   else if (!process.env.WAYLANE_VISUAL_EXTRA) await runPrimaryRouteParity()
 } finally {

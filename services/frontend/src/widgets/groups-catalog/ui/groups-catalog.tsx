@@ -190,9 +190,10 @@ function GroupDetail({ id, back, onEdit }: { id: number; back: () => void; onEdi
 
 export function GroupsCatalog({ isDialogOpen, onOpenChange }: GroupsListProps) {
   const dir = useDirDetection()
-  const model = useGroupCatalog(onOpenChange)
   const [query, setQuery] = useSearchParams()
   const id = Number(query.get('group'))
+  const detailOpen = Number.isSafeInteger(id) && id > 0
+  const model = useGroupCatalog(onOpenChange, !detailOpen)
   const update = (key: number | null) => setQuery(previous => {
     const next = new URLSearchParams(previous)
     if (key) next.set('group', String(key)); else next.delete('group')
@@ -202,7 +203,7 @@ export function GroupsCatalog({ isDialogOpen, onOpenChange }: GroupsListProps) {
   const move = (offset: number) => { clearSelection(); setOffset(offset) }
   const controls = { ...model, setSearchQuery: (term: string) => { clearSelection(); model.setSearchQuery(term) } }
   return <div className={cn('w-full flex-1 space-y-4', dir === 'rtl' && 'rtl')}>
-    {Number.isSafeInteger(id) && id > 0
+    {detailOpen
       ? <GroupDetail key={id} id={id} back={() => update(null)} onEdit={model.canUpdateGroups ? model.handleEdit : undefined} />
       : <>
           <SearchViewToolbar controls={controls} onRefresh={model.handleRefresh} />

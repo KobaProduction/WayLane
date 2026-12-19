@@ -2,15 +2,9 @@ import PageHeader from '@/shared/ui/page-header'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { CoreSectionTabsPlaceholder } from '../shell/core-section-sidebar'
 
-type LoadingCoreKind = 'xray' | 'wg'
+type LoadingCoreKind = 'xray'
 
 function loadingSectionPageHeaderProps(coreKind?: LoadingCoreKind): { title: string; description?: string } {
-  if (coreKind === 'wg') {
-    return {
-      title: 'coreEditor.section.inbounds',
-      description: 'coreEditor.sectionDesc.wgInterface',
-    }
-  }
   if (coreKind === 'xray') {
     return {
       title: 'coreEditor.section.inbounds',
@@ -27,7 +21,6 @@ export function CoreEditorLoadingSkeleton({ coreKind }: { coreKind?: LoadingCore
   const listGridCols = '24px 28px 52px minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) 44px' as const
   const pageHeader = loadingSectionPageHeaderProps(coreKind)
   const neutral = coreKind === undefined
-  const formLike = neutral || coreKind === 'wg'
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-0" aria-busy="true">
@@ -53,11 +46,11 @@ export function CoreEditorLoadingSkeleton({ coreKind }: { coreKind?: LoadingCore
             </div>
           </div>
         ) : (
-          <CoreSectionTabsPlaceholder kind={coreKind} />
+          <CoreSectionTabsPlaceholder />
         )}
 
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-4">
-          {formLike ? (
+          {neutral ? (
             <div className="space-y-5">
               <div className="grid grid-cols-1 gap-x-4 gap-y-5 sm:grid-cols-2">
                 {Array.from({ length: 4 }, (_, i) => (
@@ -114,10 +107,6 @@ export function CoreEditorLoadingSkeleton({ coreKind }: { coreKind?: LoadingCore
 
       <div className="bg-background/95 supports-backdrop-filter:bg-background/80 sticky bottom-0 z-20 flex flex-col gap-3 border-t px-4 py-3 backdrop-blur sm:flex-row sm:items-center sm:justify-end">
         <div className="flex flex-wrap items-center justify-end gap-3">
-          <div className="flex items-center gap-2 pr-2">
-            <Skeleton className="size-4 rounded-sm" />
-            <Skeleton className="h-4 w-28" />
-          </div>
           <Skeleton className="h-9 w-20 rounded-md" />
           <Skeleton className="h-9 w-16 rounded-md" />
         </div>

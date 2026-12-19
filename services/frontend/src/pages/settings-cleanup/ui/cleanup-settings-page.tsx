@@ -10,7 +10,7 @@ export default function CleanupSettings() {
           <Database className="size-5" /> Хранение данных и обслуживание
         </CardTitle>
         <CardDescription>
-          Автономные Node используют UUID, WSS и накопительные счётчики Xray.
+          Узлы используют UUID, WSS и накопительные счётчики Xray.
           Исторические числовые таблицы PasarGuard сохраняются исключительно
           для чтения и миграционной совместимости.
         </CardDescription>
@@ -26,7 +26,7 @@ export default function CleanupSettings() {
           отдельно от коммерческих сумм и границ доступа подписок.
         </p>
         <Link className="inline-flex items-center gap-2 underline" to="/nodes">
-          <ShieldCheck className="size-4" /> Открыть Node Registry
+          <ShieldCheck className="size-4" /> Открыть узлы
         </Link>
       </CardContent>
     </Card>

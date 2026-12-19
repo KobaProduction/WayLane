@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ListColumn } from '@/shared/ui/list-generator'
 import { CoreResponse } from '@/shared/api/generated'
-import { catalogIdentityColumn } from './core-catalog-columns'
+import { CatalogDocumentName, catalogCreatedColumn, catalogIdentityColumn } from './core-catalog-columns'
 import CoreActionsMenu from './core-actions-menu'
 import { configurationTypeLabel } from '@/entities/core-config'
 
@@ -18,8 +18,8 @@ interface UseCoresListColumnsProps {
 
 type Translate = (key: string) => string
 
-function catalogNameColumn(t: Translate): ListColumn<CoreResponse> {
-  return catalogIdentityColumn(t, core => core.name,
+function catalogNameColumn(t: Translate, open?: UseCoresListColumnsProps['onEdit']): ListColumn<CoreResponse> {
+  return catalogIdentityColumn(t, core => <CatalogDocumentName name={core.name} open={open ? () => open(core) : undefined} />,
     core => configurationTypeLabel(core.type, core.config) ?? t('nodes.infrastructure.configurationTypeUnknown'))
 }
 
@@ -41,8 +41,9 @@ function catalogActionsColumn({ onEdit, onDuplicate, onDelete, canCreate, canDel
 export function useCoresListColumns({ onEdit, onDuplicate, onDelete, canUpdate = true, canCreate = true, canDelete = true }: UseCoresListColumnsProps) {
   const { t } = useTranslation()
   return useMemo<ListColumn<CoreResponse>[]>(() => {
-    const name = catalogNameColumn(t)
-    if (!canUpdate && !canCreate && !canDelete) return [name]
-    return [name, catalogActionsColumn({ onEdit, onDuplicate, onDelete, canUpdate, canCreate, canDelete })]
+    const name = catalogNameColumn(t, canUpdate ? onEdit : undefined)
+    const created = catalogCreatedColumn<CoreResponse>(t, core => core.created_at)
+    if (!canUpdate && !canCreate && !canDelete) return [name, created]
+    return [name, created, catalogActionsColumn({ onEdit, onDuplicate, onDelete, canUpdate, canCreate, canDelete })]
   }, [t, onEdit, onDuplicate, onDelete, canUpdate, canCreate, canDelete])
 }

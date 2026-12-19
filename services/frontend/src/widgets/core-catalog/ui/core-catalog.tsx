@@ -1,7 +1,6 @@
 import { useCallback, useState } from 'react'
 import { Navigate, useSearchParams } from 'react-router'
 import Cores from './cores-list'
-import { configurationCatalogState } from '@/entities/core-config'
 import { useDeleteCoreConfig, useCreateCoreConfig, type CoreResponse, type CoreResponseList } from '@/shared/api/generated'
 import { $fetch } from '@/shared/api/http'
 import { toast } from 'sonner'
@@ -12,7 +11,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle } from 'lucide-react'
 import BlazeCoreSavedCatalog from './blazecore-saved-catalog'
 import LegacyCoreCatalog from './legacy-core-catalog'
-import { isSavedBlazeCoreId, savedBlazeCoreEditorUrl } from '@/entities/core-config'
+import { CORE_CONFIGURATIONS_PATH, configurationCatalogState, isSavedBlazeCoreId, numericCoreEngine } from '@/entities/core-config'
 import { activeCatalogEngines, catalogEngine, type ActiveCatalogEngine, type CatalogEngine } from '../model/catalog-engines'
 import { Button } from '@/shared/ui/button'
 import { useAdmin } from '@/entities/administrator'
@@ -110,18 +109,28 @@ function CatalogDeleteDialog({ deletion }: { deletion: ReturnType<typeof useCata
 
 function catalogRedirect(engine: CatalogEngine, query: URLSearchParams) {
   const config = query.get('config')
-  if (engine === 'blazecore' && config && isSavedBlazeCoreId(config)) return savedBlazeCoreEditorUrl(config)
-  const preset = query.get('presets')
-  if (!preset) return null
-  return '/nodes/presets'
+  if (engine === 'blazecore' && config && isSavedBlazeCoreId(config)) {
+    const next = new URLSearchParams(query)
+    next.delete('config')
+    next.set('engine', 'blazecore')
+    return CORE_CONFIGURATIONS_PATH + '/' + encodeURIComponent(config) + '?' + next.toString()
+  }
+  if (engine === 'legacy' && query.get('engine') !== 'legacy') {
+    const next = new URLSearchParams(query)
+    next.set('engine', 'legacy')
+    return CORE_CONFIGURATIONS_PATH + '?' + next.toString()
+  }
+  return query.get('presets') ? '/nodes/presets' : null
 }
 
 function useCatalogEngine() {
   const [searchParams, setSearchParams] = useSearchParams()
-  const engine = catalogEngine(searchParams.get('engine'))
+  const engine = catalogEngine(searchParams.get('engine') ?? searchParams.get('kind'))
   function setEngine(nextEngine: CatalogEngine) {
     setSearchParams(previous => {
       const next = new URLSearchParams(previous)
+      next.delete('kind')
+      next.delete('config')
       if (nextEngine === 'xray') next.delete('engine')
       else next.set('engine', nextEngine)
       return next
@@ -130,17 +139,17 @@ function useCatalogEngine() {
   return { engine, setEngine, redirect: catalogRedirect(engine, searchParams) }
 }
 
-function NumericCoreCatalog({ engine }: { engine: 'xray' | 'wg' }) {
+function NumericCoreCatalog() {
   const { admin } = useAdmin()
-  const canCreate = engine === 'xray' && hasPermission(admin, 'cores', 'create')
-  const canUpdate = engine === 'xray' && hasPermission(admin, 'cores', 'update')
-  const canDelete = engine === 'xray' && hasPermission(admin, 'cores', 'delete')
+  const canCreate = hasPermission(admin, 'cores', 'create')
+  const canUpdate = hasPermission(admin, 'cores', 'update')
+  const canDelete = hasPermission(admin, 'cores', 'delete')
   const { data: coresData, isPending, isError, isFetching, refetch } = useQuery({
-    queryKey: ['/api/cores', { type: engine }],
-    queryFn: () => $fetch<CoreResponseList>('/api/cores', { query: { type: engine } }),
+    queryKey: ['/api/cores', { type: 'xray' }],
+    queryFn: () => $fetch<CoreResponseList>('/api/cores', { query: { type: 'xray' } }),
   })
   const catalogState = configurationCatalogState({ isPending, isError, hasData: !!coresData })
-  const cores = coresData?.cores ?? []
+  const cores = coresData?.cores?.filter(item => numericCoreEngine(item.type) === 'xray') ?? []
   const duplicate = useCatalogDuplication(cores, canCreate && catalogState === 'ready')
   const deletion = useCatalogDeletion(cores, canDelete && catalogState === 'ready')
   return <>
@@ -167,6 +176,6 @@ export default function CoresIndexPage() {
   return <div className="flex flex-col gap-3 px-4">
     <EnginePicker engine={engine} select={setEngine} />
     {engine === 'blazecore' ? <BlazeCoreSavedCatalog /> : engine === 'legacy'
-      ? <LegacyCoreCatalog /> : <NumericCoreCatalog key={engine} engine={engine} />}
+      ? <LegacyCoreCatalog /> : <NumericCoreCatalog />}
   </div>
 }

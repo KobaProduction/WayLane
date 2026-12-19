@@ -16,7 +16,7 @@ const config = {
   future_engine_option: { keep: ['one', 'two'] },
 }
 
-function fixture(revision: unknown): CoreResponse & { revision: unknown } {
+function fixture(revision: number | undefined): CoreResponse {
   return {
     id: 21, name: 'Current Xray', type: 'xray', config, revision,
     created_at: '2026-01-03T00:00:00Z', exclude_inbound_tags: [], fallbacks_inbound_tags: [],
@@ -29,7 +29,7 @@ test('existing Xray uses a positive revision from the hydrated live response, ne
   assert.equal(loadedXrayRevision(live, hydrated), 7)
   assert.equal(loadedXrayRevision(live, null), null)
   for (const invalid of [0, -1, 0.1, '7', undefined, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
-    const bad = fixture(invalid)
+    const bad = { ...fixture(undefined), revision: invalid } as unknown as CoreResponse
     assert.equal(coreDocumentRevision(bad), null)
     assert.equal(loadedXrayRevision(bad, coreServerFingerprint(bad)), null)
   }
@@ -49,13 +49,13 @@ test('revision-only drift does not silently rebase a dirty draft or its CAS prec
   assert.equal(numericCoreWriteFence(false, null), null)
 })
 
-test('an existing WireGuard document uses the same edit fence but never exposes Xray history', () => {
-  const live = { ...fixture(42), type: 'wg' as const }
-  const hydrated = coreServerFingerprint(live)
-  assert.equal(loadedXrayRevision(live, hydrated), null)
-  assert.deepEqual(numericCoreWriteFence(false, loadedNumericCoreRevision(live, hydrated)), { expected_revision: 42 })
-  const later = { ...live, revision: 43 }
-  assert.equal(loadedNumericCoreRevision(live, coreServerFingerprint(later)), null)
+test('a mixed-version API returning archived WireGuard cannot hydrate Xray or expose its history', () => {
+  const response = { ...fixture(42), type: 'wg' } as unknown as CoreResponse
+  const fingerprint = coreServerFingerprint(response)
+  assert.equal(apiCoreTypeToKind(response.type), null)
+  assert.equal(loadedXrayRevision(response, fingerprint), null)
+  const later = { ...response, revision: 43 }
+  assert.equal(loadedNumericCoreRevision(response, coreServerFingerprint(later)), null)
 })
 
 test('unsupported saved backend types are not interpreted as Xray', () => {
@@ -92,10 +92,10 @@ test('frontend explicitly saves with live CAS, never calls history restore or en
   const state = readFileSync('src/features/core-editor/model/use-xray-editor-document.ts', 'utf8')
   const view = readFileSync('src/features/core-editor/ui/xray/xray-editor-adapter.tsx', 'utf8')
   assert.match(state, /numericCoreWriteFence\(ctx\.query\.isNew, ctx\.revision\)/)
-  assert.match(state, /restart_nodes: state\.kind === 'wg' && state\.restartNodes/)
+  assert.match(state, /restart_nodes: false/)
   assert.match(state, /useCoreEditorStore\.setState\(archived\)/)
   assert.match(state, /isRevisionConflict\(error\)/)
   assert.equal(state.includes('/restore'), false)
-  assert.ok(view.includes('showRestart: getCoreEditorAdapter(kind).capabilities.nodeRestart && !isNew'))
+  assert.ok(!view.includes('showRestart'))
   assert.match(view, /hidden=\{!showing\}/)
 })

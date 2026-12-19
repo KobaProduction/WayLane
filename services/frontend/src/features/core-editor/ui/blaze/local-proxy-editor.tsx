@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import type { BlazeInboundChange } from '../../lib/blaze-document-draft'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
+import { CoreEditorSelect } from '../shared/core-editor-select'
 import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
 
 import type { ProxyEntry } from '../../model/blaze/runtime-snapshots'
@@ -66,12 +67,9 @@ export function BlazeCoreLocalProxyDialog({ item, kind = 'mixed', onClose, onSta
         <Input value={draft.name} onChange={event => setDraft(value => ({ ...value, name: event.target.value }))}
           maxLength={128} disabled={item !== 'new' || saving} />
       </label>
-      <label className="block space-y-1 text-sm"><span>{tr('routeProtocol')}</span>
-        <select className="h-9 w-full rounded-md border bg-background px-2" value={draft.kind} disabled={item !== 'new' || saving}
-          onChange={event => setDraft(value => ({ ...value, kind: event.target.value as ProxyEntry['kind'] }))}>
-          <option value="mixed">Mixed (HTTP + SOCKS5)</option><option value="socks">SOCKS5</option>
-        </select>
-      </label>
+      <CoreEditorSelect<ProxyEntry['kind']> label={tr('routeProtocol')} value={draft.kind} disabled={item !== 'new' || saving}
+        options={[{ value: 'mixed', label: 'Mixed (HTTP + SOCKS5)' }, { value: 'socks', label: 'SOCKS5' }]}
+        onValueChange={kind => setDraft(value => ({ ...value, kind }))} />
       <label className="block space-y-1 text-sm"><span>{t('coreEditor.presentation.port')} · 127.0.0.1</span>
         <Input inputMode="numeric" aria-invalid={!!draft.port && !validPort} value={draft.port} onChange={event => setDraft(value => ({ ...value, port: event.target.value }))} disabled={saving} />
       </label>

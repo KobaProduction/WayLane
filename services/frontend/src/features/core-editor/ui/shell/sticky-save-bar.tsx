@@ -1,7 +1,5 @@
 import { LoaderButton } from '@/shared/ui/loader-button'
 import { Button } from '@/shared/ui/button'
-import { Checkbox } from '@/shared/ui/checkbox'
-import { Label } from '@/shared/ui/label'
 import { cn } from '@/shared/lib/utils'
 import { useTranslation } from 'react-i18next'
 
@@ -13,13 +11,10 @@ interface StickySaveBarProps {
   onDiscard: () => void
   onCancel: () => void
   saving: boolean
-  showRestart?: boolean
-  restartNodes: boolean
-  onRestartChange: (v: boolean) => void
   className?: string
 }
 
-export function StickySaveBar({ dirty, canSave = dirty, saveLabel, onSave, onDiscard, onCancel, saving, showRestart, restartNodes, onRestartChange, className }: StickySaveBarProps) {
+export function StickySaveBar({ dirty, canSave = dirty, saveLabel, onSave, onDiscard, onCancel, saving, className }: StickySaveBarProps) {
   const { t } = useTranslation()
   const statusLabel = saving ? t('coreEditor.session.savingTitle') : dirty ? t('coreEditor.unsaved') : saveLabel ? t('coreEditor.session.newDraft') : t('coreEditor.saved')
 
@@ -32,14 +27,6 @@ export function StickySaveBar({ dirty, canSave = dirty, saveLabel, onSave, onDis
     >
       <span role="status" className="me-auto text-xs text-muted-foreground">{statusLabel}</span>
         <div className="flex flex-wrap items-center justify-end gap-3">
-          {showRestart && (
-            <div className="flex items-center gap-2 pr-2">
-              <Checkbox id="restart-nodes" disabled={saving} checked={restartNodes} onCheckedChange={v => onRestartChange(v === true)} />
-              <Label htmlFor="restart-nodes" className="text-sm font-normal">
-                {t('coreConfigModal.restartNodes', { defaultValue: 'Sync nodes' })}
-              </Label>
-            </div>
-          )}
           {dirty ? (
             <Button type="button" variant="outline" size="sm" disabled={saving} onClick={onDiscard}>
               {t('coreEditor.discard')}

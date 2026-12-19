@@ -17,8 +17,9 @@ function SecondaryLinks({ items, iconOnly }: { items: SecondaryLink[]; iconOnly:
       {items.map(item => (
         <SidebarMenuItem key={item.title}>
           <SidebarMenuButton asChild tooltip={iconOnly ? t(item.title) : undefined}>
-            <a href={item.url} target={item.target}>
-              <item.icon />
+            <a href={item.url} target={item.target} rel={item.target === '_blank' ? 'noopener noreferrer' : undefined}
+              aria-label={iconOnly ? t(item.title) : undefined}>
+              <item.icon aria-hidden="true" />
               {!iconOnly && <span>{t(item.title)}</span>}
             </a>
           </SidebarMenuButton>

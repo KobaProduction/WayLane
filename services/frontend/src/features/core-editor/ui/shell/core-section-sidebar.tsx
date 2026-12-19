@@ -1,4 +1,5 @@
 import { cn } from '@/shared/lib/utils'
+import { Button } from '@/shared/ui/button'
 import { usePersistValidationItems } from '../shared/persist-validation-context'
 import { filterValidationListBlockingErrors } from '../shared/validation-summary'
 import { groupValidationIssues, type ValidationSection } from '../../lib/validation-location'
@@ -12,17 +13,16 @@ import type { LucideIcon } from 'lucide-react'
 /** Horizontal section tabs — same spacing and triggers as `_dashboard.nodes` primary tabs. */
 export function CoreSectionTabs({ className, canReadAssignments = false }: { className?: string; canReadAssignments?: boolean }) {
   const { t } = useTranslation()
-  const kind = useCoreEditorStore(s => s.kind)
   const active = useCoreEditorStore(s => s.activeSection)
   const setActive = useCoreEditorStore(s => s.setActiveSection)
   const rawPending = useCoreEditorStore(s => s.monacoDirty || s.rawSectionPending)
   const validation = usePersistValidationItems()
-  const groups = groupValidationIssues(kind, filterValidationListBlockingErrors(validation))
-  const items = CORE_EDITOR_ADAPTERS[kind].sections.filter(item => item.id !== 'assignments' || canReadAssignments)
+  const groups = groupValidationIssues(filterValidationListBlockingErrors(validation))
+  const items = CORE_EDITOR_ADAPTERS.xray.sections.filter(item => item.id !== 'assignments' || canReadAssignments)
   const lastVisual = useRef('inbounds')
   useEffect(() => {
     if (active !== 'advanced') lastVisual.current = active
-  }, [active, kind])
+  }, [active])
 
   return <CoreEditorSectionTabs
     className={className}
@@ -81,16 +81,16 @@ export function CoreEditorSectionTabs({ items, active, onSelect, label, classNam
       {items.map(item => {
         const Icon = item.icon
         const selected = item.id === active
-        return <button key={item.id} type="button" role="tab" aria-selected={selected}
+        return <Button key={item.id} type="button" variant="ghost" role="tab" aria-selected={selected}
           tabIndex={selected ? 0 : -1} disabled={item.disabled} onClick={() => onSelect(item.id)}
-          className={cn('relative shrink-0 px-3 py-2 text-sm font-medium transition-colors disabled:opacity-50',
+          className={cn('relative h-auto shrink-0 rounded-none px-3 py-2 text-sm transition-colors disabled:opacity-50',
             selected ? 'border-primary text-foreground border-b-2' : 'text-muted-foreground hover:text-foreground')}>
           <span className="flex items-center gap-1.5 whitespace-nowrap">
             <Icon className="h-4 w-4 shrink-0" aria-hidden />
             {item.label}
             {!!item.count && <span className="text-xs font-medium tabular-nums text-destructive" aria-label={item.countLabel ?? String(item.count)}>({item.count})</span>}
           </span>
-        </button>
+        </Button>
       })}
     </div>
     {modeSwitch && <div className="shrink-0 border-s ps-2 sm:ps-3">{modeSwitch}</div>}
@@ -99,17 +99,15 @@ export function CoreEditorSectionTabs({ items, active, onSelect, label, classNam
 
 /** Non-interactive tab strip matching {@link CoreSectionTabs} (loading / skeleton shell). */
 export function CoreSectionTabsPlaceholder({
-  kind,
   activeSectionId,
   className,
 }: {
-  kind: 'xray' | 'wg'
-  /** Defaults to the unified Inbounds section for Xray and WireGuard. */
+  /** Defaults to the Xray Inbounds section. */
   activeSectionId?: string
   className?: string
 }) {
   const { t } = useTranslation()
-  const items = CORE_EDITOR_ADAPTERS[kind].sections
+  const items = CORE_EDITOR_ADAPTERS.xray.sections
   const active = activeSectionId ?? 'inbounds'
 
   return (

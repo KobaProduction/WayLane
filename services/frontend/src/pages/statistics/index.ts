@@ -1,1 +1,1 @@
-export { default } from './ui/statistics-page'
+export { default, ArchivePreferencesPage } from './ui/statistics-page'

@@ -1,3 +1,4 @@
+import { coreConfigurationDocumentUrl } from '@/entities/core-config'
 import { useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { useAdmin, hasPermission } from '@/entities/administrator'
@@ -153,11 +154,13 @@ function receiveBlazeDocument(state: BlazeDomain, next: Saved) {
 }
 
 async function loadBlazeDocument(state: BlazeDomain) {
-  const { url, setLoading, setLoadError } = state
+  const { coreId, url, setLoading, setLoadError } = state
   setLoading(true)
   setLoadError(null)
   try {
-    receiveBlazeDocument(state, await $fetch<Saved>(url))
+    const next = await $fetch<Saved>(url)
+    if (next?.id !== coreId) throw new Error('Saved BlazeCore configuration does not match the requested ID')
+    receiveBlazeDocument(state, next)
   } catch {
     setLoadError('failed')
   } finally { setLoading(false) }
@@ -169,7 +172,7 @@ function useBlazeDocumentLoader(state: BlazeDomain) {
   useEffect(() => { void load() }, [load])
   useEffect(() => {
     if (creating && saved && saved.id !== 'new' && !savingDocument && !navigationDirty) {
-      void navigate('/nodes/cores/' + saved.id + '?engine=blazecore', { replace: true })
+      void navigate(coreConfigurationDocumentUrl(saved.id, 'blazecore'), { replace: true })
     }
   }, [creating, saved, savingDocument, navigationDirty, navigate])
   return load

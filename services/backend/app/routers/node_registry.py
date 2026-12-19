@@ -13,7 +13,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.awg_control.adapters import validate_awg_config
 from app.blazecore_control.domain.release import BLAZE_MAX_GENERATION
 from app.blazecore_native_gate.adapters import read_native_editor, set_native_editor
 from app.blazecore_native_gate.adapters.document import BlazeNativeEditorInput
@@ -23,13 +22,12 @@ from app.models.admin import AdminDetails
 from app.models.blazecore_profile import BlazeProfileInput
 from app.models.blazecore_release import BlazeDesiredInput
 from app.models.node_operations import NodeOperationInput
-from app.models.node_registry import RegistryDefault, RegistryDelete, RegistryUpdate, SharedGHCRWrite
+from app.models.node_registry import NodeRegistrationView, SharedGHCRWrite
 from app.models.node_telemetry import Heartbeat
 from app.node_oci_settings.adapters import clear_shared_ghcr, save_shared_ghcr, shared_ghcr_metadata
 from app.utils import responses
 
 from .authentication import get_current, require_permission
-from .node_awg_http import awg_change, awg_control
 from .node_blazecore_catalog_http import CatalogView, release_catalog, verified_desired
 from .node_blazecore_http import blaze_control, native_editor_http, profile_change
 from .node_blazecore_replacement_http import router as blazecore_replacement_router
@@ -44,12 +42,6 @@ from .node_lifecycle_http import (
     queue_node_operation,
 )
 from .node_observability_http import reports
-from .node_oci_settings_http import (
-    delete_node_registry,
-    public_registry_list,
-    save_node_registry,
-    select_default_registry,
-)
 from .node_subscription_sync_http import router as manual_subscription_sync_router
 from .node_xray_http import agent_report, desired_change as xray_desired_change, editor_deploy, xray_agent, xray_control
 from .node_xray_release_install_http import router as xray_install_router
@@ -209,36 +201,13 @@ async def list_registrations(
         return await route.list_nodes()
 
 
-@node_registry_router.get("/nodes/{node_uuid}/registries")
-async def list_node_registries(
+@node_registry_router.get("/nodes/{node_uuid}", response_model=NodeRegistrationView)
+async def get_registration(
     node_uuid: UUID, db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_permission("nodes", "read")),
 ):
-    return await public_registry_list(db, node_uuid)
-
-
-@node_registry_router.put("/nodes/{node_uuid}/registries")
-async def update_node_registry(
-    node_uuid: UUID, body: RegistryUpdate, db: AsyncSession = Depends(get_db),
-    _: AdminDetails = Depends(require_permission("nodes", "update")),
-):
-    return await save_node_registry(db, node_uuid, body)
-
-
-@node_registry_router.put("/nodes/{node_uuid}/registries/default")
-async def set_default_node_registry(
-    node_uuid: UUID, body: RegistryDefault, db: AsyncSession = Depends(get_db),
-    _: AdminDetails = Depends(require_permission("nodes", "update")),
-):
-    return await select_default_registry(db, node_uuid, body)
-
-
-@node_registry_router.delete("/nodes/{node_uuid}/registries")
-async def remove_node_registry(
-    node_uuid: UUID, body: RegistryDelete, db: AsyncSession = Depends(get_db),
-    _: AdminDetails = Depends(require_permission("nodes", "update")),
-):
-    return await delete_node_registry(db, node_uuid, body)
+    with registry(db) as route:
+        return await route.node(str(node_uuid))
 
 
 @node_registry_router.get(
@@ -495,44 +464,6 @@ async def deploy_editor_core(
     """
     with xray_control(db, _validate_editor_xray) as control:
         return await control.deploy(editor_deploy(node_uuid, body))
-
-
-class AWGDesiredInput(BaseModel):
-    """Only the independently managed AmneziaWG 3.1 Core, not legacy RPC."""
-
-    model_config = ConfigDict(extra="forbid")
-    action: Literal["deploy", "reconfigure", "stop"]
-    config: dict[str, Any] | None = None
-    expected_generation: int | None = Field(default=None, ge=1)
-
-    @field_validator("config")
-    @classmethod
-    def awg_core_config(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
-        return validate_awg_config(value)
-
-
-@node_registry_router.get("/nodes/{node_uuid}/awg")
-async def get_desired_awg(
-    node_uuid: UUID, db: AsyncSession = Depends(get_db),
-    _: AdminDetails = Depends(require_permission("nodes", "read")),
-):
-    """Never return the server private key or peer pre-shared keys."""
-    with awg_control(db) as service:
-        return await service.status(str(node_uuid))
-
-
-@node_registry_router.put("/nodes/{node_uuid}/awg")
-async def set_desired_awg(
-    node_uuid: UUID, body: AWGDesiredInput, db: AsyncSession = Depends(get_db),
-    _: AdminDetails = Depends(require_permission("nodes", "update_core")),
-):
-    """Capability-gated AWG desired generation independent from Xray.
-
-    Until a Node has explicitly been enabled/accepted for AWG and advertises
-    awg.protobuf.binary, the API always rejects mutations with 409.
-    """
-    with awg_control(db) as service:
-        return await service.change(awg_change(node_uuid, body))
 
 
 @node_registry_router.get("/nodes/{node_uuid}/blazecore")

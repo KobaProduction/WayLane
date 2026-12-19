@@ -1,13 +1,16 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
+import { Checkbox } from '@/shared/ui/checkbox'
+import { Label } from '@/shared/ui/label'
+import { CoreEditorSelect, coreEditorOptions } from '../shared/core-editor-select'
 import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
 import type { BlazeEntryChange, PathChange } from '../../lib/blaze-document-draft'
 import type { NamedPath, NativeRoutingGraph } from '../../model/blaze/runtime-snapshots'
 
-const selectStyle = 'block w-full min-w-0 rounded-md border bg-background p-2'
+const strategies = ['round-robin', 'selector', 'url-test'] as const
 const sections = ['chains', 'groups', 'probes'] as const
 
 function initialPath(section: PathChange['section'], item: NamedPath | undefined, remove: boolean): PathChange {
@@ -39,8 +42,10 @@ type PathFieldsProps = {
   draft: PathChange
   setDraft: (next: PathChange) => void
   tr: EditorTranslation
+  disabled: boolean
 }
-function ProbeSettings({ draft, setDraft, tr }: PathFieldsProps) {
+function ProbeSettings({ draft, setDraft, tr, disabled }: PathFieldsProps) {
+  const lazyId = useId()
   const { t } = useTranslation()
   return <>
           <label className="block">URL<Input type="url" dir="ltr" value={draft.url ?? ''}
@@ -51,36 +56,35 @@ function ProbeSettings({ draft, setDraft, tr }: PathFieldsProps) {
               <Input type="number" value={draft[field] ?? ''} onChange={e => setDraft({ ...draft, [field]: e.target.value ? Number(e.target.value) : undefined })} />
             </label>)}
           </div>
-          <label className="flex gap-2"><input type="checkbox" checked={draft.lazy ?? false}
-            onChange={e => setDraft({ ...draft, lazy: e.target.checked })} />{tr('path_lazy')}</label>
+          <div className="flex items-center gap-2">
+            <Checkbox id={lazyId} checked={draft.lazy ?? false} disabled={disabled}
+              onCheckedChange={checked => setDraft({ ...draft, lazy: checked === true })} />
+            <Label htmlFor={lazyId}>{tr('path_lazy')}</Label>
+          </div>
   </>
 }
 
-function GroupStrategy({ draft, setDraft, tr }: PathFieldsProps) {
-  return <>
-          {draft.section === 'groups' && <label className="block">{tr('path_strategy')}
-            <select className={selectStyle} value={draft.strategy}
-              onChange={e => setDraft({ ...draft, strategy: e.target.value as PathChange['strategy'] })}>
-              {['round-robin', 'selector', 'url-test'].map(v => <option key={v}>{v}</option>)}
-            </select></label>}
-  </>
+function GroupStrategy({ draft, setDraft, tr, disabled }: PathFieldsProps) {
+  if (draft.section !== 'groups') return null
+  return <CoreEditorSelect label={tr('path_strategy')} value={draft.strategy} disabled={disabled}
+    options={coreEditorOptions(strategies)} onValueChange={strategy => setDraft({ ...draft, strategy })} />
 }
 
-function GroupSettings({ draft, setDraft, tr, probes }: PathFieldsProps & { probes: NamedPath[] }) {
+function GroupSettings({ draft, setDraft, tr, probes, disabled }: PathFieldsProps & { probes: NamedPath[] }) {
   const members = draft.members ?? []
-  return <>
-          {draft.strategy === 'selector' && <label className="block">{tr('dnsDefault')}
-            <select className={selectStyle} value={draft.default ?? ''} onChange={e => setDraft({ ...draft, default: e.target.value })}>
-              <option value="">—</option>{members.map(name => <option key={name}>{name}</option>)}
-            </select></label>}
-          {draft.strategy === 'url-test' && <label className="block">{tr('path_probes')}
-            <select className={selectStyle} value={draft.probe ?? ''} onChange={e => setDraft({ ...draft, probe: e.target.value })}>
-              <option value="">—</option>{probes.map(v => <option key={v.name}>{v.name}</option>)}
-            </select><span className="text-xs text-muted-foreground">{tr('path_require')}</span></label>}
-  </>
+  if (draft.strategy === 'selector') return <CoreEditorSelect label={tr('dnsDefault')} value={draft.default ?? ''}
+    options={[{ value: '', label: '—' }, ...coreEditorOptions(members)]} disabled={disabled}
+    onValueChange={value => setDraft({ ...draft, default: value })} />
+  if (draft.strategy !== 'url-test') return null
+  return <div className="space-y-1">
+    <CoreEditorSelect label={tr('path_probes')} value={draft.probe ?? ''} disabled={disabled}
+      options={[{ value: '', label: '—' }, ...coreEditorOptions(probes.map(probe => probe.name))]}
+      onValueChange={value => setDraft({ ...draft, probe: value })} />
+    <p className="text-xs text-muted-foreground">{tr('path_require')}</p>
+  </div>
 }
 
-function NamedPathMembers({ draft, setDraft, tr, graph }: PathFieldsProps & { graph: NativeRoutingGraph }) {
+function NamedPathMembers({ draft, setDraft, tr, graph, disabled }: PathFieldsProps & { graph: NativeRoutingGraph }) {
   const { t } = useTranslation()
   const members = draft.members ?? []
   const chains = graph.paths?.filter(path => path.section === 'chains') ?? []
@@ -103,11 +107,9 @@ function NamedPathMembers({ draft, setDraft, tr, graph }: PathFieldsProps & { gr
             <Button type="button" size="icon" variant="ghost" aria-label={t('delete') + ' ' + member}
               onClick={() => setDraft({ ...draft, members: members.filter(v => v !== member) })}><X /></Button>
           </li>)}</ol>
-          <select className={selectStyle} aria-label={tr('path_add')} value="" disabled={members.length >= 16}
-            onChange={e => setDraft({ ...draft, members: [...members, e.target.value] })}>
-            <option value="" disabled>{tr('path_add')}</option>
-            {candidates.map(name => <option key={name}>{name}</option>)}
-          </select>
+          <CoreEditorSelect label={tr('path_add')} hideLabel placeholder={tr('path_add')}
+            disabled={disabled || members.length >= 16 || candidates.length === 0} options={coreEditorOptions(candidates)}
+            onValueChange={value => setDraft({ ...draft, members: [...members, value] })} />
   </>
 }
 type DraftFormProps = {
@@ -124,7 +126,7 @@ function NamedPathDialog({ initial, graph, onStage, close }: DraftFormProps) {
   const [busy, setBusy] = useState(false)
   const remove = draft.operation === 'path_remove'
   const valid = validPathDraft(draft)
-  const fields = { draft, setDraft, tr }
+  const fields = { draft, setDraft, tr, disabled: busy }
   const probes = graph.paths?.filter(path => path.section === 'probes') ?? []
 
   async function submit() {

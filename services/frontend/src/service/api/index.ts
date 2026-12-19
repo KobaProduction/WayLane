@@ -316,26 +316,6 @@ export interface APIKeysResponse {
   total: number;
 }
 
-export type AWGDesiredInputAction = typeof AWGDesiredInputAction[keyof typeof AWGDesiredInputAction];
-
-
-export const AWGDesiredInputAction = {
-  deploy: 'deploy',
-  reconfigure: 'reconfigure',
-  stop: 'stop',
-} as const;
-
-export type AWGDesiredInputConfig = { [key: string]: unknown } | null;
-
-/**
- * Only the independently managed AmneziaWG 3.1 Core, not legacy RPC.
- */
-export interface AWGDesiredInput {
-  action: AWGDesiredInputAction;
-  config?: AWGDesiredInputConfig;
-  expected_generation?: number | null;
-}
-
 export interface CustomVariable {
   /** @maxLength 64 */
   key: string;
@@ -1519,35 +1499,27 @@ export interface Conflict {
 
 export type CoreCreateConfig = { [key: string]: unknown };
 
-export type CoreType = typeof CoreType[keyof typeof CoreType];
-
-
-export const CoreType = {
-  xray: 'xray',
-  wg: 'wg',
-  mtproto: 'mtproto',
-  singbox: 'singbox',
-} as const;
-
 export interface CoreCreate {
+  name?: string | null;
   config: CoreCreateConfig;
+  type?: NumericCoreEngine | null;
   exclude_inbound_tags?: unknown[] | null;
   fallbacks_inbound_tags?: unknown[] | null;
-  name?: string | null;
-  type?: CoreType | null;
+  expected_revision?: number | null;
 }
 
 export type CoreResponseConfig = { [key: string]: unknown };
 
 export interface CoreResponse {
+  name: string;
   config: CoreResponseConfig;
-  created_at: string;
+  type?: NumericCoreEngine | null;
   exclude_inbound_tags: string[];
   fallbacks_inbound_tags: string[];
   id: number;
-  name: string;
+  revision?: number;
   sort_order?: number;
-  type?: CoreType | null;
+  created_at: string;
 }
 
 export interface CoreResponseList {
@@ -1561,7 +1533,7 @@ export interface CoreResponseList {
 export interface CoreSimple {
   id: number;
   name: string;
-  type?: CoreType | null;
+  type?: NumericCoreEngine | null;
 }
 
 /**
@@ -2535,15 +2507,6 @@ export interface Unauthorized {
   detail?: string;
 }
 
-export interface WireGuardSubnetUsage {
-  capacity: number;
-  free: number;
-  free_ips: string[];
-  interface_tags: string[];
-  subnet: string;
-  used: number;
-}
-
 export interface WorkerHealth {
   error?: string | null;
   response_time_ms?: number | null;
@@ -2720,6 +2683,7 @@ restart_nodes: boolean;
 };
 
 export type GetAllCoresParams = {
+type?: NumericCoreEngine | null;
 ids?: number[] | null;
 offset?: number | null;
 limit?: number | null;
@@ -13060,185 +13024,7 @@ export const useApprove = <TError = ErrorType<HTTPValidationError>,
       return useMutation(getApproveMutationOptions(options), queryClient);
     }
 
-export const getGetDesiredAwgUrl = (nodeUuid: string,) => {
-
-
-
-
-  return `/api/node-registry/nodes/${nodeUuid}/awg`
-}
-
-/**
- * Never return the server private key or peer pre-shared keys.
- * @summary Get Desired Awg
- */
-export const getDesiredAwg = async (nodeUuid: string, options?: RequestInit): Promise<unknown> => {
-
-  return orvalFetcher<unknown>(getGetDesiredAwgUrl(nodeUuid),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getGetDesiredAwgQueryKey = (nodeUuid: string,) => {
-    return [
-    `/api/node-registry/nodes/${nodeUuid}/awg`
-    ] as const;
-    }
-
-
-export const getGetDesiredAwgQueryOptions = <TData = Awaited<ReturnType<typeof getDesiredAwg>>, TError = ErrorType<HTTPValidationError>>(nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDesiredAwg>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getGetDesiredAwgQueryKey(nodeUuid);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getDesiredAwg>>> = ({ signal }) => getDesiredAwg(nodeUuid, { signal, ...requestOptions });
-
-
-
-
-
-   return  { queryKey, queryFn, enabled: nodeUuid !== null && nodeUuid !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getDesiredAwg>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type GetDesiredAwgQueryResult = NonNullable<Awaited<ReturnType<typeof getDesiredAwg>>>
-export type GetDesiredAwgQueryError = ErrorType<HTTPValidationError>
-
-
-export function useGetDesiredAwg<TData = Awaited<ReturnType<typeof getDesiredAwg>>, TError = ErrorType<HTTPValidationError>>(
- nodeUuid: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDesiredAwg>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getDesiredAwg>>,
-          TError,
-          Awaited<ReturnType<typeof getDesiredAwg>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetDesiredAwg<TData = Awaited<ReturnType<typeof getDesiredAwg>>, TError = ErrorType<HTTPValidationError>>(
- nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDesiredAwg>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getDesiredAwg>>,
-          TError,
-          Awaited<ReturnType<typeof getDesiredAwg>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetDesiredAwg<TData = Awaited<ReturnType<typeof getDesiredAwg>>, TError = ErrorType<HTTPValidationError>>(
- nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDesiredAwg>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary Get Desired Awg
- */
-
-export function useGetDesiredAwg<TData = Awaited<ReturnType<typeof getDesiredAwg>>, TError = ErrorType<HTTPValidationError>>(
- nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDesiredAwg>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getGetDesiredAwgQueryOptions(nodeUuid,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
-export const getSetDesiredAwgUrl = (nodeUuid: string,) => {
-
-
-
-
-  return `/api/node-registry/nodes/${nodeUuid}/awg`
-}
-
-/**
- * Capability-gated AWG desired generation independent from Xray.
- *
- * Until a Node has explicitly been enabled/accepted for AWG and advertises
- * awg.protobuf.binary, the API always rejects mutations with 409.
- * @summary Set Desired Awg
- */
-export const setDesiredAwg = async (nodeUuid: string,
-    aWGDesiredInput: AWGDesiredInput, options?: RequestInit): Promise<unknown> => {
-
-  return orvalFetcher<unknown>(getSetDesiredAwgUrl(nodeUuid),
-  {
-    ...options,
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(aWGDesiredInput)
-  }
-);}
-
-
-
-
-
-export const getSetDesiredAwgMutationOptions = <TError = ErrorType<HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setDesiredAwg>>, TError,{nodeUuid: string;data: BodyType<AWGDesiredInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof setDesiredAwg>>, TError,{nodeUuid: string;data: BodyType<AWGDesiredInput>}, TContext> => {
-
-const mutationKey = ['setDesiredAwg'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setDesiredAwg>>, {nodeUuid: string;data: BodyType<AWGDesiredInput>}> = (props) => {
-          const {nodeUuid,data} = props ?? {};
-
-          return  setDesiredAwg(nodeUuid,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type SetDesiredAwgMutationResult = NonNullable<Awaited<ReturnType<typeof setDesiredAwg>>>
-    export type SetDesiredAwgMutationBody = BodyType<AWGDesiredInput>
-    export type SetDesiredAwgMutationError = ErrorType<HTTPValidationError>
-
-    /**
- * @summary Set Desired Awg
- */
-export const useSetDesiredAwg = <TError = ErrorType<HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setDesiredAwg>>, TError,{nodeUuid: string;data: BodyType<AWGDesiredInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof setDesiredAwg>>,
-        TError,
-        {nodeUuid: string;data: BodyType<AWGDesiredInput>},
-        TContext
-      > => {
-      return useMutation(getSetDesiredAwgMutationOptions(options), queryClient);
-    }
-
-export const getListNodeControlEventsUrl = (nodeUuid: string,
+                export const getListNodeControlEventsUrl = (nodeUuid: string,
     params?: ListNodeControlEventsParams,) => {
   const normalizedParams = new URLSearchParams();
 
@@ -18895,108 +18681,6 @@ export const useRotateWebhookToken = <TError = ErrorType<HTTPValidationError>,
       return useMutation(getRotateWebhookTokenMutationOptions(options), queryClient);
     }
 
-export const getGetWireguardSubnetsUrl = () => {
-
-
-
-
-  return `/api/wireguard/subnets`
-}
-
-/**
- * Per-subnet WireGuard address usage: capacity, used/free counts and the first free IPs.
- * @summary Get Wireguard Subnets
- */
-export const getWireguardSubnets = async ( options?: RequestInit): Promise<WireGuardSubnetUsage[]> => {
-
-  return orvalFetcher<WireGuardSubnetUsage[]>(getGetWireguardSubnetsUrl(),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getGetWireguardSubnetsQueryKey = () => {
-    return [
-    `/api/wireguard/subnets`
-    ] as const;
-    }
-
-
-export const getGetWireguardSubnetsQueryOptions = <TData = Awaited<ReturnType<typeof getWireguardSubnets>>, TError = ErrorType<Unauthorized>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWireguardSubnets>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getGetWireguardSubnetsQueryKey();
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getWireguardSubnets>>> = ({ signal }) => getWireguardSubnets({ signal, ...requestOptions });
-
-
-
-
-
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWireguardSubnets>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type GetWireguardSubnetsQueryResult = NonNullable<Awaited<ReturnType<typeof getWireguardSubnets>>>
-export type GetWireguardSubnetsQueryError = ErrorType<Unauthorized>
-
-
-export function useGetWireguardSubnets<TData = Awaited<ReturnType<typeof getWireguardSubnets>>, TError = ErrorType<Unauthorized>>(
-  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWireguardSubnets>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getWireguardSubnets>>,
-          TError,
-          Awaited<ReturnType<typeof getWireguardSubnets>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetWireguardSubnets<TData = Awaited<ReturnType<typeof getWireguardSubnets>>, TError = ErrorType<Unauthorized>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWireguardSubnets>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getWireguardSubnets>>,
-          TError,
-          Awaited<ReturnType<typeof getWireguardSubnets>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetWireguardSubnets<TData = Awaited<ReturnType<typeof getWireguardSubnets>>, TError = ErrorType<Unauthorized>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWireguardSubnets>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary Get Wireguard Subnets
- */
-
-export function useGetWireguardSubnets<TData = Awaited<ReturnType<typeof getWireguardSubnets>>, TError = ErrorType<Unauthorized>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWireguardSubnets>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getGetWireguardSubnetsQueryOptions(options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
 export const getGetWorkersHealthUrl = () => {
 
 
@@ -19897,6 +19581,256 @@ export function useUserSubscriptionWithClientType<TData = Awaited<ReturnType<typ
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getUserSubscriptionWithClientTypeQueryOptions(token,clientType,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export type GetLegacyCoreMetadataParams = {
+/**
+ * @minimum 0
+ */
+offset?: number;
+/**
+ * @minimum 1
+ * @maximum 200
+ */
+limit?: number;
+};
+
+export const getGetLegacyCoreMetadataUrl = (params?: GetLegacyCoreMetadataParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/cores/legacy?${stringifiedParams}` : `/api/cores/legacy`
+}
+
+/**
+ * @summary Get Legacy Core Metadata
+ */
+export const getLegacyCoreMetadata = async (params?: GetLegacyCoreMetadataParams, options?: RequestInit): Promise<ArchivedCoresResponse> => {
+
+  return orvalFetcher<ArchivedCoresResponse>(getGetLegacyCoreMetadataUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+export const getGetLegacyCoreMetadataQueryKey = (params?: GetLegacyCoreMetadataParams,) => {
+    return [
+    `/api/cores/legacy`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+export const getGetLegacyCoreMetadataQueryOptions = <TData = Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(params?: GetLegacyCoreMetadataParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetLegacyCoreMetadataQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getLegacyCoreMetadata>>> = ({ signal }) => getLegacyCoreMetadata(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetLegacyCoreMetadataQueryResult = NonNullable<Awaited<ReturnType<typeof getLegacyCoreMetadata>>>
+
+export type GetLegacyCoreMetadataQueryError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+export function useGetLegacyCoreMetadata<TData = Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ params: undefined |  GetLegacyCoreMetadataParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getLegacyCoreMetadata>>,
+          TError,
+          Awaited<ReturnType<typeof getLegacyCoreMetadata>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useGetLegacyCoreMetadata<TData = Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ params?: GetLegacyCoreMetadataParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getLegacyCoreMetadata>>,
+          TError,
+          Awaited<ReturnType<typeof getLegacyCoreMetadata>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useGetLegacyCoreMetadata<TData = Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ params?: GetLegacyCoreMetadataParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+/**
+ * @summary Get Legacy Core Metadata
+ */
+
+export function useGetLegacyCoreMetadata<TData = Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ params?: GetLegacyCoreMetadataParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetLegacyCoreMetadataQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export type ArchivedCoreEngine = typeof ArchivedCoreEngine[keyof typeof ArchivedCoreEngine];
+
+export const ArchivedCoreEngine = {
+  wg: 'wg',
+  singbox: 'singbox',
+  mtproto: 'mtproto',
+} as const;
+
+export interface ArchivedCoreMetadata {
+  id: number;
+  name: string;
+  type: ArchivedCoreEngine;
+}
+
+export interface ArchivedCoresResponse {
+  cores: ArchivedCoreMetadata[];
+  total: number;
+}
+
+export type NumericCoreEngine = 'xray';
+
+export type NodeRegistrationViewMachineMetrics = { [key: string]: unknown } | null;
+
+export type NodeRegistrationViewConnectionMode = typeof NodeRegistrationViewConnectionMode[keyof typeof NodeRegistrationViewConnectionMode];
+
+export const NodeRegistrationViewConnectionMode = {
+  classic: 'classic',
+  discovery: 'discovery',
+} as const;
+
+export interface NodeRegistrationView {
+  node_uuid: string;
+  display_name: string;
+  status: string;
+  node_version: string;
+  node_image: string | null;
+  last_seen_at: string | null;
+  observed_ip: string | null;
+  reported_ipv4: string | null;
+  reported_ipv6: string | null;
+  capabilities: string[];
+  machine_metrics: NodeRegistrationViewMachineMetrics;
+  connection_mode: NodeRegistrationViewConnectionMode;
+}
+
+export const getGetRegistrationUrl = (nodeUuid: string,) => {
+
+
+
+
+  return `/api/node-registry/nodes/${nodeUuid}`
+}
+
+/**
+ * @summary Get Registration
+ */
+export const getRegistration = async (nodeUuid: string, options?: RequestInit): Promise<NodeRegistrationView> => {
+
+  return orvalFetcher<NodeRegistrationView>(getGetRegistrationUrl(nodeUuid),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+export const getGetRegistrationQueryKey = (nodeUuid: string,) => {
+    return [
+    `/api/node-registry/nodes/${nodeUuid}`
+    ] as const;
+    }
+
+export const getGetRegistrationQueryOptions = <TData = Awaited<ReturnType<typeof getRegistration>>, TError = ErrorType<HTTPValidationError>>(nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRegistration>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetRegistrationQueryKey(nodeUuid);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getRegistration>>> = ({ signal }) => getRegistration(nodeUuid, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: nodeUuid !== null && nodeUuid !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getRegistration>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetRegistrationQueryResult = NonNullable<Awaited<ReturnType<typeof getRegistration>>>
+
+export type GetRegistrationQueryError = ErrorType<HTTPValidationError>
+
+export function useGetRegistration<TData = Awaited<ReturnType<typeof getRegistration>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRegistration>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getRegistration>>,
+          TError,
+          Awaited<ReturnType<typeof getRegistration>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useGetRegistration<TData = Awaited<ReturnType<typeof getRegistration>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRegistration>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getRegistration>>,
+          TError,
+          Awaited<ReturnType<typeof getRegistration>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useGetRegistration<TData = Awaited<ReturnType<typeof getRegistration>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRegistration>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+/**
+ * @summary Get Registration
+ */
+
+export function useGetRegistration<TData = Awaited<ReturnType<typeof getRegistration>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRegistration>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetRegistrationQueryOptions(nodeUuid,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

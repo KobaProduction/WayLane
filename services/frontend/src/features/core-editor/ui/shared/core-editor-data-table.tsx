@@ -4,6 +4,7 @@ import { ListGeneratorGrid } from '@/shared/ui/list-generator-grid'
 import { BulkActionsBar } from '@/shared/ui/bulk-actions-bar'
 import { BulkActionAlertDialog } from '@/shared/ui/bulk-action-alert-dialog'
 import { Card } from '@/shared/ui/card'
+import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Skeleton } from '@/shared/ui/skeleton'
 import useDirDetection from '@/shared/lib/use-dir-detection'
@@ -341,9 +342,8 @@ function EditorTableToolbar({ searchQuery, setSearchQuery, searchPlaceholder, to
           aria-label={t('search')}
         />
         {searchQuery ? (
-          <button type="button" aria-label={t('clear')} onClick={clearSearch} className={cn('text-muted-foreground hover:text-foreground absolute top-1/2 -translate-y-1/2', dir === 'rtl' ? 'left-1.5' : 'right-1.5')}>
-            <X className="h-4 w-4" />
-          </button>
+          <Button type="button" size="icon" variant="ghost" aria-label={t('clear')} onClick={clearSearch}
+            className="absolute end-1 top-1/2 -translate-y-1/2 text-muted-foreground"><X aria-hidden="true" /></Button>
         ) : null}
       </div>
       <div className="flex shrink-0 items-center justify-end gap-2 sm:justify-start">

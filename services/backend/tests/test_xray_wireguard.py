@@ -5,7 +5,6 @@ from types import SimpleNamespace
 import pytest
 
 from app.core_runtime.adapters.keypair import generate_wireguard_keypair
-from app.core_runtime.adapters.wireguard import WireGuardConfig
 from app.core_runtime.adapters.xray import XRayConfig
 from app.db.crud.wireguard import wg_core_interfaces, wg_core_tags, wg_namespaces
 from app.models.core import CoreType
@@ -257,7 +256,7 @@ def test_xray_wireguard_preserves_finalmask_and_base64_reserved():
     assert dict(parsed) == config
 
 
-def test_kernel_and_xray_namespaces_share_identical_cidrs_and_reserve_both_servers():
+def test_retired_wireguard_grants_no_tags_and_reserves_its_historical_server():
     secret, _ = generate_wireguard_keypair()
     kernel = SimpleNamespace(
         type=CoreType.wg,
@@ -268,13 +267,17 @@ def test_kernel_and_xray_namespaces_share_identical_cidrs_and_reserve_both_serve
             "listen_port": 51820,
         },
     )
-    before = WireGuardConfig(kernel.config).to_json()
+    from app.db.crud.wireguard import RetiredWireGuard
+
+    before = deepcopy(kernel.config)
     xray = SimpleNamespace(
         type=CoreType.xray, config=xray_config(secret), exclude_inbound_tags=[], fallbacks_inbound_tags=[]
     )
     namespaces = wg_namespaces([kernel, xray])
-    assert namespaces["10.90.0.0/24"].tags == {"kernel-wg", "xray-wg"}
+    archive = RetiredWireGuard(("10.90.0.5/24",))
+    namespaces = archive.exclude_server_offsets(namespaces)
+    assert namespaces["10.90.0.0/24"].tags == {"xray-wg"}
     assert namespaces["10.90.0.0/24"].reserved == {0, 1, 5, 255}
     assert namespaces["fd90::/64"].tags == {"xray-wg"}
-    assert wg_core_tags([kernel, xray]) == {"kernel-wg", "xray-wg"}
-    assert WireGuardConfig(kernel.config).to_json() == before
+    assert wg_core_tags([kernel, xray]) == {"xray-wg"}
+    assert kernel.config == before

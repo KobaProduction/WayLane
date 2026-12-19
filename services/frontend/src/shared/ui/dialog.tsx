@@ -5,6 +5,8 @@ import { X } from 'lucide-react'
 import { cn } from '@/shared/lib/utils'
 import useDirDetection from '@/shared/lib/use-dir-detection'
 import { useTranslation } from 'react-i18next'
+import { Button } from './button'
+import { modalChrome } from './modal-chrome'
 
 const Dialog = DialogPrimitive.Root
 
@@ -17,7 +19,7 @@ const DialogClose = DialogPrimitive.Close
 const DialogOverlay = React.forwardRef<React.ElementRef<typeof DialogPrimitive.Overlay>, React.ComponentPropsWithoutRef<typeof DialogPrimitive.Overlay>>(({ className, ...props }, ref) => (
   <DialogPrimitive.Overlay
     ref={ref}
-    className={cn('data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed inset-0 z-50 bg-black/50 backdrop-blur-sm', className)}
+    className={cn(modalChrome.overlay, 'bg-black/50 backdrop-blur-sm', className)}
     {...props}
   />
 ))
@@ -35,22 +37,19 @@ const DialogContent = React.forwardRef<
       <DialogPrimitive.Content
         ref={ref}
         className={cn(
-          'bg-background data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 fixed top-[50%] left-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border p-6 shadow-lg duration-200 outline-none sm:rounded-lg',
+          modalChrome.content, 'outline-none',
           className,
         )}
         {...props}
       >
         {children}
         {showCloseButton && (
-          <DialogPrimitive.Close
-            className={cn(
-              'absolute',
-              dir === 'rtl' ? 'left-6' : 'right-6',
-              'focus:ring-ring data-[state=open]:bg-accent data-[state=open]:text-muted-foreground top-6 cursor-pointer rounded-sm opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:outline-none disabled:pointer-events-none',
-            )}
-          >
-            <X className="h-4 w-4" />
-            <span className="sr-only">{t('subscriptionAccess.ui.close', { defaultValue: 'Close' })}</span>
+          <DialogPrimitive.Close asChild>
+            <Button type="button" variant="ghost" size="icon" dir={dir}
+              className={cn('absolute top-6 -mt-1.5', dir === 'rtl' ? 'left-6 -ml-1.5' : 'right-6 -mr-1.5')}
+              aria-label={t('subscriptionAccess.ui.close', { defaultValue: 'Close' })}>
+              <X aria-hidden="true" />
+            </Button>
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Content>
@@ -61,20 +60,20 @@ DialogContent.displayName = DialogPrimitive.Content.displayName
 
 const DialogHeader = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => {
   const dir = useDirDetection()
-  return <div dir={dir} className={cn('flex flex-col gap-1.5 pt-1', dir === 'rtl' ? 'pl-10 text-right' : 'pr-10 text-left', className)} {...props} />
+  return <div dir={dir} className={cn(modalChrome.header, dir === 'rtl' ? 'pl-10 text-right' : 'pr-10 text-left', className)} {...props} />
 }
 DialogHeader.displayName = 'DialogHeader'
 
-const DialogFooter = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => <div className={cn('flex flex-col-reverse gap-2 sm:flex-row sm:justify-end', className)} {...props} />
+const DialogFooter = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => <div className={cn(modalChrome.footer, className)} {...props} />
 DialogFooter.displayName = 'DialogFooter'
 
 const DialogTitle = React.forwardRef<React.ElementRef<typeof DialogPrimitive.Title>, React.ComponentPropsWithoutRef<typeof DialogPrimitive.Title>>(({ className, ...props }, ref) => (
-  <DialogPrimitive.Title ref={ref} className={cn('text-lg leading-tight font-semibold tracking-tight', className)} {...props} />
+  <DialogPrimitive.Title ref={ref} className={cn(modalChrome.title, className)} {...props} />
 ))
 DialogTitle.displayName = DialogPrimitive.Title.displayName
 
 const DialogDescription = React.forwardRef<React.ElementRef<typeof DialogPrimitive.Description>, React.ComponentPropsWithoutRef<typeof DialogPrimitive.Description>>(({ className, ...props }, ref) => (
-  <DialogPrimitive.Description ref={ref} className={cn('text-muted-foreground text-sm', className)} {...props} />
+  <DialogPrimitive.Description ref={ref} className={cn(modalChrome.description, className)} {...props} />
 ))
 DialogDescription.displayName = DialogPrimitive.Description.displayName
 

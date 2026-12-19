@@ -1,4 +1,4 @@
-import { findUnknownApiServices, getSelectedOptional, setOptionalService, type CoreBackendType } from '@/entities/core-config'
+import { findUnknownApiServices, getSelectedOptional, setOptionalService } from '@/entities/core-config'
 import { debounce } from 'es-toolkit'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
@@ -61,10 +61,7 @@ function useDocumentValidation(form: CoreForm) {
   return { validation, setValidation, validateJsonContent, handleEditorValidation, handleAceEditorChange }
 }
 
-function derivedApiServices(isXrayBackend: boolean, watchedConfig: string) {
-    if (!isXrayBackend) {
-      return { selectedApiServices: [], unknownApiServices: [] }
-    }
+function derivedApiServices(watchedConfig: string) {
     let parsed: unknown = null
     try {
       parsed = JSON.parse(watchedConfig || '{}')
@@ -84,8 +81,8 @@ function readPlainConfig(value: string) {
   } catch { return null }
 }
 
-function useXrayServices(form: CoreForm, isXrayBackend: boolean, watchedConfig: string, validateJsonContent: ReturnType<typeof createJsonValidator>) {
-  const services = useMemo(() => derivedApiServices(isXrayBackend, watchedConfig), [isXrayBackend, watchedConfig])
+function useXrayServices(form: CoreForm, watchedConfig: string, validateJsonContent: ReturnType<typeof createJsonValidator>) {
+  const services = useMemo(() => derivedApiServices(watchedConfig), [watchedConfig])
   const handleToggleApiService = useCallback((service: string, enabled: boolean) => {
     const config = readPlainConfig(form.getValues('config'))
     if (!config) return
@@ -96,39 +93,32 @@ function useXrayServices(form: CoreForm, isXrayBackend: boolean, watchedConfig: 
   return { ...services, handleToggleApiService }
 }
 
-function inboundTagsInDocument(value: string, backendType: CoreBackendType): string[] {
+function inboundTagsInDocument(value: string): string[] {
   try {
     const document = JSON.parse(value)
-    if (backendType === 'wg') {
-      const name = typeof document.interface_name === 'string' ? document.interface_name.trim() : ''
-      return name ? [name] : []
-    }
     if (!Array.isArray(document.inbounds)) return []
     return document.inbounds.filter((inbound: any) => typeof inbound.tag === 'string' && inbound.tag.trim() !== '').map((inbound: any) => inbound.tag)
   } catch { return [] }
 }
 
-function useCoreInboundTags(form: CoreForm, watchedConfig: string, backendType: CoreBackendType) {
+function useCoreInboundTags(form: CoreForm, watchedConfig: string) {
   const [inboundTags, setInboundTags] = useState<string[]>([])
   const debouncedConfigChange = useMemo(() => debounce((value: string) => {
-    const type = (form.getValues('type') ?? 'xray') as CoreBackendType
-    setInboundTags(inboundTagsInDocument(value, type))
+    setInboundTags(inboundTagsInDocument(value))
   }, 300), [form])
   useEffect(() => {
     const value = form.getValues().config
     if (value) debouncedConfigChange(value)
-  }, [watchedConfig, backendType, debouncedConfigChange, form])
+  }, [watchedConfig, debouncedConfigChange, form])
   return { inboundTags, debouncedConfigChange }
 }
 
 export function useCoreDocument(form: CoreForm) {
-  const backendType = (form.watch('type') ?? 'xray') as CoreBackendType
-  const isXrayBackend = backendType !== 'wg'
   const watchedConfig = form.watch('config')
   const validation = useDocumentValidation(form)
-  const api = useXrayServices(form, isXrayBackend, watchedConfig, validation.validateJsonContent)
-  const tags = useCoreInboundTags(form, watchedConfig, backendType)
-  return { backendType, isXrayBackend, ...validation, ...api, ...tags }
+  const api = useXrayServices(form, watchedConfig, validation.validateJsonContent)
+  const tags = useCoreInboundTags(form, watchedConfig)
+  return { ...validation, ...api, ...tags }
 }
 
 export type CoreDocument = ReturnType<typeof useCoreDocument>

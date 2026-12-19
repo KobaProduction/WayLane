@@ -159,9 +159,6 @@ func controlTelemetryPayload(state string) (map[string]any, error) {
 		}
 		cancel()
 	}
-	if awgDriverSupported() {
-		capabilities = append(capabilities, "awg.protobuf.binary", "awg.peer.endpoint.v1")
-	}
 	if blazeDriverSupported() {
 		capabilities = append(capabilities, blazeCapability, blazeManagementCapability, blazeAccessCapability, blazeProfileCapability, blazeReleaseSelectionCapability, blazeNativeCapability, blazeDocumentCapability, blazeSwapCapability)
 	}
@@ -182,19 +179,16 @@ func runControlStream(ctx context.Context, stream binaryStream, ident identity, 
 	drivers := map[string]coreDriver{
 		"xray/default": &xrayCoreDriver{socket: socket, stateDir: state},
 	}
-	// Driver availability depends on the supported image platform, not the
-	// Panel environment. Only an explicit desired command starts an AWG core.
-	if awgDriverSupported() {
-		drivers["awg/default"] = awgCoreDriver{engine: newAWGChildRuntime(state, socket), stateDir: state}
-	}
+	// BlazeCore availability depends on the supported image platform, not
+	// the Panel environment. Registration never starts a child.
 	if blazeDriverSupported() {
 		drivers[blazeCoreID] = &blazeCoreDriver{engine: newBlazeRuntime(state, socket), stateDir: state}
 	}
 	return runControlStreamDrivers(ctx, stream, ident, state, drivers)
 }
 
-// Only registered core drivers may receive desired-state updates. This keeps
-// AmneziaWG management independent from the Xray state lifecycle.
+// Only registered core drivers may receive desired-state updates; each
+// driver owns its independent lifecycle and state.
 func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident identity, state string, drivers map[string]coreDriver) error {
 	defer stream.Close()
 	hello, err := newControlMessage(ident.UUID, "hello", "", 0, nil)

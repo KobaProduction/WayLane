@@ -110,13 +110,13 @@ function useToggleGroup(t: Text, canUpdateGroups: boolean) {
   }
 }
 
-function useGroupQuery() {
+function useGroupQuery(enabled: boolean) {
   const { search: searchQuery, debouncedSearch, setSearch } = useDebouncedSearch()
   const [offset, setOffset] = useState(0)
   const [viewMode, setViewMode] = usePersistedViewMode('view-mode:groups')
   const limit = 20
   const params = { offset, limit, search: debouncedSearch || undefined }
-  const query = useGetAllGroups(params)
+  const query = useGetAllGroups(params, { query: { enabled } })
   const groupsData = query.isSuccess ? query.data : undefined
   const filteredGroups = groupsData?.groups
   const isCurrentlyLoading = query.isPending
@@ -141,10 +141,10 @@ function useGroupBulk(t: Text, groups: GroupResponse[], rights: ReturnType<typeo
     enableEligibleCount: eligibleCounts.enable, disableEligibleCount: eligibleCounts.disable }
 }
 
-export function useGroupCatalog(onOpenChange: (open: boolean) => void) {
+export function useGroupCatalog(onOpenChange: (open: boolean) => void, catalogOpen: boolean) {
   const { t } = useTranslation()
   const rights = useGroupPermissions()
-  const { groupsData, ...list } = useGroupQuery()
+  const { groupsData, ...list } = useGroupQuery(catalogOpen)
   return {
     ...rights, ...list, ...useGroupForm(onOpenChange, rights.canUpdateGroups),
     ...useGroupBulk(t, groupsData?.groups ?? [], rights), handleToggleStatus: useToggleGroup(t, rights.canUpdateGroups),

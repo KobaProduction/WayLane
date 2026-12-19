@@ -20,7 +20,7 @@ _EVENTS = {
     "node.wss": {"outcome": frozenset({"connected", "disconnected", "rejected", "protocol_error", "publisher_error"})},
     "node.heartbeat": {"stats_readonly": bool, "xray_supported": bool},
     "node.xray.state": {"desired_generation": int, "applied_generation": int, "runtime_status": _STATES},
-    "node.core.result": {"core": frozenset({"xray", "awg"}), "generation": int,
+    "node.core.result": {"core": frozenset({"xray"}), "generation": int,
                          "outcome": frozenset({"running", "stopped", "error", "requires_restart", "stale"})},
     "node.xray.delivery": {"generation": int, "outcome": frozenset({"queued", "prepare_failed"})},
     "node.xray.usage": {"updated": int, "ignored": int, "billing": bool,

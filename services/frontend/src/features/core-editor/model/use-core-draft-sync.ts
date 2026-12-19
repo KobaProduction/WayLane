@@ -36,8 +36,7 @@ function useDebouncedMonacoApply(monacoJson: string, monacoDirty: boolean, rawSe
 }
 
 function structuredDraftSignature(state: ReturnType<typeof useCoreEditorStore.getState>): string {
-  if (state.kind === 'wg') return JSON.stringify(state.wgDraft)
-  return state.kind === 'xray' && state.xrayProfile ? JSON.stringify(state.xrayProfile) : ''
+  return state.xrayProfile ? JSON.stringify(state.xrayProfile) : ''
 }
 
 function useDebouncedMonacoSync(debounceMs: number): void {

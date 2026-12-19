@@ -13,11 +13,12 @@ from app.db import AsyncSession, get_db
 from app.db.crud.core import get_unsupported_core_metadata
 from app.models.admin import AdminDetails
 from app.models.core import (
+    ArchivedCoreMetadata,
+    ArchivedCoresResponse,
     BulkCoreSelection,
     CoreCreate,
     CoreResponse,
     CoreResponseList,
-    CoreSimple,
     CoresSimpleResponse,
     RemoveCoresResponse,
 )
@@ -137,7 +138,7 @@ async def get_cores_simple(
     return await core_operator.get_cores_simple(db=db, query=query)
 
 
-@router.get("s/legacy", response_model=CoresSimpleResponse)
+@router.get("s/legacy", response_model=ArchivedCoresResponse)
 async def get_legacy_core_metadata(
     offset: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=200),
@@ -145,8 +146,8 @@ async def get_legacy_core_metadata(
     db: AsyncSession = Depends(get_db),
 ):
     rows, count = await get_unsupported_core_metadata(db, offset, limit)
-    return CoresSimpleResponse(cores=[CoreSimple(id=identifier, name=name, type=kind) for identifier, name, kind in rows],
-                               total=count)
+    return ArchivedCoresResponse(cores=[ArchivedCoreMetadata(id=identifier, name=name, type=kind)
+                                        for identifier, name, kind in rows], total=count)
 
 
 @router.get("s/history/{engine}/{identifier}")

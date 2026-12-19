@@ -1,12 +1,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { coreConfigFormSchema } from '@/entities/core-config'
 import { coreWriteBody } from './core-write-body'
 
-test('editor save keeps Xray inbound tags but excludes them from WireGuard payloads', () => {
-  const values = { name: ' Example ', config: '{}', fallback_id: ['fb'], excluded_inbound_ids: ['skip'], restart_nodes: true }
+const form = { name: ' Example ', config: '{}', fallback_id: ['fb'], excluded_inbound_ids: ['skip'] }
+test('numeric saves keep Xray inbound tags and the form rejects standalone engines', () => {
+  const values = coreConfigFormSchema.parse({ ...form, type: 'xray' })
   const doc = { inbounds: [] }
-  const xray = coreWriteBody({ ...values, type: 'xray' }, doc)
-  const wg = coreWriteBody({ ...values, type: 'wg' }, doc)
-  assert.deepEqual(xray, { name: 'Example', type: 'xray', config: doc, fallbacks_inbound_tags: ['fb'], exclude_inbound_tags: ['skip'] })
-  assert.deepEqual(wg, { name: 'Example', type: 'wg', config: doc, fallbacks_inbound_tags: [], exclude_inbound_tags: [] })
+  assert.deepEqual(coreWriteBody(values, doc), { name: 'Example', type: 'xray', config: doc,
+    fallbacks_inbound_tags: ['fb'], exclude_inbound_tags: ['skip'] })
+  for (const type of ['wg', 'singbox', 'mtproto']) {
+    assert.equal(coreConfigFormSchema.safeParse({ ...form, type }).success, false)
+  }
 })

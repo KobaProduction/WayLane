@@ -3,7 +3,7 @@ import { useAdmin } from '@/entities/administrator'
 import type { NodeRegistration } from '@/entities/node'
 import {
   CoreVersionSelection, hasEarlierMeasuredXrayVersion, isXrayInstallPending, runningXrayGeneration, selectableOfficialRelease, useCoreVersionCatalog,
-  useXrayVersionInstall, versionOptions, type CoreInstallStatus, type OfficialCoreCatalog, type XrayInstallChoice,
+  useXrayVersionInstall, versionOptions, type CoreConfigurationEvidence, type CoreInstallStatus, type OfficialCoreCatalog, type XrayInstallChoice,
 } from '@/features/manage-core-versions'
 
 type View = ReturnType<typeof useXrayVersionInstall>
@@ -37,7 +37,17 @@ function xrayStatus(view: View): CoreInstallStatus | null {
   return null
 }
 
-export function XrayVersionSelection({ node, canManage }: { node: NodeRegistration; canManage: boolean }) {
+function xrayConfiguration(view: View): CoreConfigurationEvidence {
+  const { runtime, loading, failed } = view.read
+  if (loading) return { status: 'loading' }
+  if (failed || !runtime || !runningXrayGeneration(runtime) || runtime.source_core_id === undefined) return { status: 'unavailable' }
+  if (runtime.source_core_id === null) return { status: 'onNode' }
+  return { status: 'assigned', id: String(runtime.source_core_id) }
+}
+
+type Props = { node: NodeRegistration; canManage: boolean; configurationHref?: string }
+
+export function XrayVersionSelection({ node, canManage, configurationHref }: Props) {
   const { admin } = useAdmin()
   const [selected, select] = useState('')
   const nodeUuid = node.node_uuid
@@ -49,6 +59,7 @@ export function XrayVersionSelection({ node, canManage }: { node: NodeRegistrati
   const choice = xrayChoice(view, selection)
   const versions = versionOptions(catalog.value, row => supported && (!view.evidence?.current || view.evidence.version !== row.version))
   return <CoreVersionSelection status={catalog.status} nightly={catalog.value?.channels.nightly} versions={versions} selected={selected} select={select}
+    configuration={xrayConfiguration(view)} configurationHref={canManage && supported ? configurationHref : undefined}
     evidence={view.evidence} installStatus={xrayStatus(view)} busy={view.busy} canInstall={canManage}
     install={choice && supported ? () => view.install(choice) : null}
     refresh={() => { void catalog.refresh(); void view.refresh() }} />

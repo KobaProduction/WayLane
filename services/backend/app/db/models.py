@@ -943,8 +943,8 @@ Index("ix_node_agent_events_node_created",
       node_agent_events.c.node_uuid, node_agent_events.c.created_at)
 
 
-# Independent desired generation and status for AWG; do not reuse Xray state.
-# AWG cores are queued only for explicitly capability-advertising DEV Nodes.
+# Retired standalone AWG journal, retained for historical inventories and rollbacks.
+# Do not replay or reconcile these rows through the active control plane.
 node_agent_awg_desired = Table(
     "node_agent_awg_desired", Base.metadata,
     Column("node_uuid", String(36),

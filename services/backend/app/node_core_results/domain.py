@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 from typing import Literal
 
-Core = Literal["xray", "awg", "blazecore"]
+Core = Literal["xray", "blazecore"]
 
 
 @dataclass(frozen=True, slots=True)

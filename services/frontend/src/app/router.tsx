@@ -3,11 +3,13 @@ import { useAdmin } from '@/entities/administrator'
 import { getCurrentAdmin, getGetCurrentAdminQueryKey, type AdminDetails } from '@/shared/api/generated'
 import { queryClient } from '@/shared/lib/query-client'
 import { hasPermission } from '@/entities/administrator'
-import { createHashRouter, Navigate, redirect, type LoaderFunctionArgs, type RouteObject } from 'react-router'
+import { createHashRouter, Navigate, redirect, useLocation, type LoaderFunctionArgs, type RouteObject } from 'react-router'
 import { LoadingSpinner } from '@/shared/ui/loading-spinner'
 import { RouteErrorPage } from '@/app/routing/error-page'
 import { TabbedRouteSuspenseFallback } from '@/app/routing/tabbed-route-suspense-fallback'
 import { lazyWithChunkRecovery } from './browser/chunk-recovery'
+import { archiveSettingsPath, statisticsLandingPath, statisticsSections } from './routing/statistics-paths'
+import { canonicalCoreConfigurationPath, coreConfigurationsRoot } from './routing/core-configuration-path'
 import { isAuthenticationError } from '@/shared/lib/error-utils'
 // Replace direct imports with lazy imports for route-level components
 const CoresLayout = lazyWithChunkRecovery(() => import('@/pages/cores-layout'))
@@ -31,7 +33,6 @@ const NodeLogs = lazyWithChunkRecovery(() => import('@/pages/node-logs'))
 const NodeTokens = lazyWithChunkRecovery(() => import('@/pages/node-tokens'))
 const NodeRegistries = lazyWithChunkRecovery(() => import('@/pages/node-registries'))
 const XrayPresets = lazyWithChunkRecovery(() => import('@/pages/node-presets'))
-const NodeWireGuard = lazyWithChunkRecovery(() => import('@/pages/node-wireguard'))
 const Settings = lazyWithChunkRecovery(() => import('@/pages/settings'))
 const CleanupSettings = lazyWithChunkRecovery(() => import('@/pages/settings-cleanup'))
 const GeneralSettings = lazyWithChunkRecovery(() => import('@/pages/settings-general'))
@@ -39,6 +40,8 @@ const TrafficAccounting = lazyWithChunkRecovery(() => import('@/pages/settings-t
 const SubscriptionAccess = lazyWithChunkRecovery(() => import('@/pages/subscription-access'))
 const WebhookSettings = lazyWithChunkRecovery(() => import('@/pages/settings-webhook'))
 const Statistics = lazyWithChunkRecovery(() => import('@/pages/statistics'))
+const ArchivePreferences = lazyWithChunkRecovery(() => import('@/pages/statistics')
+  .then(module => ({ default: module.ArchivePreferencesPage })))
 const TemplatesLayout = lazyWithChunkRecovery(() => import('@/pages/templates'))
 const SubscriptionTemplates = lazyWithChunkRecovery(() => import('@/pages/subscription-templates'))
 const ClientTemplates = lazyWithChunkRecovery(() => import('@/pages/client-templates'))
@@ -53,6 +56,18 @@ function SettingsIndex() {
   const defaultPath = canSeeGeneral ? '/settings/general' : '/settings/theme'
 
   return <Navigate to={defaultPath} replace />
+}
+
+function StatisticsEntry() {
+  const { admin } = useAdmin()
+  const destination = statisticsLandingPath(admin)
+  if (!destination) return <Navigate to="/settings/theme" replace />
+  return <Navigate to={destination} replace />
+}
+
+function OldCoreConfigurationsBookmark() {
+  const { pathname, search, hash } = useLocation()
+  return <Navigate to={{ pathname: canonicalCoreConfigurationPath(pathname), search, hash }} replace />
 }
 
 function TemplatesIndex() {
@@ -107,7 +122,12 @@ export const router = createHashRouter([
       },
       {
         path: '/statistics',
-        element: withRouteSuspense(<Statistics />),
+        element: <StatisticsEntry />,
+      },
+      ...statisticsSections.map(section => ({ path: section.path, element: withRouteSuspense(<Statistics />) })),
+      {
+        path: archiveSettingsPath,
+        element: withRouteSuspense(<ArchivePreferences />),
       },
       {
         path: '/subscriptions/hosts',
@@ -118,30 +138,25 @@ export const router = createHashRouter([
         element: withRouteSuspense(<HostBalancers />),
       },
       {
+        path: coreConfigurationsRoot,
+        element: withRouteSuspense(<CoresLayout />),
+        children: [
+          { index: true, element: withRouteSuspense(<CoresIndex />) },
+          { path: 'approvals', element: withRouteSuspense(<ManagementApprovals />) },
+          { path: ':coreId', element: withRouteSuspense(<CoresCoreEditorRoute />) },
+        ],
+      },
+      {
+        path: '/nodes/cores/*',
+        element: <OldCoreConfigurationsBookmark />,
+      },
+      {
         path: '/nodes',
         element: withRouteSuspense(<Nodes />, <TabbedRouteSuspenseFallback />),
         children: [
           {
             path: '/nodes',
             element: withRouteSuspense(<NodesPage />),
-          },
-          {
-            path: '/nodes/cores',
-            element: withRouteSuspense(<CoresLayout />),
-            children: [
-              {
-                index: true,
-                element: withRouteSuspense(<CoresIndex />),
-              },
-              {
-                path: 'approvals',
-                element: withRouteSuspense(<ManagementApprovals />),
-              },
-              {
-                path: ':coreId',
-                element: withRouteSuspense(<CoresCoreEditorRoute />),
-              },
-            ],
           },
           {
             path: '/nodes/presets',
@@ -161,7 +176,7 @@ export const router = createHashRouter([
           },
           {
             path: '/nodes/wireguard',
-            element: withRouteSuspense(<NodeWireGuard />),
+            element: <Navigate to="/nodes" replace />,
           },
           {
             path: '/nodes/registry/:nodeUuid',

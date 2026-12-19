@@ -28,3 +28,15 @@ test('Russian and English labels distinguish operator status, subscription count
     assert.ok(copy.groupCatalog.subscriptionCount.trim())
   }
 })
+
+test('all admin locales resolve sidebar, breadcrumb and tab navigation in their own language', () => {
+  const expected = ['sectionToggle', 'mainMenu', 'mainMenuDescription', 'sidebarToggle',
+    'updateAvailable', 'autonomousNodes', 'telemetry', 'themeToggle', 'breadcrumb',
+    'workspaceSections', 'projectResources', 'projectSource']
+  for (const locale of ['ru', 'en', 'fa', 'zh']) {
+    const copy = JSON.parse(readFileSync(`public/statics/locales/${locale}.json`, 'utf8'))
+    for (const key of expected) assert.ok(copy.navigationUX[key].trim(), `${locale} ${key}`)
+    assert.match(copy.navigationUX.sectionToggle, /\{\{section\}\}/)
+    if (locale === 'fa' || locale === 'zh') assert.notEqual(copy.navigationUX.mainMenu, 'Main navigation')
+  }
+})

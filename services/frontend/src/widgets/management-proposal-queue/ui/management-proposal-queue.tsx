@@ -1,3 +1,4 @@
+import { coreConfigurationListUrl } from '@/entities/core-config'
 import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router'
@@ -27,7 +28,7 @@ function OwnerReviews() {
   const { t } = useTranslation()
   const query = useQuery({ queryKey: ['management-approvals'], queryFn: ({ signal }) => listProposals(signal), retry: false })
   return <main className="space-y-4 p-4">
-    <Link className="text-sm underline" to="/nodes/cores">{t('managementReview.back')}</Link>
+    <Link className="text-sm underline" to={coreConfigurationListUrl()}>{t('managementReview.back')}</Link>
     <h1 className="text-2xl font-semibold">{t('managementReview.title')}</h1>
     <p className="text-sm text-muted-foreground">{t('managementReview.scope')}</p>
     <Button size="sm" variant="outline" onClick={() => void query.refetch()}>{t('managementReview.refresh')}</Button>

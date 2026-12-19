@@ -50,7 +50,8 @@ async function fixture(browser, origin, actor = admin(2)) {
       return route.abort()
     }
     if (pathname === '/api/admin') return route.fulfill({ json: actor })
-    if (pathname === registry) return route.fulfill({ json: { nodes } })
+    const registration = nodes.find(item => pathname === registry + '/' + item.node_uuid)
+    if (registration) return route.fulfill({ json: registration })
     return route.fulfill({ json: {} })
   })
   return { page, state, goto: (uuid = node) => page.goto(origin + '/#/nodes/registry/' + uuid + '?tab=operations') }

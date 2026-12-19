@@ -26,6 +26,7 @@ from tests.api.helpers import (
     get_inbounds,
     unique_name,
 )
+from tests.wireguard_fixtures import xray_wireguard
 
 
 def test_subscription_uuid_api_and_no_numeric_user_id_in_public_link(access_token, core_sync_headers):
@@ -737,13 +738,7 @@ def test_uuid_bulk_reissue_rotates_wireguard_keys_without_reallocating_peer_ips(
     core = create_core(
         access_token,
         name=unique_name("subscription_reissue_core"),
-        config={
-            "interface_name": name,
-            "private_key": private,
-            "listen_port": 51820,
-            "address": ["10.46.0.1/24"],
-        },
-        type="wg",
+        config=xray_wireguard(name, private, ["10.46.0.1/24"], port=51820),
         fallbacks=[],
     )
     group = create_group(access_token, inbound_tags=[name])

@@ -8,13 +8,13 @@ import type { AdminDetails } from '@/shared/api/generated'
 
 test('infrastructure navigation differentiates runtime from saved configurations', () => {
   const servers = { url: '/nodes', matchPaths: ['/nodes/registry'] }
-  const configs = { url: '/nodes/cores', matchPrefix: true }
+  const configs = { url: '/core-configurations', matchPrefix: true }
   assert.equal(navigationItemActive('/nodes', servers), true)
   assert.equal(navigationItemActive('/nodes/registry/test', servers), true)
   assert.equal(navigationItemActive('/nodes/registries', servers), false)
-  assert.equal(navigationItemActive('/nodes/cores/17', servers), false)
-  assert.equal(navigationItemActive('/nodes/cores/17', configs), true)
-  assert.equal(navigationItemActive('/nodes/cores-other', configs), false)
+  assert.equal(navigationItemActive('/core-configurations/17', servers), false)
+  assert.equal(navigationItemActive('/core-configurations/17', configs), true)
+  assert.equal(navigationItemActive('/core-configurations-other', configs), false)
 })
 
 test('registration and registry pages preserve independent API permissions', () => {

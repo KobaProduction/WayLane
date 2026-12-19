@@ -178,7 +178,7 @@ async function sessionAndRouteContract() {
   const forbidden = await fixture(owner, { capabilityStatus: 403 })
   await forbidden.page.goto(app('/nodes/cores/approvals'))
   await forbidden.page.getByText(title('managementReview.loadError'), { exact: true }).waitFor()
-  assert.equal(new URL(forbidden.page.url()).hash, '#/nodes/cores/approvals')
+  assert.equal(new URL(forbidden.page.url()).hash, '#/core-configurations/approvals')
   assert.equal(await forbidden.page.evaluate(() => localStorage.getItem('token')), token)
   await forbidden.page.close()
 
@@ -305,11 +305,12 @@ async function delayedNodeRegistration() {
   await receipt.waitFor()
   assert.equal(await receipt.inputValue(), registrationToken)
   await dialog.getByText(title('nodes.onboardingNodeId').replace('{{uuid}}', registrationId), { exact: true }).waitFor()
-  page.once('dialog', dialog => dialog.dismiss())
+  const discard = page.getByRole('alertdialog', { name: title('nodes.details.discardTokenTitle'), exact: true })
   await page.keyboard.press('Escape')
+  await discard.getByRole('button', { name: title('nodes.blazecore.cancel'), exact: true }).click()
   assert.equal(await receipt.inputValue(), registrationToken)
-  page.once('dialog', dialog => dialog.accept())
   await page.keyboard.press('Escape')
+  await discard.getByRole('button', { name: title('nodes.details.discardToken'), exact: true }).click()
   await dialog.waitFor({ state: 'hidden' })
   const inventory = page.getByRole('link', { name: registrationName, exact: true })
   await inventory.waitFor()
@@ -384,7 +385,7 @@ async function singleChunkRecovery() {
 }
 
 try {
-  browser = await chromium.launch().catch(error => {
+  browser = await chromium.launch({ executablePath: process.env.WAYLANE_QA_CHROMIUM_BINARY || undefined }).catch(error => {
     if (process.platform !== 'win32') throw error
     return chromium.launch({ channel: 'msedge' })
   })

@@ -1,10 +1,11 @@
 import { Maximize2, Minimize2 } from 'lucide-react'
 import { Button } from './button'
+import { Spinner } from './spinner'
 
 type ControlProps = { label: string; onClick: () => void }
 
 export function EditorLoadingSpinner() {
-  return <span className="border-primary h-8 w-8 animate-spin rounded-full border-t-2 border-b-2" />
+  return <Spinner size="medium" />
 }
 
 export function EditorLoadingOverlay() {

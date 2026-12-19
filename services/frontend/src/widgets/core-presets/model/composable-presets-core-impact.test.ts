@@ -12,7 +12,7 @@ test('Global catalog impact links saved Core users without opening private nativ
   assert.match(panel, /<ComposablePresetDetails\b/)
   assert.match(views, /<ComposablePresetImpact\b/)
   assert.ok(views.includes('impact.dependent_cores.map'))
-  assert.ok(views.includes('to={`/nodes/cores/${item.id}?tab=presets`}'))
+  assert.ok(views.includes("to={coreConfigurationDocumentUrl(item.id, 'xray', 'presets')}"))
   const reachableSources = [panel, views, state].join('\n')
   assert.doesNotMatch(reachableSources, /impact\.assigned_node_count/)
   assert.doesNotMatch(reachableSources, /encrypted_document/)

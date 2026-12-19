@@ -2,7 +2,6 @@ import type { CoreEditorStoreState } from '../model/core-editor-store'
 import { getCoreEditorAdapter } from './core-editor-adapters'
 
 const xrayAdapter = getCoreEditorAdapter('xray')
-const wireGuardAdapter = getCoreEditorAdapter('wg')
 
 function stableStringify(value: unknown): string {
   try {
@@ -33,11 +32,7 @@ function currentConfigString(s: CoreEditorStoreState): string {
       return `__invalid_monaco_json__:${s.monacoJson}`
     }
   }
-  if (s.kind === 'wg' && s.wgDraft) {
-    const draft = s.wgDraft
-    return safeConfigString('wg_current_config', () => wireGuardAdapter.serializeDocument(draft))
-  }
-  if (s.kind === 'xray' && s.xrayProfile) {
+  if (s.xrayProfile) {
     const profile = s.xrayProfile
     return safeConfigString('xray_current_config', () => xrayAdapter.serializeDocument(profile))
   }
@@ -45,11 +40,7 @@ function currentConfigString(s: CoreEditorStoreState): string {
 }
 
 function baselineConfigString(s: CoreEditorStoreState): string {
-  if (s.kind === 'wg' && s.wgBaseline) {
-    const draft = s.wgBaseline
-    return safeConfigString('wg_baseline_config', () => wireGuardAdapter.serializeDocument(draft))
-  }
-  if (s.kind === 'xray' && s.xrayBaseline) {
+  if (s.xrayBaseline) {
     const profile = s.xrayBaseline
     return safeConfigString('xray_baseline_config', () => xrayAdapter.serializeDocument(profile))
   }
@@ -62,7 +53,6 @@ export function selectCoreEditorHasActualChanges(s: CoreEditorStoreState): boole
 
   const snap = s.persistedSnapshot
   if (!snap) return s.dirty
-  if (s.kind !== snap.kind) return true
   if (s.coreName.trim() !== snap.coreName.trim()) return true
   if (!sameStringArray(s.fallbacksInboundTags, snap.fallbacksInboundTags)) return true
   if (!sameStringArray(s.excludeInboundTags, snap.excludeInboundTags)) return true

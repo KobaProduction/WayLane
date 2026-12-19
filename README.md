@@ -10,7 +10,7 @@ GitHub source for all services is KobaProduction/WayLane.
 | services/backend/ | Python 3.14, FastAPI, scheduler, binary WSS Node control | independent Coolify backend |
 | services/frontend/ | React/Bun, static Nginx | independent Coolify frontend |
 | services/agent/ | Go supervisor, private rootless Docker, immutable Node upgrades | stable outer Agent; separate Node image lifecycle |
-| services/node/ | Go WSS/Protobuf Node, child Xray, gated AWG 3.1 | replaceable internal Node (owned by Agent) |
+| services/node/ | Go WSS/Protobuf Node, managed Xray and BlazeCore children | replaceable internal Node (owned by Agent) |
 | deploy/node/ | Classic/Discovery Git-backed Compose | independent, manual-only Node installation |
 | services/external/ | managed PostgreSQL, ingress, API balancer, OTLP | separately owned infrastructure |
 | shared/contracts/ | narrowly shared wire DTOs | docs / protocol checks |
@@ -99,11 +99,12 @@ owns the single embedded rootless Docker engine and an independently updatable
 Node container. Only the Node communicates with the Panel via one outbound
 binary-Protobuf WSS session, and only the Node owns child VPN Cores.
 
-Xray source-level lifecycle support exists; AmneziaWG 3.1 is an explicitly
-disabled experimental profile until real TUN/UDP handshakes and routing are
-validated. Neither source tests nor running containers establish production
-VPN readiness. The deprecated combined PasarGuard Node RPC runtime is removed
-from this integration; preserved upstream history remains in Git.
+Xray and BlazeCore have separate managed lifecycles. WireGuard and AmneziaWG
+are no longer standalone WayLane Cores; supported native protocols within
+Xray or BlazeCore are unchanged. Existing legacy records are not automatically
+converted or deleted. Neither source tests nor running containers establish
+production VPN readiness. The deprecated combined PasarGuard Node RPC runtime
+is removed from this integration; preserved upstream history remains in Git.
 
 Installation source: [deploy/node/README.md](deploy/node/README.md).
 Architecture: [Agent](services/agent/README.md) and

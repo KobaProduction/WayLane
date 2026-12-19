@@ -1,11 +1,11 @@
 import { type Subscription, subscriptionStatusKey } from '@/entities/subscription'
 import { canPreviewAdminSubscriptions, useAdmin } from '@/entities/administrator'
 import { readSubscriptionOwnerId } from '@/shared/lib/subscription-owner-location'
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router'
 import { ChevronRight, CircleCheck, CircleMinus, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import {
-  safeSubscriptionDetail, SubscriptionCatalogFilters, SubscriptionDetails, SubscriptionGroupPicker, SubscriptionLinks, SubscriptionPaymentAction, SubscriptionTrafficUsage, submitProductSubscription, useProductSubscriptions, type PendingSubscriptionAction, type ProductSubscriptionsModel, type SubscriptionBatchAction,
+  pageSelectionState, safeSubscriptionDetail, SubscriptionCatalogFilters, SubscriptionDetails, SubscriptionGroupPicker, SubscriptionLinks, SubscriptionPaymentAction, SubscriptionTrafficUsage, submitProductSubscription, updateVisibleSelection, useProductSubscriptions, type PendingSubscriptionAction, type ProductSubscriptionsModel, type SubscriptionBatchAction,
 } from '@/features/subscriptions'
 import PageHeader from '@/shared/ui/page-header'
 import { Button } from '@/shared/ui/button'
@@ -18,6 +18,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/shared/ui/alert-dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/shared/ui/table'
 import ViewToggle, { type ViewMode } from '@/shared/ui/view-toggle'
+import { usePersistedViewMode } from '@/shared/lib/use-persisted-view-mode'
 
 import { openFromRow, useCatalogDialogFocus, useSubscriptionDetailNavigation } from '../model/use-subscription-detail-navigation'
 import { subscriptionDetailSearch } from '../model/subscription-detail-location'
@@ -28,30 +29,17 @@ type ModelProps = { model: ProductSubscriptionsModel }
 type Text = ProductSubscriptionsModel['t']
 type OpenItem = { remember: (trigger: HTMLElement) => void }
 type ItemProps = ModelProps & OpenItem & { item: Subscription }
-const viewModeKey = 'view-mode:subscriptions'
-
-function useCatalogViewMode() {
-  const [stored, setStored] = useState<ViewMode | undefined>(() => {
-    const value = typeof window !== 'undefined' ? window.localStorage.getItem(viewModeKey) : null
-    return value === 'list' || value === 'grid' ? value : undefined
-  })
-  const choose = (view: ViewMode) => { setStored(view); window.localStorage.setItem(viewModeKey, view) }
-  return { mode: stored ?? 'list', choose }
-}
-
-function CatalogBulkActions({ model }: ModelProps) {
+function CatalogBulkActions({ model, viewMode }: ModelProps & { viewMode: ViewMode }) {
   const { t, rights, page, batchPending, askBatch } = model
   const { canBulk, canUpdate, canResetUsage, canReissue, canDelete } = rights
-  const { list, selectedHasCoreManaged, selectedUuids, setSelectedUuids } = page
+  const { list, selectedHasCoreManaged, selectedUuids } = page
   const data = list.data
   if (!canBulk || !data?.items.length) return null
-  const togglePageSelection = () => setSelectedUuids(selectedUuids.length === data.items.length ? [] : data.items.map(item => item.uuid))
+  if (viewMode === 'list' && selectedUuids.length === 0) return null
   return (
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-muted-foreground text-sm">{t('subscriptionOperator.selected', { count: selectedUuids.length })}</span>
-            <Button type="button" variant="outline" size="sm" disabled={batchPending} onClick={togglePageSelection}>
-              {selectedUuids.length === data.items.length ? t('deselectAll') : t('subscriptionOperator.selectPage')}
-            </Button>
+            {viewMode === 'grid' && <CatalogPageSelection model={model} />}
             {!!selectedUuids.length && <>
             {canUpdate && !selectedHasCoreManaged ? <>
               <Button type="button" variant="outline" size="sm" disabled={batchPending} onClick={() => askBatch('disable')}>{t('subscriptionOperator.actions.disable')}</Button>
@@ -79,8 +67,16 @@ function EntitlementBadge({ model: { t }, item }: Pick<ItemProps, 'model' | 'ite
   </Badge>
 }
 
-function CatalogItemCheck({ model: { t, page }, item }: Pick<ItemProps, 'model' | 'item'>) {
-  return <Checkbox checked={page.selectedUuids.includes(item.uuid)}
+function CatalogPageSelection({ model: { t, page, batchPending } }: ModelProps) {
+  const visible = page.list.data?.items.map(item => item.uuid) ?? []
+  return <Checkbox aria-label={t('subscriptionOperator.selectPage')} disabled={batchPending || !visible.length}
+    checked={pageSelectionState(page.selectedUuids, visible)} onCheckedChange={checked => {
+      page.setSelectedUuids(updateVisibleSelection(page.selectedUuids, visible, checked === true))
+    }} />
+}
+
+function CatalogItemCheck({ model: { t, page, batchPending }, item }: Pick<ItemProps, 'model' | 'item'>) {
+  return <Checkbox checked={page.selectedUuids.includes(item.uuid)} disabled={batchPending}
     onCheckedChange={checked => page.toggleSelection(item.uuid, checked === true)} aria-label={`${t('subscriptions')} ${item.uuid}`} />
 }
 
@@ -148,7 +144,7 @@ function SubscriptionTable({ model, remember }: ModelProps & OpenItem) {
   return <div className="rounded border">
     <Table className="table-fixed" aria-label={t('subscriptions')}>
       <TableHeader><TableRow>
-        {rights.canBulk && <TableHead scope="col" className="w-10"><span className="sr-only">{t('subscriptionOperator.selectPage')}</span></TableHead>}
+        {rights.canBulk && <TableHead scope="col" className="w-10"><CatalogPageSelection model={model} /></TableHead>}
         {catalogColumns.map(({ label, css }) => <TableHead scope="col" key={label} className={css}>{t(label)}</TableHead>)}
       </TableRow></TableHeader>
       <TableBody>{page.list.data?.items.map(item => <SubscriptionTableRow key={item.uuid} {...{ item, model, remember }} />)}</TableBody>
@@ -158,7 +154,7 @@ function SubscriptionTable({ model, remember }: ModelProps & OpenItem) {
 
 function CatalogRows({ model, remember }: ModelProps & OpenItem) {
   const { t, page: { list } } = model
-  const { mode, choose } = useCatalogViewMode()
+  const [mode, choose] = usePersistedViewMode('view-mode:subscriptions', 'list')
   return (
     <div className="space-y-3 px-4 pb-6">
       <div className="flex items-center justify-between gap-3">
@@ -171,7 +167,7 @@ function CatalogRows({ model, remember }: ModelProps & OpenItem) {
         </div>
       </div>
       <SubscriptionCatalogFilters filters={model.page.filters} onChange={model.page.filter} canFilterGroups={model.rights.canFilterGroups} />
-      <CatalogBulkActions model={model} />
+      <CatalogBulkActions model={model} viewMode={mode} />
       {list.isPending ? <p className="text-muted-foreground text-sm">{t('loading')}</p> : null}
       {list.isError ? <p role="alert" className="text-destructive text-sm">{t('subscriptionRequestFailed')}</p> : null}
       {list.data?.items.length === 0 ? <div className="text-muted-foreground rounded-lg border p-6 text-center text-sm">{t('subscriptionEmpty')}</div> : null}

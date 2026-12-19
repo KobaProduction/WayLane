@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { $fetch } from '@/shared/api/http'
 import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/shared/ui/alert-dialog'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
 
@@ -38,10 +39,53 @@ function OneTimeNodeToken({ direct, copy }: { direct: DirectToken; copy: () => v
   )
 }
 
+type DiscardAction = 'close' | 'discovery'
+
+function DiscardNodeToken({ open, cancel, discard }: { open: boolean; cancel: () => void; discard: () => void }) {
+  const { t } = useTranslation()
+  return <AlertDialog open={open} onOpenChange={next => { if (!next) cancel() }}>
+    <AlertDialogContent>
+      <AlertDialogHeader>
+        <AlertDialogTitle>{t('nodes.details.discardTokenTitle')}</AlertDialogTitle>
+        <AlertDialogDescription>{t('nodes.discardTokenConfirm')}</AlertDialogDescription>
+      </AlertDialogHeader>
+      <AlertDialogFooter>
+        <AlertDialogCancel>{t('nodes.blazecore.cancel')}</AlertDialogCancel>
+        <AlertDialogAction onClick={discard}>{t('nodes.details.discardToken')}</AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialogContent>
+  </AlertDialog>
+}
+
+type ModePicker = { mode: OnboardingMode; busy: boolean; onDiscovery: () => void; onClassic: () => void }
+
+function NodeRegistrationModes({ mode, busy, onDiscovery, onClassic }: ModePicker) {
+  const { t } = useTranslation()
+  return (
+    <div className="grid gap-3 sm:grid-cols-2" role="group" aria-label={t('nodes.registrationMode')}>
+      <button type="button" disabled={busy} aria-pressed={mode === 'discovery'}
+        className={`flex min-h-24 items-start gap-3 rounded-lg border p-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-primary ${mode === 'discovery' ? 'border-primary bg-primary/5' : 'hover:bg-muted/40'}`}
+        onClick={onDiscovery}>
+        <RadioTower className="mt-0.5 h-5 w-5 shrink-0" aria-hidden />
+        <span><strong className="block text-sm">{t('nodes.discoveryModeTitle')}</strong>
+          <span className="text-muted-foreground mt-1 block text-xs">{t('nodes.discoveryModeDescription')}</span></span>
+      </button>
+      <button type="button" disabled={busy} aria-pressed={mode === 'classic'}
+        className={`flex min-h-24 items-start gap-3 rounded-lg border p-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-primary ${mode === 'classic' ? 'border-primary bg-primary/5' : 'hover:bg-muted/40'}`}
+        onClick={onClassic}>
+        <Server className="mt-0.5 h-5 w-5 shrink-0" aria-hidden />
+        <span><strong className="block text-sm">{t('nodes.classicModeTitle')}</strong>
+          <span className="text-muted-foreground mt-1 block text-xs">{t('nodes.classicModeDescription')}</span></span>
+      </button>
+    </div>
+  )
+}
+
 export default function NodeOnboardingDialog({ open, onOpenChange, onCreated }: NodeOnboardingDialogProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const [mode, setMode] = useState<OnboardingMode>('discovery')
+  const [discardAction, setDiscardAction] = useState<DiscardAction | null>(null)
   const [direct, setDirect] = useState<DirectToken | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -52,6 +96,7 @@ export default function NodeOnboardingDialog({ open, onOpenChange, onCreated }: 
   useLayoutEffect(() => {
     if (!open) {
       setDirect(null)
+      setDiscardAction(null)
       setMode('discovery')
       setError('')
     }
@@ -60,9 +105,18 @@ export default function NodeOnboardingDialog({ open, onOpenChange, onCreated }: 
 
   const changeOpen = (next: boolean) => {
     if (!next && requestInFlight.current) return
-    if (!next && direct && !window.confirm(t('nodes.discardTokenConfirm'))) return
+    if (!next && direct) return setDiscardAction('close')
     onOpenChange(next)
   }
+
+  const discard = () => {
+    if (discardAction === 'close') onOpenChange(false)
+    if (discardAction === 'discovery') setMode('discovery')
+    setDirect(null)
+    setDiscardAction(null)
+  }
+
+  const selectDiscovery = () => { if (direct) setDiscardAction('discovery'); else setMode('discovery') }
 
   const createClassic = async () => {
     if (requestInFlight.current || !open) return
@@ -95,28 +149,14 @@ export default function NodeOnboardingDialog({ open, onOpenChange, onCreated }: 
   }
 
   return (
+    <>
     <Dialog open={open} onOpenChange={changeOpen}>
       <DialogContent showCloseButton={!busy} className="max-h-[90vh] w-[calc(100vw-1.5rem)] max-w-2xl overflow-y-auto p-5 sm:p-6">
         <DialogHeader>
           <DialogTitle>{t('nodes.onboardingTitle')}</DialogTitle>
           <DialogDescription>{t('nodes.onboardingDescription')}</DialogDescription>
         </DialogHeader>
-        <div className="grid gap-3 sm:grid-cols-2" role="group" aria-label={t('nodes.registrationMode')}>
-          <button type="button" disabled={busy} aria-pressed={mode === 'discovery'}
-            className={`flex min-h-24 items-start gap-3 rounded-lg border p-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-primary ${mode === 'discovery' ? 'border-primary bg-primary/5' : 'hover:bg-muted/40'}`}
-            onClick={() => { if (direct && !window.confirm(t('nodes.discardTokenConfirm'))) return; setMode('discovery'); setDirect(null) }}>
-            <RadioTower className="mt-0.5 h-5 w-5 shrink-0" aria-hidden />
-            <span><strong className="block text-sm">{t('nodes.discoveryModeTitle')}</strong>
-              <span className="text-muted-foreground mt-1 block text-xs">{t('nodes.discoveryModeDescription')}</span></span>
-          </button>
-          <button type="button" disabled={busy} aria-pressed={mode === 'classic'}
-            className={`flex min-h-24 items-start gap-3 rounded-lg border p-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-primary ${mode === 'classic' ? 'border-primary bg-primary/5' : 'hover:bg-muted/40'}`}
-            onClick={() => setMode('classic')}>
-            <Server className="mt-0.5 h-5 w-5 shrink-0" aria-hidden />
-            <span><strong className="block text-sm">{t('nodes.classicModeTitle')}</strong>
-              <span className="text-muted-foreground mt-1 block text-xs">{t('nodes.classicModeDescription')}</span></span>
-          </button>
-        </div>
+        <NodeRegistrationModes mode={mode} busy={busy} onDiscovery={selectDiscovery} onClassic={() => setMode('classic')} />
         {direct && mode === 'classic' ? (
           <OneTimeNodeToken direct={direct} copy={() => void copy()} />
         ) : mode === 'discovery' ? (
@@ -137,5 +177,7 @@ export default function NodeOnboardingDialog({ open, onOpenChange, onCreated }: 
         </div>
       </DialogContent>
     </Dialog>
+    <DiscardNodeToken open={open && discardAction !== null} cancel={() => setDiscardAction(null)} discard={discard} />
+    </>
   )
 }

@@ -85,7 +85,7 @@ test('server fingerprint covers metadata and tag sets, ignores object key order 
   assert.equal(coreServerFingerprint({ ...base, config: { b: [1, 2], a: 1 }, fallbacks_inbound_tags: ['a', 'b'] }), fingerprint)
   for (const core of [
     { ...base, name: 'Remote rename' },
-    { ...base, type: 'wg' as const },
+    { ...base, type: 'wg' } as unknown as CoreResponse,
     { ...base, exclude_inbound_tags: ['a'] },
     { ...base, fallbacks_inbound_tags: ['a'] },
     { ...base, config: { a: 1, b: [2, 1] } },
@@ -129,17 +129,14 @@ test('unfinished filtered JSON is an actual unsaved edit and explicit discard cl
   useCoreEditorStore.getState().reset()
 })
 
-test('new document kind changes retain the name and remain reversible; Node application is opt-in', () => {
-  useCoreEditorStore.getState().reset()
-  useCoreEditorStore.getState().initNew('xray')
-  assert.equal(useCoreEditorStore.getState().restartNodes, false)
-  useCoreEditorStore.getState().setCoreName('My draft')
-  useCoreEditorStore.getState().switchKind('wg')
+test('new Xray drafts start clean and cannot hydrate archived standalone documents', () => {
+  const store = useCoreEditorStore.getState()
+  store.reset()
+  store.initNew('My draft')
+  assert.equal(currentActualChanges(), false)
+  store.initFromCore({ ...savedCore, type: 'wg' } as unknown as CoreResponse)
+  assert.equal(useCoreEditorStore.getState().coreId, null)
   assert.equal(useCoreEditorStore.getState().coreName, 'My draft')
-  assert.equal(currentActualChanges(), true)
-  useCoreEditorStore.getState().discardDraft()
-  assert.equal(useCoreEditorStore.getState().kind, 'xray')
-  useCoreEditorStore.getState().initFromCore(savedCore)
-  assert.equal(useCoreEditorStore.getState().restartNodes, false)
-  useCoreEditorStore.getState().reset()
+  assert.equal(currentActualChanges(), false)
+  store.reset()
 })

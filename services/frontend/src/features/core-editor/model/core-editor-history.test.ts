@@ -16,7 +16,7 @@ const session = (patch: Partial<CoreEditorSession> = {}): CoreEditorSession => (
 describe('editor history authority', () => {
   test('only explicit saved, revisioned and readable adapter targets are addressable', () => {
     expect(editorHistoryUrl(editorHistoryTarget(session())!)).toBe('/api/cores/history/xray/29')
-    expect(editorHistoryTarget(session({ engine: 'wg' }))).toBeNull()
+    expect(editorHistoryTarget({ ...session(), engine: 'wg' } as unknown as CoreEditorSession)).toBeNull()
     expect(editorHistoryTarget(session({ revision: 0 }))).toBeNull()
     expect(editorHistoryTarget(session({ revision: NaN }))).toBeNull()
     expect(editorHistoryTarget(session({ documentId: null }))).toBeNull()

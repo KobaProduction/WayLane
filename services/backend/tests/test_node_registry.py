@@ -13,9 +13,24 @@ from starlette.requests import Request
 from app.db.base import Base
 from app.db.models import node_agent_registrations
 from app.routers.node_registry import (
-    Enrollment, Heartbeat, InvitationInput, approve, create_invitation, create_classic_node,
-    XrayDesiredInput, XrayReport, set_desired_xray, get_desired_xray, agent_xray_desired, agent_xray_report,
-    enroll, heartbeat, list_registrations, list_invitations, revoke, revoke_invitation,
+    Enrollment,
+    Heartbeat,
+    InvitationInput,
+    XrayDesiredInput,
+    XrayReport,
+    agent_xray_desired,
+    agent_xray_report,
+    approve,
+    create_classic_node,
+    create_invitation,
+    enroll,
+    get_desired_xray,
+    heartbeat,
+    list_invitations,
+    list_registrations,
+    revoke,
+    revoke_invitation,
+    set_desired_xray,
 )
 
 
@@ -316,8 +331,10 @@ def test_node_registry_has_no_compatibility_routes():
     assert {"/api/node-registry/classic", "/api/node-registry/nodes",
             "/api/node-registry/discovery-tokens",
             "/api/node-registry/discovery-tokens/{invitation_id}/revoke",
+            "/api/node-registry/nodes/{node_uuid}",
             "/api/node-registry/nodes/{node_uuid}/xray"} <= paths.keys()
-    assert not any(p.startswith("/api/agent") or p.startswith("/api/node-discovery") for p in paths)
+    assert "/api/node-registry/nodes/{node_uuid}/awg" not in paths
+    assert not any(p.startswith(("/api/agent", "/api/node-discovery")) for p in paths)
 
 
 def test_new_discovery_invitation_requires_explicit_approval_by_default():

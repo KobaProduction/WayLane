@@ -6,6 +6,9 @@ import { archiveAnalyticsApi, analyticsRange, DAY_MS, type ArchiveCatalog, type 
 import { nodeTelemetryQueryKey, readNodeTelemetry } from '@/entities/node'
 import { asDate, loadSettings, palette, type Direction } from './analytics-view'
 import { EMPTY_SERIES, fetchAnalyticsTab, isArchiveTab } from './analytics-requests'
+import type { ArchiveSection } from './statistics-sections'
+
+type ModelSection = ArchiveSection | 'telemetry' | 'filters'
 
 const noCatalog: ArchiveCatalog = { nodes: [], subscriptions: [], catalog_truncated: false }
 const noHistory: ArchiveHistory = { rows: [], truncated: false, direction_available: true, source: 'node_usages' }
@@ -19,22 +22,16 @@ function useArchiveDates() {
   return { span, setSpan, from, setFrom, to, setTo, period, setPeriod }
 }
 
-function useStatisticsFilters(canReadArchive: boolean) {
+function useStatisticsFilters(tab: ModelSection) {
   const dates = useArchiveDates()
-  const [selectedTab, selectTab] = useState('live-usage')
-  const tab = canReadArchive ? selectedTab : 'telemetry'
   const [subscriptionUuid, setSubscriptionUuid] = useState('')
   const [nodeId, setNodeId] = useState('')
   const [status, setStatus] = useState('')
   const [orientation, setOrientation] = useState<'node' | 'subscription'>('node')
   const [metric, setMetric] = useState<Direction>('total')
   const [chosenNodes, setChosenNodes] = useState<number[] | null>(null)
-  const setTab = (next: string) => {
-    if (next !== 'subscriptions' && dates.span === 'all') dates.setSpan('30')
-    selectTab(next)
-  }
   return {
-    tab, setTab, ...dates,
+    tab, ...dates,
     subscriptionUuid, setSubscriptionUuid, nodeId, setNodeId, status, setStatus,
     orientation, setOrientation, metric, setMetric, chosenNodes, setChosenNodes,
   }
@@ -45,13 +42,14 @@ function analyticsColor(id: number | string, colors: ReturnType<typeof loadSetti
   return colors[String(id)] || palette[seed % palette.length]
 }
 
-function useAnalyticsPreferences() {
+function useAnalyticsPreferences(editable: boolean) {
   const [showExcluded, setShowExcluded] = useState(false)
   const [settings, setSettings] = useState(loadSettings)
   const colorOf = useCallback((id: number | string) => analyticsColor(id, settings.colors), [settings.colors])
   useEffect(() => {
+    if (!editable) return
     try { localStorage.setItem('waylane:analytics-view', JSON.stringify(settings)) } catch { /* Optional storage. */ }
-  }, [settings])
+  }, [editable, settings])
   const toggleNodeExclusion = (id: number, include: boolean) => {
     setSettings(prev => ({ ...prev, excludedNodes: include ? prev.excludedNodes.filter(value => value !== id) : [...prev.excludedNodes, id] }))
   }
@@ -107,7 +105,7 @@ function useNodeTelemetry(canRead: boolean, tab: string) {
     enabled: canRead && tab === 'telemetry',
     queryFn: ({ signal }) => readNodeTelemetry(signal),
   })
-  const error = telemetry.isError ? serviceError(telemetry.error, 'Не удалось получить состояние нод.') : ''
+  const error = telemetry.isError ? serviceError(telemetry.error, 'Не удалось получить состояние узлов.') : ''
   return { telemetry, telemetryError: error }
 }
 
@@ -127,12 +125,12 @@ function matrixGroups(rows: ArchiveMatrix['rows'], orientation: 'node' | 'subscr
   return Array.from(grouped.values()).sort((a, b) => b.total - a.total)
 }
 
-export function useStatisticsModel() {
+export function useStatisticsModel(section: ModelSection) {
   const { admin } = useAdmin()
   const canReadArchive = isOwner(admin)
   const canReadTelemetry = hasPermission(admin, 'nodes', 'stats')
-  const filters = useStatisticsFilters(canReadArchive)
-  const prefs = useAnalyticsPreferences()
+  const filters = useStatisticsFilters(section)
+  const prefs = useAnalyticsPreferences(section === 'filters')
   const request = useAnalyticsRequest(filters, prefs)
   const archive = useArchiveQueries(canReadArchive, request)
   const { report, catalog, refresh } = archive
@@ -141,7 +139,7 @@ export function useStatisticsModel() {
   const matrix = data?.matrix ?? noMatrix
   const groups = useMemo(() => matrixGroups(matrix.rows, filters.orientation), [matrix.rows, filters.orientation])
   const error = report.isError ? serviceError(report.error, 'Не удалось загрузить архивную статистику.') : ''
-  const catalogError = catalog.isError ? serviceError(catalog.error, 'Не удалось загрузить справочник архивных нод и подписок.') : ''
+  const catalogError = catalog.isError ? serviceError(catalog.error, 'Не удалось загрузить справочник архивных узлов и подписок.') : ''
   return { canReadArchive, canReadTelemetry, ...filters, ...prefs, ...telemetry, matrix, groups, refresh, error, catalogError,
     validRange: request.validRange, loading: report.isFetching, ready: report.isSuccess,
     catalog: catalog.data ?? noCatalog, catalogReady: catalog.isSuccess,

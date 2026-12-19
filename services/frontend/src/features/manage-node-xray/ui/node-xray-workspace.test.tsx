@@ -123,12 +123,13 @@ test('Xray maintenance terms, impact warnings and safe statuses exist in RU/EN/F
 
 test('Node detail owns its only title and places read-only inbounds ahead of dangerous Xray operations', () => {
   const layout = readFileSync('src/pages/nodes-layout/ui/nodes-layout-page.tsx', 'utf8')
-  assert.match(layout, /!isCoreEditorPage && !isNodeDetailPage && \(/, 'Outer page header must not duplicate Node detail title')
+  assert.match(layout, /!isNodeDetailPage && \(/, 'Outer page header must not duplicate Node detail title')
   const detail = readFileSync('src/widgets/node-detail/ui/node-registry-panel.tsx', 'utf8')
   const overview = readFileSync('src/widgets/node-detail/ui/node-registry-panel-overview.tsx', 'utf8')
   const xray = readFileSync('src/widgets/node-detail/ui/node-registry-panel-xray.tsx', 'utf8')
-  const operations = readFileSync('src/widgets/node-detail/ui/node-registry-panel-operations.tsx', 'utf8')
-  const workspace = detail + overview + xray + operations
+  const controls = readFileSync('src/features/manage-node-xray/ui/node-xray-runtime-controls.tsx', 'utf8')
+  const sync = readFileSync('src/features/manage-node-subscription-sync/ui/node-subscription-sync-view.tsx', 'utf8')
+  const workspace = detail + overview + xray + controls + sync
   assert.match(detail, /<NodeRegistryHeader\b/)
   assert.match(detail, /<NodeRegistryXraySection\b/)
   assert.match(overview, /<h1[^>]*>\{currentNode\?\.display_name/)
@@ -137,5 +138,9 @@ test('Node detail owns its only title and places read-only inbounds ahead of dan
   const clients = xray.indexOf('<NodeXrayClientManagement')
   const runtime = xray.indexOf('<NodeXrayRuntimeControls')
   assert.ok(clients >= 0 && runtime > clients, 'Read-only inbounds precede manual runtime actions')
-  assert.doesNotMatch(workspace, /window\.confirm\(warning\)/, 'Maintenance uses the scoped accessible dialog, not window.confirm')
+  assert.match(detail, /const canSync = approved && canManageXray && hasScopeAll\(admin, 'subscriptions', 'read'\)/)
+  assert.match(detail, /detailTab === 'operations' && canSync &&\s*<NodeSubscriptionSync\b/)
+  assert.match(sync, /<AlertDialog open=\{confirmation !== null\}/)
+  assert.match(sync, /<SyncTargetFacts target=\{confirmation\}/)
+  assert.doesNotMatch(workspace, /window\.confirm\s*\(/, 'Maintenance uses the scoped accessible dialog, not window.confirm')
 })

@@ -1,7 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
+import { Checkbox } from '@/shared/ui/checkbox'
+import { Label } from '@/shared/ui/label'
+import { Textarea } from '@/shared/ui/textarea'
 import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
 import type { BlazeInboundChange } from '../../lib/blaze-document-draft'
 import type { HysteriaListener } from '../../model/blaze/runtime-snapshots'
@@ -13,6 +16,7 @@ export function HysteriaDialog({ item, onStage, onClose, onDirtyChange }: {
   onDirtyChange: (value: boolean) => void
 }) {
   const { t } = useTranslation()
+  const udpId = useId()
   const fresh = item === 'new'
   const [initial] = useState(() => ({
     name: fresh ? '' : item.name, address: fresh ? '0.0.0.0:24444' : item.address,
@@ -56,12 +60,15 @@ export function HysteriaDialog({ item, onStage, onClose, onDirtyChange }: {
       </label>
       {fresh && (['certificate', 'private_key'] as const).map(field => <label key={field} className="block">
         {t('coreEditor.presentation.' + field)} · PEM
-        <textarea className="block min-h-20 w-full rounded-md border bg-background p-2 font-mono text-xs"
+        <Textarea className="min-h-20 font-mono text-xs"
           dir="ltr" autoComplete="off" spellCheck={false} value={draft[field]}
           onChange={e => setDraft({ ...draft, [field]: e.target.value })} />
       </label>)}
-      <label className="flex items-center gap-2"><input type="checkbox" checked={draft.udp_enabled}
-        onChange={e => setDraft({ ...draft, udp_enabled: e.target.checked })} /> UDP</label>
+      <div className="flex items-center gap-2">
+        <Checkbox id={udpId} checked={draft.udp_enabled} disabled={saving}
+          onCheckedChange={checked => setDraft({ ...draft, udp_enabled: checked === true })} />
+        <Label htmlFor={udpId}>UDP</Label>
+      </div>
     </fieldset>
   </CoreEditorFormDialog>
 }

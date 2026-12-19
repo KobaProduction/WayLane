@@ -1,35 +1,25 @@
-import type { CoreKind } from '@waylane/core-kit'
 import type { Profile } from '@waylane/xray-config-kit'
-import type { WireGuardCoreDraft } from '@waylane/wireguard-config-kit'
 import { create, type StateCreator } from 'zustand'
 import type { CoreResponse } from '@/shared/api/generated'
 import { apiCoreTypeToKind } from '../lib/core-kind'
 import { coreServerFingerprint } from '../lib/core-editor-session'
 import { getCoreEditorAdapter } from '../lib/core-editor-adapters'
-import { applyAmneziaPreset } from '@/entities/core-config'
 
 const xrayAdapter = getCoreEditorAdapter('xray')
-const wireGuardAdapter = getCoreEditorAdapter('wg')
 
-import type { WgCoreSection, XrayCoreSection } from './core-editor-sections'
-export type { WgCoreSection, XrayCoreSection } from './core-editor-sections'
+import type { XrayCoreSection } from './core-editor-sections'
+export type { XrayCoreSection } from './core-editor-sections'
 
 function cloneProfile(p: Profile): Profile {
   return xrayAdapter.clone(p)
 }
 
-function cloneWg(d: WireGuardCoreDraft): WireGuardCoreDraft {
-  return wireGuardAdapter.clone(d)
-}
-
 export interface PersistedSnapshot {
-  kind: CoreKind
   coreName: string
   fallbacksInboundTags: string[]
   excludeInboundTags: string[]
   xrayProfile: Profile | null
-  wgDraft: WireGuardCoreDraft | null
-  activeSection: XrayCoreSection | WgCoreSection
+  activeSection: XrayCoreSection
   monacoJson: string
   xrayImportWarnings: string[]
   /** Fingerprint of the editable server document used to hydrate this draft. */
@@ -38,12 +28,10 @@ export interface PersistedSnapshot {
 
 function captureSnapshot(s: CoreEditorStoreState): PersistedSnapshot {
   return {
-    kind: s.kind,
     coreName: s.coreName,
     fallbacksInboundTags: [...s.fallbacksInboundTags],
     excludeInboundTags: [...s.excludeInboundTags],
     xrayProfile: s.xrayProfile ? cloneProfile(s.xrayProfile) : null,
-    wgDraft: s.wgDraft ? cloneWg(s.wgDraft) : null,
     activeSection: s.activeSection,
     monacoJson: s.monacoJson,
     xrayImportWarnings: [...s.xrayImportWarnings],
@@ -52,26 +40,16 @@ function captureSnapshot(s: CoreEditorStoreState): PersistedSnapshot {
 }
 
 /** Legacy snapshots used `overview`; map to current sections. */
-function normalizePersistedActiveSection(snapshot: PersistedSnapshot): XrayCoreSection | WgCoreSection {
-  const s = snapshot.activeSection as string
-  if (snapshot.kind === 'wg' && (s === 'overview' || s === 'interface')) return 'inbounds'
-  if (snapshot.kind === 'xray' && s === 'overview') return 'bindings'
+function normalizePersistedActiveSection(snapshot: PersistedSnapshot): XrayCoreSection {
+  if ((snapshot.activeSection as string) === 'overview') return 'bindings'
   return snapshot.activeSection
 }
 
-function snapshotDocument(snapshot: PersistedSnapshot): Partial<CoreEditorStoreState> | null {
-  if (snapshot.kind === 'wg' && snapshot.wgDraft) return wireguardDraftFields(cloneWg(snapshot.wgDraft))
-  if (snapshot.kind === 'xray' && snapshot.xrayProfile) return xrayDraftFields(cloneProfile(snapshot.xrayProfile))
-  return null
-}
-
 function applyPersistedSnapshot(snapshot: PersistedSnapshot): Partial<CoreEditorStoreState> {
-  const document = snapshotDocument(snapshot)
-  if (!document) return {}
+  if (!snapshot.xrayProfile) return {}
   return {
     ...cleanDocumentFlags(),
-    ...document,
-    kind: snapshot.kind,
+    ...xrayDraftFields(cloneProfile(snapshot.xrayProfile)),
     coreName: snapshot.coreName,
     fallbacksInboundTags: [...snapshot.fallbacksInboundTags],
     excludeInboundTags: [...snapshot.excludeInboundTags],
@@ -87,15 +65,11 @@ export interface CoreEditorStoreState {
   isNew: boolean
   coreId: number | null
   coreName: string
-  kind: CoreKind
-  restartNodes: boolean
   fallbacksInboundTags: string[]
   excludeInboundTags: string[]
   xrayProfile: Profile | null
   xrayBaseline: Profile | null
-  wgDraft: WireGuardCoreDraft | null
-  wgBaseline: WireGuardCoreDraft | null
-  activeSection: XrayCoreSection | WgCoreSection
+  activeSection: XrayCoreSection
   dirty: boolean
   monacoJson: string
   monacoDirty: boolean
@@ -106,70 +80,55 @@ export interface CoreEditorStoreState {
   persistedSnapshot: PersistedSnapshot | null
 
   initFromCore: (core: CoreResponse, options?: { preserveNavigation?: boolean }) => void
-  initNew: (kind: CoreKind, name?: string) => void
+  initNew: (name?: string) => void
   reset: () => void
   setCoreName: (name: string) => void
-  setActiveSection: (s: XrayCoreSection | WgCoreSection) => void
-  setRestartNodes: (v: boolean) => void
+  setActiveSection: (s: XrayCoreSection) => void
   setFallbacksInboundTags: (tags: string[]) => void
   setExcludeInboundTags: (tags: string[]) => void
   setXrayProfile: (p: Profile) => void
   updateXrayProfile: (updater: (p: Profile) => Profile) => void
-  setWgDraft: (d: WireGuardCoreDraft) => void
-  updateWgDraft: (updater: (d: WireGuardCoreDraft) => WireGuardCoreDraft) => void
   markClean: () => void
   discardDraft: () => void
-  switchKind: (nextKind: CoreKind) => void
   setMonacoJson: (json: string, opts?: { dirty?: boolean }) => void
   setRawSectionPending: (pending: boolean) => void
   syncMonacoFromDraft: () => void
   applyMonacoJson: () => { ok: true } | { ok: false; error: string }
 }
 
-const defaultSection = (_kind: CoreKind): XrayCoreSection | WgCoreSection => 'inbounds'
+const DEFAULT_SECTION: XrayCoreSection = 'inbounds'
 
 type EditorStateCreator = StateCreator<CoreEditorStoreState>
 type SetEditor = Parameters<EditorStateCreator>[0]
 type GetEditor = Parameters<EditorStateCreator>[1]
-type CoreNavigation = Pick<CoreEditorStoreState, 'activeSection' | 'restartNodes'>
-type DraftFields = Pick<CoreEditorStoreState, 'xrayProfile' | 'xrayBaseline' | 'wgDraft' | 'wgBaseline'>
+type CoreNavigation = Pick<CoreEditorStoreState, 'activeSection'>
+type DraftFields = Pick<CoreEditorStoreState, 'xrayProfile' | 'xrayBaseline'>
 
 function cleanDocumentFlags() {
   return { dirty: false, monacoDirty: false, rawSectionPending: false }
 }
 
 function emptyDraftFields(): DraftFields {
-  return { xrayProfile: null, xrayBaseline: null, wgDraft: null, wgBaseline: null }
+  return { xrayProfile: null, xrayBaseline: null }
 }
 
 function xrayDraftFields(profile: Profile): DraftFields {
   return { ...emptyDraftFields(), xrayProfile: profile, xrayBaseline: cloneProfile(profile) }
 }
 
-function wireguardDraftFields(draft: WireGuardCoreDraft): DraftFields {
-  return { ...emptyDraftFields(), wgDraft: draft, wgBaseline: cloneWg(draft) }
-}
-
 function emptyCoreEditorFields() {
   return {
     ...emptyDraftFields(),
     ...cleanDocumentFlags(),
-    hydrated: false, isNew: false, coreId: null, coreName: '', kind: 'xray' as const,
-    restartNodes: false, activeSection: 'inbounds' as const, monacoJson: '{}',
+    hydrated: false, isNew: false, coreId: null, coreName: '',
+    activeSection: DEFAULT_SECTION, monacoJson: '{}',
     fallbacksInboundTags: [], excludeInboundTags: [], xrayImportWarnings: [],
     serverHydratedFingerprint: null, persistedSnapshot: null,
   }
 }
 
-function navigationForHydration(core: CoreResponse, kind: CoreKind, previous: CoreEditorStoreState | null): CoreNavigation {
-  if (previous && previous.coreId === core.id && previous.kind === kind) {
-    return { activeSection: previous.activeSection, restartNodes: previous.restartNodes }
-  }
-  return { activeSection: defaultSection(kind), restartNodes: false }
-}
-
-function serializeWireguardDraft(draft: WireGuardCoreDraft): string {
-  return JSON.stringify(wireGuardAdapter.serializeDocument(draft), null, 2)
+function navigationForHydration(core: CoreResponse, previous: CoreEditorStoreState | null): CoreNavigation {
+  return { activeSection: previous?.coreId === core.id ? previous.activeSection : DEFAULT_SECTION }
 }
 
 function serializeXrayDraft(profile: Profile): string {
@@ -180,17 +139,6 @@ type DocumentIssue = { path: string; message: string }
 
 function issueLines(issues: readonly DocumentIssue[]): string[] {
   return issues.map(issue => `${issue.path}: ${issue.message}`)
-}
-
-function hydrateWireguardConfig(config: unknown): Partial<CoreEditorStoreState> {
-  const parsed = wireGuardAdapter.parseDocument(config)
-  const draft = parsed.ok ? parsed.model : wireGuardAdapter.createEmpty()
-  return {
-    ...wireguardDraftFields(draft),
-    fallbacksInboundTags: [], excludeInboundTags: [],
-    monacoJson: parsed.ok ? serializeWireguardDraft(draft) : JSON.stringify(config, null, 2),
-    xrayImportWarnings: parsed.ok ? [] : issueLines(parsed.issues),
-  }
 }
 
 function hydrateXrayConfig(core: CoreResponse, fallbacks: string[], excludes: string[]): Partial<CoreEditorStoreState> {
@@ -204,32 +152,28 @@ function hydrateXrayConfig(core: CoreResponse, fallbacks: string[], excludes: st
   }
 }
 
-function hydrateCoreEditor(core: CoreResponse, kind: CoreKind, previous: CoreEditorStoreState | null): Partial<CoreEditorStoreState> {
+function hydrateCoreEditor(core: CoreResponse, previous: CoreEditorStoreState | null): Partial<CoreEditorStoreState> {
   const fallbacks = (core.fallbacks_inbound_tags ?? []).map(String)
   const excludes = (core.exclude_inbound_tags ?? []).map(String)
   const serverHydratedFingerprint = coreServerFingerprint(core)
-  const navigation = navigationForHydration(core, kind, previous)
-  const document = kind === 'wg' ? hydrateWireguardConfig(core.config) : hydrateXrayConfig(core, fallbacks, excludes)
+  const navigation = navigationForHydration(core, previous)
+  const document = hydrateXrayConfig(core, fallbacks, excludes)
   return {
     ...cleanDocumentFlags(),
     ...navigation,
     ...document,
-    hydrated: true, isNew: false, coreId: core.id, coreName: core.name, kind, serverHydratedFingerprint,
+    hydrated: true, isNew: false, coreId: core.id, coreName: core.name, serverHydratedFingerprint,
   }
 }
 
-function createCoreDocumentFields(kind: CoreKind): Partial<CoreEditorStoreState> {
+function createCoreDocumentFields(): Partial<CoreEditorStoreState> {
   const common = {
     fallbacksInboundTags: [],
     excludeInboundTags: [],
-    activeSection: defaultSection(kind),
+    activeSection: DEFAULT_SECTION,
     monacoDirty: false,
     rawSectionPending: false,
     xrayImportWarnings: [],
-  }
-  if (kind === 'wg') {
-    const draft = applyAmneziaPreset(wireGuardAdapter.createEmpty())
-    return { ...common, ...wireguardDraftFields(draft), monacoJson: serializeWireguardDraft(draft) }
   }
   const profile = xrayAdapter.createEmpty()
   return { ...common, ...xrayDraftFields(profile), monacoJson: serializeXrayDraft(profile) }
@@ -241,18 +185,17 @@ function persistEditorSnapshot(set: SetEditor, get: GetEditor): void {
 
 function initializeEditorFromCore(set: SetEditor, get: GetEditor): CoreEditorStoreState['initFromCore'] {
   return (core, options) => {
-    const kind = apiCoreTypeToKind(core.type)
-    if (!kind) return
-    set(hydrateCoreEditor(core, kind, options?.preserveNavigation === true ? get() : null))
+    if (!apiCoreTypeToKind(core.type)) return
+    set(hydrateCoreEditor(core, options?.preserveNavigation === true ? get() : null))
     persistEditorSnapshot(set, get)
   }
 }
 
 function initializeNewEditor(set: SetEditor, get: GetEditor): CoreEditorStoreState['initNew'] {
-  return (kind, coreName = '') => {
+  return (coreName = '') => {
     set({
-      ...createCoreDocumentFields(kind),
-      hydrated: true, isNew: true, coreId: null, coreName, kind, restartNodes: false,
+      ...createCoreDocumentFields(),
+      hydrated: true, isNew: true, coreId: null, coreName,
       dirty: false, serverHydratedFingerprint: null,
     })
     persistEditorSnapshot(set, get)
@@ -260,10 +203,8 @@ function initializeNewEditor(set: SetEditor, get: GetEditor): CoreEditorStoreSta
 }
 
 function markEditorClean(set: SetEditor, get: GetEditor): void {
-  const { kind, xrayProfile, wgDraft } = get()
-  if (kind === 'wg' && wgDraft) {
-    set({ wgBaseline: cloneWg(wgDraft), ...cleanDocumentFlags() })
-  } else if (kind === 'xray' && xrayProfile) {
+  const { xrayProfile } = get()
+  if (xrayProfile) {
     set({ xrayBaseline: cloneProfile(xrayProfile), ...cleanDocumentFlags() })
   }
   get().syncMonacoFromDraft()
@@ -277,12 +218,6 @@ function discardEditorDraft(set: SetEditor, get: GetEditor): void {
   if (Object.keys(partial).length > 0) set(partial)
 }
 
-function switchEditorKind(set: SetEditor, get: GetEditor, nextKind: CoreKind): void {
-  if (nextKind === get().kind) return
-  const kind = nextKind === 'wg' ? 'wg' : 'xray'
-  set({ ...createCoreDocumentFields(kind), kind, dirty: true })
-}
-
 function lifecycleActions(set: SetEditor, get: GetEditor) {
   return {
     initFromCore: initializeEditorFromCore(set, get),
@@ -290,7 +225,6 @@ function lifecycleActions(set: SetEditor, get: GetEditor) {
     reset: () => set(emptyCoreEditorFields()),
     markClean: () => markEditorClean(set, get),
     discardDraft: () => discardEditorDraft(set, get),
-    switchKind: (kind: CoreKind) => switchEditorKind(set, get, kind),
   }
 }
 
@@ -298,7 +232,6 @@ function metadataActions(set: SetEditor) {
   return {
     setCoreName: (coreName: string) => set({ coreName, dirty: true }),
     setActiveSection: (activeSection: CoreEditorStoreState['activeSection']) => set({ activeSection }),
-    setRestartNodes: (restartNodes: boolean) => set({ restartNodes }),
     setFallbacksInboundTags: (fallbacksInboundTags: string[]) => set({ fallbacksInboundTags, dirty: true }),
     setExcludeInboundTags: (excludeInboundTags: string[]) => set({ excludeInboundTags, dirty: true }),
   }
@@ -316,26 +249,10 @@ function xrayModelActions(set: SetEditor, get: GetEditor) {
   return { setXrayProfile, updateXrayProfile }
 }
 
-function wireguardModelActions(set: SetEditor, get: GetEditor) {
-  const setWgDraft: CoreEditorStoreState['setWgDraft'] = wgDraft => {
-    set({ wgDraft, dirty: true })
-    get().syncMonacoFromDraft()
-  }
-  const updateWgDraft: CoreEditorStoreState['updateWgDraft'] = updater => {
-    const current = get().wgDraft
-    if (current) setWgDraft(updater(cloneWg(current)))
-  }
-  return { setWgDraft, updateWgDraft }
-}
-
 function syncEditorJson(set: SetEditor, get: GetEditor): void {
-  const { kind, xrayProfile, wgDraft } = get()
+  const { xrayProfile } = get()
   try {
-    if (kind === 'wg' && wgDraft) {
-      set({ monacoJson: serializeWireguardDraft(wgDraft), monacoDirty: false })
-    } else if (kind === 'xray' && xrayProfile) {
-      set({ monacoJson: serializeXrayDraft(xrayProfile), monacoDirty: false })
-    }
+    if (xrayProfile) set({ monacoJson: serializeXrayDraft(xrayProfile), monacoDirty: false })
   } catch {
     /* keep previous monacoJson */
   }
@@ -345,13 +262,6 @@ type ApplyEditorJson = ReturnType<CoreEditorStoreState['applyMonacoJson']>
 
 function invalidRawDocument(issues: readonly DocumentIssue[]): ApplyEditorJson {
   return { ok: false, error: issueLines(issues).join('; ') }
-}
-
-function applyWireguardEditorJson(set: SetEditor, parsed: unknown): ApplyEditorJson {
-  const result = wireGuardAdapter.parseDocument(parsed)
-  if (!result.ok) return invalidRawDocument(result.issues)
-  set({ wgDraft: result.model, dirty: true, monacoDirty: false })
-  return { ok: true }
 }
 
 function applyXrayEditorJson(set: SetEditor, parsed: unknown): ApplyEditorJson {
@@ -369,14 +279,13 @@ function applyXrayEditorJson(set: SetEditor, parsed: unknown): ApplyEditorJson {
 }
 
 function applyEditorJson(set: SetEditor, get: GetEditor): ApplyEditorJson {
-  const { kind } = get()
   let parsed: unknown
   try {
     parsed = JSON.parse(get().monacoJson)
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'Invalid JSON' }
   }
-  return kind === 'wg' ? applyWireguardEditorJson(set, parsed) : applyXrayEditorJson(set, parsed)
+  return applyXrayEditorJson(set, parsed)
 }
 
 function rawEditorActions(set: SetEditor, get: GetEditor): Pick<CoreEditorStoreState, 'setRawSectionPending' | 'setMonacoJson' | 'syncMonacoFromDraft' | 'applyMonacoJson'> {
@@ -393,6 +302,5 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
   ...lifecycleActions(set, get),
   ...metadataActions(set),
   ...xrayModelActions(set, get),
-  ...wireguardModelActions(set, get),
   ...rawEditorActions(set, get),
 }))

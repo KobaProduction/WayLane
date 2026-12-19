@@ -20,7 +20,7 @@ const nodeReader = {
   id: 2,
   role: { id: 2, name: 'Editor with node read only', is_owner: false, permissions: { cores: { read: true, update: true }, nodes: { read: true } } },
 }
-const catalog = '/nodes/cores'
+const catalog = '/core-configurations'
 const xrayPath = '/api/core/17'
 const archivedPath = '/api/cores/history/xray/17'
 const target = 'cffdb921-0815-4530-901f-cb8ed94515ea'
@@ -187,6 +187,11 @@ async function makePage(browser, origin, modeName, user = owner) {
 function clean({ state }) {
   assert.deepEqual(state.forbidden, [], 'Outside test-only write allowlist')
   assert.deepEqual(state.errors, [], 'Editor page errors')
+}
+
+async function chooseShadcnOption(page, trigger, displayName) {
+  await trigger.press('Enter')
+  await page.getByRole('option', { name: displayName, exact: true }).click()
 }
 
 async function restoreXray(fixture) {
@@ -518,28 +523,27 @@ async function testBlazePolicyOrder(browser, origin) {
   assert.equal(await mixed.locator('[data-move-direction]').count(), 0)
   const defaultRoute = mixed.getByRole('combobox')
   assert.equal(await defaultRoute.count(), 1, 'Mixed policy only exposes the default-route selector')
-  await defaultRoute.selectOption({ label: 'REJECT' })
+  await chooseShadcnOption(page, defaultRoute, 'REJECT')
   await button(mixed, 'coreEditor.blaze.draftStage').click()
   await mixed.waitFor({ state: 'hidden' })
   const mixedPatch = state.previews.at(-1).body.entry_changes.find(entry => entry.name === mixedPolicy.name)
   assert.equal(Object.hasOwn(mixedPatch, 'references'), false, 'Mixed native rule documents cannot be truncated to their references')
-  const inventory = editor.locator('div.rounded-md.border.p-3').filter({ has: page.locator('strong', { hasText: alpha }) })
-    .filter({ has: page.getByRole('button', { name: text('coreEditor.blaze.openRuleSetBody') }) })
+  const inventory = editor.getByRole('group', { name: alpha, exact: true })
   await button(inventory, 'coreEditor.blaze.openRuleSetBody').click()
   const bodyCard = editor.getByRole('region', { name: alpha, exact: true })
   assert.equal(await bodyCard.evaluate(el => document.activeElement === el), true)
   const before = state.previews.length
-  await bodyCard.getByLabel(text('coreEditor.blaze.ruleReferencePosition')).selectOption('insert:0')
+  await chooseShadcnOption(page, bodyCard.getByRole('combobox', { name: text('coreEditor.blaze.ruleReferencePosition'), exact: true }),
+    text('coreEditor.blaze.ruleReferenceBefore') + ' 1')
   assert.equal(state.previews.length, before, 'Choosing placement does not stage or persist a change')
   const sent = page.waitForRequest(req => req.method() === 'POST' && req.url().includes('/editor-document/preview'))
-  await bodyCard.getByLabel(text('coreEditor.blaze.ruleReferenceStage')).selectOption(beta)
+  await chooseShadcnOption(page, bodyCard.getByRole('combobox', { name: text('coreEditor.blaze.ruleReferenceStage'), exact: true }), beta)
   const stagedBody = (await sent).postDataJSON()
   assert.equal(stagedBody.expected_revision, 2)
   assert.deepEqual(stagedBody.rule_changes, [{ operation: 'native_rule_insert_reference', scope: 'rule_sets', name: alpha, index: 0, reference: beta }])
   await bodyCard.getByText('2.', { exact: false }).first().waitFor()
   const afterStage = state.previews.length
-  const emptyRow = editor.locator('div.rounded-md.border.p-3').filter({ has: page.locator('strong', { hasText: beta }) })
-    .filter({ has: page.getByRole('button', { name: text('coreEditor.blaze.openRuleSetBody') }) })
+  const emptyRow = editor.getByRole('group', { name: beta, exact: true })
   const emptyBody = editor.getByRole('region', { name: beta, exact: true })
   await button(emptyRow, 'coreEditor.blaze.openRuleSetBody').focus()
   await page.keyboard.press('Enter')
@@ -562,7 +566,7 @@ let browser
 try {
   await server.listen()
   const origin = 'http://127.0.0.1:' + server.httpServer.address().port
-  browser = await chromium.launch().catch(error => {
+  browser = await chromium.launch({ executablePath: process.env.WAYLANE_QA_CHROMIUM_BINARY || undefined }).catch(error => {
     if (process.platform !== 'win32') throw error
     return chromium.launch({ channel: 'msedge' })
   })

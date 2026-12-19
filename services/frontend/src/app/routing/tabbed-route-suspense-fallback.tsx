@@ -2,46 +2,13 @@ import { Spinner } from '@/shared/ui/spinner'
 import { LoadingSpinner } from '@/shared/ui/loading-spinner'
 import PageHeader from '@/shared/ui/page-header'
 import { getDocsUrl } from '@/shared/lib/docs-url'
-import { useAdmin } from '@/entities/administrator'
-import { hasPermission } from '@/entities/administrator'
-import { cn } from '@/shared/lib/utils'
-import {
-  Activity,
-  Database,
-  FileCode2,
-  FileUser,
-  LucideIcon,
-  Palette,
-  Settings as SettingsIcon,
-} from 'lucide-react'
-import { useTranslation } from 'react-i18next'
+import { canReadResourcePage, useAdmin } from '@/entities/administrator'
+import { settingsNavigation, settingsTabAccess, TabbedWorkspace, templateNavigation } from '@/widgets/tabbed-workspace'
 import { useLocation } from 'react-router'
 
-type TabDef = { id: string; labelKey: string; icon: LucideIcon; url: string }
-
-const SETTINGS_SUDO_TABS: TabDef[] = [
-  { id: 'general', labelKey: 'settings.general.title', icon: SettingsIcon, url: '/settings/general' },
-  { id: 'trafficAccounting', labelKey: 'settings.trafficAccounting.title', icon: Activity, url: '/settings/traffic-accounting' },
-  { id: 'cleanup', labelKey: 'settings.cleanup.title', icon: Database, url: '/settings/cleanup' },
-  { id: 'theme', labelKey: 'theme.title', icon: Palette, url: '/settings/theme' },
-]
-
-const SETTINGS_NON_SUDO_TABS: TabDef[] = [{ id: 'theme', labelKey: 'theme.title', icon: Palette, url: '/settings/theme' }]
-
-const TEMPLATES_TABS: TabDef[] = [
-  { id: 'templates.subscriptionTemplates', labelKey: 'templates.subscriptionTemplates', icon: FileUser, url: '/templates/subscriptions' },
-  { id: 'templates.clientTemplates', labelKey: 'templates.clientTemplates', icon: FileCode2, url: '/templates/client' },
-]
-
 function nodesHeader(pathname: string): { title: string; description: string } {
-  if (pathname.startsWith('/nodes/cores')) {
-    return { title: 'nodes.infrastructure.configurations', description: 'nodes.infrastructure.configurationsHint' }
-  }
   if (pathname.startsWith('/nodes/presets')) {
     return { title: 'nodes.presets.title', description: 'nodes.presets.description' }
-  }
-  if (pathname.startsWith('/nodes/wireguard')) {
-    return { title: 'nodes.infrastructure.networks', description: 'nodes.wireguard.description' }
   }
   if (pathname.startsWith('/nodes/tokens')) {
     return { title: 'nodes.infrastructure.invitations', description: 'nodes.infrastructure.invitationsHint' }
@@ -50,46 +17,7 @@ function nodesHeader(pathname: string): { title: string; description: string } {
   if (pathname.startsWith('/nodes/logs')) {
     return { title: 'nodes.logs.title', description: 'nodes.logs.description' }
   }
-  return { title: 'nodes.serversNav', description: 'nodes.workspace.listHint' }
-}
-
-function settingsActiveTabId(pathname: string, tabs: TabDef[]): string {
-  const hit = tabs.find(t => pathname === t.url)
-  return hit?.id ?? tabs[0].id
-}
-
-function templatesHeader(pathname: string): { title: string; description: string } {
-  if (pathname === '/templates/client') {
-    return { title: 'clientTemplates.title', description: 'clientTemplates.description' }
-  }
-  return { title: 'templates.title', description: 'templates.description' }
-}
-
-function TabStripPlaceholder({ tabs, activeId }: { tabs: TabDef[]; activeId: string }) {
-  const { t } = useTranslation()
-  return (
-    <div className="scrollbar-hide flex overflow-x-auto border-b px-4 lg:flex-wrap">
-      {tabs.map(tab => {
-        const Icon = tab.icon
-        const isActive = activeId === tab.id
-        return (
-          <div key={tab.id} className={cn('relative shrink-0 px-3 py-2 text-sm font-medium whitespace-nowrap', isActive ? 'border-primary text-foreground border-b-2' : 'text-muted-foreground')}>
-            <div className="flex items-center gap-1.5">
-              <Icon className="h-4 w-4 shrink-0" aria-hidden />
-              {tab.id === 'core' ? (
-                <>
-                  <span className="hidden sm:inline">{t(tab.labelKey)}</span>
-                  <span className="sm:hidden">{t('settings.cores.title')}</span>
-                </>
-              ) : (
-                <span>{t(tab.labelKey)}</span>
-              )}
-            </div>
-          </div>
-        )
-      })}
-    </div>
-  )
+  return { title: 'nodes.directoryTitle', description: 'nodes.workspace.listHint' }
 }
 
 function ContentSpinner() {
@@ -112,55 +40,22 @@ function NodesTabbedFallback({ pathname }: { pathname: string }) {
   )
 }
 
-function SettingsTabbedFallback({ pathname, isSudo }: { pathname: string; isSudo: boolean }) {
-  const { t } = useTranslation()
-  const tabs = isSudo ? SETTINGS_SUDO_TABS : SETTINGS_NON_SUDO_TABS
-  const activeId = settingsActiveTabId(pathname, tabs)
-  return (
-    <div className="flex w-full flex-col items-start gap-0">
-      <PageHeader title={t(`settings.${activeId}.title`)} description="manageSettings" tutorialUrl={getDocsUrl(pathname)} />
-      <div className="relative w-full">
-        <div className="flex w-full min-w-0 flex-col">
-          <TabStripPlaceholder tabs={tabs} activeId={activeId} />
-          <ContentSpinner />
-        </div>
-      </div>
-    </div>
-  )
-}
-
-function TemplatesTabbedFallback({ pathname }: { pathname: string }) {
-  const header = templatesHeader(pathname)
-  const activeId = pathname === '/templates/client' ? 'templates.clientTemplates' : 'templates.subscriptionTemplates'
-  return (
-    <div className="flex w-full flex-col items-start gap-0">
-      <PageHeader title={header.title} description={header.description} tutorialUrl={getDocsUrl(pathname)} />
-      <div className="w-full">
-        <TabStripPlaceholder tabs={TEMPLATES_TABS} activeId={activeId} />
-        <ContentSpinner />
-      </div>
-    </div>
-  )
-}
-
-/**
- * Suspense fallback for lazy tabbed layouts: real tab chrome + compact spinner (not full-screen).
- * Mirrors `_dashboard.nodes`, `_dashboard.settings`, `_dashboard.templates`.
- */
 export function TabbedRouteSuspenseFallback() {
   const { pathname } = useLocation()
   const { admin } = useAdmin()
-  const canUseSettings = (hasPermission(admin, 'settings', 'read') || hasPermission(admin, 'settings', 'read_general')) && hasPermission(admin, 'settings', 'update')
-
-  if (pathname.startsWith('/nodes')) {
-    return <NodesTabbedFallback pathname={pathname} />
-  }
+  if (pathname.startsWith('/nodes')) return <NodesTabbedFallback pathname={pathname} />
   if (pathname.startsWith('/settings')) {
-    return <SettingsTabbedFallback pathname={pathname} isSudo={canUseSettings} />
+    const { canReadSettings, canReadGeneral } = settingsTabAccess(admin)
+    const { tabs, activeTab, title } = settingsNavigation(pathname, canReadSettings, canReadGeneral)
+    return (
+      <TabbedWorkspace title={title} description="manageSettings" tabs={tabs} activeId={activeTab}>
+        <ContentSpinner />
+      </TabbedWorkspace>
+    )
   }
   if (pathname.startsWith('/templates')) {
-    return <TemplatesTabbedFallback pathname={pathname} />
+    const navigation = templateNavigation(pathname, canReadResourcePage(admin, 'templates'), canReadResourcePage(admin, 'client_templates'))
+    return <TabbedWorkspace {...navigation}><ContentSpinner /></TabbedWorkspace>
   }
-
   return <LoadingSpinner />
 }

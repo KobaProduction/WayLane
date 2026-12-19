@@ -6,7 +6,7 @@ declare global {
   }
 }
 
-const IMMEDIATE_ROUTES = [/^\/settings\/(general|cleanup|theme)$/, /^\/nodes\/(cores|logs)$/]
+const IMMEDIATE_ROUTES = [/^\/settings\/(general|cleanup|theme)$/, /^\/nodes\/(cores|logs)$/, /^\/core-configurations$/]
 
 export const shouldCompleteRouteProgress = (pathname: string) => IMMEDIATE_ROUTES.some(pattern => pattern.test(pathname))
 export const advanceRouteProgress = (current: number) => current >= 90 ? current : Math.min(current + Math.max(2, (90 - current) * 0.18), 90)

@@ -1,61 +1,108 @@
-import { useId, useRef, useState } from 'react'
+import { useId, useRef, useState, type Ref } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import { useDebouncedSearch } from '@/shared/lib/use-debounced-search'
+import useDirDetection from '@/shared/lib/use-dir-detection'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { BoundedPageNavigation } from '@/shared/ui/bounded-page-navigation'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs'
 import { GROUP_MEMBERSHIPS, getGroupMemberships } from '../api/group-memberships'
 import { GroupMembershipReview } from './group-membership-review'
 
 type Props = { group: { id: number; name: string; is_disabled?: boolean }; canEdit: boolean }
+type MemberTab = 'assigned' | 'available'
+type MemberAction = { uuid: string; assign: boolean }
+type ReviewMember = (action: MemberAction, trigger: HTMLButtonElement) => void
 const limit = 20
 
+function useGroupMembershipList(groupId: number, assigned: boolean, term: string, offset: number, ready: boolean) {
+  return useQuery({
+    queryKey: [...GROUP_MEMBERSHIPS, groupId, assigned, term, offset],
+    queryFn: ({ signal }) => getGroupMemberships(groupId, { assigned, search: term, limit, offset }, signal),
+    enabled: ready, retry: false,
+  })
+}
+
 function useGroupMemberPage(groupId: number) {
-  const [assigned, setAssigned] = useState(true)
+  const [tab, setTab] = useState<MemberTab>('assigned')
   const [offset, setOffset] = useState(0)
   const { search, debouncedSearch, setSearch } = useDebouncedSearch()
   const term = debouncedSearch?.trim() || ''
-  const valid = /^[a-f\d-]*$/i.test(term)
-  const list = useQuery({
-    queryKey: [...GROUP_MEMBERSHIPS, groupId, assigned, term, offset],
-    queryFn: ({ signal }) => getGroupMemberships(groupId, { assigned, search: term, limit, offset }, signal),
-    enabled: valid, retry: false,
-  })
-  const mode = (value: boolean) => { setOffset(0); setAssigned(value) }
+  const current = search.trim()
+  const valid = /^[a-f\d-]*$/i.test(current)
+  const settling = current !== term
+  const assigned = tab === 'assigned'
+  const list = useGroupMembershipList(groupId, assigned, term, offset, valid && !settling)
+  const changeTab = (value: string) => {
+    if (value !== 'assigned' && value !== 'available') return
+    setOffset(0); setTab(value)
+  }
   const filter = (value: string) => { setOffset(0); setSearch(value) }
-  return { assigned, offset, setOffset, mode, search, filter, valid, list }
+  return { tab, assigned, offset, setOffset, changeTab, search, filter, valid, settling, list }
+}
+
+type MemberPage = ReturnType<typeof useGroupMemberPage>
+
+function MemberFilter({ page, input }: { page: MemberPage; input: Ref<HTMLInputElement> }) {
+  const { t } = useTranslation()
+  const hint = useId()
+  return <>
+    <label className="grid gap-1 text-sm">{t('groupCatalog.searchSubscriptions')}
+      <Input ref={input} type="search" aria-describedby={hint} dir="ltr" maxLength={36} value={page.search}
+        onChange={event => page.filter(event.target.value)} />
+    </label>
+    <p id={hint} className="text-xs text-muted-foreground">{t('groupCatalog.subscriptionSearchHint')}</p>
+  </>
+}
+
+function MemberRow({ uuid, assign, canChange, review }: MemberAction & { canChange: boolean; review: ReviewMember }) {
+  const { t } = useTranslation()
+  return <li className="flex flex-wrap items-center justify-between gap-2 py-2">
+    <Link to={'/subscriptions?subscription=' + encodeURIComponent(uuid)} className="break-all font-mono text-xs underline"><bdi>{uuid}</bdi></Link>
+    {canChange && <Button type="button" size="sm" variant="outline" onClick={event => review({ uuid, assign }, event.currentTarget)}>
+      {t(assign ? 'groupCatalog.assign' : 'groupCatalog.detach')}
+    </Button>}
+  </li>
+}
+
+function MemberResults({ page, canChange, review }: { page: MemberPage; canChange: boolean; review: ReviewMember }) {
+  const { t } = useTranslation()
+  if (!page.valid) return <p role="status">{t('groupCatalog.noSubscriptions')}</p>
+  if (page.settling || page.list.isPending) return <p role="status">{t('loading')}</p>
+  if (page.list.isError) return <p role="alert" className="text-destructive text-sm">{t('subscriptionRequestFailed')}</p>
+  const data = page.list.data
+  return <>
+    {data.uuids.length ? <ul className="divide-y">{data.uuids.map(uuid => <MemberRow key={uuid}
+      uuid={uuid} assign={!page.assigned} canChange={canChange} review={review} />)}</ul>
+      : <p role="status">{t('groupCatalog.noSubscriptions')}</p>}
+    <BoundedPageNavigation limit={limit} offset={page.offset} total={data.total} onOffset={page.setOffset} busy={page.list.isFetching} />
+  </>
 }
 
 export function GroupSubscriptionMembers({ group, canEdit }: Props) {
   const { t } = useTranslation()
-  const hint = useId()
+  const dir = useDirDetection()
+  const page = useGroupMemberPage(group.id)
   const searchInput = useRef<HTMLInputElement | null>(null)
   const trigger = useRef<HTMLButtonElement | null>(null)
-  const page = useGroupMemberPage(group.id)
-  const [review, setReview] = useState<string | null>(null)
-  const restoreFocus = () => (trigger.current?.isConnected ? trigger.current : searchInput.current)?.focus()
-  const data = page.valid && page.list.isSuccess ? page.list.data : undefined
-  return <section className="grid gap-3 rounded-lg border p-4" aria-label={t('groupCatalog.members')}>
-    <div className="flex flex-wrap gap-2">{[true, false].map(value => <Button key={String(value)} type="button"
-      variant={page.assigned === value ? 'default' : 'outline'} aria-pressed={page.assigned === value} onClick={() => page.mode(value)}>
-      {t(value ? 'groupCatalog.members' : 'groupCatalog.available')}
-    </Button>)}</div>
-    <label className="grid gap-1 text-sm">{t('groupCatalog.searchSubscriptions')}
-      <Input ref={searchInput} type="search" aria-describedby={hint} dir="ltr" maxLength={36} value={page.search} onChange={event => page.filter(event.target.value)} />
-    </label>
-    <p id={hint} className="text-xs text-muted-foreground">{t('groupCatalog.subscriptionSearchHint')}</p>
-    {page.valid && page.list.isPending && <p role="status">{t('loading')}</p>}
-    {page.valid && page.list.isError && <p role="alert">{t('subscriptionRequestFailed')}</p>}
-    {(!page.valid || data?.uuids.length === 0) && <p role="status">{t('groupCatalog.noSubscriptions')}</p>}
-    {data && <><ul className="divide-y">{data.uuids.map(uuid => <li key={uuid} className="flex flex-wrap items-center justify-between gap-2 py-2">
-      <Link to={'/subscriptions?subscription=' + encodeURIComponent(uuid)} className="break-all font-mono text-xs underline"><bdi>{uuid}</bdi></Link>
-      {canEdit && (page.assigned || !group.is_disabled) && <Button type="button" size="sm" variant="outline" onClick={event => { trigger.current = event.currentTarget; setReview(uuid) }}>
-        {t(page.assigned ? 'groupCatalog.detach' : 'groupCatalog.assign')}
-      </Button>}
-    </li>)}</ul>
-    <BoundedPageNavigation limit={limit} offset={page.offset} total={data.total} onOffset={page.setOffset} busy={page.list.isFetching} /></>}
-    {canEdit && review && <GroupMembershipReview key={review} uuid={review} assign={!page.assigned} group={group} restoreFocus={restoreFocus} close={() => setReview(null)} />}
+  const [review, setReview] = useState<MemberAction | null>(null)
+  const openReview: ReviewMember = (action, button) => { trigger.current = button; setReview(action) }
+  const closeReview = (saved = false) => { if (saved) trigger.current = null; setReview(null) }
+  const restoreFocus = () => (trigger.current?.isConnected ? trigger.current : searchInput.current)?.focus({ preventScroll: true })
+  const canChange = canEdit && (page.assigned || !group.is_disabled)
+  return <section className="rounded-lg border p-4" aria-label={t('groupCatalog.members')}>
+    <Tabs value={page.tab} onValueChange={page.changeTab} activationMode="manual" dir={dir}>
+      <TabsList aria-label={t('groupCatalog.members')} className="h-auto max-w-full flex-wrap justify-start">
+        <TabsTrigger value="assigned">{t('groupCatalog.members')}</TabsTrigger>
+        <TabsTrigger value="available">{t('groupCatalog.available')}</TabsTrigger>
+      </TabsList>
+      {(['assigned', 'available'] as const).map(tab => <TabsContent key={tab} value={tab} className="space-y-3">
+        {page.tab === tab && <><MemberFilter page={page} input={searchInput} />
+          <MemberResults page={page} canChange={canChange} review={openReview} /></>}
+      </TabsContent>)}
+    </Tabs>
+    {canEdit && review && <GroupMembershipReview key={review.uuid} {...review} group={group} restoreFocus={restoreFocus} close={closeReview} />}
   </section>
 }

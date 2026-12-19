@@ -1,6 +1,6 @@
 import type { CoreResponse } from '@/shared/api/generated'
 
-export function configurationTypeLabel(type: CoreResponse['type'], config?: CoreResponse['config']): string | null {
+export function configurationTypeLabel(type: unknown, config?: CoreResponse['config']): string | null {
   switch (type) {
     case 'xray': return 'Xray'
     case 'wg': return config?.engine === 'amneziawg' ? 'AmneziaWG' : 'WireGuard'

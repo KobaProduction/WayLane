@@ -1,7 +1,7 @@
 package main
 
 // Experimental BlazeCore v0.1: a private SOCKS5 pilot, not subscription admission.
-// Its JSON desired state, owned child and generations are independent of Xray/AWG.
+// Its JSON desired state, owned child and generations are independent of Xray.
 import (
 	"bytes"
 	"context"

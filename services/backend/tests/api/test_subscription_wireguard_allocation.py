@@ -9,11 +9,12 @@ from app.core_runtime.adapters.keypair import generate_wireguard_keypair, get_wi
 from app.db.models import Subscription
 from tests.api import TestSession, client
 from tests.api.helpers import auth_headers, create_core, create_group, delete_core, delete_group, unique_name
+from tests.wireguard_fixtures import xray_wireguard
 
 
 def _wg_config(interface_name: str, address: list[str], port: int = 51820) -> dict:
     private_key, _ = generate_wireguard_keypair()
-    return {"interface_name": interface_name, "private_key": private_key, "listen_port": port, "address": address}
+    return xray_wireguard(interface_name, private_key, address, port=port)
 
 
 def _new_wg_core(access_token: str, name: str, subnet: list[str], *, port: int = 51820) -> dict:
@@ -21,7 +22,7 @@ def _new_wg_core(access_token: str, name: str, subnet: list[str], *, port: int =
         access_token,
         name=unique_name("wg_core"),
         config=_wg_config(name, subnet, port),
-        type="wg",
+        type="xray",
         fallbacks=[],
     )
 
@@ -33,14 +34,14 @@ def test_wireguard_core_subnet_validation_remains_independent_of_subscription_uu
         headers=headers,
         json={
             "name": unique_name("wg_missing"),
-            "type": "wg",
+            "type": "xray",
             "exclude_inbound_tags": [],
             "fallbacks_inbound_tags": [],
-            "config": _wg_config(unique_name("wg_missing_interface"), []),
+            "config": _wg_config(unique_name("wg_missing_interface"), ["invalid"]),
         },
     )
     assert missing.status_code == 400, missing.text
-    assert "IPv4 or IPv6" in missing.json()["detail"]
+    assert "valid IP addresses or CIDRs" in missing.json()["detail"]
     outside = _new_wg_core(access_token, unique_name("wg_outside"), ["192.168.5.1/24"])
     inside = _new_wg_core(access_token, unique_name("wg_base"), ["10.77.0.1/24"])
     try:
@@ -50,7 +51,7 @@ def test_wireguard_core_subnet_validation_remains_independent_of_subscription_uu
                 headers=headers,
                 json={
                     "name": unique_name("wg_overlap"),
-                    "type": "wg",
+                    "type": "xray",
                     "exclude_inbound_tags": [],
                     "fallbacks_inbound_tags": [],
                     "config": _wg_config(unique_name("wg_overlap_interface"), subnet),

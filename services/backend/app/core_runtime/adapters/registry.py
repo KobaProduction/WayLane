@@ -3,7 +3,6 @@ from copy import deepcopy
 from typing import ClassVar
 
 from app import on_shutdown, on_startup
-from app.core_runtime.adapters.wireguard import WireGuardConfig
 from app.core_runtime.adapters.xray import XRayConfig
 from app.core_runtime.domain.projection import message_core_id, project_core_inbounds
 from app.core_runtime.ports import AbstractCore
@@ -20,7 +19,6 @@ from app.observability.adapters.logging import get_logger
 class CoreManager:
     CORE_CLASSES: ClassVar[dict] = {
         CoreType.xray: XRayConfig,
-        CoreType.wg: WireGuardConfig,
     }
 
     def __init__(self):
@@ -66,6 +64,8 @@ class CoreManager:
         return core_class(config, exclude_inbounds.copy(), fallbacks_inbounds.copy())
 
     def _validated_row(self, row: CoreConfig) -> AbstractCore | None:
+        if self._normalize_type(row.type) not in self.CORE_CLASSES:
+            return None
         try:
             return self.validate_core(row.config, row.exclude_inbound_tags, row.fallbacks_inbound_tags, row.type)
         except Exception as exc:

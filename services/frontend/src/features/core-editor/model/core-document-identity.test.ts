@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { resolveCoreDocumentIdentity as resolve, requestedCoreEngine, shouldBlockCoreEditorTransition as blocked } from './core-document-identity'
 
 const id = '73213a45-2195-457c-adea-deead27c02b4'
-const editor = (id: string, search = '') => ({ pathname: '/nodes/cores/' + id, search })
+const editor = (id: string, search = '', base = '/core-configurations') => ({ pathname: base + '/' + id, search })
 const dirty = { navigationDirty: true, saving: false, blockInDocumentNavigation: false }
 
 describe('canonical Core document identity', () => {
@@ -10,7 +10,8 @@ describe('canonical Core document identity', () => {
     expect(resolve(id, null)).toEqual({ documentId: id, engine: 'blazecore', key: 'blazecore:' + id })
     expect(resolve(id.toUpperCase(), 'xray')).toEqual(resolve(id, 'blazecore'))
     expect(resolve('17', 'blazecore')).toEqual({ documentId: '17', engine: 'xray', key: 'numeric:17' })
-    expect(resolve('17', 'wg')).toEqual(resolve('0017', null))
+    expect(resolve('17', 'wg')).toBeNull()
+    expect(resolve('0017', null)).toEqual(resolve('17', 'xray'))
     expect(resolve('not-a-document', 'blazecore')).toBeNull()
     expect(resolve('17', 'unknown')).toBeNull()
   })
@@ -27,6 +28,8 @@ describe('canonical Core document identity', () => {
     expect(blocked(editor('new', '?kind=blazecore'), editor('new', '?kind=xray'), dirty)).toBe(true)
     expect(blocked(editor('new', '?kind=xray'), editor('new', '?engine=xray&tab=dns'), dirty)).toBe(false)
     expect(blocked(editor('17'), editor('18'), dirty)).toBe(true)
+    expect(blocked(editor(id, '?engine=blazecore'), editor(id, '?engine=blazecore&tab=routing', '/nodes/cores'), dirty)).toBe(false)
+    expect(blocked(editor(id), editor('17', '?engine=wg', '/nodes/cores'), dirty)).toBe(true)
     expect(blocked(editor(id), editor(id, '?tab=routing'), { ...dirty, saving: true })).toBe(true)
     expect(blocked(editor(id), editor(id, '?tab=routing'), { ...dirty, blockInDocumentNavigation: true })).toBe(true)
     expect(blocked(editor(id), { pathname: '/nodes', search: '' }, { navigationDirty: false, saving: false })).toBe(false)

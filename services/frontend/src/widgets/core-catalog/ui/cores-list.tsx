@@ -7,7 +7,7 @@ import { queryClient } from '@/shared/lib/query-client'
 import useDirDetection from '@/shared/lib/use-dir-detection'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Card } from '@/shared/ui/card'
-import { Button } from '@/shared/ui/button'
+import { CoreCatalogFeedback } from './core-catalog-feedback'
 import { CoreCatalogToolbar } from './core-catalog-toolbar'
 import { cn } from '@/shared/lib/utils'
 import ViewToggle from '@/shared/ui/view-toggle'
@@ -20,7 +20,7 @@ import { BulkActionAlertDialog } from '@/shared/ui/bulk-action-alert-dialog'
 import { useNavigate } from 'react-router'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useForm } from 'react-hook-form'
-import { coreConfigFormDefaultValues, coreConfigFormSchema, type CoreBackendType, type CoreConfigFormValues, numericCoreEngine } from '@/entities/core-config'
+import { coreConfigFormDefaultValues, coreConfigFormSchema, coreConfigurationDocumentUrl, type CoreConfigFormValues, numericCoreEngine } from '@/entities/core-config'
 import { getCoresListUseConfigModal } from '@/shared/lib/dashboardPreferenceStorage'
 import { closestCenter, DndContext, DragEndEvent, KeyboardSensor, PointerSensor, useSensor, useSensors } from '@dnd-kit/core'
 import { arrayMove, rectSortingStrategy, SortableContext, sortableKeyboardCoordinates } from '@dnd-kit/sortable'
@@ -49,7 +49,7 @@ type CoreModalOptions = { canCreate: boolean; canUpdate: boolean; isReady: boole
 function fillCatalogModal(core: CoreResponse): CoreConfigFormValues {
   return {
     name: core.name,
-    type: (core.type ?? 'xray') as CoreBackendType,
+    type: 'xray',
     config: JSON.stringify(core.config ?? {}, null, 2),
     fallback_id: core.fallbacks_inbound_tags ?? [],
     excluded_inbound_ids: core.exclude_inbound_tags ?? [],
@@ -95,15 +95,15 @@ function useCatalogModalTransition(options: CoreModalOptions, modal: ReturnType<
     const handleOpenDialog = () => {
       if (!canCreate) return
       if (getCoresListUseConfigModal()) create()
-      else navigate('/nodes/cores/new')
+      else navigate(coreConfigurationDocumentUrl('new', 'xray'))
     }
     window.addEventListener('openCoreDialog', handleOpenDialog)
     return () => window.removeEventListener('openCoreDialog', handleOpenDialog)
   }, [canCreate, navigate, create])
   return (core: CoreResponse) => {
-    if (!canUpdate || !isReady) return
+    if (!canUpdate || !isReady || numericCoreEngine(core.type) !== 'xray') return
     if (getCoresListUseConfigModal()) edit(core)
-    else navigate('/nodes/cores/' + core.id)
+    else navigate(coreConfigurationDocumentUrl(core.id, 'xray'))
   }
 }
 
@@ -316,25 +316,15 @@ function CatalogResults(options: ResultsProps) {
   </>
 }
 
-function CatalogNotices({ canDelete, isReady, selection, catalogState, t, handleRefreshClick, isFetching, filteredCores, cores, setSearchQuery }: {
-  canDelete: boolean; isReady: boolean; selection: CatalogSelection; catalogState: CoresProps['catalogState']; t: Translate;
+function CatalogNotices({ canDelete, isReady, selection, catalogState, handleRefreshClick, isFetching, filteredCores, cores, setSearchQuery }: {
+  canDelete: boolean; isReady: boolean; selection: CatalogSelection; catalogState: CoresProps['catalogState'];
   handleRefreshClick: () => void; isFetching: boolean; filteredCores: CoreResponse[]; cores: CoreResponse[]; setSearchQuery: (next: string) => void;
 }) {
   const { effectiveSelection, clearSelection, setBulkAction } = selection
   return <>
       {canDelete && isReady && effectiveSelection.length > 0 && <BulkActionsBar selectedCount={effectiveSelection.length} onClear={clearSelection} onDelete={() => setBulkAction('delete')} />}
-      {catalogState === 'error' && (
-        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/40 px-4 py-3 text-sm">
-          <span>{t('nodes.infrastructure.configurationLoadError')}</span>
-          <Button variant="outline" size="sm" onClick={handleRefreshClick} disabled={isFetching}>{t('nodes.infrastructure.refresh')}</Button>
-        </div>
-      )}
-      {isReady && filteredCores.length === 0 && (
-        <div role="status" className="rounded-md border px-4 py-6 text-center text-sm text-muted-foreground">
-          {t(cores.length ? 'nodes.infrastructure.configurationNoMatches' : 'nodes.infrastructure.configurationEmpty')}
-          {cores.length > 0 && <Button className="ms-2" size="sm" variant="ghost" onClick={() => setSearchQuery('')}>{t('clear')}</Button>}
-        </div>
-      )}
+      <CoreCatalogFeedback status={catalogState} refreshing={isFetching} retry={handleRefreshClick}
+        empty={!filteredCores.length} filtered={cores.length > 0} clear={() => setSearchQuery('')} />
   </>
 }
 
@@ -401,10 +391,10 @@ export default function Cores({ cores, catalogState, isFetching, onRefresh, onDu
   const filteredCores = useMemo(() => isReady ? filterConfigurations(cores, searchQuery) : [], [cores, isReady, searchQuery])
   const sorting = useCoreCatalogSorting(cores, isReady && !isFetching && canUpdate && !searchQuery.trim(), t)
   const bulk = useCatalogBulkActions(selection, canDelete && isReady, t)
-  return <div className={cn('flex w-full flex-col gap-4 pt-4', dir === 'rtl' && 'rtl')}>
+  return <div className={cn('flex w-full flex-col gap-3', dir === 'rtl' && 'rtl')}>
     <CatalogSearchToolbar searchQuery={searchQuery} setSearchQuery={setSearchQuery} viewMode={viewMode}
       setViewMode={setViewMode} dir={dir} t={t} handleRefreshClick={onRefresh} isFetching={isFetching} />
-    <CatalogNotices canDelete={canDelete} isReady={isReady} selection={selection} catalogState={catalogState} t={t}
+    <CatalogNotices canDelete={canDelete} isReady={isReady} selection={selection} catalogState={catalogState}
       handleRefreshClick={onRefresh} isFetching={isFetching} filteredCores={filteredCores} cores={cores} setSearchQuery={setSearchQuery} />
     <CatalogResults canCreate={canCreate} canUpdate={canUpdate} canDelete={canDelete} filteredCores={filteredCores} isLoading={isLoading}
       isReady={isReady} sorting={sorting} viewMode={viewMode} selection={selection} handleRowEdit={modal.handleRowEdit}
