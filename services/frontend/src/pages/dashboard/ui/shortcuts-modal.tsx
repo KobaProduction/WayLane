@@ -1,7 +1,7 @@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Card, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import { useTranslation } from 'react-i18next'
-import { UsersIcon, Group, LayoutTemplate, ListTodo, Share2Icon, Cpu, UserCog, Bookmark } from 'lucide-react'
+import { UsersIcon, Group, ListTodo, Share2Icon, Cpu, UserCog, Bookmark } from 'lucide-react'
 
 interface QuickAction {
   id: string
@@ -21,14 +21,12 @@ interface QuickActionsModalProps {
   onCreateHost: () => void
   onCreateNode: () => void
   onCreateAdmin?: () => void
-  onCreateTemplate?: () => void
   onCreateCore?: () => void
   canCreateUser?: boolean
   canCreateGroup?: boolean
   canCreateHost?: boolean
   canCreateNode?: boolean
   canCreateAdmin?: boolean
-  canCreateTemplate?: boolean
   canCreateCore?: boolean
 }
 
@@ -37,8 +35,6 @@ const actionDefinitions = [
     name: 'createUser', description: 'emptyState.noUsers.description', fallback: 'Get started by creating your first user account' },
   { id: '2', show: 'canCreateGroup', handler: 'onCreateGroup', category: 'users', Icon: Group,
     name: 'createGroup', description: 'manageGroups' },
-  { id: '3', show: 'canCreateTemplate', handler: 'onCreateTemplate', category: 'users', Icon: LayoutTemplate,
-    name: 'templates.addTemplate', description: 'templates.description', fallback: 'Manage your Templates.' },
   { id: '4', show: 'canCreateHost', handler: 'onCreateHost', category: 'system', Icon: ListTodo,
     name: 'hostsDialog.addHost', description: 'manageHosts' },
   { id: '5', show: 'canCreateNode', handler: 'onCreateNode', category: 'system', Icon: Share2Icon,

@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
-from .domain import AttemptClaim, AttemptCompletion, ClaimedAttempt, PendingDeviceEvent
+from .domain import AttemptClaim, AttemptCompletion, ClaimedAttempt, DeliverySettings, PendingDeviceEvent
 
 
 class DeviceEventEnqueue(Protocol):
@@ -13,7 +13,11 @@ class DeviceEventEnqueue(Protocol):
 
 
 class WebhookSendTransaction(Protocol):
+    async def settings(self, event_id: str) -> DeliverySettings: ...
+
     async def claim(self, candidate: AttemptClaim) -> ClaimedAttempt | None: ...
+
+    async def cancel_unroutable(self) -> int: ...
 
     async def exhaust_expired(self, now: datetime) -> int: ...
 

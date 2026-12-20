@@ -104,6 +104,18 @@ test('local staged replacements reopen without loss, but a raw key is rejected i
   assert.deepEqual(document, projectedDocument())
 })
 
+test('managed REALITY targets can change material without introducing a static UUID', () => {
+  const document = projectedDocument()
+  targetFields(document, 0).protocol = { type: 'vless', managed_users: true }
+  const drafts = protectedRealityTargetDrafts(document, name, false)!
+  assert.equal(drafts[0].managed, true)
+  drafts[0].privateKey = privateKey(4)
+  const edited = applyProtectedRealityTargetDrafts(document, name, drafts)!
+  assert.deepEqual(targetFields(edited, 0).protocol, { type: 'vless', managed_users: true })
+  drafts[0].vlessUserId = uuid
+  assert.equal(applyProtectedRealityTargetDrafts(document, name, drafts), null)
+})
+
 test('target draft validation follows the write-only backend contract', () => {
   const document = projectedDocument()
   const baseline = protectedRealityTargetDrafts(document, name)!

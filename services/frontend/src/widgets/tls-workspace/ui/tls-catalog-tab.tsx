@@ -1,9 +1,10 @@
 import { TabsContent } from '@/shared/ui/tabs'
+import { useTranslation } from 'react-i18next'
 import { Badge } from '@/shared/ui/badge'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/shared/ui/alert-dialog'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
-import { Textarea } from '@/shared/ui/textarea'
+import { TlsPemFields } from './tls-pem-fields'
 import { TlsPresetPicker } from './tls-preset-picker'
 import type { TlsWorkspaceState } from '../model/use-tls-workspace'
 
@@ -26,7 +27,7 @@ function TlsCertificateDetails({ selected, expiry }: Pick<TlsWorkspaceState, 'ex
         <p className="mt-2 break-all font-mono">ID: {selected.id}</p>
         <p className="mt-1 break-all font-mono">SHA-256: {selected.fingerprint_sha256}</p>
       </details>
-      <p className="text-xs text-muted-foreground">Оценка учитывает только срок действия, не доверие цепочке и не доставку сертификата на Node.</p>
+      <p className="text-xs text-muted-foreground">Оценка учитывает только срок действия сертификата.</p>
     </div>
   )
 }
@@ -34,7 +35,8 @@ function TlsCertificateDetails({ selected, expiry }: Pick<TlsWorkspaceState, 'ex
 type CatalogProps = { state: TlsWorkspaceState; permissions: Record<'create' | 'update' | 'delete', boolean> }
 
 function TlsCertificateCatalog({ state, permissions }: CatalogProps) {
-  const { selectPreset, setName, setRenamedName, setCertificate, setPrivateKey, setWebhookToken, setApplyResult, setDraftRevision, presets, activeId, choosePreset, selected, expiry, renamedName, renamePreset, busy, bindings, deletePreset } = state
+  const { t } = useTranslation()
+  const { selectPreset, setName, setRenamedName, setCertificate, setPrivateKey, setWebhookToken, setDraftRevision, presets, activeId, choosePreset, selected, expiry, renamedName, renamePreset, busy, deletePreset } = state
   function startCertificate() {
     selectPreset('')
     setName('')
@@ -43,12 +45,11 @@ function TlsCertificateCatalog({ state, permissions }: CatalogProps) {
     setPrivateKey('')
     setWebhookToken('')
     setDraftRevision(null)
-    setApplyResult([])
   }
   return (
     <section className="bg-card space-y-4 rounded-xl border p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-semibold">Каталог пресетов</h2>
+        <h2 className="font-semibold">{t('coreConfigurations.tlsCatalog')}</h2>
         {permissions.create && <Button variant="outline" onClick={startCertificate}>Новый сертификат</Button>}
       </div>
       <TlsPresetPicker presets={presets} value={activeId} onChange={choosePreset} />
@@ -58,12 +59,12 @@ function TlsCertificateCatalog({ state, permissions }: CatalogProps) {
           <Button variant="outline" disabled={busy || !renamedName.trim()} onClick={() => void renamePreset()}>Переименовать</Button></>}
           {permissions.delete && <AlertDialog>
             <AlertDialogTrigger asChild>
-              <Button variant="destructive" disabled={busy || bindings.length > 0}>Удалить</Button>
+              <Button variant="destructive" disabled={busy}>Удалить</Button>
             </AlertDialogTrigger>
             <AlertDialogContent>
               <AlertDialogHeader>
                 <AlertDialogTitle>Удалить TLS-сертификат?</AlertDialogTitle>
-                <AlertDialogDescription>Пресет будет удалён без возможности отмены. Привязанные сертификаты удалять нельзя.</AlertDialogDescription>
+                <AlertDialogDescription>Сертификат можно удалить, только если его больше не используют конфигурации и пресеты.</AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
                 <AlertDialogCancel>Отмена</AlertDialogCancel>
@@ -90,18 +91,7 @@ function TlsCertificatePem({ state }: { state: TlsWorkspaceState }) {
         <span>Название</span>
         <Input value={name} onChange={e => setName(e.target.value)} placeholder="Например, edge.example.com / wildcard" />
       </label>}
-      <div className="grid gap-4 lg:grid-cols-2">
-        <label className="space-y-2 text-sm">
-          <span>Публичный сертификат (PEM)</span>
-          <Textarea className="min-h-48 font-mono text-xs" value={certificate}
-            onChange={e => setCertificate(e.target.value)} placeholder="-----BEGIN CERTIFICATE-----" />
-        </label>
-        <label className="space-y-2 text-sm">
-          <span>Закрытый ключ (PEM)</span>
-          <Textarea className="min-h-48 font-mono text-xs" value={privateKey}
-            onChange={e => setPrivateKey(e.target.value)} placeholder="-----BEGIN PRIVATE KEY-----" />
-        </label>
-      </div>
+      <TlsPemFields state={state} />
       <p className="text-muted-foreground text-xs">Сертификат и ключ должны соответствовать друг другу и быть действительными. Закрытый ключ никогда не возвращается через API.</p>
       {staleDraft && <p role="alert" className="text-sm text-destructive">Ревизия изменилась. Сбросьте ввод, проверьте сертификат и повторите замену.</p>}
       {(certificate || privateKey) && <Button variant="ghost" disabled={busy} onClick={clearDraft}>Сбросить ввод</Button>}
@@ -112,7 +102,7 @@ function TlsCertificatePem({ state }: { state: TlsWorkspaceState }) {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Заменить сертификат и приватный ключ?</AlertDialogTitle>
-            <AlertDialogDescription>Новая ревизия будет сохранена в Backend. Для привязанных Node обновление Xray будет поставлено в очередь, а TLS-handshake ещё не подтверждён. Проверьте клиентские подключения после применения.</AlertDialogDescription>
+            <AlertDialogDescription>Панель автоматически обновит конфигурации ядер, которые используют этот сертификат.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Отмена</AlertDialogCancel>

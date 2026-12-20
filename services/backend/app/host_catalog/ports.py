@@ -25,7 +25,6 @@ class HostDeletionStore(Protocol):
 
 
 class HostEditingStore[Payload](Protocol):
-    async def xray_template_eligibility(self, template_id: int) -> bool | None: ...
 
     async def validate_inbounds(self, tags: list[str | None]) -> None: ...
 

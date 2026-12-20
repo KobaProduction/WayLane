@@ -77,6 +77,8 @@ def download_pair(access_token, active_subscription_factory):
     response = client.post("/api/core", headers=headers, json=_core_body(core_name, [up_inbound, down_inbound]))
     assert response.status_code == status.HTTP_201_CREATED, response.text
     core_id = response.json()["id"]
+    visibility = client.put(f"/api/cores/host-visibility/xray/{core_id}", headers=headers, json={"show_in_hosts": True})
+    assert visibility.status_code == 200
     group = create_group(access_token, inbound_tags=[up_inbound["tag"], down_inbound["tag"]])
     user = active_subscription_factory(group_ids=[group["id"]])
 

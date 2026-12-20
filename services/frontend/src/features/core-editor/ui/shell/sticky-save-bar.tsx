@@ -8,7 +8,7 @@ interface StickySaveBarProps {
   canSave?: boolean
   saveLabel?: string
   onSave: () => void
-  onDiscard: () => void
+  onDiscard?: () => void
   onCancel: () => void
   saving: boolean
   className?: string
@@ -28,7 +28,7 @@ export function StickySaveBar({ dirty, canSave = dirty, saveLabel, onSave, onDis
       <span role="status" className="me-auto text-xs text-muted-foreground">{statusLabel}</span>
         <div className="flex flex-wrap items-center justify-end gap-3">
           {dirty ? (
-            <Button type="button" variant="outline" size="sm" disabled={saving} onClick={onDiscard}>
+            <Button type="button" variant="outline" size="sm" disabled={saving || !onDiscard} onClick={onDiscard}>
               {t('coreEditor.discard')}
             </Button>
           ) : (

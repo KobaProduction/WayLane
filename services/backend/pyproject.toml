@@ -76,7 +76,7 @@ extend-immutable-calls = [
 
 [tool.ruff.lint.isort]
 combine-as-imports = true
-known-first-party = ["app", "cli", "tests"]
+known-first-party = ["app", "cli", "scripts", "tests"]
 
 [tool.ruff.format]
 quote-style = "double"

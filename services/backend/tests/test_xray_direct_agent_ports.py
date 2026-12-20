@@ -40,14 +40,12 @@ def test_effective_projection_uses_hydration_only_in_return_value():
         desired = AgentDesired(1, 0, "deploy", "pin", None, 2, {"synthetic": "public"})
         exchange.desired.return_value = desired
         exchange.compose_config.return_value = {"synthetic": "effective"}
-        exchange.certificates.return_value = [{"inbound_tag": "synthetic"}]
         assert await XrayAgent(exchange).desired("synthetic") == {
             "configured": True, "generation": 1, "applied_generation": 0, "action": "deploy",
             "image_version": "pin", "config": {"synthetic": "effective"}, "region": None,
-            "tls_certificates": [{"inbound_tag": "synthetic"}],
         }
         assert exchange.mock_calls == [
-            call.desired("synthetic"), call.compose_config("synthetic", desired), call.certificates("synthetic"),
+            call.desired("synthetic"), call.compose_config("synthetic", desired),
         ]
         assert desired.saved_config == {"synthetic": "public"}
 

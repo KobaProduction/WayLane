@@ -10,7 +10,7 @@ import { ListGeneratorGrid } from '@/shared/ui/list-generator-grid'
 import { SortableGridItem } from '@/shared/ui/sortable-grid-item'
 import { BulkActionsBar } from '@/shared/ui/bulk-actions-bar'
 import type { ViewMode } from '@/shared/ui/view-toggle'
-import { Addresses, Identity, NodeActions, NodeCard, Usage, Versions, type ServerRow } from './server-row'
+import { Identity, NodeActions, NodeCard, NodeDetails, Usage, useNodeFields, type ServerRow } from './server-row'
 
 type Props = {
   nodes: NodeRegistration[]
@@ -49,15 +49,18 @@ function serverRows({ nodes, filter, profiles, observations, checkedAt }: Props,
 
 function useColumns(): ListColumn<ServerRow>[] {
   const { t } = useTranslation()
+  const fields = useNodeFields()
   return [
-    { id: 'name', header: t('name'), width: '2fr', cell: row => <div className="space-y-1">
-      <Identity row={row} /><div className="space-y-1 md:hidden"><Addresses row={row} /><Versions row={row} /></div>
+    { id: 'name', header: t('name'), width: '1.4fr', mobileWidth: 'minmax(0, 1fr)', cell: row => <div className="w-full min-w-0">
+      <Identity row={row} />
+      <div className="mt-2 md:hidden"><NodeDetails row={row} /><Usage row={row} card /></div>
     </div> },
-    { id: 'address', header: t('address'), width: '2fr', hideOnMobile: true,
-      cell: row => <div onClick={event => event.stopPropagation()}><Addresses row={row} /></div> },
-    { id: 'version', header: t('serverInfo.versions'), width: '3fr', hideOnMobile: true, cell: row => <Versions row={row} /> },
-    { id: 'usage', header: t('usageLabel'), width: '2fr', hideOnMobile: true, cell: row => <Usage row={row} /> },
-    { id: 'actions', header: '', width: '64px', align: 'end', hideOnMobile: true, cell: row => <NodeActions row={row} /> },
+    ...fields.map(({ id, header, width, value: Value }) => ({
+      id, header, width, hideOnMobile: true, hideInMobileDetails: true, className: 'text-xs',
+      cell: (row: ServerRow) => <Value row={row} />,
+    })),
+    { id: 'usage', header: t('dataUsage'), width: '1fr', hideOnMobile: true, hideInMobileDetails: true, cell: row => <Usage row={row} /> },
+    { id: 'actions', header: '', width: '32px', align: 'end', hideOnMobile: true, cell: row => <NodeActions row={row} /> },
   ]
 }
 
@@ -105,7 +108,8 @@ export function NodeInventoryTable(props: Props) {
           renderItem={row => props.editable
             ? <SortableGridItem id={rowId(row)} disabled={sortingDisabled}><NodeCard row={row} /></SortableGridItem>
             : <NodeCard row={row} />} />
-          : <ListGenerator data={data} columns={columns} getRowId={rowId} {...selection} className="gap-1.5" rowClassName="py-2"
+          : <ListGenerator data={data} columns={columns} getRowId={rowId} {...selection} className="@container gap-1.5"
+            headerClassName="@max-[60rem]:gap-1.5 @max-[60rem]:text-[11px]" rowClassName="py-2 @max-[60rem]:gap-1.5"
             enableSorting={props.editable} sortingDisabled={sortingDisabled} onRowClick={row => navigate(row.path)} />}
       </SortableContext>
     </DndContext>

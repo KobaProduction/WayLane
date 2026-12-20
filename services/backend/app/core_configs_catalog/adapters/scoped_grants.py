@@ -5,6 +5,7 @@ from collections import defaultdict
 from sqlalchemy import select
 
 from app.blazecore_grants.domain import GrantCandidate, checked_grant_projection
+from app.blazecore_native_gate.domain.validation import managed_reality_leaf
 from app.core_configs_catalog.adapters.document import modern_entries
 from app.core_configs_catalog.domain import editable_managed_xhttp
 from app.db.crud.settings import read_blazecore_traffic_accounting
@@ -15,10 +16,14 @@ TAGGED_CAPABILITY = "blazecore.inbound-access.v1"
 MAX_BINDINGS = 4096
 
 
+def scoped_vless_listener(entry: dict) -> bool:
+    return editable_managed_xhttp(entry) or managed_reality_leaf(entry) is not None
+
+
 def managed_tags(ciphertext: str | None) -> set[str]:
     try:
         entries = modern_entries(ciphertext)
-        return {entry["name"] for entry in entries if editable_managed_xhttp(entry)}
+        return {entry["name"] for entry in entries if scoped_vless_listener(entry)}
     except (ValueError, KeyError, TypeError):
         return set()
 
@@ -29,14 +34,14 @@ def requires_scopes(profile) -> bool:
         return False
     try:
         entries = modern_entries(profile.get("encrypted_native_config"))
-        return any(editable_managed_xhttp(entry) for entry in entries)
+        return any(scoped_vless_listener(entry) for entry in entries)
     except (ValueError, KeyError, TypeError, AttributeError):
         return True
 
 
 def scoped_request(request: dict) -> bool:
     listeners = request["document"].get("inbounds", {})
-    return any(editable_managed_xhttp(item) for item in listeners.values())
+    return any(scoped_vless_listener(item) for item in listeners.values())
 
 
 def _eligible(tags, now):

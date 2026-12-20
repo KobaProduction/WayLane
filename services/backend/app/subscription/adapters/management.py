@@ -1,9 +1,7 @@
 """Compose subscription account use cases with SQL, scoped API and CLI adapters."""
 
 import asyncio
-from dataclasses import dataclass
-from datetime import UTC, datetime, datetime as dt, timedelta as td
-from typing import Literal
+from datetime import UTC, datetime as dt
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -11,21 +9,9 @@ from pydantic import ValidationError
 
 from app.db import AsyncSession
 from app.db.crud.admin import get_admin
-from app.db.crud.bulk import (
-    BulkSubscriptionUpdateConflict,
-    count_bulk_datalimit_targets,
-    count_bulk_expire_targets,
-    count_bulk_proxy_targets,
-    get_bulk_user_limit_targets,
-    legacy_bulk_scope_contains_core_managed,
-    reset_all_subscriptions_data_usage,
-    update_users_datalimit,
-    update_users_expire,
-    update_users_proxy_settings,
-)
+from app.db.crud.bulk import reset_all_subscriptions_data_usage
 from app.db.crud.subscription import (
     build_revoked_proxy_settings,
-    bulk_reset_subscription_data_usage,
     get_all_subscriptions_usages,
     get_expired_subscriptions,
     get_subscription_count_metric_stats,
@@ -39,8 +25,7 @@ from app.db.crud.subscription import (
     modify_subscription as crud_modify_user,
     remove_expired_subscriptions,
 )
-from app.db.crud.wireguard import ensure_wireguard_subnet_pools
-from app.db.models import Group, Subscription, SubscriptionStatus, SubscriptionTemplate
+from app.db.models import Subscription
 from app.models.admin import AdminDetails
 from app.models.proxy import ProxyTable
 from app.models.stats import (
@@ -51,14 +36,9 @@ from app.models.stats import (
     validate_user_count_metric_scope,
 )
 from app.models.subscription_models import (
-    BulkOperationDryRunResponse,
-    BulkSubscription,
     BulkSubscriptionsActionResponse,
-    BulkSubscriptionsApplyTemplate,
-    BulkSubscriptionsProxy,
     BulkSubscriptionsSelection,
     ExpiredSubscriptionsQuery,
-    ModifySubscriptionByTemplate,
     RemoveSubscriptionsResponse,
     SubscriptionCreate,
     SubscriptionListQuery,
@@ -84,12 +64,10 @@ from app.operation.permissions import (
     PermissionDenied,
     enforce_permission,
     enforce_scope,
-    get_effective_limits,
     get_scope_admin_id,
     is_scope_all,
 )
 from app.operator_context.adapters import BaseOperation, OperatorType
-from app.reporting_period.domain import fix_datetime_timezone
 from app.settings import hwid_settings, subscription_settings
 from app.subscription.adapters.bulk_status import SqlAccountStatus, SqlSingleAccountStatus
 from app.subscription.adapters.create_account import SqlCreateAccount
@@ -97,15 +75,13 @@ from app.subscription.adapters.delivery_runtime import (
     node_payload_signature,
     remove_subscriptions as sync_remove_subscriptions,
     sync_subscription,
-    sync_subscriptions,
 )
-from app.subscription.adapters.modify_account import SqlModifyAccount, notify_template_update
+from app.subscription.adapters.modify_account import SqlModifyAccount
 from app.subscription.adapters.recorded_usage_reset import SqlRecordedUsageReset
 from app.subscription.adapters.selected_accounts import SqlSelectedAccounts
 from app.subscription.adapters.single_lifecycle import SqlSingleLifecycle
 from app.subscription.adapters.write_policy import (
     SqlSubscriptionWritePolicy,
-    apply_explicit_null_hwid_limit,
     require_core_policy_context,
 )
 from app.subscription.application.bulk_status import toggle_account, toggle_accounts
@@ -118,7 +94,7 @@ from app.subscription.application.usage_scope import UsageFilterForbidden, usage
 from app.subscription.domain.device import DeviceBoundsViolation
 from app.subscription.domain.feed_statistics import FeedCount, summarize_feed
 from app.subscription.domain.status_changes import CorePolicyRequired
-from app.subscription.public_url import issue_public_subscription_url
+from app.subscription.public_url import issue_public_subscription_url, validated_public_origin
 from config import usage_settings
 
 
@@ -147,15 +123,6 @@ async def _resolve_subscriptions_usage_admins_filter(
 
 logger = get_logger("subscription-operation")
 
-@dataclass(frozen=True)
-class TemplatePatch:
-    account: Subscription
-    draft: SubscriptionModify
-    groups: list[Group] | None
-    original_status: SubscriptionStatus
-    emit_reset_status: bool
-
-
 class SubscriptionManagementOperation(BaseOperation):
     def _write_policy(self) -> SqlSubscriptionWritePolicy:
         return SqlSubscriptionWritePolicy(self.raise_error, read_hwid=hwid_settings)
@@ -181,6 +148,10 @@ class SubscriptionManagementOperation(BaseOperation):
         if user.uuid != db_user.uuid:
             raise ValueError("Subscription UUID differs from loaded access identity")
         settings = await subscription_settings()
+        # A committed subscription can exist before a feed origin is configured.
+        # Explicit link endpoints still require a valid public origin.
+        if not settings.url_prefix:
+            return ""
         return await issue_public_subscription_url(db_user, url_prefix=settings.url_prefix)
 
     async def validate_subscription(
@@ -209,6 +180,8 @@ class SubscriptionManagementOperation(BaseOperation):
         return user
 
     async def _prepare_revoked_proxy_settings(self, db: AsyncSession, db_user: Subscription) -> ProxyTable:
+        settings = await subscription_settings()
+        validated_public_origin(settings.url_prefix, db_user)
         groups = db_user.__dict__.get("groups")
         if groups is None:
             groups = await db_user.awaitable_attrs.groups
@@ -221,11 +194,11 @@ class SubscriptionManagementOperation(BaseOperation):
         )
 
     async def create_subscription(
-        self, db: AsyncSession, new_user: SubscriptionCreate, admin: AdminDetails, *, skip_role_limits: bool = False
+        self, db: AsyncSession, new_user: SubscriptionCreate, admin: AdminDetails
     ) -> SubscriptionResponse:
         port = SqlCreateAccount(db, new_user, admin, self._write_policy(), project=self.validate_subscription)
         try:
-            return await create_account(port, skip_role_limits=skip_role_limits)
+            return await create_account(port)
         except DeviceBoundsViolation as exc:
             await self.raise_error(message=str(exc), code=400, db=db)
 
@@ -267,14 +240,13 @@ class SubscriptionManagementOperation(BaseOperation):
         modified_user: SubscriptionModify,
         admin: AdminDetails,
         *,
-        skip_role_limits: bool = False,
         core_policy: bool = False,
     ) -> SubscriptionNotificationResponse:
         port = SqlModifyAccount(
             db, db_user, modified_user, admin, self._write_policy(), project=self.validate_subscription,
             write=crud_modify_user, signature=node_payload_signature,
         )
-        return await modify_account(port, skip_role_limits=skip_role_limits, core_policy=core_policy)
+        return await modify_account(port, core_policy=core_policy)
 
 
     async def modify_subscription_by_uuid(
@@ -316,7 +288,6 @@ class SubscriptionManagementOperation(BaseOperation):
         admin: AdminDetails,
         *,
         load_admin: bool = True,
-        load_next_plan: bool = True,
         load_usage_logs: bool = True,
         load_groups: bool = True,
         load_admin_role: bool = False,
@@ -698,241 +669,6 @@ class SubscriptionManagementOperation(BaseOperation):
             await self.remove_subscriptions_logger(users=[str(u) for u in uuid_list], by=admin.username)
 
         return RemoveSubscriptionsResponse(uuids=uuid_list, count=len(uuid_list))
-
-    @staticmethod
-    def load_base_subscription_args(template: SubscriptionTemplate) -> dict:
-        return {
-            "data_limit": template.data_limit, "group_ids": template.group_ids,
-            "data_limit_reset_strategy": template.data_limit_reset_strategy, "status": template.status,
-            "hwid_limit": template.hwid_limit, "next_plan": None,
-            **SubscriptionManagementOperation._template_expiry_args(template),
-        }
-
-    @staticmethod
-    def _template_expiry_args(template: SubscriptionTemplate) -> dict:
-        if template.status == SubscriptionStatus.active:
-            duration = template.expire_duration
-            return {"expire": dt.now(UTC) + td(seconds=duration) if duration else 0}
-        timeout = template.on_hold_timeout
-        return {
-            "expire": 0, "on_hold_expire_duration": template.expire_duration,
-            "on_hold_timeout": dt.now(UTC) + td(seconds=timeout) if timeout else 0,
-        }
-
-    @staticmethod
-    def apply_settings(
-        user_args: SubscriptionCreate | SubscriptionModify, template: SubscriptionTemplate
-    ) -> SubscriptionCreate | SubscriptionModify:
-        if template.extra_settings:
-            method = template.extra_settings.get("method", None)
-
-            if method is not None:
-                user_args.proxy_settings.shadowsocks.method = method
-
-        return user_args
-
-    async def _modify_subscription_with_template(
-        self,
-        db: AsyncSession,
-        db_user: Subscription,
-        modified_template: ModifySubscriptionByTemplate,
-        admin: AdminDetails,
-    ) -> SubscriptionResponse:
-        require_core_policy_context(db_user)
-        template = await self._enabled_template(db, modified_template.subscription_template_id, admin)
-        patch = await self._prepare_template_patch(db, db_user, template, modified_template.note, admin)
-        if template.reset_usages:
-            await self._reset_subscription_data_usage(
-                db, db_user, admin, emit_status_change_notification=patch.emit_reset_status,
-            )
-        return await self._apply_modified_subscription(db, db_user, patch.draft, admin, validated_groups=patch.groups)
-
-    async def _enabled_template(self, db: AsyncSession, template_id: int, admin: AdminDetails) -> SubscriptionTemplate:
-        template = await self._write_policy().template_with_access(db, template_id, admin)
-        if template.is_disabled:
-            await self.raise_error("this template is disabled", 403)
-        return template
-
-    async def _prepare_template_patch(
-        self, db: AsyncSession, account: Subscription, template: SubscriptionTemplate, note: str | None,
-        admin: AdminDetails,
-    ) -> TemplatePatch:
-        original = account.status
-        values = self.load_base_subscription_args(template)
-        values["proxy_settings"] = account.proxy_settings
-        try:
-            draft = SubscriptionModify(**values, note=note)
-        except ValidationError as error:
-            details = "; ".join(f"{e['loc'][0]}: {e['msg']}" for e in error.errors())
-            await self.raise_error(message=details, code=400)
-        draft = self.apply_settings(draft, template)
-        groups = await self._write_policy().prepare(db, account, draft, admin, skip_role_limits=True)
-        emit_reset_status = not (template.status == SubscriptionStatus.on_hold and original != SubscriptionStatus.active)
-        return TemplatePatch(account, draft, groups, original, emit_reset_status)
-
-    async def modify_subscription_with_template_by_uuid(
-        self,
-        db: AsyncSession,
-        subscription_uuid: UUID,
-        modified_template: ModifySubscriptionByTemplate,
-        admin: AdminDetails,
-    ) -> SubscriptionResponse:
-        db_user = await self.get_validated_subscription_by_uuid(db, subscription_uuid, admin, scope_action="update")
-        return await self._modify_subscription_with_template(db, db_user, modified_template, admin)
-
-    async def bulk_apply_template_to_subscriptions(
-        self,
-        db: AsyncSession,
-        body: BulkSubscriptionsApplyTemplate,
-        admin: AdminDetails,
-    ) -> BulkSubscriptionsActionResponse:
-        selected = await self._get_validated_subscriptions_by_uuids(
-            db, body.uuids, admin, load_usage_logs=False, scope_action="update",
-        )
-        for account in selected:
-            require_core_policy_context(account)
-        template = await self._enabled_template(db, body.subscription_template_id, admin)
-        patches = [await self._prepare_template_patch(db, account, template, body.note, admin) for account in selected]
-        updated = await self._commit_template_patches(db, patches, reset_usages=template.reset_usages)
-        rows = await self._load_subscriptions_by_uuids(db, updated)
-        await sync_subscriptions(rows)
-        users = [await self.validate_subscription(row) for row in rows]
-        self._notify_template_patches(users, patches, admin, reset_usages=template.reset_usages)
-        return self._build_bulk_action_response(users)
-
-    async def _commit_template_patches(
-        self, db: AsyncSession, patches: list[TemplatePatch], *, reset_usages: bool,
-    ) -> list[UUID]:
-        try:
-            if reset_usages:
-                await self._reset_template_patches(db, patches)
-            updated = []
-            for patch in patches:
-                apply_explicit_null_hwid_limit(patch.account, patch.draft)
-                await crud_modify_user(db, patch.account, patch.draft, groups=patch.groups, commit=False)
-                if patch.account.uuid is not None:
-                    updated.append(patch.account.uuid)
-            await db.commit()
-            return updated
-        except Exception:
-            await db.rollback()
-            raise
-
-    @staticmethod
-    async def _reset_template_patches(db: AsyncSession, patches: list[TemplatePatch]) -> None:
-        # Keep the existing pool-before-subscription lock order used by WireGuard allocation;
-        # reset the complete selected set in this same transaction.
-        await ensure_wireguard_subnet_pools(db)
-        await bulk_reset_subscription_data_usage(
-            db, [patch.account for patch in patches],
-            clean_chart_data=usage_settings.reset_user_usage_clean_chart_data, commit=False,
-        )
-
-    def _notify_template_patches(
-        self, users: list[SubscriptionNotificationResponse], patches: list[TemplatePatch],
-        admin: AdminDetails, *, reset_usages: bool,
-    ) -> None:
-        by_uuid = {user.uuid: user for user in users}
-        for patch in patches:
-            user = by_uuid.get(patch.account.uuid)
-            if user is not None:
-                notify_template_update(
-                    user, admin, previous_status=patch.original_status,
-                    reset_usages=reset_usages, emit_reset_status=patch.emit_reset_status,
-                )
-
-
-    async def _prepare_bulk_limit_update(
-        self,
-        db: AsyncSession,
-        bulk_model: BulkSubscription,
-        admin: AdminDetails,
-        field: Literal["expire", "data_limit"],
-    ) -> dict:
-        """Check every resulting bound before performing a scoped relative bulk update."""
-        if not _has_permission(admin, "subscriptions", "update") or not is_scope_all(admin, "subscriptions", "update"):
-            await self.raise_error(message="All-user update permission is required", code=403, db=db)
-        await self._write_policy().require_manual_access(admin, db)
-        if admin.is_owner:
-            return {}
-        limits = get_effective_limits(admin)
-        minimum, maximum = getattr(limits, f"{field}_min"), getattr(limits, f"{field}_max")
-        if minimum is None and maximum is None:
-            return {}
-        targets = await get_bulk_user_limit_targets(db, bulk_model, field, lock=not bulk_model.dry_run)
-        now = datetime.now(UTC)
-        await self._validate_bulk_values(db, admin, targets, field, bulk_model.amount, now)
-        return {
-            "target_ids": [uuid for uuid, _ in targets],
-            "minimum": self._bulk_limit_bound(field, minimum, now),
-            "maximum": self._bulk_limit_bound(field, maximum, now),
-        }
-
-    async def _validate_bulk_values(
-        self, db: AsyncSession, admin: AdminDetails, targets, field: str, amount: int, now: dt,
-    ) -> None:
-        for _, value in targets:
-            final = fix_datetime_timezone(value) + td(seconds=amount) if field == "expire" else value + amount
-            await self._write_policy().enforce_limits(
-                db, admin, **{field: final}, require_finite_data_limit=field == "data_limit",
-                require_finite_expire=field == "expire", require_finite_on_hold_timeout=False,
-                require_finite_hwid_limit=False, reference_time=now,
-            )
-
-    @staticmethod
-    def _bulk_limit_bound(field: str, threshold: int | None, now: dt) -> int | dt | None:
-        return now + td(seconds=threshold) if field == "expire" and threshold is not None else threshold
-
-    async def bulk_modify_expire(self, db: AsyncSession, bulk_model: BulkSubscription, admin: AdminDetails):
-        if await legacy_bulk_scope_contains_core_managed(db, bulk_model):
-            await self.raise_error("Core-managed subscription policy must be updated through VPN Core", 409)
-        """Adjust finite expirations atomically within the actor's role and override limits."""
-        constraints = await self._prepare_bulk_limit_update(db, bulk_model, admin, "expire")
-        if bulk_model.dry_run:
-            n = len(constraints["target_ids"]) if constraints else await count_bulk_expire_targets(db, bulk_model)
-            return BulkOperationDryRunResponse(affected_subscriptions=n)
-        try:
-            users, users_count = await update_users_expire(db, bulk_model, **constraints)
-        except BulkSubscriptionUpdateConflict as exc:
-            await self.raise_error(message=str(exc), code=409, db=db)
-        await sync_subscriptions(users)
-
-        if self.operator_type in (OperatorType.API, OperatorType.WEB):
-            return {"detail": f"operation has been successfuly done on {users_count} users"}
-        return users_count
-
-    async def bulk_modify_datalimit(self, db: AsyncSession, bulk_model: BulkSubscription, admin: AdminDetails):
-        if await legacy_bulk_scope_contains_core_managed(db, bulk_model):
-            await self.raise_error("Core-managed subscription policy must be updated through VPN Core", 409)
-        """Adjust finite quotas atomically within the actor's role and override limits."""
-        constraints = await self._prepare_bulk_limit_update(db, bulk_model, admin, "data_limit")
-        if bulk_model.dry_run:
-            n = len(constraints["target_ids"]) if constraints else await count_bulk_datalimit_targets(db, bulk_model)
-            return BulkOperationDryRunResponse(affected_subscriptions=n)
-        try:
-            users, users_count = await update_users_datalimit(db, bulk_model, **constraints)
-        except BulkSubscriptionUpdateConflict as exc:
-            await self.raise_error(message=str(exc), code=409, db=db)
-        await sync_subscriptions(users)
-
-        if self.operator_type in (OperatorType.API, OperatorType.WEB):
-            return {"detail": f"operation has been successfuly done on {users_count} users"}
-        return users_count
-
-    async def bulk_modify_proxy_settings(self, db: AsyncSession, bulk_model: BulkSubscriptionsProxy):
-        if await legacy_bulk_scope_contains_core_managed(db, bulk_model):
-            await self.raise_error("Core-managed subscription policy must be updated through VPN Core", 409)
-        if bulk_model.method is None:
-            await self.raise_error(message="No supported proxy settings were provided", code=400, db=db)
-        if bulk_model.dry_run:
-            n = await count_bulk_proxy_targets(db, bulk_model)
-            return BulkOperationDryRunResponse(affected_subscriptions=n)
-        users, users_count = await update_users_proxy_settings(db, bulk_model)
-        await sync_subscriptions(users)
-
-        if self.operator_type in (OperatorType.API, OperatorType.WEB):
-            return {"detail": f"operation has been successfuly done on {users_count} users"}
-        return users_count
 
     async def _get_subscriptions_sub_update_list(
         self, db: AsyncSession, db_user: Subscription, offset: int = 0, limit: int = 10

@@ -14,6 +14,13 @@ test('the default path and visible settings tabs follow independent permissions'
   assert.equal(withoutGeneral.tabs.some(tab => tab.id === 'general'), false)
 })
 
+test('TLS editors can open issuance settings without access to site settings', () => {
+  const navigation = settingsNavigation('/settings/tls', false, false, true)
+  assert.deepEqual(navigation.tabs.map(tab => tab.id), ['tls', 'theme'])
+  assert.equal(navigation.activeTab, 'tls')
+  assert.equal(settingsNavigation('/settings/tls', true, true, false).activeTab, 'general')
+})
+
 test('route parameters map to the active form even with a trailing slash', () => {
   const { tabs } = settingsNavigation('/settings', true, true)
   assert.deepEqual(tabs.map(tab => tab.id), ['general', 'trafficAccounting', 'cleanup', 'theme'])

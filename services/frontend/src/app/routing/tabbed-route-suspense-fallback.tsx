@@ -2,18 +2,16 @@ import { Spinner } from '@/shared/ui/spinner'
 import { LoadingSpinner } from '@/shared/ui/loading-spinner'
 import PageHeader from '@/shared/ui/page-header'
 import { getDocsUrl } from '@/shared/lib/docs-url'
-import { canReadResourcePage, useAdmin } from '@/entities/administrator'
-import { settingsNavigation, settingsTabAccess, TabbedWorkspace, templateNavigation } from '@/widgets/tabbed-workspace'
+import { useAdmin } from '@/entities/administrator'
+import { settingsNavigation, settingsTabAccess, TabbedWorkspace } from '@/widgets/tabbed-workspace'
 import { useLocation } from 'react-router'
 
 function nodesHeader(pathname: string): { title: string; description: string } {
-  if (pathname.startsWith('/nodes/presets')) {
-    return { title: 'nodes.presets.title', description: 'nodes.presets.description' }
-  }
   if (pathname.startsWith('/nodes/tokens')) {
     return { title: 'nodes.infrastructure.invitations', description: 'nodes.infrastructure.invitationsHint' }
   }
   if (pathname === '/nodes/registries') return { title: 'nodes.infrastructure.registries', description: 'nodes.infrastructure.registriesHint' }
+  if (pathname === '/nodes/connections') return { title: 'connections.title', description: '' }
   if (pathname.startsWith('/nodes/logs')) {
     return { title: 'nodes.logs.title', description: '' }
   }
@@ -45,17 +43,13 @@ export function TabbedRouteSuspenseFallback() {
   const { admin } = useAdmin()
   if (pathname.startsWith('/nodes')) return <NodesTabbedFallback pathname={pathname} />
   if (pathname.startsWith('/settings')) {
-    const { canReadSettings, canReadGeneral } = settingsTabAccess(admin)
-    const { tabs, activeTab, title } = settingsNavigation(pathname, canReadSettings, canReadGeneral)
+    const { canReadSettings, canReadGeneral, canManageTls } = settingsTabAccess(admin)
+    const { tabs, activeTab, title } = settingsNavigation(pathname, canReadSettings, canReadGeneral, canManageTls)
     return (
       <TabbedWorkspace title={title} description="manageSettings" tabs={tabs} activeId={activeTab}>
         <ContentSpinner />
       </TabbedWorkspace>
     )
-  }
-  if (pathname.startsWith('/templates')) {
-    const navigation = templateNavigation(pathname, canReadResourcePage(admin, 'templates'), canReadResourcePage(admin, 'client_templates'))
-    return <TabbedWorkspace {...navigation}><ContentSpinner /></TabbedWorkspace>
   }
   return <LoadingSpinner />
 }

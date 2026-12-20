@@ -113,6 +113,7 @@ const responses = new Map([
   ['/api/core-configurations/blazecore/' + unsupportedId, { id: unsupportedId, name: 'Historical saved configuration', revision: 2, editor_format: 'unsupported' }],
   ['/api/core-configurations/blazecore/' + untaggedId, { id: untaggedId, name: 'Untagged original configuration', revision: 1 }],
   [blazeApi + '/inbounds', inbounds],
+  [blazeApi + '/routing-links', { id: blazeId, revision: blaze.revision, inbounds: [], groups: [] }],
   [blazeApi + '/preset-bindings', { revision: 7, targets: [], bindings: [] }],
   [blazeApi + '/protected-json', {
     revision: 7, entries: [], document: { version: 1, inbounds: {}, outbounds: {}, routing: {} },
@@ -197,6 +198,19 @@ try {
     .filter({ has: page.getByRole('button', { name: item.name, exact: true }) })
     .locator('time[datetime="' + item.created_at + '"]')
 
+  async function checkSharedTools(page, editor) {
+    assert.equal(await page.locator('[data-core-engine]').count(), 1)
+    assert.equal(await editor.getByRole('tab', { name: label('coreEditor.section.advanced'), exact: true }).count(), 0)
+    await button(editor, 'coreEditor.keyTools').click()
+    await page.getByRole('menuitem', { name: label('coreConfigModal.generateShortId'), exact: true }).click()
+    const result = page.getByRole('dialog')
+    await result.locator('code').waitFor()
+    assert.match(await result.locator('code').innerText(), /^[0-9a-f]{16}$/)
+    await button(result, 'close').click()
+    await result.waitFor({ state: 'hidden' })
+    assert.equal(await button(editor, 'save').and(editor.locator(':enabled')).count(), 0)
+  }
+
   async function saveAndReloadName(page, editor, newName, revision) {
     await nameInput(editor).fill(newName)
     await button(editor, 'save').click()
@@ -237,6 +251,16 @@ try {
   const fromXrayList = workspace(catalogPage, 'xray', 17)
   await nameInput(fromXrayList).waitFor()
   assert.equal(await nameInput(fromXrayList).inputValue(), xray.name)
+  await checkSharedTools(catalogPage, fromXrayList)
+  await button(fromXrayList, 'coreEditor.inbound.add').waitFor()
+  await fromXrayList.getByRole('tab', { name: label('coreEditor.section.outbounds'), exact: true }).click()
+  await button(fromXrayList, 'coreEditor.outbound.add').click()
+  await catalogPage.getByRole('dialog').waitFor()
+  await catalogPage.keyboard.press('Escape')
+  await catalogPage.getByRole('dialog').waitFor({ state: 'hidden' })
+  await fromXrayList.getByRole('tab', { name: label('coreEditor.section.inbounds'), exact: true }).click()
+  await button(fromXrayList, 'coreEditor.inbound.add').waitFor()
+  assert.equal(await catalogPage.getByRole('dialog').count(), 0)
   const xrayRename = 'Renamed synthetic Xray configuration'
   await saveAndReloadName(catalogPage, fromXrayList, xrayRename, xray.revision + 1)
   await button(fromXrayList, 'back').click()
@@ -260,6 +284,7 @@ try {
   await catalogPage.waitForFunction(({ id, value }) =>
     document.querySelector('[data-core-document-id="' + id + '"] input')?.value === value, { id: blazeId, value: blaze.name })
   assert.equal(await nameInput(fromBlazeList).inputValue(), blaze.name)
+  await checkSharedTools(catalogPage, fromBlazeList)
   const blazeRename = 'Renamed synthetic BlazeCore configuration'
   await saveAndReloadName(catalogPage, fromBlazeList, blazeRename, blaze.revision + 1)
   await button(fromBlazeList, 'back').click()
@@ -440,6 +465,14 @@ try {
   await page.waitForURL(appUrl(catalog + '/' + blazeId + '?engine=blazecore&tab=outbounds'))
   const b = workspace(page, 'blazecore', blazeId)
   await b.locator('input').first().waitFor()
+  await b.getByRole('tab', { name: label('coreEditor.section.routing'), exact: true }).click()
+  await button(b, 'coreEditor.blaze.routeManageOutbounds').waitFor()
+  assert.equal(owner.readCounts.get(blazeApi + '/routing-links'), 1)
+  await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === blazeApi + '/routing-links'),
+    button(b.locator('[aria-controls="blazecore-routing-topology"]').locator('..'), 'coreEditor.blaze.routeReload').click(),
+  ])
+  assert.equal(owner.readCounts.get(blazeApi + '/routing-links'), 2)
   await goto(page, catalog + '/' + blazeId + '?engine=xray')
   await b.waitFor()
   assert.ok(!reads.has('/api/core/' + blazeId))
@@ -458,6 +491,7 @@ try {
   await Promise.all([waitsFor(blazeApi + '/preset-bindings'), jsonAction('nativeInspectMode').click()])
   assert.equal(owner.readCounts.get(protectedPath), protectedReads)
   assert.equal(await button(b, 'coreEditor.blaze.nativeSave').count(), 0)
+  await nameInput(b).fill('Unsaved rename')
   await button(b, 'coreEditor.blaze.jsonActions').click()
   await jsonAction('nativeAppendMode').click()
   await editor.locator('textarea.ace_text-input').focus()
@@ -466,7 +500,11 @@ try {
   await b.getByRole('alert').filter({ hasText: label('coreEditor.blaze.nativeInvalidJson') }).waitFor()
   assert.equal(await button(b, 'coreEditor.blaze.nativeSave').isDisabled(), true)
   await b.locator('button[aria-label=' + JSON.stringify(label('coreEditor.presentation.form')) + ']:disabled').waitFor({ state: 'attached' })
+  const discardDocument = button(b, 'coreEditor.discard')
+  assert.equal(await discardDocument.isDisabled(), true)
   await button(b, 'coreEditor.blaze.nativeDiscard').click()
+  await discardDocument.click()
+  assert.equal(await nameInput(b).inputValue(), blaze.name)
   await view(b, 'form').click()
   await expectVisual(b)
 
@@ -553,7 +591,7 @@ try {
   const newApi = '/api/core-configurations/blazecore/new'
   await Promise.all([
     newOwner.page.waitForResponse(response => new URL(response.url()).pathname === newApi + '/inbounds' && response.ok()),
-    goto(newOwner.page, catalog + '/new?kind=blazecore'),
+    goto(newOwner.page, catalog + '/new'),
   ])
   const newBlaze = workspace(newOwner.page, 'blazecore')
   await nameInput(newBlaze).waitFor()

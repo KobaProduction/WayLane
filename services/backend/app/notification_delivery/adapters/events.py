@@ -91,18 +91,6 @@ async def modify_hosts(by):
     await _publish("host", "modify_hosts", lambda: _emit("host.modify_hosts", "host", None, by))
 
 
-async def create_subscription_template(user, by):
-    await _publish("subscription_template", "create", lambda: _emit("subscription_template.create", "subscription_template", getattr(user, "id", None), by))
-
-
-async def modify_subscription_template(user, by):
-    await _publish("subscription_template", "modify", lambda: _emit("subscription_template.modify", "subscription_template", getattr(user, "id", None), by))
-
-
-async def remove_subscription_template(name, by):
-    await _publish("subscription_template", "delete", lambda: _emit("subscription_template.delete", "subscription_template", name, by))
-
-
 async def create_node(node, by):
     await _publish("node", "create", lambda: _emit("node.create", "node", getattr(node, "id", None), by))
 
@@ -215,10 +203,6 @@ async def reset_subscription_data_usage(user: SubscriptionNotificationResponse, 
     await _publish("subscription", "reset_data_usage", lambda: _emit_subscription("subscription.traffic_reset", user, by))
 
 
-async def subscription_data_reset_by_next(user: SubscriptionNotificationResponse, by: AdminDetails):
-    await _publish("subscription", "data_reset_by_next", lambda: _emit_subscription("subscription.next_plan_activated", user, by))
-
-
 async def subscription_access_revoked(user: SubscriptionNotificationResponse, by: AdminDetails):
     await _publish("subscription", "subscription_revoked", lambda: _emit_subscription("subscription.access_revoked", user, by))
 
@@ -233,9 +217,6 @@ create_host = _safe_notification_task(create_host)
 modify_host = _safe_notification_task(modify_host)
 remove_host = _safe_notification_task(remove_host)
 modify_hosts = _safe_notification_task(modify_hosts)
-create_subscription_template = _safe_notification_task(create_subscription_template)
-modify_subscription_template = _safe_notification_task(modify_subscription_template)
-remove_subscription_template = _safe_notification_task(remove_subscription_template)
 create_node = _safe_notification_task(create_node)
 modify_node = _safe_notification_task(modify_node)
 remove_node = _safe_notification_task(remove_node)
@@ -261,5 +242,4 @@ create_subscription = _safe_notification_task(create_subscription)
 modify_subscription = _safe_notification_task(modify_subscription)
 remove_subscription = _safe_notification_task(remove_subscription)
 reset_subscription_data_usage = _safe_notification_task(reset_subscription_data_usage)
-subscription_data_reset_by_next = _safe_notification_task(subscription_data_reset_by_next)
 subscription_access_revoked = _safe_notification_task(subscription_access_revoked)

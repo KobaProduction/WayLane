@@ -10,7 +10,7 @@ from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core_runtime.adapters import node_commands as runtime
-from app.db import Base, subscription_admission
+from app.db import Base
 from app.db.models import AdminRole, Subscription
 from app.db.subscription_reconcile import subscription_reconcile_deferred as deferred
 from app.node_binary_transport import adapters as control
@@ -118,8 +118,7 @@ async def exercise(db, engine):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("engine", ["xray", "blazecore"])
-async def test_power_recovery(tmp_path, monkeypatch, engine):
-    monkeypatch.setattr(subscription_admission, "dev_unpaid_access_enabled", lambda: False)
+async def test_power_recovery(tmp_path, engine):
     database = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'power.db'}")
     try:
         async with database.begin() as conn:
@@ -132,8 +131,7 @@ async def test_power_recovery(tmp_path, monkeypatch, engine):
 
 @pytest.mark.postgres
 @pytest.mark.asyncio
-async def test_postgres_power_recovery(postgres_engine, postgres_sessions, monkeypatch):
-    monkeypatch.setattr(subscription_admission, "dev_unpaid_access_enabled", lambda: False)
+async def test_postgres_power_recovery(postgres_engine, postgres_sessions):
     async with postgres_engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     async with postgres_sessions() as db:

@@ -12,8 +12,11 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.blazecore_native_gate.adapters.document import BlazeNativeEditorInput
+from app.blazecore_native_gate.adapters.document import BlazeNativeEditorInput, validate_document_entries
+from app.composable_presets.domain import CompositionError
 from app.core_configs_catalog.adapters import editor as application, repository
+from app.core_configs_catalog.adapters.preset_overlays import assert_preserved_binding_targets
+from app.core_configs_catalog.adapters.scoped_grants import scoped_request
 from app.core_configs_catalog.domain.reality import (
     change_reality_listener,
     editable_reality_listener,
@@ -47,11 +50,40 @@ def test_reality_listener_is_native_and_secret_safe():
     assert entry["protocol"]["reality_targets"]["edge.example.org"]["protocol"]["type"] == "vless"
     public = public_reality_listeners([entry])
     assert public == [{"name": "reality-inbound", "bind_host": "0.0.0.0",
-                       "port": 29443, "target_count": 1, "has_private_key": True}]
+                       "port": 29443, "target_count": 1, "managed_users": False, "has_private_key": True}]
     for private in (entry["protocol"]["reality_targets"]["edge.example.org"]["private_key"],
                     "edge.example.org", "0123456789abcdef", entry["protocol"]["reality_targets"]["edge.example.org"]["protocol"]["user_id"]):
         assert private not in str(public)
     assert editable_reality_listener(entry)
+
+
+def test_scoped_reality_replaces_only_the_static_credential():
+    fields = reality_fields()
+    original = native_reality_entry(**fields)
+    changed, = change_reality_listener([original], name=fields["name"], bind_host=fields["bind_host"],
+                                       port=fields["port"], managed_users=True)
+    assert changed == native_reality_entry(**{**fields, "managed_users": True, "vless_user_id": None})
+    assert fields["vless_user_id"] not in str(changed)
+    assert validate_document_entries([changed], {}) == [fields["name"]]
+    assert scoped_request({"document": {"inbounds": {fields["name"]: changed}}})
+    assert not scoped_request({"document": {"inbounds": {fields["name"]: original}}})
+    target = changed["protocol"]["reality_targets"][fields["sni"]]
+    target["protocol"]["user_id"] = fields["vless_user_id"]
+    with pytest.raises(ValueError):
+        validate_document_entries([changed], {})
+
+
+def test_managed_reality_keeps_preset_identity_and_material():
+    fields = reality_fields()
+    original = [native_reality_entry(**fields)]
+    bindings = [{"block_kind": "shared.reality", "insertion_mode": "merge",
+                 "target_pointer": "/inbounds/reality-inbound/protocol/reality_targets/0"}]
+    changed = change_reality_listener(original, name=fields["name"], bind_host=fields["bind_host"],
+                                      port=fields["port"], managed_users=True)
+    assert_preserved_binding_targets(original, changed, bindings)
+    changed[0]["protocol"]["reality_targets"][fields["sni"]]["short_ids"] = ["beef"]
+    with pytest.raises(CompositionError):
+        assert_preserved_binding_targets(original, changed, bindings)
 
 
 def test_reality_port_patch_keeps_target_vless_and_routing_byte_for_byte():
@@ -72,7 +104,7 @@ def test_reality_port_patch_keeps_target_vless_and_routing_byte_for_byte():
     multi_public = public_reality_listeners([multi_target])
     assert multi_public == [{
         "name": "reality-inbound", "bind_host": "0.0.0.0", "port": 29443,
-        "target_count": 2, "has_private_key": True,
+        "target_count": 2, "managed_users": False, "has_private_key": True,
     }]
     for private in (second["private_key"], "edge2.example.org", "aabbccdd",
                     second["protocol"]["user_id"]):

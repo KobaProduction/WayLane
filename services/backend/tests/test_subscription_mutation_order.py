@@ -21,7 +21,7 @@ from app.db.crud.subscription import (
 from app.db.models import Subscription, SubscriptionStatus
 from app.db.subscription_reconcile import subscription_reconcile_state
 from app.routers import subscriptions
-from app.subscription.adapters import single_lifecycle
+from app.subscription.adapters import management, single_lifecycle
 from app.subscription.adapters.management import SubscriptionManagementOperation
 
 
@@ -49,6 +49,8 @@ async def _reissue_preserves_each_committed_generation(sessions, monkeypatch):
         # Record the operation's generation rather than reading or emitting any real bearer data.
         return SimpleNamespace(uuid=row.uuid, subscription_url=f"https://fixture.invalid/{row.access_generation}")
 
+    settings = SimpleNamespace(url_prefix="https://fixture.invalid")
+    monkeypatch.setattr(management, "subscription_settings", AsyncMock(return_value=settings))
     monkeypatch.setattr(SubscriptionManagementOperation, "validate_subscription", signature_view)
     admin = SimpleNamespace(is_owner=True, username="fixture-admin")
 

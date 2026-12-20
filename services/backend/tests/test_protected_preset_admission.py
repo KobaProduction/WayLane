@@ -60,7 +60,7 @@ def test_allowed_presets_resolve_the_exact_locked_revision_and_engine(monkeypatc
     result = asyncio.run(adapter._expand(db, "opaque", None, append=append, source=_SOURCE, pointer=_POINTER))
     assert result == (kind, material, block)
     locked.assert_awaited_once_with(db, "opaque", lock=True)
-    resolve.assert_awaited_once_with(db, "%preset:block:opaque@8%", lookup_engine)
+    resolve.assert_awaited_once_with(db, "%preset:block:opaque@8%", lookup_engine, lock=False)
     crypto.assert_not_called()
     if engine == "wg":
         slot.assert_called_once_with(_SOURCE, _POINTER)
@@ -88,8 +88,10 @@ def test_tls_shape_rejects_before_crypto_and_does_not_echo_values(monkeypatch, m
 def test_tls_strings_reach_only_private_crypto_boundary_and_crypto_failure_remains_generic(monkeypatch):
     block = {"revision": 4, "kind": "tls-pair", "engine": "blazecore"}
     material = {"cert": "public-placeholder", "key": "private-canary"}
-    _, _, _, crypto = resolution(monkeypatch, block, material)
-    _, resolved, _ = asyncio.run(adapter._expand(object(), "opaque", 4, append=False))
+    _, resolve, _, crypto = resolution(monkeypatch, block, material)
+    db = object()
+    _, resolved, _ = asyncio.run(adapter._expand(db, "opaque", 4, append=False))
+    resolve.assert_awaited_once_with(db, "%preset:block:opaque@4%", "blazecore", lock=True)
     assert resolved is material
     crypto.assert_called_once_with(material["cert"], material["key"])
     crypto.side_effect = adapter.TlsPresetError("internal detail")

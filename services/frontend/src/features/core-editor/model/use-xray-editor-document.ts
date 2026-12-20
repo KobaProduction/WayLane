@@ -10,7 +10,7 @@ import { classifyCoreRefetch, coreServerFingerprint, loadedNumericCoreRevision }
 import { isSupportedCoreEditorKind } from '../lib/core-kind'
 import { useXrayPersistValidation } from './use-xray-persist-validation-items'
 import { useEditorUndo } from './use-editor-undo'
-import { useCoreEditorStore } from './core-editor-store'
+import { selectRawEditPending, useCoreEditorStore } from './core-editor-store'
 import { importXrayHistoryDraft, loadedXrayRevision } from './xray-editor-history'
 import { coreConfigurationDocumentUrl, coreConfigurationListUrl, numericCoreWriteFence } from '@/entities/core-config'
 
@@ -49,7 +49,7 @@ function useDocumentStoreState() {
   const coreName = useCoreEditorStore(s => s.coreName)
   const hasActualChanges = useCoreEditorStore(selectCoreEditorHasActualChanges)
   const serverBaseline = useCoreEditorStore(s => s.serverHydratedFingerprint)
-  const rawPending = useCoreEditorStore(s => s.monacoDirty || s.rawSectionPending)
+  const rawPending = useCoreEditorStore(selectRawEditPending)
   const xrayProfile = useCoreEditorStore(s => s.xrayProfile)
   const xrayImportWarnings = useCoreEditorStore(s => s.xrayImportWarnings)
   return { hydrated, coreName, hasActualChanges, serverBaseline, rawPending, xrayProfile, xrayImportWarnings }

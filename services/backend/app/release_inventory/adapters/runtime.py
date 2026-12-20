@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-import os
 from functools import lru_cache
 from hashlib import sha256
 
@@ -12,10 +11,12 @@ from app.blazecore_release_catalog.adapters import GitHubAttestation, GitHubRele
 from app.blazecore_release_catalog.application import Catalog
 from app.blazecore_release_catalog.domain import Snapshot as Blaze
 from app.db.base import SessionLocal
+from app.db.panel_cache import panel_cache
 from app.node_oci_settings.adapters.ghcr import SharedKey, panel_key
 from app.xray_release_catalog.adapters import catalog as xray
 from app.xray_release_catalog.domain import Snapshot as Xray
 
+from .blaze import BlazeInventory
 from .cache import Inventory
 
 logger = logging.getLogger(__name__)
@@ -30,7 +31,7 @@ def catalog_for(key: SharedKey | None) -> Catalog:
 def blaze_inventory(catalog: Catalog) -> Inventory[Blaze]:
     key = catalog.source.key
     scope = sha256(key.encrypted.encode()).hexdigest() if key else "public"
-    return Inventory("blazecore:" + scope, Blaze, catalog.read)
+    return BlazeInventory("blazecore:" + scope, catalog)
 
 
 class PanelInventories:
@@ -41,14 +42,7 @@ class PanelInventories:
         self.task: asyncio.Task | None = None
 
     def start(self):
-        host = os.getenv("WAYLANE_VALKEY_HOST")
-        password = os.getenv("WAYLANE_VALKEY_PASSWORD")
-        if not host or not password:
-            return
-        self.cache = Valkey(
-            host=host, port=int(os.getenv("WAYLANE_VALKEY_PORT", "6379")), password=password,
-            socket_connect_timeout=1, socket_timeout=1, retry_on_timeout=False,
-        )
+        self.cache = panel_cache.client
         self.task = asyncio.create_task(self._run(), name="panel-release-inventories")
 
     async def stop(self):
@@ -56,9 +50,7 @@ class PanelInventories:
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
             self.task = None
-        if self.cache:
-            await self.cache.aclose()
-            self.cache = None
+        self.cache = None
         self.revisions.clear()
         blaze_inventory.cache_clear()
         catalog_for.cache_clear()
@@ -70,6 +62,8 @@ class PanelInventories:
         await self._refresh("blazecore", inventory)
 
     async def _refresh(self, engine, inventory):
+        if self.cache is None and inventory.snapshot is None:
+            return
         await inventory.refresh(self.cache)
         if inventory.snapshot:
             self.revisions[engine] = inventory.snapshot.revision
@@ -77,6 +71,9 @@ class PanelInventories:
             self.revisions.pop(engine, None)
 
     async def _run(self):
+        # Without shared storage, the first request loads each catalog on demand.
+        if self.cache is None:
+            await asyncio.sleep(60)
         while True:
             results = await asyncio.gather(
                 self._refresh("xray", self.xray), self._refresh_blaze(), return_exceptions=True,

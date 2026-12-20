@@ -10,6 +10,7 @@ export type NativeRealityDraft = {
   privateKey: string
   publicKey: string
   shortId: string
+  managed: boolean
   vlessUserId: string
 }
 
@@ -17,9 +18,9 @@ export function initialNativeRealityDraft(item: RealityListener | 'new'): Native
   return item === 'new'
     ? { name: '', bindHost: '0.0.0.0', port: '29443', sni: 'edge.example.org',
         destination: 'edge.example.org:443', privateKey: '', publicKey: '',
-        shortId: '', vlessUserId: '' }
+        shortId: '', managed: true, vlessUserId: '' }
     : { name: item.name, bindHost: item.bind_host, port: String(item.port),
-        sni: '', destination: '', privateKey: '', publicKey: '', shortId: '', vlessUserId: '' }
+        managed: !!item.managed_users, sni: '', destination: '', privateKey: '', publicKey: '', shortId: '', vlessUserId: '' }
 }
 
 const dnsPart = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
@@ -47,22 +48,23 @@ export const realityShortId = (value: string): boolean => /^(?:[0-9a-f]{2}){1,8}
 export function validNativeRealityDraft(draft: NativeRealityDraft, isNew: boolean): boolean {
   if (!draft.name || draft.name.startsWith('waylane-') || draft.name.length > 128 || /\s/.test(draft.name)) return false
   if (!host(draft.bindHost) || !realityPort(draft.port, 1024)) return false
+  if (draft.managed && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(draft.name)) return false
   if (!isNew) return true
   return realityDns(draft.sni) && realityDestination(draft.destination)
     && realityPrivateKey(draft.privateKey) && realityShortId(draft.shortId)
-    && realityUserUuid(draft.vlessUserId)
+    && (draft.managed || realityUserUuid(draft.vlessUserId))
 }
 
-type NativeRealityBaseRequest = { bind_host: string; port: number }
+type NativeRealityBaseRequest = { bind_host: string; port: number; managed_users?: boolean }
 type NativeRealityCreateRequest = NativeRealityBaseRequest & {
-  name: string; sni: string; destination: string; private_key: string; short_id: string; vless_user_id: string,
+  name: string; sni: string; destination: string; private_key: string; short_id: string; vless_user_id?: string,
 }
 
 export function nativeRealityRequest(draft: NativeRealityDraft, isNew: true): NativeRealityCreateRequest
 export function nativeRealityRequest(draft: NativeRealityDraft, isNew: false): NativeRealityBaseRequest
 export function nativeRealityRequest(draft: NativeRealityDraft, isNew: boolean):
   NativeRealityCreateRequest | NativeRealityBaseRequest {
-  const basic = { bind_host: draft.bindHost, port: Number(draft.port) }
+  const basic = { bind_host: draft.bindHost, port: Number(draft.port), ...(draft.managed && { managed_users: true }) }
   return isNew ? { ...basic, name: draft.name, sni: draft.sni, destination: draft.destination,
-    private_key: draft.privateKey, short_id: draft.shortId, vless_user_id: draft.vlessUserId } : basic
+    private_key: draft.privateKey, short_id: draft.shortId, ...(!draft.managed && { vless_user_id: draft.vlessUserId }) } : basic
 }

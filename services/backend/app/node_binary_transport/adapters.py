@@ -69,7 +69,7 @@ from app.core_configs_catalog.adapters.scoped_grants import (
     scoped_grants,
     scoped_request,
 )
-from app.core_runtime.adapters import node_commands as core_commands, switching
+from app.core_runtime.adapters import connections, node_commands as core_commands, switching
 from app.db.base import SessionLocal
 from app.db.core_occupancy import power_in_flight, switching as switch_pending
 from app.db.models import (
@@ -91,6 +91,7 @@ from app.node_enrollment.domain import active_capabilities, classic_hostname_ado
 from app.node_oci_settings.adapters.ghcr import AGENT_PULL_CAPABILITY, PULL_CAPABILITY, pull_grant
 from app.node_subscription_sync.domain import MANUAL_SYNC_ACTION, MANUAL_SYNC_CAPABILITY
 from app.observability.operations import emit
+from app.tls_material.adapters.xray import PRIVATE_TLS_CAPABILITY, supports_private_tls
 from app.xray_admission_projection.adapters import MAX_MANAGED_INBOUNDS, managed_inbound_tags
 from app.xray_control.domain import AgentDesired
 from app.xray_control.ports import AgentExchange
@@ -214,6 +215,8 @@ def _xray_pin_payload(xray) -> dict[str, str]:
 
 
 SERVER_CAPABILITIES = [
+    PRIVATE_TLS_CAPABILITY,
+    connections.CAPABILITY,
     BLAZE_ACCESS_CAPABILITY, BLAZE_PROFILE_CAPABILITY, OFFICIAL_IMAGE_CAPABILITY, TAGGED_CAPABILITY,
     core_commands.CAPABILITY, core_commands.PROGRESS, core_commands.POWER, core_commands.PREPARE,
     core_commands.PREPARE_CONFIG, PULL_CAPABILITY, AGENT_PULL_CAPABILITY, BLAZE_NATIVE_CAPABILITY,
@@ -294,6 +297,7 @@ class AgentBinarySession:
             "telemetry": self._receive_telemetry,
             "core_command_result": self._core_command_result,
             "core_progress": self._core_progress,
+            "core_connections": self._receive_connections,
             "blazecore_plan_result": self._receive_blazecore_plan_result,
             "blazecore_config_result": self._receive_blazecore_config_result,
             "blazecore_access": self._receive_blazecore_access,
@@ -447,7 +451,7 @@ class AgentBinarySession:
             return False
         current = int(receipt.native_generation)
         mode = pin.get("mode")
-        return (mode == "swap" and current > previous) or (mode == "unchanged" and current == previous)
+        return (mode == "swap" and current > previous) or (mode in {"patch", "unchanged"} and current == previous)
 
     async def _receive_blazecore_access(self, message: pb.Envelope) -> None:
         self._require_blaze_access(message)
@@ -515,6 +519,15 @@ class AgentBinarySession:
                 raise ValueError("too many BlazeCore runtime epochs in this session")
             self._blaze_retired_epochs.add(str(prior[1].epoch))
         self._blaze_report = (generation, report, time.monotonic())
+
+    async def _receive_connections(self, message: pb.Envelope) -> None:
+        if connections.CAPABILITY not in self._session_capabilities or not 0 < message.generation < 2147483647:
+            raise ValueError("unnegotiated connection snapshot")
+        if message.core_id not in (CORE_ID, BLAZE_CORE_ID):
+            raise ValueError("invalid connection source")
+        engine = message.core_id.split("/")[0]
+        payload = MessageToDict(message.payload, preserving_proto_field_name=True)
+        await connections.receive(self.node_uuid, engine, message.generation, payload)
 
     async def _receive_usage(self, message: pb.Envelope) -> None:
         if (message.core_id != CORE_ID or message.generation != 0
@@ -785,7 +798,7 @@ class AgentBinarySession:
         receipt = plan["receipt"] or {}
         mode = receipt.get("mode")
         if (not plan["candidate"] or payload != json.loads(decrypt_private_key(plan["candidate"]))
-                or mode not in {"unchanged", "swap"} or not receipt.get("epoch") or not receipt.get("native_generation")):
+                or mode not in {"unchanged", "swap", "patch"} or not receipt.get("epoch") or not receipt.get("native_generation")):
             raise ValueError("Invalid or changed confirmed candidate")
         payload.update(operation_id=plan["operation_id"], expected_mode=mode,
                        expected_epoch=receipt["epoch"], expected_runtime=receipt["native_generation"])
@@ -957,7 +970,7 @@ class AgentBinarySession:
         if not await switching.add_candidate(db, self.node_uuid, row, request):
             return False
         if row["engine"] != "blazecore":
-            return True
+            return supports_private_tls(request.get("config"), self._session_capabilities)
         try:
             grant = await pull_grant(db, request["image"])
         except ValueError:
@@ -1007,7 +1020,7 @@ class AgentBinarySession:
         if current is None:
             return False
         try:
-            request.update(await self._subscription_projection(db, current, self._xray_exchange(db), "enable"))
+            request.update(await self._subscription_projection(db, current, "enable"))
         except (ValueError, SQLAlchemyError):
             await db.rollback()
             return False
@@ -1145,6 +1158,8 @@ class AgentBinarySession:
     def _may_publish_xray(self, xray, generation: int) -> bool:
         if xray is None or generation <= self._last_sent_generation or xray.get("release_install_operation_id"):
             return False
+        if not self._session_capabilities and not supports_private_tls(xray["config"], set()):
+            return False
         if xray["action"] in {"install", "reset"} or xray["runtime_status"] == "disabled":
             return False
         if xray.get("changing_power") or xray.get("last_error") == "switch_timeout":
@@ -1158,26 +1173,31 @@ class AgentBinarySession:
     async def _prepare_xray_desired(self, db, xray) -> dict:
         exchange = self._xray_exchange(db)
         if xray["action"] == MANUAL_SYNC_ACTION:
-            return await self._prepare_manual_xray_desired(db, xray, exchange)
+            return await self._prepare_manual_xray_desired(db, xray)
         desired = AgentDesired(
             xray["generation"], xray["applied_generation"], xray["action"], xray["image_version"],
             xray["region"], xray["source_core_id"], xray["config"],
         )
         runtime_config = await exchange.compose_config(self.node_uuid, desired)
+        self._require_xray_tls(runtime_config)
         return {
             "configured": True, "generation": xray["generation"], "applied_generation": xray["applied_generation"],
             "action": xray["action"], "image_version": xray["image_version"], "region": xray["region"] or "",
-            "config": runtime_config, "tls_certificates": await exchange.certificates(self.node_uuid),
+            "config": runtime_config,
             **_xray_pin_payload(xray),
         }
 
-    async def _prepare_manual_xray_desired(self, db, xray, exchange: AgentExchange) -> dict:
+    def _require_xray_tls(self, config):
+        if not supports_private_tls(config, self._session_capabilities):
+            raise ValueError("Node does not support private Xray TLS material")
+
+    async def _prepare_manual_xray_desired(self, db, xray) -> dict:
         applied = xray["applied_generation"]
         if applied <= 0 or xray["generation"] != applied + 1:
             raise ValueError("Managed Xray subscription sync has no exact running baseline")
-        return await self._subscription_projection(db, xray, exchange, MANUAL_SYNC_ACTION)
+        return await self._subscription_projection(db, xray, MANUAL_SYNC_ACTION)
 
-    async def _subscription_projection(self, db, xray, exchange: AgentExchange, action: str) -> dict:
+    async def _subscription_projection(self, db, xray, action: str) -> dict:
         from app.xray_resources.adapters import materialize_node_xray_config
 
         tags = sorted(await managed_inbound_tags(db, self.node_uuid))
@@ -1186,10 +1206,11 @@ class AgentBinarySession:
         config = await materialize_node_xray_config(db, self.node_uuid, xray, managed_tags=tags)
         if config is None:
             raise ValueError("Managed Xray subscription sync has no configuration")
+        self._require_xray_tls(config)
         return {
             "configured": True, "generation": xray["generation"], "applied_generation": xray["applied_generation"],
             "action": action, "image_version": xray["image_version"], "region": xray["region"] or "",
-            "config": config, "tls_certificates": await exchange.certificates(self.node_uuid),
+            "config": config,
             "managed_inbound_tags": tags,
             **_xray_pin_payload(xray),
         }

@@ -4,7 +4,6 @@ from datetime import UTC, datetime
 
 from sqlalchemy import delete, insert, select, update
 
-from app.blazecore_apply.domain import ApplyConflict
 from app.blazecore_control.domain.official import OFFICIAL_IMAGE_CAPABILITY, encode_official_config
 from app.blazecore_control.domain.release import (
     BLAZE_CAPABILITY,
@@ -12,12 +11,9 @@ from app.blazecore_control.domain.release import (
     BLAZE_RELEASE_SELECTION_CAPABILITY,
     blaze_pilot_config,
 )
-from app.blazecore_profile.adapters import load_certificate, public_profile
-from app.blazecore_profile.domain import BLAZE_PROFILE_CAPABILITY
+from app.blazecore_profile.adapters import public_profile
 from app.blazecore_replacement.adapters.guard import replacement_switching
 from app.blazecore_usage.adapters import invalidate_blaze_billing, lock_running_blaze
-from app.core_configs_catalog.adapters.apply_plan import reject_queued
-from app.core_configs_catalog.adapters.document import is_document_source
 from app.db.base import begin_immediate_if_sqlite
 from app.db.core_occupancy import core_slot_available, power_in_flight, switching
 from app.db.crud.settings import read_blazecore_traffic_accounting
@@ -29,7 +25,7 @@ from app.db.models import (
     node_agent_registrations as registrations,
 )
 
-from .domain import InvalidSelection, NodeCapabilities, StateConflict
+from .domain import NodeCapabilities, StateConflict
 
 
 def _deployment_config(command):
@@ -93,43 +89,9 @@ class SQLBlazeState:
         running = await lock_running_blaze(self.db, node, generation, editing=True)
         return running is not None and not await replacement_switching(self.db, node)
 
-    async def supports_profiles(self, node):
-        caps = await self.db.scalar(select(registrations.c.capabilities).where(registrations.c.node_uuid == node))
-        return BLAZE_PROFILE_CAPABILITY in (caps or [])
-
     async def public_profile(self, node):
         row = (await self.db.execute(select(profiles).where(profiles.c.node_uuid == node))).mappings().one_or_none()
         return public_profile(row)
-
-    async def lock_profile(self, node):
-        return (await self.db.execute(select(profiles).where(profiles.c.node_uuid == node)
-                                      .with_for_update())).mappings().one_or_none()
-
-    async def reject_queued(self, node, generation):
-        try:
-            await reject_queued(self.db, node, generation)
-        except ApplyConflict as exc:
-            raise StateConflict(str(exc)) from exc
-
-    def has_document(self, row):
-        return bool(row and is_document_source(row.get("encrypted_native_config")))
-
-    def native_ports(self, row):
-        return (row.get("native_summary") or {}).get("ports", []) if row and row.get("encrypted_native_config") else []
-
-    async def certificate_revision(self, preset_id, host):
-        try:
-            cert, _ = await load_certificate(self.db, str(preset_id), host, for_binding=True)
-        except ValueError as exc:
-            raise InvalidSelection("TLS preset does not provide a valid certificate for the hostname") from exc
-        return cert["revision"]
-
-    async def write_profile(self, command, revision, certificate, *, exists):
-        fields = {"generation": command.generation, "revision": revision, "host": command.host, "ports": command.ports,
-                  "preset_id": command.preset_id, "certificate_revision": certificate, "status": "pending",
-                  "last_error": None, "epoch": None, "native_generation": None, "reported_at": None,
-                  "updated_at": datetime.now(UTC)}
-        await self._save(profiles, command.node, fields, exists)
 
     async def group(self, node):
         return (await self.db.execute(select(groups).where(groups.c.node_uuid == node))).mappings().one_or_none()

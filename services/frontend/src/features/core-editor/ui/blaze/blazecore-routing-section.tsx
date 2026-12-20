@@ -1,6 +1,6 @@
 import { NamedPolicies } from './named-policies'
 import type { BlazeEntryChange } from '../../lib/blaze-document-draft'
-import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
+import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
 import { ArrowRight, Network, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -10,7 +10,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { CoreEditorDataTable } from '../shared/core-editor-data-table'
 import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
-import { $fetch } from '@/shared/api/http'
+import { useRoutingGraph } from '../../model/use-routing-graph'
 import type { BlazeRouteChange, BlazeRuleChange } from '../../lib/blaze-document-draft'
 import { BlazeCoreNativeRulesSection } from './blazecore-native-rules-section'
 import type { NativeRulesSnapshot } from '../../model/blaze/runtime-snapshots'
@@ -42,40 +42,6 @@ function includeNamedChains(sourceGraph: NativeRoutingGraph): NativeRoutingGraph
       })),
     ],
   }
-}
-
-type RoutingSetters = {
-  setLoading: (next: boolean) => void
-  setError: (next: boolean) => void
-  setSavedGraph: (next: NativeRoutingGraph | null) => void
-}
-
-async function fetchRoutingGraph(endpoint: string, requests: RefObject<number>, state: RoutingSetters) {
-  const request = ++requests.current
-  state.setLoading(true)
-  state.setError(false)
-  try {
-    const next = await $fetch<NativeRoutingGraph>(endpoint, { retry: 0, query: { editor_format: 'json-v1' } })
-    if (request === requests.current) state.setSavedGraph(next)
-  } catch {
-    if (request === requests.current) {
-      state.setError(true)
-      state.setSavedGraph(null)
-    }
-  } finally { if (request === requests.current) state.setLoading(false) }
-}
-
-function useNativeRoutingGraph(endpoint: string, revision: number) {
-  const [savedGraph, setSavedGraph] = useState<NativeRoutingGraph | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(false)
-  const requests = useRef(0)
-  const refresh = useCallback(() => fetchRoutingGraph(endpoint, requests, { setLoading, setError, setSavedGraph }), [endpoint])
-  useEffect(() => {
-    void refresh()
-    return () => { requests.current += 1 }
-  }, [refresh, revision])
-  return { savedGraph, loading, error, refresh }
 }
 
 function TopologyToolbar({ graph, loading, showTopology, setShowTopology, tr, selected, pending, refresh }: {
@@ -191,8 +157,7 @@ export function BlazeCoreRoutingSection({ configId, revision, canEdit, saving, d
 }) {
   const { t } = useTranslation()
   const tr = (key: string, values?: Record<string, string | number>) => t(`coreEditor.blaze.${key}`, values)
-  const endpoint = `/api/core-configurations/blazecore/${configId}/routing-links`
-  const { savedGraph, loading, error, refresh } = useNativeRoutingGraph(endpoint, revision)
+  const { savedGraph, loading, error, refresh } = useRoutingGraph(configId, revision)
   const sourceGraph = useMemo(() => draftGraph ?? (savedGraph && projectDraftRouting(savedGraph, stagedRoutes)), [draftGraph, savedGraph, stagedRoutes])
   const graph = useMemo(() => sourceGraph && includeNamedChains(sourceGraph), [sourceGraph])
   const [selected, setSelected] = useState<NativeInboundRoute | null>(null)

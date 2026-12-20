@@ -25,6 +25,12 @@ describe('Universal Editor new controls are translated', () => {
       for (const key of ['name', 'position', 'total']) {
         expect(dict.coreEditor.blaze.policyReferenceMoved).toContain('{{' + key + '}}')
       }
+      for (const key of ['partial', 'unavailable']) {
+        expect(typeof dict.vpnLibrary[key]).toBe('string')
+      }
+      for (const code of ['inbound', 'outbound', 'amnezia', 'settings', 'routing', 'document']) {
+        expect(typeof dict.vpnLibrary.warnings[code]).toBe('string')
+      }
       expect(typeof dict.nodes.blazecore.operationUnknown).toBe('string')
     })
   }

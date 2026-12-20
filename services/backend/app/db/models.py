@@ -32,7 +32,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import async_object_session
 from sqlalchemy.ext.hybrid import hybrid_property
-from sqlalchemy.orm import Mapped, MappedAsDataclass, mapped_column, query_expression, relationship
+from sqlalchemy.orm import Mapped, MappedAsDataclass, column_property, mapped_column, query_expression, relationship
 from sqlalchemy.sql.expression import select, text
 
 from app.db.base import Base
@@ -255,6 +255,17 @@ class DataLimitResetStrategy(str, Enum):
     year = "year"
 
 
+admin_subscription_settings = Table(
+    "admin_subscription_settings", Base.metadata,
+    Column("admin_id", ForeignKey("admins.id", ondelete="CASCADE"), primary_key=True),
+    Column("payment_required", Boolean, nullable=False),
+    Column("device_route", String(32)),
+    Column("device_enabled", Boolean, nullable=False),
+    Column("config", JSON, nullable=False),
+    Column("signing_key", Text),
+)
+
+
 class Subscription(Base, CreatedAtOnlyMixin):
     __tablename__ = "subscriptions"
     __table_args__ = (
@@ -284,6 +295,8 @@ class Subscription(Base, CreatedAtOnlyMixin):
         self.legacy_digest = self.legacy_ciphertext = None
         self.legacy_expires_at = self.legacy_last_used_at = None
 
+    link_revision: Mapped[int] = mapped_column(BigInteger, server_default="1", default=1)
+    migration_floor: Mapped[int] = mapped_column(BigInteger, server_default="1", default=1, init=False)
     access_generation: Mapped[int] = mapped_column(BigInteger, default=1)
     access_nonce: Mapped[bytes] = mapped_column(
         LargeBinary(16), default_factory=lambda: token_bytes(16), insert_default=lambda: token_bytes(16)
@@ -301,9 +314,6 @@ class Subscription(Base, CreatedAtOnlyMixin):
     )
     usage_logs: Mapped[list[SubscriptionUsageResetLogs]] = relationship(back_populates="subscription", init=False)
     admin: Mapped[Admin] = relationship(back_populates="subscriptions", init=False)
-    next_plan: Mapped[NextPlan | None] = relationship(
-        uselist=False, back_populates="subscription", cascade="all, delete-orphan", init=False
-    )
     hwids: Mapped[list[SubscriptionHWID]] = relationship(
         back_populates="subscription", cascade="all, delete-orphan", init=False
     )
@@ -322,6 +332,12 @@ class Subscription(Base, CreatedAtOnlyMixin):
     )
     _expire: Mapped[dt | None] = mapped_column("expire", DateTime(timezone=True), default=None, init=False)
     admin_id: Mapped[int | None] = fk_id_column("admins.id", default=None)
+    payment_required: Mapped[bool] = column_property(
+        select(admin_subscription_settings.c.admin_id).where(
+            admin_subscription_settings.c.admin_id == admin_id,
+            admin_subscription_settings.c.payment_required.is_(True),
+        ).correlate_except(admin_subscription_settings).exists()
+    )
     sub_revoked_at: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None)
     note: Mapped[str | None] = mapped_column(String(500), default=None)
     online_at: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None)
@@ -539,63 +555,6 @@ class SubscriptionHWID(Base, CreatedAtUTCMixin):
     last_used_at: Mapped[dt] = mapped_column(DateTime(timezone=True), default_factory=lambda: dt.now(UTC), init=False)
 
 
-template_group_association = Table(
-    "template_group_association",
-    Base.metadata,
-    fk_id_table_column("subscription_template_id", "subscription_templates.id"),
-    fk_id_table_column("group_id", "groups.id"),
-)
-
-
-class NextPlan(Base, IdMixin):
-    __tablename__ = "next_plans"
-    __table_args__ = (
-        # The subscription UUID is indexed through its foreign key
-        # Add if you frequently query by template
-        Index("ix_next_plans_subscription_template_id", "subscription_template_id"),
-    )
-    subscription_uuid: Mapped[UUID] = fk_uuid_column("subscriptions.uuid", ondelete="CASCADE")
-    subscription_template_id: Mapped[int | None] = fk_id_column("subscription_templates.id", ondelete="SET NULL")
-    subscription: Mapped[Subscription] = relationship(back_populates="next_plan", init=False)
-    subscription_template: Mapped[SubscriptionTemplate | None] = relationship(back_populates="next_plans", init=False)
-    data_limit: Mapped[int] = mapped_column(BigInteger, default=0)
-    expire: Mapped[int | None] = mapped_column(default=None)
-    add_remaining_traffic: Mapped[bool] = mapped_column(default=False, server_default="0")
-
-
-class SubscriptionStatusCreate(str, Enum):
-    active = "active"
-    on_hold = "on_hold"
-
-
-class SubscriptionTemplate(Base, IdMixin):
-    __tablename__ = "subscription_templates"
-    name: Mapped[str] = mapped_column(String(64), unique=True)
-    extra_settings: Mapped[dict | None] = mapped_column(JSON(True))
-    next_plans: Mapped[list[NextPlan]] = relationship(
-        back_populates="subscription_template", cascade="all, delete-orphan", init=False
-    )
-    groups: Mapped[list[Group]] = relationship(secondary=template_group_association, back_populates="templates")
-    data_limit: Mapped[int] = mapped_column(BigInteger, default=0)
-    hwid_limit: Mapped[int | None] = mapped_column(BigInteger, default=None)
-    expire_duration: Mapped[int] = mapped_column(BigInteger, default=0)  # in seconds
-    on_hold_timeout: Mapped[int | None] = mapped_column(default=None)
-    status: Mapped[SubscriptionStatusCreate] = mapped_column(
-        SQLEnum(SubscriptionStatusCreate), default=SubscriptionStatusCreate.active
-    )
-    reset_usages: Mapped[bool] = mapped_column(default=False, server_default="0")
-    data_limit_reset_strategy: Mapped[DataLimitResetStrategy] = mapped_column(
-        SQLEnum(DataLimitResetStrategy),
-        default=DataLimitResetStrategy.no_reset,
-        server_default="no_reset",
-    )
-    is_disabled: Mapped[bool] = mapped_column(server_default="0", default=False)
-
-    @property
-    def group_ids(self):
-        return [group.id for group in self.groups]
-
-
 class SubscriptionUsageResetLogs(Base, IdMixin):
     __tablename__ = "subscription_usage_logs"
     __table_args__ = (
@@ -712,7 +671,6 @@ class ProxyHost(Base, IdMixin):
         StringArray(1000), default_factory=set, unique=False, nullable=True
     )
     wireguard_overrides: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), default=None)
-    subscription_templates: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), default=None)
     final_mask_settings: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), default=None)
     cipher_suites: Mapped[str | None] = mapped_column(String(1024), default=None)
 
@@ -1046,6 +1004,8 @@ node_agent_blazecore_usage = Table(
 blazecore_saved_configs = Table(
     "blazecore_saved_configs", Base.metadata,
     Column("id", String(36), primary_key=True),
+    Column("archived_at", DateTime(timezone=True), nullable=True),
+    Column("show_in_hosts", Boolean, nullable=False, server_default=text("false")),
     Column("name", String(128), nullable=False, unique=True),
     Column("revision", Integer, nullable=False),
     Column("encrypted_native_config", Text, nullable=False),
@@ -1116,6 +1076,9 @@ node_agent_blazecore_profiles = Table(
     Column("encrypted_xhttp_publications", Text, nullable=True),
     Column("source_config_id", String(36), ForeignKey("blazecore_saved_configs.id", ondelete="SET NULL"), nullable=True),
     Column("source_config_revision", Integer, nullable=True),
+    Column("tls_references", JSON(), nullable=True),
+    Column("tls_refresh_operation", String(36), nullable=True),
+    Column("tls_refresh_at", DateTime(timezone=True), nullable=True),
     Column("xhttp_publications_revision", Integer, nullable=True),
     Column("native_summary", JSON(), nullable=True),
     Column("preset_id", String(36), ForeignKey("tls_presets.id", ondelete="RESTRICT"), nullable=True),
@@ -1311,9 +1274,6 @@ class Group(Base, IdMixin):
         secondary=subscriptions_groups_association, back_populates="groups", init=False
     )
     inbounds: Mapped[list[ProxyInbound]] = relationship(secondary=inbounds_groups_association, back_populates="groups")
-    templates: Mapped[list[SubscriptionTemplate]] = relationship(
-        secondary=template_group_association, back_populates="groups", init=False
-    )
     is_disabled: Mapped[bool] = mapped_column(server_default="0", default=False)
     _total_users_query: Mapped[int | None] = query_expression(repr=False)
 
@@ -1374,6 +1334,8 @@ class CoreType(str, Enum):
 
 class CoreConfig(Base, CreatedAtUTCMixin):
     __tablename__ = "core_configs"
+    archived_at: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None, init=False)
+    show_in_hosts: Mapped[bool] = mapped_column(default=False, server_default=text("false"), init=False)
     revision: Mapped[int] = mapped_column(default=1, server_default=text("1"), init=False)
     name: Mapped[str] = mapped_column(String(256))
     config: Mapped[dict[str, Any]] = mapped_column(JSON(False))
@@ -1407,19 +1369,6 @@ class WireGuardSubnet(Base, IdMixin):
     network: Mapped[str] = mapped_column(String(64), unique=True)  # canonical CIDR, e.g. 10.0.0.0/24 or fd00::/64
     next_offset: Mapped[int] = mapped_column(SqliteCompatibleBigInteger, default=1)
     free_offsets: Mapped[list] = mapped_column(JSON(True), default_factory=list)
-
-
-class ClientTemplate(Base, IdMixin):
-    __tablename__ = "client_templates"
-    __table_args__ = (
-        UniqueConstraint("template_type", "name"),
-        Index("ix_client_templates_template_type", "template_type"),
-    )
-    name: Mapped[str] = mapped_column(String(64), nullable=False)
-    template_type: Mapped[str] = mapped_column(String(32), nullable=False)
-    content: Mapped[str] = mapped_column(Text, nullable=False)
-    is_default: Mapped[bool] = mapped_column(default=False, server_default="0")
-    is_system: Mapped[bool] = mapped_column(default=False, server_default="0")
 
 
 class NodeStat(Base, CreatedAtUTCMixin):

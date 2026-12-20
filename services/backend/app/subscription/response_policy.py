@@ -10,7 +10,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from app.models.settings import SubRule, Subscription
 from app.models.subscription_response_policy import Locale, Notice, ResponsePolicy, ResponseRule
-from app.subscription.adapters.response_presets import Message, resolve_message
+from app.subscription.adapters.response_presets import BUILTINS, Message, resolve_message
 from app.subscription.domain.delivery_policy import (
     LOCALES as _LOCALES,
     RefusalPlan,
@@ -59,6 +59,23 @@ def select_delivery(settings: Subscription, agent: str, accept: str) -> Delivery
     rejection = choice.rejection
     fault = Denial(rejection.reason, rejection.detail, rejection.status) if rejection else None
     return Delivery(choice.client, choice.target, choice.browser, fault, choice.matches)
+
+
+def legacy_link_notice(policy: ResponsePolicy, language: str) -> str:
+    locale = client_language(language, policy.default_language)
+    return policy.legacy_link.get(locale) or BUILTINS["legacy_link"][locale].text
+
+
+def add_migration_announcement(headers: dict[str, str], message: str) -> None:
+    announcements = [message]
+    for key in list(headers):
+        if key.lower() == "announce":
+            encoded = headers.pop(key)
+            if encoded.startswith("base64:"):
+                encoded = base64.b64decode(encoded[7:]).decode()
+            if encoded:
+                announcements.append(encoded)
+    headers["announce"] = "base64:" + base64.b64encode("\n".join(announcements).encode()).decode()
 
 
 def matching_rule(policy: ResponsePolicy, user_agent: str, reason: str) -> ResponseRule | None:

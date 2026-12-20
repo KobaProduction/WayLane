@@ -3,7 +3,6 @@ export { NATIVE_TEMPLATE_TYPES, appendNativeTemplate, type NativeTemplateType, n
 export { XrayInboundTagPicker, type XrayInboundTagPickerProps, type XrayInboundTagSelectorsProps, XrayInboundTagSelectors } from './ui/xray-inbound-tag-selectors'
 export { XrayStreamFinalmaskFields, type XrayStreamFinalmaskFieldsProps, type XrayStreamFinalmaskAccordionProps, XrayStreamFinalmaskInboundAccordion } from './ui/xray-stream-finalmask-editor'
 export { configurationTypeLabel, availableConfigurationSelection, filterConfigurations, configurationCatalogState } from './model/configuration-catalog'
-export { coreConfigFormDefaultValues, coreConfigFormSchema, type CoreBackendType, type CoreConfigFormValues, coreBackendTypes } from './model/core-config-form'
 export { isSavedBlazeCoreId, savedBlazeCoreEditorUrl, selectSavedDocument } from './model/blazecore-catalog-utils'
 export { findUnknownApiServices, getSelectedOptional, OPTIONAL_API_SERVICES, REQUIRED_API_SERVICES, setOptionalService, CANONICAL_API_SERVICES, setRawOptionalService } from './model/xray-api-services'
 export { generateMldsa65, decodeMldsa65Base64Url, type Mldsa65FieldValidation, validateMldsa65Seed, validateMldsa65Verify, mldsa65PairMatches, MLDSA65_SEED_LENGTH, MLDSA65_VERIFY_LENGTH } from './model/mldsa65'
@@ -17,3 +16,12 @@ export {
   type ConfigEngine, type ConfigCatalogEngine,
 } from './model/core-configuration-routes'
 export { readConfigurationOptions, useConfigurationOptions, type ConfigurationOption } from './api/use-configuration-options'
+
+export {
+  archivePageSize, archiveUrl, assignmentCheck, type SavedAssignments, invalidateConfigurations, savedCatalogPage, useArchiveEligibility, useArchivePage,
+  configurationVisibilityQuery, setHostVisibility, type ConfigurationVisibility,
+  useConfigurationHostCounts, type ArchivedConfig, type ArchiveTarget,
+} from './api/catalog'
+
+export type { XrayCompatibility } from './model/engine-compatibility'
+export { XrayWarnings } from './ui/engine-compatibility'

@@ -14,3 +14,15 @@ def __getattr__(name: str):
 
         return scheduler
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def scheduler_health() -> dict[str, str]:
+    from apscheduler.schedulers.base import STATE_PAUSED, STATE_RUNNING
+
+    from app._scheduler_instance import scheduler
+
+    state = scheduler.state
+    if state == STATE_RUNNING:
+        return {"status": "ok"}
+    reason = "paused" if state == STATE_PAUSED else "stopped"
+    return {"status": "down", "error": f"Scheduler is {reason}"}

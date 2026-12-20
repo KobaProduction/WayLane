@@ -32,16 +32,6 @@ class DesiredChange:
     release: OfficialRelease | None = None
 
 
-@dataclass(frozen=True)
-class ProfileChange:
-    node: str
-    generation: int
-    expected_revision: int
-    host: str | None
-    ports: dict
-    preset_id: str | None
-
-
 def authorize_desired(caps: NodeCapabilities, command: DesiredChange, stable_image: str):
     if not caps.approved_pilot:
         raise StateConflict("Approved Node with BlazeCore pilot capability required")

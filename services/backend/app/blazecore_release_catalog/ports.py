@@ -2,7 +2,7 @@
 
 from typing import Protocol
 
-from .domain import ArchiveArtifact, ArchiveCandidate, Entry
+from .domain import ArchiveArtifact, ArchiveCandidate, Entry, Release
 
 
 class ReleaseSourceUnavailable(RuntimeError):
@@ -10,7 +10,7 @@ class ReleaseSourceUnavailable(RuntimeError):
 
 
 class OfficialReleaseSource(Protocol):
-    async def entries(self) -> tuple[Entry, ...]: ...
+    async def entries(self, releases: tuple[Release, ...] | None = None) -> tuple[Entry, ...]: ...
 
 
 class OfficialArchiveSource(Protocol):

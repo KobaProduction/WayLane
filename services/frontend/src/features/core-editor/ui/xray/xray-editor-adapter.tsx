@@ -1,87 +1,17 @@
-import { useLayoutEffect, useState, type ComponentProps } from 'react'
 import { useTranslation } from 'react-i18next'
 import { getCoreEditorAdapter } from '../../lib/core-editor-adapters'
-import { CoreDocumentHeader } from '../shell/core-document-header'
 import { hasPermission, useAdmin } from '@/entities/administrator'
 import { Alert, AlertDescription, AlertTitle } from '@/shared/ui/alert'
 import { Button } from '@/shared/ui/button'
-import { Input } from '@/shared/ui/input'
-import PageHeader from '@/shared/ui/page-header'
 import { useXrayEditorDocument } from '../../model/use-xray-editor-document'
 import { useEditorTabUrl } from '../../model/use-editor-tab-url'
-import type { SectionHeaderAddPulse } from '../../model/use-section-header-add-pulse'
-import type { XrayCoreSection } from '../../model/core-editor-sections'
-import { CoreEditorWorkspace } from '../shell/core-editor-workspace'
-import { CoreSectionTabs } from '../shell/core-section-sidebar'
-import { PersistValidationContext } from '../shared/persist-validation-context'
-import { CoreValidationOverview } from '../shared/validation-summary'
+import { useCoreEditorStore } from '../../model/core-editor-store'
+import type { CoreEditorWorkspaceProps, DocumentSourceProps } from '../shell/core-editor-workspace'
 import { CoreEditorLoadingSkeleton } from './core-editor-loading-skeleton'
 import { XrayAssignments } from './xray-assignments'
-import { XrayCoreEditor } from './xray-core-editor'
+import { NumericSection } from './numeric-sections'
 
 type EditorDocument = ReturnType<typeof useXrayEditorDocument>
-type KeyTranslator = ReturnType<typeof useTranslation>['t']
-type EditorTab = XrayCoreSection
-type HeaderConfig = { title: string; description: string; buttonText?: string }
-
-const XRAY_HEADERS: Partial<Record<XrayCoreSection, HeaderConfig>> = {
-    inbounds: {
-      title: 'coreEditor.section.inbounds',
-      description: 'coreEditor.sectionDesc.inbounds',
-      buttonText: 'coreEditor.inbound.add',
-    },
-    outbounds: {
-      title: 'coreEditor.section.outbounds',
-      description: 'coreEditor.sectionDesc.outbounds',
-      buttonText: 'coreEditor.outbound.add',
-    },
-    routing: {
-      title: 'coreEditor.section.routing',
-      description: 'coreEditor.sectionDesc.routing',
-      buttonText: 'coreEditor.routing.addRule',
-    },
-    balancers: {
-      title: 'coreEditor.section.balancers',
-      description: 'coreEditor.sectionDesc.balancers',
-      buttonText: 'coreEditor.balancer.add',
-    },
-    dns: {
-      title: 'coreEditor.section.dns',
-      description: 'coreEditor.sectionDesc.dns',
-    },
-    bindings: {
-      title: 'coreEditor.section.bindings',
-      description: 'coreEditor.sectionDesc.bindings',
-    },
-    presets: {
-      title: 'coreEditor.section.presets',
-      description: 'coreEditor.sectionDesc.presets',
-    },
-    assignments: {
-      title: 'coreEditor.blaze.assignments',
-      description: 'coreEditor.blaze.assignmentsHint',
-    },
-    api: {
-      title: 'coreEditor.section.api',
-      description: 'coreEditor.sectionDesc.api',
-    },
-    advanced: {
-      title: 'coreEditor.section.advanced',
-      description: 'coreEditor.sectionDesc.advanced',
-    },
-  }
-
-function headerForSection(section: EditorTab): HeaderConfig | undefined {
-  return XRAY_HEADERS[section]
-}
-
-function useVisitedXrayAssignments(canRead: boolean, activeSection: EditorTab) {
-  const [visited, setVisited] = useState(false)
-  useLayoutEffect(() => {
-    if (canRead && activeSection === 'assignments') setVisited(true)
-  }, [activeSection, canRead])
-  return visited
-}
 
 function useXrayAdapterState(documentId: string) {
   const { t } = useTranslation()
@@ -93,31 +23,21 @@ function useXrayAdapterState(documentId: string) {
   const canApplyAssignments = canReadAssignments && hasPermission(admin, 'nodes', 'update_core')
   const canOpenHistory = hasPermission(admin, 'cores', 'read') && hasPermission(admin, 'cores', 'update')
   const activeSection = useEditorTabUrl(canReadAssignments)
-  const [headerAddPulse, setHeaderAddPulse] = useState<SectionHeaderAddPulse>({ target: '', n: 0 })
-  const [headerAddEpoch, setHeaderAddEpoch] = useState(0)
-  const visitedAssignments = useVisitedXrayAssignments(canReadAssignments, activeSection)
-  useLayoutEffect(() => { setHeaderAddEpoch(value => value + 1) }, [activeSection])
-  const issueHeaderAdd = () => setHeaderAddPulse(previous => ({ target: String(activeSection), n: previous.n + 1 }))
-  return { t, document, canReadAssignments, canApplyAssignments, canOpenHistory, visitedAssignments,
-    activeSection, headerAddPulse, headerAddEpoch, issueHeaderAdd }
+  return { t, document, canReadAssignments, canApplyAssignments, canOpenHistory, activeSection }
 }
 
 type XrayAdapterProps = { model: ReturnType<typeof useXrayAdapterState> }
 
-function XrayEditorHeader({ model }: XrayAdapterProps) {
+function numericNameField(model: XrayAdapterProps['model']) {
   const { t, document } = model
-  const { coreName, handleBack, handleNameChange, nameRequiredMessage, showNameRequired, xrayImportWarnings } = document
+  const { handleNameChange, nameRequiredMessage, showNameRequired, xrayImportWarnings } = document
   const notes = xrayImportWarnings.length > 0 && <Alert>
     <AlertTitle>{t('coreEditor.importWarnings')}</AlertTitle>
     <AlertDescription><ul className="list-inside list-disc text-sm">
       {xrayImportWarnings.slice(0, 6).map((w, index) => <li key={index}>{w}</li>)}
     </ul></AlertDescription>
   </Alert>
-  return <CoreDocumentHeader engine="Xray" back={handleBack} notes={notes}>
-    <Input value={coreName} onChange={event => handleNameChange(event.target.value)} isError={showNameRequired}
-      className="h-10 font-medium" placeholder={showNameRequired ? nameRequiredMessage : t('coreConfigModal.namePlaceholder')}
-      aria-label={t('coreConfigModal.namePlaceholder')} aria-invalid={showNameRequired} />
-  </CoreDocumentHeader>
+  return { onNameChange: handleNameChange, notes, isError: showNameRequired, placeholder: showNameRequired ? nameRequiredMessage : undefined }
 }
 
 type XrayRouteStage = 'loading' | 'error' | 'invalid' | 'unsupported' | 'hydrating' | 'ready'
@@ -164,17 +84,6 @@ function XrayEditorUnavailable({ model, stage }: XrayAdapterProps & { stage: Exc
   )
 }
 
-function XrayEditorSectionHeader({ model }: XrayAdapterProps) {
-  const section = headerForSection(model.activeSection)
-  if (!section) return null
-  return (
-    <PageHeader title={section.title} description={section.description}
-      className="flex-wrap gap-x-3 gap-y-2 py-2 sm:gap-3 sm:py-3"
-      buttonText={section.buttonText} onButtonClick={section.buttonText ? model.issueHeaderAdd : undefined}
-    />
-  )
-}
-
 function XrayDocumentStatus({ model }: XrayAdapterProps) {
   const { t, document } = model
   const { readFailed, remoteConflict, unsupportedType, isFetching, refetch, rawPending, revisionUnavailable } = document
@@ -218,24 +127,11 @@ function XrayBindingStatus({ model }: XrayAdapterProps) {
 }
 
 function XrayAssignmentWorkspace({ model }: XrayAdapterProps) {
-  const { document, activeSection, canReadAssignments, canApplyAssignments, visitedAssignments } = model
+  const { document, canApplyAssignments } = model
   const { admin } = useAdmin()
   const actorScope = admin ? JSON.stringify([admin.id ?? null, admin.username]) : ''
-  const showing = activeSection === 'assignments'
-  if (!canReadAssignments || (!showing && !visitedAssignments)) return null
-  return <div hidden={!showing}>
-    <XrayAssignments key={JSON.stringify([actorScope, document.numericId, canApplyAssignments])} actorScope={actorScope} coreId={document.numericId} revision={document.revision} canApply={canApplyAssignments}
+  return <XrayAssignments key={JSON.stringify([actorScope, document.numericId, canApplyAssignments])} actorScope={actorScope} coreId={document.numericId} revision={document.revision} canApply={canApplyAssignments}
       blocked={document.saveBlocked || document.hasActualChanges || document.saving || document.revision === null} />
-  </div>
-}
-
-function XrayEditorSectionContent({ model }: XrayAdapterProps) {
-  const { document, activeSection, headerAddPulse, headerAddEpoch } = model
-  return <>
-    {activeSection !== 'assignments' && <XrayCoreEditor headerAddPulse={headerAddPulse} headerAddEpoch={headerAddEpoch}
-      onPresetPendingChange={document.handlePresetPendingChange} />}
-    <XrayAssignmentWorkspace model={model} />
-  </>
 }
 
 function XrayWorkspaceMain({ model }: XrayAdapterProps) {
@@ -243,8 +139,7 @@ function XrayWorkspaceMain({ model }: XrayAdapterProps) {
     <div className="space-y-3">
       <XrayDocumentStatus model={model} />
       <XrayBindingStatus model={model} />
-      <CoreValidationOverview items={model.document.preSaveIssues} />
-      <XrayEditorSectionContent model={model} />
+      <NumericSection active={model.activeSection} onPresetPendingChange={model.document.handlePresetPendingChange} />
     </div>
   )
 }
@@ -262,13 +157,12 @@ function xrayWorkspaceIdentity(d: EditorDocument) {
   }
 }
 
-function xrayWorkspaceSession(d: EditorDocument, t: KeyTranslator, canOpenHistory: boolean): ComponentProps<typeof CoreEditorWorkspace>['session'] {
+function xrayWorkspaceSession(d: EditorDocument, canOpenHistory: boolean): CoreEditorWorkspaceProps['session'] {
   return {
     ...xrayWorkspaceIdentity(d),
     undo: d.undo,
     redo: d.redo,
     openVersion: canOpenHistory && d.revision !== null ? d.openVersion : undefined,
-    saveLabel: d.isNew ? t('create', { defaultValue: 'Create' }) : undefined,
     onSave: d.handleSave,
     onDiscard: d.handleDiscard,
     onCancel: d.handleBack,
@@ -277,27 +171,22 @@ function xrayWorkspaceSession(d: EditorDocument, t: KeyTranslator, canOpenHistor
   }
 }
 
-function XrayLoadedWorkspace({ model }: XrayAdapterProps) {
-  const { document, canReadAssignments, canOpenHistory, t } = model
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex min-h-0 flex-1 flex-col" inert={document.saving || undefined} aria-busy={document.saving}>
-        <PersistValidationContext.Provider value={document.preSaveIssues}>
-          <CoreEditorWorkspace
-            header={<XrayEditorHeader model={model} />}
-            sectionHeader={headerForSection(model.activeSection) ? <XrayEditorSectionHeader model={model} /> : undefined}
-            tabs={<CoreSectionTabs canReadAssignments={canReadAssignments} />}
-            main={<XrayWorkspaceMain model={model} />}
-            session={xrayWorkspaceSession(document, t, canOpenHistory)}
-          />
-        </PersistValidationContext.Provider>
-      </div>
-    </div>
-  )
-}
-
-export default function XrayEditorAdapter({ documentId }: { documentId: string }) {
+export default function NumericDocument({ documentId, children }: DocumentSourceProps) {
   const model = useXrayAdapterState(documentId)
-  const stage = xrayEditorRouteStage(model.document)
-  return stage === 'ready' ? <XrayLoadedWorkspace model={model} /> : <XrayEditorUnavailable model={model} stage={stage} />
+  const { document, canReadAssignments, canOpenHistory, activeSection } = model
+  const stage = xrayEditorRouteStage(document)
+  if (stage !== 'ready') return <XrayEditorUnavailable model={model} stage={stage} />
+  return children({
+    session: xrayWorkspaceSession(document, canOpenHistory),
+    nameField: numericNameField(model),
+    navigation: {
+      active: activeSection,
+      select: id => useCoreEditorStore.getState().setActiveSection(id),
+      syncJson: () => useCoreEditorStore.getState().syncMonacoFromDraft(),
+      blocked: document.rawPending || document.saving,
+    },
+    validation: document.preSaveIssues,
+    main: <XrayWorkspaceMain model={model} />,
+    assignments: canReadAssignments ? <XrayAssignmentWorkspace model={model} /> : null,
+  })
 }

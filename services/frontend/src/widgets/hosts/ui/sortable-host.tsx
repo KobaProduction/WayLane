@@ -10,6 +10,7 @@ import { cn } from '@/shared/lib/utils'
 import { HostActionsMenu } from '@/features/manage-host'
 import type { ReactNode } from 'react'
 import { HostAddressValue } from './host-address-value'
+import { HostAvailability } from './host-availability'
 
 interface SortableHostProps {
   host: BaseHost
@@ -35,8 +36,7 @@ function HostCardSummary({ host, dir, selectionControl, t }: HostCardSummaryProp
     <div className="min-w-0 flex-1">
       <div className="flex min-w-0 items-center gap-2">
         {selectionControl}
-        <div className={cn('min-h-2 min-w-2 rounded-full', host.is_disabled ? 'bg-red-500' : 'bg-green-500')} />
-        <div className="truncate font-medium">{host.remark ?? ''}</div>
+        <HostAvailability host={host} />
       </div>
       <div className={cn('flex items-center gap-1', dir === 'rtl' && 'justify-start')}>
         <ChevronsLeftRightEllipsis className="text-muted-foreground h-4 w-4" />

@@ -15,12 +15,13 @@ from app.device_webhook_delivery.adapters.runtime import (
 from app.hwid_policy.adapters import resolve_effective_hwid_settings
 from app.models.admin import AdminDetails
 from app.models.admin_role import RoleHWIDSettings
-from app.models.settings import HWIDSettings, Subscription
+from app.models.settings import HeaderPlacement, HWIDSettings, Subscription
 from app.models.subscription_access import SubscriptionAccessSnapshot
 from app.models.subscription_response_policy import KNOWN_REASONS, ResponsePolicy
 from app.settings import subscription_settings
 from app.subscription.adapters.access_http import read_subscription_access, update_subscription_access
 from app.subscription.adapters.device_events import device_event_summary, recent_device_events
+from app.subscription.adapters.renderers.share import encode_title
 from app.subscription.adapters.response_presets import BUILTINS
 from app.subscription.application.preview_response import (
     PreviewContext,
@@ -29,7 +30,18 @@ from app.subscription.application.preview_response import (
     plan_preview,
     select_preview_settings,
 )
-from app.subscription.response_policy import Delivery, Presentation, client_language, render_denial, select_delivery
+from app.subscription.domain.delivery_headers import format_headers, place_headers
+from app.subscription.domain.render_formats import render_format
+from app.subscription.response_policy import (
+    Delivery,
+    Presentation,
+    add_migration_announcement,
+    client_language,
+    is_happ,
+    legacy_link_notice,
+    render_denial,
+    select_delivery,
+)
 from app.utils import responses
 
 from .authentication import require_permission
@@ -39,35 +51,43 @@ ACCESS_UNAVAILABLE = {"model": responses.HTTPException, "description": "Subscrip
 ACCESS_CHANGED = {"model": responses.HTTPException, "description": "Subscription access changed; reload before saving"}
 
 
+def _journal_scope(admin: AdminDetails) -> int | None:
+    if admin.is_owner:
+        return None
+    if admin.id is None:
+        raise HTTPException(403, "Administrator account required")
+    return admin.id
+
+
 @router.get("/device-events")
 async def get_device_events(
     db: AsyncSession = Depends(get_db),
-    _: AdminDetails = Depends(require_permission("settings", "read")),
+    admin: AdminDetails = Depends(require_permission("settings", "read")),
 ):
-    return await recent_device_events(db)
+    return await recent_device_events(db, _journal_scope(admin))
 
 
 @router.get("/device-events/summary")
 async def get_device_event_summary(
     db: AsyncSession = Depends(get_db),
-    _: AdminDetails = Depends(require_permission("settings", "read")),
+    admin: AdminDetails = Depends(require_permission("settings", "read")),
 ):
-    return await device_event_summary(db)
+    return await device_event_summary(db, _journal_scope(admin))
 
 
 @router.post("/device-events/retry")
 async def retry_device_events(
-    _: AdminDetails = Depends(require_permission("settings", "update")),
+    admin: AdminDetails = Depends(require_permission("settings", "update")),
 ):
-    return await retry_pending_events()
+    return await retry_pending_events(admin_id=_journal_scope(admin))
 
 
 @router.post("/device-events/{event_id}/requeue")
 async def requeue_device_event(
     event_id: UUID,
-    _: AdminDetails = Depends(require_permission("settings", "update")),
+    admin: AdminDetails = Depends(require_permission("settings", "update")),
 ):
-    if not await requeue_exhausted_event(str(event_id)):
+    if not await requeue_exhausted_event(str(event_id), admin_id=_journal_scope(admin)):
         raise HTTPException(409, "Only exhausted device events can be requeued")
     return {"status": "pending", "event_id": str(event_id)}
 
@@ -147,7 +167,7 @@ async def preview_response_policy(
     body: PolicyPreview,
     _: AdminDetails = Depends(require_permission("settings", "read")),
 ):
-    if body.reason not in KNOWN_REASONS and body.reason != "allowed":
+    if body.reason not in KNOWN_REASONS and body.reason not in {"allowed", "legacy_link"}:
         raise HTTPException(422, "Unknown scenario")
     settings = await select_preview_settings(
         body.draft, body.config, read=subscription_settings,
@@ -156,7 +176,31 @@ async def preview_response_policy(
     delivery = select_delivery(settings, body.user_agent, body.accept)
     plan = _plan_response_preview(body, settings, delivery)
     result = _render_response_preview(body, settings.response_policy, delivery, plan)
-    return _preview_result(body, settings.response_policy, delivery, plan, result)
+    preview = _preview_result(body, settings.response_policy, delivery, plan, result)
+    if body.reason == "legacy_link" and not plan.reason:
+        _preview_migration(preview, settings, body, delivery)
+    return preview
+
+
+def _preview_migration(preview: PolicyPreviewResult, settings: Subscription, body: PolicyPreview, delivery: Delivery) -> None:
+    policy = settings.response_policy
+    text = legacy_link_notice(policy, body.accept_language)
+    preview.preset = preview.reason = "legacy_link"
+    preview.preview_text = text
+    preview.sources = {"text": "preset" if preview.language in policy.legacy_link else "system"}
+    if delivery.browser or not delivery.client:
+        return
+    headers = {"announce": encode_title(settings.announce or "")}
+    for group in (settings.response_headers, delivery.client.response_headers):
+        headers.update(format_headers({k: v for k, v in (group or {}).items() if k.lower() == "announce"}, {}, encode_title))
+    add_migration_announcement(headers, text)
+    spec = render_format(delivery.client.target)
+    inline = settings.header_placement != HeaderPlacement.header and spec is not None and spec.headers_in_body
+    published, comments = place_headers(headers, in_body=inline)
+    preview.response_headers.update(published)
+    preview.body = "\n".join(comments)
+    if is_happ(body.user_agent):
+        preview.response_headers["sub-info-text"] = encode_title(text)
 
 
 def _plan_response_preview(body: PolicyPreview, settings: Subscription, delivery: Delivery) -> PreviewPlan:
@@ -165,7 +209,7 @@ def _plan_response_preview(body: PolicyPreview, settings: Subscription, delivery
         device_count=body.device_count, user_agent=body.user_agent,
     )
     context = PreviewContext(
-        commercial_enabled=settings.commercial_access_webhook.enabled,
+        commercial_enabled=body.webhook != "local",
         delivery_rejection=delivery.rejection.reason if delivery.rejection else None,
         browser=delivery.browser, allow_browser_config=settings.allow_browser_config,
         show_config_links=settings.browser_display.config_links,

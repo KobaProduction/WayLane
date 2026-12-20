@@ -35,18 +35,18 @@ from app.operator_context.adapters import OperatorType
 from app.subscription.adapters.public_feed import SubscriptionOperation
 
 
-def _subscription_stub(*, next_plan=None) -> SimpleNamespace:
+def _subscription_stub() -> SimpleNamespace:
     sid = uuid4()
-    return SimpleNamespace(id=sid, uuid=sid, next_plan=next_plan, status=SubscriptionStatus.active)
+    return SimpleNamespace(id=sid, uuid=sid, status=SubscriptionStatus.active)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", [SubscriptionStatus.expired, SubscriptionStatus.limited])
-async def test_core_managed_status_change_syncs_once_and_never_activates_next_plan(status):
+async def test_core_managed_status_change_syncs_once(status):
     """A local expiry/limit revokes access, but Core exclusively owns renewal."""
     plain = _subscription_stub()
-    planned = _subscription_stub(next_plan=SimpleNamespace(data_limit=4096))
-    subscriptions = [plain, planned]
+    second = _subscription_stub()
+    subscriptions = [plain, second]
 
     async def validate(sub, include_subscription_url=True):
         return SimpleNamespace(uuid=sub.uuid, status=status)
@@ -67,7 +67,6 @@ async def test_core_managed_status_change_syncs_once_and_never_activates_next_pl
     assert update_status.await_args.args[1] == subscriptions
     sync.assert_awaited_once_with()
     assert notify.call_count == 2
-    assert planned.next_plan.data_limit == 4096
 
 
 @pytest.mark.asyncio
@@ -298,24 +297,21 @@ async def test_expired_subscription_batch_preserves_preloaded_notification_metri
 
 
 @pytest.mark.asyncio
-async def test_core_managed_next_plan_never_activates_from_local_limit_job(db_session):
-    """Malformed plans cannot be applied by the local scheduler, even for limited accounts."""
+async def test_core_managed_limits_are_preserved_by_local_job(db_session):
     from contextlib import asynccontextmanager
 
-    from app.db.models import NextPlan
     from app.db.subscription_reconcile import subscription_reconcile_state
 
     uuids = []
-    for label, expire in (("before", 86_400), ("bad", 10**13), ("after", 86_400)):
+    for label in range(3):
         sid, *_ = await _seed_review_user(
             db_session,
-            label=f"plan-{label}",
+            label=f"limited-{label}",
             status=SubscriptionStatus.active,
             used_traffic=200,
             reseted=0,
             data_limit=100,
         )
-        db_session.add(NextPlan(subscription_uuid=sid, subscription_template_id=None, data_limit=1000, expire=expire))
         uuids.append(sid)
     await db_session.commit()
 
@@ -341,8 +337,6 @@ async def test_core_managed_next_plan_never_activates_from_local_limit_job(db_se
     stored = (await db_session.execute(select(Subscription).where(Subscription.uuid.in_(uuids)))).scalars().all()
     assert len(stored) == 3
     assert all(user.status == SubscriptionStatus.limited and user.data_limit == 100 for user in stored)
-    plans = (await db_session.execute(select(NextPlan.subscription_uuid, NextPlan.data_limit))).all()
-    assert {row.subscription_uuid: row.data_limit for row in plans} == {sid: 1000 for sid in uuids}
 
 
 def test_review_scheduler_does_not_own_on_hold_renewal():

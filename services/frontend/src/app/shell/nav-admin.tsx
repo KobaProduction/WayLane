@@ -12,6 +12,7 @@ import { clearPanelSession } from '@/app/routing/session'
 import { ThemeToggle } from '@/shared/ui/theme-toggle'
 import { Language } from '@/shared/ui/language'
 import { isOwner, roleLabel } from '@/entities/administrator'
+import { AdminSubscriptionDialog } from '@/features/admins'
 import { SelfPasskeyDialog } from '@/features/manage-own-passkeys'
 import { AccountUsage, HeaderAccountUsage } from './account-usage'
 import type { MouseEvent } from 'react'
@@ -59,7 +60,8 @@ function CollapsedAccount({ admin, name, logout }: AccountControls) {
                 <ThemeToggle />
                 <Language />
               </div>
-              {admin?.id != null && <SelfPasskeyDialog admin={admin} compact />}
+              {admin?.id != null && <AdminSubscriptionDialog adminId={admin.id} username={admin.username} compact />}
+            {admin?.id != null && <SelfPasskeyDialog admin={admin} compact />}
               <Button variant="destructive" size="sm" onClick={logout} className="mt-2 w-full">
                 <LogOut className="mr-2 h-4 w-4" />
                 {t('header.logout')}
@@ -111,6 +113,7 @@ function ExpandedAccount({ admin, name, logout }: AccountControls) {
               </div>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
+            {admin?.id != null && <AdminSubscriptionDialog adminId={admin.id} username={admin.username} />}
             {admin?.id != null && <SelfPasskeyDialog admin={admin} />}
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={logout} className="text-destructive focus:text-destructive cursor-pointer">

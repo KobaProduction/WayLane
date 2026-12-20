@@ -44,7 +44,7 @@ def test_xray_and_singbox_render_compact():
     assert "\n" not in xray_text
     assert json.loads(xray_text) == xray.config
 
-    singbox = SingBoxConfiguration(singbox_template_content="{}")
+    singbox = SingBoxConfiguration()
     singbox.config = {"outbounds": [{"type": "direct", "tag": "direct"}], "endpoints": []}
     singbox_text = singbox.render()
     assert "\n" not in singbox_text
@@ -60,10 +60,14 @@ def test_outline_render_compact():
     assert json.loads(text) == {"method": "aes-256-gcm", "password": "x"}
 
 
-def test_clash_render_returns_template_output_without_yaml_roundtrip():
-    conf = ClashConfiguration(clash_template_content="count={{ proxy_remarks | length }}")
+def test_clash_render_includes_proxy_groups():
+    import yaml
+
+    conf = ClashConfiguration()
     conf.proxy_remarks = ["a", "b"]
-    assert conf.render() == "count=2"
+    groups = yaml.safe_load(conf.render())["proxy-groups"]
+    assert groups[0]["proxies"] == ["Fastest", "a", "b"]
+    assert groups[1]["proxies"] == ["a", "b"]
 
 
 def test_sub_config_cache_expires_and_evicts():
@@ -98,7 +102,7 @@ def test_sub_config_cache_expires_and_evicts():
 async def test_generate_subscription_returns_cached_payload(monkeypatch: pytest.MonkeyPatch):
     user = SimpleNamespace(id=7, status=SubscriptionStatus.active, inbounds=["tag"], data_limit=None, expire=None)
     monkeypatch.setattr(
-        "app.subscription.adapters.render_config.subscription_client_templates",
+        "app.subscription.adapters.render_config.render_subscription",
         AsyncMock(side_effect=AssertionError("cache hit should skip rebuild")),
     )
     key = config_cache.make_sub_config_key(user, "links", False, False)

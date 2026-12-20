@@ -30,8 +30,13 @@ function InboundTlsResourceCatalog({ model }: CertificateSettingsProps) {
     {tlsCatalog.error && <p role="alert" className="text-xs text-destructive">{t('coreEditor.tlsResources.failed')}</p>}
     {!tlsCatalog.loading && !tlsCatalog.error && tlsCatalog.resources.length === 0 &&
       <p role="status" className="text-xs text-muted-foreground">{t('coreEditor.tlsResources.empty')}</p>}
-    {tlsCatalog.resources.length > 0 && <CoreTlsResourceList resources={tlsCatalog.resources} />}
-    <Link to="/tls-presets?tab=bindings" className="text-xs text-primary hover:underline">
+    {tlsCatalog.resources.length > 0 && <CoreTlsResourceList resources={tlsCatalog.resources}
+      actionLabel={t('coreEditor.tlsResources.use')}
+      actionDisabled={resource => model.tlsCertificates.some(cert => cert.presetId === resource.id)}
+      onAction={resource => model.setTlsCertificates([...model.tlsCertificates,
+        { ...EMPTY_INBOUND_TLS_CERTIFICATE, mode: 'preset', presetId: resource.id }])}
+    />}
+    <Link to="/tls-presets" className="text-xs text-primary hover:underline">
       {t('coreEditor.tlsResources.manageXray')}
     </Link>
   </div>
@@ -116,6 +121,7 @@ function updateInboundTlsCertificate(model: TlsCertificateSettingsModel, index: 
 
 function InboundTlsCertificateRow({ model, cert, index }: InboundTlsCertificateRowProps) {
   const { t, tlsCertificates, setTlsCertificates } = model
+  const preset = model.tlsCatalog.resources.find(resource => resource.id === cert.presetId)
   const checkboxId = `inbound-tls-cert-serve-on-node-${index}`
   return (
     <div className="space-y-2 rounded-md border p-2">
@@ -130,6 +136,9 @@ function InboundTlsCertificateRow({ model, cert, index }: InboundTlsCertificateR
           <Trash2 className="text-red-500" />
         </Button>
       </div>
+      {cert.mode === 'preset' ? (
+        <p className="text-sm font-medium">{preset ? `${preset.name} · v${preset.revision}` : cert.presetId}</p>
+      ) : <>
       <Tabs value={cert.mode} onValueChange={value => {
         const mode = value === 'content' ? 'content' : 'path'
         if (mode !== cert.mode) updateInboundTlsCertificate(model, index, { mode })
@@ -155,6 +164,7 @@ function InboundTlsCertificateRow({ model, cert, index }: InboundTlsCertificateR
         </div>
       </div>
       <InboundTlsCertificateTextFields model={model} cert={cert} index={index} />
+      </>}
     </div>
   )
 }

@@ -6,7 +6,7 @@ import { useDebouncedSearch } from '@/shared/lib/use-debounced-search'
 import { decodeSavedCatalogPage } from './saved-catalog-page'
 
 export type { SavedCoreDocument } from './saved-catalog-page'
-const pageUrl = '/api/core-configurations/blazecore/catalog-page'
+import { invalidateConfigurations, savedCatalogPage as pageUrl } from '@/entities/core-config'
 const pageSize = 50
 
 function useCatalogQuery(term: string, offset: number, enabled: boolean) {
@@ -27,7 +27,7 @@ export function useSavedCatalogPage(canRead: boolean) {
   const waitingForSearch = term !== search.trim()
   const cache = useQueryClient()
   const { data, isFetching, isPending, isError } = useCatalogQuery(term, offset, canRead && !waitingForSearch)
-  const load = () => cache.invalidateQueries({ queryKey: [pageUrl] })
+  const load = () => invalidateConfigurations(cache)
   const available = !waitingForSearch && !isError
   return {
     items: available ? data?.items ?? [] : [],

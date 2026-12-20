@@ -164,9 +164,16 @@ class CoreManager:
         async with self._lock:
             return list(self._inbounds)
 
-    async def get_inbounds_by_tag(self) -> dict:
+    async def inbound_tags_by_core(self, core_ids: set[int]) -> dict[int, set[str]]:
         async with self._lock:
-            return deepcopy(self._inbounds_by_tag)
+            return {key: set(core.inbounds_by_tag) for key, core in self._cores.items() if key in core_ids}
+
+    async def get_inbounds_by_tag(self, core_ids: set[int] | None = None) -> dict:
+        async with self._lock:
+            if core_ids is None:
+                return deepcopy(self._inbounds_by_tag)
+            selected = (core for key, core in self._cores.items() if key in core_ids)
+            return deepcopy(project_core_inbounds(selected))
 
     async def get_inbound_by_tag(self, tag) -> dict:
         async with self._lock:

@@ -52,7 +52,7 @@ interface FiltersProps {
 export function Filters({ filters, onSearch, handleSort, refetch }: FiltersProps) {
   const { t } = useTranslation()
   const dir = useDirDetection()
-  const [search, setSearch] = useState(filters.username || '')
+  const [search, setSearch] = useState(filters.username ?? filters.usernames?.[0] ?? '')
   const onSearchRef = useRef(onSearch)
   const compactActionButtonClass = 'relative flex h-9 w-9 items-center justify-center rounded-lg border'
 

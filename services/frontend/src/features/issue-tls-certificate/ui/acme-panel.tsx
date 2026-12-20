@@ -105,13 +105,14 @@ function AcmeOrderForm(props: AcmeOrderFormProps) {
 }
 
 type AcmeOrderActions = {
+  manage: boolean
   busy: boolean
   renew: (id: string) => void
   toggleRenew: (order: ACMEOrder) => void
   setDeleteTarget: (order: ACMEOrder) => void
 }
 
-function AcmeOrderCard({ order, accountName, busy, renew, toggleRenew, setDeleteTarget }: AcmeOrderActions & { order: ACMEOrder; accountName: string }) {
+function AcmeOrderCard({ order, accountName, manage, busy, renew, toggleRenew, setDeleteTarget }: AcmeOrderActions & { order: ACMEOrder; accountName: string }) {
   return (
     <div className="space-y-2 rounded-md border p-3 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -125,7 +126,7 @@ function AcmeOrderCard({ order, accountName, busy, renew, toggleRenew, setDelete
         Следующее продление: {new Date(order.next_renewal_at).toLocaleString()}
       </div>}
       {order.last_error && <p className="text-destructive">{order.last_error}</p>}
-      <div className="flex flex-wrap gap-2">
+      {manage && <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="outline" disabled={busy || order.status === 'running'} onClick={() => renew(order.id)}>
           {order.preset_id ? 'Запросить продление' : 'Повторить выпуск'}
         </Button>
@@ -135,7 +136,7 @@ function AcmeOrderCard({ order, accountName, busy, renew, toggleRenew, setDelete
         <Button size="sm" variant="destructive" disabled={busy || order.status === 'running'} onClick={() => setDeleteTarget(order)}>
           Удалить заявку
         </Button>
-      </div>
+      </div>}
     </div>
   )
 }
@@ -148,20 +149,20 @@ type AcmeOrderListProps = AcmeOrderActions & {
   renewDue: () => void
 }
 
-function AcmeOrderList({ loaded, busy, orders, accounts, refreshOrders, renewDue, renew, toggleRenew, setDeleteTarget }: AcmeOrderListProps) {
+function AcmeOrderList({ manage, loaded, busy, orders, accounts, refreshOrders, renewDue, renew, toggleRenew, setDeleteTarget }: AcmeOrderListProps) {
   return (
     <div className="space-y-3 rounded-lg border p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-semibold">ACME-заявки и продление</h3>
+        <h3 className="font-semibold">{manage ? 'ACME-заявки и продление' : 'Заявки на выпуск'}</h3>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" disabled={busy} onClick={refreshOrders}>Обновить статусы</Button>
-          <Button variant="outline" size="sm" disabled={busy} onClick={renewDue}>Продлить истекающие</Button>
+          {manage && <Button variant="outline" size="sm" disabled={busy} onClick={renewDue}>Продлить истекающие</Button>}
         </div>
       </div>
       {!loaded && busy && <p role="status" className="text-sm text-muted-foreground">Загрузка ACME-заявок…</p>}
       {loaded && !orders.length && <p className="text-muted-foreground text-sm">Заявок пока нет.</p>}
       {orders.map(order => (
-        <AcmeOrderCard key={order.id} order={order} {...{ busy, renew, toggleRenew, setDeleteTarget }}
+        <AcmeOrderCard key={order.id} order={order} {...{ manage, busy, renew, toggleRenew, setDeleteTarget }}
           accountName={accounts.find(account => account.id === order.dns_account_id)?.name ?? 'Недоступен'} />
       ))}
     </div>
@@ -201,7 +202,10 @@ function AcmePanelHeading() {
   )
 }
 
-export function ACMEPanel({ active, onAccounts }: { active: boolean; onAccounts: () => void }) {
+type AcmePanelProps = { active: boolean } & ({ mode: 'issue'; onAccounts: () => void } | { mode: 'renewals' })
+
+export function ACMEPanel(props: AcmePanelProps) {
+  const { active } = props
   const [accounts, setAccounts] = useState<DNSAccount[]>([])
   const [orders, setOrders] = useState<ACMEOrder[]>([])
   const [orderName, setOrderName] = useState('')
@@ -233,12 +237,12 @@ export function ACMEPanel({ active, onAccounts }: { active: boolean; onAccounts:
     void refresh().catch(e => setError(message(e))).finally(() => setBusy(false))
   }, [refresh, active])
 
-  async function execute(action: () => Promise<void>) {
+  async function execute(action?: () => Promise<void>) {
     setBusy(true)
     setError('')
     setNotice('')
     try {
-      await action()
+      await action?.()
       await refresh()
     } catch (e) {
       setError(message(e))
@@ -292,17 +296,20 @@ export function ACMEPanel({ active, onAccounts }: { active: boolean; onAccounts:
 
   return (
     <section className="bg-card space-y-6 rounded-xl border p-5">
-      <AcmePanelHeading />
+      {props.mode === 'issue' && <AcmePanelHeading />}
       {error && <div role="alert" className="rounded-md border border-destructive p-3 text-sm text-destructive">{error}</div>}
       {notice && <div role="status" className="rounded-md border p-3 text-sm">{notice}</div>}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-        <span className="text-muted-foreground">{accounts.length ? 'Выберите сохранённый DNS-аккаунт для выпуска.' : 'Для выпуска добавьте DNS-аккаунт.'}</span>
-        <Button size="sm" variant="outline" onClick={onAccounts}>DNS-аккаунты</Button>
-      </div>
-      <AcmeOrderForm {...{ accounts, busy, loaded, createOrder, orderName, domainList, email, accountId, environment,
-        autoRenew, setOrderName, setDomainList, setEmail, setAccountId, setEnvironment, setAutoRenew }} />
-      <AcmeOrderList {...{ loaded, busy, orders, accounts, renewDue, renew, toggleRenew, setDeleteTarget }} refreshOrders={() => void execute(refresh)} />
-      <AcmeOrderDeleteDialog {...{ deleteTarget, busy, setDeleteTarget, removeOrder }} />
+      {props.mode === 'issue' && <>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+          <span className="text-muted-foreground">{accounts.length ? 'Выберите сохранённый DNS-аккаунт для выпуска.' : 'Для выпуска добавьте DNS-аккаунт.'}</span>
+          <Button size="sm" variant="outline" onClick={props.onAccounts}>DNS-аккаунты</Button>
+        </div>
+        <AcmeOrderForm {...{ accounts, busy, loaded, createOrder, orderName, domainList, email, accountId, environment,
+          autoRenew, setOrderName, setDomainList, setEmail, setAccountId, setEnvironment, setAutoRenew }} />
+      </>}
+      <AcmeOrderList manage={props.mode === 'renewals'} {...{ loaded, busy, orders, accounts, renewDue, renew, toggleRenew, setDeleteTarget }}
+        refreshOrders={() => void execute()} />
+      {props.mode === 'renewals' && <AcmeOrderDeleteDialog {...{ deleteTarget, busy, setDeleteTarget, removeOrder }} />}
     </section>
   )
 }

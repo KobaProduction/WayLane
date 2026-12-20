@@ -21,15 +21,18 @@ test('device admission and event UI have complete nonblank translations', () => 
       assert.equal(typeof value, 'string', `${language}:${key}`)
       assert.ok((value as string).trim(), `${language}:${key} empty`)
     }
-    for (const state of ['pending', 'sending', 'failed', 'delivered', 'exhausted']) {
+    for (const state of ['pending', 'sending', 'failed', 'delivered', 'exhausted', 'cancelled']) {
       assert.equal(typeof ui.eventState[state], 'string')
+      assert.equal(typeof ui.delivery[state], 'string')
     }
   }
 })
 
 test('visible device event labels resolve through the translation catalog', () => {
   const source = [
-    'src/features/subscriptions/ui/subscription-device-admission.tsx',
+    'src/features/admins/model/subscription-integrations.ts',
+    'src/features/subscriptions/model/use-device-events-journal.ts',
+    'src/pages/settings-webhook/ui/webhook-settings-page.tsx',
     'src/features/subscriptions/ui/subscription-device-events.tsx',
   ].map(path => readFileSync(path, 'utf8')).join('\n')
   for (const match of source.matchAll(/subscriptionDeviceEvents\.ui\.([A-Za-z0-9_.]+)/g)) {

@@ -9,15 +9,19 @@ import psutil
 from sqlalchemy import select
 
 from app import __version__
+from app.core_configs_catalog.adapters.inbound_options import active_xray_ids
 from app.core_runtime.adapters.registry import core_manager
 from app.db.crud.admin import build_admin_details, get_admin
 from app.db.crud.general import get_system_usage
 from app.db.crud.subscription import get_subscriptions_count_metrics
 from app.db.models import SubscriptionStatus, node_agent_registrations
+from app.host_rendering.adapters.inbounds import host_inbounds
 from app.models.system import InboundSummary, SystemResourceStats, SystemSubscriptionsStats, WorkersHealth
 from app.nats import is_nats_enabled
 from app.nats.scheduler_rpc import scheduler_nats_client
 from app.operation.permissions import PermissionDenied, enforce_permission, is_scope_all
+from app.scheduler import scheduler_health
+from config import runtime_settings
 
 from .application import read_subscription_metrics, read_worker_health
 from .domain import (
@@ -93,18 +97,19 @@ class SqlNatsWorkerHealthReader:
         self.db = db
 
     def scheduler_enabled(self) -> bool:
-        return is_nats_enabled()
+        return runtime_settings.role.runs_scheduler or is_nats_enabled()
 
     async def probe_scheduler(self) -> WorkerStatus:
-        request = scheduler_nats_client.request("health_check", {}, 5.0)
+        if not is_nats_enabled():
+            return WorkerStatus(**scheduler_health())
         start = time.monotonic()
         try:
-            await request
+            result = await scheduler_nats_client.request("health_check", {}, 5.0)
+            error = None if result.get("status") == "ok" else result.get("error") or "Scheduler unavailable"
         except Exception as exc:
-            elapsed_ms = int((time.monotonic() - start) * 1000)
-            return WorkerStatus("down", elapsed_ms, str(exc) or exc.__class__.__name__)
+            error = str(exc) or exc.__class__.__name__
         elapsed_ms = int((time.monotonic() - start) * 1000)
-        return WorkerStatus("ok", elapsed_ms)
+        return WorkerStatus("down" if error else "ok", elapsed_ms, error)
 
     def now(self) -> datetime:
         return datetime.now(UTC)
@@ -185,8 +190,8 @@ async def read_workers_view(db: AsyncSession) -> WorkersHealth:
     return WorkersHealth(**asdict(snapshot))
 
 
-async def read_inbound_names() -> list[str]:
-    return await core_manager.get_inbounds()
+async def read_inbound_names(db) -> list[str]:
+    return list(await core_manager.get_inbounds_by_tag(await active_xray_ids(db)))
 
 
 def _inbound_details(tag: str, data: dict) -> InboundSummary:
@@ -204,6 +209,6 @@ def _inbound_details(tag: str, data: dict) -> InboundSummary:
     return InboundSummary(**values)
 
 
-async def read_inbound_details() -> list[InboundSummary]:
-    inbounds = await core_manager.get_inbounds_by_tag()
+async def read_inbound_details(db) -> list[InboundSummary]:
+    inbounds = await host_inbounds(db)
     return [_inbound_details(tag, data) for tag, data in sorted(inbounds.items())]

@@ -12,8 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { MoreHorizontal, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-type DeviceEventStatus = 'pending' | 'sending' | 'delivered' | 'failed' | 'exhausted'
-const statuses: DeviceEventStatus[] = ['pending', 'sending', 'failed', 'delivered', 'exhausted']
+const statuses = ['pending', 'sending', 'failed', 'delivered', 'exhausted', 'cancelled'] as const
 
 function DeviceEventStatusBadge({ status }: { status: string }) {
   const { t } = useTranslation()
@@ -60,7 +59,7 @@ function DeviceEventRow({ event, model }: { event: DeviceEvent; model: DeviceJou
 
 function DeviceEventsToolbar({ model }: { model: DeviceJournalModel }) {
   const { t } = useTranslation()
-  const { summaryReadAt, eventsReadAt, formatDate, loading, acting, refresh, canUpdate, webhookEnabled, summary, eligible, setRetryConfirmOpen, errors } = model
+  const { summaryReadAt, eventsReadAt, formatDate, loading, acting, refresh, canUpdate, summary, eligible, setRetryConfirmOpen, errors } = model
   return <>
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="space-y-1">
@@ -77,7 +76,7 @@ function DeviceEventsToolbar({ model }: { model: DeviceJournalModel }) {
         </Button>
         <Button
           type="button"
-          disabled={!canUpdate || !webhookEnabled || acting || loading || summary === null || eligible === 0}
+          disabled={!canUpdate || acting || loading || summary === null || eligible === 0}
           onClick={() => setRetryConfirmOpen(true)}
         >
           {t('subscriptionDeviceEvents.ui.retry')}
@@ -91,9 +90,8 @@ function DeviceEventsToolbar({ model }: { model: DeviceJournalModel }) {
         <p>{t('subscriptionDeviceEvents.ui.staleData')}</p>
       </div>
     )}
-    {!webhookEnabled && <p className="text-xs text-muted-foreground">{t('subscriptionDeviceEvents.ui.webhookDisabled')}</p>}
 
-    <div className="grid grid-cols-2 overflow-hidden rounded-md border sm:grid-cols-5">
+    <div className="grid grid-cols-2 overflow-hidden rounded-md border sm:grid-cols-3 lg:grid-cols-6">
       {statuses.map(status => (
         <div key={status} className="space-y-1 border-b border-r px-3 py-3 last:border-r-0 sm:border-b-0">
           <p className="text-xl font-semibold tabular-nums">{summary === null ? '—' : summary[status] ?? 0}</p>

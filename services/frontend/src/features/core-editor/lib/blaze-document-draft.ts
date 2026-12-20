@@ -37,8 +37,8 @@ export type BlazeInboundChange =
       version: '3.1'; s1: number; s2: number; h1: number; h2: number; h3: number; h4: number,
     } | null }
   | { operation: 'reality_create'; name: string; bind_host: string; port: number; sni: string; destination: string;
-      private_key: string; short_id: string; vless_user_id: string }
-  | { operation: 'reality_update'; name: string; bind_host: string; port: number }
+      private_key: string; short_id: string; vless_user_id?: string; managed_users?: boolean }
+  | { operation: 'reality_update'; name: string; bind_host: string; port: number; managed_users?: boolean }
   | { operation: 'wireguard_peer_create'; name: string; public_key: string; allowed_ip: string; pre_shared_key?: string }
   | { operation: 'wireguard_peer_update'; name: string; index: number; allowed_ip: string;
       pre_shared_key?: string; clear_pre_shared_key?: boolean }

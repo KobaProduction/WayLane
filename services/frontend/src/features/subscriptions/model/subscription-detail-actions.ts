@@ -3,6 +3,16 @@ import type { SingleSubscriptionAction } from './product-subscriptions'
 
 type DetailRights = { canUpdate: boolean; canResetUsage: boolean; canReissue: boolean }
 
+export function subscriptionDetailRights({ allowed_actions = [] }: Pick<Subscription, 'allowed_actions'>) {
+  return {
+    canUpdate: allowed_actions.includes('subscriptions.update'),
+    canResetUsage: allowed_actions.includes('subscriptions.reset_usage'),
+    canReissue: allowed_actions.includes('subscriptions.revoke_sub'),
+    canReadDevices: allowed_actions.includes('hwids.read'),
+    canManageDevices: allowed_actions.includes('hwids.delete'),
+  }
+}
+
 const statusAction = new Map<string, 'enable' | 'disable'>([
   ['active', 'disable'], ['disabled', 'enable'], ['on_hold', 'disable'], ['limited', 'disable'], ['expired', 'disable'],
 ])

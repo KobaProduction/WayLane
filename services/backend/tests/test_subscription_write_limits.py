@@ -52,14 +52,13 @@ DEFAULTS = {
     ({"max_hwid_per_user": 5}, {"require_finite_hwid_limit": False}, None),
     ({}, {"data_limit_reset_strategy": "day"}, (403, "Reset strategy is not allowed for your role")),
     ({}, {"data_limit_reset_strategy": "no_reset"}, None),
-    ({}, {"next_plan": {}}, (403, "Next plan is not allowed for your role")),
     ({"max_users": 2, "data_limit_max": 5}, {"check_max_users": True}, (400, "Subscription limit reached (2)")),
     ({"max_users": 3}, {"check_max_users": True}, None),
     ({"max_users": 1}, {"check_max_users": False}, None),
 ])
 async def test_quota_contract(monkeypatch, limits, draft, expected):
     admin = SimpleNamespace(is_owner=False, id=1, role=SimpleNamespace(
-        features=SimpleNamespace(can_use_reset_strategy=False, can_use_next_plan=False)))
+        features=SimpleNamespace(can_use_reset_strategy=False)))
     lock, count = AsyncMock(), AsyncMock(return_value=2)
     monkeypatch.setattr(write_policy, "get_effective_limits", lambda _: SimpleNamespace(**(DEFAULTS | limits)))
     monkeypatch.setattr(write_policy, "lock_admin_quota_row", lock)

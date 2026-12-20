@@ -10,9 +10,10 @@ from app.models.subscription import (
     WebSocketTransportConfig,
     XHTTPTransportConfig,
 )
-from app.templates import render_template_string
+from app.templates.filters import to_yaml
 
 from .base import BaseSubscription
+from .defaults import CLASH_DEFAULTS
 
 _XHTTP_MIHOMO_FIELDS = (
     ("no-grpc-header", "no_grpc_header"),
@@ -35,24 +36,10 @@ _XHTTP_MIHOMO_FIELDS = (
 )
 
 class ClashConfiguration(BaseSubscription):
-    def __init__(
-        self,
-        clash_template_content: str | None = None,
-        user_agent_template_content: str | None = None,
-        grpc_user_agent_template_content: str | None = None,
-    ):
-        super().__init__(
-            user_agent_template_content=user_agent_template_content,
-            grpc_user_agent_template_content=grpc_user_agent_template_content,
-        )
-        self.clash_template_content = clash_template_content
-        self.data = {
-            "proxies": [],
-            "proxy-groups": [],
-            # Some clients rely on "rules" option and will fail without it.
-            "rules": [],
-        }
+    def __init__(self):
+        super().__init__()
 
+        self.data = {"proxies": []}
         # Registry for transport config builders
         self.transport_handlers = self._transport_handlers()
 
@@ -82,10 +69,11 @@ class ClashConfiguration(BaseSubscription):
         }
 
     def render(self):
-        return render_template_string(
-            self.clash_template_content,
-            {"conf": self.data, "proxy_remarks": self.proxy_remarks},
-        )
+        groups = [
+            {"name": "PROXY", "type": "select", "proxies": ["Fastest", *self.proxy_remarks]},
+            {"name": "Fastest", "type": "url-test", "proxies": self.proxy_remarks},
+        ]
+        return to_yaml({**CLASH_DEFAULTS, **self.data, "proxy-groups": groups, "rules": ["MATCH,PROXY"]})
 
     def __str__(self) -> str:
         return self.render()
@@ -591,17 +579,8 @@ class ClashConfiguration(BaseSubscription):
 
 
 class ClashMetaConfiguration(ClashConfiguration):
-    def __init__(
-        self,
-        clash_template_content: str | None = None,
-        user_agent_template_content: str | None = None,
-        grpc_user_agent_template_content: str | None = None,
-    ):
-        super().__init__(
-            clash_template_content=clash_template_content,
-            user_agent_template_content=user_agent_template_content,
-            grpc_user_agent_template_content=grpc_user_agent_template_content,
-        )
+    def __init__(self):
+        super().__init__()
         # Override protocol handlers to include vless
         self.protocol_handlers = {
             "vmess": self._build_vmess,

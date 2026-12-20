@@ -12,34 +12,18 @@ import useDirDetection from '@/shared/lib/use-dir-detection'
 import { cn } from '@/shared/lib/utils'
 import type { AdminRoleForm } from '../model/admin-role-form'
 import type { RoleAccessLookup, RoleAccessOption } from '../model/use-role-access-options'
-import { RoleToggleField } from './role-toggle-field'
 
 type AccessCopy = { label: string; description: string; emptyText: string }
 
-export function AccessSection({ form, groups, templates, readOnly }: {
-  form: AdminRoleForm; groups: RoleAccessLookup; templates: RoleAccessLookup; readOnly: boolean
+export function AccessSection({ form, groups, readOnly }: {
+  form: AdminRoleForm; groups: RoleAccessLookup; readOnly: boolean
 }) {
   const { t } = useTranslation()
-  return (
-    <div className="space-y-4">
-      <fieldset disabled={readOnly}>
-        <RoleToggleField form={form} name="access.require_template"
-          title={t('adminRoles.requireTemplateTitle')}
-          description={t('adminRoles.requireTemplateDescription')} />
-      </fieldset>
-      <RoleAccessControl form={form} fieldName="access.allowed_template_ids" lookup={templates} readOnly={readOnly}
-        label={t('adminRoles.allowedTemplates')} description={t('adminRoles.allowedTemplatesDescription')} emptyText={t('adminRoles.noTemplates')} />
-      <RoleAccessControl form={form} fieldName="access.allowed_group_ids" lookup={groups} readOnly={readOnly}
-        label={t('adminRoles.allowedGroups')} description={t('adminRoles.allowedGroupsDescription')} emptyText={t('adminRoles.noGroups')} />
-    </div>
-  )
-}
-
-function RoleAccessControl({ form, fieldName, ...props }: AccessCopy & {
-  form: AdminRoleForm; fieldName: 'access.allowed_group_ids' | 'access.allowed_template_ids'; lookup: RoleAccessLookup; readOnly: boolean
-}) {
-  return <FormField control={form.control} name={fieldName}
-    render={({ field }) => <IdMultiSelect {...props} value={field.value ?? []} onChange={ids => field.onChange(ids.length ? ids : null)} />} />
+  return <FormField control={form.control} name="access.allowed_group_ids"
+    render={({ field }) => <IdMultiSelect lookup={groups} readOnly={readOnly}
+      label={t('adminRoles.allowedGroups')} description={t('adminRoles.allowedGroupsDescription')}
+      emptyText={t('adminRoles.noGroups')} value={field.value ?? []}
+      onChange={ids => field.onChange(ids.length ? ids : null)} />} />
 }
 
 type AccessBinding = { value: number[]; onChange: (ids: number[]) => void }

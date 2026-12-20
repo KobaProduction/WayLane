@@ -2,6 +2,7 @@ import { CircleAlert, CircleCheck, Info } from 'lucide-react'
 import { eventReason, followUpKey } from '../model/event-reason'
 import { useTranslation } from 'react-i18next'
 import { nodeEventTimestamp } from '../model/node-event-time'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Badge, badgeVariants } from '@/shared/ui/badge'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/shared/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/shared/ui/table'
@@ -14,6 +15,21 @@ export type EventCategory = typeof EVENT_CATEGORIES[number]
 
 export function eventCategory(value: string | null): EventCategory {
   return EVENT_CATEGORIES.find(category => category === value) ?? 'changes'
+}
+
+type CategorySelectProps = {
+  value: EventCategory
+  onValueChange: (value: EventCategory) => void
+}
+
+export function EventCategorySelect({ value, onValueChange }: CategorySelectProps) {
+  const { t } = useTranslation()
+  return <Select value={value} onValueChange={next => onValueChange(eventCategory(next))}>
+    <SelectTrigger aria-label={t('nodes.eventTable.categoryLabel')} className="min-w-0 sm:w-auto"><SelectValue /></SelectTrigger>
+    <SelectContent>
+      {EVENT_CATEGORIES.map(key => <SelectItem key={key} value={key}>{t('nodes.eventTable.category.' + key)}</SelectItem>)}
+    </SelectContent>
+  </Select>
 }
 
 export function isConnectionEvent(event: NodeControlEvent) {

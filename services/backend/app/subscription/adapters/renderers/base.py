@@ -8,6 +8,8 @@ from urllib.parse import quote, urlencode
 from app.models.subscription import SubscriptionInboundData
 from app.subscription.domain.payload_format import normalize_and_remove_none_values
 
+from .defaults import GRPC_USER_AGENTS, USER_AGENTS
+
 
 def dumps_compact(obj: Any) -> str:
     """JSON for clients: no pretty-print whitespace."""
@@ -15,26 +17,11 @@ def dumps_compact(obj: Any) -> str:
 
 
 class BaseSubscription:
-    def __init__(
-        self,
-        user_agent_template_content: str | None = None,
-        grpc_user_agent_template_content: str | None = None,
-    ):
+    user_agent_list = USER_AGENTS
+    grpc_user_agent_data = GRPC_USER_AGENTS
+
+    def __init__(self):
         self.proxy_remarks = []
-        user_agent_data = json.loads(user_agent_template_content) if user_agent_template_content else {}
-        if "list" in user_agent_data and isinstance(user_agent_data["list"], list):
-            self.user_agent_list = user_agent_data["list"]
-        else:
-            self.user_agent_list = []
-
-        grpc_user_agent_data = json.loads(grpc_user_agent_template_content) if grpc_user_agent_template_content else {}
-
-        if "list" in grpc_user_agent_data and isinstance(grpc_user_agent_data["list"], list):
-            self.grpc_user_agent_data = grpc_user_agent_data["list"]
-        else:
-            self.grpc_user_agent_data = []
-
-        del user_agent_data, grpc_user_agent_data
 
     def _remark_validation(self, remark):
         if remark not in self.proxy_remarks:

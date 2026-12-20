@@ -26,6 +26,7 @@ from app.db.models import (
     node_agent_xray_usage_hours,
     subscriptions_groups_association,
 )
+from app.db.subscription_admission import admitted_entitlement
 from app.observability.operations import emit
 from app.xray_traffic.application import record_traffic
 from app.xray_traffic.domain import MAX_SAMPLE_BYTES, MAX_TOTAL_BYTES, Bytes, Cursor, Sample
@@ -128,7 +129,7 @@ class SqlTrafficStore:
     async def billing_subscriptions(self, subscriptions: tuple[UUID, ...], now: datetime) -> set[UUID]:
         query = self._in_scope_subscriptions().where(
             Subscription.uuid.in_(subscriptions), Group.is_disabled.is_(False),
-            Subscription.entitlement == "active",
+            admitted_entitlement(),
             Subscription.status.in_([SubscriptionStatus.active, SubscriptionStatus.on_hold]),
             self._admin_allows_access(),
             (Subscription._expire.is_(None)) | (Subscription._expire > now),

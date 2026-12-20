@@ -1,5 +1,5 @@
 import { debounce } from 'es-toolkit'
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { toast } from 'sonner'
 import { useCoreEditorStore } from './core-editor-store'
 
@@ -61,12 +61,6 @@ export function useCoreDraftMonacoSync(debounceMs = 200) {
   const monacoJson = useCoreEditorStore(s => s.monacoJson)
   const monacoDirty = useCoreEditorStore(s => s.monacoDirty)
   const rawSectionPending = useCoreEditorStore(s => s.rawSectionPending)
-  const syncMonacoFromDraft = useCoreEditorStore(s => s.syncMonacoFromDraft)
   useDebouncedMonacoApply(monacoJson, monacoDirty, rawSectionPending)
   useDebouncedMonacoSync(debounceMs)
-  const forceSync = useCallback(() => {
-    useCoreEditorStore.setState({ monacoDirty: false })
-    syncMonacoFromDraft()
-  }, [syncMonacoFromDraft])
-  return { monacoDirty, forceSync }
 }

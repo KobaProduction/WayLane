@@ -11,8 +11,9 @@ from valkey.exceptions import ConnectionError
 from app.blazecore_release_catalog import domain as blaze
 from app.node_oci_settings.adapters.ghcr import SharedKey
 from app.release_inventory.adapters import selection
+from app.release_inventory.adapters.blaze import BlazeInventory
 from app.release_inventory.adapters.cache import Inventory
-from app.release_inventory.adapters.runtime import blaze_inventory, catalog_for
+from app.release_inventory.adapters.runtime import PanelInventories, blaze_inventory, catalog_for
 from app.xray_release_catalog import domain as xray
 
 
@@ -186,3 +187,117 @@ async def test_xray_preflight_pins_the_selected_artifact(monkeypatch):
     remote.return_value = replace(original, entries=(replace(selected, artifact=artifact),))
     with pytest.raises(xray.SelectionConflict):
         await selection.verified_xray(*args, preparing=True)
+
+
+def stable_listing():
+    listing = snapshot(blaze.Snapshot)
+    row, = listing.entries
+    stable = replace(row, release=replace(row.release, channel="stable"))
+    return replace(listing, entries=(stable,))
+
+
+def failed_proof(row, pending=None):
+    return replace(row, status="unverified", digest=None, reason="official_attestation_unverified",
+                   pending_digest=pending)
+
+
+@pytest.mark.asyncio
+async def test_worker_rechecks_only_failed_proofs_and_keeps_discovery_deadline():
+    store = MemoryStore()
+    catalog = AsyncMock()
+    listing = stable_listing()
+    row, = listing.entries
+    other = replace(row, release=replace(row.release, id="gh:2", tag="v0.33"))
+    previous = replace(listing, observed_at=listing.observed_at - timedelta(seconds=61),
+                       status="partial", entries=(failed_proof(row), other))
+    inventory = BlazeInventory("test", catalog)
+    store.items[inventory.key] = inventory.codec.dump_json(previous)
+    catalog.recheck.return_value = listing
+    await inventory.refresh(store)
+    assert inventory.snapshot.entries == (row, other)
+    assert inventory.snapshot.status == "ready"
+    assert inventory.snapshot.revision != previous.revision
+    assert inventory._refresh_at(inventory.snapshot) == previous.observed_at + timedelta(hours=1)
+    restored = await BlazeInventory("test", catalog).read(store)
+    assert restored == inventory.snapshot
+    catalog.recheck.assert_awaited_once_with((replace(row.release, source_sha=None),))
+    catalog.read.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["transient", "rejection", "different_digest", "different_source"])
+async def test_only_exact_temporary_failure_keeps_confirmed_listing(change):
+    original = stable_listing()
+    row, = original.entries
+    pending = row.digest if change != "rejection" else None
+    if change == "different_digest":
+        pending = "sha256:" + "d" * 64
+    failed = failed_proof(row, pending)
+    if change == "different_source":
+        failed = replace(failed, release=replace(row.release, source_sha="c" * 40))
+    current = replace(original, status="partial", entries=(failed,))
+    catalog = AsyncMock()
+    catalog.read.return_value = current
+    inventory = BlazeInventory("test", catalog)
+    inventory.snapshot = replace(original, observed_at=original.observed_at - timedelta(hours=1))
+    await inventory.refresh(None)
+    listed, = inventory.snapshot.entries
+    assert inventory._refresh_at(inventory.snapshot) == current.observed_at + timedelta(minutes=1)
+    if change != "transient":
+        assert listed == failed and listed.image is None
+        return
+    assert listed.image == row.image and inventory.snapshot.revision == original.revision
+    proof = await inventory.evidence(catalog.read, True, original.revision, row.release.id)
+    with pytest.raises(blaze.SelectionConflict):
+        blaze.select_entry(proof, blaze.Selection(row.release.id, proof.revision, row.digest))
+    # A prolonged outage cannot extend a previously cached success indefinitely.
+    inventory.snapshot = replace(inventory.snapshot, observed_at=original.observed_at - timedelta(hours=1))
+    await inventory.refresh(None)
+    assert inventory.snapshot.entries == (failed,)
+
+
+@pytest.mark.asyncio
+async def test_failed_proof_retries_back_off_without_postponing_full_refresh():
+    catalog = AsyncMock()
+    listing = stable_listing()
+    row, = listing.entries
+    failed = replace(listing, status="partial", entries=(failed_proof(row),))
+    catalog.recheck.return_value = failed
+    inventory = BlazeInventory("test", catalog)
+    inventory.snapshot = replace(failed, observed_at=failed.observed_at - timedelta(minutes=59))
+    await inventory.refresh(None)
+    assert inventory.snapshot.retry_count == 1
+    assert inventory._refresh_at(inventory.snapshot) == failed.observed_at + timedelta(minutes=1)
+    await inventory.refresh(None)
+    catalog.recheck.assert_awaited_once()
+    catalog.read.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_worker_updates_revision_without_valkey_while_reads_serve_previous():
+    panel = PanelInventories()
+    listing = stable_listing()
+    row, = listing.entries
+    previous = replace(listing, observed_at=listing.observed_at - timedelta(minutes=2),
+                       status="partial", entries=(failed_proof(row),))
+    catalog = AsyncMock()
+    inventory = BlazeInventory("test", catalog)
+    inventory.snapshot = previous
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    async def verify(_releases):
+        started.set()
+        await finish.wait()
+        return listing
+
+    catalog.recheck.side_effect = verify
+    task = asyncio.create_task(panel._refresh("blazecore", inventory))
+    await asyncio.wait_for(started.wait(), 1)
+    try:
+        assert await asyncio.wait_for(inventory.read(None), 1) == previous
+    finally:
+        finish.set()
+        await task
+    assert panel.revisions["blazecore"] == listing.revision
+    assert (await inventory.read(None)).entries == listing.entries
+    catalog.recheck.assert_awaited_once()

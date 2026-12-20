@@ -10,7 +10,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.db import Base, get_db, subscription_admission
+from app.db import Base, get_db
 from app.db.models import (
     Admin,
     CoreConfig,
@@ -250,9 +250,8 @@ async def assert_current_admission(sessions, sample: Scenario, config: dict) -> 
         assert_projected_subjects(config, current, {sample.eligible})
 
 
-async def test_manual_sync_is_one_confirmed_target_and_preserves_every_other_scope(tmp_path, monkeypatch):
+async def test_manual_sync_is_one_confirmed_target_and_preserves_every_other_scope(tmp_path):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'manual-subscription-sync.db'}")
-    monkeypatch.setattr(subscription_admission, "dev_unpaid_access_enabled", lambda: False)
     try:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)

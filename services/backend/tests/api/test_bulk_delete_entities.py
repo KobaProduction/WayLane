@@ -11,23 +11,18 @@ from app.db.models import (
     AdminPasskey,
     AdminUsageLogs,
     APIKey,
-    NextPlan,
     PasskeyChallenge,
     ReminderType,
     Subscription,
     inbounds_groups_association,
     subscriptions_groups_association,
-    template_group_association,
 )
 from tests.api import TestSession, client
 from tests.api.helpers import (
     auth_headers,
     create_admin,
-    create_client_template,
     create_core,
     create_group,
-    create_subscription_template,
-    delete_subscription_template,
     get_inbounds,
     unique_name,
 )
@@ -190,18 +185,6 @@ def count_api_keys(admin_id: int) -> int:
     return asyncio.run(_count())
 
 
-
-
-
-
-
-
-
-
-
-
-
-
 def get_group_association_counts(group_id: int) -> dict[str, int]:
     async def _counts():
         async with TestSession() as session:
@@ -211,13 +194,6 @@ def get_group_association_counts(group_id: int) -> dict[str, int]:
                         select(func.count())
                         .select_from(subscriptions_groups_association)
                         .where(subscriptions_groups_association.c.groups_id == group_id)
-                    )
-                ).scalar_one(),
-                "templates": (
-                    await session.execute(
-                        select(func.count())
-                        .select_from(template_group_association)
-                        .where(template_group_association.c.group_id == group_id)
                     )
                 ).scalar_one(),
                 "inbounds": (
@@ -230,48 +206,6 @@ def get_group_association_counts(group_id: int) -> dict[str, int]:
             }
 
     return asyncio.run(_counts())
-
-
-def create_next_plan(subscription_uuid: UUID, subscription_template_id: int) -> None:
-    async def _create():
-        async with TestSession() as session:
-            session.add(
-                NextPlan(
-                    subscription_uuid=subscription_uuid,
-                    subscription_template_id=subscription_template_id,
-                    data_limit=2048,
-                    expire=3600,
-                    add_remaining_traffic=False,
-                )
-            )
-            await session.commit()
-
-    asyncio.run(_create())
-
-
-def get_next_plan_state(subscription_uuid: UUID) -> dict | None:
-    async def _get():
-        async with TestSession() as session:
-            result = await session.execute(
-                select(NextPlan.id, NextPlan.subscription_template_id).where(NextPlan.subscription_uuid == subscription_uuid)
-            )
-            row = result.one_or_none()
-            return None if row is None else {"exists": True, "subscription_template_id": row.subscription_template_id}
-
-    return asyncio.run(_get())
-
-
-def get_template_group_link_count(template_id: int) -> int:
-    async def _count():
-        async with TestSession() as session:
-            result = await session.execute(
-                select(func.count())
-                .select_from(template_group_association)
-                .where(template_group_association.c.subscription_template_id == template_id)
-            )
-            return result.scalar_one()
-
-    return asyncio.run(_count())
 
 
 def test_bulk_delete_admins_removes_passkeys_challenges_and_reminders(access_token):
@@ -333,113 +267,6 @@ def test_bulk_delete_admins_rejects_owner_account(access_token):
         assert asyncio.run(_owner_exists())
     finally:
         delete_admin_row(owner["username"])
-
-
-def test_bulk_delete_client_templates_reassigns_default(access_token):
-    create_client_template(
-        access_token,
-        name=unique_name("bulk_client_system"),
-        template_type="user_agent",
-        content='{"list": ["agent-one"]}',
-    )
-    second = create_client_template(
-        access_token,
-        name=unique_name("bulk_client_default"),
-        template_type="user_agent",
-        content='{"list": ["agent-two"]}',
-        is_default=True,
-    )
-
-    response = client.post(
-        "/api/client_templates/bulk/delete",
-        headers=auth_headers(access_token),
-        json={"ids": [second["id"]]},
-    )
-
-    assert response.status_code == status.HTTP_200_OK
-    templates_response = client.get(
-        "/api/client_templates",
-        headers=auth_headers(access_token),
-        params={"template_type": "user_agent"},
-    )
-    assert templates_response.status_code == status.HTTP_200_OK
-    remaining = templates_response.json()["templates"]
-    assert second["id"] not in {template["id"] for template in remaining}
-    assert len([template for template in remaining if template["is_default"]]) == 1
-
-
-def test_bulk_delete_client_templates_clears_associated_host_overrides(access_token):
-    core = create_core(access_token, name=unique_name("bulk_client_host_core"))
-    inbounds = get_inbounds(access_token)
-    assert inbounds, "No inbounds available for host template bulk cleanup test"
-    target = create_client_template(
-        access_token,
-        name=unique_name("bulk_client_host_cleanup"),
-        template_type="xray_subscription",
-        content='{"inbounds":[{"tag":"placeholder","protocol":"vmess","settings":{"clients":[]}}],"outbounds":[{"tag":"bulk-cleanup-template-marker","protocol":"freedom","settings":{}}]}',
-    )
-    host_id = None
-    try:
-        create_response = client.post(
-            "/api/host",
-            headers=auth_headers(access_token),
-            json={
-                "remark": unique_name("bulk_host_template_cleanup"),
-                "address": ["127.0.0.1"],
-                "port": 443,
-                "inbound_tag": inbounds[0],
-                "priority": 1,
-                "subscription_templates": {"xray": target["id"]},
-            },
-        )
-        assert create_response.status_code == status.HTTP_201_CREATED
-        host_id = create_response.json()["id"]
-
-        response = client.post(
-            "/api/client_templates/bulk/delete",
-            headers=auth_headers(access_token),
-            json={"ids": [target["id"]]},
-        )
-
-        assert response.status_code == status.HTTP_200_OK
-        host_response = client.get(f"/api/host/{host_id}", headers=auth_headers(access_token))
-        assert host_response.status_code == status.HTTP_200_OK
-        assert host_response.json()["subscription_templates"] is None
-    finally:
-        if host_id is not None:
-            client.delete(f"/api/host/{host_id}", headers=auth_headers(access_token))
-        delete_core_if_present(access_token, core["id"])
-
-
-def test_bulk_delete_client_templates_rejects_system_template(access_token):
-    templates_response = client.get("/api/client_templates", headers=auth_headers(access_token))
-    assert templates_response.status_code == status.HTTP_200_OK
-    system_template = next(
-        (template for template in templates_response.json()["templates"] if template["is_system"]),
-        None,
-    )
-
-    if system_template is None:
-        system_template = create_client_template(
-            access_token,
-            name=unique_name("bulk_system_template"),
-            template_type="grpc_user_agent",
-            content='{"list": ["grpc-agent"]}',
-        )
-
-    response = client.post(
-        "/api/client_templates/bulk/delete",
-        headers=auth_headers(access_token),
-        json={"ids": [system_template["id"]]},
-    )
-
-    assert response.status_code == status.HTTP_403_FORBIDDEN
-
-
-
-
-
-
 
 
 def test_bulk_delete_cores_rejects_default_core(access_token):
@@ -531,55 +358,19 @@ def test_bulk_delete_admins_clears_usage_logs_and_api_keys(access_token):
         delete_admin_if_present(access_token, admin["username"])
 
 
-def test_bulk_delete_unassigned_group_cleans_template_and_inbound_links(access_token):
+def test_bulk_delete_unassigned_group_cleans_inbound_links(access_token):
     core = create_core(access_token, name=unique_name("bulk_group_core"))
     group = create_group(access_token, name=unique_name("bulk_group"))
-    template = create_subscription_template(
-        access_token, name=unique_name("bulk_group_template"), group_ids=[group["id"]]
-    )
     try:
         before = get_group_association_counts(group["id"])
         assert before["subscriptions"] == 0
-        assert before["templates"] == 1
         assert before["inbounds"] > 0
         response = client.post(
             "/api/groups/bulk/delete", headers=auth_headers(access_token), json={"ids": [group["id"]]}
         )
         assert response.status_code == status.HTTP_200_OK, response.text
         assert response.json()["count"] == 1
-        assert get_group_association_counts(group["id"]) == {"subscriptions": 0, "templates": 0, "inbounds": 0}
+        assert get_group_association_counts(group["id"]) == {"subscriptions": 0, "inbounds": 0}
     finally:
-        delete_subscription_template(access_token, template["id"])
-        delete_group_if_present(access_token, group["id"])
-        delete_core_if_present(access_token, core["id"])
-
-
-
-
-def test_bulk_delete_subscription_templates_cleans_legacy_next_plan_records(access_token):
-    """Until internal NextPlan is retired, deleting its template must delete its plan."""
-    core = create_core(access_token, name=unique_name("bulk_template_core"))
-    group = create_group(access_token, name=unique_name("bulk_template_group"))
-    subscription_uuid = seed_internal_subscription_for_usage()
-    template = create_subscription_template(access_token, name=unique_name("bulk_template"), group_ids=[group["id"]])
-    create_next_plan(subscription_uuid, template["id"])
-    try:
-        assert get_template_group_link_count(template["id"]) == 1
-        assert get_next_plan_state(subscription_uuid) == {"exists": True, "subscription_template_id": template["id"]}
-        response = client.post(
-            "/api/subscription_templates/bulk/delete",
-            headers=auth_headers(access_token),
-            json={"ids": [template["id"]]},
-        )
-        assert response.status_code == status.HTTP_200_OK, response.text
-        assert response.json()["count"] == 1
-        assert get_template_group_link_count(template["id"]) == 0
-        assert get_next_plan_state(subscription_uuid) is None
-    finally:
-        delete_internal_subscription(subscription_uuid)
-        cleanup_response = client.delete(
-            f"/api/subscription_template/{template['id']}", headers=auth_headers(access_token)
-        )
-        assert cleanup_response.status_code in (204, 404)
         delete_group_if_present(access_token, group["id"])
         delete_core_if_present(access_token, core["id"])

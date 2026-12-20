@@ -33,6 +33,7 @@ from app.db.models import (
     JWT,
     Admin,
     AdminRole,
+    Group,
     Settings,
     System,
     node_agent_events,
@@ -42,11 +43,14 @@ from app.models.admin import hash_password
 from app.models.settings import Subscription as SubscriptionSettings
 
 
-def local_subscription_defaults() -> dict:
-    """Use the versioned subscription seed instead of an invalid empty JSON object."""
+def seed_subscription_settings(db) -> dict:
+    """Create the initial group and configure local subscription delivery."""
     seed = ROOT / "services/backend/app/db/migrations/bootstrap_seed.json"
     data = json.loads(seed.read_text(encoding="utf-8"))
+    db.add(Group(name="Базовая", inbounds=[]))
     subscription = data["settings"][0]["subscription"]
+    port = int(os.environ.get("WAYLANE_LOCAL_DEV_BACKEND_PORT", "8321"))
+    subscription["url_prefix"] = f"http://127.0.0.1:{port}"
     return SubscriptionSettings.model_validate(subscription).model_dump(mode="json")
 
 
@@ -73,9 +77,10 @@ async def main() -> None:
         db.add(Admin(username=username, hashed_password=await hash_password(password), role_id=role.id))
         db.add(JWT(secret_key=secrets.token_hex(32)))
         db.add(System())
+        subscription = seed_subscription_settings(db)
         db.add(Settings(
             webhook={"enable": False, "webhooks": [], "days_left": [], "usage_percent": [], "timeout": 30, "recurrent": 3},
-            notification_enable={}, subscription=local_subscription_defaults(), hwid={}, general={},
+            notification_enable={}, subscription=subscription, hwid={}, general={},
         ))
 
         now = datetime.now(UTC)

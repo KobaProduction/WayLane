@@ -470,7 +470,7 @@ def test_raw_subscription_respects_manual_sub_hwid_gate(access_token, active_sub
             max_limit=0,
         )
 
-    async def fake_fetch_config(self, user, client_type):
+    async def fake_fetch_config(self, db, user, client_type):
         return "vless://gate-check", "text/plain"
 
     monkeypatch.setattr(subscription_module, "hwid_settings", gated_hwid_settings)

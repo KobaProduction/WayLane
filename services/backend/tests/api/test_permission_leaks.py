@@ -15,7 +15,6 @@ from tests.api.helpers import (
     create_admin,
     create_core,
     create_group,
-    create_subscription_template,
     delete_admin,
     delete_core,
     delete_group,
@@ -236,26 +235,22 @@ def test_api_key_patch_with_null_permissions_keeps_the_key_working(scoped_actor)
     assert client.get("/api/admin", headers={"X-Api-Key": raw_key}).status_code == status.HTTP_200_OK
 
 
-# --- Group / template access lists ---
+# --- Group access lists ---
 
 
 @pytest.fixture
 def restricted_catalog(access_token):
-    """Two groups and two templates; a restricted admin may only see the first of each."""
+    """A restricted admin may only see the first group."""
     core = create_core(access_token)
     allowed_group = create_group(access_token)
     hidden_group = create_group(access_token)
-    allowed_template = create_subscription_template(access_token, group_ids=[allowed_group["id"]])
-    hidden_template = create_subscription_template(access_token, group_ids=[hidden_group["id"]])
     role = _create_role(
         access_token,
         {
             "groups": {"read": True, "read_simple": True},
-            "templates": {"read": True, "read_simple": True, "update": True, "delete": True},
         },
         access={
             "allowed_group_ids": [allowed_group["id"]],
-            "allowed_template_ids": [allowed_template["id"]],
         },
     )
     admin = create_admin(access_token, role_id=role["id"])
@@ -264,14 +259,10 @@ def restricted_catalog(access_token):
             "token": _login(admin["username"], admin["password"]),
             "allowed_group": allowed_group,
             "hidden_group": hidden_group,
-            "allowed_template": allowed_template,
-            "hidden_template": hidden_template,
         }
     finally:
         delete_admin(access_token, admin["username"])
         _delete_role(access_token, role["id"])
-        for template in (allowed_template, hidden_template):
-            client.delete(f"/api/subscription_template/{template['id']}", headers=auth_headers(access_token))
         for group in (allowed_group, hidden_group):
             delete_group(access_token, group["id"])
         delete_core(access_token, core["id"])
@@ -282,8 +273,6 @@ def restricted_catalog(access_token):
     [
         pytest.param("/api/groups", "hidden_group", "groups", id="groups"),
         pytest.param("/api/groups/simple", "hidden_group", "groups", id="groups-simple"),
-        pytest.param("/api/subscription_templates", "hidden_template", None, id="templates"),
-        pytest.param("/api/subscription_templates/simple", "hidden_template", "templates", id="templates-simple"),
     ],
 )
 def test_listing_only_disallowed_ids_returns_nothing(restricted_catalog, path, item, list_key):
@@ -299,24 +288,6 @@ def test_listing_only_disallowed_ids_returns_nothing(restricted_catalog, path, i
     assert items == []
     if list_key is not None:
         assert body["total"] == 0
-
-
-@pytest.mark.parametrize("action", ["delete", "disable"])
-def test_bulk_template_action_on_disallowed_ids_touches_nothing(access_token, restricted_catalog, action):
-    response = client.post(
-        f"/api/subscription_templates/bulk/{action}",
-        headers=auth_headers(restricted_catalog["token"]),
-        json={"ids": [restricted_catalog["hidden_template"]["id"]]},
-    )
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND
-    for key in ("allowed_template", "hidden_template"):
-        template = client.get(
-            f"/api/subscription_template/{restricted_catalog[key]['id']}",
-            headers=auth_headers(access_token),
-        )
-        assert template.status_code == status.HTTP_200_OK
-        assert template.json()["is_disabled"] is False
 
 
 def test_role_with_empty_group_allowlist_lists_no_groups(access_token):
@@ -341,32 +312,21 @@ def test_role_with_empty_group_allowlist_lists_no_groups(access_token):
         delete_core(access_token, core["id"])
 
 
-@pytest.mark.parametrize(
-    ("kind", "bulk"),
-    [
-        pytest.param("group", False, id="group"),
-        pytest.param("group", True, id="group-bulk"),
-        pytest.param("template", False, id="template"),
-        pytest.param("template", True, id="template-bulk"),
-    ],
-)
-def test_deleting_group_or_template_drops_it_from_role_allowlists(access_token, kind, bulk):
+@pytest.mark.parametrize("bulk", [False, True])
+def test_deleting_group_drops_it_from_role_allowlists(access_token, bulk):
     core = create_core(access_token)
     kept_group = create_group(access_token)
-    created = [("group", kept_group["id"])]
+    created = [kept_group["id"]]
 
     def create_item() -> dict:
-        if kind == "group":
-            item = create_group(access_token)
-        else:
-            item = create_subscription_template(access_token, group_ids=[kept_group["id"]])
-        created.append((kind, item["id"]))
+        item = create_group(access_token)
+        created.append(item["id"])
         return item
 
-    kept = kept_group if kind == "group" else create_item()
+    kept = kept_group
     target = create_item()  # the newest row, so SQLite hands its id to the next insert
-    field = "allowed_group_ids" if kind == "group" else "allowed_template_ids"
-    resource = "groups" if kind == "group" else "templates"
+    field = "allowed_group_ids"
+    resource = "groups"
     role = _create_role(
         access_token, {resource: {"read": True, "read_simple": True}}, access={field: [kept["id"], target["id"]]}
     )
@@ -374,15 +334,15 @@ def test_deleting_group_or_template_drops_it_from_role_allowlists(access_token, 
     admin = create_admin(access_token, role_id=role["id"])
     try:
         token = _login(admin["username"], admin["password"])
-        item_path = "/api/group" if kind == "group" else "/api/subscription_template"
-        bulk_path = "/api/groups/bulk/delete" if kind == "group" else "/api/subscription_templates/bulk/delete"
+        item_path = "/api/group"
+        bulk_path = "/api/groups/bulk/delete"
         if bulk:
             response = client.post(bulk_path, headers=auth_headers(access_token), json={"ids": [target["id"]]})
             assert response.status_code == status.HTTP_200_OK
         else:
             response = client.delete(f"{item_path}/{target['id']}", headers=auth_headers(access_token))
             assert response.status_code == status.HTTP_204_NO_CONTENT
-        created.remove((kind, target["id"]))
+        created.remove(target["id"])
 
         def allowlist(role_id: int) -> list[int] | None:
             stored = client.get(f"/api/admin-role/{role_id}", headers=auth_headers(access_token)).json()
@@ -399,9 +359,8 @@ def test_deleting_group_or_template_drops_it_from_role_allowlists(access_token, 
         delete_admin(access_token, admin["username"])
         _delete_role(access_token, role["id"])
         _delete_role(access_token, only_target_role["id"])
-        for item_kind, item_id in reversed(created):
-            path = "/api/group" if item_kind == "group" else "/api/subscription_template"
-            client.delete(f"{path}/{item_id}", headers=auth_headers(access_token))
+        for item_id in reversed(created):
+            client.delete(f"/api/group/{item_id}", headers=auth_headers(access_token))
         delete_core(access_token, core["id"])
 
 
@@ -409,7 +368,6 @@ def test_deleting_group_or_template_drops_it_from_role_allowlists(access_token, 
     ("method", "path", "body"),
     [
         pytest.param("DELETE", "/api/subscriptions/{uuid}", None, id="delete-own-only"),
-        pytest.param("POST", "/api/subscriptions/{uuid}/rotate-access", None, id="rotate-own-only"),
         pytest.param("POST", "/api/subscriptions/{uuid}/reissue", None, id="reissue-own-only"),
         pytest.param("POST", "/api/subscriptions/bulk/disable", "selection", id="disable-bulk-own-only"),
         pytest.param("POST", "/api/subscriptions/bulk/delete", "selection", id="delete-bulk-own-only"),
@@ -429,7 +387,7 @@ def test_uuid_subscription_mutations_do_not_cross_admin_action_scope(scoped_acto
     assert details.json()["policy_revision"] == 0
 
 
-def test_scoped_admin_can_rotate_reissue_and_delete_only_own_uuid_subscription(scoped_actor):
+def test_scoped_admin_can_reissue_and_delete_only_own_uuid_subscription(scoped_actor):
     context = scoped_actor(READ_ALL_WRITE_OWN)
     sid = str(uuid4())
     headers = auth_headers(context["token"])
@@ -441,8 +399,6 @@ def test_scoped_admin_can_rotate_reissue_and_delete_only_own_uuid_subscription(s
         )
         assert created.status_code == 201, created.text
         assert created.json()["entitlement"] == "payment_required"
-        rotated = client.post(f"/api/subscriptions/{sid}/rotate-access", headers=headers)
-        assert rotated.status_code == 200, rotated.text
         reissued = client.post(f"/api/subscriptions/{sid}/reissue", headers=headers)
         assert reissued.status_code == 200, reissued.text
         details = client.get(f"/api/subscriptions/{sid}", headers=headers)

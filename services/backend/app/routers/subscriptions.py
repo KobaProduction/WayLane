@@ -10,14 +10,16 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import UUID4, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import select
-from sqlalchemy.orm import selectinload
+from sqlalchemy import Select, case, select
+from sqlalchemy.orm import selectinload, with_expression
 
 from app.db import AsyncSession, get_db
 from app.db.base import begin_immediate_if_sqlite
+from app.db.crud.admin import directory_username
+from app.db.crud.subscription import subscription_hwid_count_subquery
 from app.db.models import Admin, Subscription, SubscriptionStatus
 from app.hwid_policy.adapters import resolve_effective_hwid_settings
-from app.models.admin import AdminDetails
+from app.models.admin import AdminDetails, AdminSimple
 from app.models.group import GroupSimple, GroupsSimpleResponse
 from app.models.stats import (
     Period,
@@ -32,13 +34,19 @@ from app.models.subscription_models import (
     SubscriptionsUsageQuery,
     SubscriptionUpdateChart,
 )
-from app.operation.permissions import PermissionDenied, apply_group_access, enforce_permission, is_scope_all
+from app.operation.permissions import (
+    PermissionDenied,
+    apply_group_access,
+    enforce_permission,
+    enforce_scope,
+    is_scope_all,
+)
 from app.operator_context.adapters import BaseOperation, OperatorType
 from app.settings import hwid_settings, subscription_settings
 from app.subscription.adapters.admin_devices import AdminDeviceOperation
 from app.subscription.adapters.catalog import read_catalog
 from app.subscription.adapters.entitlement import SqlEntitlement
-from app.subscription.adapters.legacy import read_alias
+from app.subscription.adapters.legacy import alias_active, read_alias
 from app.subscription.adapters.link_edits import SqlLinkEdits
 from app.subscription.adapters.management import SubscriptionManagementOperation
 from app.subscription.adapters.policy import SqlPolicy
@@ -50,13 +58,12 @@ from app.subscription.adapters.standalone_editor import (
     can_browse_group_options,
     can_edit_standalone,
     can_filter_groups,
-    can_prepare_manual_subscription,
     editable_current_groups,
     standalone_version,
 )
 from app.subscription.application.entitlement import update_entitlement as apply_entitlement
 from app.subscription.application.group_selection import GroupSelectionHidden
-from app.subscription.application.link_edits import LinkCollision, rotate_link, update_links
+from app.subscription.application.link_edits import LinkCollision, update_links
 from app.subscription.application.policy import update_policy
 from app.subscription.application.public_batch import SelectionNotFound, SubscriptionBatchAction, run_batch
 from app.subscription.application.usage_reset import (
@@ -84,7 +91,10 @@ router = APIRouter(prefix="/api/subscriptions", tags=["Subscriptions"])
 
 class SubscriptionSummary(BaseModel):
     uuid: UUID
+    allowed_actions: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
+    owner: AdminSimple | None = Field(default=None, exclude_if=lambda value: value is None)
     managed: bool
+    payment_required: bool
     entitlement: SubscriptionEntitlement
     entitlement_revision: int
     policy_revision: int
@@ -94,6 +104,9 @@ class SubscriptionSummary(BaseModel):
     traffic_limit: int | None
     device_limit: int | None
     effective_device_limit: int | None
+    inherited_device_limit: int | None
+    inherited_device_tracking: bool
+    device_count: int | None
     device_tracking: bool
     used_traffic: int
     automatic_reset: bool
@@ -107,6 +120,7 @@ class SubscriptionPage(BaseModel):
     total: int
     limit: int
     offset: int
+    owner_scope_name: str | None = Field(default=None, exclude_if=lambda value: value is None)
     owner_scope_id: int | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
@@ -117,7 +131,7 @@ class SubscriptionEntitlementChange(BaseModel):
 
 class CreateSubscriptionRequest(BaseModel):
     uuid: UUID4 = Field(default_factory=uuid4)
-    group_ids: list[Annotated[int, Field(gt=0, le=2**63 - 1)]] = Field(min_length=1, max_length=1000)
+    group_ids: list[Annotated[int, Field(gt=0, le=2**63 - 1)]] = Field(default_factory=list, max_length=1000)
     expire_at: datetime | None = None
     traffic_limit: int | None = Field(default=None, ge=0)
     device_limit: int | None = Field(default=None, ge=0)
@@ -129,7 +143,7 @@ class CreateSubscriptionRequest(BaseModel):
 class StandaloneSubscriptionChange(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_version: str = Field(pattern=r"^[a-f0-9]{64}$")
-    group_ids: list[Annotated[int, Field(gt=0, le=2**63 - 1, strict=True)]] | None = Field(default=None, min_length=1, max_length=1000)
+    group_ids: list[Annotated[int, Field(gt=0, le=2**63 - 1, strict=True)]] | None = Field(default=None, max_length=1000)
     expire_at: AwareDatetime | None = None
     traffic_limit: int | None = Field(default=None, ge=0, le=2**63 - 1, strict=True)
     device_limit: int | None = Field(default=None, ge=0, le=2**31 - 1, strict=True)
@@ -185,11 +199,28 @@ def _admin_device_operation() -> AdminDeviceOperation:
     return AdminDeviceOperation(BaseOperation(OperatorType.API).get_validated_subscription_by_uuid)
 
 
-async def _summary(subscription: Subscription, admin: AdminDetails | None = None) -> SubscriptionSummary:
-    tracking, limit = await _summary_device_policy(subscription)
-    editing = _standalone_edit_details(subscription, admin)
+def _detail_actions(admin: AdminDetails, subscription: Subscription) -> list[str]:
+    actions = []
+    for resource, action in (
+        ("subscriptions", "update"), ("subscriptions", "revoke_sub"), ("subscriptions", "reset_usage"),
+        ("hwids", "read"), ("hwids", "delete"),
+    ):
+        try:
+            enforce_permission(admin, resource, action)
+            enforce_scope(admin, resource, action, subscription.admin_id)
+        except PermissionDenied:
+            continue
+        actions.append(f"{resource}.{action}")
+    return actions
+
+
+async def _summary(
+    subscription: Subscription, admin: AdminDetails | None = None, *, owner: AdminSimple | None = None,
+) -> SubscriptionSummary:
     return SubscriptionSummary(
         uuid=subscription.uuid,
+        owner=owner,
+        allowed_actions=_detail_actions(admin, subscription) if admin else None,
         managed=is_core_managed(subscription),
         entitlement=subscription.entitlement,
         entitlement_revision=subscription.entitlement_revision,
@@ -198,13 +229,12 @@ async def _summary(subscription: Subscription, admin: AdminDetails | None = None
         group_ids=subscription.group_ids,
         expire_at=subscription.expire,
         traffic_limit=subscription.data_limit,
-        device_limit=subscription.hwid_limit,
-        effective_device_limit=limit,
-        device_tracking=tracking,
+        **await _summary_device_policy(subscription),
         used_traffic=subscription.used_traffic,
         automatic_reset=subscription.data_limit_reset_strategy.value != "no_reset",
         last_traffic_at=subscription.online_at,
-        **editing,
+        payment_required=await subscription.awaitable_attrs.payment_required,
+        **_standalone_edit_details(subscription, admin),
     )
 
 
@@ -214,13 +244,22 @@ def _standalone_edit_details(subscription: Subscription, admin: AdminDetails | N
     return {"edit_version": standalone_version(subscription), "edit_group_options": editable_current_groups(admin, subscription)}
 
 
-async def _summary_device_policy(subscription: Subscription) -> tuple[bool, int | None]:
+async def _summary_device_policy(subscription: Subscription) -> dict:
     role = subscription.admin.role if subscription.admin else None
     policy = resolve_effective_hwid_settings(await hwid_settings(), role.hwid if role else None)
     explicit = subscription.hwid_limit
-    tracking = bool(policy and policy.enabled and explicit != 0)
-    limit = explicit if explicit is not None else policy and policy.fallback_limit
-    return tracking, limit if tracking else 0
+    inherited_tracking = bool(policy and policy.enabled)
+    inherited_limit = policy.fallback_limit if policy else None
+    tracking = inherited_tracking and explicit != 0
+    limit = explicit if explicit is not None else inherited_limit
+    return {
+        "device_limit": explicit,
+        "effective_device_limit": limit if tracking else 0,
+        "inherited_device_limit": inherited_limit if inherited_tracking else None,
+        "inherited_device_tracking": inherited_tracking,
+        "device_tracking": tracking,
+        "device_count": subscription.hwid_count if tracking else None,
+    }
 
 
 def _scoped_statement(admin: AdminDetails, *, resource: str = "subscriptions", action: str = "read"):
@@ -228,6 +267,18 @@ def _scoped_statement(admin: AdminDetails, *, resource: str = "subscriptions", a
     if not is_scope_all(admin, resource, action):
         statement = statement.where(Subscription.admin_id == admin.id)
     return statement
+
+
+def _catalog_statement(admin: AdminDetails):
+    statement = _scoped_statement(admin)
+    try:
+        enforce_permission(admin, "hwids", "read")
+    except PermissionDenied:
+        return statement
+    count = subscription_hwid_count_subquery()
+    if not is_scope_all(admin, "hwids", "read"):
+        count = case((Subscription.admin_id == admin.id, count), else_=None)
+    return statement.options(with_expression(Subscription.hwid_count, count))
 
 
 async def _find_subscription(
@@ -251,6 +302,10 @@ async def _find_subscription(
             statement = statement.where(Subscription.admin_id == admin.id)
     if lock:
         statement = statement.with_for_update(of=Subscription).execution_options(populate_existing=True)
+    return await _load_subscription(db, statement)
+
+
+async def _load_subscription(db: AsyncSession, statement: Select) -> Subscription:
     subscription = (await db.execute(statement)).scalar_one_or_none()
     if subscription is None:
         raise HTTPException(status_code=404, detail="Subscription not found")
@@ -287,8 +342,6 @@ async def create_subscription(
     db: AsyncSession = Depends(get_db),
     admin: AdminDetails = Depends(require_permission("subscriptions", "create")),
 ):
-    if not can_prepare_manual_subscription(admin):
-        raise HTTPException(403, "Manual user create/modify is not allowed for your role")
     await begin_immediate_if_sqlite(db)
     await _require_active_groups(db, admin, body.group_ids)
     # The same UUID identifies the subscription in storage, API and node account payloads.
@@ -375,12 +428,24 @@ def _catalog_groups(admin: AdminDetails, groups: list[int] | None) -> tuple[int,
     return tuple(groups if allowed is None else allowed)
 
 
+def _can_browse_owners(admin: AdminDetails) -> bool:
+    return is_scope_all(admin, "subscriptions", "read") and is_scope_all(admin, "admins", "read")
+
+
 def _catalog_owner(admin: AdminDetails, owner_id: int | None) -> int | None:
     if owner_id is None or owner_id == admin.id:
         return owner_id
-    if not is_scope_all(admin, "subscriptions", "read") or not is_scope_all(admin, "admins", "read"):
+    if not _can_browse_owners(admin):
         raise HTTPException(403, "Administrator subscription preview is outside the read scope")
     return owner_id
+
+
+def _catalog_identity(actor: AdminDetails, account: Admin | None) -> AdminSimple | None:
+    if account is None or not _can_browse_owners(actor):
+        return None
+    if not actor.is_owner and (account.role is None or account.role.is_owner):
+        return None
+    return AdminSimple.model_validate(account)
 
 
 @router.get("", response_model=SubscriptionPage)
@@ -399,9 +464,16 @@ async def list_subscriptions(
         uuid_search, _catalog_groups(admin, group_ids), technical_status.value if technical_status else None, sort,
         owner_id=_catalog_owner(admin, owner_id),
     )
-    rows, total = await read_catalog(db, _scoped_statement(admin), filters, limit=limit, offset=offset)
+    name = None
+    if owner_id is not None:
+        name = await directory_username(db, owner_id, include_owner=admin.is_owner)
+        if name is None:
+            return SubscriptionPage(items=[], total=0, limit=limit, offset=offset, owner_scope_id=owner_id)
+    rows, total = await read_catalog(db, _catalog_statement(admin), filters, limit=limit, offset=offset)
     return SubscriptionPage(
-        items=[await _summary(row) for row in rows], total=total, limit=limit, offset=offset,
+        items=[await _summary(row, owner=_catalog_identity(admin, row.admin) if owner_id is None else None) for row in rows],
+        total=total, limit=limit, offset=offset,
+        owner_scope_name=name,
         owner_scope_id=filters.owner_id,
     )
 
@@ -511,8 +583,8 @@ async def get_subscription(
     db: AsyncSession = Depends(get_db),
     admin: AdminDetails = Depends(require_permission("subscriptions", "read")),
 ):
-    subscription = await _find_subscription(db, subscription_uuid, admin)
-    return await _summary(subscription, admin)
+    statement = _catalog_statement(admin).where(Subscription.uuid == subscription_uuid)
+    return await _summary(await _load_subscription(db, statement), admin)
 
 
 @router.patch("/{subscription_uuid}", response_model=SubscriptionSummary)
@@ -645,6 +717,8 @@ async def reissue_subscription(
 
 
 class LinkSettings(SubscriptionLink):
+    link_revision: int
+    legacy_active: bool
     public_uuid: UUID4
     legacy_url: str | None
     legacy_expires_at: datetime | None
@@ -653,6 +727,7 @@ class LinkSettings(SubscriptionLink):
 
 
 class LinkUpdate(BaseModel):
+    link_revision: int = Field(ge=1)
     model_config = ConfigDict(extra="forbid")
     public_uuid: UUID4
     generation: int = Field(ge=1)
@@ -666,9 +741,11 @@ def _utc(value: datetime | None) -> datetime | None:
 
 
 async def _link_settings(row: Subscription) -> LinkSettings:
+    alias = read_alias(row)
     return LinkSettings(
+        link_revision=row.link_revision, legacy_active=await alias_active(row, alias),
         **(await _subscription_link(row)).model_dump(), public_uuid=row.public_uuid,
-        legacy_url=read_alias(row), legacy_expires_at=_utc(row.legacy_expires_at),
+        legacy_url=alias.url if alias else None, legacy_expires_at=_utc(row.legacy_expires_at),
         legacy_last_used_at=_utc(row.legacy_last_used_at), generation=row.access_generation,
     )
 
@@ -690,26 +767,16 @@ async def update_subscription_links(
         db, admin, subscription_uuid, find=_find_subscription, project=_link_settings, issue=_subscription_link,
         legacy_url=body.legacy_url, legacy_expires_at=body.legacy_expires_at,
     )
-    draft = LinkEdit(LinkVersion(body.generation, body.public_uuid), body.keep_previous, bool(body.legacy_url))
+    version = LinkVersion(body.generation, body.public_uuid, body.link_revision)
+    draft = LinkEdit(version, body.keep_previous, bool(body.legacy_url))
     try:
         return await update_links(port, draft)
     except LinkRotated:
-        raise HTTPException(409, "Link was rotated") from None
+        raise HTTPException(409, "Link settings changed") from None
     except InvalidRetainedLink:
-        raise HTTPException(422, "Retaining the previous URL requires a new public UUID and an empty alias") from None
+        raise HTTPException(422, "The current URL is selected by the server") from None
     except LinkCollision:
         raise HTTPException(409, "Public UUID or legacy URL already in use") from None
-
-
-@router.post("/{subscription_uuid}/rotate-access", response_model=SubscriptionLink)
-async def rotate_subscription_access(
-    subscription_uuid: UUID,
-    db: AsyncSession = Depends(get_db),
-    admin: AdminDetails = Depends(require_permission("subscriptions", "update")),
-):
-    port = SqlLinkEdits(db, admin, subscription_uuid, find=_find_subscription, project=_link_settings,
-                        issue=_subscription_link)
-    return await rotate_link(port)
 
 
 @router.get("/{subscription_uuid}/link", response_model=SubscriptionLink)

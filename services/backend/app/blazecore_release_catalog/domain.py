@@ -35,6 +35,13 @@ class Entry:
     status: Availability
     digest: str | None = None
     reason: str | None = None
+    pending_digest: str | None = None
+
+    @property
+    def needs_attestation(self) -> bool:
+        return self.release.channel == "stable" and (
+            self.pending_digest is not None or self.reason == "official_attestation_unverified"
+        )
 
     @property
     def image(self) -> str | None:
@@ -46,6 +53,8 @@ class Snapshot:
     observed_at: datetime
     status: Status
     entries: tuple[Entry, ...]
+    discovered_at: datetime | None = None
+    retry_count: int = 0
 
     @property
     def revision(self) -> str:

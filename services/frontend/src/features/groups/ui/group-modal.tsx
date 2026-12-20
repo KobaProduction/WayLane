@@ -87,7 +87,7 @@ function InboundPicker({ currentTags, inbounds, isLoadingInbounds, onChange }: {
             <Checkbox aria-label={tag} checked={checked.has(tag)} onCheckedChange={value => onChange(toggle([tag], value === true))} />
             <bdi dir="ltr" className="break-all">{tag}</bdi>
           </label>)}
-        {!isLoadingInbounds && !visible.length && <p className="p-3 text-sm text-muted-foreground">{t('noInboundsFound')}</p>}
+        {!isLoadingInbounds && !visible.length && <p className="p-3 text-sm text-muted-foreground">{t(query.trim() ? 'noInboundsFound' : 'groupInbounds.optional')}</p>}
       </div>
       <div className="flex flex-wrap gap-2">
         {currentTags.map(tag => <Badge key={tag} variant="secondary" className="flex max-w-full items-center gap-1">
@@ -147,7 +147,7 @@ export default function GroupModal(props: GroupModalProps) {
               </Button>
               <LoaderButton
                 type="submit"
-                disabled={isError || isLoadingInbounds}
+                disabled={(isError || isLoadingInbounds) && form.watch('inbound_tags').length > 0}
                 isLoading={saving}
                 loadingText={editingGroup ? t('modifying') : t('creating')}
                 className="bg-primary hover:bg-primary/90"

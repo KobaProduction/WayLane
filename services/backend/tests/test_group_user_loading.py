@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
@@ -17,9 +17,6 @@ from app.admin_access.adapters.directory_service import AdminOperation
 from app.db import base
 from app.db.crud.bulk import (
     reset_all_subscriptions_data_usage,
-    update_users_datalimit,
-    update_users_expire,
-    update_users_proxy_settings,
 )
 from app.db.crud.group import get_group, get_group_by_id, get_group_subscription_uuids, load_group_attrs, remove_group
 from app.db.crud.subscription import get_subscriptions, get_subscriptions_by_uuid_batch, remove_subscriptions
@@ -30,18 +27,15 @@ from app.db.models import (
     ProxyInbound,
     Subscription,
     SubscriptionStatus,
-    SubscriptionTemplate,
     SubscriptionUsageResetLogs,
     inbounds_groups_association,
     subscriptions_groups_association,
-    template_group_association,
 )
 from app.group_catalog import adapters as group_store
 from app.group_catalog.adapters import load_selected_members
 from app.models.admin import AdminDetails, AdminRoleData
 from app.models.group import BulkGroupSelection, GroupListQuery
-from app.models.proxy import ShadowsocksMethods
-from app.models.subscription_models import BulkSubscription, BulkSubscriptionsProxy, SubscriptionListQuery
+from app.models.subscription_models import SubscriptionListQuery
 from app.operator_context.adapters import BaseOperation, OperatorType
 from app.routers import group as group_routes
 from app.subscription.adapters.management import SubscriptionManagementOperation
@@ -298,12 +292,6 @@ async def _add_big_group_members(session, count):
 async def test_remove_group_deletes_association_rows_in_bulk(db_session):
     big_id = await _group_id(db_session, "big")
     other_id = await _group_id(db_session, "other")
-    db_session.add(SubscriptionTemplate(name="tpl", extra_settings=None, groups=[]))
-    await db_session.flush()
-    template_id = (await db_session.execute(select(SubscriptionTemplate.id))).scalar_one()
-    await db_session.execute(
-        insert(template_group_association), [{"subscription_template_id": template_id, "group_id": big_id}]
-    )
     await db_session.commit()
     db_session.expunge_all()
     group = await get_group_by_id(db_session, big_id)
@@ -327,7 +315,6 @@ async def test_remove_group_deletes_association_rows_in_bulk(db_session):
     assert await _count_members(db_session, big_id) == 0
     assert await _count_members(db_session, other_id) == (USERS + 1) // 2  # other groups keep their members
     for table, column in (
-        (template_group_association, template_group_association.c.group_id),
         (inbounds_groups_association, inbounds_groups_association.c.group_id),
     ):
         assert (
@@ -398,45 +385,6 @@ async def test_core_managed_bulk_group_removal_is_atomic(db_session, monkeypatch
     assert exc.value.status_code == 409
     assert synced == []
     assert {name: await _count_members(db_session, await _group_id(db_session, name)) for name in before} == before
-
-
-async def _prepare_explicit_users(session):
-    subscription_uuids = (await session.execute(select(Subscription.uuid).order_by(Subscription.uuid))).scalars().all()
-    await session.execute(
-        update(Subscription).values(
-            expire=datetime.now(UTC) + timedelta(hours=1), data_limit=1000, used_traffic=500, proxy_settings={}
-        )
-    )
-    await session.commit()
-    session.expunge_all()
-    return subscription_uuids[:5], set(subscription_uuids[:5]) | {
-        uuid4() for _ in range(40_000)
-    }  # Five real UUIDs and 40k UUIDs that do not match anything
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "operation,model",
-    [
-        (update_users_expire, lambda users: BulkSubscription(amount=-7200, users=users)),
-        (update_users_datalimit, lambda users: BulkSubscription(amount=-600, users=users)),
-        (
-            update_users_proxy_settings,
-            lambda users: BulkSubscriptionsProxy(method=ShadowsocksMethods.AES_256_GCM, users=users),
-        ),
-    ],
-)
-async def test_bulk_user_ops_with_40k_explicit_ids_and_preloaded_inbounds(db_session, operation, model):
-    _, explicit = await _prepare_explicit_users(db_session)
-    counts = _record_bind_counts(db_session)
-
-    users, effective = await operation(db_session, model(explicit))
-
-    # Deprecated provider-side bulk actions may not override Core-owned policy.
-    assert effective == 0
-    assert not users
-    assert not counts or max(counts) <= 10_000
-    assert (await db_session.scalar(select(func.count()).select_from(Subscription))) == USERS
 
 
 @pytest.mark.asyncio

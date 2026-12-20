@@ -20,6 +20,7 @@ from app.xray_release_install.adapters import SqlInstall, available
 
 from .authentication import oauth2_scheme, require_permission
 from .node_blazecore_catalog_http import checked_release
+from .node_connections_http import router as connections_router
 from .node_core_logs_http import router as log_stream_router
 from .node_presence_http import _authorized, _frame
 
@@ -27,6 +28,7 @@ router = APIRouter(tags=["Core runtime"], prefix="/nodes/{node_uuid}/runtime")
 
 
 router.include_router(log_stream_router)
+router.include_router(connections_router)
 
 
 class Target(BaseModel):

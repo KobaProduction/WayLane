@@ -14,12 +14,11 @@ const corePrepareCapability = "core.prepare.v1"
 const corePrepareConfigCapability = "core.prepare-config.v1"
 
 type prepareArtifact struct {
-	Profile      map[string]any    `json:"profile,omitempty"`
-	Config       json.RawMessage   `json:"config,omitempty"`
-	Certificates []xrayTLSMaterial `json:"tls_certificates,omitempty"`
-	Image        string            `json:"image"`
-	Version      string            `json:"version"`
-	Token        string            `json:"registry_token,omitempty"`
+	Profile map[string]any  `json:"profile,omitempty"`
+	Config  json.RawMessage `json:"config,omitempty"`
+	Image   string          `json:"image"`
+	Version string          `json:"version"`
+	Token   string          `json:"registry_token,omitempty"`
 }
 
 // Only the checked bootstrap belongs to the current WSS session. Never cache registry grants.
@@ -109,7 +108,7 @@ func (r *blazeChildRuntime) hasBlazeImage(ctx context.Context, image string) boo
 }
 
 func (r *blazeChildRuntime) prepareBlaze(ctx context.Context, a prepareArtifact) error {
-	if a.Config != nil || len(a.Certificates) != 0 || !blazeDriverSupported() || !blazeOfficialImageRE.MatchString(a.Image) || !validBlazeOfficialVersion(a.Version) {
+	if a.Config != nil || !blazeDriverSupported() || !blazeOfficialImageRE.MatchString(a.Image) || !validBlazeOfficialVersion(a.Version) {
 		return errCoreCommand
 	}
 	if a.Token != "" {
@@ -170,7 +169,7 @@ func (r xrayReleaseRuntime) prepareXray(ctx context.Context, a prepareArtifact, 
 		return err
 	}
 	coreProgress(ctx, "verifying")
-	config, err := materializeXrayTLS(tmp, 1, json.RawMessage(xrayBootstrap), nil, xrayControlSocket)
+	config, err := injectXrayControlAPI(json.RawMessage(xrayBootstrap), xrayControlSocket)
 	if err != nil {
 		return err
 	}
@@ -188,7 +187,11 @@ func (r xrayReleaseRuntime) prepareXray(ctx context.Context, a prepareArtifact, 
 		if err = validXrayConfig(a.Config); err != nil {
 			return err
 		}
-		candidate, buildErr := materializeXrayTLS(tmp, 2, a.Config, a.Certificates, xrayControlSocket)
+		secured, buildErr := privateXrayConfig(tmp, a.Config, installXrayTLS)
+		if buildErr != nil {
+			return errCoreCommand
+		}
+		candidate, buildErr := injectXrayControlAPI(secured, xrayControlSocket)
 		if buildErr != nil || writePrivateFile(file, candidate) != nil {
 			return errCoreCommand
 		}
@@ -219,7 +222,13 @@ func (r *blazeChildRuntime) checkCandidate(ctx context.Context, a prepareArtifac
 	if err != nil {
 		return err
 	}
-	if err = writeBlazePrivate(filepath.Join(base, "config", "config.json"), raw); err != nil {
+	dir := filepath.Join(base, "config")
+	files, err := prepareBlazeTLS(dir, profile.Revision, []byte("{}"), raw)
+	if err != nil {
+		return err
+	}
+	defer files.discard()
+	if err = writeBlazePrivate(filepath.Join(dir, "config.json"), files.preview); err != nil {
 		return err
 	}
 	return r.checkBlazeBootstrap(ctx, a.Image, bindings)

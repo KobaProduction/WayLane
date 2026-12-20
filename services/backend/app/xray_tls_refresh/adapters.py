@@ -4,16 +4,13 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Protocol
 
-from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy import Text, cast, delete, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import SessionTransaction
 
 from app.db.models import node_agent_registrations as registry, node_agent_xray_desired as desired
-from app.db.tls import agent_tls_bindings as bindings
 from app.db.xray_tls_refresh import xray_tls_refresh_pending as pending
-from app.xray_resources.adapters import queue_xray_refresh
+from app.tls_material.adapters.xray import certificate_ids
 
-from .application import XrayCertificateRefresh
 from .domain import Deferred, Target
 
 
@@ -25,25 +22,12 @@ class SqlTlsRefresh:
     def __init__(self, db: AsyncSession, queue: QueueRefresh) -> None:
         self.db = db
         self.enqueue = queue
-        self._locked_bindings: tuple[SessionTransaction, str, frozenset[str]] | None = None
-
-    def _active_transaction(self) -> SessionTransaction | None:
-        session = self.db.sync_session
-        transaction = session.get_nested_transaction() or session.get_transaction()
-        return transaction if transaction is not None and transaction.is_active else None
 
     async def bound_nodes(self, preset: str) -> Sequence[str]:
-        query = select(bindings.c.node_uuid).where(bindings.c.preset_id == preset).order_by(bindings.c.node_uuid)
-        if self.db.get_bind().dialect.name not in ("mysql", "mariadb"):
-            return (await self.db.scalars(query)).all()
-
-        # Rotation acquired the parent lock. Keep this current, locked set for
-        # the same transaction, rather than reverting to its older RR snapshot.
-        nodes = (await self.db.scalars(query.with_for_update(read=True))).all()
-        transaction = self._active_transaction()
-        if transaction is not None:
-            self._locked_bindings = transaction, preset, frozenset(nodes)
-        return nodes
+        query = select(desired.c.node_uuid, desired.c.config).where(cast(desired.c.config, Text).contains(preset))
+        if self.db.get_bind().dialect.name in {"mysql", "mariadb"}:
+            query = query.order_by(desired.c.node_uuid).with_for_update()
+        return [node for node, config in await self.db.execute(query) if preset in certificate_ids(config)]
 
     async def lock_target(self, node: str) -> Target | None:
         fields = desired.c
@@ -57,15 +41,8 @@ class SqlTlsRefresh:
         return Target(row.generation, row.runtime_status, row.action, bool(row.config), approved)
 
     async def still_bound(self, node: str, presets: Sequence[str]) -> set[str]:
-        if self._locked_bindings is not None and len(presets) == 1:
-            transaction, preset, nodes = self._locked_bindings
-            if presets[0] == preset and self._active_transaction() is transaction:
-                return {preset} if node in nodes else set()
-
-        # Retry has no rotation snapshot and must not lock bindings after the
-        # desired row; a binding writer can already hold a binding lock.
-        query = select(bindings.c.preset_id).where(bindings.c.node_uuid == node, bindings.c.preset_id.in_(presets))
-        return set((await self.db.scalars(query)).all())
+        query = select(desired.c.config).where(desired.c.node_uuid == node).with_for_update()
+        return certificate_ids(await self.db.scalar(query)).intersection(presets)
 
     async def queue(self, node: str, target: Target) -> bool:
         return await self.enqueue(self.db, node, expected_generation=target.generation)
@@ -95,10 +72,6 @@ class SqlTlsRefresh:
 
     async def retire_all(self, node: str) -> None:
         await self.db.execute(delete(pending).where(pending.c.node_uuid == node))
-
-
-def certificate_refresh(db: AsyncSession) -> XrayCertificateRefresh:
-    return XrayCertificateRefresh(SqlTlsRefresh(db, queue_xray_refresh))
 
 
 async def due_nodes(db: AsyncSession, now: datetime, *, limit: int = 16) -> Sequence[str]:

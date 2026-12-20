@@ -10,9 +10,8 @@ type NodeSignature = tuple[str, bytes, tuple[str, ...]]
 
 class ModifyAccountPort[View](Protocol):
     def require_authority(self, *, core_policy: bool) -> None: ...
-    async def require_manual_access(self) -> None: ...
     async def signature(self) -> NodeSignature: ...
-    async def prepare(self, *, skip_role_limits: bool) -> None: ...
+    async def prepare(self) -> None: ...
     def status(self) -> str: ...
     async def write(self) -> None: ...
     async def commit(self, *, redistribute: bool, core_policy: bool) -> None: ...
@@ -35,13 +34,11 @@ async def apply_prepared[View](
 
 
 async def modify_account[View](
-    port: ModifyAccountPort[View], *, skip_role_limits: bool, core_policy: bool,
+    port: ModifyAccountPort[View], *, core_policy: bool,
 ) -> View:
     port.require_authority(core_policy=core_policy)
-    if not skip_role_limits:
-        await port.require_manual_access()
     before = await port.signature()
-    await port.prepare(skip_role_limits=skip_role_limits)
+    await port.prepare()
     return await apply_prepared(port, before=before, core_policy=core_policy)
 
 async def prepare_patch[Groups](
@@ -50,18 +47,14 @@ async def prepare_patch[Groups](
     enforce_role_limits: Callable[[int | None], Awaitable[None]],
     check_device_bounds: Callable[[DeviceBounds], Awaitable[None]],
     validate_groups: Callable[[], Awaitable[Groups]],
-    validate_plan: Callable[[], Awaitable[None]],
     prepare_proxy: Callable[[Groups], Awaitable[None]],
-    skip_role_limits: bool,
 ) -> Groups:
     changed, limit, bounds = await resolve_device_bounds()
     if changed and limit is not None and limit > 0:
         await require_device_capacity(limit)
-    if not skip_role_limits:
-        await enforce_role_limits(limit)
+    await enforce_role_limits(limit)
     if bounds is not None:
         await check_device_bounds(bounds)
     groups = await validate_groups()
-    await validate_plan()
     await prepare_proxy(groups)
     return groups

@@ -44,7 +44,6 @@ export const adminFormSchema = z
         delete: z.boolean().optional(),
         status_change: z.boolean().optional(),
         reset_data_usage: z.boolean().optional(),
-        data_reset_by_next: z.boolean().optional(),
         subscription_revoked: z.boolean().optional(),
       })
       .optional(),
@@ -78,7 +77,6 @@ export const adminNotifications = (enabled: boolean): Required<NonNullable<Admin
   delete: enabled,
   status_change: enabled,
   reset_data_usage: enabled,
-  data_reset_by_next: enabled,
   subscription_revoked: enabled,
 })
 

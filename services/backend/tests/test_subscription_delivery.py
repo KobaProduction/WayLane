@@ -66,6 +66,7 @@ def test_commercial_signature_and_reconcile_without_node_rpc(tmp_path, monkeypat
                 user = await db.get(Subscription, paid_uuid)
                 before = await subscription_delivery.node_payload_signature(user)
                 user.entitlement = "payment_required"
+                user.entitlement_revision = 1
                 await db.commit()
                 after = await subscription_delivery.node_payload_signature(user)
                 assert after != before
@@ -206,7 +207,7 @@ def test_uuid_http_writes_dispatch_one_generation_after_commit(tmp_path, monkeyp
                 assert created.status_code == 201, created.text
                 assert created.json()["entitlement"] == "payment_required"
                 assert created.json()["managed"] is False
-                await assert_generation(3)
+                await assert_generation(3, admitted=True)
 
                 active = await client.put(f"/api/subscriptions/{sid}/entitlement",
                                           json={"entitlement": "active", "revision": 1})
@@ -305,7 +306,7 @@ def test_core_owned_writes_intersect_subscription_scopes(tmp_path, monkeypatch):
     from app.routers.authentication import get_current
 
     async def run():
-        engine, factory, _, _, managed_uuid, standalone_uuid = await setup_db(tmp_path)
+        engine, factory, _, _, managed_uuid, standalone_uuid = await setup_db(tmp_path, unpaid_revision=0)
         try:
             await _bind_seeded_settings(factory, monkeypatch)
             async with factory() as db:

@@ -17,6 +17,15 @@ export type CoreChange = {
 type Resume = Omit<CoreChange, 'image' | 'current'> & { current: ServerAssignment; image?: never }
 export type CoreRequest = CoreChange | Resume
 
+export function matchesCoreReview(review: CoreRequest | undefined, change: CoreRequest | undefined): review is CoreRequest {
+  if (!review || !change || review.node.node_uuid !== change.node.node_uuid || review.engine !== change.engine) return false
+  if (review.current?.engine !== change.current?.engine || review.current?.generation !== change.current?.generation) return false
+  if (review.config?.id !== change.config?.id || review.config?.engine !== change.config?.engine ||
+      review.config?.saved?.revision !== change.config?.saved?.revision) return false
+  if (review.image) return unchangedReview(review, change.image, change.generation)
+  return !change.image && review.generation === change.generation
+}
+
 type Job = CoreChange & {
   report: Progress; stream: ReturnType<typeof followCore>; check: () => void
   unresolved: (value: UnresolvedNodeAssignment) => void

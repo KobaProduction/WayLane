@@ -23,7 +23,6 @@ from tests.support.mcp_restore import (
 CANARIES = {
     "schema": "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name",
     "revision": "SELECT version_num FROM alembic_version",
-    "saved_config": "SELECT * FROM blazecore_saved_configs WHERE id = '" + CONFIG_ID + "'",
     "proposals": "SELECT * FROM management_mcp_proposals ORDER BY proposal_id",
 }
 
@@ -51,11 +50,14 @@ def _backup(source, target):
 def _read_canaries(database, *, mcp):
     with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as conn:
         assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
-        return {
+        results = {
             name: conn.execute(query).fetchall()
             for name, query in CANARIES.items()
             if mcp or name != "proposals"
         }
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute("SELECT * FROM blazecore_saved_configs WHERE id = ?", (CONFIG_ID,))
+        return {**results, "saved_config": [dict(row) for row in rows]}
 
 
 def _rehearse_restored_mcp(original, restored, old_bundle):
@@ -90,7 +92,8 @@ def test_restored_mcp_database_rejects_old_bundle_without_losing_receipts(tmp_pa
     _startup_migrations(pre_mcp, old_bundle)
     assert _read_canaries(pre_mcp, mcp=False) == before_upgrade
     _startup_migrations(database, MIGRATIONS)
-    assert _read_canaries(database, mcp=True)["saved_config"] == before_upgrade["saved_config"]
+    [original] = before_upgrade["saved_config"]
+    assert _read_canaries(database, mcp=True)["saved_config"] == [{**original, "archived_at": None, "show_in_hosts": False}]
     _with_sqlite(database, seed_proposal_receipts)
     _backup(database, restored)
     _rehearse_restored_mcp(database, restored, old_bundle)

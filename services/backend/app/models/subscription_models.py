@@ -7,7 +7,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 from app.db.models import DataLimitResetStrategy, SubscriptionStatus
 from app.models.admin import AdminBase, AdminContactInfo
-from app.models.proxy import ProxyTable, ShadowsocksMethods
+from app.models.proxy import ProxyTable
 from app.models.stats import Period, PeriodStartStat, StatList
 from app.reporting_period.domain import fix_datetime_timezone
 
@@ -19,20 +19,6 @@ from .validators import (
     OptionalAwareDatetime,
     SubscriptionValidator,
 )
-
-
-class SubscriptionStatusModify(str, Enum):
-    active = "active"
-    disabled = "disabled"
-    on_hold = "on_hold"
-
-
-class NextPlanModel(BaseModel):
-    subscription_template_id: int | None = Field(default=None)
-    data_limit: int | None = Field(default=None)
-    expire: int | None = Field(default=None)
-    add_remaining_traffic: bool = False
-    model_config = ConfigDict(from_attributes=True)
 
 
 class Subscription(BaseModel):
@@ -51,7 +37,6 @@ class Subscription(BaseModel):
     group_ids: list[int] | None = Field(default_factory=list)
     auto_delete_in_days: int | None = Field(default=None)
     hwid_limit: int | None = Field(default=None)
-    next_plan: NextPlanModel | None = Field(default=None)
 
 
 class SubscriptionWithValidator(Subscription):
@@ -83,18 +68,10 @@ class SubscriptionWithValidator(Subscription):
             value.wireguard.check_input_keys()
         return value
 
-    @field_validator("next_plan")
-    @classmethod
-    def validate_next_plan(cls, value: NextPlanModel | None):
-        # Bound on input only: responses reuse NextPlanModel and must still load rows stored before this check.
-        expire = value.expire if value is not None else None
-        if expire is not None and not 0 <= expire <= MAX_ON_HOLD_EXPIRE_DURATION_SECONDS:
-            raise ValueError(f"next_plan expire must be between 0 and {MAX_ON_HOLD_EXPIRE_DURATION_SECONDS} seconds")
-        return value
-
 
 class SubscriptionCreate(SubscriptionWithValidator):
     uuid: UUID
+    group_ids: list[int] = Field(default_factory=list)
     status: SubscriptionStatus | None = Field(default=None)
 
     @field_validator("status", mode="before", check_fields=False)
@@ -102,11 +79,6 @@ class SubscriptionCreate(SubscriptionWithValidator):
         return SubscriptionValidator.validate_status(
             status, {SubscriptionStatus.active, SubscriptionStatus.on_hold}, values
         )
-
-    @field_validator("group_ids", mode="after")
-    @classmethod
-    def group_ids_validator(cls, v):
-        return ListValidator.not_null_list(v, "group")
 
 
 class SubscriptionModify(SubscriptionWithValidator):
@@ -119,11 +91,6 @@ class SubscriptionModify(SubscriptionWithValidator):
         return SubscriptionValidator.validate_status(
             status, {SubscriptionStatus.active, SubscriptionStatus.on_hold, SubscriptionStatus.disabled}, values
         )
-
-    @field_validator("group_ids", mode="after")
-    @classmethod
-    def group_ids_validator(cls, v):
-        return ListValidator.nullable_list(v, "group")
 
 
 class SubscriptionStatusToggle(BaseModel):
@@ -409,41 +376,3 @@ class BulkSubscriptionsSelection(BaseModel):
     @classmethod
     def uuids_validator(cls, v):
         return ListValidator.not_null_list(v, "subscription")
-
-
-class ModifySubscriptionByTemplate(BaseModel):
-    subscription_template_id: int
-    note: str | None = Field(max_length=500, default=None)
-
-
-class BulkSubscriptionsApplyTemplate(BulkSubscriptionsSelection, ModifySubscriptionByTemplate):
-    """Apply a subscription template to the selected subscription UUIDs."""
-
-
-class BulkSubscriptionFilter(BaseModel):
-    dry_run: bool = False
-    group_ids: set[int] = Field(default_factory=set)
-    admins: set[int] = Field(default_factory=set)
-    subscriptions: set[UUID] = Field(default_factory=set)
-    status: set[SubscriptionStatus] = Field(default_factory=set)
-    expire_after: OptionalAwareDatetime = Field(
-        default=None, validation_alias=AliasChoices("expire_after", "expired_after")
-    )
-    expire_before: OptionalAwareDatetime = Field(
-        default=None, validation_alias=AliasChoices("expire_before", "expired_before")
-    )
-
-
-class BulkSubscription(BulkSubscriptionFilter):
-    amount: int
-
-
-class BulkSubscriptionsProxy(BulkSubscriptionFilter):
-    method: ShadowsocksMethods | None = Field(default=None)
-
-
-class BulkOperationDryRunResponse(BaseModel):
-    """Preview for scoped subscription operations (no DB writes)."""
-
-    dry_run: bool = True
-    affected_subscriptions: int

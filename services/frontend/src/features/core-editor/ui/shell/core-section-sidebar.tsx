@@ -3,46 +3,36 @@ import { Button } from '@/shared/ui/button'
 import { usePersistValidationItems } from '../shared/persist-validation-context'
 import { filterValidationListBlockingErrors } from '../shared/validation-summary'
 import { groupValidationIssues, type ValidationSection } from '../../lib/validation-location'
-import { useCoreEditorStore } from '../../model/core-editor-store'
+import type { EditorNavigation } from '../../model/editor-commands'
+import type { CoreEditorSectionDefinition } from '../../lib/core-editor-adapters'
 import { CORE_EDITOR_ADAPTERS } from '../../lib/core-editor-adapters'
 import { CoreEditorViewSwitch } from './core-editor-view-switch'
 import { useTranslation } from 'react-i18next'
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import type { LucideIcon } from 'lucide-react'
 
-/** Horizontal section tabs — same spacing and triggers as `_dashboard.nodes` primary tabs. */
-export function CoreSectionTabs({ className, canReadAssignments = false }: { className?: string; canReadAssignments?: boolean }) {
+type SectionTabsProps = EditorNavigation & {
+  sections: readonly CoreEditorSectionDefinition[]
+  fragments: boolean
+}
+
+export function CoreSectionTabs({ active, select, blocked, sections, fragments }: SectionTabsProps) {
   const { t } = useTranslation()
-  const active = useCoreEditorStore(s => s.activeSection)
-  const setActive = useCoreEditorStore(s => s.setActiveSection)
-  const rawPending = useCoreEditorStore(s => s.monacoDirty || s.rawSectionPending)
   const validation = usePersistValidationItems()
   const groups = groupValidationIssues(filterValidationListBlockingErrors(validation))
-  const items = CORE_EDITOR_ADAPTERS.xray.sections.filter(item => item.id !== 'assignments' || canReadAssignments)
-  const lastVisual = useRef('inbounds')
+  const lastVisual = useRef<EditorNavigation['active']>('inbounds')
   useEffect(() => {
     if (active !== 'advanced') lastVisual.current = active
   }, [active])
-
-  return <CoreEditorSectionTabs
-    className={className}
-    active={active}
-    modeSwitch={<CoreEditorViewSwitch
-      mode={active === 'advanced' ? 'json' : 'visual'} disabled={rawPending}
-      onChange={next => setActive(next === 'json' ? 'advanced' : items.some(item => item.id === lastVisual.current)
-        ? lastVisual.current as typeof active : 'inbounds')} />}
-
-    onSelect={id => setActive(id as typeof active)}
-    label={t('coreEditor.section.label', { defaultValue: 'Section' })}
-    items={items.map(item => ({
-      id: item.id,
-      icon: item.icon,
-      label: t(item.labelKey, { defaultValue: item.defaultLabel }),
-      count: groups.get(item.id as ValidationSection)?.length ?? 0,
-      countLabel: t('coreEditor.diagnostics.errorCount', { count: groups.get(item.id as ValidationSection)?.length ?? 0 }),
-      disabled: rawPending && active !== item.id,
-    }))}
-  />
+  const visual = sections.find(item => item.id === lastVisual.current)?.id ?? 'inbounds'
+  const items = sections.filter(item => item.id !== 'advanced').map(item => {
+    const count = groups.get(item.id as ValidationSection)?.length ?? 0
+    return { ...item, label: t(item.labelKey, { defaultValue: item.defaultLabel }), count,
+      countLabel: t('coreEditor.diagnostics.errorCount', { count }), disabled: blocked && active !== item.id }
+  })
+  return <CoreEditorSectionTabs items={items} active={active} onSelect={select} label={t('coreEditor.section.label')}
+    modeSwitch={<CoreEditorViewSwitch mode={active === 'advanced' ? 'json' : 'visual'} disabled={blocked}
+      fragments={fragments} onChange={next => select(next === 'json' ? 'advanced' : visual)} />} />
 }
 
 function nextEnabledTabIndex(key: string, current: number, length: number, rtl: boolean): number {
@@ -54,10 +44,10 @@ function nextEnabledTabIndex(key: string, current: number, length: number, rtl: 
 }
 
 /** Shared accessible tab strip for the PasarGuard editor and engine-specific workspaces. */
-export function CoreEditorSectionTabs({ items, active, onSelect, label, className, modeSwitch }: {
-  items: ReadonlyArray<{ id: string; label: ReactNode; icon: LucideIcon; count?: number; countLabel?: string; disabled?: boolean }>
+function CoreEditorSectionTabs({ items, active, onSelect, label, className, modeSwitch }: {
+  items: ReadonlyArray<{ id: EditorNavigation['active']; label: ReactNode; icon: LucideIcon; count?: number; countLabel?: string; disabled?: boolean }>
   active: string
-  onSelect: (id: string) => void
+  onSelect: EditorNavigation['select']
   label: string
   className?: string
   modeSwitch?: ReactNode
@@ -82,7 +72,7 @@ export function CoreEditorSectionTabs({ items, active, onSelect, label, classNam
         const Icon = item.icon
         const selected = item.id === active
         return <Button key={item.id} type="button" variant="ghost" role="tab" aria-selected={selected}
-          tabIndex={selected ? 0 : -1} disabled={item.disabled} onClick={() => onSelect(item.id)}
+          tabIndex={selected || (active === 'advanced' && item === items[0]) ? 0 : -1} disabled={item.disabled} onClick={() => onSelect(item.id)}
           className={cn('relative h-auto shrink-0 rounded-none px-3 py-2 text-sm transition-colors disabled:opacity-50',
             selected ? 'border-primary text-foreground border-b-2' : 'text-muted-foreground hover:text-foreground')}>
           <span className="flex items-center gap-1.5 whitespace-nowrap">
@@ -107,7 +97,7 @@ export function CoreSectionTabsPlaceholder({
   className?: string
 }) {
   const { t } = useTranslation()
-  const items = CORE_EDITOR_ADAPTERS.xray.sections
+  const items = CORE_EDITOR_ADAPTERS.xray.sections.filter(item => item.id !== 'advanced')
   const active = activeSectionId ?? 'inbounds'
 
   return (

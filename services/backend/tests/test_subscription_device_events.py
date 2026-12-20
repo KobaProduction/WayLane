@@ -15,6 +15,7 @@ from app.db.crud.hwid import (
 from app.db.models import Subscription
 from app.db.subscription_events import subscription_device_events
 from app.device_webhook_delivery.adapters import runtime as device_webhook
+from tests.support.owner_webhooks import webhook_owner
 
 
 @pytest.mark.asyncio
@@ -22,11 +23,7 @@ async def test_device_add_update_remove_reset_and_bounded_limit_event(tmp_path, 
     engine = create_async_engine("sqlite+aiosqlite:///" + str(tmp_path / "events.db"))
     sessions = async_sessionmaker(engine, expire_on_commit=False)
 
-    async def device_settings():
-        return {"webhook_enabled": True, "webhook_url": "https://example.invalid/events"}
-
     triggered: list[str] = []
-    monkeypatch.setattr(device_webhook, "load_device_settings", device_settings)
     monkeypatch.setattr(device_webhook, "dispatch_after_commit", triggered.append)
 
     async with engine.begin() as conn:
@@ -34,7 +31,8 @@ async def test_device_add_update_remove_reset_and_bounded_limit_event(tmp_path, 
     try:
         async with sessions() as db:
             sid = uuid4()
-            db.add(Subscription(uuid=sid))
+            admin_id = await webhook_owner(db, monkeypatch)
+            db.add(Subscription(admin_id=admin_id, uuid=sid))
             await db.commit()
 
             assert await register_subscription_hwid(db, sid, "first", "Linux", "1", "Laptop", limit=1)

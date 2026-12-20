@@ -13,10 +13,11 @@ listing, editing, reset, deletion, reordering and assignment. Retirement
 does not implicitly detach a node or convert a record. WireGuard/AmneziaWG
 settings inside a supported engine follow that engine's own document contract.
 
-The full editor and catalog dialog submit the revision which belongs to their
-loaded document as `expected_revision`. A dialog opened on an older catalog
-row cannot silently adopt a later revision. With no valid revision, editing
-cannot save; a stale revision is rejected as 409 and the editor keeps the draft.
+The catalog opens the shared document editor. Its numeric adapter submits
+the hydrated document's revision as `expected_revision` with
+`restart_nodes=false`. Applying a saved revision is a separate action.
+Saving requires a valid revision. A stale revision returns 409 and the
+editor keeps the draft.
 The database still uses an atomic revision comparison even when an early
 request check has already succeeded.
 

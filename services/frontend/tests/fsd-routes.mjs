@@ -55,8 +55,6 @@ try {
         { id: 22, name: 'FSD Fixture Beta', inbound_tags: [], is_disabled: true, total_users: 0 },
       ],
     },
-    '/api/subscription_templates': [],
-    '/api/client_templates': { total: 0, templates: [] },
     '/api/settings': { subscription: { update_interval: 48 } },
     '/api/settings/general': {},
   }
@@ -92,6 +90,11 @@ try {
       if (!url.pathname.startsWith('/api/')) return route.continue()
       reads.add(url.pathname)
       if (obsoleteAccess(url.pathname)) return route.fulfill({ status: 404, json: { detail: 'Retired fixture route' } })
+      if (url.pathname === '/api/groups') {
+        const search = (url.searchParams.get('search') || '').toLowerCase()
+        const groups = json['/api/groups'].groups.filter(group => group.name.toLowerCase().includes(search))
+        return route.fulfill({ json: { groups, total: groups.length } })
+      }
       if (url.pathname === '/api/admin') {
         return currentAdmin
           ? route.fulfill({ json: currentAdmin, headers: { etag: '"fixture"' } })
@@ -105,6 +108,7 @@ try {
   function assertClean(fixture, label) {
     assert.deepEqual(fixture.fatal, [], `${label}: browser errors`)
     assert.deepEqual(fixture.writes, [], `${label}: attempted API writes`)
+    assert.deepEqual([...fixture.reads].filter(path => /^\/api\/(client|subscription)_templates?\b/.test(path)), [])
     assert.deepEqual([...fixture.reads].filter(obsoleteAccess), [], `${label}: retired API requests`)
   }
 
@@ -240,6 +244,7 @@ try {
 
   async function runPrimaryRouteParity() {
   await visit('/admins', 'admins.title')
+  assert.equal(await page.locator('a[href^="#/templates"], a[href^="#/bulk"]').count(), 0)
   await captureVisual(page, 'desktop-admins')
   await visit('/admin-roles', 'adminRoles.title')
   await visit('/api-keys', 'apiKeys.title')
@@ -256,17 +261,13 @@ try {
   await page.getByPlaceholder(message('search'), { exact: true }).fill('FSD Fixture Alpha')
   await page.getByText('FSD Fixture Beta', { exact: true }).waitFor({ state: 'hidden' })
   await page.getByText('FSD Fixture Alpha', { exact: true }).waitFor()
-  await follow(page, '/templates', '/templates/subscriptions', 'templates.subscriptionTemplates')
-  await page.getByRole('heading', { name: message('templates.noTemplates'), exact: true }).waitFor()
-  await visit('/templates/client', 'templates.clientTemplates')
-  await page.getByRole('heading', { name: message('clientTemplates.noTemplates'), exact: true }).waitFor()
   assert.equal(reads.has('/api/groups'), true)
-  assert.equal(reads.has('/api/subscription_templates'), true)
-  assert.equal(reads.has('/api/client_templates'), true)
-  await captureVisual(page, 'desktop-client-templates')
   await visit('/subscriptions', 'subscriptions')
   await captureVisual(page, 'desktop-subscriptions')
-  await follow(page, '/settings', '/settings/general', 'settings.general.title')
+  await Promise.all([
+    page.waitForRequest(request => new URL(request.url()).pathname === '/api/settings/general'),
+    follow(page, '/settings', '/settings/general', 'settings.general.title'),
+  ])
   await visit(accessPath, 'subscriptionAccess.title')
   await page.locator('input[value="48"]').first().waitFor()
   await captureVisual(page, 'desktop-subscription-settings')
@@ -278,7 +279,7 @@ try {
   assert.equal(reads.has(accessApi), true)
   assert.equal(reads.has(accessApi + '/presets'), true)
   assert.equal(reads.has('/api/admin'), true)
-  assert.equal(reads.has('/api/settings'), true)
+  assert.equal(reads.has('/api/settings/general'), true)
   assertClean(owner, 'owner')
   await page.close()
 
@@ -286,14 +287,13 @@ try {
     id: 2, username: 'Fixture operator', status: 'active',
     role: {
       id: 2, name: 'Read-only', is_owner: false,
-      permissions: { subscriptions: { read: true }, client_templates: { read: true }, api_keys: { read: true } },
+      permissions: { subscriptions: { read: true }, api_keys: { read: true } },
     },
   })
   await follow(operator.page, '/admin-roles', '/subscriptions', 'subscriptions')
   await follow(operator.page, '/settings/general', '/subscriptions', 'subscriptions')
   await follow(operator.page, '/settings', '/settings/theme')
   await operator.page.getByText(message('theme.mode'), { exact: true }).waitFor()
-  await follow(operator.page, '/templates', '/templates/client', 'templates.clientTemplates')
   await follow(operator.page, '/api-keys', '/api-keys', 'apiKeys.title')
   await operator.page.getByRole('heading', { name: message('apiKeys.noKeys'), exact: true }).waitFor()
   assert.equal(await operator.page.getByRole('button', { name: message('apiKeys.createKey'), exact: true }).count(), 0)

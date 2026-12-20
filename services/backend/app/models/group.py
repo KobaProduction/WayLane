@@ -17,19 +17,11 @@ class Group(BaseModel):
 
 
 class GroupCreate(Group):
-    inbound_tags: list[str]
-
-    @field_validator("inbound_tags", mode="after")
-    @classmethod
-    def inbound_tags_validator(cls, v):
-        return ListValidator.not_null_list(v, "inbound")
+    inbound_tags: list[str] = Field(default_factory=list)
 
 
 class GroupModify(Group):
-    @field_validator("inbound_tags", mode="after")
-    @classmethod
-    def inbound_tags_validator(cls, v):
-        return ListValidator.nullable_list(v, "inbound")
+    inbound_tags: list[str] | None = None
 
 
 class GroupResponse(Group):

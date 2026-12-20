@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping
 type FormatVariables = Mapping[str, str | int | float]
 
 _ENCODED = {"announce", "profile-title"}
-_HTTP_ONLY = {"content-disposition", "cache-control", "providerid", "new-url"}
+_HTTP_ONLY = {"content-disposition", "cache-control", "providerid", "new-url", "sub-info-text"}
 
 
 def stringify_header(value: object, variables: FormatVariables) -> str:
@@ -33,7 +33,7 @@ def format_headers(
         name = str(raw_name).strip()
         normalized = name.lower()
         # new-url has one trusted system-level writer.
-        if not name or normalized == "new-url" or raw_value is None:
+        if not name or normalized in {"new-url", "sub-info-text"} or raw_value is None:
             continue
         field = stringify_header(raw_value, variables)
         if not field:

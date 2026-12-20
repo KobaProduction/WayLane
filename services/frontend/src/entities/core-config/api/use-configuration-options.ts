@@ -1,14 +1,14 @@
 import { useQuery } from '@tanstack/react-query'
 import { $fetch } from '@/shared/api/http'
 import { numericCoreEngine } from '../model/editor-revision'
+import type { XrayCompatibility } from '../model/engine-compatibility'
 import type { ConfigEngine } from '../model/core-configuration-routes'
 
 type Numeric = { id: number; name: string; type: string | null }
-type Saved = {
+type Saved = XrayCompatibility & {
   id: string
   name: string
   revision: number
-  xray_compatible?: boolean
   native_summary: { listener_count?: number }
   editor_format: 'json-v1' | 'unsupported'
 }

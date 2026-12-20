@@ -1,7 +1,14 @@
 import { describe, expect, test } from 'bun:test'
-import { adminFiltersReducer, initialAdminFilters } from '../admin-filters'
+import { adminFiltersReducer, initialAdminFilters, linkedAdminFilters } from '../admin-filters'
 
 describe('administrator table filters', () => {
+  test('a linked account is exact until the operator changes the search', () => {
+    const linked = linkedAdminFilters(new URLSearchParams('username=admin&admin=3'), 10)
+    expect(linked).toEqual({ ...initialAdminFilters(10), usernames: ['admin'] })
+    expect(adminFiltersReducer(linked, { type: 'search', username: 'test' })).toEqual({ ...initialAdminFilters(10), username: 'test' })
+    expect(adminFiltersReducer(linked, { type: 'search', username: '' })).toEqual(initialAdminFilters(10))
+  })
+
   test('entering and clearing a search both reset pagination and keep the sort', () => {
     const initial = { ...initialAdminFilters(25), sort: 'username' }
     const search = adminFiltersReducer({ ...initial, offset: 25 }, { type: 'search', username: 'test' })

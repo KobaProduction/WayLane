@@ -1,9 +1,9 @@
 """Validation contracts for subscription access/response presentation."""
 
 import re
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 Locale = Literal["ru", "en", "fa", "zh"]
 Mode = Literal["http_error", "notice_200"]
@@ -121,6 +121,9 @@ class ResponsePolicy(BaseModel):
     presets: dict[str, Preset] = Field(default_factory=dict, max_length=100)
     defaults: dict[str, str] = Field(default_factory=dict)
     default_language: Locale = "en"
+    legacy_link: dict[Locale, Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]] = Field(
+        default_factory=dict,
+    )
     notices: dict[str, dict[Locale, Notice]] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -133,7 +136,9 @@ class ResponsePolicy(BaseModel):
             if "en" not in languages:
                 raise ValueError("Each notice reason requires an English fallback")
         for key, preset in self.presets.items():
-            if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", key) or (key in KNOWN_REASONS and preset.base != key):
+            if key == "legacy_link" or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", key):
+                raise ValueError("Invalid preset key")
+            if key in KNOWN_REASONS and preset.base != key:
                 raise ValueError("Invalid preset key or base")
         if self.defaults.keys() - KNOWN_REASONS:
             raise ValueError("Invalid default reason")

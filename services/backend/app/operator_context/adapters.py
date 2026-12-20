@@ -13,7 +13,6 @@ from app.db import AsyncSession
 from app.db.crud import (
     get_admin,
     get_core_config_by_id,
-    get_subscription_template,
 )
 from app.db.crud.admin import get_admin_by_id
 from app.db.crud.group import get_groups_by_ids
@@ -23,11 +22,9 @@ from app.db.models import (
     CoreConfig,
     Group,
     Subscription,
-    SubscriptionTemplate,
 )
 from app.models.admin import AdminDetails
 from app.models.subscription_models import SubscriptionCreate, SubscriptionModify
-from app.models.subscription_template import SubscriptionTemplateCreate, SubscriptionTemplateModify
 from app.operation.permissions import get_scope_admin_id
 from app.reporting_period.domain import normalize_reporting_dates, reporting_date_issues
 from app.subscription.adapters.identity import subscription_from_token
@@ -115,7 +112,6 @@ class BaseOperation:
         *,
         load_admin: bool = True,
         load_admin_role: bool = False,
-        load_next_plan: bool = True,
         load_usage_logs: bool = True,
         load_groups: bool = True,
         load_lifetime_used_traffic: bool = False,
@@ -127,7 +123,7 @@ class BaseOperation:
             read=get_subscription_by_uuid, read_wireguard=get_wireguard_subscription_node_identity,
             options=SubscriptionRead(
                 load_admin=load_admin, load_admin_role=load_admin_role,
-                load_next_plan=load_next_plan, load_usage_logs=load_usage_logs, load_groups=load_groups,
+                load_usage_logs=load_usage_logs, load_groups=load_groups,
                 load_lifetime_used_traffic=load_lifetime_used_traffic,
             ), wireguard_fast=wireguard_fast,
         )
@@ -145,7 +141,6 @@ class BaseOperation:
         admin: AdminDetails,
         *,
         load_admin: bool = True,
-        load_next_plan: bool = True,
         load_usage_logs: bool = True,
         load_groups: bool = True,
         join_groups: bool = False,
@@ -157,7 +152,6 @@ class BaseOperation:
             db,
             subscription_uuid,
             load_admin=load_admin,
-            load_next_plan=load_next_plan,
             load_usage_logs=load_usage_logs,
             load_groups=load_groups,
             join_groups=join_groups,
@@ -183,11 +177,7 @@ class BaseOperation:
     async def validate_all_groups(
         self,
         db,
-        model: SubscriptionCreate
-        | SubscriptionModify
-        | SubscriptionTemplate
-        | SubscriptionTemplateCreate
-        | SubscriptionTemplateModify,
+        model: SubscriptionCreate | SubscriptionModify,
         admin: AdminDetails | None = None,
         *,
         existing_group_ids: set[int] | list[int] | None = None,
@@ -200,12 +190,6 @@ class BaseOperation:
             )
         except GroupSelectionHidden:
             await self.raise_error("Group not found", 404)
-
-    async def get_validated_subscription_template(self, db: AsyncSession, template_id: int) -> SubscriptionTemplate:
-        dbuser_template = await get_subscription_template(db, template_id)
-        if not dbuser_template:
-            await self.raise_error("Subscription Template not found", 404)
-        return dbuser_template
 
     async def get_validated_core_config(self, db: AsyncSession, core_id) -> CoreConfig:
         """Dependency: Fetch core config or return not found error."""

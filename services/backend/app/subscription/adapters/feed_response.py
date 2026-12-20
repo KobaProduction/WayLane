@@ -83,7 +83,7 @@ async def _subscription_feed(handler: Callable[[Request], Awaitable[Response]], 
             raise
         return fallback
     if happ:
-        response.headers["sub-info-text"] = "0"
+        response.headers.setdefault("sub-info-text", "0")
     return response
 
 

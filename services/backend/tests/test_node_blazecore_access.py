@@ -14,7 +14,21 @@ from sqlalchemy import create_engine, insert, inspect, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.node_binary_transport import adapters as control
+from app.blazecore_control.domain.release import (
+    BLAZE_CAPABILITY,
+    BLAZE_CORE_ID,
+    BLAZE_MANAGEMENT_CAPABILITY,
+    BLAZE_STABLE_IMAGE,
+    blaze_pilot_config,
+)
+from app.blazecore_usage.adapters import (
+    BLAZE_ACCESS_CAPABILITY,
+    LEASE_SECONDS,
+    BlazeAccessReport,
+    build_blaze_grants,
+    record_blaze_report,
+    remember_issued_grants,
+)
 from app.db.base import Base
 from app.db.crud.settings import write_blazecore_traffic_accounting
 from app.db.models import (
@@ -30,17 +44,9 @@ from app.db.models import (
     subscriptions_groups_association,
 )
 from app.db.subscription_reconcile import subscription_reconcile_state
-from app.models.settings import TrafficAccountingSettings
-from app.blazecore_usage.adapters import (
-    BLAZE_ACCESS_CAPABILITY,
-    LEASE_SECONDS,
-    BlazeAccessReport,
-    build_blaze_grants,
-    record_blaze_report,
-    remember_issued_grants,
-)
-from app.blazecore_control.domain.release import BLAZE_CAPABILITY, BLAZE_CORE_ID, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_STABLE_IMAGE, blaze_pilot_config
 from app.models.blazecore_release import BlazeDesiredInput
+from app.models.settings import TrafficAccountingSettings
+from app.node_binary_transport import adapters as control
 from app.routers.node_registry import (
     BlazeGroupInput,
     get_blazecore_access,
@@ -115,7 +121,7 @@ def test_blaze_group_lease_reconcile_and_epoch_usage(tmp_path, monkeypatch):
                 group = Group(name="Blaze pilot", inbounds=[])
                 other = Group(name="Other", inbounds=[])
                 paid, short, unpaid, suspended, exhausted, expired, outsider = (
-                    subscriber(), subscriber(), subscriber("payment_required"),
+                    subscriber(), subscriber(), subscriber("payment_required", entitlement_revision=1),
                     subscriber("suspended"), subscriber(used_traffic=50, data_limit=50),
                     subscriber(), subscriber(),
                 )

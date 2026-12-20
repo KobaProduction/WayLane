@@ -25,7 +25,7 @@ SourceRecord = Callable[[list[dict]], dict]
 ProjectRecord = Callable[[dict], list[dict]]
 # These keys are data-schema names, never names inferred from stored secrets.
 _VISIBLE = frozenset({
-    "name", "client_group", "pem", "type", "transport", "traffic", "default", "version",
+    "name", "client_group", "pem", "type", "transport", "traffic", "default", "version", "managed_users",
     "udp_enabled", "vision", "max_time_diff", "mtu", "persistent_keepalive", "interval", "timeout", "tolerance",
     "lazy", "path",
 })
@@ -65,6 +65,8 @@ def _visible_nested_literal(field: str, tokens: list[str]) -> bool:
         return len(tokens) == 3 and tokens[1] == "protocol"
     if field in {"type", "traffic", "udp_enabled", "mtu", "persistent_keepalive"}:
         return tokens[-2] == "protocol"
+    if field == "managed_users":
+        return tokens[-2] == "protocol" and "reality_targets" in tokens
     if field == "version":
         return tokens[-2] == "amnezia"
     if field in {"vision", "max_time_diff"}:

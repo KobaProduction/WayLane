@@ -31,8 +31,8 @@ from app.db.acme import acme_dns_accounts, acme_orders
 from app.db.base import begin_immediate_if_sqlite
 from app.db.tls import tls_presets
 from app.tls_material.adapters.pems import validate_certificate_pair
+from app.tls_material.adapters.refresh import certificate_refresh
 from app.tls_material.adapters.vault import decrypt_private_key, encrypt_private_key
-from app.xray_tls_refresh.adapters import certificate_refresh
 
 
 class LegoIssuer:

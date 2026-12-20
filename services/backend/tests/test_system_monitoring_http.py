@@ -1,20 +1,25 @@
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 import pytest_asyncio
+from apscheduler.schedulers.base import STATE_PAUSED, STATE_RUNNING, STATE_STOPPED
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import insert
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app import _scheduler_instance
 from app.db.base import Base, get_db
 from app.db.models import Admin, Subscription, SubscriptionStatus, System, node_agent_registrations
 from app.models.admin import AdminDetails, AdminRoleData
+from app.nats import scheduler_rpc
 from app.routers.authentication import get_current
 from app.routers.system import router
 from app.system_monitoring import adapters
+from role import Role
 
 _FIXTURE_NOW = datetime(2026, 12, 17, 12, tzinfo=UTC)
 
@@ -106,6 +111,7 @@ async def test_registered_workers_route_keeps_sql_heartbeat_distinct_from_schedu
     actor = AdminDetails(username="fixture", role=AdminRoleData(permissions={"system": {"read": True}}))
     app.dependency_overrides[get_current] = lambda: actor
     monkeypatch.setattr(adapters.SqlNatsWorkerHealthReader, "now", lambda _reader: _FIXTURE_NOW)
+    monkeypatch.setattr(adapters, "runtime_settings", SimpleNamespace(role=Role.BACKEND))
     monkeypatch.setattr(adapters, "is_nats_enabled", lambda: False)
     request = AsyncMock(side_effect=TimeoutError("fixture timeout"))
     monkeypatch.setattr(adapters.scheduler_nats_client, "request", request)
@@ -131,3 +137,42 @@ async def test_registered_workers_route_keeps_sql_heartbeat_distinct_from_schedu
         "status": "down", "response_time_ms": None,
         "error": "One or more approved Nodes have stale WSS telemetry",
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("state", "status", "reason"), [
+    (STATE_RUNNING, "ok", None),
+    (STATE_PAUSED, "down", "Scheduler is paused"),
+    (STATE_STOPPED, "down", "Scheduler is stopped"),
+])
+async def test_scheduler_health_reports_real_state_locally_and_over_rpc(system_http, monkeypatch, state, status, reason):
+    app, http, _ = system_http
+    actor = AdminDetails(username="fixture", role=AdminRoleData(permissions={"system": {"read": True}}))
+    app.dependency_overrides[get_current] = lambda: actor
+    monkeypatch.setattr(adapters, "runtime_settings", SimpleNamespace(role=Role.ALL_IN_ONE))
+    monkeypatch.setattr(adapters, "is_nats_enabled", lambda: False)
+    monkeypatch.setattr(_scheduler_instance.scheduler, "state", state)
+    request = AsyncMock()
+    monkeypatch.setattr(adapters.scheduler_nats_client, "request", request)
+    local = (await http.get("/api/workers/health")).json()["scheduler"]
+    assert local == {"status": status, "response_time_ms": None, "error": reason}
+    request.assert_not_awaited()
+
+    monkeypatch.setattr(adapters, "is_nats_enabled", lambda: True)
+    request.return_value = await scheduler_rpc._scheduler_rpc_service._dispatch_rpc("health_check", {})
+    remote = (await http.get("/api/workers/health")).json()["scheduler"]
+    assert remote["status"] == status and remote["error"] == reason
+    assert remote["response_time_ms"] >= 0
+
+
+@pytest.mark.asyncio
+async def test_standby_does_not_answer_scheduler_health(monkeypatch):
+    monkeypatch.setattr(scheduler_rpc.leader, "needs_job_leader", lambda: True)
+    monkeypatch.setattr(scheduler_rpc.leader, "is_job_leader", lambda: False)
+    dispatch = AsyncMock()
+    monkeypatch.setattr(scheduler_rpc.BaseRpcService, "_handle_rpc", dispatch)
+    await scheduler_rpc._scheduler_rpc_service._handle_rpc(None)
+    dispatch.assert_not_awaited()
+    monkeypatch.setattr(scheduler_rpc.leader, "is_job_leader", lambda: True)
+    await scheduler_rpc._scheduler_rpc_service._handle_rpc(None)
+    dispatch.assert_awaited_once()

@@ -1,5 +1,5 @@
 import type { AdminDetails } from '@/shared/api/generated'
-import { canReadResourcePage, hasPermission, isOwner } from '@/entities/administrator'
+import { canCreateCoreDocument, canReadNodeConnections, canReadResourcePage, hasPermission, isOwner } from '@/entities/administrator'
 import { archiveSettingsPath, canReadStatisticsSection, statisticsSections } from './statistics-paths'
 import { canonicalCoreConfigurationPath, coreConfigurationsRoot } from './core-configuration-path'
 
@@ -29,23 +29,15 @@ const landingRoutes: ReadonlyArray<readonly [string, Permission]> = [
   [coreConfigurationsRoot, read('cores')],
   ['/nodes/logs', permit('nodes', 'logs')],
   ['/statistics', permit('nodes', 'stats')],
-  ['/templates/subscriptions', read('templates')],
-  ['/templates/client', read('client_templates')],
-]
-
-const templateRules: readonly RouteRule[] = [
-  [exact('/templates'), either(read('templates'), read('client_templates'))],
-  [prefix('/templates/client'), read('client_templates')],
-  [prefix('/templates/subscriptions'), read('templates')],
-  [prefix('/templates'), deny],
 ]
 
 const nodeRules: readonly RouteRule[] = [
   [exact(coreConfigurationsRoot), read('cores')],
-  [exact(coreConfigurationsRoot + '/new'), permit('cores', 'create')],
+  [exact(coreConfigurationsRoot + '/new'), canCreateCoreDocument],
   [exact(coreConfigurationsRoot + '/approvals'), isOwner],
   [prefix(coreConfigurationsRoot + '/'), permit('cores', 'update')],
   [exact('/nodes/presets'), read('cores')],
+  [exact('/nodes/connections'), canReadNodeConnections],
   [prefix('/nodes/logs'), permit('nodes', 'logs')],
   [prefix('/nodes/tokens'), permit('nodes', 'read')],
   [exact('/nodes/registries'), permit('nodes', 'read')],
@@ -69,16 +61,15 @@ const routeRules: readonly RouteRule[] = [
   ...statisticsSections.map(({ id, path }): RouteRule => [exact(path), admin => canReadStatisticsSection(admin, id)]),
   [prefix('/statistics/'), deny],
   [prefix('/tls-presets'), permit('cores', 'read')],
-  ...templateRules,
   [prefix('/admin-roles'), isOwner],
   [prefix('/admins'), read('admins')],
   [prefix('/api-keys'), read('api_keys')],
   ...nodeRules,
   [exact(archiveSettingsPath), isOwner],
+  [exact('/settings/tls'), both(read('cores'), permit('cores', 'update'))],
   [prefix('/settings/general'), both(permit('settings', 'read_general'), permit('settings', 'update'))],
   [exact('/settings'), allow],
   [prefix('/settings'), both(permit('settings', 'read'), permit('settings', 'update'))],
-  [prefix('/bulk'), deny],
 ]
 
 export function firstAllowedRoute(admin: AdminDetails | null | undefined) {

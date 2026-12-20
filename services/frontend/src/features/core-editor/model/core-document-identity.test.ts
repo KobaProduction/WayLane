@@ -28,6 +28,11 @@ describe('canonical Core document identity', () => {
     expect(blocked(editor('new', '?kind=blazecore'), editor('new', '?kind=xray'), dirty)).toBe(true)
     expect(blocked(editor('new', '?kind=xray'), editor('new', '?engine=xray&tab=dns'), dirty)).toBe(false)
     expect(blocked(editor('17'), editor('18'), dirty)).toBe(true)
+    const presets = { pathname: '/nodes/presets', search: '' }
+    expect(blocked(editor('17'), presets, dirty)).toBe(true)
+    expect(blocked(editor('17'), presets, { navigationDirty: false, saving: false })).toBe(false)
+    expect(blocked(editor('17'), editor('17'), dirty)).toBe(false)
+    expect(blocked(editor('17'), editor('18'), { navigationDirty: false, saving: true })).toBe(true)
     expect(blocked(editor(id, '?engine=blazecore'), editor(id, '?engine=blazecore&tab=routing', '/nodes/cores'), dirty)).toBe(false)
     expect(blocked(editor(id), editor('17', '?engine=wg', '/nodes/cores'), dirty)).toBe(true)
     expect(blocked(editor(id), editor(id, '?tab=routing'), { ...dirty, saving: true })).toBe(true)

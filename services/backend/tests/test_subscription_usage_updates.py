@@ -124,7 +124,6 @@ async def test_subscription_lifetime_usage_refresh_after_new_reset_log():
                 session,
                 subscription_uuid,
                 load_admin=False,
-                load_next_plan=False,
                 load_usage_logs=False,
                 load_groups=False,
                 load_lifetime_used_traffic=True,

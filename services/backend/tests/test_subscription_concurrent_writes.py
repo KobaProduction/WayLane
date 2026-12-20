@@ -23,6 +23,7 @@ from app.subscription.adapters.management import SubscriptionManagementOperation
 from app.subscription.adapters.public_batch import SqlPublicBatch
 from app.subscription.application.bulk_status import toggle_accounts
 from app.subscription.domain.status_changes import CorePolicyRequired
+from tests.support.owner_webhooks import webhook_owner
 
 
 @pytest_asyncio.fixture
@@ -90,8 +91,12 @@ async def _duplicate_hwid_registrations(registry, monkeypatch):
     finish_first = asyncio.Event()
     second_observed = asyncio.Event()
     enqueue = device_webhook.enqueue_device_event
+    async with sessions() as db:
+        admin_id = await webhook_owner(db, monkeypatch)
+        row = await db.get(Subscription, uuid)
+        row.admin_id = admin_id
+        await db.commit()
     dispatch = Mock()
-    monkeypatch.setattr(device_webhook, "_webhook_enabled", AsyncMock(return_value=True))
     monkeypatch.setattr(device_webhook, "dispatch_after_commit", dispatch)
 
     async def queue(db, kind, *args):

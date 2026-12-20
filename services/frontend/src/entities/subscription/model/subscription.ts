@@ -1,8 +1,11 @@
 export type CommercialEntitlement = 'active' | 'payment_required' | 'suspended' | 'expired' | 'cancelled'
 
 export interface Subscription {
+  allowed_actions?: string[]
+  owner?: { id: number; username: string }
   uuid: string
   managed: boolean
+  payment_required?: boolean
   entitlement: CommercialEntitlement
   entitlement_revision: number
   edit_version?: string | null
@@ -14,6 +17,9 @@ export interface Subscription {
   last_traffic_at?: string | null
   traffic_limit: number | null
   effective_device_limit: number | null
+  inherited_device_limit?: number | null
+  inherited_device_tracking?: boolean
+  device_count?: number | null
   device_tracking: boolean
   device_limit: number | null
 }
@@ -24,6 +30,14 @@ export type SubscriptionPage = {
   limit: number
   offset: number
   owner_scope_id?: number
+  owner_scope_name?: string
+}
+
+export function subscriptionState(item: Subscription) {
+  const technical = item.technical_status
+  const restricted = item.entitlement !== 'active' && (item.managed || item.payment_required || item.entitlement !== 'payment_required')
+  if (technical === 'active' && restricted) return { status: 'limited', label: 'subscriptionState_' + item.entitlement }
+  return { status: technical ?? 'unknown', label: subscriptionStatusKey(technical) }
 }
 
 export function subscriptionStatusKey(status: Subscription['technical_status']) {

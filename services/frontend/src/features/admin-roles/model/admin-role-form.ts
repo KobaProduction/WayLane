@@ -7,7 +7,7 @@ export type RoleHwidPolicy = HWIDSettings
 
 export type HwidMode = 'disabled' | 'use_global' | 'override'
 
-export const FEATURE_KEYS: Array<keyof RoleFeatures> = ['can_use_reset_strategy', 'can_use_next_plan']
+export const FEATURE_KEYS: Array<keyof RoleFeatures> = ['can_use_reset_strategy']
 
 const optionalNullableNumber = z.union([z.number(), z.string().transform(v => (v === '' ? null : Number(v)))]).nullable().optional()
 
@@ -25,12 +25,9 @@ const limitsSchema = z.object({
 
 const featuresSchema = z.object({
   can_use_reset_strategy: z.boolean(),
-  can_use_next_plan: z.boolean(),
 })
 
 const accessSchema = z.object({
-  require_template: z.boolean(),
-  allowed_template_ids: z.array(z.number().int().positive()).nullable(),
   allowed_group_ids: z.array(z.number().int().positive()).nullable(),
 })
 
@@ -72,12 +69,9 @@ export type AdminRoleForm = UseFormReturn<AdminRoleFormValuesInput, unknown, Adm
 
 export const defaultAdminRoleFeatures = (): AdminRoleFormValues['features'] => ({
   can_use_reset_strategy: true,
-  can_use_next_plan: true,
 })
 
 export const defaultAdminRoleAccess = (): AdminRoleFormValues['access'] => ({
-  require_template: false,
-  allowed_template_ids: null,
   allowed_group_ids: null,
 })
 
@@ -119,11 +113,8 @@ export const adminRoleFormFromResponse = (role: AdminRoleResponse): AdminRoleFor
   limits: roleLimitsFromApi(role.limits),
   features: {
     can_use_reset_strategy: role.features?.can_use_reset_strategy ?? true,
-    can_use_next_plan: role.features?.can_use_next_plan ?? true,
   },
   access: {
-    require_template: role.access?.require_template ?? false,
-    allowed_template_ids: role.access?.allowed_template_ids ?? null,
     allowed_group_ids: role.access?.allowed_group_ids ?? null,
   },
   hwid: formHwidFromRole(role.hwid),
@@ -146,8 +137,6 @@ function roleHwidPayload(hwid: AdminRoleFormValues['hwid']) {
 
 function roleAccessPayload(access: AdminRoleFormValues['access']): RoleAccess {
   return {
-    require_template: access.require_template,
-    allowed_template_ids: access.allowed_template_ids?.length ? access.allowed_template_ids : null,
     allowed_group_ids: access.allowed_group_ids?.length ? access.allowed_group_ids : null,
   }
 }

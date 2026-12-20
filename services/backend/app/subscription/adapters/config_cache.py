@@ -43,7 +43,7 @@ def make_sub_config_key(
     inbounds = getattr(user, "inbounds", None) or ()
     proxy_key = _proxy_cache_fingerprint(user)
     return (
-        _generation if config_format == "wireguard" else 0,
+        _generation,
         getattr(user, "uuid", None),
         config_format,
         bool(as_base64),

@@ -39,6 +39,7 @@ async def user_subscription(
     return await subscription_operator.user_subscription(
         db,
         feed=FeedLookup(str(request.url), native="legacy_prefix" not in request.path_params),
+        accept_language=accept_language,
         token=token,
         accept_header=request.headers.get("Accept", ""),
         user_agent=user_agent,

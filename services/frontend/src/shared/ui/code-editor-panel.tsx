@@ -23,7 +23,7 @@ export type CodeEditorPanelProps = {
   onMount?: (editor: any) => void
   /** Desktop Monaco only. */
   onDidBlur?: () => void
-  /** Show maximize/minimize chrome (matches core-config / client-template modals). */
+  /** Show maximize/minimize chrome (matches core configuration modal). */
   enableFullscreen?: boolean
   /** Notified when fullscreen toggles (e.g. hide modal footer while expanded). */
   onFullscreenChange?: (fullscreen: boolean) => void
@@ -195,7 +195,7 @@ function EditorFullscreenDialog(props: FullscreenChrome & { isEditorFullscreen: 
 
 /**
  * Desktop Monaco + mobile Ace, optional fullscreen UI (same behavior as
- * `core-config-modal` / `client-template-modal`).
+ * `core-config-modal`).
  */
 export function CodeEditorPanel({
   value,

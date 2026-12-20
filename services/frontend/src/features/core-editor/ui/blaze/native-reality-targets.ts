@@ -12,6 +12,7 @@ export type NativeRealityTargetDraft = {
   destination: string
   hasDestination: boolean
   shortIds: string[]
+  managed?: boolean
   vlessUserId: string
   vision?: boolean
   maxTimeDiff?: string
@@ -57,8 +58,8 @@ function protectedTarget(target: unknown, index: number, allowStaged = true) {
   const fields = target.fields
   const inner = fields.protocol
   if (!record(inner) || inner.type !== 'vless') return null
-  if (!protectedOrStaged(fields.private_key, realityPrivateKey, allowStaged) ||
-      !protectedOrStaged(inner.user_id, realityUserUuid, allowStaged)) return null
+  if (!protectedOrStaged(fields.private_key, realityPrivateKey, allowStaged)) return null
+  if (inner.managed_users === true ? 'user_id' in inner : !protectedOrStaged(inner.user_id, realityUserUuid, allowStaged)) return null
   return { fields, inner }
 }
 
@@ -78,6 +79,7 @@ function prefillTarget(target: unknown, index: number, allowStaged: boolean): Na
   if (fields.dest !== undefined && !protectedOrStaged(fields.dest, realityDestination, allowStaged)) return null
   if (fields.short_ids !== undefined && !allowedShortIds(fields.short_ids, allowStaged)) return null
   const draft: NativeRealityTargetDraft = {
+    ...(inner.managed_users === true && { managed: true }),
     targetIndex: index, privateKey: stagedValue(fields.private_key),
     destination: stagedValue(fields.dest), hasDestination: fields.dest !== undefined,
     shortIds: stagedShortIds(fields.short_ids), vlessUserId: stagedValue(inner.user_id),
@@ -104,7 +106,7 @@ export function validRealityTargetDrafts(drafts: NativeRealityTargetDraft[]): bo
     (!target.privateKey || realityPrivateKey(target.privateKey)) &&
     (!target.destination || target.hasDestination && realityDestination(target.destination)) &&
     target.shortIds.every(value => !value || realityShortId(value)) &&
-    (!target.vlessUserId || realityUserUuid(target.vlessUserId)) &&
+    (!target.vlessUserId || (!target.managed && realityUserUuid(target.vlessUserId))) &&
     (target.maxTimeDiff === undefined || /^\d+$/.test(target.maxTimeDiff) && clockToleranceIsValid(Number(target.maxTimeDiff)))
   )
 }
@@ -148,6 +150,7 @@ function applyTargetDraft(target: unknown, index: number, draft: NativeRealityTa
   if (draft.targetIndex !== index || !projection) return false
   const { fields, inner } = projection
   if (draft.privateKey) fields.private_key = draft.privateKey
+  if (draft.vlessUserId && inner.managed_users === true) return false
   if (draft.vlessUserId) inner.user_id = draft.vlessUserId
   return applyDestination(fields, draft) && applyShortIds(fields, draft.shortIds) && applyNativeTiming(fields, draft)
 }

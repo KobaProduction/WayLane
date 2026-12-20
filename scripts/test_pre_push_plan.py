@@ -209,7 +209,7 @@ class PlannerTests(unittest.TestCase):
     def test_tooling_accepts_only_browser_fixtures_invoked_by_unchanged_frontend_ci(self):
         git(self.repo, "remote", "add", "origin", MAIN_CI_ORIGIN)
         self.commit(".githooks/pre-push", "# normal unit hook")
-        invoked = self.commit("services/frontend/tests/template-draft-ux.mjs", "// current browser contract")
+        invoked = self.commit("services/frontend/tests/role-editor-ux.mjs", "// current browser contract")
         row = self.main_ci_update(invoked)
         self.assertEqual(main_ci_push_plan(self.repo, [row], "origin", MAIN_CI_ORIGIN),
                          ({invoked: {"push-policy"}}, {"backend", "frontend"}))

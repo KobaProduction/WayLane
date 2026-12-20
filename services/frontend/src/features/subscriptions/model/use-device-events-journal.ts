@@ -8,7 +8,6 @@ const base = '/api/subscription-access'
 type JournalProblem = 'journalFailed' | 'summaryFailed'
 
 export type DeviceEventsProps = {
-  webhookEnabled: boolean
   canUpdate: boolean
 }
 
@@ -73,10 +72,10 @@ function useActionsState() {
 type ActionsState = ReturnType<typeof useActionsState>
 type DoRefresh = ReturnType<typeof useJournalReads>['refresh']
 
-function retryHandler({ canUpdate, webhookEnabled }: DeviceEventsProps, state: ActionsState, refresh: DoRefresh, t: TFunction) {
+function retryHandler({ canUpdate }: DeviceEventsProps, state: ActionsState, refresh: DoRefresh, t: TFunction) {
   const { acting, setActing, setResult, setRetryConfirmOpen } = state
   return async function retryPending() {
-    if (acting || !canUpdate || !webhookEnabled) return
+    if (acting || !canUpdate) return
     setActing(true)
     try {
       const outcome = await $fetch<{ selected: number; delivered: number; failed?: number }>(base + '/device-events/retry', { method: 'POST' })

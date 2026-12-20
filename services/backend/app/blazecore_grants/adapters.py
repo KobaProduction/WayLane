@@ -24,6 +24,7 @@ from app.db.models import (
     AdminRole,
     Group,
     Subscription,
+    blazecore_saved_configs,
     node_agent_blazecore_desired,
     node_agent_blazecore_groups,
     node_agent_blazecore_profiles,
@@ -176,6 +177,9 @@ def _managed_runtime_shape(desired):
 
 def _eligible_conditions(p, d, n, u, subject: UUID, now: datetime) -> tuple:
     return (
+        ~select(blazecore_saved_configs.c.id).where(
+            blazecore_saved_configs.c.id == p.c.source_config_id, blazecore_saved_configs.c.archived_at.is_not(None),
+        ).exists(),
         Subscription.uuid == subject,
         Group.is_disabled.is_(False),
         *subscription_admission_predicates(now),

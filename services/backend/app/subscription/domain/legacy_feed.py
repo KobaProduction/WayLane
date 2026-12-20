@@ -4,8 +4,6 @@ import hashlib
 import re
 from urllib.parse import urlsplit
 
-from app.subscription.domain.feed_identity import TOKEN_PATTERN
-
 _PATH = re.compile(r"/(?:[A-Za-z0-9._~-]+/)+[A-Za-z0-9._~-]{15,}/?")
 _RESERVED = {"api", "dashboard", "docs", "redoc", "statics", "assets", "openapi.json"}
 
@@ -36,7 +34,3 @@ def canonical_legacy_url(value: str, native_path: str) -> str:
 
 def legacy_url_digest(url: str) -> str:
     return hashlib.sha256(url.encode()).hexdigest()
-
-
-def must_use_keep_previous(url: str, fingerprint: str, stored_fingerprint: str | None, *, previous: bool) -> bool:
-    return not previous and fingerprint != stored_fingerprint and bool(TOKEN_PATTERN.fullmatch(url.rsplit("/", 1)[1]))

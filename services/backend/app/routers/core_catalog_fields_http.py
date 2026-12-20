@@ -138,9 +138,10 @@ async def add_saved_reality_listener(db: AsyncSession, config_id: str,
 
 async def patch_saved_reality_listener(db: AsyncSession, config_id: str,
                                       revision: int, name: str,
-                                      bind_host: str, port: int) -> dict:
+                                      bind_host: str, port: int, *, managed_users: bool = False) -> dict:
     return await _edit_modern_field(
-        db, config_id, revision, partial(change_reality_listener, name=name, bind_host=bind_host, port=port),
+        db, config_id, revision, partial(change_reality_listener, name=name, bind_host=bind_host, port=port,
+                                         managed_users=managed_users),
     )
 
 

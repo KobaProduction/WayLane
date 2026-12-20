@@ -1,11 +1,11 @@
 import { archiveSettingsPath, archiveSettingsTitle, visibleStatisticsSections } from '../routing/statistics-paths'
 import type { NavigationItem } from './navigation-state'
 import type { AdminDetails } from '@/shared/api/generated'
-import { canReadResourcePage, hasPermission, isOwner } from '@/entities/administrator'
+import { canManageResource, canReadNodeConnections, canReadResourcePage, hasPermission, isOwner } from '@/entities/administrator'
 import { DISCUSSION_GROUP, DOCUMENTATION, REPO_URL } from '@/shared/config/Project'
 import {
-  Activity, Archive, BookOpen, Boxes, Cpu, Database, FileCode2, FileUser, GitFork, Group, Key,
-  LayoutDashboardIcon, LayoutTemplate, ListTodo, Lock, Logs, KeyRound, Palette,
+  Activity, Archive, BookOpen, Boxes, Cpu, Database, GitFork, Group, Key,
+  LayoutDashboardIcon, ListTodo, Lock, KeyRound, Palette,
   PieChart, RssIcon, Smartphone, Settings, Settings2, Server, ShieldCheck, Ticket, UserCog, UserKey,
 } from 'lucide-react'
 
@@ -18,26 +18,21 @@ const group = (title: string, icon: NavigationItem['icon'], children: Navigation
 type SidebarAdmin = AdminDetails | null | undefined
 
 function infrastructureItems(admin: SidebarAdmin): NavigationItem[] {
+  const canReadNodes = canReadResourcePage(admin, 'nodes')
+  const canReadLogs = hasPermission(admin, 'nodes', 'logs')
   return [
-    ...visible(canReadResourcePage(admin, 'nodes'),
-      { title: 'nodes.directoryTitle', url: '/nodes', icon: Server, matchPaths: ['/nodes/registry'] }),
-    ...visible(hasPermission(admin, 'nodes', 'logs'), { title: 'nodes.logs.title', url: '/nodes/logs', icon: Logs }),
+    ...visible(canReadNodes || canReadLogs, {
+      title: 'nodes.directoryTitle', icon: Server, url: canReadNodes ? '/nodes' : '/nodes/logs',
+      matchPaths: canReadNodes ? [
+        '/nodes/registry', ...(canReadLogs ? ['/nodes/logs'] : []), ...(canReadNodeConnections(admin) ? ['/nodes/connections'] : []),
+      ] : [],
+    }),
     ...visible(canReadResourcePage(admin, 'cores'),
-      { title: 'coreConfigurations.title', url: '/core-configurations', icon: Cpu, matchPrefix: true },
-      { title: 'nodes.presets.blocks.catalogName', url: '/nodes/presets', icon: FileCode2 },
-      { title: 'nodes.tlsNav', url: '/tls-presets', icon: Lock }),
-    ...visible(canReadResourcePage(admin, 'nodes'),
+      { title: 'coreConfigurations.title', url: '/core-configurations', icon: Cpu, matchPrefix: true,
+        matchPaths: ['/nodes/presets', '/tls-presets'] }),
+    ...visible(canReadNodes,
       { title: 'nodes.infrastructure.invitations', url: '/nodes/tokens', icon: KeyRound },
       { title: 'nodes.infrastructure.registries', url: '/nodes/registries', icon: Database }),
-  ]
-}
-
-function templateItems(admin: SidebarAdmin): NavigationItem[] {
-  return [
-    ...visible(canReadResourcePage(admin, 'templates'),
-      { title: 'templates.subscriptionTemplates', url: '/templates/subscriptions', icon: FileUser }),
-    ...visible(canReadResourcePage(admin, 'client_templates'),
-      { title: 'templates.clientTemplates', url: '/templates/client', icon: FileCode2 }),
   ]
 }
 
@@ -60,6 +55,7 @@ function settingsItems(admin: SidebarAdmin): NavigationItem[] {
     ...visible(mayUpdateSettings && hasPermission(admin, 'settings', 'read'),
       { title: 'settings.trafficAccounting.title', url: '/settings/traffic-accounting', icon: Activity },
       { title: 'settings.cleanup.title', url: '/settings/cleanup', icon: Database }),
+    ...visible(canManageResource(admin, 'cores', ['update']), { title: 'nodes.tlsNav', url: '/settings/tls', icon: Lock }),
     ...visible(isOwner(admin), { title: archiveSettingsTitle, url: archiveSettingsPath, icon: Archive }),
     { title: 'theme.title', url: '/settings/theme', icon: Palette },
   ]
@@ -88,7 +84,6 @@ function mainItems(admin: SidebarAdmin, canReadSystem: boolean): NavigationItem[
     ...visible(isOwner(admin), { title: 'adminRoles.title', url: '/admin-roles', icon: UserKey }),
     ...visible(canReadResourcePage(admin, 'api_keys'), { title: 'apiKeys.title', url: '/api-keys', icon: Key }),
     ...group('nodes.infrastructure.title', Boxes, infrastructureItems(admin)),
-    ...group('templates.title', LayoutTemplate, templateItems(admin)),
     ...group('settings.title', Settings2, settingsItems(admin), '/settings'),
   ]
 }

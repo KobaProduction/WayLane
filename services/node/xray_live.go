@@ -21,6 +21,45 @@ const xrayControlTag = "waylane-agent-control"
 var errLiveRequiresRestart = errors.New("Xray process requires an explicit core restart to enable this change")
 
 func injectXrayControlAPI(raw json.RawMessage, address string) (json.RawMessage, error) {
+	return materializeXrayControl(raw, address, true)
+}
+
+// A running process cannot change policy through HandlerService. Match the
+// complete installed document before retaining its original counter settings.
+func installedXrayPolicy(active, previous json.RawMessage, address string) (bool, error) {
+	for _, online := range []bool{true, false} {
+		expected, err := materializeXrayControl(previous, address, online)
+		if err != nil {
+			return false, err
+		}
+		if sameJSON(active, expected) {
+			return online, nil
+		}
+	}
+	return false, errLiveRequiresRestart
+}
+
+// Old installations injected TLS files into runtime inbounds only. Compare
+// static fields here and let applyXrayLive validate the actual inbound changes.
+func liveXrayCandidate(path string, desired json.RawMessage, address string) (json.RawMessage, error) {
+	active, err := os.ReadFile(path)
+	var old, next map[string]json.RawMessage
+	if err != nil || json.Unmarshal(active, &old) != nil {
+		return nil, errLiveRequiresRestart
+	}
+	for _, online := range []bool{true, false} {
+		candidate, err := materializeXrayControl(desired, address, online)
+		if err != nil {
+			return nil, err
+		}
+		if json.Unmarshal(candidate, &next) == nil && checkLiveFields(old, next) == nil {
+			return candidate, nil
+		}
+	}
+	return nil, errLiveRequiresRestart
+}
+
+func materializeXrayControl(raw json.RawMessage, address string, online bool) (json.RawMessage, error) {
 	if err := validateXrayControlAddress(address); err != nil {
 		return nil, err
 	}
@@ -69,6 +108,9 @@ func injectXrayControlAPI(raw json.RawMessage, address string) (json.RawMessage,
 		}
 		level["statsUserUplink"] = true
 		level["statsUserDownlink"] = true
+		if online {
+			level["statsUserOnline"] = true
+		}
 	}
 	return json.Marshal(config)
 }

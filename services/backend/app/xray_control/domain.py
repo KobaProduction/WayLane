@@ -140,10 +140,9 @@ class AgentDesired:
     source_core: int | None
     saved_config: dict | None = field(repr=False)
 
-    def effective(self, config: dict | None, certificates: list[dict]) -> dict:
+    def effective(self, config: dict | None) -> dict:
         return {"configured": True, "generation": self.generation, "action": self.action, "image_version": self.image,
-                "config": config, "region": self.region, "applied_generation": self.applied_generation,
-                "tls_certificates": certificates}
+                "config": config, "region": self.region, "applied_generation": self.applied_generation}
 
 
 @dataclass(frozen=True)

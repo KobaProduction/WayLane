@@ -1,6 +1,7 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
+import { Checkbox } from '@/shared/ui/checkbox'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { PasswordInput } from '@/shared/ui/password-input'
@@ -61,7 +62,7 @@ function NewRealityCredentials({ draft, setDraft, saving, tr }: {
               </Button>
             </div>
           </label>
-          <label className="block space-y-1.5 text-sm"><span>{tr('realityVlessUuid')}</span>
+          {!draft.managed && <label className="block space-y-1.5 text-sm"><span>{tr('realityVlessUuid')}</span>
             <div className="flex min-w-0 gap-2">
               <Input aria-label={tr('realityVlessUuid')} dir="ltr" value={draft.vlessUserId} disabled={saving}
                 onChange={event => setDraft(value => ({ ...value, vlessUserId: event.target.value.trim() }))} />
@@ -70,7 +71,7 @@ function NewRealityCredentials({ draft, setDraft, saving, tr }: {
                 {tr('realityGenerate')}
               </Button>
             </div>
-          </label>
+          </label>}
         </div>
       </>
 }
@@ -130,6 +131,12 @@ export function BlazeCoreRealityDialog({ item, onClose, onStage, onDirtyChange }
             onChange={event => setDraft(value => ({ ...value, port: event.target.value }))} />
         </label>
       </div>
+      {(isNew || item.target_count === 1) && <label className="flex items-center gap-2 text-sm">
+        <Checkbox checked={draft.managed} disabled={saving || (!isNew && baseline.managed)}
+          onCheckedChange={value => setDraft(old => ({ ...old, managed: value === true }))} />
+        {tr('realityManaged')}
+      </label>}
+      {!isNew && draft.managed && !baseline.managed && <p role="status" className="text-sm text-destructive">{tr('realityReplaceUuid')}</p>}
       {isNew ? <NewRealityCredentials draft={draft} setDraft={setDraft} saving={saving} tr={tr} /> : <p className="rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground">{tr('realityProtected')}</p>}
       {!validNativeRealityDraft(draft, isNew) && <p role="status" className="text-xs text-muted-foreground">{tr('realityValidation')}</p>}
       <p className="text-xs text-muted-foreground">{tr('wgNotApplied')}</p>

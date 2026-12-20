@@ -6,9 +6,9 @@ from fastapi import HTTPException
 
 from app.xray_admission_projection.domain import MAX_MANAGED_INBOUNDS, SUPPORTED_PROTOCOLS
 from app.xray_inbound_accounts.domain import replace_inbound_users
-from app.xray_resources.adapters import SQLCertificateBindings, SQLDocuments, SQLResources
-from app.xray_resources.application import XrayCertificates, XrayResources
-from app.xray_resources.domain import Conflict, InvalidResource, ResourceMissing, TLSBinding
+from app.xray_resources.adapters import SQLDocuments, SQLResources
+from app.xray_resources.application import XrayResources
+from app.xray_resources.domain import Conflict, InvalidResource, ResourceMissing
 
 from .node_xray_resources import replace_routing, routing_from_editor
 
@@ -34,13 +34,3 @@ def sql_xray_documents(db):
 def xray_resources(db):
     with _resource_errors():
         yield XrayResources(SQLResources(db), sql_xray_documents(db), MAX_MANAGED_INBOUNDS, SUPPORTED_PROTOCOLS)
-
-
-@contextmanager
-def xray_certificates(db):
-    with _resource_errors():
-        yield XrayCertificates(SQLResources(db), SQLCertificateBindings(db), 1024, 256)
-
-
-def tls_binding(node, tag, body):
-    return TLSBinding(str(node), tag, body.expected_generation, str(body.preset_id))

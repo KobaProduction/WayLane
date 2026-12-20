@@ -56,14 +56,12 @@ class TlsPresetManagement:
             raise
 
     async def _check_delete_references(self, preset_id: str) -> None:
-        if await self.store.has_classic_bindings(preset_id):
-            raise ManagementError("conflict", "Unbind nodes before deleting this TLS preset")
+        if await self.store.has_xray_references(preset_id):
+            raise ManagementError("conflict", "Remove this TLS certificate from saved and deployed Xray configurations first")
         if await self.store.dependent_block_count(preset_id):
             raise ManagementError("conflict", "Remove dependent protected TLS blocks and saved-Core bindings first")
-        if await self.store.has_agent_bindings(preset_id):
-            raise ManagementError("conflict", "Unbind autonomous Agents before deleting this TLS preset")
         if await self.store.has_blazecore_profiles(preset_id):
-            raise ManagementError("conflict", "Unbind BlazeCore profiles before deleting this TLS preset")
+            raise ManagementError("conflict", "Remove this TLS certificate from deployed BlazeCore configurations first")
 
     async def rotate(
         self, preset_id: str, material: CertificateMaterial, *, expected_revision: int | None = None,

@@ -1,4 +1,26 @@
-# Saved BlazeCore Core composition
+# Shared core configuration documents
+
+The editor keeps one encrypted JSON v1 source. Both targets resolve the same
+protected bindings before applying their engine-specific representation.
+BlazeCore consumes the native document. Xray converts supported listeners
+and routing in memory. The editor previews the document without choosing a target.
+Node selection, assignment inventory and deployment use the Xray projection. A partial result reports each omission by name and reason.
+An unsupported route excludes the affected listener. A document without
+any supported listeners cannot be assigned to Xray.
+
+Xray supports managed packet-up XHTTP, single-target VLESS REALITY,
+single-target TLS with a referenced certificate and static VLESS or Trojan,
+and basic WireGuard. AmneziaWG parameters remain in the source. Clients
+must use ordinary WireGuard on an Xray deployment. Only managed listeners
+receive group credentials. Xray-only assignments expose their managed
+tags to subscription hosts. A native assignment or explicit external
+visibility exposes the source document's available host entries.
+
+The desired Xray snapshot seals private fields per node. A TLS reference
+retains its catalog ID and resolves current PEM material for delivery.
+Existing numeric Xray records retain their own editor and binding lifecycle.
+
+## Protected document composition
 
 Saved native entries are encrypted, independently schema-checked, and are not
 returned as plaintext in Core editor GET responses. The protected block catalog
@@ -21,14 +43,12 @@ entry identity. This is **not** a second copy of the native configuration.
   returns **only** names, placement metadata, and revision indicators.
   The full native CLI parser preflight is Node's responsibility at explicit
   apply; editor preview is not a live traffic or Node acceptance test.
-- `compiled_saved_entries` is the only private Node-facing entry point. It
+- `compose_entries` is the shared private composition step. It
   appends whole entries before applying overlays, checks pins and identities,
   and refuses stale or invalid dependencies. Neither saved ciphertext nor
   public HTTP responses include expanded referenced material.
 - Floating references resolve the newest source revision on next explicit
-  apply. TLS rotation updates the dependency impact graph, **not** every
-  running Node automatically. Runtime `applied/failed/retry` delivery remains
-  a separate operational contract.
+  apply. TLS rotation can also trigger a runtime refresh for assigned cores.
 
 The editor and checked Hot Swap accept explicit JSON v1 documents only.
 Existing saved or assigned legacy profiles stay unchanged and are not opened

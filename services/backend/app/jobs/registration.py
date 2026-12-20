@@ -9,7 +9,7 @@ from app.device_webhook_delivery.adapters.runtime import retry_due_device_events
 from app.jobs.cleanup_subscription_updates import cleanup_subscription_updates
 from app.jobs.remove_expired_subscriptions import remove_expired_subscriptions
 from app.jobs.reset_subscription_data_usage import reset_data_usage
-from app.jobs.retry_xray_tls_refresh import retry_xray_tls_refresh
+from app.jobs.retry_core_tls_refresh import retry_core_tls_refresh
 from app.jobs.review_admins import limit_admins_job
 from app.jobs.review_subscriptions import (
     days_left_notification_job,
@@ -87,7 +87,7 @@ def _product_jobs() -> Iterator[IntervalJob]:
     yield IntervalJob("limit_admins", limit_admins_job, job_settings.review_admin_limits_interval, start_after_seconds=0)
     yield from _subscription_reviews()
     yield IntervalJob("retry_subscription_reconcile", retry_subscription_reconcile, 5, misfire_grace_time=60)
-    yield IntervalJob("retry_xray_tls_refresh", retry_xray_tls_refresh, 5, misfire_grace_time=60)
+    yield IntervalJob("retry_core_tls_refresh", retry_core_tls_refresh, 5, misfire_grace_time=60)
     yield IntervalJob("send_notifications", send_notifications, job_settings.send_notifications_interval)
     yield IntervalJob("delete_expired_notification_reminders", delete_expired_reminders, 6 * 3600,
                       max_instances=None, coalesce=None, start_after_seconds=5 * 60)

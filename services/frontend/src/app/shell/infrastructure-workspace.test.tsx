@@ -27,6 +27,11 @@ test('registration and registry pages preserve independent API permissions', () 
   assert.equal(canAccessRoute(role('cores'), '/nodes/cores'), true)
   assert.equal(canAccessRoute(role('cores'), '/nodes/cores/73213a45-2195-457c-adea-deead27c02b4'), false)
   assert.equal(canAccessRoute(role('nodes'), '/nodes/presets'), false)
+  assert.equal(canAccessRoute(role('cores'), '/tls-presets'), true)
+  assert.equal(canAccessRoute(role('cores'), '/settings/tls'), false)
+  assert.equal(canAccessRoute(role('settings'), '/settings/tls'), false)
+  const editor = { status: 'active', role: { is_owner: false, permissions: { cores: { read: true, update: true } } } } as AdminDetails
+  assert.equal(canAccessRoute(editor, '/settings/tls'), true)
 })
 
 test('new invitations use null for no expiry; modifying invitations uses zero', () => {

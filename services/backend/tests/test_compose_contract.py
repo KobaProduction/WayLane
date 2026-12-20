@@ -118,7 +118,6 @@ def test_split_apps_do_not_bundle_postgres_or_other_service():
     assert environment["UVICORN_HOST"] == "0.0.0.0"
     assert environment["NATS_ENABLED"] == "0"
     assert environment["WAYLANE_TLS_SECRET_KEY"] == "${WAYLANE_TLS_SECRET_KEY:?}"
-    assert environment["WAYLANE_DEVICE_WEBHOOK_SECRET"] == "${WAYLANE_DEVICE_WEBHOOK_SECRET:?}"
     assert environment["OTLP_ENDPOINT"] == "${OTEL_ENDPOINT:?}"
     assert environment["OTLP_BEARER_TOKEN"] == "${OTEL_BEARER_TOKEN:?}"
     assert environment["OTEL_NAMESPACE"] == "WayLane"
@@ -130,8 +129,6 @@ def test_split_apps_do_not_bundle_postgres_or_other_service():
     assert adapter_env["LEGO_DNS_PROPAGATION_DISABLE_ANS"] == environment["LEGO_DNS_PROPAGATION_DISABLE_ANS"]
     assert environment["LEGO_DNS_RESOLVERS"] == "${LEGO_DNS_RESOLVERS:-}"
     assert adapter_env["LEGO_DNS_RESOLVERS"] == environment["LEGO_DNS_RESOLVERS"]
-    assert environment["WAYLANE_DEV_ALLOW_UNPAID_SUBSCRIPTIONS"] == "${WAYLANE_DEV_ALLOW_UNPAID_SUBSCRIPTIONS:-false}"
-    assert adapter_env["WAYLANE_DEV_ALLOW_UNPAID_SUBSCRIPTIONS"] == environment["WAYLANE_DEV_ALLOW_UNPAID_SUBSCRIPTIONS"]
     assert "OTEL_SERVICE_NAMESPACE" not in environment
     assert "SQLALCHEMY_DATABASE_URL" not in environment
     assert api["entrypoint"] == ["/code/.venv/bin/python", "/code/compose_db_entrypoint.py"]

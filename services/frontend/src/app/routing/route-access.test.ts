@@ -17,14 +17,17 @@ test('catalog permission is distinct from editor/create even before the general 
   assert.equal(canAccessRoute(reader, '/nodes'), false)
 })
 
-test('template index, nested tab, new route, and landing priority retain distinct permissions', () => {
-  const editor = operator({ client_templates: { read: true }, cores: { create: true } })
+test('core creation and landing priority retain distinct permissions', () => {
+  const editor = operator({ cores: { create: true } })
   assert.equal(firstAllowedRoute(null), '/login')
-  assert.equal(firstAllowedRoute(editor), '/templates/client')
-  assert.equal(canAccessRoute(editor, '/templates'), true)
-  assert.equal(canAccessRoute(editor, '/templates/client'), true)
-  assert.equal(canAccessRoute(editor, '/templates/subscriptions'), false)
-  assert.equal(canAccessRoute(editor, '/nodes/cores/new'), true)
+  assert.equal(firstAllowedRoute(editor), '/settings/theme')
+  assert.equal(canAccessRoute(editor, '/nodes/cores/new'), false)
+  const writer = operator({ cores: { read: true, create: true, update: true } })
+  for (const path of ['/core-configurations/new', '/nodes/cores/new']) {
+    assert.equal(canAccessRoute(operator({ cores: { read: true, create: true } }), path), false)
+    assert.equal(canAccessRoute(operator({ cores: { update: true, create: true } }), path), false)
+    assert.equal(canAccessRoute(writer, path), true)
+  }
   assert.equal(canAccessRoute(editor, '/nodes/cores/16'), false)
   assert.equal(canAccessRoute(editor, '/settings/theme'), true)
 })

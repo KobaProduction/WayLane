@@ -102,6 +102,7 @@ function projectReality(name: string, address: unknown, targets: unknown[], old?
   const { host, port } = nativeAddress(address, { host: old?.bind_host ?? '0.0.0.0', port: old?.port ?? 0 })
   return {
     name, bind_host: host, port, target_count: targets.length,
+    managed_users: old?.managed_users,
     has_private_key: targets.some(target => realityTargetCredential(target, old?.has_private_key)),
   }
 }

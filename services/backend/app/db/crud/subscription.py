@@ -1,7 +1,7 @@
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
-from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+from secrets import token_bytes
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -35,7 +35,6 @@ from app.db.models import (
     Admin,
     DataLimitResetStrategy,
     Group,
-    NextPlan,
     Node,
     NodeSubscriptionUsage,
     NotificationReminder,
@@ -44,7 +43,6 @@ from app.db.models import (
     Subscription,
     SubscriptionHWID,
     SubscriptionStatus,
-    SubscriptionStatusCreate,
     SubscriptionTrafficResetOperation,
     SubscriptionUpdate,
     SubscriptionUsageResetLogs,
@@ -106,7 +104,6 @@ def _review_subscription_select_stmt(*, load_groups: bool = True) -> Select:
     return _build_subscription_select_stmt(
         load_admin=True,
         load_admin_role=True,
-        load_next_plan=True,
         load_usage_logs=False,
         load_groups=load_groups,
         load_lifetime_used_traffic=True,
@@ -155,7 +152,6 @@ def _build_subscription_select_stmt(
     *,
     load_admin: bool = True,
     load_admin_role: bool = False,
-    load_next_plan: bool = True,
     load_usage_logs: bool = True,
     load_groups: bool = True,
     join_groups: bool = False,
@@ -166,8 +162,6 @@ def _build_subscription_select_stmt(
     options = []
     if load_admin:
         options.append(_subscription_admin_loader(load_admin_role))
-    if load_next_plan:
-        options.append(joinedload(Subscription.next_plan))
     if load_usage_logs:
         options.append(selectinload(Subscription.usage_logs))
     if load_groups:
@@ -194,7 +188,6 @@ async def load_subscription_attrs(
     *,
     load_admin: bool = True,
     load_admin_role: bool = False,
-    load_next_plan: bool = True,
     load_usage_logs: bool = True,
     load_groups: bool = True,
 ):
@@ -202,8 +195,6 @@ async def load_subscription_attrs(
         await user.awaitable_attrs.admin
         if load_admin_role and user.admin is not None:
             await user.admin.awaitable_attrs.role
-    if load_next_plan:
-        await user.awaitable_attrs.next_plan
     if load_usage_logs:
         await user.awaitable_attrs.usage_logs
     if load_groups:
@@ -216,7 +207,6 @@ async def refresh_and_load_subscription(
     *,
     load_admin: bool = True,
     load_admin_role: bool = False,
-    load_next_plan: bool = True,
     load_usage_logs: bool = True,
     load_groups: bool = True,
 ):
@@ -225,7 +215,6 @@ async def refresh_and_load_subscription(
         user,
         load_admin=load_admin,
         load_admin_role=load_admin_role,
-        load_next_plan=load_next_plan,
         load_usage_logs=load_usage_logs,
         load_groups=load_groups,
     )
@@ -237,7 +226,6 @@ async def get_subscription_by_uuid(
     *,
     load_admin: bool = True,
     load_admin_role: bool = False,
-    load_next_plan: bool = True,
     load_usage_logs: bool = True,
     load_groups: bool = True,
     join_groups: bool = False,
@@ -258,7 +246,6 @@ async def get_subscription_by_uuid(
     stmt = _build_subscription_select_stmt(
         load_admin=load_admin,
         load_admin_role=load_admin_role,
-        load_next_plan=load_next_plan,
         load_usage_logs=load_usage_logs,
         load_groups=load_groups,
         join_groups=join_groups,
@@ -282,7 +269,6 @@ async def get_wireguard_subscription_node_identity(
     stmt = _build_subscription_select_stmt(
         load_admin=True,
         load_admin_role=load_admin_role,
-        load_next_plan=False,
         load_usage_logs=False,
         load_groups=False,
         load_lifetime_used_traffic=False,
@@ -349,7 +335,7 @@ async def get_subscriptions_with_proxy_settings(
     return list(result.scalars().all())
 
 
-def _subscription_hwid_count_subquery():
+def subscription_hwid_count_subquery():
     return (
         select(func.count(SubscriptionHWID.id))
         .where(SubscriptionHWID.subscription_uuid == Subscription.uuid)
@@ -402,7 +388,7 @@ _SUBSCRIPTION_NULLABLE_SORT_COLUMNS = {
 def _build_subscription_sort_clause(sort_option: SubscriptionSortOption):
     descending = sort_option.value.startswith("-")
     if sort_option.field == SubscriptionSortField.hwid_count:
-        count = _subscription_hwid_count_subquery()
+        count = subscription_hwid_count_subquery()
         return count.desc() if descending else count.asc()
     if sort_option.field in _SUBSCRIPTION_SORT_COLUMNS:
         column = _SUBSCRIPTION_SORT_COLUMNS[sort_option.field]
@@ -481,7 +467,7 @@ def _subscription_page_loads(
         admin = admin.selectinload(Admin.role)
     if load_group_inbounds:
         groups = groups.selectinload(Group.inbounds)
-    options = [admin, selectinload(Subscription.next_plan), groups]
+    options = [admin, groups]
     if load_usage_logs:
         options.append(selectinload(Subscription.usage_logs))
     if load_lifetime_used_traffic:
@@ -490,7 +476,7 @@ def _subscription_page_loads(
     if load_lifetime_used_traffic:
         stmt = stmt.execution_options(populate_existing=True)
     if load_hwid_count:
-        stmt = stmt.options(with_expression(Subscription.hwid_count, _subscription_hwid_count_subquery()))
+        stmt = stmt.options(with_expression(Subscription.hwid_count, subscription_hwid_count_subquery()))
     return stmt
 
 
@@ -1036,9 +1022,6 @@ async def create_subscription(
     db.add(user)
     await db.flush()
     await sync_user_allocations(db, user, accessible_tags=await tags_from_groups(groups))
-    if new_user.next_plan:
-        user.next_plan = NextPlan(subscription_uuid=user.uuid, **new_user.next_plan.model_dump())
-        db.add(user.next_plan)
     if commit:
         await db.commit()
         await refresh_and_load_subscription(db, user)
@@ -1048,7 +1031,7 @@ async def create_subscription(
 def _new_subscription_row(draft: SubscriptionCreate, groups: list[Group], admin: Admin) -> Subscription:
     user = Subscription(
         uuid=draft.uuid,
-        **draft.model_dump(exclude={"uuid", "group_ids", "expire", "proxy_settings", "next_plan", "on_hold_timeout"}),
+        **draft.model_dump(exclude={"uuid", "group_ids", "expire", "proxy_settings", "on_hold_timeout"}),
     )
     user.admin = admin
     user.groups = groups
@@ -1127,7 +1110,6 @@ async def modify_subscription(
     await _write_subscription_network_fields(db, db_user, modify, groups)
     changed_expiry, changed_usage = _write_subscription_lifecycle_fields(db_user, modify)
     _write_subscription_metadata(db_user, modify)
-    await _write_next_plan(db, db_user, modify)
     db_user.edit_at = datetime.now(UTC)
     await _clear_changed_subscription_reminders(db, db_user, expiry=changed_expiry, usage=changed_usage)
     if commit:
@@ -1181,19 +1163,6 @@ def _write_subscription_metadata(user: Subscription, draft: SubscriptionModify) 
         user.hwid_limit = draft.hwid_limit
 
 
-async def _write_next_plan(db: AsyncSession, user: Subscription, draft: SubscriptionModify) -> None:
-    if "next_plan" not in draft.model_fields_set:
-        return
-    if draft.next_plan is not None:
-        next_plan = draft.next_plan
-        user.next_plan = NextPlan(
-            subscription_uuid=user.uuid, subscription_template_id=next_plan.subscription_template_id,
-            data_limit=next_plan.data_limit, expire=next_plan.expire, add_remaining_traffic=next_plan.add_remaining_traffic,
-        )
-    elif user.next_plan is not None:
-        await db.delete(user.next_plan)
-
-
 async def _clear_changed_subscription_reminders(
     db: AsyncSession, user: Subscription, *, expiry: bool, usage: bool,
 ) -> None:
@@ -1244,7 +1213,6 @@ def _zero_reset_traffic(selected):
 async def _drop_reset_subscription_state(
     db: AsyncSession, subscription_uuids: Sequence[UUID], *, clean_chart_data: bool,
 ) -> None:
-    await db.execute(delete(NextPlan).where(_explicit_uuids(NextPlan.subscription_uuid, subscription_uuids)))
     await db.execute(
         delete(NotificationReminder).where(
             _explicit_uuids(NotificationReminder.subscription_uuid, subscription_uuids),
@@ -1303,7 +1271,7 @@ async def reset_subscription_data_usage(
         await refresh_and_load_subscription(db, db_user)
     else:
         # The reset ran in SQL: reload what it changed so the caller keeps editing an up-to-date user
-        await db.refresh(db_user, attribute_names=["used_traffic", "status", "next_plan"])
+        await db.refresh(db_user, attribute_names=["used_traffic", "status"])
     return db_user
 
 
@@ -1382,56 +1350,14 @@ def build_revoked_proxy_settings(db_user: Subscription) -> dict:
     return proxy_settings.dict()
 
 
-async def reset_subscription_by_next(
-    db: AsyncSession, db_user: Subscription, *, clean_chart_data: bool = False
-) -> Subscription:
-    """Apply the stored next plan, reset usage in the same transaction, and refresh."""
-    now = datetime.now(UTC)
-    db_user.status, db_user.on_hold_expire_duration, db_user.on_hold_timeout = SubscriptionStatus.active, None, None
-    db_user.edit_at = now
-    remaining = (db_user.data_limit or 0) - db_user.used_traffic
-    plan = db_user.next_plan
-    remainder = remaining if plan.add_remaining_traffic else 0
-    if plan.subscription_template_id is None:
-        db_user.data_limit = plan.data_limit + remainder
-        db_user.expire = _future_plan_time(now, plan.expire)
-    else:
-        await _reset_using_subscription_template(db, db_user, plan, now, remainder)
-    await _reset_subscriptions_traffic_and_log(db, [db_user.uuid], clean_chart_data=clean_chart_data)
-    await db.commit()
-    await refresh_and_load_subscription(db, db_user)
-    return db_user
-
-
-def _future_plan_time(now: datetime, seconds: int | None) -> datetime | None:
-    return now + timedelta(seconds=seconds) if seconds else None
-
-
-async def _reset_using_subscription_template(
-    db: AsyncSession, user: Subscription, plan: NextPlan, now: datetime, remainder: int,
-) -> None:
-    template = await plan.awaitable_attrs.subscription_template
-    user.groups = await template.awaitable_attrs.groups
-    await sync_user_allocations(db, user, accessible_tags=await tags_from_groups(user.groups))
-    user.data_limit = template.data_limit + remainder
-    _apply_subscription_template_timing(user, template, now)
-    if template.extra_settings:
-        proxy = deepcopy(user.proxy_settings)
-        proxy["shadowsocks"]["method"] = template.extra_settings["method"] or "chacha20-ietf-poly1305"
-        user.proxy_settings = proxy
-    user.data_limit_reset_strategy = template.data_limit_reset_strategy
-
-
-def _apply_subscription_template_timing(user: Subscription, template, now: datetime) -> None:
-    if template.status is not SubscriptionStatusCreate.on_hold:
-        user.expire = _future_plan_time(now, template.expire_duration)
-        return
-    user.status = SubscriptionStatus.on_hold
-    user.on_hold_expire_duration = template.expire_duration
-    user.on_hold_timeout = _future_plan_time(now, template.on_hold_timeout)
-    # Only connections after renewal may start the plan.
-    user.online_at = None
-    user.expire = None
+def _reissue_access(user: Subscription, revoked_at: datetime, proxy_settings: dict | None) -> None:
+    user.sub_revoked_at = revoked_at
+    user.clear_legacy_link()
+    user.public_uuid = uuid4()
+    user.access_nonce = token_bytes(16)
+    user.access_generation += 1
+    user.migration_floor = user.access_generation
+    user.proxy_settings = proxy_settings if proxy_settings is not None else build_revoked_proxy_settings(user)
 
 
 async def revoke_subscription_sub(
@@ -1447,10 +1373,7 @@ async def revoke_subscription_sub(
     Returns:
         Subscription: The updated user object.
     """
-    db_user.sub_revoked_at = datetime.now(UTC)
-    db_user.clear_legacy_link()
-    db_user.access_generation += 1
-    db_user.proxy_settings = proxy_settings if proxy_settings is not None else build_revoked_proxy_settings(db_user)
+    _reissue_access(db_user, datetime.now(UTC), proxy_settings)
     await commit_with_reconcile_intent(db)
     # Keep the generation this command committed, not a later rotation's link.
     await load_subscription_attrs(db_user)
@@ -1472,14 +1395,8 @@ async def bulk_revoke_subscription_sub(
     """
     revoked_at = datetime.now(UTC)
     for user in users:
-        user.sub_revoked_at = revoked_at
-        user.clear_legacy_link()
-        user.access_generation += 1
-        user.proxy_settings = (
-            proxy_settings_by_subscription_uuid.get(user.uuid)
-            if proxy_settings_by_subscription_uuid is not None and user.uuid in proxy_settings_by_subscription_uuid
-            else build_revoked_proxy_settings(user)
-        )
+        settings = proxy_settings_by_subscription_uuid.get(user.uuid) if proxy_settings_by_subscription_uuid else None
+        _reissue_access(user, revoked_at, settings)
 
     if users:
         await commit_with_reconcile_intent(db)

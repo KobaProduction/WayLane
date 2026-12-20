@@ -136,7 +136,7 @@ async def _exercise_restore(clone_cluster, tmp_path):
     await _apply(clone_cluster, source, seed_proposal_receipts)
     expected = await _read_receipts(clone_cluster, source, mcp=True)
     revision, saved, proposals, *_ = expected
-    assert saved == saved_before_mcp
+    assert saved == {**saved_before_mcp, "archived_at": None, "show_in_hosts": False}
     assert {row["state"] for row in proposals} == {"pending", "applied"}
     restored = await clone_cluster.create(source)
     assert require_same_schema(revision) == revision

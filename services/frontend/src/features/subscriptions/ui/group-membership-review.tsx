@@ -28,8 +28,7 @@ function MembershipDecision({ item, group, uuid, assign, close }: Review & { ite
   const valid = !!change && !!groupMembershipChange(item, uuid, group.id, assign) && !(assign && group.is_disabled)
   const conflict = subscriptionErrorStatus(write.error) === 409
   return <>
-    {!valid && <p role="status">{t(!assign && item.group_ids.length === 1 && item.group_ids[0] === group.id
-      ? 'groupCatalog.lastGroup' : 'groupCatalog.notEditable')}</p>}
+    {!valid && <p role="status">{t('groupCatalog.notEditable')}</p>}
     {write.isError && <p role="alert">{t(conflict ? 'subscriptionOperator.editConflict' : 'subscriptionRequestFailed')}</p>}
     <DialogFooter><Button variant="outline" type="button" onClick={() => close()} disabled={write.isPending}>{t('cancel')}</Button>
       {valid && <Button type="button" disabled={write.isPending || conflict} onClick={() => write.mutate(change)}>

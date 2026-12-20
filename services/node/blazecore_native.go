@@ -578,11 +578,11 @@ func resolveBlazeGroup(v any, groups map[string]any, active, done map[string]boo
 // Native entries are validated twice: Backend bounds the operator request,
 // while Node enforces owned resources before invoking the BlazeCore parser.
 
-func operatorProtocolAllowed(value any, rootXHTTP, managedLeaf bool) bool {
+func operatorProtocolAllowed(value any, path []string) bool {
 	switch v := value.(type) {
 	case []any:
 		for _, child := range v {
-			if !operatorProtocolAllowed(child, false, false) {
+			if !operatorProtocolAllowed(child, nil) {
 				return false
 			}
 		}
@@ -592,11 +592,15 @@ func operatorProtocolAllowed(value any, rootXHTTP, managedLeaf bool) bool {
 			case "management", "management_api", "cache_file_path":
 				return false
 			case "managed_users":
-				if child != false && !managedLeaf {
+				if child != false && (path == nil || len(path) != 0 || child != true) {
 					return false
 				}
 			}
-			if !operatorProtocolAllowed(child, false, rootXHTTP && key == "protocol") {
+			var remaining []string
+			if len(path) > 0 && key == path[0] {
+				remaining = path[1:]
+			}
+			if !operatorProtocolAllowed(child, remaining) {
 				return false
 			}
 		}
@@ -673,7 +677,7 @@ func documentListener(listener map[string]any, sockets map[string]bool) bool {
 	}
 	protocol := nativeMap(listener["protocol"])
 	kind := nativeString(protocol["type"])
-	if !operatorProtocolAllowed(protocol, kind == "xhttp", false) {
+	if !operatorProtocolAllowed(protocol, managedLeafPath(protocol)) {
 		return false
 	}
 	transport := nativeString(listener["transport"])

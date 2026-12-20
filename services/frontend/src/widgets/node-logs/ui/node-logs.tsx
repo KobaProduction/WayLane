@@ -4,43 +4,51 @@ import { Link } from 'react-router'
 import { Download, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/shared/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Input } from '@/shared/ui/input'
 import { CatalogReadFailure } from '@/shared/ui/catalog-read-failure'
-import { EVENT_CATEGORIES, NodeEventTable } from '@/entities/node-event'
+import { EventCategorySelect, NodeEventTable } from '@/entities/node-event'
 import { EVENT_PERIODS } from '../model/event-snapshot-window'
 import { useNodeLogs } from '../model/use-node-logs'
+import { Connections } from './connections'
 
-const selectClass = 'border-input bg-background h-9 min-w-0 rounded-md border px-2 text-sm'
 type LogsView = ReturnType<typeof useNodeLogs>
 
 function NodeLogSource({ view }: { view: LogsView }) {
   const { t } = useTranslation()
   const { canListNodes, directory, requestedNode, nodeUUID, updateQuery } = view
   if (!canListNodes) return <NodeLogExactSource key={requestedNode} requestedNode={requestedNode} select={value => updateQuery('node', value)} />
-  return <label className="grid min-w-0 flex-1 gap-1 text-sm font-medium sm:max-w-xs">
-    {t('nodes.controlJournal.node')}
-    <select className={selectClass + ' w-full font-normal'} disabled={directory.phase !== 'ready' || !directory.nodes.length}
-      value={nodeUUID} onChange={event => updateQuery('node', event.target.value)}>
-      {!nodeUUID && <option value="">{t('nodes.controlJournal.selectNode')}</option>}
-      {directory.nodes.map(node => <option key={node.node_uuid} value={node.node_uuid}>{node.display_name}</option>)}
-    </select>
-  </label>
+  return <div className="grid min-w-0 flex-1 gap-1 sm:max-w-xs">
+    <label htmlFor="log-node" className="text-sm font-medium">{t('nodes.controlJournal.node')}</label>
+    <Select disabled={directory.phase !== 'ready' || !directory.nodes.length}
+      value={nodeUUID} onValueChange={value => updateQuery('node', value)}>
+      <SelectTrigger id="log-node" className="min-w-0 [&>span]:truncate [&>svg]:shrink-0">
+        <SelectValue placeholder={t('nodes.controlJournal.selectNode')} />
+      </SelectTrigger>
+      <SelectContent>
+        {directory.nodes.map(node => <SelectItem key={node.node_uuid} value={node.node_uuid}>{node.display_name}</SelectItem>)}
+      </SelectContent>
+    </Select>
+  </div>
 }
 
 function CoreSourcePicker({ view }: { view: LogsView }) {
   const { t } = useTranslation()
   const { source, sources, selectCore, nodeUUID, query } = view
-  return <label className="grid min-w-0 flex-1 gap-1 text-sm font-medium sm:max-w-xs">
-    {t('nodes.workspace.core')}
-    <select className={selectClass + ' w-full font-normal'} value={source?.key ?? ''} disabled={!sources.length}
-      onChange={event => selectCore(event.target.value)}>
-      {!source && <option value="" disabled>{t(query.isPending ? 'nodes.workspace.loading' : 'serverInfo.notRunning')}</option>}
-      {sources.map(item => <option key={item.key} value={item.key}>
-        {NODE_CORES.find(core => core.id === item.row.engine)?.name} {item.row.core_version}
-        {item.row.node_uuid !== nodeUUID && ' · ' + item.node}
-      </option>)}
-    </select>
-  </label>
+  return <div className="grid min-w-0 flex-1 gap-1 sm:max-w-xs">
+    <label htmlFor="log-core" className="text-sm font-medium">{t('nodes.workspace.core')}</label>
+    <Select value={source?.key ?? ''} disabled={!sources.length} onValueChange={selectCore}>
+      <SelectTrigger id="log-core" className="min-w-0 [&>span]:truncate [&>svg]:shrink-0">
+        <SelectValue placeholder={t(query.isPending ? 'nodes.workspace.loading' : 'serverInfo.notRunning')} />
+      </SelectTrigger>
+      <SelectContent>
+        {sources.map(item => <SelectItem key={item.key} value={item.key}>
+          {NODE_CORES.find(core => core.id === item.row.engine)?.name} {item.row.core_version}
+          {item.row.node_uuid !== nodeUUID && ' · ' + item.node}
+        </SelectItem>)}
+      </SelectContent>
+    </Select>
+  </div>
 }
 
 function NodeLogExactSource({ requestedNode, select }: { requestedNode: string; select: (value: string) => void }) {
@@ -65,7 +73,7 @@ function NodeLogActions({ view }: { view: LogsView }) {
     {nodeUUID && canListNodes && <Button asChild size="sm" variant="link" className="px-0">
       <Link to={'/nodes/registry/' + encodeURIComponent(nodeUUID) + '?tab=overview'}>{t('nodes.controlJournal.backToNode')}</Link>
     </Button>}
-    {view.canReadCore && <Button size="sm" variant="outline" className="ms-auto" onClick={() => view.showJournal(!journal)}>
+    {!view.connections && view.canReadCore && <Button size="sm" variant="outline" className="ms-auto" onClick={() => view.showJournal(!journal)}>
       {t(journal ? 'nodes.logs.title' : 'runtime.history')}
     </Button>}
     {journal && <div className="flex flex-wrap items-center gap-2 sm:ms-auto">
@@ -83,22 +91,25 @@ function NodeLogActions({ view }: { view: LogsView }) {
 function NodeLogFilters({ view }: { view: LogsView }) {
   const { t } = useTranslation()
   const { category, period, search, setSearch, status, statusOptions, updateQuery } = view
-  return <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto_auto]">
+  return <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_auto_auto_auto]">
     <Input aria-label={t('nodes.controlJournal.search')} placeholder={t('nodes.controlJournal.search')}
       value={search} onChange={event => setSearch(event.target.value)} className="h-9" />
-    <select aria-label={t('nodes.eventTable.categoryLabel')} value={category} className={selectClass}
-      onChange={event => updateQuery('category', event.target.value)}>
-      {EVENT_CATEGORIES.map(value => <option key={value} value={value}>{t('nodes.eventTable.category.' + value)}</option>)}
-    </select>
-    <select aria-label={t('nodes.controlJournal.periodLabel')} value={period} className={selectClass}
-      onChange={event => updateQuery('period', event.target.value)}>
-      {EVENT_PERIODS.map(value => <option key={value} value={value}>{t('nodes.controlJournal.period.' + value)}</option>)}
-    </select>
-    <select aria-label={t('nodes.controlJournal.resultLabel')} value={status} className={selectClass}
-      onChange={event => updateQuery('result', event.target.value)}>
-      <option value="">{t('nodes.controlJournal.allResults')}</option>
-      {statusOptions.map(value => <option key={value} value={value}>{t('nodes.eventTable.status.' + value, { defaultValue: value })}</option>)}
-    </select>
+    <EventCategorySelect value={category} onValueChange={value => updateQuery('category', value)} />
+    <Select value={period} onValueChange={value => updateQuery('period', value)}>
+      <SelectTrigger aria-label={t('nodes.controlJournal.periodLabel')}><SelectValue /></SelectTrigger>
+      <SelectContent>
+        {EVENT_PERIODS.map(value => <SelectItem key={value} value={value}>{t('nodes.controlJournal.period.' + value)}</SelectItem>)}
+      </SelectContent>
+    </Select>
+    <Select value={status ? 'status:' + status : 'all'} onValueChange={value => updateQuery('result', value === 'all' ? '' : value.slice('status:'.length))}>
+      <SelectTrigger aria-label={t('nodes.controlJournal.resultLabel')}><SelectValue /></SelectTrigger>
+      <SelectContent>
+        <SelectItem value="all">{t('nodes.controlJournal.allResults')}</SelectItem>
+        {statusOptions.map(value => <SelectItem key={value} value={'status:' + value}>
+          {t('nodes.eventTable.status.' + value, { defaultValue: value })}
+        </SelectItem>)}
+      </SelectContent>
+    </Select>
   </div>
 }
 
@@ -133,11 +144,15 @@ function NodeLogPagination({ view }: { view: LogsView }) {
   const { t } = useTranslation()
   const { paged, size, setPage, setSize } = view
   return <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-    <label className="flex items-center gap-2 text-muted-foreground">{t('nodes.eventTable.pageSize')}
-      <select className={selectClass} value={size} onChange={event => setSize(Number(event.target.value))}>
-        {[25, 50, 100].map(value => <option key={value} value={value}>{value}</option>)}
-      </select>
-    </label>
+    <div className="flex items-center gap-2 text-muted-foreground">
+      <label htmlFor="log-page-size">{t('nodes.eventTable.pageSize')}</label>
+      <Select value={String(size)} onValueChange={value => setSize(Number(value))}>
+        <SelectTrigger id="log-page-size" className="w-auto gap-2"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          {[25, 50, 100].map(value => <SelectItem key={value} value={String(value)}>{value}</SelectItem>)}
+        </SelectContent>
+      </Select>
+    </div>
     <div className="flex items-center gap-2">
       <Button size="sm" variant="outline" disabled={paged.current === 0} onClick={() => setPage(paged.current - 1)}>{t('nodes.controlJournal.previous')}</Button>
       <span className="tabular-nums text-muted-foreground">{paged.current + 1}/{paged.pages}</span>
@@ -151,15 +166,16 @@ function SelectedCoreLogs({ view }: { view: LogsView }) {
   const { t } = useTranslation()
   if (query.isError) return <CatalogReadFailure retry={() => void query.refetch()} />
   if (query.isPending) return <p role="status">{t('nodes.workspace.loading')}</p>
-  if (!source) return null
+  if (!source) return <p role="status" className="text-sm text-muted-foreground">{t('serverInfo.notRunning')}</p>
+  if (view.connections) return <Connections key={source.key + '/' + source.row.generation} row={source.row} />
   return <CoreLogs row={source.row} compact />
 }
 
-export default function NodeLogs() {
+export default function NodeLogs({ connections = false }: { connections?: boolean }) {
   const { t } = useTranslation()
-  const view = useNodeLogs()
+  const view = useNodeLogs(connections)
   if (!view.allowed) return <p className="p-4 text-sm text-muted-foreground">{t('nodes.controlJournal.noAccess')}</p>
-  return <section className="min-w-0 space-y-3 px-4 py-3" aria-label={t('nodes.logs.title')}>
+  return <section className="min-w-0 space-y-3 px-4 py-3" aria-label={t(connections ? 'connections.title' : 'nodes.logs.title')}>
     <NodeLogActions view={view} />
     <NodeLogDirectoryStatus view={view} />
     {!view.journal && view.nodeUUID && <SelectedCoreLogs view={view} />}

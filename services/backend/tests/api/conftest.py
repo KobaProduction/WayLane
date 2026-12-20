@@ -28,7 +28,6 @@ aiocache.cached = dummy_cached
 def mock_db_session(monkeypatch: pytest.MonkeyPatch):
     db_session = MagicMock(spec=TestSession)
     monkeypatch.setattr("app.settings.GetDB", db_session)
-    monkeypatch.setattr("app.subscription.adapters.client_templates.GetDB", GetTestDB)
     monkeypatch.setattr("app.subscription_update_history.adapters.runtime.GetDB", GetTestDB)
     # get_secret_key is cached, so through the app engine it would leave a pooled
     # connection on a TestClient loop that is closed after the request.
@@ -85,13 +84,7 @@ def mock_settings(monkeypatch: pytest.MonkeyPatch):
                 "delete": True,
                 "status_change": True,
                 "reset_data_usage": True,
-                "data_reset_by_next": True,
                 "subscription_revoked": True,
-            },
-            "subscription_template": {
-                "create": True,
-                "modify": True,
-                "delete": True,
             },
             "days_left": True,
             "percentage_reached": True,

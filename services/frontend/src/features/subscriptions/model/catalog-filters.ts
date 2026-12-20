@@ -40,10 +40,20 @@ export function updateCatalogLocation(previous: URLSearchParams, next: CatalogLo
   return params
 }
 
-export function catalogApiQuery(filters: CatalogLocation) {
+export function catalogApiQuery(filters: CatalogLocation, ownerId: number | null = null) {
   const query = new URLSearchParams({ limit: String(catalogPageSize), offset: String(filters.offset), sort: filters.sort })
+  if (ownerId !== null) query.set('owner_id', String(ownerId))
   if (filters.uuid) query.set('uuid_search', filters.uuid)
   if (filters.status) query.set('technical_status', filters.status)
   for (const id of filters.groups) query.append('group_ids', String(id))
   return query.toString()
+}
+
+export function selectCatalogOwner(previous: URLSearchParams, ownerId: number | null) {
+  const params = new URLSearchParams(previous)
+  params.delete('offset')
+  params.delete('owner')
+  params.delete('subscription')
+  if (ownerId !== null) params.set('owner', String(ownerId))
+  return params
 }

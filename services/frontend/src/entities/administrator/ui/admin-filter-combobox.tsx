@@ -12,7 +12,7 @@ import { useTranslation } from 'react-i18next'
 
 interface AdminFilterComboboxProps {
   value: string
-  onValueChange: (username: string) => void
+  onValueChange?: (username: string) => void
   onAdminSelect?: (admin: AdminSimple | null) => void
   className?: string
 }
@@ -269,7 +269,7 @@ export default function AdminFilterCombobox({ value, onValueChange, onAdminSelec
   const [open, setOpen] = useState(false)
   const options = useAdminOptions(open)
   const choose: ChooseAdmin = admin => {
-    onValueChange(admin?.username ?? ALL_ADMINS)
+    onValueChange?.(admin?.username ?? ALL_ADMINS)
     onAdminSelect?.(admin)
     setOpen(false)
   }

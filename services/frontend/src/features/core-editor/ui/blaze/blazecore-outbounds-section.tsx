@@ -1,9 +1,11 @@
+import { useQuery } from '@tanstack/react-query'
+import { useRoutingGraph } from '../../model/use-routing-graph'
 import { NamedPaths } from './named-paths'
 import { RenameObjectDialog } from './rename-object-dialog'
 import { EndpointDialog } from './endpoint-dialog'
 import { endpointLabels, type EndpointSelection } from '../../model/blaze/endpoint-selection'
 import type { BlazeEntryChange } from '../../lib/blaze-document-draft'
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
 import { Eye, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
@@ -70,44 +72,22 @@ type OutboundProps = {
 }
 type Translate = (key: string, values?: Record<string, number | string>) => string
 
-type GraphRequest = {
-  configId: string; sequence: RefObject<number>; setLoading: (next: boolean) => void; setError: (next: boolean) => void;
-  setSavedGraph: (next: NativeRoutingGraph | null) => void; setCapabilities: (next: EgressCapabilities | null) => void;
-}
-
-async function readOutboundGraph({ configId, sequence, setLoading, setError, setSavedGraph, setCapabilities }: GraphRequest) {
-  const request = ++sequence.current
-  setLoading(true)
-  setError(false)
-  try {
-    const [result, supported] = await Promise.all([
-      $fetch<NativeRoutingGraph>(`/api/core-configurations/blazecore/${configId}/routing-links`, { retry: 0, query: { editor_format: 'json-v1' } }),
-      $fetch<EgressCapabilities>(`/api/core-configurations/blazecore/${configId}/egress-capabilities`, { retry: 0 })
-        .catch(() => null),
-    ])
-    if (request === sequence.current) {
-      setSavedGraph(result)
-      setCapabilities(supported)
-    }
-  } catch { if (request === sequence.current) { setError(true); setSavedGraph(null) } }
-  finally { if (request === sequence.current) setLoading(false) }
-}
-
 function useNativeOutboundGraph({ configId, sourceRevision, draftGraph, stagedGroupPolicies }: OutboundProps) {
-  const [savedGraph, setSavedGraph] = useState<NativeRoutingGraph | null>(null)
+  const { savedGraph, loading, error, refresh: refreshGraph } = useRoutingGraph(configId, sourceRevision)
+  const endpoint = `/api/core-configurations/blazecore/${configId}/egress-capabilities`
+  const capabilities = useQuery({
+    queryKey: [endpoint, sourceRevision],
+    queryFn: () => $fetch<EgressCapabilities>(endpoint, { retry: 0 }),
+    retry: false,
+  })
   const graph = useMemo(() => draftGraph ?? (savedGraph && ({
     ...savedGraph, groups: savedGraph.groups.map(group => {
       const staged = stagedGroupPolicies[group.name]
       return staged ? { ...group, strategy: staged.strategy, default: staged.default } : group
     }),
   })), [draftGraph, savedGraph, stagedGroupPolicies])
-  const [capabilities, setCapabilities] = useState<EgressCapabilities | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(false)
-  const sequence = useRef(0)
-  const refresh = useCallback(() => readOutboundGraph({ configId, sequence, setLoading, setError, setSavedGraph, setCapabilities }), [configId])
-  useEffect(() => { void refresh(); return () => { sequence.current += 1 } }, [refresh, sourceRevision])
-  return { savedGraph, graph, capabilities, loading, error, refresh }
+  const refresh = () => Promise.all([refreshGraph(), capabilities.refetch()])
+  return { savedGraph, graph, refresh, capabilities: capabilities.data ?? null, loading: loading || capabilities.isLoading, error }
 }
 
 function useOutboundModals() {

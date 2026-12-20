@@ -13,8 +13,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Subscription
 from app.db.subscription_events import subscription_device_events
+from app.subscription.adapters.owner_settings import (
+    SigningKeyUnavailable,
+    cancel_unroutable,
+    config_of,
+    routable_events,
+    signing_secret,
+)
 
-from ..domain import MAX_ATTEMPTS, AttemptClaim, AttemptCompletion, ClaimedAttempt, PendingDeviceEvent
+from ..domain import MAX_ATTEMPTS, AttemptClaim, AttemptCompletion, ClaimedAttempt, DeliverySettings, PendingDeviceEvent
 
 
 def due_event_filter(now: datetime):
@@ -36,17 +43,21 @@ def due_event_filter(now: datetime):
 
 
 class SqlDeviceEventEnqueue:
-    def __init__(self, db: AsyncSession) -> None:
+    def __init__(self, db: AsyncSession, admin_id: int, device_route: str) -> None:
+        self.device_route = device_route
         self.db = db
+        self.admin_id = admin_id
 
     async def find_subscription_uuid(self, identifier: UUID) -> UUID | None:
-        return await self.db.scalar(select(Subscription.uuid).where(Subscription.uuid == identifier))
+        return await self.db.scalar(select(Subscription.uuid).where(
+            Subscription.uuid == identifier, Subscription.admin_id == self.admin_id,
+        ))
 
     async def add_pending(self, event: PendingDeviceEvent) -> None:
         await self.db.execute(
             insert(subscription_device_events).values(
-                id=event.id, event_type=event.kind, subscription_uuid=event.subscription_uuid,
-                hwid=event.hwid, payload=event.payload, status="pending",
+                id=event.id, admin_id=self.admin_id, event_type=event.kind, subscription_uuid=event.subscription_uuid,
+                device_route=self.device_route, hwid=event.hwid, payload=event.payload, status="pending",
             )
         )
 
@@ -65,6 +76,7 @@ def _claim_device_event(candidate: AttemptClaim):
     columns = subscription_device_events.c
     return (
         update(subscription_device_events)
+        .where(routable_events().exists())
         .where(columns.id == candidate.event_id, columns.attempts < MAX_ATTEMPTS, _device_claim_eligible(candidate))
         .values(
             status="sending", delivery_token=candidate.token, lease_until=candidate.lease_until,
@@ -75,8 +87,21 @@ def _claim_device_event(candidate: AttemptClaim):
 
 
 class SqlWebhookTransaction:
-    def __init__(self, db: AsyncSession) -> None:
+    def __init__(self, db: AsyncSession, admin_id: int | None = None) -> None:
         self.db = db
+        self.admin_id = admin_id
+
+    async def settings(self, event_id: str) -> DeliverySettings:
+        query = routable_events().where(subscription_device_events.c.id == event_id)
+        row = (await self.db.execute(query)).first()
+        if not row:
+            return DeliverySettings(False, None)
+        config = config_of(row).device_events
+        try:
+            secret = signing_secret(row)
+        except SigningKeyUnavailable:
+            secret = None
+        return DeliverySettings(config.webhook_enabled, config.webhook_url, config.allow_private_network, secret)
 
     async def claim(self, candidate: AttemptClaim) -> ClaimedAttempt | None:
         claimed = (await self.db.execute(_claim_device_event(candidate))).one_or_none()
@@ -85,6 +110,9 @@ class SqlWebhookTransaction:
             return None
         await self.db.commit()
         return ClaimedAttempt(dict(claimed.payload), claimed.attempts)
+
+    async def cancel_unroutable(self) -> int:
+        return (await cancel_unroutable(self.db)).rowcount
 
     async def exhaust_expired(self, now: datetime) -> int:
         # A crashed last attempt must not stay in sending forever.
@@ -109,7 +137,7 @@ class SqlWebhookTransaction:
 
     async def due_events(self, now: datetime, limit: int) -> list[str]:
         rows = (await self.db.scalars(
-            select(subscription_device_events.c.id)
+            select(subscription_device_events.c.id).where(routable_events().exists())
             .where(due_event_filter(now), subscription_device_events.c.attempts < MAX_ATTEMPTS)
             .order_by(
                 subscription_device_events.c.next_attempt_at,
@@ -122,8 +150,9 @@ class SqlWebhookTransaction:
 
     async def pending_events(self, limit: int) -> list[str]:
         rows = (await self.db.scalars(
-            select(subscription_device_events.c.id)
+            select(subscription_device_events.c.id).where(routable_events().exists())
             .where(
+                subscription_device_events.c.admin_id == self.admin_id if self.admin_id is not None else True,
                 subscription_device_events.c.status.in_(("pending", "failed")),
                 subscription_device_events.c.attempts < MAX_ATTEMPTS,
             )
@@ -134,13 +163,14 @@ class SqlWebhookTransaction:
 
 
 class SqlWebhookStore:
-    def __init__(self, sessions: Callable[[], AbstractAsyncContextManager[AsyncSession]]) -> None:
+    def __init__(self, sessions: Callable[[], AbstractAsyncContextManager[AsyncSession]], admin_id: int | None = None) -> None:
         self.sessions = sessions
+        self.admin_id = admin_id
 
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[SqlWebhookTransaction]:
         async with self.sessions() as db:
-            yield SqlWebhookTransaction(db)
+            yield SqlWebhookTransaction(db, self.admin_id)
 
     async def finish(self, claim: AttemptClaim, completion: AttemptCompletion) -> bool:
         async with self.sessions() as db:
@@ -165,8 +195,9 @@ class SqlWebhookStore:
             changed = await db.execute(
                 update(subscription_device_events)
                 .where(
+                    subscription_device_events.c.admin_id == self.admin_id if self.admin_id is not None else True,
                     subscription_device_events.c.id == identifier,
-                    subscription_device_events.c.status == "exhausted",
+                    subscription_device_events.c.status == "exhausted", routable_events().exists(),
                 )
                 .values(
                     status="pending", attempts=0, last_error=None,

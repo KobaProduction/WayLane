@@ -11,7 +11,7 @@ test('group cards name subscriptions, expose state beyond color, and give the ed
   const translation = JSON.parse(readFileSync('public/statics/locales/ru.json', 'utf8'))
   const i18n = createInstance()
   await i18n.init({ lng: 'ru', resources: { ru: { translation } } })
-  const group = { id: 1, name: 'Тестовая группа', total_users: 21, count_scope: 'all', inbound_tags: [] }
+  const group = { id: 1, name: 'Тестовая группа', total_users: 21, count_scope: 'all' as const, inbound_tags: [] }
   const view = (is_disabled: boolean) => renderToStaticMarkup(
     <I18nextProvider i18n={i18n}><GroupCard group={{ ...group, is_disabled }} onEdit={() => {}} /></I18nextProvider>,
   )

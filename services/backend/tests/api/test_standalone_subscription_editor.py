@@ -51,16 +51,18 @@ def operated_subscription(owner, actor, groups):
 
 
 @contextmanager
-def delegated(token, access, *, read=1, update=1, choices=True, require_template=False, group_read=False):
+def delegated(token, access, *, read=1, update=1, choices=True, group_read=False, devices=False):
     owner = auth_headers(token)
     grants = {"subscriptions": {"read": {"scope": read}, "update": {"scope": update}, "create": True}}
+    if devices:
+        grants["hwids"] = {"read": {"scope": 2}, "delete": {"scope": 1}}
     if choices:
         grants["groups"] = {"read_simple": True}
     if group_read:
         grants.setdefault("groups", {})["read"] = True
     role = data(client.post("/api/admin-role", headers=owner, json={
         "name": f"editor-{uuid4().hex}", "permissions": grants,
-        "access": {"allowed_group_ids": access, "require_template": require_template},
+        "access": {"allowed_group_ids": access},
     }), 201)
     account = create_admin(token, role_id=role["id"])
     try:
@@ -76,6 +78,37 @@ def delegated(token, access, *, read=1, update=1, choices=True, require_template
 def edit(path, headers, version, status=200, **changes):
     response = client.patch(path, headers=headers, json={"expected_version": version, **changes})
     return data(response, status)
+
+
+def test_create_without_origin_or_groups_returns_the_committed_record(access_token, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr("app.subscription.adapters.management.subscription_settings",
+                        AsyncMock(return_value=SimpleNamespace(url_prefix="")))
+    headers = auth_headers(access_token)
+    created = data(client.post(ROOT, headers=headers, json={}), 201)
+    path = f"{ROOT}/{created['uuid']}"
+    try:
+        assert data(client.get(path, headers=headers), 200)["group_ids"] == []
+    finally:
+        assert client.delete(path, headers=headers).status_code == 204
+
+
+def test_optional_memberships_can_be_reassigned(access_token):
+    headers = auth_headers(access_token)
+    group = data(client.post("/api/group", headers=headers, json={"name": f"empty-{uuid4().hex}"}), 201)
+    try:
+        assert group["inbound_tags"] == []
+        with operated_subscription(headers, headers, []) as path:
+            current = data(client.get(path, headers=headers), 200)
+            assert not current["payment_required"]
+            for ids in ([group["id"]], [], [group["id"]]):
+                current = edit(path, headers, current["edit_version"], group_ids=ids)
+                assert current["group_ids"] == ids
+            edit(path, headers, current["edit_version"], status=422, group_ids=None)
+    finally:
+        delete_group(access_token, group["id"])
 
 
 def test_scoped_group_picker_and_standalone_edit_preserve_hidden_memberships(access_token, groups):
@@ -126,8 +159,6 @@ def test_human_editor_scope_and_core_authority(access_token, core_sync_headers, 
         with delegated(access_token, ids, read=2, update=1) as update_own:
             assert data(client.get(path, headers=update_own), 200)["edit_version"] is None
             edit(path, update_own, version, status=404, device_limit=9)
-        with delegated(access_token, ids, read=2, update=2, require_template=True) as restricted:
-            edit(path, restricted, version, status=403, device_limit=9)
         edit(path, owner, version, status=422, entitlement="active")
         data(client.put(path + "/entitlement", headers=core_sync_headers, json={"entitlement": "active", "revision": 1}), 200)
         edit(path, owner, version, status=403, device_limit=9)
@@ -161,3 +192,118 @@ def test_group_directory_search_membership_scope_and_locked_changes(access_token
             assert data(client.get(path, params={"search": uuid}, headers=actor), 200)["uuids"] == []
     with delegated(access_token, visible) as picker_only:
         assert client.get(path, headers=picker_only).status_code == 403
+
+
+def test_owner_payment_and_webhooks_are_scoped(access_token, monkeypatch, core_sync_headers):
+    from cryptography.fernet import Fernet
+
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+    owner = auth_headers(access_token)
+    with delegated(access_token, []) as actor, delegated(access_token, []) as other:
+        actor_id = data(client.get("/api/admin", headers=actor), 200)["id"]
+        path = f"/api/admins/{actor_id}/subscription-settings"
+        def save(headers, values):
+            snapshot = data(client.get(path, headers=headers), 200)
+            return client.put(path, headers=headers, json={**values, "edit_version": snapshot["edit_version"]})
+
+        initial = data(client.get(path, headers=actor), 200)
+        assert not initial["commercial_access_webhook"]["enabled"]
+        assert not initial["device_events"]["webhook_enabled"]
+        assert client.get(path, headers=other).status_code == 403
+        assert client.put(path, headers=other, json={}).status_code == 403
+        with operated_subscription(owner, actor, []) as sub, operated_subscription(owner, other, []) as untouched:
+            payload = {"commercial_access_webhook": {"enabled": True, "webhook_url": "https://example.org/payment"}}
+            assert save(actor, payload).status_code == 422
+            payload["signing_secret"] = uuid4().hex
+            configured = data(save(actor, payload), 200)
+            stale = {"edit_version": initial["edit_version"], "device_events": {
+                "webhook_enabled": True, "webhook_url": "https://example.org/stale",
+            }}
+            assert client.put(path, headers=owner, json=stale).status_code == 409
+            assert data(client.get(path, headers=actor), 200) == configured
+            assert configured["signing_configured"] and "signing_secret" not in configured
+            assert not configured["device_events"]["webhook_enabled"]
+            private = {"device_events": {"webhook_enabled": True, "webhook_url": "http://service.internal",
+                                         "allow_private_network": True}}
+            assert save(actor, private).status_code == 422
+            assert data(client.get(sub, headers=actor), 200)["payment_required"]
+            assert not data(client.get(untouched, headers=other), 200)["payment_required"]
+            url = data(client.get(sub + "/link", headers=owner), 200)["url"].split("/sub/")[-1]
+            monkeypatch.setattr("app.subscription.adapters.external_access._commercial_status", _deny)
+            assert client.get(f"/sub/{url}/info").status_code == 403
+            monkeypatch.setattr("app.subscription.adapters.external_access._commercial_status", _allow)
+            assert client.get(f"/sub/{url}/info").status_code == 200
+            assert data(client.get(sub, headers=actor), 200)["entitlement_revision"] == 0
+            data(save(actor, {"device_events": {
+                "webhook_enabled": True, "webhook_url": "https://example.org/devices",
+            }}), 200)
+            assert client.get(f"/sub/{url}/info").status_code == 200
+
+            data(client.put(sub + "/entitlement", headers=core_sync_headers, json={
+                "entitlement": "suspended", "revision": 1,
+            }), 200)
+            data(save(actor, payload), 200)
+            assert client.get(f"/sub/{url}/info").status_code == 403
+            data(save(owner, private), 200)
+            private["device_events"]["webhook_enabled"] = False
+            data(save(actor, private), 200)
+            private["device_events"]["webhook_url"] = "http://another.internal"
+            assert save(actor, private).status_code == 422
+
+
+async def _allow(*_args):
+    return 204
+
+
+async def _deny(*_args):
+    return 403
+
+
+def test_detail_actions_use_the_target_owner_for_each_scope(access_token):
+    owner = auth_headers(access_token)
+    with (
+        delegated(access_token, [], read=2, update=1, devices=True) as actor,
+        operated_subscription(owner, actor, []) as own,
+        operated_subscription(owner, owner, []) as other,
+    ):
+        actions = data(client.get(own, headers=actor), 200)["allowed_actions"]
+        assert set(actions) == {"subscriptions.update", "hwids.read", "hwids.delete"}
+        assert data(client.get(other, headers=actor), 200)["allowed_actions"] == ["hwids.read"]
+        assert client.post(other + "/devices/reset", headers=actor).status_code == 404
+
+
+@pytest.mark.parametrize("negative", ["suspended", "expired"])
+def test_migrated_denial_never_calls_owner_payment(access_token, monkeypatch, negative):
+    import asyncio
+    from unittest.mock import AsyncMock
+    from uuid import UUID
+
+    from cryptography.fernet import Fernet
+    from sqlalchemy import update
+
+    from app.db.models import Subscription
+    from tests.api import GetTestDB
+
+    async def restore_denial(uuid):
+        async with GetTestDB() as db:
+            await db.execute(update(Subscription).where(Subscription.uuid == uuid).values(
+                entitlement=negative, entitlement_revision=0, policy_revision=0,
+            ))
+            await db.commit()
+
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+    check = AsyncMock(return_value=204)
+    monkeypatch.setattr("app.subscription.adapters.external_access._commercial_status", check)
+    owner = auth_headers(access_token)
+    with delegated(access_token, []) as actor, operated_subscription(owner, actor, []) as sub:
+        uid = data(client.get("/api/admin", headers=actor), 200)["id"]
+        path = f"/api/admins/{uid}/subscription-settings"
+        payload = {
+            "commercial_access_webhook": {"enabled": True, "webhook_url": "https://example.org/payment"},
+            "signing_secret": uuid4().hex, "edit_version": data(client.get(path, headers=actor), 200)["edit_version"],
+        }
+        data(client.put(path, headers=actor, json=payload), 200)
+        url = data(client.get(sub + "/link", headers=owner), 200)["url"].split("/sub/")[-1]
+        asyncio.run(restore_denial(UUID(sub.split("/")[-1])))
+        assert client.get(f"/sub/{url}/info").status_code == 403
+        check.assert_not_awaited()

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -115,7 +116,7 @@ func powerAttemptPath(dir, id string) (string, error) {
 }
 
 // Refresh the stopped child's bind source before Docker can reopen a listener.
-// Only managed subscribers may change. The release, TLS material, configuration
+// Only managed subscribers and renewed private TLS pairs may change. The release, configuration
 // and generation still have to match the installed baseline.
 func (d *xrayCoreDriver) prepareXrayEnable(ctx context.Context, local xrayLocalState, raw json.RawMessage) error {
 	var desired xrayDesired
@@ -124,20 +125,22 @@ func (d *xrayCoreDriver) prepareXrayEnable(ctx context.Context, local xrayLocalS
 		desired.ImageVersion != local.ImageVersion || !desired.matchesInstalledPin(local) {
 		return errCoreCommand
 	}
-	if len(desired.ManagedInboundTags) == 0 {
-		if !sameJSON(local.Config, desired.Config) {
-			return errCoreCommand
-		}
+	secured, err := privateXrayConfig(d.stateDir, desired.Config, installXrayTLS)
+	if err != nil {
+		return errCoreCommand
+	}
+	desired.Config = secured
+	if len(desired.ManagedInboundTags) == 0 && sameJSON(local.Config, desired.Config) {
 		return nil
 	}
-	if !validXraySyncTags(desired.ManagedInboundTags) {
+	if len(desired.ManagedInboundTags) > 0 && !validXraySyncTags(desired.ManagedInboundTags) {
 		return errCoreCommand
 	}
 	path, err := privateXrayFile(d.stateDir, "config.json")
 	if err != nil {
 		return err
 	}
-	candidate, _, _, err := d.syncRuntimeCandidate(path, local, desired)
+	candidate, err := xrayEnableCandidate(path, local.Config, desired)
 	if err != nil {
 		return err
 	}
@@ -154,4 +157,37 @@ func (d *xrayCoreDriver) prepareXrayEnable(ctx context.Context, local xrayLocalS
 	}
 	local.Config = desired.Config
 	return saveXrayState(d.stateDir, local)
+}
+
+// Only ignore the material digest of a private certificate file. Slot count,
+// inbound tag, custom paths and all other settings remain part of the fence.
+func xrayEnableBaseline(raw json.RawMessage) (json.RawMessage, error) {
+	return mapXrayCertificates(raw, func(_ string, pair map[string]any) error {
+		for _, field := range []string{"certificateFile", "keyFile"} {
+			path, _ := pair[field].(string)
+			relative, ok := strings.CutPrefix(path, xrayReleaseBind+"/")
+			if ok && xrayReleaseTLSPathRE.MatchString(relative) {
+				pair[field] = []string{filepath.Base(path)}
+			}
+		}
+		return nil
+	})
+}
+
+func xrayEnableCandidate(path string, previous json.RawMessage, desired xrayDesired) (json.RawMessage, error) {
+	active, err := os.ReadFile(path)
+	previous = installedXrayTLS(previous, active)
+	_, matchErr := installedXrayPolicy(active, previous, xrayControlSocket)
+	if err != nil || matchErr != nil {
+		return nil, errCoreCommand
+	}
+	before, err := xrayEnableBaseline(previous)
+	after, nextErr := xrayEnableBaseline(desired.Config)
+	if err != nil || nextErr != nil {
+		return nil, errCoreCommand
+	}
+	if _, err := xraySyncManagedDeltas(before, after, desired.ManagedInboundTags); err != nil {
+		return nil, err
+	}
+	return injectXrayControlAPI(desired.Config, xrayControlSocket)
 }

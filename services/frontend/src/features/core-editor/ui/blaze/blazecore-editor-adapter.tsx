@@ -1,18 +1,11 @@
 import { useState, type ComponentProps } from 'react'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/shared/ui/alert-dialog'
-import { CoreDocumentHeader } from '../shell/core-document-header'
 import { Button } from '@/shared/ui/button'
-import { Input } from '@/shared/ui/input'
-import PageHeader from '@/shared/ui/page-header'
 import { coreConfigurationListUrl, NATIVE_TEMPLATE_TYPES } from '@/entities/core-config'
-import { getCoreEditorAdapter } from '../../lib/core-editor-adapters'
 import { emptyProjection } from '../../lib/blaze-protected-file'
-import type { BlazeCoreSection } from '../../lib/core-section-nav'
-import { BLAZE_CORE_SECTION_NAV, useBlazeEditorState, type BlazeCoreEditorAdapterProps } from '../../model/blaze/use-blaze-editor-state'
+import { useBlazeEditorState, type BlazeCoreEditorAdapterProps } from '../../model/blaze/use-blaze-editor-state'
 import { ConfigDiffPanel } from '../shared/config-diff-panel'
-import { CoreEditorWorkspace } from '../shell/core-editor-workspace'
-import { CoreEditorSectionTabs } from '../shell/core-section-sidebar'
-import { CoreEditorViewSwitch } from '../shell/core-editor-view-switch'
+import type { CoreEditorWorkspaceProps, DocumentSourceProps } from '../shell/core-editor-workspace'
 import { BlazeCorePresetsSection } from './blazecore-presets-section'
 import { BlazeCoreOutboundsSection } from './blazecore-outbounds-section'
 import { BlazeRuntimeControls } from './runtime-controls'
@@ -21,32 +14,22 @@ import { BlazeCoreNativeTemplatesSection } from './blazecore-native-templates-se
 import { BlazeCoreInboundsSection } from './blazecore-inbounds-section'
 import { BlazeCoreRoutingSection } from './blazecore-routing-section'
 
-export type { BlazeCoreEditorAdapterProps } from '../../model/blaze/use-blaze-editor-state'
 
 type BlazeEditorState = ReturnType<typeof useBlazeEditorState>
 
-function BlazeEditorHeader({ state }: { state: BlazeEditorState }) {
-  const { t, tr, navigate, nameDraft, canEdit, savingDocument, saved, creating, nameTouched, setNameDraft } = state
-  const source = state.protectedJsonDirty ? state.verified : state.visualPreview ?? saved
-  const engines = source?.xray_compatible === true ? 'Xray · BlazeCore' : 'BlazeCore'
-  const badge = source?.native_summary.listener_count && source.xray_compatible !== undefined ? engines : 'VPN'
-  return <CoreDocumentHeader engine={badge} notes={<p className="text-xs text-muted-foreground">{t('vpnLibrary.compatibility')}</p>} back={() => navigate(coreConfigurationListUrl())}>
-    <Input aria-label={t('coreConfigModal.namePlaceholder')} className="h-10 font-medium" value={nameDraft} maxLength={128}
-      disabled={savingDocument || !saved || (!canEdit && !state.revisionConflict)} readOnly={state.revisionConflict} placeholder={creating ? t('coreConfigModal.namePlaceholder') : saved?.name || tr('pageFallbackName')}
-      onChange={event => { nameTouched.current = event.target.value !== saved?.name; setNameDraft(event.target.value) }} />
-  </CoreDocumentHeader>
-}
-
-const sectionHeaders: Record<BlazeCoreSection, { title: string; description: string }> = {
-    inbounds: { title: 'coreEditor.section.inbounds', description: 'coreEditor.blaze.inboundsHint' },
-    outbounds: { title: 'coreEditor.section.outbounds', description: 'coreEditor.blaze.outboundsHint' },
-    routing: { title: 'coreEditor.section.routing', description: 'coreEditor.blaze.routingHint' },
-    dns: { title: 'coreEditor.section.dns', description: 'coreEditor.blaze.nativeDnsDescription' },
-    presets: { title: 'coreEditor.section.presets', description: 'coreEditor.blaze.presetsHint' },
-    advanced: { title: 'coreEditor.section.advanced', description: 'coreEditor.blaze.advancedHint' },
-    assignments: { title: 'coreEditor.blaze.assignments', description: 'coreEditor.blaze.assignmentsHint' },
+function sharedNameField(state: BlazeEditorState): CoreEditorWorkspaceProps['nameField'] {
+  const { tr, canEdit, savingDocument, saved, creating, nameTouched, setNameDraft } = state
+  return {
+    maxLength: 128,
+    disabled: savingDocument || !saved || (!canEdit && !state.revisionConflict),
+    readOnly: state.revisionConflict,
+    placeholder: creating ? undefined : saved?.name || tr('pageFallbackName'),
+    onNameChange(value) {
+      nameTouched.current = value !== saved?.name
+      setNameDraft(value)
+    },
   }
-
+}
 
 function BlazeRevisionWarning({ state }: { state: BlazeEditorState }) {
   const { t, tr, loading, revisionConflict, replaceConflictedDraft } = state
@@ -173,8 +156,7 @@ function readPresetIntent(params: URLSearchParams): ComponentProps<typeof BlazeC
 function BlazePresetSections({ state }: { state: BlazeEditorState }) {
   const { saved, tab, params, canEdit, canCreateBlock, dirty, protectedJsonDirty, verified, visualPreview, stagePresetBinding,
     previewPresetBinding, setEditorDirty, issue, protectedBase, protectedDraft, acceptProtectedSnapshot, editProtectedDraft,
-    previewing, stageEntryChange, canReadNodes, visitedAssignments, renderAssignments, url, navigationDirty, canApply, savingDocument,
-    loading, setApplying } = state
+    previewing, stageEntryChange, url, savingDocument } = state
   return <>
     {saved && tab === 'presets' && <BlazeCorePresetsSection
       configId={saved.id} revision={saved.revision} canEdit={canEdit && !protectedJsonDirty} canCreateBlock={canCreateBlock} documentDirty={dirty}
@@ -195,10 +177,6 @@ function BlazePresetSections({ state }: { state: BlazeEditorState }) {
       onProtectedSnapshot={acceptProtectedSnapshot} onProtectedDraftChange={editProtectedDraft}
       disableStaging={protectedJsonDirty || previewing}
       onDirtyChange={setEditorDirty} onStageEntryChange={stageEntryChange} />}
-    {saved && canReadNodes && (tab === 'assignments' || visitedAssignments) &&
-      <div hidden={tab !== 'assignments'}>
-        {renderAssignments?.({ url, saved, canApply, navigationDirty, savingDocument, loading, onPendingChange: setApplying })}
-      </div>}
   </>
 }
 
@@ -213,49 +191,51 @@ function BlazeEditorBody({ state }: { state: BlazeEditorState }) {
   </div>
 }
 
-export default function BlazeCoreEditorAdapter({ documentId, renderAssignments }: BlazeCoreEditorAdapterProps & { documentId: string }) {
+function canSaveSharedDocument(state: BlazeEditorState) {
+  const { protectedJsonDirty, protectedEntries, protectedBase, saved, canEdit, nameDraft, dirty, editorDirty, previewing } = state
+  const protectedReady = !protectedJsonDirty || (!!protectedEntries && protectedBase?.revision === saved?.revision)
+  return canEdit && !!nameDraft.trim() && dirty && !editorDirty && !previewing && protectedReady
+}
+
+function sharedSession(state: BlazeEditorState): CoreEditorWorkspaceProps['session'] {
+  return {
+    ...state.history,
+    reload: state.canEdit ? state.load : undefined,
+    openVersion: state.canEdit ? state.restoreVersion : undefined,
+    engine: 'blazecore',
+    documentId: state.creating ? null : state.coreId,
+    revision: state.saved?.revision ?? null,
+    name: state.nameDraft,
+    dirty: state.dirty,
+    navigationDirty: state.navigationDirty,
+    blockInDocumentNavigation: state.editorDirty,
+    saving: state.savingDocument || state.applying,
+    canSave: canSaveSharedDocument(state),
+    onSave: state.saveDocument,
+    onDiscard: state.discardDocument,
+    onCancel: () => state.navigate(coreConfigurationListUrl()),
+  }
+}
+
+function sharedAssignments(state: BlazeEditorState) {
+  const { canReadNodes, saved, renderAssignments, url, canApply, navigationDirty, savingDocument, loading, setApplying } = state
+  if (!saved || !canReadNodes) return null
+  return renderAssignments?.({ url, saved, canApply, navigationDirty, savingDocument, loading, onPendingChange: setApplying })
+}
+
+export default function SharedDocument({ documentId, renderAssignments, children }: DocumentSourceProps & BlazeCoreEditorAdapterProps) {
   const state = useBlazeEditorState(documentId, renderAssignments)
   const draft = state.revisionConflict ? { ...state, canEdit: false, canApply: false } : state
-  const { t, tab, selectTab, editorDirty, loading, savingDocument, previewing, lastVisualTab, canReadNodes, history, canEdit, load,
-    creating, coreId, saved, nameDraft, dirty, navigationDirty, applying, protectedJsonDirty, protectedEntries, protectedBase,
-    saveDocument, discardDocument, navigate, restoreVersion } = state
-  const currentHeader = sectionHeaders[tab]
-  return <>
-    <CoreEditorWorkspace header={<BlazeEditorHeader state={draft} />}
-      sectionHeader={<PageHeader title={currentHeader.title} description={currentHeader.description}
-        className="flex-wrap gap-x-3 gap-y-2 py-2.5 sm:gap-4 sm:py-4 md:pt-6" />}
-      tabs={<CoreEditorSectionTabs
-        active={tab} onSelect={selectTab} label={t('coreEditor.section.label', { defaultValue: 'Раздел редактора' })}
-        modeSwitch={<CoreEditorViewSwitch mode={tab === 'advanced' ? 'json' : 'visual'}
-          fragments={getCoreEditorAdapter('blazecore').capabilities.advancedMode === 'guarded-document-and-fragments'}
-          disabled={editorDirty || loading || savingDocument || previewing}
-          onChange={next => selectTab(next === 'json' ? 'advanced' : lastVisualTab.current)} />}
-        items={BLAZE_CORE_SECTION_NAV.filter(item => item.id !== 'assignments' || canReadNodes).map(item => ({
-          id: item.id, label: t(item.labelKey, { defaultValue: item.defaultLabel }), icon: item.icon,
-          disabled: editorDirty && item.id !== tab,
-        }))}
-      />}
-      main={<><BlazeRevisionWarning state={state} /><BlazeEditorBody state={draft} /></>}
-      session={{
-        ...history,
-        reload: canEdit ? load : undefined,
-        openVersion: draft.canEdit ? restoreVersion : undefined,
-        engine: 'blazecore',
-        documentId: creating ? null : coreId,
-        saveLabel: creating ? t('create') : undefined,
-        revision: saved?.revision ?? null,
-        name: nameDraft,
-        dirty,
-        navigationDirty,
-        blockInDocumentNavigation: editorDirty,
-        saving: savingDocument || applying,
-        canSave: draft.canEdit && !!nameDraft.trim() && dirty && !editorDirty && !previewing && (!protectedJsonDirty ||
-          (!!protectedEntries && protectedBase?.revision === saved?.revision)),
-        onSave: () => { void saveDocument() },
-        onDiscard: discardDocument,
-        onCancel: () => navigate(coreConfigurationListUrl()),
-      }}
-    />
-
-  </>
+  const session = sharedSession(draft)
+  return children({
+    session,
+    nameField: sharedNameField(draft),
+    navigation: {
+      active: state.tab,
+      select: state.selectTab,
+      blocked: state.editorDirty || session.saving || state.previewing || state.loading || !!state.loadError,
+    },
+    main: <><BlazeRevisionWarning state={state} /><BlazeEditorBody state={draft} /></>,
+    assignments: sharedAssignments(draft),
+  })
 }

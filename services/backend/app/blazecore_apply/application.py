@@ -2,8 +2,18 @@
 
 from collections.abc import Callable, Set as AbstractSet
 
-from .domain import ApplyConflict, InvalidAssignment, RevisionKey, parsed_receipt, preview_expired, target_matches
-from .ports import AssignmentTarget, PlanStore, ProfileStore, Row
+from .domain import (
+    ApplyConflict,
+    InvalidAssignment,
+    RevisionKey,
+    can_advance_renewal,
+    parsed_receipt,
+    preview_expired,
+    require_live_renewal,
+    require_non_disruptive,
+    target_matches,
+)
+from .ports import AssignmentTarget, CertificateStore, PlanStore, ProfileStore, Row
 
 
 async def assign_saved(target: AssignmentTarget, key: RevisionKey, operation: str | None):
@@ -24,6 +34,11 @@ async def assign_saved(target: AssignmentTarget, key: RevisionKey, operation: st
     entries = (target.archived_entries(previous) if previous
                else await target.compiled_entries(source, document_v1=operation is not None))
     return await target.submit(key, operation, entries, previous or source)
+
+
+PREVIEW_SECONDS = 120
+RENEWAL_POLL_SECONDS = 5
+RENEWAL_RETRY_SECONDS = 60
 
 
 class CheckedApply:
@@ -62,7 +77,7 @@ class CheckedApply:
         entries = await self._candidate_entries(key, rollback, profile, source)
         candidate = await self.profiles.candidate(profile, entries, key.profile_revision)
         operation = self.new_operation()
-        await self.plans.replace_preview(key, operation, self.clock() + 120, rollback, candidate)
+        await self.plans.replace_preview(key, operation, self.clock() + PREVIEW_SECONDS, rollback, candidate)
         return {"operation_id": operation, "status": "checking"}
 
     async def _candidate_entries(self, key: RevisionKey, rollback: int | None, profile: Row | None, source: Row):
@@ -91,8 +106,7 @@ class CheckedApply:
         if previous:
             return previous
         plan = await self.lookup(key.config_id, operation)
-        if plan.get("disruptive") and not confirm_disruption:
-            raise ApplyConflict("Confirm possible connection interruption")
+        require_non_disruptive(plan, confirmed=confirm_disruption)
         return None
 
     async def consume(self, key: RevisionKey, operation: str, profile: Row | None, entries: list):
@@ -119,3 +133,43 @@ class CheckedApply:
     async def receive(self, node: str, generation: int, data: dict):
         operation, status, receipt = parsed_receipt(data, self.allowed_errors)
         await self.plans.store_receipt(node, generation, operation, status, receipt)
+
+
+class CertificateRenewal:
+    """Refresh only the deployed revision. Never consume a different operator's preview."""
+
+    def __init__(self, checked: CheckedApply, store: CertificateStore):
+        self.checked = checked
+        self.store = store
+
+    async def refresh(self, node: str, generation: int) -> None:
+        running = await self.checked.profiles.lock_running(node, generation)
+        profile = await self.store.lock_due(node, generation)
+        if not profile:
+            return
+        if not running or not profile["source_config_id"] or not profile["tls_references"]:
+            await self.store.schedule(node, RENEWAL_RETRY_SECONDS)
+            return
+        key = RevisionKey(node, profile["source_config_id"], generation, profile["revision"],
+                          profile["source_config_revision"])
+        plan = await self.checked.pending(node, generation)
+        if not can_advance_renewal(plan, profile["tls_refresh_operation"]):
+            await self.store.schedule(node, RENEWAL_POLL_SECONDS)
+            return
+        entries = await self.store.renewed_entries(profile)
+        if entries is None:
+            await self.store.schedule(node, None)
+            return
+        await self._advance(key, profile, entries, plan)
+
+    async def _advance(self, key: RevisionKey, profile: Row, entries: list, plan: Row | None) -> None:
+        candidate = await self.checked.profiles.candidate(profile, entries, key.profile_revision)
+        plans = self.checked.plans
+        if plan and plan["status"] == "ready" and plans.candidate_matches(plan, candidate):
+            require_live_renewal(plan["receipt"] or {})
+            await self.checked.consume(key, plan["operation_id"], profile, entries)
+            await self.store.publish(key, profile, entries)
+            return
+        operation = self.checked.new_operation()
+        await self.store.schedule(key.node, RENEWAL_POLL_SECONDS, operation=operation)
+        await plans.replace_preview(key, operation, self.checked.clock() + PREVIEW_SECONDS, None, candidate)

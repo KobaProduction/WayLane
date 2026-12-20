@@ -70,19 +70,9 @@ def get_allowed_group_ids(admin: AdminDetails) -> list[int] | None:
     return grants.allowed_resource_ids(lambda: admin.role.access.allowed_group_ids if admin.role else None, owner=admin.is_owner)
 
 
-def get_allowed_template_ids(admin: AdminDetails) -> list[int] | None:
-    """None means all templates are allowed (owner or no restriction)."""
-    return grants.allowed_resource_ids(lambda: admin.role.access.allowed_template_ids if admin.role else None, owner=admin.is_owner)
-
-
 def apply_group_access(admin: AdminDetails, ids: list[int] | None) -> list[int] | None:
     """Intersect requested ids with admin's allowed_group_ids."""
     return grants.restrict_resource_ids(ids, get_allowed_group_ids(admin))
-
-
-def apply_template_access(admin: AdminDetails, ids: list[int] | None) -> list[int] | None:
-    """Intersect requested ids with admin's allowed_template_ids."""
-    return grants.restrict_resource_ids(ids, get_allowed_template_ids(admin))
 
 
 def check_permission(resource: str, action: str):

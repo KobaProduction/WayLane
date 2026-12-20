@@ -8,10 +8,10 @@ from app.subscription.domain.notice_fields import resolve_notice_fields
 
 _MESSAGES = {
     "invalid_link": (
-        "Check your subscription link",
-        "Проверьте ссылку на подписку",
-        "پیوند اشتراک را بررسی کنید",
-        "请检查订阅链接",
+        "This subscription link has been deactivated",
+        "Ссылка подписки деактивирована",
+        "پیوند اشتراک غیرفعال شده است",
+        "此订阅链接已停用",
     ),
     "payment_required": ("Renew your subscription", "Продлите подписку", "اشتراک خود را تمدید کنید", "请续订"),
     "subscription_expired": ("Subscription expired", "Срок подписки истёк", "اشتراک منقضی شده است", "订阅已过期"),
@@ -73,7 +73,7 @@ _ACTIONS = {
         "تنظیمات برنامه را بررسی کنید",
         "检查应用设置",
     ),
-    "invalid_link": ("Copy the latest link", "Скопируйте актуальную ссылку", "پیوند جدید را کپی کنید", "复制最新链接"),
+    "invalid_link": ("Activate the new link", "Активируйте новую ссылку", "پیوند جدید را فعال کنید", "请激活新链接"),
     "unsupported_client": (
         "Try a supported app",
         "Установите поддерживаемый клиент",
@@ -89,12 +89,27 @@ _SUPPORT = (
 )
 BUILTINS = {
     key: {
-        lang: Translation(title=title, text=action, lines=[text])
+        lang: Translation(title=title, text=action, lines=[text, action] if key == "invalid_link" else [text])
         for lang, text, title, action in zip(
             ("en", "ru", "fa", "zh"), messages, _HEADINGS, _ACTIONS.get(key, _SUPPORT), strict=True
         )
     }
     for key, messages in _MESSAGES.items()
+}
+
+BUILTINS["legacy_link"] = {
+    "ru": Translation(text=(
+        "Вы используете старую ссылку. Скоро она перестанет работать. "
+        "Обновите подписку. Если сообщение не исчезнет, замените ссылку вручную."
+    )),
+    "en": Translation(text=(
+        "Your old link will expire soon. Refresh your subscription. "
+        "If this message stays, replace the link manually."
+    )),
+    "fa": Translation(text=(
+        "پیوند قدیمی شما به‌زودی منقضی می‌شود. اشتراک را به‌روز کنید. اگر پیام باقی ماند، پیوند را دستی تغییر دهید."
+    )),
+    "zh": Translation(text="您正在使用旧链接，即将失效。请更新订阅。如果此消息仍然显示，请手动更换链接。"),
 }
 
 

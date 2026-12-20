@@ -109,50 +109,6 @@ def summarize_inbound(inbound):
             "user_count": len(users), "identities": [name for name in identities if isinstance(name, str)]}
 
 
-@dataclass(frozen=True)
-class TLSBinding:
-    node: str
-    tag: str
-    expected_generation: int
-    preset: str
-
-
-@dataclass(frozen=True)
-class TargetNode:
-    node: str
-    name: str
-    source: int | None
-    generation: int
-    status: str
-    config: dict | None = field(repr=False)
-
-    def targets(self):
-        if not isinstance(self.config, dict):
-            return []
-        return [
-            {"node_uuid": self.node, "node_name": self.name, "inbound_tag": tag, "core_id": self.source,
-             "generation": self.generation, "runtime_status": self.status}
-            for inbound in self.config.get("inbounds", [])
-            if (tag := tls_tag(inbound))
-        ]
-
-
-def xray_tls_inbound(config: dict, tag: str) -> bool:
-    return any(isinstance(item, dict) and item.get("tag") == tag
-               and (item.get("streamSettings") or {}).get("security") == "tls"
-               for item in config.get("inbounds", []))
-
-
-def tls_tag(inbound) -> str | None:
-    if not isinstance(inbound, dict):
-        return None
-    stream = inbound.get("streamSettings")
-    if not isinstance(stream, dict) or stream.get("security") != "tls":
-        return None
-    tag = inbound.get("tag")
-    return tag if isinstance(tag, str) and tag else None
-
-
 def _has_proxy_password_auth(accounts) -> bool:
     return isinstance(accounts, list) and bool(accounts) and all(
         isinstance(item, dict) and isinstance(item.get("user"), str) and item["user"]

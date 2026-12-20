@@ -100,6 +100,30 @@ func TestBlazeTaggedSeedIsNodeOwned(t *testing.T) {
 	}
 }
 
+func TestBlazeRealityScope(t *testing.T) {
+	leaf := map[string]any{"type": "vless", "managed_users": true, "udp_enabled": true}
+	target := map[string]any{"protocol": leaf}
+	targets := map[string]any{"example.org": target}
+	tls := map[string]any{"type": "tls", "reality_targets": targets}
+	listener := map[string]any{"address": "127.0.0.1:29443", "protocol": tls}
+	data, _ := json.Marshal(map[string]any{"managed_access": "tagged", "inbounds": map[string]any{"edge": listener}})
+	tags, tagged, err := managedScopes(data)
+	if !documentListener(listener, map[string]bool{}) || err != nil || !tagged || len(tags) != 1 || tags[0] != "edge" {
+		t.Fatal("missing REALITY scope", tags, err)
+	}
+	for _, invalid := range []map[string]any{leaf, target, targets} {
+		invalid["unexpected"] = map[string]any{"managed_users": true}
+		if documentListener(listener, map[string]bool{}) {
+			t.Fatal("accepted nested managed users")
+		}
+		delete(invalid, "unexpected")
+	}
+	leaf["user_id"] = testSubjectA
+	if documentListener(listener, map[string]bool{}) {
+		t.Fatal("mixed managed and static access")
+	}
+}
+
 func TestBlazeSingleScopeCannotUseNodeWideGroup(t *testing.T) {
 	base := filepath.Join(t.TempDir(), "state")
 	if err := os.Mkdir(base, 0700); err != nil {

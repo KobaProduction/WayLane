@@ -12,7 +12,9 @@ from app.db import Base
 from app.db.models import Subscription
 from app.db.subscription_events import subscription_device_events
 from app.device_webhook_delivery.adapters import runtime as device_webhook
-from app.routers.subscription_access import get_device_event_summary
+from app.subscription.adapters.device_events import device_event_summary
+from app.subscription.adapters.owner_settings import owner_settings
+from tests.support.owner_webhooks import webhook_owner
 
 
 @pytest.mark.parametrize(
@@ -34,15 +36,10 @@ async def test_due_worker_backoff_exhaustion_and_expired_leases(tmp_path, monkey
             yield session
 
     monkeypatch.setattr(device_webhook, "GetDB", test_db)
-    monkeypatch.setenv("WAYLANE_DEVICE_WEBHOOK_SECRET", "temporary-secure-local-integration-secret-123")
     monkeypatch.setenv("WAYLANE_WEBHOOK_ALLOW_LOCAL_TEST", "1")
     # A closed local endpoint deterministically refuses TCP connections.
     webhook_url = "http://127.0.0.1:1/device-event"
 
-    async def device_settings():
-        return {"webhook_enabled": True, "webhook_url": webhook_url}
-
-    monkeypatch.setattr(device_webhook, "load_device_settings", device_settings)
     now = datetime.now(UTC)
     old_lease_id = str(uuid4())
     exhausted_id = str(uuid4())
@@ -53,7 +50,9 @@ async def test_due_worker_backoff_exhaustion_and_expired_leases(tmp_path, monkey
             await conn.run_sync(Base.metadata.create_all)
         async with sessions() as db:
             subscription_uuid = uuid4()
-            db.add(Subscription(uuid=subscription_uuid))
+            admin_id = await webhook_owner(db, monkeypatch, webhook_url)
+            route = (await owner_settings(db, admin_id)).device_route
+            db.add(Subscription(admin_id=admin_id, uuid=subscription_uuid))
             await db.flush()
             subscription_uuid = await db.scalar(
                 select(Subscription.uuid).where(Subscription.uuid == subscription_uuid)
@@ -64,7 +63,7 @@ async def test_due_worker_backoff_exhaustion_and_expired_leases(tmp_path, monkey
                 insert(subscription_device_events).values(
                     id=old_lease_id,
                     event_type="device.removed",
-                    subscription_uuid=subscription_uuid,
+                    admin_id=admin_id, device_route=route, subscription_uuid=subscription_uuid,
                     hwid="expired",
                     payload={"id": old_lease_id, "type": "device.removed"},
                     status="sending",
@@ -77,7 +76,7 @@ async def test_due_worker_backoff_exhaustion_and_expired_leases(tmp_path, monkey
                 insert(subscription_device_events).values(
                     id=exhausted_id,
                     event_type="device.reset",
-                    subscription_uuid=subscription_uuid,
+                    admin_id=admin_id, device_route=route, subscription_uuid=subscription_uuid,
                     hwid=None,
                     payload={"id": exhausted_id, "type": "device.reset"},
                     status="failed",
@@ -134,9 +133,10 @@ async def test_due_worker_backoff_exhaustion_and_expired_leases(tmp_path, monkey
             )
             assert row["attempts"] == 2
             assert row["status"] == "failed"
-            assert row["last_error"] == "ConnectError"
+            # A closed loopback port can time out before Windows reports connection refused.
+            assert row["last_error"] in {"ConnectError", "ConnectTimeout"}
             assert row["next_attempt_at"] is not None
-            summary = await get_device_event_summary(db, None)
+            summary = await device_event_summary(db, admin_id)
             assert summary["failed"] == 1
             assert summary["exhausted"] == 2
 

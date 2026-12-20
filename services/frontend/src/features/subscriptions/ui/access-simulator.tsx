@@ -25,7 +25,7 @@ type Text = ReturnType<typeof useTranslation>['t']
 
 const options = {
     roleMode: ['use_global', 'override', 'disabled'],
-    reason: ['allowed', ...POLICY_REASONS],
+    reason: ['allowed', 'legacy_link', ...POLICY_REASONS],
     device: ['known', 'missing', 'new'],
     webhook: ['local', 'allow', 'deny', 'timeout', 'unavailable'],
 }
@@ -104,7 +104,7 @@ export default function Simulator({ draft }: { draft: SubscriptionAccessSnapshot
           <p>
             {result.matched_rule_id} · {result.preset} · {result.language}
           </p>
-          {result.preview_title && (
+          {(result.preview_title || result.preview_text) && (
             <div dir="auto" className="bg-muted space-y-1 rounded-md p-3 break-words">
               <strong>{result.preview_title}</strong>
               <p>{result.preview_text}</p>

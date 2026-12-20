@@ -90,10 +90,10 @@ function confirmedRuntime(item: AssignmentPlan, receipt: Plan) {
   const checked = nativeRuntime(item.plan)
   if (!running || !checked) return undefined
   const { mode } = item.plan
-  if (mode === 'swap' || mode === 'unchanged') {
+  if (mode === 'swap' || mode === 'unchanged' || mode === 'patch') {
     if (running.epoch !== checked.epoch) return undefined
     if (mode === 'swap' && BigInt(running.generation) <= BigInt(checked.generation)) return undefined
-    if (mode === 'unchanged' && running.generation !== checked.generation) return undefined
+    if (mode !== 'swap' && running.generation !== checked.generation) return undefined
   }
   return running
 }

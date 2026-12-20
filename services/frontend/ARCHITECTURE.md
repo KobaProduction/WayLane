@@ -15,7 +15,7 @@ Keep the React/Vite SPA, route URLs, public backend contracts and local-only ver
 | --- | --- |
 | App shell | `app/shell`, `app/routing`, router, root providers, neutral shared infrastructure and own-passkey feature |
 | Admin and account | `/login`, `/`, `/statistics`, `/admins`, `/admin-roles`, `/api-keys`, settings except subscription settings |
-| Subscription business routes | `/subscriptions`, `/subscriptions/access/**`, `/subscriptions/groups`, `/subscriptions/hosts`, `/templates/**`; keep the unified Access contract and lazy boundaries |
+| Subscription business routes | `/subscriptions`, `/subscriptions/access/**`, `/subscriptions/groups`, `/subscriptions/hosts`; keep the unified Access contract and lazy boundaries |
 | Infrastructure | `/subscriptions/hosts`, `/tls-presets`, and the ordinary `/nodes/**` routes |
 | Core editor, migrated last | `/nodes/cores/**`, editor UI and engine models in `features/core-editor`, lower configuration/preset entities, catalogue and assignment widgets, and `features/apply-core-profile` |
 
@@ -27,7 +27,7 @@ The shell's sidebar now gets its permission-filtered navigation from a pure mode
 
 Dashboard commands load the core-editor palette only on an editor route when the palette is opened. The App seeds the typed administrator query from the protected-route loader; the API client reports a 401 for the still-current bearer, and only the App decides to clear the session and navigate. Background diagnostics do not drive navigation.
 
-The earlier wave split settings update flow, auth actions, infrastructure routes, and subscription/group/template workflows. The editor wave separates native preset route intent, editor document operations, assignment eligibility and status, and the node's preflight/apply/rollback workflow. Public APIs expose a capability rather than a component bag; route loaders and arbiter access rules stay in App.
+The earlier wave split settings update flow, auth actions, infrastructure routes, and subscription and group workflows. The editor wave separates native preset route intent, editor document operations, assignment eligibility and status, and the node's preflight/apply/rollback workflow. Public APIs expose a capability rather than a component bag; route loaders and arbiter access rules stay in App.
 
 ## Local verification
 

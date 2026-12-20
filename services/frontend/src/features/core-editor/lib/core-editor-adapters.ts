@@ -1,8 +1,7 @@
 import type { CoreKitValidationIssue } from '@waylane/core-kit'
 import type { Issue, Profile } from '@waylane/xray-config-kit'
 import type { ManagedCorePresetBinding } from './xray-adapter'
-import type { LucideIcon } from 'lucide-react'
-import { BLAZE_CORE_SECTION_NAV, XRAY_CORE_SECTION_NAV } from './core-section-nav'
+import { BLAZE_CORE_SECTION_NAV, XRAY_CORE_SECTION_NAV, type XraySectionNavItem } from './core-section-nav'
 import {
   createNewXrayProfile, importRawToProfile, profileToPersistedConfig, validateProfileForPersist,
 } from './xray-adapter'
@@ -14,19 +13,13 @@ export type CoreEditorJsonShape = 'object'
 export type CoreEditorAdvancedMode = 'full-document' | 'guarded-document-and-fragments'
 export type CoreEditorPresetMode = 'typed' | 'typed-protected'
 
-export interface CoreEditorSectionDefinition {
-  readonly id: string
-  readonly labelKey: string
-  readonly defaultLabel: string
-  readonly icon: LucideIcon
-}
+export type CoreEditorSectionDefinition = Readonly<XraySectionNavItem>
 
 export interface CoreEditorAdapterCapabilities {
   readonly visualEditor: boolean
   readonly advancedMode: CoreEditorAdvancedMode
   readonly presetMode: CoreEditorPresetMode
   readonly assignments: boolean
-  readonly sectionActionSlot: boolean
 }
 
 export interface CoreEditorAdapterIssue {
@@ -93,7 +86,7 @@ const xrayAdapter: CoreEditorAdapter<'xray'> = {
   sections: XRAY_CORE_SECTION_NAV,
   capabilities: {
     visualEditor: true, advancedMode: 'full-document', presetMode: 'typed',
-    assignments: true, sectionActionSlot: false,
+    assignments: true,
   },
   createEmpty: createNewXrayProfile,
   clone: cloneJson,
@@ -136,7 +129,7 @@ const blazeCoreAdapter: CoreEditorAdapter<'blazecore'> = {
   sections: BLAZE_CORE_SECTION_NAV,
   capabilities: {
     visualEditor: true, advancedMode: 'guarded-document-and-fragments',
-    presetMode: 'typed-protected', assignments: true, sectionActionSlot: true,
+    presetMode: 'typed-protected', assignments: true,
   },
   createEmpty: () => ({ version: 1, inbounds: {}, outbounds: {}, routing: {} }),
   clone: cloneJson,

@@ -16,7 +16,6 @@ from app.nats.message import MessageTopic
 from app.nats.router import router
 from app.observability.adapters.logging import get_logger
 from app.settings import handle_settings_message
-from app.subscription.adapters.client_templates import handle_client_template_message
 from app.utils.openapi_contracts import document_core_service_keys
 from app.version import __version__
 from config import database_settings, runtime_settings, server_settings, subscription_env_settings
@@ -194,7 +193,6 @@ def _register_nats_handlers(
     plan: Lifecycle,
     enable_router: bool,
     enable_settings: bool,
-    enable_client_templates: bool,
     ignore_host_messages: bool = False,
 ):
     """Register product messages when this application owns the runtime."""
@@ -204,8 +202,6 @@ def _register_nats_handlers(
         router.register_handler(MessageTopic.NODE_PRESENCE, receive_presence)
         if enable_settings:
             router.register_handler(MessageTopic.SETTING, handle_settings_message)
-        if enable_client_templates:
-            router.register_handler(MessageTopic.CLIENT_TEMPLATE, handle_client_template_message)
         if ignore_host_messages:
             router.register_handler(MessageTopic.HOST, _ignore_worker_sync_message)
         await router.start()
@@ -309,6 +305,7 @@ def _configure_private_subscription_responses(app: FastAPI) -> None:
 def _configure_panel(app: FastAPI, plan: Lifecycle) -> None:
     if runtime_settings.role.runs_panel:
         import dashboard
+        from app.db.panel_cache import panel_cache
         from app.management_mcp.adapters.transport_config import ManagementMcpSettings
         from app.release_inventory.adapters.runtime import inventories
         from app.routers import api_router
@@ -316,6 +313,7 @@ def _configure_panel(app: FastAPI, plan: Lifecycle) -> None:
         from app.routers.management_mcp import configure_management_mcp
 
         _register_local_managers(plan, panel=True)
+        plan.resource(panel_cache.start, panel_cache.stop, phase=CleanupPhase.QUIESCE)
         plan.resource(inventories.start, inventories.stop, phase=CleanupPhase.QUIESCE)
         dashboard.setup_dashboard(app, register=plan.on_startup, register_shutdown=plan.on_shutdown)
         app.include_router(api_router)
@@ -337,7 +335,7 @@ def _configure_application_lifespan(app: FastAPI, plan: Lifecycle) -> None:
     _configure_scheduler_rpc(plan)
     enable_router = runtime_settings.role.runs_panel or runtime_settings.role.runs_scheduler
     _register_nats_handlers(
-        plan, enable_router, enable_router, enable_router, not runtime_settings.role.runs_panel,
+        plan, enable_router, enable_router, not runtime_settings.role.runs_panel,
     )
     from app.notification_delivery.adapters.queue_manager import initialize_queues, shutdown_webhook_queue
 

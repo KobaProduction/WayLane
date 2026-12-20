@@ -8,6 +8,12 @@ test('checks real calls and configuration-driven label keys across operator view
   assert.deepEqual([...codeKeys('src/shared/ui/toolbar.tsx', src)], ['subscriptionsTable.delete'])
 })
 
+test('subscription action labels are checked even if absent from the English dictionary', () => {
+  const keys = codeKeys('src/widgets/subscription-catalog/ui/subscription-detail-actions.tsx',
+    "t('subscriptionActions.links'); t('subscriptionActions.copy')")
+  assert.deepEqual([...keys], ['subscriptionActions.links', 'subscriptionActions.copy'])
+})
+
 test('literal dotted and nested resources resolve, but any absent locale rejects the build', async () => {
   const dictionaries = Object.fromEntries(['ru','en','fa','zh'].map(lng => [lng, {
     'admins.someLabel':'Label', subscriptionsTable: { total: 'Total' },

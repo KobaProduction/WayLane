@@ -203,6 +203,9 @@ func prepareArchiveConfig(
 	if err != nil {
 		return err
 	}
+	if err := copyBlazeIdentities(p.Directory, prior.Generation, raw); err != nil {
+		return err
+	}
 	return engine.RecheckArchiveRelease(ctx, p, raw)
 }
 

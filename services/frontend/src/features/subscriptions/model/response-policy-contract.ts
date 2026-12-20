@@ -19,6 +19,7 @@ export type ResponseRule = {
 }
 export type ResponseNotice = { title: string; lines: string[] }
 export type ResponsePolicy = {
+  legacy_link?: Partial<Record<PolicyLanguage, string>>
   common?: Record<string, ResponseRule>
   defaults?: Record<string, string>
   default_language?: PolicyLanguage

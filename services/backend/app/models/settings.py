@@ -221,6 +221,12 @@ class CommercialAccessWebhookSettings(BaseModel):
     allow_private_network: bool = False
 
 
+class AdminSubscriptionSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    commercial_access_webhook: CommercialAccessWebhookSettings = Field(default_factory=CommercialAccessWebhookSettings)
+    device_events: DeviceEventSettings = Field(default_factory=DeviceEventSettings)
+
+
 class Subscription(BaseModel):
     url_prefix: str = Field(default="")
     update_interval: int = Field(default=12)
@@ -238,10 +244,6 @@ class Subscription(BaseModel):
     allow_browser_config: bool = Field(default=True)
     browser_display: BrowserDisplay = Field(default_factory=BrowserDisplay)
     response_policy: ResponsePolicy = Field(default_factory=ResponsePolicy)
-    commercial_access_webhook: CommercialAccessWebhookSettings = Field(
-        default_factory=CommercialAccessWebhookSettings
-    )
-    device_events: DeviceEventSettings = Field(default_factory=DeviceEventSettings)
     disable_sub_template: bool = Field(default=False)
     randomize_order: bool = Field(default=False)
     custom_variables: list[CustomVariable] = Field(default_factory=list)

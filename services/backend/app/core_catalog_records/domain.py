@@ -9,6 +9,11 @@ from typing import Literal, NotRequired, TypedDict
 type NamePolicy = Callable[[str], str]
 
 
+class XrayWarning(TypedDict):
+    code: Literal["amnezia", "routing", "inbound", "outbound", "settings", "document"]
+    name: str
+
+
 class Metadata(TypedDict):
     id: str
     name: str
@@ -18,6 +23,7 @@ class Metadata(TypedDict):
     updated_at: datetime | None
     editor_format: NotRequired[Literal["json-v1", "unsupported"]]
     xray_compatible: NotRequired[bool]
+    xray_warnings: NotRequired[list[XrayWarning]]
 
 
 class RecordChange(TypedDict):

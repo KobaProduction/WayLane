@@ -19,3 +19,13 @@ def test_baseline_xray_template_binds_client_inbounds_to_loopback():
         data = json.loads(item["content"])
         for inbound in data.get("inbounds", []):
             assert inbound.get("listen", "127.0.0.1") in {"127.0.0.1", "::1"}
+
+
+def test_current_renderer_keeps_xray_client_listeners_local():
+    from app.subscription.adapters.renderers.xray import XrayConfiguration
+
+    renderer = XrayConfiguration()
+    renderer.add_config("local", [])
+    inbounds = json.loads(renderer.render())[0]["inbounds"]
+    assert inbounds
+    assert all(item["listen"] in {"127.0.0.1", "::1"} for item in inbounds)

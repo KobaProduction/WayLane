@@ -1,152 +1,107 @@
-import { useState, type FormEvent } from 'react'
-import { useMutation, useQuery } from '@tanstack/react-query'
-import { Copy, RefreshCw, Trash2 } from 'lucide-react'
+import { Copy, Link2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
-import { fetcher } from '@/shared/api/http'
+import { useLegacyDraft, type Links } from '../model/link-draft'
+import { useMigration, useSubscriptionLinks } from '../model/use-subscription-links'
+import { SubscriptionLinkConfirmation } from './subscription-link-confirmation'
 
-type Links = {
-  public_uuid: string
-  url: string
-  generation: number
-  legacy_url: string | null
-  legacy_expires_at: string | null
-  legacy_last_used_at: string | null
-}
+type Props = { uuid: string; editable: boolean }
 
-type Props = { uuid: string; editable: boolean; close: () => void; restoreFocus?: () => void }
-
-function localTime(value: string | null) {
-  if (!value) return ''
-  const date = new Date(value)
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
-}
-
-export function SubscriptionLinks({ uuid, editable, close, restoreFocus }: Props) {
+export function SubscriptionLinks({ uuid, editable }: Props) {
   const { t } = useTranslation()
-  const path = '/api/subscriptions/' + uuid + '/links'
-  const query = useQuery({
-    queryKey: ['subscription-links', uuid],
-    queryFn: ({ signal }) => fetcher<Links>(path, { signal }),
-    gcTime: 0,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-    retry: false,
-  })
-  return (
-    <Dialog open onOpenChange={open => { if (!open) close() }}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
-        onCloseAutoFocus={event => { if (restoreFocus) { event.preventDefault(); restoreFocus() } }}>
-        <DialogHeader>
-          <DialogTitle>{t('subscriptionLinks.title')}</DialogTitle>
-          <DialogDescription className="break-all font-mono">{uuid}</DialogDescription>
-        </DialogHeader>
-        {query.isSuccess ? <LinksForm initial={query.data} path={path} editable={editable} close={close} />
-          : <p role="status">{t(query.isError ? (query.error as { status?: number }).status === 503 ? 'subscriptionLinks.unavailable' : 'subscriptionRequestFailed' : 'loading')}</p>}
-      </DialogContent>
-    </Dialog>
-  )
+  const query = useSubscriptionLinks(uuid)
+  if (query.isPending) return <p role="status">{t('loading')}</p>
+  if (query.isError) return <p role="alert" className="text-sm text-destructive">
+    {t((query.error as { status?: number }).status === 503 ? 'subscriptionLinks.unavailable' : 'subscriptionRequestFailed')}
+  </p>
+  return <LinksForm uuid={uuid} key={[uuid, query.data.generation, query.data.link_revision].join(':')} initial={query.data} editable={editable} />
 }
 
-function legacyExpiry(alias: string, expiry: string, previous: string | null) {
-  if (!alias.trim() || !expiry) return null
-  return expiry === localTime(previous) ? previous : new Date(expiry).toISOString()
-}
-
-type Text = ReturnType<typeof useTranslation>['t']
-
-function LegacyLinkFields({ initial, alias, editable, keep, expiry, copy, setLegacy, setExpiry, t }: {
-  initial: Links; alias: string; editable: boolean; keep: boolean; expiry: string;
-  copy: (value: string) => Promise<void>; setLegacy: (value: string) => void; setExpiry: (value: string) => void; t: Text
-}) {
-  return (
-      <div className="space-y-2 border-t pt-4">
-        <label htmlFor="legacy-url" className="text-sm font-medium">{t('subscriptionLinks.legacyAddress')}</label>
-        <div className="flex gap-2">
-          <Input id="legacy-url" type="url" dir="ltr" autoComplete="off" spellCheck={false} readOnly={!editable || keep}
-            value={alias} onChange={e => setLegacy(e.target.value)} placeholder="https://old.example.com/sub/…" />
-          <Button type="button" variant="outline" size="icon" disabled={!alias} aria-label={t('subscriptionLinks.copyOld')} onClick={() => void copy(alias)}><Copy /></Button>
-          {editable && <Button type="button" variant="ghost" size="icon" disabled={!alias || keep} aria-label={t('subscriptionLinks.remove')}
-            onClick={() => { setLegacy(''); setExpiry('') }}><Trash2 /></Button>}
-        </div>
-        <p className="text-muted-foreground text-sm">{t('subscriptionLinks.hint')}</p>
-        {initial.legacy_url && initial.legacy_url !== alias.trim() && <p className="text-sm text-amber-700 dark:text-amber-400">{t('subscriptionLinks.replace')}</p>}
-        {alias.trim() && <div className="grid gap-3 pt-2 sm:grid-cols-2">
-          <label className="space-y-1 text-sm"><span>{t('subscriptionLinks.expiry')}</span>
-            <Input type="datetime-local" value={expiry} readOnly={!editable} onChange={e => setExpiry(e.target.value)} />
-          </label>
-          <div className="text-sm"><p>{t('subscriptionLinks.last')}</p>
-            <p className="text-muted-foreground mt-2">{alias === initial.legacy_url && initial.legacy_last_used_at ? new Date(initial.legacy_last_used_at).toLocaleString() : '—'}</p>
-          </div>
-        </div>}
-      </div>
-  )
-}
-
-function LinksForm({ initial: loaded, path, editable, close }: Omit<Props, 'uuid'> & { initial: Links; path: string }) {
+function LinkAddress({ value, legacy = false, change }: { value: string; legacy?: boolean; change?: (value: string) => void }) {
   const { t } = useTranslation()
-  const [initial] = useState(loaded)
-  const [id, setId] = useState(initial.public_uuid)
-  const [legacy, setLegacy] = useState(initial.legacy_url ?? '')
-  const [expiry, setExpiry] = useState(localTime(initial.legacy_expires_at))
-  const [retain, setRetain] = useState(false)
-  const changing = id.trim().toLowerCase() !== initial.public_uuid
-  const keep = changing && retain
-  const alias = keep ? initial.url : legacy
-  const dirty = changing || legacy.trim() !== (initial.legacy_url ?? '') || expiry !== localTime(initial.legacy_expires_at)
-  const save = useMutation({
-    mutationFn: () => fetcher<Links>(path, { method: 'PUT', retry: 0, body: {
-      public_uuid: id.trim(),
-      generation: initial.generation,
-      legacy_url: keep ? null : legacy.trim() || null,
-      legacy_expires_at: legacyExpiry(alias, expiry, initial.legacy_expires_at),
-      keep_previous: keep,
-    } }),
-    onSuccess: () => { toast.success(t('subscriptionLinks.saved')); close() },
-    onError: (error: Error & { status?: number }) => {
-      toast.error(t(error.status === 409 ? 'subscriptionLinks.conflict' : error.status === 422 ? 'subscriptionLinks.invalid'
-        : error.status === 503 ? 'subscriptionLinks.unavailable' : 'subscriptionRequestFailed'))
-    },
-  })
-  const copy = async (value: string) => {
+  const id = legacy ? 'legacy-url' : 'current-url'
+  async function copy() {
     try {
       await navigator.clipboard.writeText(value)
       toast.success(t('subscriptionLinkCopied'))
     } catch { toast.error(t('subscriptionRequestFailed')) }
   }
-  const submit = (event: FormEvent) => {
-    event.preventDefault()
-    if (editable && dirty && !save.isPending) save.mutate()
+  return <div className="space-y-2">
+    <label htmlFor={id} className="text-sm font-medium">{t(legacy ? 'subscriptionLinks.legacyAddress' : 'subscriptionLinks.current')}</label>
+    <div className="flex items-center gap-2">
+      <Input id={id} dir="ltr" type="url" readOnly={!change} autoComplete="off" spellCheck={false} value={value}
+        onChange={event => change?.(event.target.value)} placeholder={legacy ? 'https://…' : undefined} className="min-w-0 font-mono text-xs" />
+      <Button type="button" disabled={!value} size="icon-md" className="shrink-0" variant="outline" aria-label={t(legacy ? 'subscriptionLinks.copyOld' : 'subscriptionCopyLink')} onClick={() => void copy()}><Copy /></Button>
+    </div>
+  </div>
+}
+
+type FormProps = Props & { initial: Links }
+
+function LinksForm({ uuid, initial, editable }: FormProps) {
+  const { t } = useTranslation()
+  const { dialog, open, save } = useMigration(uuid, initial)
+  const { input, setInput, expiry, setExpiry, url, changed, canSave, reset } = useLegacyDraft(initial)
+  const invalid = (save.error as { status?: number } | null)?.status === 422
+  const bind = () => save.mutate({ action: 'bind', url, expiry })
+  function submit() {
+    if (initial.legacy_url && changed) open('replace')
+    else bind()
   }
-  return (
-    <form className="min-w-0 space-y-4" onSubmit={submit}>
-      <div className="space-y-2">
-        <label htmlFor="current-url" className="text-sm font-medium">{t('subscriptionLinks.current')}</label>
-        <div className="flex gap-2">
-          <Input id="current-url" dir="ltr" readOnly value={initial.url} className="font-mono text-xs" />
-          <Button type="button" size="icon" variant="outline" aria-label={t('subscriptionCopyLink')} onClick={() => void copy(initial.url)}><Copy /></Button>
-        </div>
+  return <>
+    <fieldset className="min-w-0 space-y-4" disabled={save.isPending}>
+      <LinkAddress value={initial.url} />
+      <div className="space-y-1">
+        <label htmlFor="public-uuid" className="text-muted-foreground text-xs">{t('subscriptionLinks.publicId')}</label>
+        <Input id="public-uuid" dir="ltr" className="min-w-0 font-mono text-xs" readOnly value={initial.public_uuid} />
       </div>
-      <div className="space-y-2">
-        <label htmlFor="public-uuid" className="text-sm font-medium">{t('subscriptionLinks.publicId')}</label>
-        <div className="flex gap-2">
-          <Input id="public-uuid" required dir="ltr" className="font-mono text-xs" readOnly={!editable} value={id} onChange={e => setId(e.target.value)} />
-          {editable && <Button type="button" variant="outline" onClick={() => setId(crypto.randomUUID())}><RefreshCw />{t('subscriptionLinks.generate')}</Button>}
-        </div>
-        {changing && <>
-          <p className="text-sm text-amber-700 dark:text-amber-400">{t('subscriptionLinks.warning')}</p>
-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={keep} onChange={e => { setRetain(e.target.checked); setExpiry('') }} />{t('subscriptionLinks.keep')}</label>
-        </>}
-      </div>
-      <LegacyLinkFields initial={initial} alias={alias} editable={editable} keep={keep} expiry={expiry}
-        copy={copy} setLegacy={setLegacy} setExpiry={setExpiry} t={t} />
-      <DialogFooter>
-        <Button type="button" variant="outline" onClick={close}>{t('cancel')}</Button>
-        {editable && <Button type="submit" disabled={!dirty || save.isPending}>{t('save')}</Button>}
-      </DialogFooter>
-    </form>
-  )
+      {(editable || initial.legacy_url) && <div className="min-w-0 space-y-3 border-t pt-4">
+        <LinkAddress value={input} legacy change={editable ? value => { setInput(value); save.reset() } : undefined} />
+        {editable && !initial.legacy_url && !url && <p className="text-muted-foreground text-sm">{t('subscriptionLinks.manualHint')}</p>}
+        {initial.legacy_url && !changed && !initial.legacy_active && <p className="text-sm text-destructive">{t('subscriptionLinks.inactive')}</p>}
+        {(url || initial.legacy_url) && <LegacyDetails initial={initial} changed={changed} editable={editable} expiry={expiry}
+          onChange={value => { setExpiry(value); save.reset() }} />}
+        {(invalid || url === initial.url) && <p role="alert" className="text-sm text-destructive">
+          {t(url === initial.url ? 'subscriptionLinks.sameAddress' : 'subscriptionLinks.invalid')}
+        </p>}
+        {editable && <LegacyActions linked={!!initial.legacy_url} changed={changed} canSave={canSave}
+          cancel={() => { reset(); save.reset() }} open={open} submit={submit} />}
+      </div>}
+    </fieldset>
+    {dialog && <SubscriptionLinkConfirmation action={dialog} pending={save.isPending} cancel={() => open(null)}
+      confirm={change => change.action === 'replace' ? bind() : save.mutate(change)} />}
+  </>
+}
+
+function LegacyActions({ linked, changed, canSave, cancel, open, submit }: {
+  linked: boolean; changed: boolean; canSave: boolean; cancel: () => void
+  open: (action: 'remove' | 'migrate') => void; submit: () => void
+}) {
+  const { t } = useTranslation()
+  return <div className="flex flex-wrap items-center justify-between gap-2">
+    {changed && <Button type="button" variant="outline" onClick={cancel}>{t('cancel')}</Button>}
+    {!changed && linked && <Button type="button" variant="outline" className="text-destructive" onClick={() => open('remove')}>
+      {t('subscriptionLinks.remove')}
+    </Button>}
+    {!changed && !linked && <Button type="button" variant="outline" onClick={() => open('migrate')}>
+      <Link2 />{t('subscriptionLinks.migrate')}
+    </Button>}
+    <Button type="button" disabled={!canSave} onClick={submit}>{t(linked ? 'save' : 'subscriptionLinks.bind')}</Button>
+  </div>
+}
+
+function LegacyDetails({ initial, changed, editable, expiry, onChange }: {
+  initial: Links; changed: boolean; editable: boolean; expiry: string; onChange: (value: string) => void
+}) {
+  const { t, i18n } = useTranslation()
+  return <div className="grid gap-3 text-sm sm:grid-cols-2">
+    <label className="min-w-0 space-y-1"><span>{t('subscriptionLinks.expiry')}</span>
+      <Input type="datetime-local" value={expiry} readOnly={!editable} onChange={event => onChange(event.target.value)} />
+    </label>
+    {!changed && <div><p>{t('subscriptionLinks.last')}</p>
+      <p className="text-muted-foreground mt-2">{initial.legacy_last_used_at ? new Date(initial.legacy_last_used_at).toLocaleString(i18n.language) : '—'}</p>
+    </div>}
+  </div>
 }

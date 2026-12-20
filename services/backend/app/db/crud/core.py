@@ -4,7 +4,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core_ordering.application import CoreOrdering
 from app.core_ordering.domain import CoreOrderPosition
 from app.db.base import begin_immediate_if_sqlite
-from app.db.models import CoreConfig, CoreType, Node, core_editor_history
+from app.db.editor_history import remember, stage_sqlite_cascade
+from app.db.models import CoreConfig, CoreType, Node
 from app.models.core import (
     CoreCreate,
     CoreListQuery,
@@ -90,7 +91,7 @@ async def lock_core_config_for_projection(
     """Lock and reload one Core on the caller's transaction; do not commit."""
     result = await db.execute(
         select(CoreConfig)
-        .where(CoreConfig.id == core_id, active_numeric_cores())
+        .where(CoreConfig.id == core_id, active_numeric_cores(), CoreConfig.archived_at.is_(None))
         .with_for_update(read=shared)
         .execution_options(populate_existing=True)
     )
@@ -99,8 +100,6 @@ async def lock_core_config_for_projection(
 
 async def stage_core_config_revision(db: AsyncSession, core: CoreConfig, expected: int, fields: dict) -> None:
     """Store the next Core configuration and its prior protected snapshot without committing."""
-    from app.db.editor_history import remember
-
     if expected != core.revision:
         raise CoreRevisionConflict
     previous = {
@@ -110,7 +109,8 @@ async def stage_core_config_revision(db: AsyncSession, core: CoreConfig, expecte
     }
     result = await db.execute(
         update(CoreConfig)
-        .where(CoreConfig.id == core.id, CoreConfig.revision == expected, active_numeric_cores())
+        .where(CoreConfig.id == core.id, CoreConfig.revision == expected, active_numeric_cores(),
+               CoreConfig.archived_at.is_(None))
         .values(**fields, revision=expected + 1)
         .execution_options(synchronize_session=False)
     )
@@ -140,27 +140,19 @@ async def modify_core_config(
     return db_core_config
 
 
-async def _stage_sqlite_core_history_cascade(db: AsyncSession, core_ids: list[int]) -> None:
-    # SQLite deployments without FK enforcement still honor the schema's Core-history cascade.
-    if db.bind is not None and db.bind.dialect.name == "sqlite":
-        await db.execute(delete(core_editor_history).where(core_editor_history.c.xray_id.in_(core_ids)))
+async def lock_deletion_selection(db: AsyncSession, core_ids: list[int]) -> list[CoreConfig]:
+    await begin_core_projection_command(db)
+    query = (
+        select(CoreConfig)
+        .where(CoreConfig.id.in_(core_ids), active_numeric_cores())
+        .order_by(CoreConfig.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return list((await db.scalars(query)).unique())
 
 
-async def remove_core_config(db: AsyncSession, db_core_config: CoreConfig) -> None:
-    """
-    Removes a core configuration from the database.
-
-    Args:
-        db (AsyncSession): The database session.
-        db_core_config (CoreConfig): The CoreConfig object to be removed.
-    """
-    await db.execute(update(Node).where(Node.core_config_id == db_core_config.id).values(core_config_id=None))
-    await _stage_sqlite_core_history_cascade(db, [db_core_config.id])
-    await db.delete(db_core_config)
-    await db.commit()
-
-
-async def get_core_configs(db: AsyncSession, query: CoreListQuery) -> tuple[list[CoreConfig], int]:
+async def get_core_configs(db: AsyncSession, query: CoreListQuery, *, catalog_only: bool = False) -> tuple[list[CoreConfig], int]:
     """
     Retrieves a list of core configurations with optional pagination.
 
@@ -175,6 +167,8 @@ async def get_core_configs(db: AsyncSession, query: CoreListQuery) -> tuple[list
             - int: The total count of core configurations
     """
     stmt = select(CoreConfig).where(active_numeric_cores()).order_by(CoreConfig.sort_order.asc(), CoreConfig.id.asc())
+    if catalog_only:
+        stmt = stmt.where(CoreConfig.archived_at.is_(None))
     if query.type is not None:
         stmt = stmt.where(CoreConfig.type == query.type)
     if query.ids:
@@ -238,7 +232,7 @@ async def get_cores_simple(
 
 
 def _simple_core_query(query: CoreSimpleListQuery):
-    stmt = select(CoreConfig.id, CoreConfig.name, CoreConfig.type).where(active_numeric_cores())
+    stmt = select(CoreConfig.id, CoreConfig.name, CoreConfig.type).where(active_numeric_cores(), CoreConfig.archived_at.is_(None))
 
     if query.ids:
         stmt = stmt.where(CoreConfig.id.in_(query.ids))
@@ -272,7 +266,7 @@ class _SqlCoreOrderStore:
     async def current_positions(self, ordered_ids: list[int]) -> list[CoreOrderPosition]:
         result = await self.db.execute(
             select(CoreConfig.id, CoreConfig.sort_order)
-            .where(CoreConfig.id.in_(ordered_ids))
+            .where(CoreConfig.id.in_(ordered_ids), CoreConfig.archived_at.is_(None))
             .order_by(CoreConfig.sort_order.asc(), CoreConfig.id.asc())
         )
         return [CoreOrderPosition(core_id, sort_order) for core_id, sort_order in result.all()]
@@ -305,6 +299,11 @@ async def remove_cores(db: AsyncSession, core_ids: list[int]) -> None:
         return
 
     await db.execute(update(Node).where(Node.core_config_id.in_(core_ids)).values(core_config_id=None))
-    await _stage_sqlite_core_history_cascade(db, core_ids)
-    await db.execute(delete(CoreConfig).where(CoreConfig.id.in_(core_ids)))
+    await stage_sqlite_cascade(db, xray_ids=core_ids)
+    statement = delete(CoreConfig).where(
+        CoreConfig.id.in_(core_ids), active_numeric_cores(), CoreConfig.archived_at.is_(None),
+    ).returning(CoreConfig.id)
+    if set(await db.scalars(statement)) != set(core_ids):
+        await db.rollback()
+        raise CoreRevisionConflict
     await db.commit()

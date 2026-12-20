@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { matchesCoreReview, type CoreChange } from './core-change'
 import type { NodeRegistration, ServerAssignment } from '@/entities/node'
 import { canUpgradeXrayInPlace, requiresConfiguration, requiresReinstall, compatibleConfiguration, preferredEngine, serverAction, supportsSelection } from './server-selection'
 
@@ -88,4 +89,22 @@ test('only an Xray version change retaining the active profile and revision can 
   expect(canUpgradeXrayInPlace({ ...assigned, runtime_status: 'disabled' }, 'xray', shared)).toBe(false)
   expect(canUpgradeXrayInPlace({ ...assigned, config_id: null }, 'xray')).toBe(false)
   expect(canUpgradeXrayInPlace(assigned, 'blazecore', shared)).toBe(false)
+})
+
+test('confirmation binds the reviewed node, release and configuration to the pending action', () => {
+  const request: CoreChange = {
+    node, engine: 'xray', generation: 1, current: running,
+    config: { id: '13', name: 'Red', engine: 'xray' },
+    image: { id: 'stable', tag: 'v1', channel: 'stable', blocked: false, notice: '',
+      choice: { catalog_revision: '1', release_id: 'stable', expected_digest: 'first' } },
+  }
+  expect(matchesCoreReview(request, { ...request })).toBe(true)
+  expect(matchesCoreReview(request, { ...request, node: { ...node, node_uuid: 'another' } })).toBe(false)
+  expect(matchesCoreReview(request, { ...request, config: undefined })).toBe(false)
+  const replacement = { ...request.image, choice: { ...request.image.choice, expected_digest: 'second' } }
+  expect(matchesCoreReview(request, { ...request, image: replacement })).toBe(false)
+  const resume = { ...request, image: undefined, current: { ...running, runtime_status: 'disabled' } }
+  expect(matchesCoreReview(resume, request)).toBe(false)
+  expect(matchesCoreReview(resume, { ...resume })).toBe(true)
+  expect(matchesCoreReview(resume, { ...resume, generation: 2 })).toBe(false)
 })

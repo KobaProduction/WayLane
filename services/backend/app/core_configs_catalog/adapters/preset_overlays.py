@@ -9,6 +9,7 @@ from copy import deepcopy
 from typing import Any
 
 from app.composable_presets.domain import CompositionError, merge_documents
+from app.composable_presets.domain.semantics import PORTABLE_REALITY
 from app.core_configs_catalog.domain.owner_pointer import (
     NativePointerError,
     compatible_tls_pair_target,
@@ -245,6 +246,19 @@ def _assert_same_tls_target(old: dict, new: dict) -> None:
         raise CompositionError("Protected TLS certificate target was modified")
 
 
+def _reality_access_change(binding: dict, old: Any, new: Any) -> bool:
+    """A REALITY material preset owns the target, excluding the VLESS access mode."""
+    if binding.get("block_kind") != PORTABLE_REALITY or binding["insertion_mode"] != "merge":
+        return False
+    if not isinstance(old, dict) or not isinstance(old.get("protocol"), dict):
+        return False
+    leaf = old["protocol"]
+    if leaf.get("type") != "vless" or "user_id" not in leaf:
+        return False
+    managed = {key: value for key, value in leaf.items() if key != "user_id"}
+    return new == {**old, "protocol": {**managed, "managed_users": True}}
+
+
 def _assert_same_binding(original: list[dict], updated: list[dict], binding: dict, pointer: str) -> None:
     if target_identity(original, pointer) != target_identity(updated, pointer):
         raise CompositionError("Protected preset entry moved or changed")
@@ -252,7 +266,7 @@ def _assert_same_binding(original: list[dict], updated: list[dict], binding: dic
     new = _get_pointer_value(updated, pointer)
     if _tls_pair_overlay(binding, original, updated, pointer) and isinstance(old, dict) and isinstance(new, dict):
         _assert_same_tls_target(old, new)
-    elif old != new or type(old) is not type(new):
+    elif (old != new or type(old) is not type(new)) and not _reality_access_change(binding, old, new):
         raise CompositionError("Protected preset field was modified")
     if _owned_collection_identity(original, pointer) != _owned_collection_identity(updated, pointer):
         raise CompositionError("Protected preset hop or peer moved")

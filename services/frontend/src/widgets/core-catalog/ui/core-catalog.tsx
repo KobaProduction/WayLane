@@ -11,8 +11,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle } from 'lucide-react'
 import BlazeCoreSavedCatalog from './blazecore-saved-catalog'
 import LegacyCoreCatalog from './legacy-core-catalog'
-import { CORE_CONFIGURATIONS_PATH, configurationCatalogState, isSavedBlazeCoreId, numericCoreEngine } from '@/entities/core-config'
+import { invalidateConfigurations, CORE_CONFIGURATIONS_PATH, configurationCatalogState, isSavedBlazeCoreId, numericCoreEngine } from '@/entities/core-config'
 import { VpnLibrary } from './vpn-library'
+import { ConfigurationArchive } from './configuration-archive'
 import { catalogEngine, type CatalogEngine } from '../model/catalog-engines'
 import { Button } from '@/shared/ui/button'
 import { useAdmin } from '@/entities/administrator'
@@ -22,11 +23,6 @@ import { translateHtml } from '@/shared/lib/html-translation'
 type Translate = ReturnType<typeof useTranslation>['t']
 type Cache = ReturnType<typeof useQueryClient>
 type CoreTarget = { name: string; id: number }
-
-function invalidateCoreCatalog(cache: Cache) {
-  void cache.invalidateQueries({ queryKey: ['/api/cores'] })
-  void cache.invalidateQueries({ queryKey: ['/api/cores/simple'] })
-}
 
 function useCatalogDuplication(cores: CoreResponse[], canDuplicate: boolean) {
   const operation = useCreateCoreConfig()
@@ -38,7 +34,7 @@ function useCatalogDuplication(cores: CoreResponse[], canDuplicate: boolean) {
     if (!core) { toast.error(t('settings.cores.coreNotFound')); return }
     const { id: _sourceId, ...source } = core
     operation.mutate({ data: { ...source, name: core.name + ' (Copy)' } }, {
-      onSuccess: () => { toast.success(t('settings.cores.duplicateSuccess', { name: core.name })); invalidateCoreCatalog(cache) },
+      onSuccess: () => { toast.success(t('settings.cores.duplicateSuccess', { name: core.name })); void invalidateConfigurations(cache) },
       onError: error => { toast.error(error.message || t('settings.cores.duplicateFailed', { name: core.name })) },
     })
   }, [cores, canDuplicate, operation, cache, t])
@@ -58,7 +54,7 @@ function requestDeleteCore(target: CoreTarget, operation: ReturnType<typeof useD
     onSuccess: () => {
       toast.success(t('settings.cores.deleteSuccess', { name }))
       close()
-      invalidateCoreCatalog(cache)
+      void invalidateConfigurations(cache)
     },
     onError: error => {
       toast.error(deletionError(error, t('settings.cores.deleteFailed', { name })))
@@ -152,6 +148,7 @@ export default function CoresIndexPage() {
   const engine = catalogEngine(hint)
   const redirect = catalogRedirect(engine, params)
   if (redirect) return <Navigate to={redirect} replace />
+  if (!hint && params.get('archive') === '1') return <ConfigurationArchive />
   if (!hint) return <VpnLibrary />
   return <div className="flex flex-col gap-3 px-4">
     <Button asChild size="sm" variant="link" className="self-start px-0">

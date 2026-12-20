@@ -55,7 +55,6 @@ assert profile.read_saved is resources.editor_core_json
 assert profile.hydrate_saved is resources.node_facing_editor_core_json
 assert isinstance(agent, adapter.SQLAgentExchange)
 assert agent.hydrate_desired is resources.materialize_node_xray_config
-assert agent.read_certificates is resources.agent_tls_material
 """
     subprocess.run([sys.executable, "-c", command, CONTROL_ADAPTER, CONTROL_ROUTER, first], cwd=BACKEND,
                    capture_output=True, check=True, timeout=IMPORT_TIMEOUT)
@@ -87,7 +86,6 @@ session = control.AgentBinarySession("fixture", "synthetic-only")
 exchange = session._xray_exchange(None)
 assert session._xray_exchange is backend.sql_agent_exchange
 assert exchange.hydrate_desired is backend.materialize_node_xray_config
-assert exchange.read_certificates is backend.agent_tls_material
 if first == "app.node_binary_transport.adapters":
     assert "app.routers" not in sys.modules
 router = import_module("app.routers.node_control_ws")

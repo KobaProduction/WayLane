@@ -16,10 +16,11 @@ from app.composable_presets.adapters import block_impact
 from app.db.base import Base
 from app.db.composable_presets import composable_preset_blocks
 from app.db.models import node_agent_xray_desired
-from app.db.tls import agent_tls_bindings, tls_presets
+from app.db.tls import tls_presets
 from app.routers import tls_presets as routes
 from app.routers.node_registry import create_classic_node
 from app.tls_material.adapters.vault import decrypt_private_key
+from app.tls_material.adapters.xray import validate_references
 from app.tls_material.domain import token_digest
 from app.tls_preset_management.adapters import SqlPresetStore
 from app.tls_preset_management.application import TlsPresetManagement
@@ -29,14 +30,14 @@ from app.tls_preset_management.domain import (
     PresetControlState,
     ProtectedCertificate,
 )
-from app.xray_resources.adapters import SQLCertificateBindings
 from app.xray_tls_refresh.domain import Dispatch
 from tests.test_tls_presets import make_pair
+from tests.tls_config_fixture import tls_config
 
 NOW = datetime(2030, 1, 1, tzinfo=UTC)
 MATERIAL = CertificateMaterial("synthetic-public", "synthetic-private")
 CERTIFICATE = ProtectedCertificate("synthetic-public", "synthetic-encrypted", "digest", "CN=fake", NOW)
-PRESET = "fixture"
+PRESET = "27e2bb8b-c7b3-452b-abb2-33232d787aca"
 
 
 class FakePorts:
@@ -44,9 +45,8 @@ class FakePorts:
         self.events = []
         self.state = PresetControlState(7, "synthetic-digest")
         self.cas_succeeds = True
-        self.classic = False
+        self.xray = False
         self.blocks = 0
-        self.agents = False
         self.blazecore = False
 
     async def control_state(self, preset_id):
@@ -94,13 +94,9 @@ class FakePorts:
     async def store_webhook_digest(self, preset_id, digest):
         self.events.append(("digest", preset_id, digest))
 
-    async def has_classic_bindings(self, preset_id):
-        self.events.append(("classic", preset_id))
-        return self.classic
-
-    async def has_agent_bindings(self, preset_id):
-        self.events.append(("agent_binding", preset_id))
-        return self.agents
+    async def has_xray_references(self, preset_id):
+        self.events.append(("xray", preset_id))
+        return self.xray
 
     async def has_blazecore_profiles(self, preset_id):
         self.events.append(("blaze", preset_id))
@@ -179,10 +175,9 @@ async def test_webhook_cas_uses_the_single_authorized_state_and_token_roll_store
 @pytest.mark.parametrize(
     ("dependency", "events", "reason"),
     [
-        ("classic", ["lock", "classic"], "Unbind nodes"),
-        ("blocks", ["lock", "classic", "impact"], "Remove dependent protected TLS blocks"),
-        ("agents", ["lock", "classic", "impact", "agent_binding"], "Unbind autonomous Agents"),
-        ("blazecore", ["lock", "classic", "impact", "agent_binding", "blaze"], "Unbind BlazeCore profiles"),
+        ("xray", ["lock", "xray"], "Remove this TLS certificate"),
+        ("blocks", ["lock", "xray", "impact"], "Remove dependent protected TLS blocks"),
+        ("blazecore", ["lock", "xray", "impact", "blaze"], "Remove this TLS certificate from deployed BlazeCore"),
     ],
 )
 async def test_delete_stops_at_first_live_dependency(dependency, events, reason):
@@ -230,7 +225,6 @@ async def test_local_routes_replace_protected_key_and_expire_old_webhook_token(c
     rotated = await routes.webhook_certificate_update(preset_id, body, f"Bearer {rolled['token']}", db=db)
     assert rotated == {
         "revision": 2, "agent_count": 0, "bound_agent_count": 0, "deferred_agent_count": 0, "dependent_block_count": 0,
-        "dependent_blocks_runtime_state": "not_queued",
     }
     stored = (await db.execute(select(tls_presets))).mappings().one()
     assert stored["certificate_pem"] == second_cert
@@ -279,16 +273,12 @@ async def test_rotation_keeps_stopped_agent_and_existing_config_untouched(certif
     agents = {
         status: (await create_classic_node(db=db))["node_uuid"] for status in ("running", "stopped")
     }
-    config = {"inbounds": [{"tag": "synthetic"}], "outbounds": []}
+    config = tls_config(preset["id"])
     for status, node in agents.items():
         await db.execute(insert(node_agent_xray_desired).values(
             node_uuid=node, generation=2, applied_generation=2, action="deploy", image_version="local-fixture",
             runtime_status=status, config=config, updated_at=NOW,
         ))
-        await db.execute(insert(agent_tls_bindings).values(node_uuid=node, inbound_tag="a", preset_id=preset["id"]))
-    await db.execute(insert(agent_tls_bindings).values(
-        node_uuid=agents["running"], inbound_tag="b", preset_id=preset["id"],
-    ))
     await db.commit()
 
     outcome = await routes.rotate_certificate(
@@ -358,6 +348,10 @@ class LockTrace:
     async def execute(self, statement):
         self.statements.append(str(statement.compile(dialect=postgresql.dialect())))
 
+    async def scalars(self, statement):
+        await self.execute(statement)
+        return [PRESET]
+
     async def scalar(self, statement):
         await self.execute(statement)
         return PRESET
@@ -369,5 +363,5 @@ async def test_postgresql_locks_acme_reference_before_parent_and_shares_inbound_
     assert await SqlPresetStore(trace).lock_for_delete(PRESET)
     assert "acme_orders" in trace.statements[0] and trace.statements[0].endswith("FOR UPDATE")
     assert "tls_presets" in trace.statements[1] and trace.statements[1].endswith("FOR UPDATE")
-    assert await SQLCertificateBindings(trace).has_preset(PRESET)
-    assert trace.statements[2].endswith("FOR KEY SHARE")
+    await validate_references(trace, tls_config(PRESET))
+    assert trace.statements[2].endswith("FOR SHARE")

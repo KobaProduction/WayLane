@@ -10,12 +10,13 @@ from app.blazecore_apply.adapters import BackendProfiles
 from app.blazecore_apply.domain import ApplyConflict, RevisionKey
 from app.core_configs_catalog.adapters import apply_plan
 from app.core_configs_catalog.adapters.editor import confirm_saved_assignment
+from app.core_configs_catalog.adapters.xray_protection import wire_document
 from app.db.models import node_agent_blazecore_profiles as profiles
 from app.xray_admission_projection.adapters import managed_inbound_tags
 from app.xray_admission_projection.domain import validate_managed_inbound_baseline
 from app.xray_control.adapters import SQLControlState, SQLProfileGuard
 from app.xray_control.domain import Deploy, deploy_queue
-from app.xray_resources.adapters import agent_tls_material, editor_core_json, node_facing_editor_core_json
+from app.xray_resources.adapters import editor_core_json, node_facing_editor_core_json
 
 from .node_commands import Conflict
 
@@ -65,6 +66,8 @@ async def preflight(db, node, engine, request):
         return
     if engine == "xray":
         config = (await _xray(db, node, selection, request["version"])).public_config
+        if selection["revision"]:
+            config = await wire_document(db, node, config)
     else:
         config = await _blaze(db, node, selection)
     digest = fingerprint({**config, "revision": 0} if engine == "blazecore" else config)
@@ -80,7 +83,7 @@ async def wire_candidate(db, node, engine, request):
     selection = request["config"]
     if not selection["revision"]:
         config = await node_facing_editor_core_json(db, int(selection["id"]), config)
-    return {"config": config, "tls_certificates": await agent_tls_material(db, node)}
+    return {"config": config}
 
 
 def preserved_tags(request):
@@ -103,7 +106,10 @@ async def verify_tags(db, node, request, config):
 
 async def apply_xray(db, node, request, generation):
     profile = await _xray(db, node, request["config"], request["version"])
-    if fingerprint(profile.public_config) != request["fingerprint"]:
+    config = profile.public_config
+    if request["config"]["revision"]:
+        config = await wire_document(db, node, config)
+    if fingerprint(config) != request["fingerprint"]:
         raise Conflict("configuration_changed")
     await verify_tags(db, node, request, profile.public_config)
     state = SQLControlState(db)

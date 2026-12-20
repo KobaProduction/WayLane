@@ -5,13 +5,12 @@ import { readFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
 import { openFixtureServer } from './fsd-visual-parity.mjs'
 
-const custom = { id: 11, name: 'Synthetic operator', is_owner: false, permissions: {}, access: { allowed_group_ids: [7], allowed_template_ids: [23] } }
+const custom = { id: 11, name: 'Synthetic operator', is_owner: false, permissions: {}, access: { allowed_group_ids: [7] } }
 const ownerRole = { id: 1, name: 'owner-fixture', is_owner: true, permissions: {} }
 const owner = { id: 1, username: 'operator-ux-fixture', status: 'active', role: ownerRole }
 const nav = '/admin-roles'
 const other = '/settings/theme'
 const group = { id: 7, name: 'Synthetic group' }
-const template = { id: 23, name: 'Synthetic allowed template' }
 
 async function fixture(browser, origin, { language = 'en', view = 'list', failGroups = false } = {}) {
   const page = await browser.newPage({ locale: language, serviceWorkers: 'block',
@@ -39,7 +38,6 @@ async function fixture(browser, origin, { language = 'en', view = 'list', failGr
         '/api/admin': owner, '/api/admin-roles': { total: 2, roles: [current, ownerRole] },
         '/api/admin-roles/simple': { roles: [current, ownerRole] },
         '/api/groups': { groups: [group], total: 1 },
-        '/api/subscription_templates/simple': { templates: [template], total: 1 },
       }
       return route.fulfill({ json: data[pathname] ?? {}, headers: { etag: '"role-ux-fixture"' } })
     }
@@ -131,7 +129,6 @@ async function queryFailureAndSave(f) {
   await retry.waitFor()
   await edit.getByText('#7', { exact: true }).waitFor()
   assert.equal(await edit.getByRole('button', { name: labels.adminRoles.allowedGroups, exact: true }).count(), 0)
-  await edit.getByRole('button', { name: labels.adminRoles.allowedTemplates, exact: true }).waitFor()
   f.permitGroupReads()
   await retry.focus()
   await retry.press('Enter')
@@ -167,7 +164,7 @@ async function queryFailureAndSave(f) {
   assert.equal(writes.length, 2)
   for (const request of writes) {
     assert.deepEqual([request.method, request.path, request.data.name], ['PUT', '/api/admin-role/11', 'Synthetic role update'])
-    assert.deepEqual(request.data.access, { require_template: false, allowed_group_ids: [7], allowed_template_ids: [23] })
+    assert.deepEqual(request.data.access, { allowed_group_ids: [7] })
   }
 }
 

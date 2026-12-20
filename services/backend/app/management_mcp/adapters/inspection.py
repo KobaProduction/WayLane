@@ -40,7 +40,7 @@ from app.management_mcp.domain.inspection import (
     SubscriptionStatus,
     SubscriptionView,
 )
-from app.subscription.adapters.entitlement_config import entitlement_allows_access
+from app.subscription.domain.entitlement import entitlement_allows_access
 from app.subscription.domain.public_access import commercial_denial, technical_denial
 from app.tls_material.domain import TlsPresetError
 from app.xray_resources.domain import validate_editor_core
@@ -74,7 +74,7 @@ def _admission_outcome(row: Subscription) -> AdmissionOutcome:
     if technical:
         return cast(AdmissionOutcome, technical.value)
     if entitlement_allows_access(
-        row.entitlement, entitlement_revision=row.entitlement_revision, policy_revision=row.policy_revision,
+        row.entitlement, payment_required=row.payment_required, entitlement_revision=row.entitlement_revision, policy_revision=row.policy_revision,
     ):
         return "local_gates_allow"
     return cast(AdmissionOutcome, commercial_denial(row.entitlement).value)
@@ -165,7 +165,7 @@ class SqlInspection:
 
     async def admission(self, subscription_uuid: UUID) -> SubscriptionAdmission | None:
         stmt = select(Subscription).options(load_only(
-            Subscription.uuid, Subscription.entitlement, Subscription.entitlement_revision, Subscription.policy_revision,
+            Subscription.uuid, Subscription.payment_required, Subscription.entitlement, Subscription.entitlement_revision, Subscription.policy_revision,
             Subscription.status, Subscription._expire, Subscription.data_limit, Subscription.used_traffic, raiseload=True,
         )).where(Subscription.uuid == subscription_uuid)
         row = await self.db.scalar(stmt)

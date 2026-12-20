@@ -4,6 +4,8 @@ import json
 from dataclasses import dataclass
 from hashlib import sha256
 
+from .webhook_policy import validate_destination
+
 
 class SubscriptionAccessConflict(Exception):
     """The submitted revision is stale."""
@@ -72,4 +74,18 @@ def check_delivery_requirements(targets: tuple[WebhookTarget, ...], *, signing_r
         if target.enabled and not target.url:
             raise InvalidAccessConfiguration(target.missing_message)
     if any(target.enabled for target in targets) and not signing_ready:
-        raise InvalidAccessConfiguration("The shared WayLane webhook signing secret is not configured")
+        raise InvalidAccessConfiguration("Configure a signing secret for this administrator")
+
+
+def validate_owner_change(
+    document: dict, previous: dict, *, signing_ready: bool, private_allowed: bool, local_test: bool,
+) -> bool:
+    """Return whether pending device events must be detached from the previous destination."""
+    targets = webhook_targets(document)
+    check_delivery_requirements(targets, signing_ready=signing_ready)
+    for target, old in zip(targets, webhook_targets(previous), strict=True):
+        if target.private and not private_allowed and not (old.private and old.url == target.url):
+            raise InvalidAccessConfiguration("Only the panel owner can approve private webhook destinations")
+        if target.url:
+            validate_destination(target.url, private_approved=target.private, local_test=local_test)
+    return document["device_events"] != previous["device_events"]

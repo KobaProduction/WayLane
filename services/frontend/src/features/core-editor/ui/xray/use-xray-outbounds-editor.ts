@@ -6,7 +6,6 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { createDefaultOutbound, generateXrayOutboundFromUri, getOutboundFieldVisibility, getOutboundFormCapabilities, type Outbound } from '@waylane/xray-config-kit'
 import { useCoreEditorStore } from '../../model/core-editor-store'
-import { useSectionHeaderAddPulseEffect, type SectionHeaderAddPulse } from '../../model/use-section-header-add-pulse'
 import { useXrayPersistModifyGuard } from '../../model/use-xray-persist-modify-guard'
 import { profileDuplicateTagMessage, profileTagHasDuplicateUsage } from '../../lib/profile-tag-uniqueness'
 import { remapIndexAfterArrayMove } from '../../lib/remap-index-after-move'
@@ -25,11 +24,6 @@ import { replaceOutbound, removeOutbound, updateOutbounds } from './outbound-pro
 type DialogMode = 'add' | 'edit'
 export type OutboundDialogTab = 'form' | 'json'
 type LatencyTestScope = { mode: 'single'; outboundTag: string } | { mode: 'all' }
-
-export interface XrayOutboundsSectionProps {
-  headerAddPulse?: SectionHeaderAddPulse
-  headerAddEpoch?: number
-}
 
 function useOutboundNavigation() {
   const [outboundDialogTab, setOutboundDialogTab] = useState<OutboundDialogTab>('form')
@@ -346,16 +340,15 @@ function useOutboundActions(context: OutboundContext) {
   }
 }
 
-export function useXrayOutboundsEditor({ headerAddPulse, headerAddEpoch }: XrayOutboundsSectionProps) {
+export function useXrayOutboundsEditor() {
   const { t } = useTranslation()
   const state = useOutboundPanelState()
   const invalid = useUnparsedStreamFields()
   const catalog = useOutboundCatalog()
   const detail = useOutboundDetail(catalog, state)
   useOutboundDefaults(catalog, state, detail)
-  useSectionHeaderAddPulseEffect(headerAddPulse, headerAddEpoch, 'outbounds', () => beginAddOutbound(catalog, state))
   const actions = useOutboundActions({ state, catalog, detail, invalid, t })
-  return { ...state, ...catalog, ...detail, ...invalid, ...actions, t }
+  return { ...state, ...catalog, ...detail, ...invalid, ...actions, t, add: () => beginAddOutbound(catalog, state) }
 }
 
 export type XrayOutboundsEditor = ReturnType<typeof useXrayOutboundsEditor>

@@ -211,10 +211,33 @@ export function Responses({
   )
 }
 
+function LegacyLinkNotice() {
+  const { policy, update, catalog } = useAccessEditor()
+  const { t, i18n } = useTranslation()
+  const [lang, setLang] = useState<PolicyLanguage>(POLICY_LANGUAGES.find(l => i18n.language.startsWith(l)) ?? 'en')
+  function change(text: string) {
+    const messages = { ...policy.legacy_link, [lang]: text }
+    if (!text.trim()) delete messages[lang]
+    update({ ...policy, legacy_link: messages })
+  }
+  return <div className="min-w-0 space-y-3 text-sm">
+    <h3 className="font-medium">{t('subscriptionResponsePolicy.ui.reason.legacy_link')}</h3>
+    <p className="text-muted-foreground">{t('subscriptionLinks.noticeHint')}</p>
+    <select className={selectClass} value={lang} aria-label={t('accessEditor.language')} onChange={event => setLang(event.target.value as PolicyLanguage)}>
+      {POLICY_LANGUAGES.map(id => <option key={id} value={id}>{LANGUAGE_LABELS[id]}</option>)}
+    </select>
+    <Textarea maxLength={200} rows={4} dir={lang === 'fa' ? 'rtl' : 'ltr'} value={policy.legacy_link?.[lang] ?? ''}
+      aria-label={t('subscriptionResponsePolicy.ui.reason.legacy_link')}
+      placeholder={catalog.legacy_link?.[lang]?.text ?? ''} onChange={event => change(event.target.value)} />
+    <Button type="button" variant="outline" size="sm" onClick={() => change('')}>{t('accessEditor.reset')}</Button>
+  </div>
+}
+
 export default function Presets() {
   const { policy, update, clients } = useAccessEditor()
   const { keys, label, t, reason } = useLabels()
   const [selected, select] = useState<string>('device_limit')
+  const migration = selected === 'legacy_link'
   const key = keys.includes(selected) ? selected : 'device_limit'
   const item = policy.presets?.[key] ?? { name: label(key), base: key as PolicyReason, translations: {} }
   const save = (id: string, value: typeof item) => update({ ...policy, presets: { ...policy.presets, [id]: value } })
@@ -234,13 +257,16 @@ export default function Presets() {
         <Button type="button" variant="outline" onClick={() => copy(true)}>
           + {t('accessEditor.new')}
         </Button>
+        <Button type="button" className="h-auto justify-start text-start whitespace-normal" variant={migration ? 'secondary' : 'ghost'} onClick={() => select('legacy_link')}>
+          {reason('legacy_link')}
+        </Button>
         {keys.map(id => (
-          <Button type="button" className="h-auto justify-start text-start break-words whitespace-normal" variant={id === key ? 'secondary' : 'ghost'} key={id} onClick={() => select(id)}>
+          <Button type="button" className="h-auto justify-start text-start break-words whitespace-normal" variant={!migration && id === key ? 'secondary' : 'ghost'} key={id} onClick={() => select(id)}>
             {label(id)}
           </Button>
         ))}
       </div>
-      <div className="min-w-0 space-y-4">
+      {migration ? <LegacyLinkNotice /> : <div className="min-w-0 space-y-4">
         <div className="flex flex-wrap items-end gap-2">
           <label className="min-w-0 flex-1 text-sm">
             {t('subscriptionResponsePolicy.ui.name')}
@@ -264,7 +290,7 @@ export default function Presets() {
         <p className="text-muted-foreground text-sm break-all">
           {t('accessEditor.used')} · {references.join(', ') || '—'}
         </p>
-      </div>
+      </div>}
     </section>
   )
 }

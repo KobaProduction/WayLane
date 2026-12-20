@@ -1,8 +1,9 @@
-"""Compile the shared, credential-free portion of the editor document for Xray."""
+"""Project the shared document for Xray. Never fall back to direct for unsupported routing."""
 
 import re
+from dataclasses import dataclass, field
 
-from . import managed_xhttp_entry
+from .xray_listeners import xray_listener
 
 _DIRECT = {"protocol": {"type": "direct"}}
 _ANY = {"any_destination": True}
@@ -15,12 +16,10 @@ def _tag(value: str) -> str:
     return value
 
 
-def _destination(rules: list, direct: set[str]) -> str:
-    if rules == [{"action": "block", "conditions": _ANY}]:
+def _destination(rule: dict, direct: set[str]) -> str:
+    if rule == {"action": "block", "conditions": _ANY}:
         return "block"
-    if not isinstance(rules, list) or len(rules) != 1:
-        raise ValueError("Unsupported routing policy")
-    rule = dict(rules[0])
+    rule = dict(rule)
     target = rule.pop("client_chain", "direct")
     if rule != {"action": "allow", "conditions": _ANY}:
         raise ValueError("Unsupported routing conditions")
@@ -31,49 +30,90 @@ def _destination(rules: list, direct: set[str]) -> str:
     raise ValueError("Unsupported outbound")
 
 
-def _listener(entry: dict) -> dict:
-    name = _tag(entry["name"])
-    host, _, raw_port = entry["address"].rpartition(":")
-    port = int(raw_port)
-    path = entry["protocol"]["path"]
-    expected = managed_xhttp_entry(name, host, port, path)
-    expected.pop("rules")
-    if entry != expected or entry["protocol"]["protocol"]["managed_users"] is not True:
-        raise ValueError("Unsupported inbound")
-    return {
-        "tag": name, "listen": host, "port": port, "protocol": "vless",
-        "settings": {"decryption": "none", "clients": []},
-        "streamSettings": {"network": "xhttp", "security": "none",
-                           "xhttpSettings": {"mode": "packet-up", "path": path}},
-    }
+_INVALID = (ValueError, KeyError, TypeError, AttributeError, IndexError)
 
 
-def _outbounds(entries: list[dict]) -> set[str]:
+@dataclass(frozen=True)
+class XrayProjection:
+    config: dict | None = field(repr=False)
+    warnings: tuple[dict[str, str], ...] = ()
+
+
+def _route(tag: str, rule: dict, direct: set[str], network: str, *, last: bool) -> dict:
+    item = dict(rule)
+    conditions = item.pop("conditions")
+    result = {"type": "field", "network": network, "inboundTag": [tag]}
+    if not last:
+        domains = conditions["domain"]
+        if set(conditions) != {"domain"} or not isinstance(domains, list) or not domains:
+            raise ValueError("Unsupported routing conditions")
+        result["domain"] = ["full:" + domain for domain in domains]
+    elif conditions != _ANY:
+        raise ValueError("Missing fallback")
+    result["outboundTag"] = _destination({**item, "conditions": _ANY}, direct)
+    return result
+
+
+def _routes(entry: dict, inbound: dict, direct: set[str]) -> list[dict]:
+    network = "tcp" if inbound.get("streamSettings", {}).get("network") == "xhttp" else "tcp,udp"
+    rules = entry.get("rules", [{"conditions": _ANY, "action": "allow"}])
+    if inbound["protocol"] == "wireguard":
+        rules = [{"conditions": _ANY, "action": "allow"}]
+    if not isinstance(rules, list) or not rules:
+        raise ValueError("Empty policy")
+    return [_route(inbound["tag"], rule, direct, network, last=i == len(rules) - 1)
+            for i, rule in enumerate(rules)]
+
+
+def _outbounds(entries: list[dict], warnings: list[dict]) -> set[str]:
     names = {"direct"}
     for entry in entries:
         if "client_group" not in entry:
             continue
-        name = _tag(entry["client_group"])
-        if entry != {"client_group": name, "client_chain": _DIRECT} or name == "block":
-            raise ValueError("Unsupported outbound")
-        names.add(name)
+        name = entry["client_group"]
+        if not isinstance(name, str) or not _TAG.fullmatch(name):
+            warnings.append({"code": "outbound", "name": name if isinstance(name, str) else ""})
+            continue
+        if set(entry) == {"client_group", "client_chain"} and entry["client_chain"] in (_DIRECT, "direct") and name != "block":
+            names.add(name)
+        else:
+            names.discard(name)
+            warnings.append({"code": "outbound", "name": name})
     return names
 
 
-def compile_xray(entries: list[dict], *, limit: int) -> dict:
-    """Reject the entire document if an option cannot be represented without loss."""
-    direct = _outbounds(entries)
+def _append(entry, direct, certificates, inbounds, routes, warnings):
+    name = entry["name"] if isinstance(entry["name"], str) else ""
+    try:
+        listener = xray_listener(entry, _tag(name), certificates.get(name))
+    except _INVALID:
+        warnings.append({"code": "inbound", "name": name})
+        return
+    try:
+        rules = _routes(entry, listener, direct)
+    except _INVALID:
+        warnings.append({"code": "routing", "name": name})
+        return
+    if "amnezia" in entry["protocol"]:
+        warnings.append({"code": "amnezia", "name": name})
+    inbounds.append(listener)
+    routes.extend(rules)
+
+
+def project_xray(entries: list[dict], *, limit: int, certificates: dict[str, str] | None = None) -> XrayProjection:
+    warnings = []
+    direct = _outbounds(entries, warnings)
     inbounds, routes = [], []
-    for item in entries:
-        if "client_group" in item:
-            continue
-        entry = dict(item)
-        target = _destination(entry.pop("rules"), direct) if "rules" in entry else "direct"
-        listener = _listener(entry)
-        inbounds.append(listener)
-        routes.append({"type": "field", "network": "tcp", "inboundTag": [listener["tag"]], "outboundTag": target})
-    if not 1 <= len(inbounds) <= limit or len({item["tag"] for item in inbounds}) != len(inbounds):
+    for entry in entries:
+        if "name" in entry:
+            _append(entry, direct, certificates or {}, inbounds, routes, warnings)
+        elif "client_group" not in entry:
+            warnings.append({"code": "settings", "name": ""})
+    if not inbounds:
+        return XrayProjection(None, tuple(warnings))
+    if len(inbounds) > limit or len({item["tag"] for item in inbounds}) != len(inbounds):
         raise ValueError("Invalid number of listeners")
     outbounds = [{"tag": "block", "protocol": "blackhole"}]
     outbounds.extend({"tag": name, "protocol": "freedom"} for name in sorted(direct))
-    return {"inbounds": inbounds, "outbounds": outbounds, "routing": {"rules": routes}}
+    config = {"inbounds": inbounds, "outbounds": outbounds, "routing": {"rules": routes}}
+    return XrayProjection(config, tuple(warnings))

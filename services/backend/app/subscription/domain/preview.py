@@ -17,12 +17,19 @@ class PreviewFacts:
     device_count: int
 
 
-def preview_reason(facts: PreviewFacts, policy: DevicePolicy | None) -> str | None:
-    reason = facts.reason
+def _commercial_outcome(facts: PreviewFacts) -> str:
+    reason = "allowed" if facts.reason == "legacy_link" else facts.reason
+    if facts.reason == "legacy_link" and facts.webhook in {"deny", "timeout", "unavailable"}:
+        reason = "commercial_denied"
     if reason in ("commercial_denied", "payment_required") and facts.commercial_enabled:
         reason = {"allow": "allowed", "timeout": "webhook_timeout", "unavailable": "service_unavailable"}.get(
             facts.webhook, reason
         )
+    return reason
+
+
+def preview_reason(facts: PreviewFacts, policy: DevicePolicy | None) -> str | None:
+    reason = _commercial_outcome(facts)
     if reason not in ("allowed", "hwid_required", "device_limit", "client_blocked", "unsupported_client"):
         return reason
     if facts.delivery_rejection:

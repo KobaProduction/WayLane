@@ -321,6 +321,7 @@ class NativeEgressEndpointInput(BaseModel):
 
 
 class NativeRealityUpdateInput(BaseModel):
+    managed_users: bool = False
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(strict=True, ge=1)
     bind_host: str = Field(min_length=7, max_length=45)
@@ -333,7 +334,7 @@ class NativeRealityCreateInput(NativeRealityUpdateInput):
     destination: str = Field(min_length=6, max_length=260)
     private_key: str = Field(min_length=43, max_length=43)
     short_id: str = Field(min_length=2, max_length=16)
-    vless_user_id: UUID
+    vless_user_id: UUID | None = None
 
 
 class EditorPresetBindingAttach(PresetBindingAttachFields):
@@ -690,12 +691,14 @@ class EditorRealityCreate(BaseModel):
     destination: str = Field(min_length=6, max_length=260)
     private_key: str = Field(min_length=43, max_length=43)
     short_id: str = Field(min_length=2, max_length=16)
-    vless_user_id: UUID
+    vless_user_id: UUID | None = None
+    managed_users: bool = False
 
 
 class EditorRealityUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     operation: Literal["reality_update"]
+    managed_users: bool = False
     name: str = Field(min_length=1, max_length=128)
     bind_host: str = Field(min_length=7, max_length=45)
     port: int = Field(strict=True, ge=1024, le=65535)
@@ -1336,7 +1339,7 @@ async def patch_saved_reality_listener(
     try:
         return await native_fields.patch_saved_reality_listener(
             db, str(config_id), body.expected_revision, entry_name,
-            body.bind_host, body.port,
+            body.bind_host, body.port, managed_users=body.managed_users,
         )
     except application.SavedConfigurationError as exc:
         raise HTTPException(409, str(exc)) from exc

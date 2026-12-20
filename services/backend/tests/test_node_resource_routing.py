@@ -1,5 +1,6 @@
 """Use the existing saved Xray Core Editor routing for autonomous Agents."""
 import asyncio
+import json
 from uuid import UUID
 
 import pytest
@@ -9,9 +10,15 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.db.base import Base
 from app.db.models import CoreConfig, CoreType
 from app.routers.node_registry import (
-    EditorRoutingInput, XrayDesiredInput, XrayReport,
-    agent_xray_desired, agent_xray_report, create_classic_node,
-    get_desired_xray, set_desired_xray, sync_editor_routing,
+    EditorRoutingInput,
+    XrayDesiredInput,
+    XrayReport,
+    agent_xray_desired,
+    agent_xray_report,
+    create_classic_node,
+    get_desired_xray,
+    set_desired_xray,
+    sync_editor_routing,
 )
 from app.routers.node_xray_resources import replace_routing
 
@@ -69,17 +76,16 @@ def test_saved_routing_editor_reaches_private_agent_desired_state(tmp_path):
     asyncio.run(run())
 
 
-def test_tls_preset_agent_binding_keeps_key_out_of_admin_api(tmp_path, monkeypatch):
+def test_tls_preset_in_configuration_keeps_key_out_of_admin_api(tmp_path, monkeypatch):
     import uuid as uuidlib
     from datetime import UTC, datetime, timedelta
+
     from cryptography.fernet import Fernet
     from sqlalchemy import insert
+
     from app.db.tls import tls_presets
+    from app.routers.node_registry import revoke
     from app.tls_material.adapters.vault import encrypt_private_key
-    from app.routers.node_registry import (
-        AgentTLSBindingInput, bind_agent_tls, list_agent_tls_bindings,
-        revoke,
-    )
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
     async def run():
         engine=create_async_engine("sqlite+aiosqlite:///"+str(tmp_path/"qa-tls.db"))
@@ -91,13 +97,11 @@ def test_tls_preset_agent_binding_keeps_key_out_of_admin_api(tmp_path, monkeypat
                 agent=await create_classic_node(db=db, _=object())
                 uid=UUID(agent["node_uuid"])
                 config=qa_config()
+                config["inbounds"][0]["listen"] = "127.0.0.1"
                 config["inbounds"].append({
                     "tag":"qa-tls", "protocol":"vless", "port":18444,
                     "settings":{"decryption":"none","clients":[]},
                     "streamSettings":{"security":"tls","tlsSettings":{}}})
-                await set_desired_xray(uid,XrayDesiredInput(action="deploy",config=config),db=db,_=object())
-                await agent_xray_report(XrayReport(node_uuid=uid,generation=1,status="running"),
-                                        x_node_secret=agent["node_token"],db=db)
                 preset_id=str(uuidlib.uuid4())
                 secret="synthetic-private-key-for-data-flow-test"
                 # Direct insert is a persistence-layer fixture only:
@@ -108,16 +112,38 @@ def test_tls_preset_agent_binding_keeps_key_out_of_admin_api(tmp_path, monkeypat
                     fingerprint_sha256="a"*64,subject="CN=test.invalid",
                     not_after=datetime.now(UTC)+timedelta(days=1),revision=1))
                 await db.commit()
-                bound=await bind_agent_tls(uid,"qa-tls",AgentTLSBindingInput(
-                    preset_id=UUID(preset_id),expected_generation=1),db=db,_=object())
-                assert bound["generation"]==2
-                admin=await list_agent_tls_bindings(uid,db=db,_=object())
-                assert admin["bindings"][0]["preset_name"]=="unit-test-only"
-                assert secret not in str(admin)
+                config["inbounds"][-1]["streamSettings"]["tlsSettings"]["certificates"] = [
+                    {"waylaneTlsPresetId": preset_id},
+                ]
+                from app.routers.node_registry import EditorCoreDeployInput, deploy_editor_core
+
+                with pytest.raises(HTTPException) as raw:
+                    await set_desired_xray(uid, XrayDesiredInput(action="deploy", config=config), db=db, _=object())
+                assert raw.value.status_code in {400, 422}
+                await db.rollback()
+                core = CoreConfig(name="TLS", config=config, type=CoreType.xray)
+                from app.db.models import node_agent_registrations as registry
+
+                db.add(core)
+                await db.execute(registry.update().where(registry.c.node_uuid == str(uid)).values(
+                    capabilities=["xray.protobuf.binary"],
+                ))
+                await db.commit()
+                await deploy_editor_core(uid, EditorCoreDeployInput(core_id=core.id, expected_generation=0),
+                                         db=db, _=object(), __=object())
                 assert secret not in str(await get_desired_xray(uid,db=db,_=object()))
+                with pytest.raises(HTTPException) as old_node:
+                    await agent_xray_desired(uid, x_node_secret=agent["node_token"], db=db)
+                assert old_node.value.status_code == 409
+                await db.execute(registry.update().where(registry.c.node_uuid == str(uid)).values(
+                    capabilities=["xray.protobuf.binary", "xray.private-tls.v1"],
+                ))
+                await db.commit()
                 material=await agent_xray_desired(uid,x_node_secret=agent["node_token"],db=db)
-                assert material["tls_certificates"][0]["private_key"]==secret
-                assert secret not in str(material["config"])
+                assert "tls_certificates" not in material
+                pair = material["config"]["inbounds"][-1]["streamSettings"]["tlsSettings"]["certificates"][0]
+                assert pair == {"certificate": ["synthetic-public-cert"], "key": [secret]}
+                assert secret not in str(await get_desired_xray(uid,db=db,_=object()))
                 with pytest.raises(HTTPException) as denied:
                     await agent_xray_desired(uid,x_node_secret="wrong",db=db)
                 assert denied.value.status_code==401
@@ -130,76 +156,53 @@ def test_tls_preset_agent_binding_keeps_key_out_of_admin_api(tmp_path, monkeypat
     asyncio.run(run())
 
 
-def test_tls_preset_registry_targets_and_uuid_wss_delivery(tmp_path, monkeypatch):
-    """TLS UI finds only approved UUID Nodes; apply schedules WSS, never legacy RPC."""
-    from datetime import UTC, datetime, timedelta
-    from uuid import uuid4
-    from sqlalchemy import insert, update, select
-    from cryptography.fernet import Fernet
-    from app.db.models import node_agent_registrations, node_agent_xray_desired
-    from app.db.tls import tls_presets
-    from app.tls_material.adapters.vault import encrypt_private_key
-    from app.routers.node_registry import (
-        AgentTLSBindingInput, bind_agent_tls, list_agent_tls_targets,
-        apply_agent_tls_preset, revoke,
-    )
-    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
-    async def run():
-        engine = create_async_engine("sqlite+aiosqlite:///" + str(tmp_path / "tls-ui.db"))
-        async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
-        factory = async_sessionmaker(engine, expire_on_commit=False)
-        try:
-            async with factory() as db:
-                agent = await create_classic_node(db=db, _=object())
-                node_uuid = UUID(agent["node_uuid"])
-                config = qa_config()
-                config["inbounds"].append({
-                    "tag": "secure-inbound", "protocol": "vless", "port": 18444,
-                    "settings": {"clients": [], "decryption": "none"},
-                    "streamSettings": {"security": "tls", "tlsSettings": {}},
-                })
-                config["inbounds"][0]["settings"]["accounts"][0]["pass"] = "must-not-leak"
-                await set_desired_xray(node_uuid, XrayDesiredInput(action="deploy", config=config), db=db, _=object())
-                await agent_xray_report(XrayReport(node_uuid=node_uuid, generation=1, status="running"),
-                                        x_node_secret=agent["node_token"], db=db)
-                await db.execute(update(node_agent_registrations).where(
-                    node_agent_registrations.c.node_uuid == str(node_uuid)
-                ).values(capabilities=["xray.protobuf.binary"]))
-                preset_id = uuid4()
-                await db.execute(insert(tls_presets).values(
-                    id=str(preset_id), name="UI TLS", certificate_pem="synthetic-public-cert",
-                    encrypted_private_key=encrypt_private_key("never-return-private-key"),
-                    fingerprint_sha256="b" * 64, subject="CN=local.test",
-                    not_after=datetime.now(UTC) + timedelta(days=1), revision=1,
-                ))
-                await db.commit()
-                first = await list_agent_tls_targets(db=db, _=object())
-                assert first["targets"] == [{
-                    "node_uuid": str(node_uuid), "node_name": "node-" + str(node_uuid),
-                    "inbound_tag": "secure-inbound", "core_id": None,
-                    "generation": 1, "runtime_status": "running",
-                }]
-                assert first["bindings"] == []
-                assert "must-not-leak" not in repr(first)
-                assert "never-return-private-key" not in repr(first)
-                bound = await bind_agent_tls(node_uuid, "secure-inbound",
-                    AgentTLSBindingInput(preset_id=preset_id, expected_generation=1), db=db, _=object())
-                assert bound["status"] == "pending" and bound["generation"] == 2
-                second = await list_agent_tls_targets(db=db, _=object())
-                assert second["bindings"][0]["preset_id"] == str(preset_id)
-                assert second["bindings"][0]["node_uuid"] == str(node_uuid)
-                result = await apply_agent_tls_preset(preset_id, db=db, _=object())
-                assert result == {"nodes": [{"node_uuid": str(node_uuid), "status": "pending"}]}
-                state = (await db.execute(select(node_agent_xray_desired))).mappings().one()
-                assert state["generation"] == 3
-                assert state["runtime_status"] == "pending"
-                await revoke(node_uuid, db=db, _=object())
-                assert (await list_agent_tls_targets(db=db, _=object()))["targets"] == []
-                assert (await apply_agent_tls_preset(preset_id, db=db, _=object())) == {"nodes": []}
-                with pytest.raises(HTTPException) as missing:
-                    await apply_agent_tls_preset(uuid4(), db=db, _=object())
-                assert missing.value.status_code == 404
-        finally:
-            await engine.dispose()
-    asyncio.run(run())
+def test_node_registry_has_no_tls_assignment_routes():
+    from app.routers.node_registry import node_registry_router
+    assert not any("/tls" in getattr(route, "path", "") for route in node_registry_router.routes)
+
+
+@pytest.mark.asyncio
+async def test_xray_private_tls_requires_current_session_capability(monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    from app.node_binary_transport import adapters as binary
+    from app.xray_resources import adapters as resources
+
+    config = qa_config()
+    config["inbounds"][0]["streamSettings"] = {
+        "security": "tls", "tlsSettings": {"certificates": [{"key": ["synthetic"], "certificate": ["pair"]}]},
+    }
+    exchange = Mock(compose_config=AsyncMock(return_value=config))
+    session = binary.AgentBinarySession("test", "synthetic", xray_exchange=lambda _: exchange)
+    row = {
+        "generation": 1, "applied_generation": 0, "action": "deploy", "image_version": "26.10.21",
+        "region": None, "source_core_id": None, "config": config,
+    }
+    monkeypatch.setattr(resources, "materialize_node_xray_config", AsyncMock(return_value=config))
+    monkeypatch.setattr(binary, "managed_inbound_tags", AsyncMock(return_value=["qa-in"]))
+    monkeypatch.setattr(binary.switching, "add_candidate", AsyncMock(return_value=True))
+    assert not session._may_publish_xray(row, 1)
+    session._session_capabilities = {"xray.protobuf.binary", binary.core_commands.PREPARE}
+    prepare = {"operation": "prepare", "engine": "xray"}
+    with pytest.raises(ValueError, match="private Xray TLS"):
+        await session._prepare_xray_desired(None, row)
+    for action in ("enable", "sync_users"):
+        with pytest.raises(ValueError, match="private Xray TLS"):
+            await session._subscription_projection(None, row, action)
+    assert not await session._prepare_grant(None, prepare, {"config": config})
+    assert session.outgoing.empty()
+    session._session_capabilities.add("xray.private-tls.v1")
+    assert session._may_publish_xray({**row, "runtime_status": "pending"}, 1)
+    assert await session._prepare_grant(None, prepare, {"config": config})
+    assert (await session._prepare_xray_desired(None, row))["config"] == config
+
+
+def test_private_tls_detection_includes_inactive_inline_keys_and_pending_presets():
+    from app.tls_material.adapters.xray import supports_private_tls
+
+    for item in ({"key": ["private"]}, {"waylaneTlsPresetId": "fixture"}):
+        stream = {"tlsSettings": {"certificates": [item]}}
+        config = {"inbounds": [{"streamSettings": stream}]}
+        assert not supports_private_tls(config, set())
+        assert not supports_private_tls(json.dumps(config), set())
+    assert supports_private_tls(qa_config(), set())

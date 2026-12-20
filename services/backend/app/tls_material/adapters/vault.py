@@ -1,20 +1,16 @@
 """Read the configured Fernet vault at the private storage edge."""
 
-import os
-
 from cryptography.fernet import Fernet, InvalidToken
 
+from app.credential_material.adapters.deployment_key import deployment_vault
 from app.tls_material.domain import TlsPresetError
 
 
 def _vault() -> Fernet:
-    key = os.environ.get("WAYLANE_TLS_SECRET_KEY")
-    if not key:
-        raise TlsPresetError("WAYLANE_TLS_SECRET_KEY is not configured")
     try:
-        return Fernet(key.encode("ascii"))
-    except (ValueError, UnicodeEncodeError) as exc:
-        raise TlsPresetError("TLS encryption key must be a valid Fernet key") from exc
+        return deployment_vault()
+    except ValueError as exc:
+        raise TlsPresetError(str(exc)) from exc
 
 
 def encrypt_private_key(private_key: str) -> str:

@@ -66,6 +66,16 @@ export default defineConfig({
     react(),
     svgr(),
     {
+      name: 'waylane-locale-updates',
+      apply: 'serve',
+      handleHotUpdate({ file, server }) {
+        const locales = path.resolve(server.config.publicDir, 'statics/locales')
+        if (path.dirname(path.resolve(file)) !== locales || !file.endsWith('.json')) return
+        server.ws.send({ type: 'custom', event: 'waylane:locale', data: path.basename(file, '.json') })
+        return []
+      },
+    },
+    {
       name: 'collect-shell-precache',
       generateBundle(_, bundle) {
         shellJavaScript.clear()

@@ -1,0 +1,9 @@
+{
+  "include": ["services/backend/app", "services/backend/tests"],
+  "venvPath": "services/backend",
+  "venv": ".venv",
+  "pythonVersion": "3.14",
+  "executionEnvironments": [
+    { "root": "services/backend" }
+  ]
+}

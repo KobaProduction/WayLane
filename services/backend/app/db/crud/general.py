@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import String, func, or_, select, text
+from sqlalchemy import String, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import JWT, System
@@ -225,21 +225,6 @@ def to_utc_for_filter(dt: datetime | None) -> datetime | None:
 
     # Already naive, assume it's UTC
     return dt
-
-
-def get_datetime_add_expression(db: AsyncSession, datetime_column, seconds: int):
-    """
-    Get database-specific datetime addition expression
-    """
-    dialect = db.bind.dialect.name
-    if dialect == "mysql":
-        return func.date_add(datetime_column, text("INTERVAL :seconds SECOND").bindparams(seconds=seconds))
-    elif dialect == "postgresql":
-        return datetime_column + func.make_interval(0, 0, 0, 0, 0, 0, seconds)
-    elif dialect == "sqlite":
-        return func.datetime(func.strftime("%s", datetime_column) + seconds, "unixepoch")
-
-    raise ValueError(f"Unsupported dialect: {dialect}")
 
 
 def json_extract(db: AsyncSession, column, path: str):

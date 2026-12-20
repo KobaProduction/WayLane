@@ -66,19 +66,6 @@ async def _fixture_hosts() -> dict[int, SubscriptionInboundData]:
     }
 
 
-async def _fixture_templates() -> dict[str, str]:
-    return {
-        "USER_AGENT_TEMPLATE": "{}",
-        "GRPC_USER_AGENT_TEMPLATE": "{}",
-        "XRAY_SUBSCRIPTION_TEMPLATE": '{"outbounds":[]}',
-        "SINGBOX_SUBSCRIPTION_TEMPLATE": "{}",
-    }
-
-
-async def _fixture_xray_overrides() -> dict[int, str]:
-    return {}
-
-
 async def _fixture_settings() -> _FixtureSettings:
     return _FixtureSettings()
 
@@ -103,8 +90,6 @@ class _SyntheticRenderer:
             read_endpoints=None,
             read_balancers=None,
             read_hosts=_fixture_hosts,
-            read_templates=_fixture_templates,
-            read_xray_templates=_fixture_xray_overrides,
             read_settings=_fixture_settings,
         )
 
@@ -114,18 +99,16 @@ def _matches_fixture(body: str | bytes, target: PreviewFormat) -> bool:
         return False
     document = json.loads(body)
     if target == "xray":
-        (outbound,) = document[0]["outbounds"]
+        (outbound,) = (item for item in document[0]["outbounds"] if item.get("protocol") == "vless")
         (endpoint,) = outbound["settings"]["vnext"]
         (client,) = endpoint["users"]
         return (
-            outbound["protocol"] == "vless"
-            and endpoint["address"] == FIXTURE_HOST
+            endpoint["address"] == FIXTURE_HOST
             and client["id"] == str(FIXTURE_CREDENTIAL)
         )
-    (outbound,) = document["outbounds"]
+    (outbound,) = (item for item in document["outbounds"] if item.get("type") == "vless")
     return (
-        outbound["type"] == "vless"
-        and outbound["server"] == FIXTURE_HOST
+        outbound["server"] == FIXTURE_HOST
         and outbound["uuid"] == str(FIXTURE_CREDENTIAL)
     )
 

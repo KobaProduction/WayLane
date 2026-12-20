@@ -15,7 +15,7 @@ from app.device_webhook_delivery.domain import (
 )
 
 _NOW = datetime(2026, 12, 17, tzinfo=UTC)
-_SETTINGS = DeliverySettings(True, "https://fixture.invalid")
+_SETTINGS = DeliverySettings(True, "https://fixture.invalid", secret="test-key")
 
 
 class Observer:
@@ -61,6 +61,9 @@ class Store:
         self.events.append(("finish", claim, outcome))
         return self.finish_updated
 
+    async def cancel_unroutable(self):
+        return 0
+
     async def exhaust_expired(self, now):
         self.events.append(("recover", now))
         return self.exhausted
@@ -89,11 +92,12 @@ class Store:
 
 
 def service(store, observer, settings=_SETTINGS):
-    async def read_settings():
+    async def read_settings(event_id):
         observer.events.append("settings")
         return settings
 
-    return DeviceDelivery(store, read_settings, lambda: _NOW, lambda: "lease", observer)
+    store.settings = read_settings
+    return DeviceDelivery(store, lambda: _NOW, lambda: "lease", observer)
 
 
 @pytest.mark.asyncio
@@ -105,7 +109,7 @@ async def test_attempt_has_no_network_before_committed_claim_or_after_denied_gua
     store = Store(observer)
     if not selected:
         store.claim_attempt = None
-    configured = DeliverySettings(enabled, _SETTINGS.url)
+    configured = DeliverySettings(enabled, _SETTINGS.url, secret="key" if secret else None)
     # A worker whose token was superseded must return false without a success log.
     store.finish_updated = False
 
@@ -113,10 +117,10 @@ async def test_attempt_has_no_network_before_committed_claim_or_after_denied_gua
         observer.events.append(("send", payload, config))
         return SendOutcome(True, None)
 
-    assert await service(store, observer, configured).deliver("test", True, signing_ready=secret, send=send) is False
+    assert await service(store, observer, configured).deliver("test", True, send=send) is False
     claim = AttemptClaim("test", "lease", _NOW, _NOW + timedelta(seconds=15), True)
     prefix = ["enter", "settings"]
-    if not enabled or not secret:
+    if not enabled:
         assert observer.events == [*prefix, "exit"]
     elif not selected:
         assert observer.events == [*prefix, ("claim/not-eligible", claim), "exit"]
@@ -140,13 +144,13 @@ async def test_retry_or_exhaustion_is_logged_after_fenced_finalization(attempt, 
     async def send(_body, _config):
         return SendOutcome(False, "HTTP_503")
 
-    assert not await service(store, observer).deliver("test", False, signing_ready=True, send=send)
+    assert not await service(store, observer).deliver("test", False, send=send)
     claim = AttemptClaim("test", "lease", _NOW, _NOW + timedelta(seconds=15), False)
     assert observer.events[-2:] == [("finish", claim, expected), ("completed", "test", attempt, expected)]
 
 
 @pytest.mark.asyncio
-async def test_due_recovery_precedes_disabled_guard_and_success_batch_is_bounded():
+async def test_due_recovery_precedes_routable_batch_and_success_batch_is_bounded():
     observer = Observer()
     store = Store(observer)
     in_flight = most = 0
@@ -161,15 +165,10 @@ async def test_due_recovery_precedes_disabled_guard_and_success_batch_is_bounded
             raise RuntimeError("test-only failure")
         return True
 
-    disabled = await service(store, observer, DeliverySettings(False, None)).retry_due(200, delivery)
-    assert disabled == {"selected": 0, "delivered": 0, "failed": 0} and most == 0
-    assert observer.events == ["enter", ("recover", _NOW), "commit", ("exhausted", 1), "settings", "exit"]
-
-    observer.events.clear()
     active = await service(store, observer).retry_due(200, delivery)
     assert active == {"selected": 5, "delivered": 4, "failed": 1} and most == 4
     assert observer.events == [
-        "enter", ("recover", _NOW), "commit", ("exhausted", 1), "settings", ("due", _NOW, 100),
+        "enter", ("recover", _NOW), "commit", ("exhausted", 1), ("due", _NOW, 100),
         "exit", ("worker-failed", "two", "RuntimeError"), ("batch", 5, 4),
     ]
 
@@ -188,14 +187,11 @@ async def test_manual_retry_keeps_oldest_first_and_enqueues_without_committing_t
     assert await service(store, observer).requeue_exhausted("spent")
     assert observer.events[-2:] == [("requeue/cas", "spent"), ("requeued", "spent")]
 
-    async def enabled():
-        return True
-
     observer.events.clear()
     subscription = uuid4()
     assert await enqueue_device_event(
         store, "device.added", subscription, "private-fixture-hwid", None,
-        enabled=enabled, new_id=lambda: "test", clock=lambda: _NOW,
+        new_id=lambda: "test", clock=lambda: _NOW,
     ) == "test"
     assert observer.events[0] == ("find", subscription)
     staged = observer.events[1][1]

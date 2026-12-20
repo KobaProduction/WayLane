@@ -116,7 +116,6 @@ def test_catalog_preserves_nested_secrets_while_reporting_transitive_tls_rotatio
                 rotated = await _rotate(db, tls_id, CertificateRotation(certificate=new_cert, private_key=new_key))
                 assert rotated["revision"] == 2 and rotated["agent_count"] == 0
                 assert rotated["dependent_block_count"] == 2
-                assert rotated["dependent_blocks_runtime_state"] == "not_queued"
                 after = await application.resolve_for_node(db, f"%preset:block:{layered['id']}%", "xray")
                 assert after["tls"]["key"] == new_key and after["tls"]["key"] != key
                 assert after["accounts"] == result["accounts"]

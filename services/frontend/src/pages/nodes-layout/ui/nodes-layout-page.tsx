@@ -2,8 +2,8 @@ import PageHeader from '@/shared/ui/page-header'
 import PageTransition from '@/shared/ui/page-transition'
 import { useAdmin } from '@/entities/administrator'
 import { getDocsUrl } from '@/shared/lib/docs-url'
-import { hasPermission } from '@/entities/administrator'
-import { Logs, Plus, Server } from 'lucide-react'
+import { canReadNodeConnections, hasPermission } from '@/entities/administrator'
+import { Logs, Network, Plus, Server } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { SectionLinks } from '@/shared/ui/section-links'
 import { useCallback, useEffect, useState } from 'react'
@@ -14,20 +14,21 @@ import { NodeOnboardingDialog } from '@/features/register-node'
 function NodeSections({ path }: { path: string }) {
   const { t } = useTranslation()
   const { admin } = useAdmin()
-  if (path !== '/nodes' && path !== '/nodes/logs') return null
+  if (!['/nodes', '/nodes/logs', '/nodes/connections'].includes(path)) return null
   return <div className="px-4">
     <SectionLinks label={t('nodes.infrastructure.title')} items={[
       { to: '/nodes', label: t('nodes.directoryTitle'), icon: Server, active: path === '/nodes', visible: hasPermission(admin, 'nodes', 'read') },
       { to: '/nodes/logs', label: t('nodes.logs.title'), icon: Logs, active: path === '/nodes/logs', visible: hasPermission(admin, 'nodes', 'logs') },
+      { to: '/nodes/connections', label: t('connections.title'), icon: Network, active: path === '/nodes/connections', visible: canReadNodeConnections(admin) },
     ]} />
   </div>
 }
 
 const nodeSectionHeaders: Record<string, { title: string; description: string }> = {
-  '/nodes/presets': { title: 'nodes.presets.blocks.catalogName', description: 'nodes.presets.blocks.description' },
   '/nodes/tokens': { title: 'nodes.infrastructure.invitations', description: 'nodes.infrastructure.invitationsHint' },
   '/nodes/registries': { title: 'nodes.infrastructure.registries', description: 'nodes.infrastructure.registriesHint' },
   '/nodes/logs': { title: 'nodes.logs.title', description: '' },
+  '/nodes/connections': { title: 'connections.title', description: '' },
 }
 
 function headerAction(enabled: boolean, text: string, handler: () => void) {
@@ -77,11 +78,9 @@ const NodesLayout = () => {
       )}
       <div className="flex min-h-0 w-full flex-1 flex-col">
         <NodeSections path={location.pathname} />
-        {(location.pathname === '/nodes/presets') ? <Outlet /> : (
-          <PageTransition isContentTransition={true} className="flex min-h-0 flex-1 flex-col">
-            <Outlet />
-          </PageTransition>
-        )}
+        <PageTransition isContentTransition={true} className="flex min-h-0 flex-1 flex-col">
+          <Outlet />
+        </PageTransition>
         {canReadNodes && canCreateNodes && (
           <NodeOnboardingDialog
             open={createDialogOpen}

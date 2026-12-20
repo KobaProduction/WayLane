@@ -74,7 +74,7 @@ try {
   await page.getByRole('button', { name: 'Search', exact: true }).click()
   await search
   const byStatus = waitForCatalog('technical_status', 'disabled')
-  await page.getByLabel('Technical status', { exact: true }).selectOption('disabled')
+  await page.getByRole('combobox', { name: title('status'), exact: true }).selectOption('disabled')
   await byStatus
   const sorted = waitForCatalog('sort', '-used_traffic')
   await page.getByLabel('Sort by', { exact: true }).selectOption('-used_traffic')
@@ -106,9 +106,7 @@ try {
   await gridIdentity.focus()
   await page.keyboard.press('Enter')
   const detail = page.getByRole('dialog')
-  const technical = detail.locator('dl > div').filter({
-    has: page.getByText(title('subscriptionOperator.technicalStatus'), { exact: true }),
-  }).getByText(title('subscriptionOperator.technicalStates.disabled'), { exact: true })
+  const technical = detail.getByRole('heading').getByText(title('subscriptionOperator.technicalStates.disabled'), { exact: true })
   await technical.waitFor()
   await page.keyboard.press('Escape')
   await gridIdentity.waitFor()
@@ -127,7 +125,7 @@ try {
   const visibleRecord = table.getByRole('link', { name: new RegExp(uuid) })
   await visibleRecord.click()
   await technical.waitFor()
-  assert.equal(await detail.getByRole('button', { name: title('subscriptionRotateCode'), exact: true }).count(), 0)
+  assert.equal(await detail.getByRole('button', { name: title('subscriptionOperator.actions.reissue'), exact: true }).count(), 0)
   assert.equal(await detail.getByRole('button', { name: title('subscriptionOperator.actions.enable'), exact: true }).count(), 0)
   await page.keyboard.press('Escape')
   await visibleRecord.waitFor()

@@ -1,3 +1,4 @@
+import { SectionAddButton } from '../shared/section-add-button'
 
 import { AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/shared/ui/alert-dialog'
 import { Button } from '@/shared/ui/button'
@@ -9,7 +10,7 @@ import { useMemo } from 'react'
 import useDirDetection from '@/shared/lib/use-dir-detection'
 import { Gauge } from 'lucide-react'
 import { OutboundDetailDialog } from './outbound-detail-dialog'
-import { useXrayOutboundsEditor, type XrayOutboundsEditor, type XrayOutboundsSectionProps } from './use-xray-outbounds-editor'
+import { useXrayOutboundsEditor, type XrayOutboundsEditor } from './use-xray-outbounds-editor'
 
 function outboundSearchHaystack(ob: Outbound): string {
   return [ob.tag, ob.protocol, 'sendThrough' in ob ? String(ob.sendThrough ?? '') : ''].join(' ')
@@ -44,7 +45,7 @@ function OutboundsTable({ model }: Part) {
         columns={columns}
         data={outbounds}
         validationCollection="outbounds"
-        toolbarActions={
+        toolbarActions={<div className="flex items-center gap-2">
           <Button
             type="button"
             variant="outline"
@@ -52,13 +53,13 @@ function OutboundsTable({ model }: Part) {
             className="h-9 px-2 sm:px-3"
             disabled={!hasOutbounds}
             onClick={() => setLatencyTestScope({ mode: 'all' })}
-            aria-label={'Состояние outbound'}
-            title={'Состояние outbound'}
+            aria-label={t('coreEditor.outbound.latency.menu')}
           >
             <Gauge className="h-4 w-4" />
-            <span className="hidden sm:inline">{'Состояние outbound'}</span>
+            <span className="hidden sm:inline">{t('coreEditor.outbound.latency.menu')}</span>
           </Button>
-        }
+          <SectionAddButton label="coreEditor.outbound.add" onClick={model.add} />
+        </div>}
         getSearchableText={outboundSearchHaystack}
         getRowId={(_row: Outbound, i: number) => String(i)}
         minRowCount={1}
@@ -107,8 +108,8 @@ function FinishCurrentOutbound({ model }: Part) {
   )
 }
 
-export function XrayOutboundsSection(props: XrayOutboundsSectionProps) {
-  const model = useXrayOutboundsEditor(props)
+export function XrayOutboundsSection() {
+  const model = useXrayOutboundsEditor()
   const { profile, latencyTestScope, setLatencyTestScope, coreId } = model
   if (!profile) return null
   return (

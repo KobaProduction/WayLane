@@ -1,4 +1,4 @@
-"""TLS certificate presets, scoped webhook rotation and explicit node bindings."""
+"""TLS certificate presets and scoped rotation for deployed Core configurations."""
 
 from collections.abc import Awaitable
 
@@ -8,9 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_db
 from app.models.admin import AdminDetails
+from app.tls_material.adapters.refresh import certificate_refresh
 from app.tls_preset_management.adapters import tls_preset_management
 from app.tls_preset_management.domain import CertificateMaterial, ManagementError, RotationResult
-from app.xray_tls_refresh.adapters import certificate_refresh
 
 from .authentication import require_permission
 
@@ -48,7 +48,7 @@ def _rotation_response(result: RotationResult) -> dict:
     return {
         "revision": result.revision, "agent_count": result.agent_count,
         "bound_agent_count": result.bound_agent_count, "deferred_agent_count": result.deferred_agent_count,
-        "dependent_block_count": result.dependent_block_count, "dependent_blocks_runtime_state": "not_queued",
+        "dependent_block_count": result.dependent_block_count,
     }
 
 
@@ -107,7 +107,7 @@ async def remove_tls_preset(
 async def _rotate(
     db: AsyncSession, preset_id: str, body: CertificateRotation, *, expected_revision: int | None = None,
 ) -> dict:
-    """Rotate secrets and queue only UUID-first autonomous Node bindings."""
+    """Rotate a certificate and schedule only its deployed consumers."""
     material = CertificateMaterial(body.certificate, body.private_key)
     result = await _http(_management(db).rotate(preset_id, material, expected_revision=expected_revision))
     return _rotation_response(result)

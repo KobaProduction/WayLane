@@ -1,6 +1,6 @@
 import { CoreResponse, CoreResponseList, getGetAllCoresQueryKey, useBulkDeleteCores, useReorderCoreConfigs } from '@/shared/api/generated'
 import Core from './core'
-import { lazy, Suspense, useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import { queryClient } from '@/shared/lib/query-client'
@@ -18,17 +18,11 @@ import { usePersistedViewMode } from '@/shared/lib/use-persisted-view-mode'
 import { BulkActionsBar } from '@/shared/ui/bulk-actions-bar'
 import { BulkActionAlertDialog } from '@/shared/ui/bulk-action-alert-dialog'
 import { useNavigate } from 'react-router'
-import { zodResolver } from '@hookform/resolvers/zod'
-import { useForm } from 'react-hook-form'
-import { coreConfigFormDefaultValues, coreConfigFormSchema, coreConfigurationDocumentUrl, type CoreConfigFormValues, numericCoreEngine } from '@/entities/core-config'
-import { getCoresListUseConfigModal } from '@/shared/lib/dashboardPreferenceStorage'
+import { coreConfigurationDocumentUrl, numericCoreEngine } from '@/entities/core-config'
 import { closestCenter, DndContext, DragEndEvent, KeyboardSensor, PointerSensor, useSensor, useSensors } from '@dnd-kit/core'
 import { arrayMove, rectSortingStrategy, SortableContext, sortableKeyboardCoordinates } from '@dnd-kit/sortable'
 import { SortableGridItem } from '@/shared/ui/sortable-grid-item'
-import { availableConfigurationSelection, filterConfigurations, numericCoreRevision } from '@/entities/core-config'
-import { catalogModalSaveBlock, type CoreModalTarget } from '../model/core-modal-model'
-
-const CoreConfigModal = lazy(() => import('./core-config-modal'))
+import { invalidateConfigurations, availableConfigurationSelection, filterConfigurations } from '@/entities/core-config'
 
 interface CoresProps {
   cores: CoreResponse[]
@@ -44,80 +38,6 @@ interface CoresProps {
 
 
 type Translate = ReturnType<typeof useTranslation>['t']
-type CoreModalOptions = { canCreate: boolean; canUpdate: boolean; isReady: boolean }
-
-function fillCatalogModal(core: CoreResponse): CoreConfigFormValues {
-  return {
-    name: core.name,
-    type: 'xray',
-    config: JSON.stringify(core.config ?? {}, null, 2),
-    fallback_id: core.fallbacks_inbound_tags ?? [],
-    excluded_inbound_ids: core.exclude_inbound_tags ?? [],
-    restart_nodes: false,
-  }
-}
-
-function useCatalogModalState() {
-  const [isCoreConfigModalOpen, setIsCoreConfigModalOpen] = useState(false)
-  const [editingCoreInModal, setEditingCoreInModal] = useState<CoreModalTarget | null>(null)
-  const coreConfigForm = useForm<CoreConfigFormValues>({
-    resolver: zodResolver(coreConfigFormSchema),
-    defaultValues: coreConfigFormDefaultValues,
-  })
-
-  return { isCoreConfigModalOpen, setIsCoreConfigModalOpen, editingCoreInModal, setEditingCoreInModal, coreConfigForm }
-}
-
-type CatalogModalState = ReturnType<typeof useCatalogModalState>
-
-function useCatalogModalActions(state: CatalogModalState, { canCreate, canUpdate, isReady }: CoreModalOptions) {
-  const { setIsCoreConfigModalOpen, setEditingCoreInModal, coreConfigForm } = state
-  const create = useCallback(() => {
-    if (!canCreate) return
-    coreConfigForm.reset(coreConfigFormDefaultValues)
-    setEditingCoreInModal(null)
-    setIsCoreConfigModalOpen(true)
-  }, [canCreate, coreConfigForm])
-  const edit = useCallback((core: CoreResponse) => {
-    if (!canUpdate || !isReady || !numericCoreEngine(core.type)) return
-    coreConfigForm.reset(fillCatalogModal(core))
-    setEditingCoreInModal({ id: core.id, revision: numericCoreRevision(core) })
-    setIsCoreConfigModalOpen(true)
-  }, [canUpdate, coreConfigForm, isReady])
-  return { create, edit }
-}
-
-function useCatalogModalTransition(options: CoreModalOptions, modal: ReturnType<typeof useCatalogModalActions>) {
-  const navigate = useNavigate()
-  const { canCreate, canUpdate, isReady } = options
-  const { create, edit } = modal
-  useEffect(() => {
-    const handleOpenDialog = () => {
-      if (!canCreate) return
-      if (getCoresListUseConfigModal()) create()
-      else navigate(coreConfigurationDocumentUrl('new', 'xray'))
-    }
-    window.addEventListener('openCoreDialog', handleOpenDialog)
-    return () => window.removeEventListener('openCoreDialog', handleOpenDialog)
-  }, [canCreate, navigate, create])
-  return (core: CoreResponse) => {
-    if (!canUpdate || !isReady || numericCoreEngine(core.type) !== 'xray') return
-    if (getCoresListUseConfigModal()) edit(core)
-    else navigate(coreConfigurationDocumentUrl(core.id, 'xray'))
-  }
-}
-
-function useCatalogModal(options: CoreModalOptions) {
-  const state = useCatalogModalState()
-  const mode = useCatalogModalActions(state, options)
-  const handleRowEdit = useCatalogModalTransition(options, mode)
-  const { setIsCoreConfigModalOpen, setEditingCoreInModal } = state
-  const handleCoreConfigModalOpenChange = useCallback((open: boolean) => {
-    setIsCoreConfigModalOpen(open)
-    if (!open) setEditingCoreInModal(null)
-  }, [setIsCoreConfigModalOpen, setEditingCoreInModal])
-  return { ...state, handleCoreConfigModalOpenChange, handleRowEdit }
-}
 
 type CatalogSelection = ReturnType<typeof useCatalogSelection>
 
@@ -200,8 +120,7 @@ async function bulkDeleteCatalog(operation: ReturnType<typeof useBulkDeleteCores
     notifyBulkDeleted(response.count, t)
     selection.clearSelection()
     selection.setBulkAction(null)
-    void queryClient.invalidateQueries({ queryKey: ['/api/cores'] })
-    void queryClient.invalidateQueries({ queryKey: ['/api/cores/simple'] })
+    void invalidateConfigurations(queryClient)
   } catch (error: any) {
     toast.error(t('error', { defaultValue: 'Error' }), {
       description: error?.data?.detail || error?.message ||
@@ -353,32 +272,6 @@ function CatalogBulkConfirmation({ canDelete, isReady, selection, bulk, t }: {
   </>
 }
 
-function CatalogConfigDialog({ modal, isReady, canUpdate, canCreate, cores, handleRefreshClick, isFetching, t }: {
-  modal: ReturnType<typeof useCatalogModal>; isReady: boolean; canUpdate: boolean; canCreate: boolean;
-  cores: CoreResponse[]; handleRefreshClick: () => void; isFetching: boolean; t: Translate;
-}) {
-  const { isCoreConfigModalOpen, editingCoreInModal, handleCoreConfigModalOpenChange, coreConfigForm } = modal
-  const saveBlock = catalogModalSaveBlock(editingCoreInModal, isReady, cores)
-  return <>
-      {isCoreConfigModalOpen && (editingCoreInModal ? canUpdate : canCreate) && (
-        <Suspense fallback={null}>
-          <CoreConfigModal
-            isDialogOpen={isCoreConfigModalOpen}
-            onOpenChange={handleCoreConfigModalOpenChange}
-            form={coreConfigForm}
-            editingCore={editingCoreInModal !== null}
-            editingCoreId={editingCoreInModal?.id}
-            editingCoreRevision={editingCoreInModal?.revision}
-            saveBlockedReason={saveBlock ? t(saveBlock) : undefined}
-            onRetry={!isReady ? handleRefreshClick : undefined}
-            isRetrying={isFetching}
-          />
-        </Suspense>
-      )}
-  </>
-}
-
-
 export default function Cores({ cores, catalogState, isFetching, onRefresh, onDuplicateCore, onDeleteCore, canCreate = true, canUpdate = true, canDelete = true }: CoresProps) {
   const [searchQuery, setSearchQuery] = useState('')
   const [viewMode, setViewMode] = usePersistedViewMode('view-mode:cores', 'list')
@@ -387,7 +280,10 @@ export default function Cores({ cores, catalogState, isFetching, onRefresh, onDu
   const isLoading = catalogState === 'loading'
   const isReady = catalogState === 'ready'
   const selection = useCatalogSelection(cores, isReady)
-  const modal = useCatalogModal({ canCreate, canUpdate, isReady })
+  const navigate = useNavigate()
+  const handleRowEdit = (core: CoreResponse) => {
+    if (canUpdate && isReady && numericCoreEngine(core.type) === 'xray') void navigate(coreConfigurationDocumentUrl(core.id, 'xray'))
+  }
   const filteredCores = useMemo(() => isReady ? filterConfigurations(cores, searchQuery) : [], [cores, isReady, searchQuery])
   const sorting = useCoreCatalogSorting(cores, isReady && !isFetching && canUpdate && !searchQuery.trim(), t)
   const bulk = useCatalogBulkActions(selection, canDelete && isReady, t)
@@ -397,10 +293,8 @@ export default function Cores({ cores, catalogState, isFetching, onRefresh, onDu
     <CatalogNotices canDelete={canDelete} isReady={isReady} selection={selection} catalogState={catalogState}
       handleRefreshClick={onRefresh} isFetching={isFetching} filteredCores={filteredCores} cores={cores} setSearchQuery={setSearchQuery} />
     <CatalogResults canCreate={canCreate} canUpdate={canUpdate} canDelete={canDelete} filteredCores={filteredCores} isLoading={isLoading}
-      isReady={isReady} sorting={sorting} viewMode={viewMode} selection={selection} handleRowEdit={modal.handleRowEdit}
+      isReady={isReady} sorting={sorting} viewMode={viewMode} selection={selection} handleRowEdit={handleRowEdit}
       onDuplicateCore={onDuplicateCore} onDeleteCore={onDeleteCore} />
     <CatalogBulkConfirmation canDelete={canDelete} isReady={isReady} selection={selection} bulk={bulk} t={t} />
-    <CatalogConfigDialog modal={modal} isReady={isReady} canUpdate={canUpdate} canCreate={canCreate}
-      cores={cores} handleRefreshClick={onRefresh} isFetching={isFetching} t={t} />
   </div>
 }

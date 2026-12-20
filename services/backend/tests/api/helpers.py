@@ -74,36 +74,16 @@ def create_core(
     }
     response = client.post("/api/core", headers=auth_headers(access_token), json=payload)
     assert response.status_code == status.HTTP_201_CREATED
+    if type == "xray":
+        visibility = client.put(f"/api/cores/host-visibility/xray/{response.json()['id']}",
+                                headers=auth_headers(access_token), json={"show_in_hosts": True})
+        assert visibility.status_code == 200
     return response.json()
 
 
 def delete_core(access_token: str, core_id: int) -> None:
     response = client.delete(f"/api/core/{core_id}", headers=auth_headers(access_token))
 
-    assert response.status_code in (status.HTTP_204_NO_CONTENT, status.HTTP_403_FORBIDDEN)
-
-
-def create_client_template(
-    access_token: str,
-    *,
-    name: str | None = None,
-    template_type: str = "xray_subscription",
-    content: str = '{"outbounds": [{"tag":"direct","protocol":"freedom","settings":{}}],"inbounds":[{"tag":"proxy","protocol":"vmess","settings":{"clients":[{"id":"uuid","alterId":0,"email":"}',
-    is_default: bool = False,
-) -> dict:
-    payload = {
-        "name": name or unique_name("client_template"),
-        "template_type": template_type,
-        "content": content,
-        "is_default": is_default,
-    }
-    response = client.post("/api/client_template", headers=auth_headers(access_token), json=payload)
-    assert response.status_code == status.HTTP_201_CREATED
-    return response.json()
-
-
-def delete_client_template(access_token: str, template_id: int) -> None:
-    response = client.delete(f"/api/client_template/{template_id}", headers=auth_headers(access_token))
     assert response.status_code in (status.HTTP_204_NO_CONTENT, status.HTTP_403_FORBIDDEN)
 
 
@@ -186,41 +166,4 @@ def create_group(access_token: str, *, name: str | None = None, inbound_tags: It
 
 def delete_group(access_token: str, group_id: int) -> None:
     response = client.delete(f"/api/group/{group_id}", headers=auth_headers(access_token))
-    assert response.status_code == status.HTTP_204_NO_CONTENT
-
-
-def create_subscription_template(
-    access_token: str,
-    *,
-    name: str | None = None,
-    group_ids: Iterable[int],
-    data_limit: int = 1024 * 1024 * 1024,
-    expire_duration: int = 3600,
-    extra_settings: dict[str, Any] | None = None,
-    status_value: str = "active",
-    reset_usages: bool = True,
-    hwid_limit: int | None = None,
-    on_hold_timeout: int | None = None,
-) -> dict:
-    payload = {
-        "name": name or unique_name("subscription_template"),
-        "group_ids": list(group_ids),
-        "data_limit": data_limit,
-        "expire_duration": expire_duration,
-        "status": status_value,
-        "reset_usages": reset_usages,
-    }
-    if extra_settings is not None:
-        payload["extra_settings"] = extra_settings
-    if hwid_limit is not None:
-        payload["hwid_limit"] = hwid_limit
-    if on_hold_timeout is not None:
-        payload["on_hold_timeout"] = on_hold_timeout
-    response = client.post("/api/subscription_template", headers=auth_headers(access_token), json=payload)
-    assert response.status_code == status.HTTP_201_CREATED
-    return response.json()
-
-
-def delete_subscription_template(access_token: str, template_id: int) -> None:
-    response = client.delete(f"/api/subscription_template/{template_id}", headers=auth_headers(access_token))
     assert response.status_code == status.HTTP_204_NO_CONTENT

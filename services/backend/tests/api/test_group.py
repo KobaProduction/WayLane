@@ -27,6 +27,26 @@ def test_group_create(access_token):
         delete_core(access_token, core["id"])
 
 
+def test_group_can_clear_and_reconnect_inbounds(access_token):
+    headers = {"Authorization": f"Bearer {access_token}"}
+    core = create_core(access_token)
+    name = unique_name("empty")
+    group = client.post("/api/group", headers=headers, json={"name": name, "inbound_tags": []})
+    assert group.status_code == 201
+    group_id = group.json()["id"]
+    try:
+        path = f"/api/group/{group_id}"
+        tags = get_inbounds(access_token)[:1]
+        assert tags and group.json()["inbound_tags"] == []
+        for selected in (tags, [], tags):
+            response = client.put(path, headers=headers, json={"name": name, "inbound_tags": selected})
+            assert response.status_code == 200 and response.json()["inbound_tags"] == selected
+        assert client.put(path, headers=headers, json={"name": name}).json()["inbound_tags"] == tags
+    finally:
+        delete_group(access_token, group_id)
+        delete_core(access_token, core["id"])
+
+
 def test_group_update(access_token):
     """Test that the group update route is accessible."""
 

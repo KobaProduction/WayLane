@@ -5,7 +5,7 @@ from typing import Annotated, Any
 
 from pydantic import BeforeValidator
 
-from app.db.models import SubscriptionStatus, SubscriptionStatusCreate
+from app.db.models import SubscriptionStatus
 from app.reporting_period.domain import fix_datetime_timezone
 
 MAX_ON_HOLD_EXPIRE_DURATION_SECONDS = 2_147_483_647
@@ -171,13 +171,13 @@ class PasswordValidator:
 class SubscriptionValidator:
     @staticmethod
     def validate_status(
-        status: SubscriptionStatus | SubscriptionStatusCreate | None,
-        allowed_statuses: set[SubscriptionStatus | SubscriptionStatusCreate],
+        status: SubscriptionStatus | None,
+        allowed_statuses: set[SubscriptionStatus],
         values,
     ):
         SubscriptionValidator.allow_status(status, allowed_statuses)
 
-        on_hold_expire = values.data.get("on_hold_expire_duration") or values.data.get("expire_duration")
+        on_hold_expire = values.data.get("on_hold_expire_duration")
         expire = values.data.get("expire")
         if status is not None and status == "on_hold":
             if on_hold_expire == 0 or on_hold_expire is None:
@@ -208,7 +208,6 @@ class SubscriptionValidator:
         if value == 0 or value is None:
             return None
         if isinstance(value, int):
-            # A duration is bounded like a template's on_hold_timeout; absolute datetimes are taken as given.
             if not 0 <= value <= MAX_ON_HOLD_EXPIRE_DURATION_SECONDS:
                 raise ValueError(f"on_hold_timeout must be between 0 and {MAX_ON_HOLD_EXPIRE_DURATION_SECONDS} seconds")
             return datetime.now(UTC) + timedelta(seconds=value)
@@ -218,8 +217,8 @@ class SubscriptionValidator:
 
     @staticmethod
     def allow_status(
-        status: SubscriptionStatus | SubscriptionStatusCreate | None,
-        allowed_statuses: set[SubscriptionStatus | SubscriptionStatusCreate],
+        status: SubscriptionStatus | None,
+        allowed_statuses: set[SubscriptionStatus],
     ):
         if status is None:
             return

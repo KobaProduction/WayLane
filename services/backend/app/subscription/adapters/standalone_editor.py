@@ -34,14 +34,8 @@ def can_filter_groups(admin: AdminDetails) -> bool:
     )
 
 
-def can_prepare_manual_subscription(admin: AdminDetails) -> bool:
-    return admin.is_owner or admin.role is None or not admin.role.access.require_template
-
-
 def can_edit_standalone(admin: AdminDetails, row: Subscription) -> bool:
     if is_core_managed(row) or not _allows(admin, "subscriptions", "update"):
-        return False
-    if not can_prepare_manual_subscription(admin):
         return False
     return is_scope_all(admin, "subscriptions", "update") or row.admin_id == admin.id
 

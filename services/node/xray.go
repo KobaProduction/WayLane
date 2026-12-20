@@ -25,23 +25,15 @@ const xrayDefaultVersion = "26.10.21"
 var xrayTagRE = regexp.MustCompile(`^\d{2}\.\d{1,2}\.\d{1,2}$`)
 
 type xrayDesired struct {
-	Configured         bool              `json:"configured"`
-	Generation         int               `json:"generation"`
-	AppliedGeneration  int               `json:"applied_generation"`
-	Action             string            `json:"action"`
-	ImageVersion       string            `json:"image_version"`
-	ImagePin           string            `json:"image_pin,omitempty"`
-	Region             string            `json:"region"`
-	Config             json.RawMessage   `json:"config"`
-	TLSCertificates    []xrayTLSMaterial `json:"tls_certificates"`
-	ManagedInboundTags []string          `json:"managed_inbound_tags,omitempty"`
-}
-
-type xrayTLSMaterial struct {
-	InboundTag  string `json:"inbound_tag"`
-	Revision    int    `json:"revision"`
-	Certificate string `json:"certificate"`
-	PrivateKey  string `json:"private_key"`
+	Configured         bool            `json:"configured"`
+	Generation         int             `json:"generation"`
+	AppliedGeneration  int             `json:"applied_generation"`
+	Action             string          `json:"action"`
+	ImageVersion       string          `json:"image_version"`
+	ImagePin           string          `json:"image_pin,omitempty"`
+	Region             string          `json:"region"`
+	Config             json.RawMessage `json:"config"`
+	ManagedInboundTags []string        `json:"managed_inbound_tags,omitempty"`
 }
 
 type xrayLocalState struct {
@@ -119,14 +111,6 @@ func writePrivateFile(path string, content []byte) error {
 	return os.Rename(path+".next", path)
 }
 
-// materializeXrayTLS writes private key/certificate pairs to generation-scoped
-// files that are read-only in the child. The ordinary desired config, Agent
-// state JSON and the admin API NEVER contain the injected private key.
-func materializeXrayTLS(dir string, generation int, raw json.RawMessage,
-	materials []xrayTLSMaterial, address string) (json.RawMessage, error) {
-	return mapXrayTLS(dir, generation, raw, materials, address, installXrayTLS)
-}
-
 func installXrayTLS(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
@@ -134,94 +118,138 @@ func installXrayTLS(path string, data []byte) error {
 	return writePrivateFile(path, data)
 }
 
-func mapXrayTLS(dir string, generation int, raw json.RawMessage, materials []xrayTLSMaterial,
-	address string, materialFile func(string, []byte) error) (json.RawMessage, error) {
-	// Agent owns the internal gRPC control API. It is available only from
-	// within the Xray child container through its private Unix socket.
-	// Even cores with no TLS bindings need this for live routing/user updates.
-	if len(materials) == 0 {
-		return injectXrayControlAPI(raw, address)
-	}
-	if generation < 1 || len(materials) > 64 {
-		return nil, errors.New("invalid Xray certificate generation")
+// Move native Xray PEM pairs into private files before persisting local state.
+// The runtime has no knowledge of the panel catalog or certificate assignments.
+func privateXrayConfig(dir string, raw json.RawMessage, write func(string, []byte) error) (json.RawMessage, error) {
+	return mapXrayCertificates(raw, func(tag string, cert map[string]any) error {
+		if cert["key"] == nil {
+			return nil
+		}
+		return privateXrayPair(dir, tag, cert, write)
+	})
+}
+
+func mapXrayCertificates(raw json.RawMessage, visit func(string, map[string]any) error) (json.RawMessage, error) {
+	if !bytes.Contains(raw, []byte(`"certificates"`)) {
+		return raw, nil
 	}
 	var config map[string]any
-	if err := json.Unmarshal(raw, &config); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&config); err != nil {
 		return nil, err
 	}
-	inbounds, ok := config["inbounds"].([]any)
-	if !ok {
-		return nil, errors.New("Xray inbounds missing")
+	inbounds, _ := config["inbounds"].([]any)
+	for _, value := range inbounds {
+		inbound, _ := value.(map[string]any)
+		stream, _ := inbound["streamSettings"].(map[string]any)
+		settings, _ := stream["tlsSettings"].(map[string]any)
+		certificates, _ := settings["certificates"].([]any)
+		tag, _ := inbound["tag"].(string)
+		for _, item := range certificates {
+			cert, _ := item.(map[string]any)
+			if err := visit(tag, cert); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return json.Marshal(config)
+}
+
+// Older Agent-managed bindings appeared only in config.json. Restore the
+// tag-bound file slots before comparing the full runtime against state.json.
+// Never copy listener settings, user lists or arbitrary file paths from disk.
+func installedXrayTLS(previous, active json.RawMessage) json.RawMessage {
+	if !bytes.Contains(active, []byte(`"certificateFile"`)) {
+		return previous
+	}
+	pairs := make(map[string]any)
+	_, err := mapXrayCertificates(active, func(tag string, pair map[string]any) error {
+		cert, _ := pair["certificateFile"].(string)
+		key, _ := pair["keyFile"].(string)
+		hash := sha256.Sum256([]byte(tag))
+		if len(pair) == 2 && strings.HasPrefix(cert, xrayReleaseBind+"/") &&
+			xrayReleaseTLSPathRE.MatchString(strings.TrimPrefix(cert, xrayReleaseBind+"/")) &&
+			strings.HasSuffix(cert, "/"+hex.EncodeToString(hash[:12])+".pem") &&
+			key == strings.TrimSuffix(cert, ".pem")+".key" {
+			pairs[tag] = []any{pair}
+		}
+		return nil
+	})
+	var config map[string]any
+	if err != nil || len(pairs) == 0 || json.Unmarshal(previous, &config) != nil {
+		return previous
+	}
+	inbounds, _ := config["inbounds"].([]any)
+	for _, item := range inbounds {
+		inbound, _ := item.(map[string]any)
+		tag, _ := inbound["tag"].(string)
+		stream, _ := inbound["streamSettings"].(map[string]any)
+		if pairs[tag] == nil || stream["security"] != "tls" {
+			continue
+		}
+		settings, err := configObject(stream, "tlsSettings")
+		if err == nil && settings["certificates"] == nil {
+			settings["certificates"] = pairs[tag]
+		}
+	}
+	restored, err := json.Marshal(config)
+	if err != nil {
+		return previous
+	}
+	return restored
+}
+
+func xrayPEM(value any) []byte {
+	if text, ok := value.(string); ok {
+		return []byte(text)
+	}
+	lines, _ := value.([]any)
+	var pem strings.Builder
+	for _, line := range lines {
+		text, ok := line.(string)
+		if !ok {
+			return nil
+		}
+		pem.WriteString(text)
+		pem.WriteByte('\n')
+	}
+	return []byte(pem.String())
+}
+
+func privateXrayPair(dir, tag string, cert map[string]any, write func(string, []byte) error) error {
+	certificate, key := xrayPEM(cert["certificate"]), xrayPEM(cert["key"])
+	if len(certificate) > 65536 || len(key) > 16384 {
+		return errors.New("Xray TLS material too large")
+	}
+	pair, err := tls.X509KeyPair(certificate, key)
+	if err != nil {
+		return errors.New("Xray TLS key does not match certificate")
+	}
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil || !time.Now().Before(leaf.NotAfter) {
+		return errors.New("Xray TLS certificate expired or invalid")
 	}
 	path, err := privateXrayFile(dir, "certificates")
 	if err != nil {
-		return nil, err
+		return err
 	}
-	seen := make(map[string]bool)
-	for _, material := range materials {
-		if seen[material.InboundTag] || material.InboundTag == "" || material.Revision < 1 {
-			return nil, errors.New("duplicate or invalid managed TLS inbound")
-		}
-		seen[material.InboundTag] = true
-		if len(material.Certificate) > 65536 || len(material.PrivateKey) > 16384 {
-			return nil, errors.New("managed TLS material too large")
-		}
-		pair, err := tls.X509KeyPair([]byte(material.Certificate), []byte(material.PrivateKey))
-		if err != nil {
-			return nil, errors.New("managed TLS key does not match certificate")
-		}
-		leaf, err := x509.ParseCertificate(pair.Certificate[0])
-		if err != nil || !time.Now().Before(leaf.NotAfter) {
-			return nil, errors.New("managed TLS certificate expired or invalid")
-		}
-		var matched map[string]any
-		for _, value := range inbounds {
-			inbound, ok := value.(map[string]any)
-			if !ok || inbound["tag"] != material.InboundTag {
-				continue
-			}
-			if matched != nil {
-				return nil, errors.New("duplicate Xray inbound tag")
-			}
-			matched = inbound
-		}
-		if matched == nil {
-			return nil, errors.New("managed TLS inbound missing")
-		}
-		stream, ok := matched["streamSettings"].(map[string]any)
-		if !ok || stream["security"] != "tls" {
-			return nil, errors.New("managed TLS inbound is not TLS")
-		}
-		fingerprint := sha256.Sum256([]byte(material.InboundTag))
-		materialID := sha256.Sum256([]byte(material.Certificate + "\x00" + material.PrivateKey))
-		// Stable content-addressed private files mean routing-only generations
-		// keep the same TLS filenames and do not replace a healthy inbound.
-		directoryName := "material-" + hex.EncodeToString(materialID[:12])
-		release := filepath.Join(path, directoryName)
-		name := hex.EncodeToString(fingerprint[:12])
-		certificateName := name + ".pem"
-		keyName := name + ".key"
-		if err := materialFile(filepath.Join(release, certificateName), []byte(material.Certificate)); err != nil {
-			return nil, err
-		}
-		if err := materialFile(filepath.Join(release, keyName), []byte(material.PrivateKey)); err != nil {
-			return nil, err
-		}
-		settings, ok := stream["tlsSettings"].(map[string]any)
-		if !ok {
-			settings = map[string]any{}
-			stream["tlsSettings"] = settings
-		}
-		settings["certificates"] = []map[string]any{{
-			"certificateFile": fmt.Sprintf("/etc/waylane-xray/certificates/%s/%s", directoryName, certificateName),
-			"keyFile":         fmt.Sprintf("/etc/waylane-xray/certificates/%s/%s", directoryName, keyName),
-		}}
+	fingerprint := sha256.Sum256([]byte(tag))
+	digest := sha256.Sum256(append(append(certificate, 0), key...))
+	directory := "material-" + hex.EncodeToString(digest[:12])
+	name := hex.EncodeToString(fingerprint[:12])
+	release := filepath.Join(path, directory)
+	if err := write(filepath.Join(release, name+".pem"), certificate); err != nil {
+		return err
 	}
-	materialized, err := json.Marshal(config)
-	if err != nil {
-		return nil, err
+	if err := write(filepath.Join(release, name+".key"), key); err != nil {
+		return err
 	}
-	return injectXrayControlAPI(materialized, address)
+	base := "/etc/waylane-xray/certificates/" + directory + "/" + name
+	cert["certificateFile"], cert["keyFile"] = base+".pem", base+".key"
+	delete(cert, "certificate")
+	delete(cert, "key")
+	return nil
 }
 
 func readXrayState(dir string) (xrayLocalState, error) {
@@ -376,15 +404,24 @@ func applyXrayDesired(ctx context.Context, socket, dir string, current xrayLocal
 			return next, errLiveRequiresRestart
 		}
 	}
-	materialized, err := materializeXrayTLS(dir, desired.Generation, desired.Config, desired.TLSCertificates, address)
+	desired.Config, err = privateXrayConfig(dir, desired.Config, installXrayTLS)
 	if err != nil {
-		return next, err
-	}
-	if err := checkXrayCandidate(ctx, socket, dir, image, desired, materialized); err != nil {
 		return next, err
 	}
 	configFile, err := privateXrayFile(dir, "config.json")
 	if err != nil {
+		return next, err
+	}
+	var materialized json.RawMessage
+	if desired.Action == "reconfigure" {
+		materialized, err = liveXrayCandidate(configFile, desired.Config, address)
+	} else {
+		materialized, err = injectXrayControlAPI(desired.Config, address)
+	}
+	if err != nil {
+		return next, err
+	}
+	if err := checkXrayCandidate(ctx, socket, dir, image, desired, materialized); err != nil {
 		return next, err
 	}
 	if desired.Action == "reconfigure" {

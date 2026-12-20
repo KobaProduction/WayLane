@@ -5,9 +5,10 @@ import json
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import delete, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core_configs_catalog.adapters.xray_protection import PROTECTED_FIELDS, wire_document
 from app.db.base import begin_immediate_if_sqlite
 from app.db.core_occupancy import power_in_flight
 from app.db.models import (
@@ -18,9 +19,9 @@ from app.db.models import (
     node_agent_xray_desired,
     node_agent_xray_managed_inbounds,
 )
-from app.db.tls import agent_tls_bindings, tls_presets
 from app.db.xray_desired import compare_write
 from app.node_subscription_sync.domain import manual_sync_unsettled
+from app.tls_material.adapters.xray import certificate_ids, hydrate_certificates
 from app.xray_admission_projection.adapters import managed_inbound_tags
 from app.xray_admission_projection.domain import ManagedSubscriptionError, _inbound_map
 from app.xray_control.ports import AgentExchange
@@ -30,9 +31,7 @@ from app.xray_resources.domain import (
     Refresh,
     RefreshCandidate,
     Snapshot,
-    TargetNode,
     validate_editor_core,
-    xray_tls_inbound,
 )
 
 
@@ -40,7 +39,7 @@ def sql_agent_exchange(db: AsyncSession) -> AgentExchange:
     """Bind the existing Agent materialization port to private backend readers."""
     from app.xray_control.adapters import SQLAgentExchange
 
-    return SQLAgentExchange(db, hydrate_desired=materialize_node_xray_config, read_certificates=agent_tls_material)
+    return SQLAgentExchange(db, hydrate_desired=materialize_node_xray_config)
 
 
 async def editor_core_json(db: AsyncSession, core_id: int) -> tuple[CoreConfig, dict]:
@@ -61,6 +60,7 @@ async def node_facing_editor_core_json(db: AsyncSession, core_id: int, public_co
 
     hydrated = await hydrate_core_preset_config(db, json.dumps(public_config), core_id)
     config = json.loads(hydrated)
+    await hydrate_certificates(db, config)
     if len(json.dumps(config, ensure_ascii=False).encode()) > 512_000:
         raise ValueError("Hydrated Xray Core Editor profile exceeds the control limit")
     return config
@@ -81,27 +81,9 @@ async def materialize_node_xray_config(
         return None
     if desired["source_core_id"] is not None:
         config = await node_facing_editor_core_json(db, desired["source_core_id"], config)
+    elif PROTECTED_FIELDS in config or certificate_ids(config):
+        config = await wire_document(db, node_uuid, config)
     return await inject_managed_subscriptions(db, node_uuid, config, managed_tags=managed_tags)
-
-
-async def agent_tls_material(db: AsyncSession, uuid: str) -> list[dict]:
-    """Private certificates go only to a caller that authenticated the Agent."""
-    from app.tls_material.adapters.vault import decrypt_private_key
-
-    rows = (await db.execute(select(
-        agent_tls_bindings.c.inbound_tag,
-        tls_presets.c.revision, tls_presets.c.certificate_pem,
-        tls_presets.c.encrypted_private_key,
-    ).select_from(agent_tls_bindings.join(
-        tls_presets, agent_tls_bindings.c.preset_id == tls_presets.c.id
-    )).where(agent_tls_bindings.c.node_uuid == uuid))).all()
-    # Limit the secret response. A misconfigured large certificate registry
-    # must fail closed rather than overflow the Agent response decoder.
-    if len(rows) > 16 or sum(len(cert) + len(cipher) for _, _, cert, cipher in rows) > 1_000_000:
-        raise ValueError("Too many or oversized TLS certificates for a single Agent")
-    return [{"inbound_tag": tag, "revision": revision,
-             "certificate": certificate, "private_key": decrypt_private_key(ciphertext)}
-            for tag, revision, certificate, ciphertext in rows]
 
 
 class SQLResources:
@@ -185,63 +167,6 @@ class SQLDocuments:
             return self.apply_users(config, tag, users)
         except ValueError as exc:
             raise InvalidResource(str(exc)) from exc
-
-
-class SQLCertificateBindings:
-    def __init__(self, db):
-        self.db = db
-
-    async def targets(self, limit):
-        agents, state = node_agent_registrations.c, node_agent_xray_desired.c
-        query = select(agents.node_uuid, agents.display_name, agents.capabilities, state.config, state.generation,
-                       state.runtime_status, state.source_core_id).join(
-            node_agent_xray_desired, agents.node_uuid == state.node_uuid
-        ).where(agents.status == "approved").order_by(agents.display_name, agents.node_uuid).limit(limit)
-        rows = (await self.db.execute(query)).all()
-        return len(rows), [TargetNode(row.node_uuid, row.display_name, row.source_core_id, row.generation,
-                                       row.runtime_status, row.config) for row in rows
-                           if "xray.protobuf.binary" in (row.capabilities or [])]
-
-    async def binding_views(self, node=None):
-        binding, preset = agent_tls_bindings.c, tls_presets.c
-        common = (binding.inbound_tag, binding.preset_id, preset.name.label("preset_name"), preset.revision)
-        columns = ((binding.node_uuid, *common) if node is None else
-                   (*common, preset.fingerprint_sha256, preset.not_after))
-        query = select(*columns).select_from(agent_tls_bindings.join(tls_presets, binding.preset_id == preset.id))
-        query = (query.order_by(binding.node_uuid, binding.inbound_tag) if node is None else
-                 query.where(binding.node_uuid == node))
-        return [dict(row) for row in (await self.db.execute(query)).mappings().all()]
-
-    async def has_preset(self, preset):
-        # Existence survives the binding write. Rotation publication takes an exclusive parent lock.
-        query = select(tls_presets.c.id).where(tls_presets.c.id == preset)
-        return await self.db.scalar(query.with_for_update(read=True, key_share=True)) is not None
-
-    async def approved_nodes(self, preset, limit):
-        binding, agent = agent_tls_bindings.c, node_agent_registrations.c
-        query = select(binding.node_uuid).join(node_agent_registrations, agent.node_uuid == binding.node_uuid).where(
-            binding.preset_id == preset, agent.status == "approved",
-        ).distinct().order_by(binding.node_uuid).limit(limit)
-        return list((await self.db.execute(query)).scalars().all())
-
-    def has_tls_inbound(self, config, tag):
-        return xray_tls_inbound(config, tag)
-
-    async def bind(self, node, tag, preset):
-        table = agent_tls_bindings
-        identity = (table.c.node_uuid == node, table.c.inbound_tag == tag)
-        prior = await self.db.scalar(select(table.c.preset_id).where(*identity))
-        stmt = (update(table).where(*identity).values(preset_id=preset) if prior else
-                insert(table).values(node_uuid=node, inbound_tag=tag, preset_id=preset))
-        await self.db.execute(stmt)
-
-    async def remove(self, node, tag):
-        table = agent_tls_bindings
-        removed = await self.db.execute(delete(table).where(table.c.node_uuid == node, table.c.inbound_tag == tag))
-        return removed.rowcount == 1
-
-    async def refresh(self, node, *, expected_generation=None):
-        return await queue_xray_refresh(self.db, node, expected_generation=expected_generation)
 
 
 async def _power_busy(db, node, generation):

@@ -1,4 +1,4 @@
-"""Deleted group/template ids are stripped from role allowlists under a row lock."""
+"""Deleted group ids are stripped from role allowlists under a row lock."""
 
 import pytest
 

@@ -9,9 +9,9 @@ import { ExternalLink, Loader2, Pencil, ListTodo } from 'lucide-react'
 import type { HostModalProps } from '../model/host-modal-model'
 import { useHostAccordion } from '../model/use-host-accordion'
 import { useDefaultHostForm, useHostInbound } from '../model/use-host-inbound'
-import { useHostTransportTargets, useXrayHostTemplates } from '../model/use-host-modal-data'
+import { useHostTransportTargets } from '../model/use-host-modal-data'
 import { useHostModalSubmit } from '../model/host-modal-payload'
-import { HostAddressFields, HostInboundField, HostStatusField, HostTemplateField } from './host-identity-fields'
+import { HostAddressFields, HostInboundField, HostStatusField } from './host-identity-fields'
 import { HostCamouflageFields } from './host-camouflage-fields'
 import { HostWireguardFields } from './host-wireguard-fields'
 import { HostNetworkFields } from './host-network-fields'
@@ -23,10 +23,9 @@ import { HostRoutingFields } from './host-routing-fields'
 export default function HostModal({ isDialogOpen, onOpenChange, onSubmit, editingHost, form, inboundDetails, isLoadingInbounds = false }: HostModalProps) {
   const { t } = useTranslation()
   const resetForm = useDefaultHostForm(form, isDialogOpen, editingHost)
-  const { inbounds, resolvedHostMode, setResolvedHostMode, isInboundModeResolved, isWireGuardInbound } = useHostInbound(form, isDialogOpen, editingHost, inboundDetails, isLoadingInbounds)
+  const { inbounds, selectedInboundTag, resolvedHostMode, setResolvedHostMode, isInboundModeResolved, isWireGuardInbound } = useHostInbound(form, isDialogOpen, editingHost, inboundDetails, isLoadingInbounds)
   const { openSection, wireguardOpenSection, handleAccordionChange, handleWireguardAccordionChange, isTransportOpen, resetAccordion } = useHostAccordion(isDialogOpen, resolvedHostMode)
   const { hosts, isLoadingHosts } = useHostTransportTargets(isDialogOpen, isTransportOpen)
-  const templates = useXrayHostTemplates(isDialogOpen)
   const shouldRenderWireGuardLayout = resolvedHostMode === 'wireguard'
   const xPaddingObfsEnabled = form.watch('transport_settings.xhttp_settings.x_padding_obfs_mode') === true
   const selectedFingerprint = form.watch('fingerprint')
@@ -54,7 +53,6 @@ export default function HostModal({ isDialogOpen, onOpenChange, onSubmit, editin
           <form onSubmit={form.handleSubmit(handleSubmit)} className="space-y-4">
             <div className="-mr-4 max-h-[80dvh] space-y-4 overflow-y-auto px-2 pr-4 sm:max-h-[75dvh]">
               <HostInboundField form={form} inbounds={inbounds} isLoadingInbounds={isLoadingInbounds} />
-              <HostTemplateField form={form} templates={templates} />
               <HostStatusField form={form} />
               <HostAddressFields form={form} />
 
@@ -94,7 +92,7 @@ export default function HostModal({ isDialogOpen, onOpenChange, onSubmit, editin
               <Button type="button" variant="outline" onClick={() => handleModalOpenChange(false)}>
                 {t('cancel')}
               </Button>
-              <LoaderButton type="submit" disabled={form.formState.isSubmitting} isLoading={form.formState.isSubmitting} loadingText={editingHost ? t('modifying') : t('creating')}>
+              <LoaderButton type="submit" disabled={form.formState.isSubmitting || !inbounds.includes(selectedInboundTag)} isLoading={form.formState.isSubmitting} loadingText={editingHost ? t('modifying') : t('creating')}>
                 {editingHost ? t('modify') : t('create')}
               </LoaderButton>
             </div>

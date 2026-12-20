@@ -213,3 +213,16 @@ func TestBinaryWebSocketClientExchangesProtobufFrames(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestXrayRejectsDetachedTLSFromOldPanel(t *testing.T) {
+	payload, err := structpb.NewStruct(map[string]any{
+		"configured": true, "generation": float64(2), "action": "reconfigure",
+		"tls_certificates": []any{map[string]any{"inbound_tag": "web"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := controlDesiredFromPayload(payload); err == nil {
+		t.Fatal("accepted a configuration without its detached TLS material")
+	}
+}

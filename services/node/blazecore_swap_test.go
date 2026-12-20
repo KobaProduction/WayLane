@@ -168,6 +168,60 @@ func TestBlazeSwapPlanAndConfirmation(t *testing.T) {
 	}
 	profile["revision"] = float64(2)
 	profile["expected_runtime"] = "2"
+	profile["host"], profile["ports"] = nil, map[string]any{}
+	delete(profile, "certificate")
+	delete(profile, "private_key")
+	target := map[string]any{"cert": cert, "key": key, "protocol": map[string]any{"type": "trojan", "password": "fixture"}}
+	tlsListener := map[string]any{"listen": "127.0.0.1:18443", "transport": "tcp", "routing": "allow-all-direct",
+		"protocol": map[string]any{"type": "tls", "tls_targets": map[string]any{host: target}}}
+	profile["document"] = map[string]any{"version": float64(1), "inbounds": map[string]any{"tls": tlsListener}}
+	if result := apply("reload"); result["status"] != "applied" {
+		t.Fatal("document TLS installation", result)
+	}
+	accepted, err = os.ReadFile(active)
+	if err != nil || bytes.Contains(accepted, []byte("PRIVATE KEY")) {
+		t.Fatal("profile must reference a live private file")
+	}
+	cert2, key2, _ := blazeTestCertificate(t)
+	target["cert"], target["key"] = cert2, key2
+	profile["revision"], profile["expected_runtime"], profile["allow_swap"] = float64(3), "3", true
+	result := apply("check")
+	if result["mode"] != "patch" || result["disruptive"] != false {
+		t.Fatal("no live TLS plan", result)
+	}
+	paths, _ := filepath.Glob(filepath.Join(configDir, "wl-tls-*.pem"))
+	if len(paths) != 1 {
+		t.Fatal("preview leaked material")
+	}
+	readPair := func() []byte {
+		pair, readErr := readBlazePrivateFile(paths[0], 192000)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		return pair
+	}
+	if !bytes.Contains(readPair(), []byte(key)) {
+		t.Fatal("preview changed the serving identity")
+	}
+	profile["expected_mode"] = "patch"
+	tlsListener["listen"] = "127.0.0.1:18444"
+	if result := apply("reload"); result["error_code"] != "stale_profile" {
+		t.Fatal("structural change admitted as live patch", result)
+	}
+	tlsListener["listen"] = "127.0.0.1:18443"
+	target["key"] = key
+	if result := apply("reload"); result["status"] == "applied" || !bytes.Contains(readPair(), []byte(key)) {
+		t.Fatal("bad pair published", result)
+	}
+	target["key"] = key2
+	for range 2 {
+		if result := apply("reload"); result["status"] != "applied" || result["native_generation"] != "3" || !bytes.Contains(readPair(), []byte(key2)) {
+			t.Fatal("rotation or replay failed", result)
+		}
+	}
+	profile["revision"], profile["expected_mode"] = float64(4), "swap"
+	profile["certificate"], profile["private_key"], profile["host"] = cert, key, host
+	profile["document"] = map[string]any{"version": float64(1)}
 	profile["ports"] = map[string]any{"vless": float64(18444)}
 	set("reject")
 	if result := apply("reload"); result["error_code"] != "profile_rejected" {
@@ -178,7 +232,7 @@ func TestBlazeSwapPlanAndConfirmation(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if writes != 2 || reloads != 0 || engine.starts != 1 {
+	if writes != 3 || reloads != 0 || engine.starts != 1 {
 		t.Fatal("unexpected mutation, reload, or restart")
 	}
 }

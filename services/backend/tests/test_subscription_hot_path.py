@@ -61,7 +61,6 @@ async def test_slim_user_fetch_skips_heavy_relations(db_session, monkeypatch):
         subscription_uuid,
         load_admin=True,
         load_admin_role=True,
-        load_next_plan=False,
         load_usage_logs=False,
         load_groups=False,
         load_lifetime_used_traffic=True,
@@ -69,7 +68,6 @@ async def test_slim_user_fetch_skips_heavy_relations(db_session, monkeypatch):
     assert user is not None
     unloaded = sa_inspect(user).unloaded
     assert "usage_logs" in unloaded
-    assert "next_plan" in unloaded
     assert "groups" in unloaded
     url = await issue_public_subscription_url(user, url_prefix="https://subscriptions.example.org")
     assert url.startswith(f"https://subscriptions.example.org/sub/{subscription_uuid}.")
@@ -121,7 +119,6 @@ async def test_validated_subscription_uses_lifetime_expression(db_session, monke
     db_user = await get_subscription_by_uuid(
         session,
         subscription_uuid,
-        load_next_plan=False,
         load_usage_logs=False,
         load_groups=False,
         load_lifetime_used_traffic=True,

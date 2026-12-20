@@ -119,12 +119,11 @@ def _apply_wireguard_change(entries: list[dict], operation: str, fields: dict) -
 
 def _apply_reality_change(entries: list[dict], operation: str, fields: dict) -> list[dict]:
     if operation == "reality_create":
-        fields["vless_user_id"] = str(fields["vless_user_id"])
+        if fields.get("vless_user_id") is not None:
+            fields["vless_user_id"] = str(fields["vless_user_id"])
         return [*entries, native_reality_entry(**fields)]
     if operation == "reality_update":
-        return change_reality_listener(
-            entries, name=fields["name"], bind_host=fields["bind_host"], port=fields["port"],
-        )
+        return change_reality_listener(entries, **fields)
     raise ValueError("Unsupported typed inbound editor operation")
 
 

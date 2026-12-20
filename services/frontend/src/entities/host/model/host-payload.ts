@@ -60,13 +60,6 @@ function editableWireGuard(settings: BaseHost['wireguard_overrides']) {
   }
 }
 
-function editableTemplates(settings: BaseHost['subscription_templates']) {
-  if (!settings) return undefined
-  return {
-    xray: settings.xray ?? undefined,
-  }
-}
-
 function editableNoise(settings: BaseHost['noise_settings']) {
   if (!settings) return undefined
   return {
@@ -85,7 +78,6 @@ export function hostToForm(host: BaseHost): HostFormValues {
     ...editableDestination(host),
     ...editableSecurity(host),
     ...editableTlsFields(host),
-    subscription_templates: editableTemplates(host.subscription_templates),
     final_mask_settings: host.final_mask_settings ?? undefined,
     cipher_suites: host.cipher_suites ?? undefined,
     fragment_settings: mapHostFragmentSettingsForForm(host.fragment_settings),

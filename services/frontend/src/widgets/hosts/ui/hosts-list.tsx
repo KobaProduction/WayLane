@@ -13,6 +13,7 @@ import { refreshHostsData, useHostListEditor, useHostsRefresh } from './use-host
 import { useHostReorder } from './use-host-reorder'
 import { useHostBulkSelection } from './use-host-bulk-selection'
 import { HostsDisplay, HostsEmptyNotice } from './host-list-views'
+import { AvailableInbounds } from './host-availability'
 
 export interface HostsListProps {
   data?: BaseHost[]
@@ -40,7 +41,7 @@ export default function HostsList(props: HostsListProps) {
   const { handleRefreshClick, isRefreshing } = useHostsRefresh(onRefresh, isRefreshingProp)
   const selection = useHostBulkSelection(hosts, canUpdate, t)
   const { selectedHostIds, selectedCount, handleSelectionChange, clearSelection, bulkActions, bulkAction, setBulkAction, activeBulkActionConfig } = selection
-  const { form, inbounds, isLoadingInbounds, handleEdit, handleDuplicate, handleSubmit, handleOpenChange } = useHostListEditor({
+  const { form, inbounds, isLoadingInbounds, hasInboundData, handleEdit, handleDuplicate, handleSubmit, handleOpenChange } = useHostListEditor({
     hosts, onAddHost, onSubmit, editingHost, setEditingHost, canCreate, canUpdate, t,
   })
   const { isUpdatingPriorities, handleDragEnd } = useHostReorder({ hosts, setHosts, filters, canUpdate, t })
@@ -64,11 +65,13 @@ export default function HostsList(props: HostsListProps) {
         />
       </div>
       {canUpdate && <BulkActionsBar selectedCount={selectedCount} onClear={clearSelection} actions={bulkActions} />}
-      <HostsDisplay
-        {...{ filteredHosts, isCurrentlyLoading, isSortingDisabled, canUpdate, canCreate, selectedHostIds, handleSelectionChange,
-          handleEdit, handleDuplicate, columns, viewMode, sortableHosts, handleDragEnd }}
-        refresh={refreshHostsData}
-      />
+      <AvailableInbounds.Provider value={hasInboundData ? new Set(inbounds.map(item => item.tag)) : null}>
+        <HostsDisplay
+          {...{ filteredHosts, isCurrentlyLoading, isSortingDisabled, canUpdate, canCreate, selectedHostIds, handleSelectionChange,
+            handleEdit, handleDuplicate, columns, viewMode, sortableHosts, handleDragEnd }}
+          refresh={refreshHostsData}
+        />
+      </AvailableInbounds.Provider>
       <HostsEmptyNotice {...{ isEmpty, isSearchEmpty, t }} />
       <HostAdvanceSearchModal
         isDialogOpen={isAdvanceSearchOpen}

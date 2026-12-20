@@ -17,7 +17,6 @@ from app.host_catalog.domain import (
     HostOrderConflict,
     HostRenderCandidate,
     HostStillReferenced,
-    HostTemplateMissing,
     PreparedHostConfig,
     download_dependents,
 )
@@ -101,26 +100,15 @@ class HostEditing[Payload]:
         if child.download_host_id:
             raise HostEditRejected("download host cannot have a download host")
 
-    async def _validate_draft(
-        self, draft: HostDraft[Payload], host_id: int | None, effective: dict[int, HostDraft[Payload]] | None = None
-    ) -> None:
-        if draft.template_id is not None:
-            eligible = await self.store.xray_template_eligibility(draft.template_id)
-            if eligible is None:
-                raise HostTemplateMissing
-            if not eligible:
-                raise HostEditRejected("Selected template must be an Xray subscription template")
-        await self._validate_reference(draft.download_host_id, host_id, effective)
-
     async def create(self, draft: HostDraft[Payload]) -> int:
-        await self._validate_draft(draft, None)
+        await self._validate_reference(draft.download_host_id, None)
         await self.store.validate_inbounds([draft.inbound_tag])
         host_id = await self.store.create(draft)
         await self._after_single_write(HostChange.CREATED, host_id)
         return host_id
 
     async def modify(self, host_id: int, draft: HostDraft[Payload]) -> None:
-        await self._validate_draft(draft, host_id)
+        await self._validate_reference(draft.download_host_id, host_id)
         if draft.inbound_tag:
             await self.store.validate_inbounds([draft.inbound_tag])
         await self.store.update(host_id, draft)
@@ -150,7 +138,7 @@ class HostEditing[Payload]:
             raise HostMissing
         effective = {draft.id: draft for draft in drafts if draft.id is not None and draft.id in existing}
         for draft in drafts:
-            await self._validate_draft(draft, draft.id, effective)
+            await self._validate_reference(draft.download_host_id, draft.id, effective)
         for host in self.store.batch_survivors(changing):
             if host.download_host_id in changing:
                 await self._validate_reference(host.download_host_id, host.id, effective)

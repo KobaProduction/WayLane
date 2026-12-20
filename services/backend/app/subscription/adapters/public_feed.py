@@ -52,7 +52,9 @@ from app.subscription.response_policy import (
     Delivery,
     Denial,
     accepts_browser_html,
+    add_migration_announcement,
     is_happ,
+    legacy_link_notice,
     select_delivery,
 )
 from app.templates import render_template
@@ -80,6 +82,13 @@ class FeedRequest:
     ip: str | None
     url: str
     device: PresentedDevice
+    language: str = ""
+
+
+def _migration_notice(request: FeedRequest, settings: SubSettings) -> str:
+    if request.lookup and request.lookup.matched:
+        return legacy_link_notice(settings.response_policy, request.language)
+    return ""
 
 
 class SubscriptionOperation(BaseOperation):
@@ -99,13 +108,11 @@ class SubscriptionOperation(BaseOperation):
             raise Denial(rejection.reason, rejection.detail, rejection.status)
 
     _SUB_CONFIG_LOAD: ClassVar[dict[str, bool]] = {
-        "load_next_plan": False,
         "load_usage_logs": False,
         "load_groups": False,
         "load_lifetime_used_traffic": True,
     }
     _SUB_INFO_LOAD: ClassVar[dict[str, bool]] = {
-        "load_next_plan": True,
         "load_usage_logs": False,
         "load_groups": True,
         "load_lifetime_used_traffic": True,
@@ -255,7 +262,10 @@ class SubscriptionOperation(BaseOperation):
         # Only include headers that have values
         return {k: v for k, v in headers.items() if v}
 
-    async def fetch_config(self, user: SubscriptionWithInbounds, client_type: ConfigFormat) -> tuple[str | bytes, str]:
+    async def fetch_config(self, db: AsyncSession, user: SubscriptionWithInbounds, client_type: ConfigFormat) -> tuple[str | bytes, str]:
+        from app.host_rendering.adapters.runtime import host_manager
+
+        await host_manager.ensure_catalog(db)
         port = SubscriptionRenderer(subscription_settings, render_subscription)
         return await render_config(port, user, client_type)
 
@@ -396,6 +406,7 @@ class SubscriptionOperation(BaseOperation):
         db: AsyncSession,
         token: str,
         feed: FeedLookup | None = None,
+        accept_language: str = "",
         accept_header: str = "",
         user_agent: str = "",
         ip: str | None = None,
@@ -408,7 +419,7 @@ class SubscriptionOperation(BaseOperation):
         """Select and serve one browser or native subscription representation."""
         request = FeedRequest(
             token, feed, accept_header, user_agent, ip, request_url,
-            PresentedDevice(x_hwid, x_device_os, x_ver_os, x_device_model),
+            PresentedDevice(x_hwid, x_device_os, x_ver_os, x_device_model), accept_language,
         )
         settings = await subscription_settings()
         delivery = select_delivery(settings, request.agent, request.accept)
@@ -443,10 +454,11 @@ class SubscriptionOperation(BaseOperation):
             db, settings, account, request.token, request.agent, request.ip or "", requires_hwid,
             device.hwid, device.os, device.version, device.model,
         )
-        links = await manual_links(admitted, partial(self.fetch_config, user, ConfigFormat.links))
+        links = await manual_links(admitted, partial(self.fetch_config, db, user, ConfigFormat.links))
         variables = await self.get_format_variables(user)
         announce = self._format_announce(settings, variables)
-        await self._record_legacy_feed(db, request, account)
+        if await self._record_legacy_feed(db, request, account):
+            announce = "\n".join(filter(None, [legacy_link_notice(settings.response_policy, request.language), announce]))
         body = self._build_subscription_body_payload(user, links, announce, settings, variables, requires_hwid)
         return HTMLResponse(
             render_template(template, body),
@@ -470,7 +482,9 @@ class SubscriptionOperation(BaseOperation):
             port, placement=lambda: (settings.header_placement.value, render_is_base64(client_type)),
         )
         if await self._record_legacy_feed(db, request, account) and is_happ(request.agent):
-            payload.headers["new-url"] = user.subscription_url
+            if user.subscription_url:
+                payload.headers["new-url"] = user.subscription_url
+            payload.headers["sub-info-text"] = encode_title(_migration_notice(request, settings))
         return Response(content=payload.body, media_type=payload.media_type, headers=payload.headers)
 
     def _native_delivery(
@@ -484,16 +498,16 @@ class SubscriptionOperation(BaseOperation):
                 self.admit_subscription_device, db, account, request.token, request.agent, request.ip or "",
                 device.hwid, device.os, device.version, device.model,
             ),
-            render=partial(self.fetch_config, user, rule.target),
+            render=partial(self.fetch_config, db, user, rule.target),
             headers=partial(
                 self._native_response_headers, user, request.url, settings, rule, rule.target,
-                browser_request=accepts_browser_html(request.accept),
+                browser_request=accepts_browser_html(request.accept), migration=_migration_notice(request, settings),
             ),
         )
 
     async def _native_response_headers(
         self, user: SubscriptionWithInbounds, request_url: str, sub_settings: SubSettings,
-        rule: SubRule | None, client_type: ConfigFormat | None, *, browser_request: bool,
+        rule: SubRule | None, client_type: ConfigFormat | None, *, browser_request: bool, migration: str = "",
     ) -> tuple[dict[str, str], list[str]]:
         inline = sub_settings.disable_sub_template and browser_request
         headers = self.create_response_headers(user, request_url, sub_settings, inline=inline, extra_headers={})
@@ -507,6 +521,8 @@ class SubscriptionOperation(BaseOperation):
             headers = self.sanitize_response_headers(headers)
         except ValueError as exc:
             await self.raise_error(message=str(exc), code=400)
+        if migration:
+            add_migration_announcement(headers, migration)
         return self._split_headers_for_placement(headers, sub_settings.header_placement, client_type)
 
     async def get_format_variables(self, user: SubscriptionWithInbounds) -> dict:
@@ -602,7 +618,7 @@ class SubscriptionOperation(BaseOperation):
             db, sub_settings, db_user, token, user_agent, ip, is_hwid_enabled,
             x_hwid, x_device_os, x_ver_os, x_device_model,
         )
-        links = await manual_links(admitted, partial(self.fetch_config, user, ConfigFormat.links))
+        links = await manual_links(admitted, partial(self.fetch_config, db, user, ConfigFormat.links))
         format_variables = await self.get_format_variables(user)
         formatted_announce = self._format_announce(sub_settings, format_variables)
         headers = await self._raw_response_headers(user, request_url, sub_settings)
@@ -751,7 +767,6 @@ class SubscriptionOperation(BaseOperation):
             db,
             token=token,
             load_admin=False,
-            load_next_plan=False,
             load_usage_logs=False,
             load_groups=False,
         )

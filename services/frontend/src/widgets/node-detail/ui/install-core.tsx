@@ -5,8 +5,8 @@ import { Download, Power } from 'lucide-react'
 import { NODE_CORES, type ServerAssignment } from '@/entities/node'
 import { displayedImage, noticeAction, corePicker, type ImageSelection, type InstallImage } from '@/entities/core-release'
 import { useInstallImages } from '@/entities/core-release'
-import type { ConfigurationOption } from '@/entities/core-config'
-import type { CoreRequest } from '../model/core-change'
+import { XrayWarnings, type ConfigurationOption } from '@/entities/core-config'
+import { matchesCoreReview, type CoreRequest } from '../model/core-change'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/shared/ui/alert-dialog'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent } from '@/shared/ui/card'
@@ -85,10 +85,7 @@ function ChangeConfirmation({ change, disabled, submit, toolbar }: {
 }) {
   const { t } = useTranslation()
   const [review, setReview] = useState<CoreRequest>()
-  const changed = !review || !change || review.engine !== change.engine || review.image?.id !== change.image?.id ||
-    review.image?.choice.catalog_revision !== change.image?.choice.catalog_revision ||
-    review.generation !== change.generation || review.current?.generation !== change.current?.generation ||
-    review.config?.id !== change.config?.id || review.config?.saved?.revision !== change.config?.saved?.revision
+  const changed = !matchesCoreReview(review, change)
   const label = change?.current ? 'serverCore.switch' : 'runtime.install'
   const enable = !!change && !change.image
   const title = enable ? 'runtime.enable' : change && change.current?.engine === change.engine ? 'serverCore.changeVersion' : label
@@ -103,6 +100,7 @@ function ChangeConfirmation({ change, disabled, submit, toolbar }: {
       <AlertDialogHeader>
         <AlertDialogTitle>{t(title)} · {review?.node.display_name}</AlertDialogTitle>
         <AlertDialogDescription>{changed ? t('serverCore.changed') : <ChangeSummary change={review} />}</AlertDialogDescription>
+        {!changed && review?.engine === 'xray' && <XrayWarnings report={review.config?.saved} />}
       </AlertDialogHeader>
       <AlertDialogFooter>
         <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
 import { $fetch } from '@/shared/api/http'
-import { useAdmin, hasPermission } from '@/entities/administrator'
+import { useAdmin, hasPermission, canReadNodeConnections } from '@/entities/administrator'
 import { useServerAssignments } from '@/entities/node'
 import { coreLogSources, currentLogSource } from './core-log-source'
 import { eventSourceNode } from './node-event-source'
@@ -108,10 +108,10 @@ function downloadEvents(visibleEvents: NodeControlEvent[]) {
   URL.revokeObjectURL(url)
 }
 
-function useLogView(route: EventRoute, nodes: RegisteredNode[], canReadCore: boolean) {
+function useLogView(route: EventRoute, nodes: RegisteredNode[], canReadCore: boolean, connections: boolean) {
   const [params, setParams] = useSearchParams()
-  const journal = !canReadCore || params.get('view') === 'events' || params.has('category')
-  const query = useServerAssignments(!journal)
+  const journal = !connections && (!canReadCore || params.get('view') === 'events' || params.has('category'))
+  const query = useServerAssignments(!journal && canReadCore)
   const sources = coreLogSources(nodes, query.data)
   const nodeUUID = !journal && !route.requestedNode ? sources[0]?.row.node_uuid ?? route.nodeUUID : route.nodeUUID
   const source = currentLogSource(sources, nodeUUID, params.get('engine'))
@@ -128,21 +128,21 @@ function useLogView(route: EventRoute, nodes: RegisteredNode[], canReadCore: boo
   return { canReadCore, journal, showJournal, sources, source, selectCore, query, nodeUUID }
 }
 
-export function useNodeLogs() {
+export function useNodeLogs(connections = false) {
   const { admin } = useAdmin()
-  const allowed = hasPermission(admin, 'nodes', 'logs')
+  const allowed = connections ? canReadNodeConnections(admin) : hasPermission(admin, 'nodes', 'logs')
   const canListNodes = hasPermission(admin, 'nodes', 'read')
   const directory = useNodesForEvents(allowed && canListNodes)
   const filters = useEventFilters()
   const route = useEventRoute(directory.nodes, canListNodes, filters.setPage)
-  const mode = useLogView(route, directory.nodes, allowed && canListNodes && hasPermission(admin, 'cores', 'read'))
+  const mode = useLogView(route, directory.nodes, allowed && canListNodes && hasPermission(admin, 'cores', 'read'), connections)
   const { snapshot, phase, refresh } = useNodeEventSnapshot(allowed && mode.journal, mode.nodeUUID)
   const events = snapshot?.events ?? emptyEvents
   const matching = useFilteredEvents(events, snapshot?.fetchedAt ?? 0, route, filters.search)
   const paged = nodeEventPage(matching.visibleEvents, filters.page, filters.size)
   const canDownload = phase === 'ready' && matching.visibleEvents.length > 0
   return {
-    allowed, canListNodes, directory, ...filters, ...route, ...mode, phase, refresh, ...matching, paged, canDownload,
+    allowed, connections, canListNodes, directory, ...filters, ...route, ...mode, phase, refresh, ...matching, paged, canDownload,
     history: events, loaded: events.length, fetchedAt: snapshot?.fetchedAt ?? null, range: eventSnapshotRange(events),
     download: () => { if (canDownload) downloadEvents(matching.visibleEvents) },
   }

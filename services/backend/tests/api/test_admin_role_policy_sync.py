@@ -20,8 +20,8 @@ def _role_payload(*, blocks: bool) -> dict:
             "expire_max": None,
             "max_hwid_per_user": None,
         },
-        "features": {"can_use_reset_strategy": True, "can_use_next_plan": True},
-        "access": {"require_template": False, "allowed_template_ids": None, "allowed_group_ids": None},
+        "features": {"can_use_reset_strategy": True},
+        "access": {"allowed_group_ids": None},
         "hwid": {
             "mode": "use_global",
             "enabled": True,

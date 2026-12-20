@@ -11,6 +11,7 @@ from .domain import (
     ArchiveSelectionConflict,
     ArchiveSnapshot,
     Entry,
+    Release,
     Selection,
     Snapshot,
     select_archive,
@@ -32,7 +33,8 @@ class Catalog:
         snapshot = self.snapshot
         if snapshot is None:
             return None
-        ttl = _FAILURE_TTL if snapshot.status == "unavailable" else _EVIDENCE_TTL
+        failed = snapshot.status == "unavailable" or any(row.needs_attestation for row in snapshot.entries)
+        ttl = _FAILURE_TTL if failed else _EVIDENCE_TTL
         return snapshot if now - snapshot.observed_at < ttl else None
 
     async def read(self) -> Snapshot:
@@ -44,9 +46,16 @@ class Catalog:
             self.snapshot = await self._discover()
             return self.snapshot
 
-    async def _discover(self) -> Snapshot:
+    async def recheck(self, releases: tuple[Release, ...]) -> Snapshot:
+        # A partial listing can never serve as installation evidence.
+        async with self._refresh:
+            result = await self._discover(releases)
+            self.snapshot = None
+            return result
+
+    async def _discover(self, releases: tuple[Release, ...] | None = None) -> Snapshot:
         try:
-            entries = await self.source.entries()
+            entries = await self.source.entries(releases) if releases else await self.source.entries()
         except ReleaseSourceUnavailable:
             return Snapshot(datetime.now(UTC), "unavailable", ())
         status = "ready" if all(row.status == "selectable" for row in entries) else "partial"

@@ -41,9 +41,8 @@ from app.db.models import (
     node_agent_blazecore_profiles,
     node_agent_registrations,
 )
-from app.models.blazecore_profile import BlazeProfileInput
 from app.node_binary_transport import adapters as control
-from app.routers.node_registry import set_blazecore_profile, update_blazecore_native_editor
+from app.routers.node_registry import update_blazecore_native_editor
 from app.routers.saved_core_configs import ConfirmedApply, assign_blazecore_config
 
 LEGACY = [
@@ -267,12 +266,8 @@ def test_swap_plan_is_bound_to_runtime_and_current_session(tmp_path, monkeypatch
                 async with sessions() as db:
                     entered[index].set()
                     with pytest.raises(HTTPException) as conflict:
-                        if index == 0:
-                            await update_blazecore_native_editor(UUID(node), BlazeNativeEditorInput(
-                                expected_generation=3, expected_revision=1, entries=[]), db, None, None)
-                        else:
-                            await set_blazecore_profile(UUID(node), BlazeProfileInput(
-                                expected_generation=3, expected_revision=1, ports={}), db, None, None)
+                        await update_blazecore_native_editor(UUID(node), BlazeNativeEditorInput(
+                            expected_generation=3, expected_revision=1, entries=[]), db, None, None)
                     assert conflict.value.status_code == 409
                     assert "already queued" in conflict.value.detail
 

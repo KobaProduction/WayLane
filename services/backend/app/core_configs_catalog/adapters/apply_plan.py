@@ -13,17 +13,17 @@ from app.blazecore_apply.domain import RevisionKey
 from app.blazecore_profile.domain import PROFILE_ERRORS
 
 
-def _checked(db, operation=None):
+def checked_apply(db, operation=None):
     return CheckedApply(SQLPlans(db), BackendProfiles(db), clock=lambda: int(time.time()),
                         new_operation=lambda: operation or str(uuid4()), allowed_errors=PROFILE_ERRORS)
 
 
 async def previous_profile(db, node, config_id, generation, revision):
-    return await _checked(db).previous(node, config_id, generation, revision)
+    return await checked_apply(db).previous(node, config_id, generation, revision)
 
 
 async def reject_queued(db, node, generation):
-    await _checked(db).reject_queued(node, generation)
+    await checked_apply(db).reject_queued(node, generation)
 
 
 async def assign(db, node, config_id, generation, profile_revision, config_revision, operation,
@@ -34,24 +34,24 @@ async def assign(db, node, config_id, generation, profile_revision, config_revis
 
 
 async def prepare(db, key: RevisionKey, rollback_revision: int | None = None, *, operation=None):
-    return await _checked(db, operation).prepare(key, rollback_revision)
+    return await checked_apply(db, operation).prepare(key, rollback_revision)
 
 
 async def lookup(db, config_id, operation):
-    return await _checked(db).lookup(config_id, operation)
+    return await checked_apply(db).lookup(config_id, operation)
 
 
 async def before_assignment(db, key: RevisionKey, operation: str, confirm_disruption: bool):
-    return await _checked(db).before_assignment(key, operation, confirm_disruption)
+    return await checked_apply(db).before_assignment(key, operation, confirm_disruption)
 
 
 async def consume(db, node, operation, profile, entries, config_id, config_revision, generation, revision):
-    return await _checked(db).consume(RevisionKey(node, config_id, generation, revision, config_revision),
+    return await checked_apply(db).consume(RevisionKey(node, config_id, generation, revision, config_revision),
                                       operation, profile, entries)
 
 
 async def pending(db, node, generation):
-    return await _checked(db).pending(node, generation)
+    return await checked_apply(db).pending(node, generation)
 
 
 async def finish(db, node, generation, revision, status, error_code=None, *, epoch=None, native_generation=None):
@@ -59,4 +59,4 @@ async def finish(db, node, generation, revision, status, error_code=None, *, epo
 
 
 async def receive(db, node, generation, data):
-    return await _checked(db).receive(node, generation, data)
+    return await checked_apply(db).receive(node, generation, data)

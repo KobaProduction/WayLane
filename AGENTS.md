@@ -8,6 +8,31 @@ repository is authoritative for backend/frontend/node builds or deployments.
 Read ArthurKoba/ai-agent-workflow/AGENTS.md and the skill for the task.
 For Koba infrastructure operations, read ArthurKoba/infrastructure/AGENTS.md and the affected current-state documents. The WayLane panel belongs to KobaProduction, not to an external commercial VPN deployment.
 
+## Required Serena workflow
+
+Use Serena for every WayLane development task. Before inspecting or
+changing code, activate Serena for the exact checkout being edited and
+verify the project root. Use its symbol, reference, search and editing
+tools throughout the task. Local development uses local Serena against
+the current working tree. A separate server checkout cannot substitute
+for it. Shell commands may supplement Serena for builds, tests and Git.
+If Serena is unavailable, restore it before continuing development or
+report the blocker and stop.
+
+Use the project MCP connection `serena_waylane` in `.codex/config.toml`.
+Share one local server per checkout with separate MCP client sessions.
+Verify the active root and both TypeScript and Python language servers
+before working. If the endpoint is offline, ensure the local Serena
+project lists `typescript` and `python` under `language_servers`, then
+start the shared server from the repository root in a dedicated terminal.
+
+```powershell
+serena start-mcp-server --project . --language-backend LSP --agent-interface tools --transport streamable-http --host 127.0.0.1 --port 8769 --enable-web-dashboard false --enable-gui-log-window false --open-web-dashboard false
+```
+
+Reuse the running endpoint for subsequent operations. Do not start a
+new Serena server for each request or switch another client's project.
+
 ## Ownership
 
 - services/backend/: FastAPI API, durable data, subscriptions, scheduler,

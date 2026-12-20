@@ -11,9 +11,10 @@ from app.composable_presets.adapters import tls_dependency_count
 from app.db.acme import acme_orders
 from app.db.base import begin_immediate_if_sqlite
 from app.db.models import node_agent_blazecore_profiles
-from app.db.tls import agent_tls_bindings, tls_bindings, tls_presets
+from app.db.tls import tls_presets
 from app.tls_material.adapters.pems import validate_certificate_pair
 from app.tls_material.adapters.vault import encrypt_private_key
+from app.tls_material.adapters.xray import uses_certificate
 from app.tls_material.domain import TlsPresetError, generate_service_token, service_token_matches, token_digest
 
 from .application import TlsPresetManagement
@@ -72,21 +73,16 @@ class SqlPresetStore:
             await self.db.rollback()
             raise ManagementError("conflict", "Certificate preset name already exists") from exc
 
-    async def has_classic_bindings(self, preset_id: str) -> bool:
-        return await self.db.scalar(
-            select(tls_bindings.c.id).where(tls_bindings.c.preset_id == preset_id).limit(1)
-        ) is not None
+    async def has_xray_references(self, preset_id: str) -> bool:
+        return await uses_certificate(self.db, preset_id)
 
     async def dependent_block_count(self, preset_id: str) -> int:
         return await tls_dependency_count(self.db, preset_id)
 
-    async def has_agent_bindings(self, preset_id: str) -> bool:
-        return bool(await self.db.scalar(
-            select(agent_tls_bindings.c.node_uuid).where(agent_tls_bindings.c.preset_id == preset_id).limit(1)
-        ))
-
     async def has_blazecore_profiles(self, preset_id: str) -> bool:
-        return bool(await self.db.scalar(
+        from app.tls_material.adapters.blaze import referenced_profiles
+
+        return bool(await referenced_profiles(self.db, preset_id)) or bool(await self.db.scalar(
             select(node_agent_blazecore_profiles.c.node_uuid)
             .where(node_agent_blazecore_profiles.c.preset_id == preset_id).limit(1)
         ))

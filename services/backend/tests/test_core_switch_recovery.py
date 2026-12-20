@@ -261,14 +261,12 @@ async def blocked_blaze_edits(db, node, config):
     from app.routers import node_registry as api
     from app.routers.saved_core_configs import PrepareApply, prepare_assignment
 
-    profile = api.BlazeProfileInput(expected_generation=1, expected_revision=2)
     access = api.BlazeGroupInput(expected_generation=1, group_id=None)
     native = api.BlazeNativeEditorInput(expected_generation=1, expected_revision=2, entries=[])
     stop = api.BlazeDesiredInput(expected_generation=1, action="stop")
     plan = PrepareApply(node_uuid=node, expected_generation=1, expected_profile_revision=2,
                         expected_config_revision=config["revision"])
     for endpoint, key, body in (
-        (api.set_blazecore_profile, node, profile),
         (api.set_blazecore_access, node, access),
         (api.update_blazecore_native_editor, node, native),
         (api.set_desired_blazecore, node, stop),
@@ -321,9 +319,9 @@ async def blaze_write_exclusion(db, monkeypatch):
     await blocked_blaze_edits(db, node, config)
     await stage_receipt(db, node, artifact(), ok=False)
     await switching.advance(db, node)
-    body = api.BlazeProfileInput(expected_generation=1, expected_revision=2)
-    changed = await api.set_blazecore_profile(UUID(node), body, db=db)
-    assert changed["revision"] == 3
+    body = api.BlazeGroupInput(expected_generation=1, group_id=None)
+    changed = await api.set_blazecore_access(UUID(node), body, db=db)
+    assert changed["generation"] == 1
 
 
 @pytest.mark.asyncio

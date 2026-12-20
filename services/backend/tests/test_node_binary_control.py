@@ -218,17 +218,13 @@ def test_wss_pre_enqueue_sql_retry_is_bounded_and_reads_fresh_state(runtime, out
             assert node_id == node
             self.generation = desired.generation
             attempts.append(self.generation)
-            return {"inbounds": [{"tag": "rendered"}]}
-
-        async def certificates(self, node_id):
-            assert node_id == node
             if len(attempts) == 1 or outcome == "exhausted":
                 raise _sqlite_preparation_error(SQLITE_BUSY)
             if self.generation == 1 and outcome == "newer_during_retry":
                 await set_generation(2)
             if self.generation == 1 and outcome == "revoked_during_retry":
                 await revoke()
-            return []
+            return {"inbounds": [{"tag": "rendered"}]}
 
     async def scenario():
         agent = control.AgentBinarySession(node, SECRET, xray_exchange=Exchange)
@@ -282,7 +278,6 @@ def test_wss_injected_xray_exchange_preserves_generation_and_sanitizes_failure(r
     node, sessions = runtime
     calls = []
     private_error = "synthetic-sensitive-error"
-    certificate = {"inbound_tag": "qa", "revision": 4, "certificate": "synthetic-cert", "private_key": "synthetic-key"}
 
     class Exchange:
         generation = 0
@@ -293,16 +288,11 @@ def test_wss_injected_xray_exchange_preserves_generation_and_sanitizes_failure(r
             assert desired.source_core is None
             self.generation = desired.generation
             calls.append(("config", self.generation))
-            return {"inbounds": [{"tag": "rendered"}]}
-
-        async def certificates(self, node_id):
-            assert node_id == node
-            calls.append(("tls", self.generation))
             if self.generation == 1:
                 if unknown_sql:
                     raise _sqlite_preparation_error(SQLITE_ERROR, private_error)
                 raise ValueError(private_error)
-            return [certificate]
+            return {"inbounds": [{"tag": "rendered"}]}
 
     async def load_state():
         async with sessions() as db:
@@ -322,7 +312,7 @@ def test_wss_injected_xray_exchange_preserves_generation_and_sanitizes_failure(r
         assert failed["last_error"] == "Saved Xray Core preset cannot be prepared; reapply after repair"
         assert failed["config"] == QA_CONFIG
         await agent.push_desired()
-        assert calls == [("config", 1), ("tls", 1)]
+        assert calls == [("config", 1)]
 
         async with sessions.begin() as db:
             await db.execute(node_agent_xray_desired.update().where(node_agent_xray_desired.c.node_uuid == node).values(
@@ -334,10 +324,9 @@ def test_wss_injected_xray_exchange_preserves_generation_and_sanitizes_failure(r
         assert control.MessageToDict(frame.payload) == {
             "configured": True, "generation": 2, "applied_generation": 0, "action": "deploy",
             "image_version": "26.10.21", "region": "", "config": {"inbounds": [{"tag": "rendered"}]},
-            "tls_certificates": [certificate],
         }
         await agent.push_desired()
-        assert calls == [("config", 1), ("tls", 1), ("config", 2), ("tls", 2)]
+        assert calls == [("config", 1), ("config", 2)]
         assert agent.outgoing.empty()
         assert (await load_state())["config"] == QA_CONFIG
 

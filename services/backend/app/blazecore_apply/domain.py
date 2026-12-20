@@ -15,6 +15,11 @@ class ApplyConflict(Exception):
     """The operation cannot be performed against the caller's expected state."""
 
 
+def require_non_disruptive(receipt: Mapping[str, Any], *, confirmed: bool) -> None:
+    if receipt.get("disruptive") and not confirmed:
+        raise ApplyConflict("Confirm possible connection interruption")
+
+
 @dataclass(frozen=True)
 class RevisionKey:
     node: str
@@ -91,9 +96,8 @@ def _preflight_changes(data: dict) -> dict:
     sections = [name for name in _RECEIPT_SECTIONS if name in claimed]
     accepted = []
     for item in objects:
-        if not isinstance(item, dict):
-            raise ValueError("Invalid change inventory")
-        section, name, operation = item.get("section"), item.get("name"), item.get("operation")
+        fields = item if isinstance(item, dict) else {}
+        section, name, operation = fields.get("section"), fields.get("name"), fields.get("operation")
         if (not isinstance(section, str) or section not in claimed or not isinstance(name, str)
                 or not name or operation not in ("added", "removed", "changed")):
             raise ValueError("Invalid change inventory")
@@ -111,7 +115,9 @@ def _preflight_receipt(data: dict, allowed_errors: AbstractSet[str]) -> tuple[st
         return "error", {"error_code": error}
     mode, epoch, native = (data.get(field) for field in ("mode", "epoch", "native_generation"))
     disruptive = data.get("disruptive", True)
-    if (mode not in ("unchanged", "swap") or not isinstance(epoch, str) or len(epoch) != 36
+    if mode == "patch" and (disruptive or data.get("sections") != ["certificates"] or data.get("objects")):
+        raise ValueError("Invalid plan for a live certificate patch")
+    if (mode not in ("unchanged", "swap", "patch") or not isinstance(epoch, str) or len(epoch) != 36
             or not isinstance(disruptive, bool) or not isinstance(native, str)
             or not native.isascii() or not native.isdecimal() or len(native) > 20
             or native.startswith("0") or int(native) > 2**64 - 1):
@@ -128,3 +134,17 @@ def parsed_receipt(data: dict, allowed_errors: AbstractSet[str]) -> tuple[str, s
         raise InvalidPreflightReceipt("Invalid preflight receipt")
     status, receipt = _preflight_receipt(data, allowed_errors)
     return operation, status, receipt
+
+
+def can_advance_renewal(plan, operation: str | None) -> bool:
+    if not plan:
+        return True
+    if plan["status"] in {"checking", "queued"}:
+        return False
+    return plan["status"] != "ready" or plan["operation_id"] == operation
+
+
+def require_live_renewal(receipt: Mapping[str, Any]) -> None:
+    require_non_disruptive(receipt, confirmed=False)
+    if receipt.get("mode") not in {"patch", "unchanged"}:
+        raise ApplyConflict("TLS renewal requires a live certificate source")

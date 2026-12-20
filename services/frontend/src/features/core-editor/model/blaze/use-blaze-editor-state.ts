@@ -1,7 +1,8 @@
-import { coreConfigurationDocumentUrl } from '@/entities/core-config'
-import { useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { coreConfigurationDocumentUrl, invalidateConfigurations } from '@/entities/core-config'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
-import { useAdmin, hasPermission } from '@/entities/administrator'
+import { canCreateCoreDocument, useAdmin, hasPermission } from '@/entities/administrator'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { $fetch } from '@/shared/api/http'
@@ -17,14 +18,12 @@ import { EMPTY_BLAZE_DOCUMENT_CHANGES, blazeEditorDocumentPayload, hasBlazeDocum
   type BlazeGroupChange, type BlazeInboundChange, type BlazeNativeEntryChange,
   type BlazePresetBindingChange, type BlazeRouteChange } from '../../lib/blaze-document-draft'
 import { useEditorUndo } from '../use-editor-undo'
-import { useBlazeCommands } from '../blaze-editor-commands'
 import { blazePresetQuery, blazeSectionQuery, type BlazePresetIntent } from './blaze-route-query'
 import type { NativePresetWorkspace, NativePresetAttachPreview } from '../blaze-preset-workspace'
 import type { NativeDnsSnapshot, NativeRulesSnapshot, NativeAntiDpiOverview, NativeInboundSnapshot, NativeRoutingGraph } from './runtime-snapshots'
 import { canReplaceBlazeDraft, isBlazeRevisionMismatch } from './revision-conflict'
 
 type Saved = {
-  xray_compatible?: boolean
   id: string
   name: string
   revision: number
@@ -33,7 +32,6 @@ type Saved = {
 }
 
 type DocumentPreview = {
-  xray_compatible?: boolean
   native_summary: Saved['native_summary']
   revision: number
   base_document: JsonValue
@@ -46,7 +44,7 @@ type DocumentPreview = {
   preset_bindings: NativePresetWorkspace
 }
 
-export const BLAZE_CORE_SECTION_NAV = CORE_EDITOR_ADAPTERS.blazecore.sections
+const BLAZE_CORE_SECTION_NAV = CORE_EDITOR_ADAPTERS.blazecore.sections
 
 /** BlazeCore uses its native encrypted graph; this page reuses the shared editor shell, not Xray JSON conversion. */
 export interface BlazeCoreEditorAdapterProps {
@@ -68,7 +66,7 @@ function useBlazeAddress(coreId: string) {
   const { t } = useTranslation()
   const tr = (key: string, values?: Record<string, number | string>) => t(`coreEditor.blaze.${key}`, values)
   const creating = coreId === 'new'
-  const canEdit = hasPermission(admin, 'cores', 'update') && (!creating || hasPermission(admin, 'cores', 'create'))
+  const canEdit = creating ? canCreateCoreDocument(admin) : hasPermission(admin, 'cores', 'update')
   const canCreateBlock = hasPermission(admin, 'cores', 'create')
   const canReadNodes = !creating && hasPermission(admin, 'nodes', 'read')
   const [params, setParams] = useSearchParams()
@@ -77,16 +75,6 @@ function useBlazeAddress(coreId: string) {
   const canApply = hasPermission(admin, 'nodes', 'update_core') && hasPermission(admin, 'cores', 'read')
   const url = `/api/core-configurations/blazecore/${coreId}`
   return { coreId, navigate, t, tr, creating, canEdit, canCreateBlock, canReadNodes, canApply, params, setParams, tab, url }
-}
-
-function useSectionMemory(tab: BlazeCoreSection) {
-  const lastVisualTab = useRef<BlazeCoreSection>('inbounds')
-  useEffect(() => { if (tab !== 'advanced') lastVisualTab.current = tab }, [tab])
-  const [visitedAssignments, setVisitedAssignments] = useState(false)
-  useEffect(() => {
-    if (tab === 'assignments') setVisitedAssignments(true)
-  }, [tab])
-  return { lastVisualTab, visitedAssignments }
 }
 
 function useSavedBlazeState() {
@@ -160,7 +148,7 @@ async function loadBlazeDocument(state: BlazeDomain) {
   setLoading(true)
   setLoadError(null)
   try {
-    const next = await $fetch<Saved>(url, { query: { compatibility: true } })
+    const next = await $fetch<Saved>(url)
     if (next?.id !== coreId) throw new Error('Saved BlazeCore configuration does not match the requested ID')
     receiveBlazeDocument(state, next)
   } catch {
@@ -331,17 +319,19 @@ function useProtectedBlazeCommands(state: BlazeDomain) {
   return { acceptProtectedSnapshot, editProtectedDraft }
 }
 
-function discardBlazeDocument(state: BlazeDomain) {
+function blazeDiscardCommand(state: BlazeDomain) {
   const { saved, savingDocument, previewing, editorDirty, setNameDraft, nameTouched, setChanges, setChecked, setProtectedBase,
     protectedOriginal, setProtectedDraft, setVisualPreview } = state
-  if (!saved || savingDocument || previewing || editorDirty) return
-  setNameDraft(saved.name)
-  nameTouched.current = false
-  setChanges(EMPTY_BLAZE_DOCUMENT_CHANGES)
-  setChecked(null)
-  setProtectedBase(protectedOriginal)
-  setProtectedDraft(protectedOriginal?.document ?? emptyProjection)
-  setVisualPreview(null)
+  if (!saved || savingDocument || previewing || editorDirty) return undefined
+  return () => {
+    setNameDraft(saved.name)
+    nameTouched.current = false
+    setChanges(EMPTY_BLAZE_DOCUMENT_CHANGES)
+    setChecked(null)
+    setProtectedBase(protectedOriginal)
+    setProtectedDraft(protectedOriginal?.document ?? emptyProjection)
+    setVisualPreview(null)
+  }
 }
 
 async function checkBlazeDocument(state: BlazeDomain, showFieldError: (reason: unknown) => void) {
@@ -399,7 +389,7 @@ async function replaceConflictedBlazeDraft(state: BlazeDomain): Promise<boolean>
   if (!saved || !revisionConflict || !canEdit || loading || savingDocument || applying) return false
   setLoading(true)
   try {
-    const current = await $fetch<Saved>(url, { retry: 0, query: { compatibility: true } })
+    const current = await $fetch<Saved>(url, { retry: 0 })
     if (!canReplaceBlazeDraft(saved, current)) throw Error('Expected a newer revision of the same editor document')
     replaceBlazeDraft(state, current)
     return true
@@ -427,14 +417,15 @@ function saveBlazeRequest(state: BlazeDomain, saved: Saved) {
   })
 }
 
-async function saveBlazeDocument(state: BlazeDomain, showFieldError: (reason: unknown) => void) {
+async function saveBlazeDocument(state: BlazeDomain, cache: QueryClient, showFieldError: (reason: unknown) => void) {
   const { saved, dirty, canEdit, editorDirty, savingDocument, previewing, applying, setSavingDocument, tr } = state
   if (!saved || !dirty || !canEdit || state.revisionConflict || editorDirty || savingDocument || previewing || applying) return
   if (!validBlazeSaveFields(state, saved)) return
   setSavingDocument(true)
   try {
-    const preview = state.protectedJsonDirty ? state.verified : state.visualPreview ?? saved
-    replaceBlazeDraft(state, { ...saved, xray_compatible: preview?.xray_compatible, ...await saveBlazeRequest(state, saved) })
+    const updated = await saveBlazeRequest(state, saved)
+    replaceBlazeDraft(state, { ...saved, ...updated })
+    void invalidateConfigurations(cache)
     toast.success(tr('documentSaved'))
   } catch (reason) {
     showFieldError(reason)
@@ -456,27 +447,16 @@ function openBlazeHistoryVersion(state: BlazeDomain, preview: PreviewChanges, se
 }
 
 function useBlazeSessionCommands(state: BlazeDomain, preview: PreviewChanges) {
+  const cache = useQueryClient()
   const routes = blazeRouteCommands(state)
   const protectedCommands = useProtectedBlazeCommands(state)
   const showFieldError = fieldErrorFor(state, routes.changeTab)
   const checkProtectedDocument = () => checkBlazeDocument(state, showFieldError)
   const selectTab = selectBlazeSection(state, routes.changeTab, checkProtectedDocument)
   return { ...routes, ...protectedCommands, checkProtectedDocument, selectTab,
-    saveDocument: () => saveBlazeDocument(state, showFieldError), discardDocument: () => discardBlazeDocument(state),
+    saveDocument: () => saveBlazeDocument(state, cache, showFieldError), discardDocument: blazeDiscardCommand(state),
     restoreVersion: openBlazeHistoryVersion(state, preview, selectTab),
     replaceConflictedDraft: () => replaceConflictedBlazeDraft(state) }
-}
-
-function useBlazeCommandPalette(state: BlazeDomain, commands: ReturnType<typeof useBlazeSessionCommands>) {
-  const { editorDirty, savingDocument, previewing, loading, loadError, applying, dirty, canReadNodes, revisionConflict } = state
-  const { selectTab, discardDocument } = commands
-  useLayoutEffect(() => {
-    const blocked = editorDirty || savingDocument || previewing || loading || loadError !== null || applying || revisionConflict
-    useBlazeCommands.setState({ current: {
-      select: selectTab, discard: discardDocument, blocked, canDiscard: dirty && !blocked, canReadNodes,
-    } })
-    return () => { useBlazeCommands.setState({ current: null }) }
-  })
 }
 
 function useBlazeNetworkStages(changes: BlazeDocumentChanges, previewDocumentChanges: PreviewChanges) {
@@ -534,7 +514,6 @@ export function useBlazeEditorState(coreId: string, renderAssignments: BlazeCore
   const address = useBlazeAddress(coreId)
   const data = { ...useSavedBlazeState(), ...useProtectedBlazeState() }
   const state = { ...address, ...data, ...documentStatus(data) }
-  const section = useSectionMemory(address.tab)
   const load = useBlazeDocumentLoader(state)
   const history = useBlazeHistory(state)
   const preview = useNativeBlazePreview(state)
@@ -542,6 +521,5 @@ export function useBlazeEditorState(coreId: string, renderAssignments: BlazeCore
   const network = useBlazeNetworkStages(state.changes, preview)
   const entries = useBlazeEntryStages(state, preview)
   const policy = useBlazePolicyStages(state, preview)
-  useBlazeCommandPalette(state, commands)
-  return { ...state, ...section, ...commands, ...network, ...entries, ...policy, renderAssignments, history, load }
+  return { ...state, ...commands, ...network, ...entries, ...policy, renderAssignments, history, load }
 }

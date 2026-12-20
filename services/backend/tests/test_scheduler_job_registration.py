@@ -79,7 +79,7 @@ def _preserved_schedule():
         "usage_percent_notification": ("usage_percent_notification_job", 31, 1, True, None, 14),
         "days_left_notification": ("days_left_notification_job", 31, 1, True, None, 21),
         "retry_subscription_reconcile": ("retry_subscription_reconcile", 5, 1, True, 60, None),
-        "retry_xray_tls_refresh": ("retry_xray_tls_refresh", 5, 1, True, 60, None),
+        "retry_core_tls_refresh": ("retry_core_tls_refresh", 5, 1, True, 60, None),
         "send_notifications": ("send_notifications", job_settings.send_notifications_interval, 1, True, None, None),
         "delete_expired_notification_reminders": ("delete_expired_reminders", 21600, None, None, None, 300),
     }

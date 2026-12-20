@@ -1,3 +1,4 @@
+import { useRoutingGraph } from './use-routing-graph'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -78,22 +79,8 @@ function useNativeEditorState(props: NativeTemplateEditorProps) {
 type State = ReturnType<typeof useNativeEditorState>
 
 function useNativeInventory(configId: string, revision: number, mode: NativeTemplateMode) {
-  const [inventory, setInventory] = useState<NativeRoutingGraph | null>(null)
-  const [inventoryError, setInventoryError] = useState(false)
-  const [inventoryLoading, setInventoryLoading] = useState(false)
-  useEffect(() => {
-    if (mode !== 'replace') return
-    let cancelled = false
-    setInventoryError(false)
-    setInventory(null)
-    setInventoryLoading(true)
-    void $fetch<NativeRoutingGraph>(`/api/core-configurations/blazecore/${configId}/routing-links`, { retry: 0, query: { editor_format: 'json-v1' } })
-      .then(result => { if (!cancelled) setInventory(result) })
-      .catch(() => { if (!cancelled) { setInventoryError(true); setInventory(null) } })
-      .finally(() => { if (!cancelled) setInventoryLoading(false) })
-    return () => { cancelled = true }
-  }, [configId, mode, revision])
-  return { inventory, inventoryError, inventoryLoading }
+  const query = useRoutingGraph(configId, revision, mode === 'replace')
+  return { inventory: query.savedGraph, inventoryError: query.error, inventoryLoading: query.loading }
 }
 
 function useNativeOutline(configId: string, revision: number, mode: NativeTemplateMode) {

@@ -16,8 +16,8 @@ from app.db.models import (
     node_agent_xray_desired as desired,
     node_agent_xray_release_installs as journal,
 )
-from app.db.tls import agent_tls_bindings, tls_presets
 from app.node_lifecycle.domain import ACTIVE_STATUSES
+from app.tls_material.adapters.xray import certificate_versions
 
 from ..domain import CAPABILITY, IMAGE, OBSERVE_CAPABILITY, Artifact, Baseline, Conflict, Operation
 
@@ -117,18 +117,11 @@ class SqlInstall:
             raise Conflict("replacement_in_progress")
         if await self._node_lifecycle_pending(node):
             raise Conflict("node_lifecycle_in_progress")
-        return _baseline_from_running(node, running, await self._tls_versions(node))
+        return _baseline_from_running(node, running, await certificate_versions(self.db, running["config"]))
 
     async def _node_lifecycle_pending(self, node: str) -> bool:
         query = select(node_ops.c.status).where(node_ops.c.node_uuid == node)
         return await self.db.scalar(query) in ACTIVE_STATUSES
-
-    async def _tls_versions(self, node: str) -> tuple[tuple, ...]:
-        bind, preset = agent_tls_bindings.c, tls_presets.c
-        query = select(bind.inbound_tag, bind.preset_id, preset.revision).select_from(
-            agent_tls_bindings.join(tls_presets, bind.preset_id == preset.id),
-        ).where(bind.node_uuid == node).order_by(bind.inbound_tag, bind.preset_id)
-        return tuple(tuple(row) for row in (await self.db.execute(query)).all())
 
     async def current(self, node: str, *, lock: bool = False) -> Operation | None:
         row = await self._row(journal, node, lock=lock)

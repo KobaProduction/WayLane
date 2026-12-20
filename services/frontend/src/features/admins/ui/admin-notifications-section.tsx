@@ -13,7 +13,6 @@ const NOTIFICATIONS = [
   ['delete', 'delete'],
   ['status_change', 'statusChange'],
   ['reset_data_usage', 'resetDataUsage'],
-  ['data_reset_by_next', 'dataResetByNext'],
   ['subscription_revoked', 'subscriptionRevoked'],
 ] as const satisfies readonly (readonly [keyof NonNullable<AdminFormValuesInput['notification_enable']>, string])[]
 

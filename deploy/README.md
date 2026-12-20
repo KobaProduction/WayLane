@@ -111,10 +111,15 @@ putting their values in Git or revealing them in logs:
   on both PostgreSQL and Backend
 - `WAYLANE_VALKEY_PASSWORD` — shared by Dependencies and Backend via
   `WAYLANE_VALKEY_PASSWORD={{environment.WAYLANE_VALKEY_PASSWORD}}`
-- `WAYLANE_TLS_SECRET_KEY` — Fernet encryption for backend-held TLS keys,
+- `WAYLANE_TLS_SECRET_KEY` — Fernet encryption for backend-held TLS keys and webhook signing secrets,
   referenced as `{{environment.WAYLANE_TLS_SECRET_KEY}}`
-- `WAYLANE_DEVICE_WEBHOOK_SECRET` — internal webhook HMAC,
-  referenced as `{{environment.WAYLANE_DEVICE_WEBHOOK_SECRET}}`
+
+Both external Compose entrypoints require the same persistent `WAYLANE_TLS_SECRET_KEY`
+at runtime. For signed PasarGuard imports, place the JSON export and its detached
+binary signature (same name plus `.sig`) in the backend's `waylane-data` volume.
+Set `WAYLANE_PASARGUARD_MIGRATIONS_FILE` to the container path under
+`/var/lib/pasarguard/` and `WAYLANE_PASARGUARD_MIGRATION_PUBLIC_KEY` to the
+trusted base64-encoded raw Ed25519 public key. Leave both unset to disable imports.
 
 Use existing Team Shared `OTEL_ENDPOINT` and `OTEL_BEARER_TOKEN`
 with `OTEL_ENDPOINT={{team.OTEL_ENDPOINT}}` and
@@ -131,17 +136,12 @@ dependencies and Backend but the value must exist only once in the shared
 scope. The Backend creates both runtime and migration DSNs internally using
 `compose_db_entrypoint.py`.
 
-## Standalone subscription testing (Backend DEV only)
+## Administrator subscription integrations
 
-Backend's `WAYLANE_DEV_ALLOW_UNPAID_SUBSCRIPTIONS` is optional and defaults
-`false`. To test subscription issuance without the separate VPN Core payment
-integration, explicitly set it to `true` **as a Backend runtime variable** in
-Coolify development. It only works with the exact internal
-`DEPLOYMENT_ENVIRONMENT=development` value, and must never be enabled in
-production. This suppresses the `payment_required` **admission check** for
-`/sub` and explicit Node-managed Xray clients, not the other admission rules.
-It neither changes stored entitlement nor weakens the Core service API-key
-restriction. Turn it off to restore the existing payment gate immediately.
+Payment and device events default to off for each administrator. Global
+destinations are not inherited. Configure endpoints and an individual signing
+secret on the account after migration. Keep the existing TLS vault key stable.
+The schema migration requests reconciliation for standalone subscriptions.
 
 ## Telemetry identity
 
@@ -154,8 +154,7 @@ default. In Coolify set the non-secret Environment Shared key
 `DEPLOYMENT_ENVIRONMENT` to `development` or `production` according to the
 environment, and set Backend Resource ENV
 `DEPLOYMENT_ENVIRONMENT={{environment.DEPLOYMENT_ENVIRONMENT}}`
-(Runtime enabled, Buildtime disabled). Never reuse the DEV-only unpaid
-subscription switch in Production. Source-controlled identity labels use
+(Runtime enabled, Buildtime disabled). Source-controlled identity labels use
 `OTEL_NAMESPACE` and `OTEL_SERVICE_NAME`; no secret value is embedded in
 the image.
 The runtime still recognizes the previous internal namespace/environment

@@ -14,7 +14,6 @@ class HostEntry:
 class HostDraft[Payload]:
     id: int | None
     inbound_tag: str | None
-    template_id: int | None
     download_host_id: int | None
     persistence: Payload = field(repr=False)
 
@@ -36,10 +35,6 @@ class PreparedHostConfig[ConfigT]:
 
 class HostConfigPreparationFailed(Exception):
     """The runtime adapter could not render the primary host."""
-
-
-class HostTemplateMissing(Exception):
-    """The selected subscription template does not exist."""
 
 
 class DownloadHostMissing(Exception):

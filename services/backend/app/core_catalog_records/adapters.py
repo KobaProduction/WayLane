@@ -108,7 +108,8 @@ _CATALOG_COLUMNS = blazecore_saved_configs.c
 
 def _ordered_metadata():
     c = _CATALOG_COLUMNS
-    return select(c.id, c.name, c.revision, c.native_summary, c.created_at, c.updated_at).order_by(c.name, c.id)
+    stmt = select(c.id, c.name, c.revision, c.native_summary, c.created_at, c.updated_at)
+    return stmt.where(c.archived_at.is_(None)).order_by(c.name, c.id)
 
 
 async def _search_metadata(db: AsyncSession, query: CatalogPageQuery) -> list[Metadata]:

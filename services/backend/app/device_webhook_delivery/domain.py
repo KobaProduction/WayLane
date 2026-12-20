@@ -17,6 +17,7 @@ class DeliverySettings:
     enabled: bool
     url: str | None
     allow_private_network: bool = False
+    secret: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)

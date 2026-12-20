@@ -68,7 +68,7 @@ export type CRUDPermissionsUpdate = boolean | {[key: string]: PermissionScope | 
 
 /**
  * Standard create/read/read_simple/update/delete permissions.
- * Used directly by: groups, templates, client_templates, cores, admin_roles.
+ * Used directly by: groups, cores, admin_roles.
  * Also serves as base for resources with additional actions.
  */
 export interface CRUDPermissions {
@@ -182,8 +182,6 @@ export interface SettingsPermissions {
   update?: SettingsPermissionsUpdate;
 }
 
-export type SubscriptionsPermissionsActivateNextPlan = boolean | {[key: string]: PermissionScope | number} | null;
-
 export type SubscriptionsPermissionsCreate = boolean | {[key: string]: PermissionScope | number} | null;
 
 export type SubscriptionsPermissionsDelete = boolean | {[key: string]: PermissionScope | number} | null;
@@ -203,7 +201,6 @@ export type SubscriptionsPermissionsSetOwner = boolean | {[key: string]: Permiss
 export type SubscriptionsPermissionsUpdate = boolean | {[key: string]: PermissionScope | number} | null;
 
 export interface SubscriptionsPermissions {
-  activate_next_plan?: SubscriptionsPermissionsActivateNextPlan;
   create?: SubscriptionsPermissionsCreate;
   delete?: SubscriptionsPermissionsDelete;
   read?: SubscriptionsPermissionsRead;
@@ -229,7 +226,6 @@ export interface RolePermissions {
   admin_roles?: CRUDPermissions | null;
   admins?: AdminsPermissions | null;
   api_keys?: APIKeysPermissions | null;
-  client_templates?: CRUDPermissions | null;
   cores?: CRUDPermissions | null;
   groups?: CRUDPermissions | null;
   hosts?: HostsPermissions | null;
@@ -238,7 +234,6 @@ export interface RolePermissions {
   settings?: SettingsPermissions | null;
   subscriptions?: SubscriptionsPermissions | null;
   system?: SystemPermissions | null;
-  templates?: CRUDPermissions | null;
 }
 
 export interface APIKeyCreate {
@@ -325,7 +320,6 @@ export interface CustomVariable {
 
 export interface SubscriptionNotificationEnable {
   create?: boolean;
-  data_reset_by_next?: boolean;
   delete?: boolean;
   modify?: boolean;
   reset_data_usage?: boolean;
@@ -385,12 +379,9 @@ export interface AdminCreate {
 
 export interface RoleAccess {
   allowed_group_ids?: number[] | null;
-  allowed_template_ids?: number[] | null;
-  require_template?: boolean;
 }
 
 export interface RoleFeatures {
-  can_use_next_plan?: boolean;
   can_use_reset_strategy?: boolean;
 }
 
@@ -578,10 +569,115 @@ export interface AdminsSimpleResponse {
   total: number;
 }
 
-export interface AgentTLSBindingInput {
+export interface AmneziaWGInput {
+  /**
+     * @minimum 1
+     * @maximum 4294967295
+     */
+  h1: number;
+  /**
+     * @minimum 1
+     * @maximum 4294967295
+     */
+  h2: number;
+  /**
+     * @minimum 1
+     * @maximum 4294967295
+     */
+  h3: number;
+  /**
+     * @minimum 1
+     * @maximum 4294967295
+     */
+  h4: number;
+  /**
+     * @minimum 0
+     * @maximum 1024
+     */
+  s1: number;
+  /**
+     * @minimum 0
+     * @maximum 1024
+     */
+  s2: number;
+  version?: '3.1';
+}
+
+export type AntiDpiAutomaticInputTransport = typeof AntiDpiAutomaticInputTransport[keyof typeof AntiDpiAutomaticInputTransport];
+
+
+export const AntiDpiAutomaticInputTransport = {
+  https: 'https',
+  http3: 'http3',
+} as const;
+
+export interface AntiDpiAutomaticInput {
   /** @minimum 1 */
-  expected_generation: number;
-  preset_id: string;
+  expected_revision: number;
+  fallback?: string | null;
+  /**
+     * @minItems 1
+     * @maxItems 4
+     */
+  profiles: string[];
+  /**
+     * @minLength 9
+     * @maxLength 2048
+     */
+  target: string;
+  transport?: AntiDpiAutomaticInputTransport;
+}
+
+export type AntiDpiManualInputBinding = string | { [key: string]: unknown };
+
+export interface AntiDpiManualInput {
+  binding: AntiDpiManualInputBinding;
+  /** @minimum 1 */
+  expected_revision: number;
+  /**
+     * @minLength 1
+     * @maxLength 63
+     */
+  name: string;
+}
+
+export type AntiDpiManualRebindInputBinding = string | { [key: string]: unknown };
+
+export interface AntiDpiManualRebindInput {
+  binding: AntiDpiManualRebindInputBinding;
+  /** @minimum 1 */
+  expected_revision: number;
+}
+
+export type AntiDpiProfileInputOptions = { [key: string]: unknown };
+
+export interface AntiDpiProfileInput {
+  /** @minimum 1 */
+  expected_revision: number;
+  /**
+     * @minLength 1
+     * @maxLength 63
+     */
+  name: string;
+  options?: AntiDpiProfileInputOptions;
+  /**
+     * @minLength 3
+     * @maxLength 70
+     */
+  strategy: string;
+}
+
+export type AntiDpiProfileReplaceInputOptions = { [key: string]: unknown };
+
+export interface AntiDpiProfileReplaceInput {
+  /** @minimum 1 */
+  expected_revision: number;
+  options?: AntiDpiProfileReplaceInputOptions;
+  /**
+     * @minLength 3
+     * @maxLength 70
+     */
+  strategy: string;
 }
 
 export type Language = typeof Language[keyof typeof Language];
@@ -627,6 +723,37 @@ export interface Application {
   recommended?: boolean;
   show_when_hwid_enabled?: boolean;
 }
+
+export type ArchivedCoreEngine = typeof ArchivedCoreEngine[keyof typeof ArchivedCoreEngine];
+
+
+export const ArchivedCoreEngine = {
+  wg: 'wg',
+  singbox: 'singbox',
+  mtproto: 'mtproto',
+} as const;
+
+export interface ArchivedCoreMetadata {
+  id: number;
+  name: string;
+  type: ArchivedCoreEngine;
+}
+
+export interface ArchivedCoresResponse {
+  cores: ArchivedCoreMetadata[];
+  total: number;
+}
+
+export type Availability = typeof Availability[keyof typeof Availability];
+
+
+export const Availability = {
+  selectable: 'selectable',
+  incompatible_node: 'incompatible_node',
+  needs_stop: 'needs_stop',
+  registry_unavailable: 'registry_unavailable',
+  unverified: 'unverified',
+} as const;
 
 export type BalancerStrategy = typeof BalancerStrategy[keyof typeof BalancerStrategy];
 
@@ -1103,10 +1230,6 @@ export const SubscriptionStatus = {
   on_hold: 'on_hold',
 } as const;
 
-export interface SubscriptionTemplates {
-  xray?: number | null;
-}
-
 export interface GRPCSettings {
   health_check_timeout?: number | null;
   idle_timeout?: number | null;
@@ -1252,7 +1375,6 @@ export interface BaseHost {
   security?: ProxyHostSecurity;
   sni?: string[] | null;
   status?: SubscriptionStatus[] | null;
-  subscription_templates?: SubscriptionTemplates | null;
   transport_settings?: TransportSettings | null;
   use_sni_as_host?: boolean;
   verify_peer_cert_by_name?: string[] | null;
@@ -1269,6 +1391,7 @@ export interface BaseNotificationEnable {
 export interface BindingInput {
   /** @exclusiveMinimum 0 */
   core_id: number;
+  expected_core_revision?: number | null;
   /**
      * @minLength 1
      * @maxLength 256
@@ -1281,6 +1404,115 @@ export interface BindingInput {
   preset_id: string;
 }
 
+export type BlazeDesiredInputAction = typeof BlazeDesiredInputAction[keyof typeof BlazeDesiredInputAction];
+
+
+export const BlazeDesiredInputAction = {
+  deploy: 'deploy',
+  stop: 'stop',
+} as const;
+
+export interface OfficialSelectionInput {
+  /** @pattern ^[a-f0-9]{64}$ */
+  catalog_revision: string;
+  /** @pattern ^sha256:[a-f0-9]{64}$ */
+  expected_digest: string;
+  /** @pattern ^gh:[1-9][0-9]{0,20}$ */
+  id: string;
+}
+
+export interface BlazeDesiredInput {
+  action: BlazeDesiredInputAction;
+  /**
+     * @minimum 0
+     * @maximum 2147483647
+     */
+  expected_generation: number;
+  image?: string | null;
+  preserve_configuration?: boolean;
+  release?: OfficialSelectionInput | null;
+}
+
+export interface BlazeGroupInput {
+  /**
+     * @minimum 1
+     * @maximum 2147483647
+     */
+  expected_generation: number;
+  group_id: number | null;
+}
+
+export type BlazeNativeEditorInputEntriesItem = { [key: string]: unknown };
+
+/**
+ * Public ingress mapping, not a BlazeCore listener or routing instruction.
+ */
+export interface XHTTPPublication {
+  /**
+     * @minLength 1
+     * @maxLength 2048
+     */
+  client_encryption: string;
+  enabled?: boolean;
+  /**
+     * @minLength 3
+     * @maxLength 253
+     */
+  http_host: string;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  ingress_owner: string;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  /**
+     * @minLength 3
+     * @maxLength 253
+     */
+  public_host: string;
+  /**
+     * @minimum 1
+     * @maximum 65535
+     */
+  public_port: number;
+  /**
+     * @minLength 3
+     * @maxLength 253
+     */
+  tls_sni: string;
+}
+
+export interface BlazeNativeEditorInput {
+  /** @maxItems 32 */
+  entries: BlazeNativeEditorInputEntriesItem[];
+  /**
+     * @minimum 1
+     * @maximum 2147483647
+     */
+  expected_generation: number;
+  /**
+     * @minimum 0
+     * @maximum 2147483647
+     */
+  expected_revision: number;
+  /** @maxItems 16 */
+  publications?: XHTTPPublication[];
+}
+
+export interface BlazePrepare {
+  engine: 'blazecore';
+  /**
+     * @minimum 0
+     * @exclusiveMaximum 2147483647
+     */
+  expected_generation: number;
+  release: OfficialSelectionInput;
+}
+
 export interface BodyAdminToken {
   client_id?: string | null;
   client_secret?: string | null;
@@ -1288,6 +1520,23 @@ export interface BodyAdminToken {
   password: string;
   scope?: string;
   username: string;
+}
+
+/**
+ * Optional public browser-page presentation; never grants access.
+ */
+export interface BrowserDisplay {
+  announcement?: boolean;
+  announcement_link?: boolean;
+  applications?: boolean;
+  config_links?: boolean;
+  expiry?: boolean;
+  profile_title?: boolean;
+  status?: boolean;
+  subscription_id?: boolean;
+  support_link?: boolean;
+  traffic_limit?: boolean;
+  traffic_used?: boolean;
 }
 
 export type BrowserEventKind = typeof BrowserEventKind[keyof typeof BrowserEventKind];
@@ -1338,13 +1587,6 @@ export interface BulkAdminsActionResponse {
 }
 
 /**
- * Model for bulk client template selection by IDs
- */
-export interface BulkClientTemplateSelection {
-  ids?: number[];
-}
-
-/**
  * Model for bulk core selection by IDs
  */
 export interface BulkCoreSelection {
@@ -1381,20 +1623,83 @@ export interface BulkHostsActionResponse {
   hosts: string[];
 }
 
-/**
- * Model for bulk user template selection by IDs
- */
-export interface BulkSubscriptionTemplateSelection {
-  ids?: number[];
+export interface CaptureInput {
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  node_uuid: string;
 }
 
-/**
- * Response model for bulk user template actions.
- */
-export interface BulkSubscriptionTemplatesActionResponse {
-  count: number;
-  templates: string[];
+export interface CatalogArchiveChange {
+  archived: boolean;
 }
+
+export type CatalogOrder = typeof CatalogOrder[keyof typeof CatalogOrder];
+
+
+export const CatalogOrder = {
+  '-created_at': '-created_at',
+  created_at: 'created_at',
+  expire_at: 'expire_at',
+  '-expire_at': '-expire_at',
+  used_traffic: 'used_traffic',
+  '-used_traffic': '-used_traffic',
+} as const;
+
+export type MetadataEditorFormat = typeof MetadataEditorFormat[keyof typeof MetadataEditorFormat];
+
+
+export const MetadataEditorFormat = {
+  'json-v1': 'json-v1',
+  unsupported: 'unsupported',
+} as const;
+
+export type XrayWarningCode = typeof XrayWarningCode[keyof typeof XrayWarningCode];
+
+
+export const XrayWarningCode = {
+  amnezia: 'amnezia',
+  routing: 'routing',
+  inbound: 'inbound',
+  outbound: 'outbound',
+  settings: 'settings',
+  document: 'document',
+} as const;
+
+export interface XrayWarning {
+  code: XrayWarningCode;
+  name: string;
+}
+
+export type MetadataNativeSummary = { [key: string]: unknown };
+
+export interface Metadata {
+  created_at: string | null;
+  editor_format?: MetadataEditorFormat;
+  id: string;
+  name: string;
+  native_summary: MetadataNativeSummary;
+  revision: number;
+  updated_at: string | null;
+  xray_compatible?: boolean;
+  xray_warnings?: XrayWarning[];
+}
+
+export interface CatalogPage {
+  items: Metadata[];
+  next_offset: number | null;
+}
+
+export type CatalogStatus = typeof CatalogStatus[keyof typeof CatalogStatus];
+
+
+export const CatalogStatus = {
+  ready: 'ready',
+  partial: 'partial',
+  unavailable: 'unavailable',
+} as const;
 
 export interface CertificateInput {
   /**
@@ -1427,55 +1732,39 @@ export interface CertificateRotation {
   private_key: string;
 }
 
-export type ClientTemplateType = typeof ClientTemplateType[keyof typeof ClientTemplateType];
+export type Channel = typeof Channel[keyof typeof Channel];
 
 
-export const ClientTemplateType = {
-  clash_subscription: 'clash_subscription',
-  xray_subscription: 'xray_subscription',
-  singbox_subscription: 'singbox_subscription',
-  user_agent: 'user_agent',
-  grpc_user_agent: 'grpc_user_agent',
+export const Channel = {
+  stable: 'stable',
+  prerelease: 'prerelease',
+  nightly: 'nightly',
 } as const;
 
-export interface ClientTemplateCreate {
-  content: string;
-  is_default?: boolean;
-  /** @maxLength 64 */
-  name: string;
-  template_type: ClientTemplateType;
+export type ChannelState = typeof ChannelState[keyof typeof ChannelState];
+
+
+export const ChannelState = {
+  listed: 'listed',
+  not_published: 'not_published',
+  unavailable: 'unavailable',
+} as const;
+
+export interface ChannelView {
+  nightly: ChannelState;
+  prerelease: ChannelState;
+  stable: ChannelState;
 }
 
-export interface ClientTemplateModify {
-  content?: string | null;
-  is_default?: boolean | null;
-  name?: string | null;
-}
-
-export interface ClientTemplateResponse {
-  content: string;
-  id: number;
-  is_default: boolean;
-  is_system: boolean;
-  name: string;
-  template_type: ClientTemplateType;
-}
-
-export interface ClientTemplateResponseList {
-  count: number;
-  templates?: ClientTemplateResponse[];
-}
-
-export interface ClientTemplateSimple {
-  id: number;
-  is_default: boolean;
-  name: string;
-  template_type: ClientTemplateType;
-}
-
-export interface ClientTemplatesSimpleResponse {
-  templates: ClientTemplateSimple[];
-  total: number;
+export interface CommercialAccessWebhookSettings {
+  allow_private_network?: boolean;
+  enabled?: boolean;
+  /**
+     * @minimum 1
+     * @maximum 10
+     */
+  timeout_seconds?: number;
+  webhook_url?: string | null;
 }
 
 export type ConfigFormat = typeof ConfigFormat[keyof typeof ConfigFormat];
@@ -1493,33 +1782,63 @@ export const ConfigFormat = {
   block: 'block',
 } as const;
 
+export interface ConfirmInput {
+  confirm_disruption: true;
+  /** @pattern ^[0-9a-f]{64}$ */
+  expected_fingerprint: string;
+}
+
+export interface ConfirmedApply {
+  confirm_disruption?: boolean;
+  /** @minimum 1 */
+  expected_config_revision: number;
+  /** @minimum 1 */
+  expected_generation: number;
+  /** @minimum 0 */
+  expected_profile_revision: number;
+  node_uuid: string;
+  operation_id?: string | null;
+}
+
 export interface Conflict {
   detail?: string;
 }
 
+export interface CopyInput {
+  /** @minimum 1 */
+  expected_revision: number;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+}
+
 export type CoreCreateConfig = { [key: string]: unknown };
 
+export type NumericCoreEngine = 'xray';
+
 export interface CoreCreate {
-  name?: string | null;
   config: CoreCreateConfig;
-  type?: NumericCoreEngine | null;
   exclude_inbound_tags?: unknown[] | null;
-  fallbacks_inbound_tags?: unknown[] | null;
   expected_revision?: number | null;
+  fallbacks_inbound_tags?: unknown[] | null;
+  name?: string | null;
+  type?: NumericCoreEngine | null;
 }
 
 export type CoreResponseConfig = { [key: string]: unknown };
 
 export interface CoreResponse {
-  name: string;
   config: CoreResponseConfig;
-  type?: NumericCoreEngine | null;
+  created_at: string;
   exclude_inbound_tags: string[];
   fallbacks_inbound_tags: string[];
   id: number;
+  name: string;
   revision?: number;
   sort_order?: number;
-  created_at: string;
+  type?: NumericCoreEngine | null;
 }
 
 export interface CoreResponseList {
@@ -1584,7 +1903,6 @@ export interface CreateHost {
   security?: ProxyHostSecurity;
   sni?: string[] | null;
   status?: SubscriptionStatus[] | null;
-  subscription_templates?: SubscriptionTemplates | null;
   transport_settings?: TransportSettings | null;
   use_sni_as_host?: boolean;
   verify_peer_cert_by_name?: string[] | null;
@@ -1595,8 +1913,12 @@ export interface CreateHost {
 export interface CreateSubscriptionRequest {
   device_limit?: number | null;
   expire_at?: string | null;
-  /** @minItems 1 */
-  group_ids: number[];
+  /**
+     * @maxItems 1000
+     * @items.maximum 9223372036854776000
+     * @items.exclusiveMinimum 0
+     */
+  group_ids?: number[];
   traffic_limit?: number | null;
   uuid?: string;
 }
@@ -1615,6 +1937,12 @@ export interface DNSAccountInput {
   zone_token?: string | null;
 }
 
+export interface DNSAccountUpdate {
+  dns_token?: string | null;
+  name?: string | null;
+  zone_token?: string | null;
+}
+
 export type DataLimitResetStrategy = typeof DataLimitResetStrategy[keyof typeof DataLimitResetStrategy];
 
 
@@ -1626,6 +1954,117 @@ export const DataLimitResetStrategy = {
   year: 'year',
 } as const;
 
+export interface DeviceEventSettings {
+  allow_private_network?: boolean;
+  webhook_enabled?: boolean;
+  webhook_url?: string | null;
+}
+
+export interface EditorAntiDpiAutomaticRemove {
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  inbound: string;
+  operation: 'anti_dpi_automatic_remove';
+}
+
+export type EditorAntiDpiAutomaticSetTransport = typeof EditorAntiDpiAutomaticSetTransport[keyof typeof EditorAntiDpiAutomaticSetTransport];
+
+
+export const EditorAntiDpiAutomaticSetTransport = {
+  https: 'https',
+  http3: 'http3',
+} as const;
+
+export interface EditorAntiDpiAutomaticSet {
+  fallback?: string | null;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  inbound: string;
+  operation: 'anti_dpi_automatic_set';
+  /**
+     * @minItems 1
+     * @maxItems 4
+     */
+  profiles: string[];
+  /**
+     * @minLength 9
+     * @maxLength 2048
+     */
+  target: string;
+  transport?: EditorAntiDpiAutomaticSetTransport;
+}
+
+export type EditorAntiDpiDirectCreateBinding = string | { [key: string]: unknown };
+
+export interface EditorAntiDpiDirectCreate {
+  binding: EditorAntiDpiDirectCreateBinding;
+  /**
+     * @minLength 1
+     * @maxLength 63
+     */
+  name: string;
+  operation: 'anti_dpi_direct_create';
+}
+
+export type EditorAntiDpiDirectUpdateBinding = string | { [key: string]: unknown };
+
+export interface EditorAntiDpiDirectUpdate {
+  binding: EditorAntiDpiDirectUpdateBinding;
+  /**
+     * @minLength 1
+     * @maxLength 63
+     */
+  name: string;
+  operation: 'anti_dpi_direct_update';
+}
+
+export type EditorAntiDpiProfileCreateOptions = { [key: string]: unknown };
+
+export interface EditorAntiDpiProfileCreate {
+  /**
+     * @minLength 1
+     * @maxLength 63
+     */
+  name: string;
+  operation: 'anti_dpi_profile_create';
+  options?: EditorAntiDpiProfileCreateOptions;
+  /**
+     * @minLength 3
+     * @maxLength 70
+     */
+  strategy: string;
+}
+
+export interface EditorAntiDpiProfileRemove {
+  /**
+     * @minLength 1
+     * @maxLength 63
+     */
+  name: string;
+  operation: 'anti_dpi_profile_remove';
+}
+
+export type EditorAntiDpiProfileUpdateOptions = { [key: string]: unknown };
+
+export interface EditorAntiDpiProfileUpdate {
+  /**
+     * @minLength 1
+     * @maxLength 63
+     */
+  name: string;
+  operation: 'anti_dpi_profile_update';
+  options?: EditorAntiDpiProfileUpdateOptions;
+  /**
+     * @minLength 3
+     * @maxLength 70
+     */
+  strategy: string;
+}
+
 /**
  * Apply a saved Xray Core Editor profile to an autonomous Node.
  */
@@ -1635,6 +2074,1121 @@ export interface EditorCoreDeployInput {
   /** @minimum 0 */
   expected_generation: number;
   image_version?: string | null;
+}
+
+export type EditorDocumentInputProtectedDocument = { [key: string]: unknown } | null;
+
+export interface EditorListenerDnsSet {
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  operation: 'listener_dns_set';
+  /**
+     * @minItems 1
+     * @maxItems 16
+     */
+  servers: string[];
+}
+
+export interface EditorListenerDnsRemove {
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  operation: 'listener_dns_remove';
+}
+
+export interface ScopeDnsSet {
+  /** @maxLength 63 */
+  name: string;
+  operation: 'scope_dns_set';
+  /**
+     * @minItems 1
+     * @maxItems 16
+     */
+  servers: string[];
+}
+
+export interface ScopeDnsRemove {
+  /** @maxLength 63 */
+  name: string;
+  operation: 'scope_dns_remove';
+}
+
+export interface NativeWireguardHopInput {
+  /**
+     * @minLength 3
+     * @maxLength 64
+     */
+  address: string;
+  /**
+     * @minLength 3
+     * @maxLength 64
+     */
+  allowed_ip: string;
+  amnezia?: AmneziaWGInput | null;
+  /**
+     * @minLength 3
+     * @maxLength 265
+     */
+  endpoint: string;
+  /**
+     * @minimum 0
+     * @maximum 600
+     */
+  keepalive?: number;
+  /**
+     * @minimum 576
+     * @maximum 9000
+     */
+  mtu?: number;
+  /**
+     * @minLength 44
+     * @maxLength 44
+     */
+  peer_public_key: string;
+  pre_shared_key?: string | null;
+  /**
+     * @minLength 44
+     * @maxLength 44
+     */
+  private_key: string;
+  protocol: 'wireguard';
+}
+
+export interface NativeRealityHopInput {
+  /**
+     * @minLength 3
+     * @maxLength 265
+     */
+  endpoint: string;
+  protocol: 'reality';
+  /**
+     * @minLength 43
+     * @maxLength 43
+     */
+  public_key: string;
+  /**
+     * @minLength 4
+     * @maxLength 253
+     */
+  sni: string;
+  user_id: string;
+}
+
+export interface EditorEgressGroupCreate {
+  /**
+     * @minItems 1
+     * @maxItems 3
+     */
+  hops: (NativeWireguardHopInput | NativeRealityHopInput)[];
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  operation: 'egress_group_create';
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  path_name: string;
+}
+
+export interface EditorEgressPathCreate {
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  group_name: string;
+  /**
+     * @minItems 1
+     * @maxItems 3
+     */
+  hops: (NativeWireguardHopInput | NativeRealityHopInput)[];
+  operation: 'egress_path_create';
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  path_name: string;
+}
+
+export interface EditorEgressPathRemove {
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  group_name: string;
+  operation: 'egress_path_remove';
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  path_name: string;
+}
+
+export interface EditorEgressHopInsert {
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  group_name: string;
+  hop: NativeWireguardHopInput | NativeRealityHopInput;
+  operation: 'egress_hop_insert';
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  path_name: string;
+  /**
+     * @minimum 0
+     * @maximum 3
+     */
+  position: number;
+}
+
+/**
+ * Write-only fields: omitted values retain the protected stored value.
+ */
+export interface NativeEgressHopPatchFields {
+  allowed_ip?: string | null;
+  amnezia?: AmneziaWGInput | null;
+  clear_amnezia?: boolean | null;
+  clear_pre_shared_key?: boolean | null;
+  endpoint?: string | null;
+  keepalive?: number | null;
+  mtu?: number | null;
+  peer_public_key?: string | null;
+  pre_shared_key?: string | null;
+  private_key?: string | null;
+  public_key?: string | null;
+  sni?: string | null;
+  tunnel_address?: string | null;
+  user_id?: string | null;
+}
+
+export interface EditorEgressHopPatch {
+  changes: NativeEgressHopPatchFields;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  group_name: string;
+  /**
+     * @minimum 0
+     * @maximum 2
+     */
+  hop_index: number;
+  operation: 'egress_hop_patch';
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  path_name: string;
+}
+
+export interface EditorEgressHopReorder {
+  /**
+     * @minimum 0
+     * @maximum 2
+     */
+  from_index: number;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  group_name: string;
+  operation: 'egress_hop_reorder';
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  path_name: string;
+  /**
+     * @minimum 0
+     * @maximum 2
+     */
+  to_index: number;
+}
+
+export interface EditorEgressHopRemove {
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  group_name: string;
+  /**
+     * @minimum 0
+     * @maximum 2
+     */
+  hop_index: number;
+  operation: 'egress_hop_remove';
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  path_name: string;
+}
+
+export type EditorNativeEntryRemoveKind = typeof EditorNativeEntryRemoveKind[keyof typeof EditorNativeEntryRemoveKind];
+
+
+export const EditorNativeEntryRemoveKind = {
+  listener: 'listener',
+  group: 'group',
+} as const;
+
+export interface EditorNativeEntryRemove {
+  kind: EditorNativeEntryRemoveKind;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  operation: 'native_entry_remove';
+}
+
+export type EditorNativeEntriesAppendEntriesItem = { [key: string]: unknown };
+
+export interface EditorNativeEntriesAppend {
+  /**
+     * @minItems 1
+     * @maxItems 3
+     */
+  entries: EditorNativeEntriesAppendEntriesItem[];
+  operation: 'native_entries_append';
+}
+
+export type EditorNativeEntryReplaceKind = typeof EditorNativeEntryReplaceKind[keyof typeof EditorNativeEntryReplaceKind];
+
+
+export const EditorNativeEntryReplaceKind = {
+  listener: 'listener',
+  group: 'group',
+} as const;
+
+export type EditorNativeEntryReplaceEntry = { [key: string]: unknown };
+
+export interface EditorNativeEntryReplace {
+  entry: EditorNativeEntryReplaceEntry;
+  kind: EditorNativeEntryReplaceKind;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  operation: 'native_entry_replace';
+}
+
+export type EditorPathOperation = typeof EditorPathOperation[keyof typeof EditorPathOperation];
+
+
+export const EditorPathOperation = {
+  path_set: 'path_set',
+  path_remove: 'path_remove',
+} as const;
+
+export type EditorPathSection = typeof EditorPathSection[keyof typeof EditorPathSection];
+
+
+export const EditorPathSection = {
+  groups: 'groups',
+  chains: 'chains',
+  probes: 'probes',
+} as const;
+
+export type EditorPathStrategy = typeof EditorPathStrategy[keyof typeof EditorPathStrategy];
+
+
+export const EditorPathStrategy = {
+  'round-robin': 'round-robin',
+  selector: 'selector',
+  'url-test': 'url-test',
+} as const;
+
+export interface EditorPath {
+  create: boolean;
+  default?: string | null;
+  interval?: number | null;
+  lazy?: boolean | null;
+  /** @maxItems 16 */
+  members?: string[];
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  operation: EditorPathOperation;
+  probe?: string | null;
+  section: EditorPathSection;
+  strategy?: EditorPathStrategy;
+  timeout?: number | null;
+  tolerance?: number | null;
+  url?: string | null;
+}
+
+export type EditorEndpointDirection = typeof EditorEndpointDirection[keyof typeof EditorEndpointDirection];
+
+
+export const EditorEndpointDirection = {
+  inbound: 'inbound',
+  outbound: 'outbound',
+} as const;
+
+export interface EditorEndpoint {
+  address?: string | null;
+  certificate?: string | null;
+  cipher?: string | null;
+  create: boolean;
+  direction: EditorEndpointDirection;
+  /**
+     * @minLength 1
+     * @maxLength 123
+     */
+  name: string;
+  operation: 'endpoint_edit';
+  password?: string | null;
+  path?: string | null;
+  private_key?: string | null;
+  /**
+     * @minLength 1
+     * @maxLength 32
+     */
+  protocol: string;
+  sni?: string | null;
+  udp_enabled?: boolean | null;
+  username?: string | null;
+  uuid?: string | null;
+  wrapper_password?: string | null;
+}
+
+export interface EditorReloadGrace {
+  operation: 'reload_grace';
+  seconds: number | null;
+}
+
+export type EditorImportDocument = { [key: string]: unknown };
+
+export interface EditorImport {
+  document: EditorImportDocument;
+  operation: 'import_document';
+}
+
+export interface EditorRestore {
+  operation: 'restore_document';
+  /** @minimum 1 */
+  revision: number;
+}
+
+export type EditorPolicyOperation = typeof EditorPolicyOperation[keyof typeof EditorPolicyOperation];
+
+
+export const EditorPolicyOperation = {
+  policy_unlink: 'policy_unlink',
+  policy_create_set: 'policy_create_set',
+  policy_copy: 'policy_copy',
+  policy_link: 'policy_link',
+  policy_remove: 'policy_remove',
+  policy_set: 'policy_set',
+} as const;
+
+export type EditorPolicySection = typeof EditorPolicySection[keyof typeof EditorPolicySection];
+
+
+export const EditorPolicySection = {
+  routing: 'routing',
+  rule_sets: 'rule_sets',
+} as const;
+
+export interface EditorPolicy {
+  listener?: string | null;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  operation: EditorPolicyOperation;
+  references?: string[] | null;
+  section: EditorPolicySection;
+  target?: string | null;
+}
+
+export type EditorRenameObjectKind = typeof EditorRenameObjectKind[keyof typeof EditorRenameObjectKind];
+
+
+export const EditorRenameObjectKind = {
+  group: 'group',
+  listener: 'listener',
+} as const;
+
+export interface EditorRenameObject {
+  kind: EditorRenameObjectKind;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  new_name: string;
+  operation: 'rename_object';
+}
+
+export type EditorGroupPolicyInputStrategy = typeof EditorGroupPolicyInputStrategy[keyof typeof EditorGroupPolicyInputStrategy];
+
+
+export const EditorGroupPolicyInputStrategy = {
+  'round-robin': 'round-robin',
+  selector: 'selector',
+  'url-test': 'url-test',
+} as const;
+
+export interface EditorGroupPolicyInput {
+  default?: string | null;
+  interval?: number | null;
+  lazy?: boolean | null;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  strategy: EditorGroupPolicyInputStrategy;
+  timeout?: number | null;
+  tolerance?: number | null;
+  url?: string | null;
+}
+
+export type EditorQuicListenerOperation = typeof EditorQuicListenerOperation[keyof typeof EditorQuicListenerOperation];
+
+
+export const EditorQuicListenerOperation = {
+  hysteria2_create: 'hysteria2_create',
+  hysteria2_update: 'hysteria2_update',
+} as const;
+
+export interface EditorQuicListener {
+  /**
+     * @minLength 3
+     * @maxLength 64
+     */
+  address: string;
+  certificate?: string | null;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  operation: EditorQuicListenerOperation;
+  password?: string | null;
+  private_key?: string | null;
+  udp_enabled: boolean;
+}
+
+export type EditorLocalProxyCreateKind = typeof EditorLocalProxyCreateKind[keyof typeof EditorLocalProxyCreateKind];
+
+
+export const EditorLocalProxyCreateKind = {
+  mixed: 'mixed',
+  socks: 'socks',
+} as const;
+
+export interface EditorLocalProxyCreate {
+  kind: EditorLocalProxyCreateKind;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  operation: 'local_proxy_create';
+  /**
+     * @minLength 1
+     * @maxLength 255
+     */
+  password: string;
+  /**
+     * @minimum 1024
+     * @maximum 65535
+     */
+  port: number;
+  /**
+     * @minLength 1
+     * @maxLength 255
+     */
+  username: string;
+}
+
+export interface EditorLocalProxyUpdate {
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  operation: 'local_proxy_update';
+  password?: string | null;
+  port?: number | null;
+  username?: string | null;
+}
+
+export interface EditorXhttpCreate {
+  /**
+     * @minLength 7
+     * @maxLength 15
+     */
+  bind_host: string;
+  /**
+     * @minLength 1
+     * @maxLength 64
+     * @pattern ^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$
+     */
+  name: string;
+  operation: 'xhttp_create';
+  /**
+     * @minLength 1
+     * @maxLength 256
+     */
+  path: string;
+  /**
+     * @minimum 1024
+     * @maximum 65535
+     */
+  port: number;
+}
+
+export interface EditorXhttpUpdate {
+  /**
+     * @minLength 7
+     * @maxLength 15
+     */
+  bind_host: string;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  operation: 'xhttp_update';
+  /**
+     * @minLength 1
+     * @maxLength 256
+     */
+  path: string;
+  /**
+     * @minimum 1024
+     * @maximum 65535
+     */
+  port: number;
+}
+
+export interface EditorWireguardCreate {
+  /**
+     * @minLength 3
+     * @maxLength 64
+     */
+  address: string;
+  amnezia?: AmneziaWGInput | null;
+  /**
+     * @minLength 7
+     * @maxLength 45
+     */
+  bind_host: string;
+  /**
+     * @minimum 576
+     * @maximum 9000
+     */
+  mtu: number;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  operation: 'wireguard_create';
+  /**
+     * @minLength 3
+     * @maxLength 64
+     */
+  peer_allowed_ip: string;
+  peer_pre_shared_key?: string | null;
+  /**
+     * @minLength 44
+     * @maxLength 44
+     */
+  peer_public_key: string;
+  /**
+     * @minimum 1024
+     * @maximum 65535
+     */
+  port: number;
+  /**
+     * @minLength 44
+     * @maxLength 44
+     */
+  private_key: string;
+}
+
+export interface EditorWireguardUpdate {
+  amnezia?: AmneziaWGInput | null;
+  /**
+     * @minLength 7
+     * @maxLength 45
+     */
+  bind_host: string;
+  /**
+     * @minimum 576
+     * @maximum 9000
+     */
+  mtu: number;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  operation: 'wireguard_update';
+  /**
+     * @minimum 1024
+     * @maximum 65535
+     */
+  port: number;
+}
+
+export interface EditorRealityCreate {
+  /**
+     * @minLength 7
+     * @maxLength 45
+     */
+  bind_host: string;
+  /**
+     * @minLength 6
+     * @maxLength 260
+     */
+  destination: string;
+  managed_users?: boolean;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  operation: 'reality_create';
+  /**
+     * @minimum 1024
+     * @maximum 65535
+     */
+  port: number;
+  /**
+     * @minLength 43
+     * @maxLength 43
+     */
+  private_key: string;
+  /**
+     * @minLength 2
+     * @maxLength 16
+     */
+  short_id: string;
+  /**
+     * @minLength 4
+     * @maxLength 253
+     */
+  sni: string;
+  vless_user_id?: string | null;
+}
+
+export interface EditorRealityUpdate {
+  /**
+     * @minLength 7
+     * @maxLength 45
+     */
+  bind_host: string;
+  managed_users?: boolean;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  operation: 'reality_update';
+  /**
+     * @minimum 1024
+     * @maximum 65535
+     */
+  port: number;
+}
+
+export interface EditorWireguardPeerCreate {
+  /**
+     * @minLength 3
+     * @maxLength 64
+     */
+  allowed_ip: string;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  operation: 'wireguard_peer_create';
+  pre_shared_key?: string | null;
+  /**
+     * @minLength 44
+     * @maxLength 44
+     */
+  public_key: string;
+}
+
+export interface EditorWireguardPeerUpdate {
+  /**
+     * @minLength 3
+     * @maxLength 64
+     */
+  allowed_ip: string;
+  clear_pre_shared_key?: boolean;
+  /**
+     * @minimum 0
+     * @maximum 31
+     */
+  index: number;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  operation: 'wireguard_peer_update';
+  pre_shared_key?: string | null;
+}
+
+export interface EditorWireguardPeerRemove {
+  /**
+     * @minimum 0
+     * @maximum 31
+     */
+  index: number;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  operation: 'wireguard_peer_remove';
+}
+
+export type EditorPresetBindingAttachInsertionMode = typeof EditorPresetBindingAttachInsertionMode[keyof typeof EditorPresetBindingAttachInsertionMode];
+
+
+export const EditorPresetBindingAttachInsertionMode = {
+  append: 'append',
+  replace: 'replace',
+  merge: 'merge',
+  concat: 'concat',
+} as const;
+
+export interface EditorPresetBindingAttach {
+  block_id: string;
+  /** @minimum 1 */
+  expected_block_revision: number;
+  insertion_mode?: EditorPresetBindingAttachInsertionMode;
+  operation: 'preset_binding_attach';
+  pin?: boolean;
+  target_pointer?: string | null;
+}
+
+export interface EditorPresetBindingDetach {
+  block_id: string;
+  operation: 'preset_binding_detach';
+}
+
+export type EditorRoutingLinkInputMode = typeof EditorRoutingLinkInputMode[keyof typeof EditorRoutingLinkInputMode];
+
+
+export const EditorRoutingLinkInputMode = {
+  direct: 'direct',
+  group: 'group',
+} as const;
+
+export interface EditorRoutingLinkInput {
+  group_name?: string | null;
+  mode: EditorRoutingLinkInputMode;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+}
+
+export type EditorRuleAddAction = typeof EditorRuleAddAction[keyof typeof EditorRuleAddAction];
+
+
+export const EditorRuleAddAction = {
+  allow: 'allow',
+  block: 'block',
+} as const;
+
+export type EditorRuleAddKind = typeof EditorRuleAddKind[keyof typeof EditorRuleAddKind];
+
+
+export const EditorRuleAddKind = {
+  ip_cidr: 'ip_cidr',
+  domain_keyword: 'domain_keyword',
+  domain: 'domain',
+  domain_suffix: 'domain_suffix',
+  subdomains: 'subdomains',
+  all: 'all',
+  any: 'any',
+  not: 'not',
+} as const;
+
+export type EditorRuleAddScope = typeof EditorRuleAddScope[keyof typeof EditorRuleAddScope];
+
+
+export const EditorRuleAddScope = {
+  inbounds: 'inbounds',
+  routing: 'routing',
+  rule_sets: 'rule_sets',
+} as const;
+
+export interface EditorRuleAdd {
+  action: EditorRuleAddAction;
+  destination?: string | null;
+  kind: EditorRuleAddKind;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  no_resolve?: boolean | null;
+  operation: 'native_rule_add';
+  scope?: EditorRuleAddScope;
+  /**
+     * @minItems 1
+     * @maxItems 16
+     */
+  values: string[];
+}
+
+export type EditorRuleReplaceAction = typeof EditorRuleReplaceAction[keyof typeof EditorRuleReplaceAction];
+
+
+export const EditorRuleReplaceAction = {
+  allow: 'allow',
+  block: 'block',
+} as const;
+
+export type EditorRuleReplaceKind = typeof EditorRuleReplaceKind[keyof typeof EditorRuleReplaceKind];
+
+
+export const EditorRuleReplaceKind = {
+  ip_cidr: 'ip_cidr',
+  domain_keyword: 'domain_keyword',
+  domain: 'domain',
+  domain_suffix: 'domain_suffix',
+  subdomains: 'subdomains',
+  all: 'all',
+  any: 'any',
+  not: 'not',
+} as const;
+
+export type EditorRuleReplaceScope = typeof EditorRuleReplaceScope[keyof typeof EditorRuleReplaceScope];
+
+
+export const EditorRuleReplaceScope = {
+  inbounds: 'inbounds',
+  routing: 'routing',
+  rule_sets: 'rule_sets',
+} as const;
+
+export interface EditorRuleReplace {
+  action: EditorRuleReplaceAction;
+  destination?: string | null;
+  /**
+     * @minimum 0
+     * @maximum 63
+     */
+  index: number;
+  kind: EditorRuleReplaceKind;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  no_resolve?: boolean | null;
+  operation: 'native_rule_replace';
+  scope?: EditorRuleReplaceScope;
+  /**
+     * @minItems 1
+     * @maxItems 16
+     */
+  values: string[];
+}
+
+export type EditorRuleRetargetAction = typeof EditorRuleRetargetAction[keyof typeof EditorRuleRetargetAction];
+
+
+export const EditorRuleRetargetAction = {
+  allow: 'allow',
+  block: 'block',
+} as const;
+
+export type EditorRuleRetargetScope = typeof EditorRuleRetargetScope[keyof typeof EditorRuleRetargetScope];
+
+
+export const EditorRuleRetargetScope = {
+  inbounds: 'inbounds',
+  routing: 'routing',
+  rule_sets: 'rule_sets',
+} as const;
+
+export interface EditorRuleRetarget {
+  action: EditorRuleRetargetAction;
+  destination?: string | null;
+  /**
+     * @minimum 0
+     * @maximum 63
+     */
+  index: number;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  no_resolve?: boolean | null;
+  operation: 'native_rule_retarget';
+  scope?: EditorRuleRetargetScope;
+}
+
+export type EditorRuleMoveScope = typeof EditorRuleMoveScope[keyof typeof EditorRuleMoveScope];
+
+
+export const EditorRuleMoveScope = {
+  inbounds: 'inbounds',
+  routing: 'routing',
+  rule_sets: 'rule_sets',
+} as const;
+
+export interface EditorRuleMove {
+  /**
+     * @minimum 0
+     * @maximum 63
+     */
+  index: number;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  operation: 'native_rule_move';
+  scope?: EditorRuleMoveScope;
+  /**
+     * @minimum 0
+     * @maximum 63
+     */
+  to_index: number;
+}
+
+export type EditorRuleFallbackScope = typeof EditorRuleFallbackScope[keyof typeof EditorRuleFallbackScope];
+
+
+export const EditorRuleFallbackScope = {
+  inbounds: 'inbounds',
+  routing: 'routing',
+  rule_sets: 'rule_sets',
+} as const;
+
+export interface EditorRuleFallback {
+  destination: string | null;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  operation: 'native_rule_fallback';
+  scope?: EditorRuleFallbackScope;
+}
+
+export type EditorRuleRemoveScope = typeof EditorRuleRemoveScope[keyof typeof EditorRuleRemoveScope];
+
+
+export const EditorRuleRemoveScope = {
+  inbounds: 'inbounds',
+  routing: 'routing',
+  rule_sets: 'rule_sets',
+} as const;
+
+export interface EditorRuleRemove {
+  /**
+     * @minimum 0
+     * @maximum 63
+     */
+  index: number;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  operation: 'native_rule_remove';
+  scope?: EditorRuleRemoveScope;
+}
+
+export type EditorRuleReferenceOperation = typeof EditorRuleReferenceOperation[keyof typeof EditorRuleReferenceOperation];
+
+
+export const EditorRuleReferenceOperation = {
+  native_rule_insert_reference: 'native_rule_insert_reference',
+  native_rule_replace_reference: 'native_rule_replace_reference',
+} as const;
+
+export type EditorRuleReferenceScope = typeof EditorRuleReferenceScope[keyof typeof EditorRuleReferenceScope];
+
+
+export const EditorRuleReferenceScope = {
+  routing: 'routing',
+  rule_sets: 'rule_sets',
+} as const;
+
+export interface EditorRuleReference {
+  /**
+     * @minimum 0
+     * @maximum 64
+     */
+  index: number;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  operation: EditorRuleReferenceOperation;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  reference: string;
+  scope: EditorRuleReferenceScope;
+}
+
+/**
+ * One revision-fenced editor save; omitted areas are unchanged.
+ */
+export interface EditorDocumentInput {
+  /** @maxItems 64 */
+  anti_dpi_changes?: (EditorAntiDpiProfileCreate | EditorAntiDpiProfileUpdate | EditorAntiDpiProfileRemove | EditorAntiDpiDirectCreate | EditorAntiDpiDirectUpdate | EditorAntiDpiAutomaticSet | EditorAntiDpiAutomaticRemove)[];
+  /** @maxItems 32 */
+  dns_changes?: (EditorListenerDnsSet | EditorListenerDnsRemove | ScopeDnsSet | ScopeDnsRemove)[];
+  /** @maxItems 64 */
+  egress_changes?: (EditorEgressGroupCreate | EditorEgressPathCreate | EditorEgressPathRemove | EditorEgressHopInsert | EditorEgressHopPatch | EditorEgressHopReorder | EditorEgressHopRemove)[];
+  /** @maxItems 32 */
+  entry_changes?: (EditorNativeEntryRemove | EditorNativeEntriesAppend | EditorNativeEntryReplace | EditorPath | EditorEndpoint | EditorReloadGrace | EditorImport | EditorRestore | EditorPolicy | EditorRenameObject)[];
+  /** @minimum 1 */
+  expected_revision: number;
+  /** @maxItems 32 */
+  group_policies?: EditorGroupPolicyInput[];
+  /** @maxItems 64 */
+  inbound_changes?: (EditorQuicListener | EditorLocalProxyCreate | EditorLocalProxyUpdate | EditorXhttpCreate | EditorXhttpUpdate | EditorWireguardCreate | EditorWireguardUpdate | EditorRealityCreate | EditorRealityUpdate | EditorWireguardPeerCreate | EditorWireguardPeerUpdate | EditorWireguardPeerRemove)[];
+  name?: string | null;
+  /** @maxItems 32 */
+  preset_binding_changes?: (EditorPresetBindingAttach | EditorPresetBindingDetach)[];
+  protected_document?: EditorDocumentInputProtectedDocument;
+  /** @maxItems 32 */
+  routing_links?: EditorRoutingLinkInput[];
+  /** @maxItems 32 */
+  rule_changes?: (EditorRuleAdd | EditorRuleReplace | EditorRuleRetarget | EditorRuleMove | EditorRuleFallback | EditorRuleRemove | EditorRuleReference)[];
 }
 
 export interface EditorRoutingInput {
@@ -1663,6 +3217,19 @@ export interface Enrollment {
   node_version: string;
 }
 
+export type FieldOrMessageValidationErrorDetail = {[key: string]: string} | string;
+
+/**
+ * The application's field errors or a single business validation message.
+ */
+export interface FieldOrMessageValidationError {
+  detail: FieldOrMessageValidationErrorDetail;
+}
+
+export interface Forbidden {
+  detail?: string;
+}
+
 export type ShadowsocksMethods = typeof ShadowsocksMethods[keyof typeof ShadowsocksMethods];
 
 
@@ -1672,14 +3239,6 @@ export const ShadowsocksMethods = {
   'chacha20-ietf-poly1305': 'chacha20-ietf-poly1305',
   'xchacha20-poly1305': 'xchacha20-poly1305',
 } as const;
-
-export interface ExtraSettings {
-  method?: ShadowsocksMethods | null;
-}
-
-export interface Forbidden {
-  detail?: string;
-}
 
 export type OnHoldTimeoutAction = typeof OnHoldTimeoutAction[keyof typeof OnHoldTimeoutAction];
 
@@ -1696,8 +3255,22 @@ export interface General {
   on_hold_timeout_action?: OnHoldTimeoutAction;
 }
 
+export interface GeneralSettingsUpdate {
+  default_method?: ShadowsocksMethods;
+  on_hold_timeout_action?: OnHoldTimeoutAction;
+}
+
+export type GroupCountScope = typeof GroupCountScope[keyof typeof GroupCountScope];
+
+
+export const GroupCountScope = {
+  all: 'all',
+  own: 'own',
+  unavailable: 'unavailable',
+} as const;
+
 export interface GroupCreate {
-  inbound_tags: string[];
+  inbound_tags?: string[];
   is_disabled?: boolean;
   /**
      * @minLength 3
@@ -1717,6 +3290,7 @@ export interface GroupModify {
 }
 
 export interface GroupResponse {
+  count_scope: GroupCountScope;
   id: number;
   inbound_tags?: string[] | null;
   is_disabled?: boolean;
@@ -1725,6 +3299,7 @@ export interface GroupResponse {
      * @maxLength 64
      */
   name: string;
+  /** Count in count_scope; zero is a placeholder if unavailable. */
   total_users?: number;
 }
 
@@ -1734,6 +3309,11 @@ export interface GroupResponse {
 export interface GroupSimple {
   id: number;
   name: string;
+}
+
+export interface GroupSubscriptionPage {
+  total: number;
+  uuids: string[];
 }
 
 export interface GroupsResponse {
@@ -1786,6 +3366,7 @@ export const HeaderPlacement = {
 } as const;
 
 export interface NodeMachineMetrics {
+  agent_version?: string | null;
   /**
      * @minLength 1
      * @maxLength 32
@@ -1805,6 +3386,7 @@ export interface NodeMachineMetrics {
      * @maxLength 128
      */
   hostname: string;
+  internal_ips?: string[] | null;
   /**
      * @minimum 0
      * @maximum 100000
@@ -1842,11 +3424,41 @@ export interface Heartbeat {
   reported_ipv6?: string | null;
 }
 
+export interface HistoricalView {
+  id: string;
+  image: string;
+  label: string;
+}
+
 export interface HostNotificationEnable {
   create?: boolean;
   delete?: boolean;
   modify?: boolean;
   modify_hosts?: boolean;
+}
+
+export interface PrioritySnapshot {
+  /** @exclusiveMinimum 0 */
+  id: number;
+  priority: number;
+}
+
+export interface HostPriorityRequest {
+  /**
+     * @minItems 1
+     * @maxItems 1000
+     */
+  expected: PrioritySnapshot[];
+  /**
+     * @minItems 1
+     * @maxItems 1000
+     * @items.exclusiveMinimum 0
+     */
+  ordered: number[];
+}
+
+export interface HostVisibilityChange {
+  show_in_hosts: boolean;
 }
 
 export interface HysteriaSettings {
@@ -1860,6 +3472,50 @@ export interface InboundSummary {
   tag: string;
 }
 
+export interface Install {
+  /** @pattern ^[0-9a-f]{64}$ */
+  catalog_revision: string;
+  engine: 'xray';
+  /**
+     * @minimum 0
+     * @exclusiveMaximum 2147483647
+     */
+  expected_generation: number;
+  /** @pattern ^gh:[1-9][0-9]{0,15}$ */
+  release_id: string;
+}
+
+export type Phase = typeof Phase[keyof typeof Phase];
+
+
+export const Phase = {
+  preparing: 'preparing',
+  prepared: 'prepared',
+  confirming: 'confirming',
+  running: 'running',
+  failed: 'failed',
+  expired: 'expired',
+  rolled_back: 'rolled_back',
+  rollback_unknown: 'rollback_unknown',
+} as const;
+
+export interface InstallView {
+  activation_ready: boolean;
+  active_generation: number | null;
+  active_version: string | null;
+  base_generation: number;
+  expires_at: string;
+  fingerprint: string;
+  node_uuid: string;
+  operation_id: string;
+  phase: Phase;
+  reason: string | null;
+  release_id: string;
+  result_generation: number | null;
+  result_version: string | null;
+  version: string;
+}
+
 export interface InvitationInput {
   auto_approve?: boolean;
   /**
@@ -1870,9 +3526,97 @@ export interface InvitationInput {
   lifetime_hours?: number | null;
 }
 
+export interface InvitationRotate {
+  lifetime_hours?: number | null;
+}
+
+export interface InvitationSettings {
+  auto_approve?: boolean | null;
+  enabled?: boolean | null;
+  label?: string | null;
+  lifetime_hours?: number | null;
+}
+
+export interface LinkSettings {
+  generation: number;
+  legacy_active: boolean;
+  legacy_expires_at: string | null;
+  legacy_last_used_at: string | null;
+  legacy_url: string | null;
+  link_revision: number;
+  public_uuid: string;
+  subscription_uuid: string;
+  url: string;
+}
+
+export interface LinkUpdate {
+  /** @minimum 1 */
+  generation: number;
+  keep_previous?: boolean;
+  legacy_expires_at?: string | null;
+  legacy_url: string | null;
+  /** @minimum 1 */
+  link_revision: number;
+  public_uuid: string;
+}
+
 export interface ManagedInboundInput {
   /** @minimum 1 */
   expected_generation: number;
+}
+
+export interface ManualCertificateRotation {
+  /**
+     * @minLength 30
+     * @maxLength 65536
+     */
+  certificate: string;
+  expected_revision?: number | null;
+  /**
+     * @minLength 30
+     * @maxLength 16384
+     */
+  private_key: string;
+}
+
+export interface ManualQueued {
+  engine: 'xray';
+  generation: number;
+  node_uuid: string;
+  source_core_id: number | null;
+  status: 'queued';
+}
+
+export type ManualStatus = typeof ManualStatus[keyof typeof ManualStatus];
+
+
+export const ManualStatus = {
+  ready: 'ready',
+  pending: 'pending',
+  applied: 'applied',
+  failed: 'failed',
+  unsupported: 'unsupported',
+  unavailable: 'unavailable',
+} as const;
+
+export interface ManualReadiness {
+  applied_generation: number | null;
+  engine: 'xray';
+  generation: number | null;
+  node_uuid: string;
+  reason?: string;
+  source_core_id: number | null;
+  status: ManualStatus;
+}
+
+export interface ManualSyncInput {
+  confirmed: boolean;
+  /**
+     * @minimum 1
+     * @maximum 2147483647
+     */
+  expected_generation: number;
+  expected_source_core_id: number | null;
 }
 
 export interface MasqueSettings {
@@ -1880,11 +3624,296 @@ export interface MasqueSettings {
   password?: string;
 }
 
-export interface NextPlanModel {
-  add_remaining_traffic?: boolean;
-  data_limit?: number | null;
-  expire?: number | null;
-  subscription_template_id?: number | null;
+export interface NativeEgressEndpointInput {
+  /**
+     * @minLength 3
+     * @maxLength 265
+     */
+  endpoint: string;
+  /** @minimum 1 */
+  expected_revision: number;
+}
+
+export interface NativeEgressHopInsertInput {
+  /** @minimum 1 */
+  expected_revision: number;
+  hop: NativeWireguardHopInput | NativeRealityHopInput;
+  /**
+     * @minimum 0
+     * @maximum 3
+     */
+  position: number;
+}
+
+export interface NativeEgressHopPatchInput {
+  allowed_ip?: string | null;
+  amnezia?: AmneziaWGInput | null;
+  clear_amnezia?: boolean | null;
+  clear_pre_shared_key?: boolean | null;
+  endpoint?: string | null;
+  /** @minimum 1 */
+  expected_revision: number;
+  keepalive?: number | null;
+  mtu?: number | null;
+  peer_public_key?: string | null;
+  pre_shared_key?: string | null;
+  private_key?: string | null;
+  public_key?: string | null;
+  sni?: string | null;
+  tunnel_address?: string | null;
+  user_id?: string | null;
+}
+
+export type NativeEntriesAppendInputEntriesItem = { [key: string]: unknown };
+
+export interface NativeEntriesAppendInput {
+  /**
+     * @minItems 1
+     * @maxItems 3
+     */
+  entries: NativeEntriesAppendInputEntriesItem[];
+  /** @minimum 1 */
+  expected_revision: number;
+}
+
+export type NativeEntryReplaceInputEntry = { [key: string]: unknown };
+
+export interface NativeEntryReplaceInput {
+  entry: NativeEntryReplaceInputEntry;
+  /** @minimum 1 */
+  expected_revision: number;
+}
+
+export type NativeGroupPolicyInputStrategy = typeof NativeGroupPolicyInputStrategy[keyof typeof NativeGroupPolicyInputStrategy];
+
+
+export const NativeGroupPolicyInputStrategy = {
+  'round-robin': 'round-robin',
+  selector: 'selector',
+} as const;
+
+export interface NativeGroupPolicyInput {
+  default?: string | null;
+  /** @minimum 1 */
+  expected_revision: number;
+  strategy: NativeGroupPolicyInputStrategy;
+}
+
+export interface NativeHopOrderInput {
+  /** @minimum 1 */
+  expected_revision: number;
+  /**
+     * @minimum 0
+     * @maximum 2
+     */
+  from_index: number;
+  /**
+     * @minimum 0
+     * @maximum 2
+     */
+  to_index: number;
+}
+
+export interface NativeRealityCreateInput {
+  /**
+     * @minLength 7
+     * @maxLength 45
+     */
+  bind_host: string;
+  /**
+     * @minLength 6
+     * @maxLength 260
+     */
+  destination: string;
+  /** @minimum 1 */
+  expected_revision: number;
+  managed_users?: boolean;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  /**
+     * @minimum 1024
+     * @maximum 65535
+     */
+  port: number;
+  /**
+     * @minLength 43
+     * @maxLength 43
+     */
+  private_key: string;
+  /**
+     * @minLength 2
+     * @maxLength 16
+     */
+  short_id: string;
+  /**
+     * @minLength 4
+     * @maxLength 253
+     */
+  sni: string;
+  vless_user_id?: string | null;
+}
+
+export interface NativeRealityUpdateInput {
+  /**
+     * @minLength 7
+     * @maxLength 45
+     */
+  bind_host: string;
+  /** @minimum 1 */
+  expected_revision: number;
+  managed_users?: boolean;
+  /**
+     * @minimum 1024
+     * @maximum 65535
+     */
+  port: number;
+}
+
+export type NativeRouteLinkInputMode = typeof NativeRouteLinkInputMode[keyof typeof NativeRouteLinkInputMode];
+
+
+export const NativeRouteLinkInputMode = {
+  direct: 'direct',
+  group: 'group',
+} as const;
+
+export interface NativeRouteLinkInput {
+  /** @minimum 1 */
+  expected_revision: number;
+  group_name?: string | null;
+  mode: NativeRouteLinkInputMode;
+}
+
+export type NewBlockEngine = typeof NewBlockEngine[keyof typeof NewBlockEngine];
+
+
+export const NewBlockEngine = {
+  any: 'any',
+  xray: 'xray',
+  blazecore: 'blazecore',
+} as const;
+
+export interface NewBlock {
+  document: unknown;
+  engine: NewBlockEngine;
+  /**
+     * @maxLength 63
+     * @pattern ^[a-z][a-z0-9._-]{0,62}$
+     */
+  kind: string;
+  /**
+     * @minLength 1
+     * @maxLength 120
+     */
+  name: string;
+  schema_version?: 1;
+}
+
+export interface NewConfigInput {
+  editor_format?: 'json-v1' | null;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+}
+
+export type NewLocalProxyInputKind = typeof NewLocalProxyInputKind[keyof typeof NewLocalProxyInputKind];
+
+
+export const NewLocalProxyInputKind = {
+  mixed: 'mixed',
+  socks: 'socks',
+} as const;
+
+export interface NewLocalProxyInput {
+  /** @minimum 1 */
+  expected_revision: number;
+  kind: NewLocalProxyInputKind;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  /**
+     * @minLength 1
+     * @maxLength 255
+     */
+  password: string;
+  /**
+     * @minimum 1024
+     * @maximum 65535
+     */
+  port: number;
+  /**
+     * @minLength 1
+     * @maxLength 255
+     */
+  username: string;
+}
+
+export interface NewManagedXhttpInput {
+  /**
+     * @minLength 7
+     * @maxLength 15
+     */
+  bind_host: string;
+  /** @minimum 1 */
+  expected_revision: number;
+  /**
+     * @minLength 1
+     * @maxLength 64
+     * @pattern ^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$
+     */
+  name: string;
+  /**
+     * @minLength 1
+     * @maxLength 256
+     */
+  path: string;
+  /**
+     * @minimum 1024
+     * @maximum 65535
+     */
+  port: number;
+}
+
+export interface NewNativeGroupInput {
+  /** @minimum 1 */
+  expected_revision: number;
+  /**
+     * @minItems 1
+     * @maxItems 3
+     */
+  hops: (NativeWireguardHopInput | NativeRealityHopInput)[];
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  path_name: string;
+}
+
+export interface NewNativePathInput {
+  /** @minimum 1 */
+  expected_revision: number;
+  /**
+     * @minItems 1
+     * @maxItems 3
+     */
+  hops: (NativeWireguardHopInput | NativeRealityHopInput)[];
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  path_name: string;
 }
 
 /**
@@ -1909,6 +3938,51 @@ export interface NodeNotificationEnable {
   reset_usage?: boolean;
 }
 
+export type NodeOperationAcceptedAction = typeof NodeOperationAcceptedAction[keyof typeof NodeOperationAcceptedAction] | null;
+
+
+export const NodeOperationAcceptedAction = {
+  update: 'update',
+  reconnect: 'reconnect',
+} as const;
+
+export interface NodeOperationAccepted {
+  action: NodeOperationAcceptedAction;
+  created_at: string | null;
+  error_code: string | null;
+  generation: number;
+  image: string | null;
+  node_uuid: string;
+  operation_id: string | null;
+  phase: string;
+  previous_image: string | null;
+  progress: number;
+  reported_at: string | null;
+  status: 'pending';
+  updated_at: string | null;
+}
+
+export type NodeOperationIdleAction = typeof NodeOperationIdleAction[keyof typeof NodeOperationIdleAction] | null;
+
+
+export const NodeOperationIdleAction = {
+  update: 'update',
+  reconnect: 'reconnect',
+} as const;
+
+export interface NodeOperationIdle {
+  action: NodeOperationIdleAction;
+  error_code: string | null;
+  generation: number;
+  image: string | null;
+  node_uuid: string;
+  operation_id: string | null;
+  phase: string;
+  previous_image: string | null;
+  progress: number;
+  status: 'idle';
+}
+
 export type NodeOperationInputAction = typeof NodeOperationInputAction[keyof typeof NodeOperationInputAction];
 
 
@@ -1924,8 +3998,94 @@ export interface NodeOperationInput {
   image?: string | null;
 }
 
+export type NodeOperationInvalidDetail = string | {[key: string]: string};
+
+export interface NodeOperationInvalid {
+  detail: NodeOperationInvalidDetail;
+}
+
+export type NodeOperationInvalidFieldsDetail = {[key: string]: string};
+
+export interface NodeOperationInvalidFields {
+  detail: NodeOperationInvalidFieldsDetail;
+}
+
+export type NodeOperationViewAction = typeof NodeOperationViewAction[keyof typeof NodeOperationViewAction] | null;
+
+
+export const NodeOperationViewAction = {
+  update: 'update',
+  reconnect: 'reconnect',
+} as const;
+
+export type NodeOperationViewStatus = typeof NodeOperationViewStatus[keyof typeof NodeOperationViewStatus];
+
+
+export const NodeOperationViewStatus = {
+  pending: 'pending',
+  queued: 'queued',
+  running: 'running',
+  succeeded: 'succeeded',
+  failed: 'failed',
+  rolled_back: 'rolled_back',
+} as const;
+
+export interface NodeOperationView {
+  action: NodeOperationViewAction;
+  created_at: string | null;
+  error_code: string | null;
+  generation: number;
+  image: string | null;
+  node_uuid: string;
+  operation_id: string | null;
+  phase: string;
+  previous_image: string | null;
+  progress: number;
+  reported_at: string | null;
+  status: NodeOperationViewStatus;
+  updated_at: string | null;
+}
+
+export type NodeRegistrationViewConnectionMode = typeof NodeRegistrationViewConnectionMode[keyof typeof NodeRegistrationViewConnectionMode];
+
+
+export const NodeRegistrationViewConnectionMode = {
+  classic: 'classic',
+  discovery: 'discovery',
+} as const;
+
+export type NodeRegistrationViewMachineMetrics = { [key: string]: unknown } | null;
+
+export interface NodeRegistrationView {
+  capabilities: string[];
+  connection_mode: NodeRegistrationViewConnectionMode;
+  display_name: string;
+  last_seen_at: string | null;
+  machine_metrics: NodeRegistrationViewMachineMetrics;
+  node_image: string | null;
+  node_uuid: string;
+  node_version: string;
+  observed_ip: string | null;
+  reported_ipv4: string | null;
+  reported_ipv6: string | null;
+  status: string;
+}
+
 export interface NotFound {
   detail?: string;
+}
+
+export interface Notice {
+  /**
+     * @minItems 1
+     * @maxItems 8
+     */
+  lines: string[];
+  /**
+     * @minLength 1
+     * @maxLength 256
+     */
+  title: string;
 }
 
 export interface NotificationEnable {
@@ -1939,7 +4099,44 @@ export interface NotificationEnable {
   node?: NodeNotificationEnable;
   percentage_reached?: boolean;
   subscription?: SubscriptionNotificationEnable;
-  subscription_template?: BaseNotificationEnable;
+}
+
+export interface ObservedPeriod {
+  download: string;
+  incomplete: boolean;
+  period_start: string;
+  sample_count: number;
+  total_bytes: string;
+  upload: string;
+}
+
+export type OriginEngine = typeof OriginEngine[keyof typeof OriginEngine];
+
+
+export const OriginEngine = {
+  xray: 'xray',
+  blazecore: 'blazecore',
+} as const;
+
+export type OriginStatus = typeof OriginStatus[keyof typeof OriginStatus];
+
+
+export const OriginStatus = {
+  running: 'running',
+  disabled: 'disabled',
+} as const;
+
+export interface Origin {
+  config_id?: string | null;
+  engine: OriginEngine;
+  /**
+     * @maximum 2147483640
+     * @exclusiveMinimum 0
+     */
+  generation: number;
+  profile_revision?: number | null;
+  source_config_revision?: number | null;
+  status: OriginStatus;
 }
 
 export interface OwnerCreateRequest {
@@ -1992,10 +4189,293 @@ export const Period = {
   month: 'month',
 } as const;
 
+export type PolicyPreviewDevice = typeof PolicyPreviewDevice[keyof typeof PolicyPreviewDevice];
+
+
+export const PolicyPreviewDevice = {
+  known: 'known',
+  new: 'new',
+  missing: 'missing',
+} as const;
+
+export type PolicyPreviewWebhook = typeof PolicyPreviewWebhook[keyof typeof PolicyPreviewWebhook];
+
+
+export const PolicyPreviewWebhook = {
+  local: 'local',
+  allow: 'allow',
+  deny: 'deny',
+  timeout: 'timeout',
+  unavailable: 'unavailable',
+} as const;
+
+export type ResponseRuleMode = typeof ResponseRuleMode[keyof typeof ResponseRuleMode];
+
+
+export const ResponseRuleMode = {
+  http_error: 'http_error',
+  notice_200: 'notice_200',
+} as const;
+
+export interface Translation {
+  lines?: string[] | null;
+  text?: string | null;
+  title?: string | null;
+}
+
+export type ResponseRuleUaMatch = typeof ResponseRuleUaMatch[keyof typeof ResponseRuleUaMatch];
+
+
+export const ResponseRuleUaMatch = {
+  contains: 'contains',
+  prefix: 'prefix',
+  exact: 'exact',
+} as const;
+
+export type ResponseRuleResponseHeaders = {[key: string]: string};
+
+export interface ResponseRule {
+  active?: boolean;
+  /**
+     * @minLength 1
+     * @maxLength 64
+     * @pattern ^[a-zA-Z0-9_-]+$
+     */
+  id: string;
+  mode?: ResponseRuleMode;
+  /**
+     * @minLength 1
+     * @maxLength 80
+     */
+  name: string;
+  preset?: string | null;
+  /**
+     * @minLength 1
+     * @maxLength 80
+     */
+  reason: string;
+  response_headers?: ResponseRuleResponseHeaders;
+  status?: number | null;
+  translations?: Partial<Record<'ru' | 'en' | 'fa' | 'zh', Translation>>;
+  ua_match?: ResponseRuleUaMatch;
+  /** @maxLength 128 */
+  ua_value?: string;
+}
+
+export type ResponsePolicyDefaultLanguage = typeof ResponsePolicyDefaultLanguage[keyof typeof ResponsePolicyDefaultLanguage];
+
+
+export const ResponsePolicyDefaultLanguage = {
+  ru: 'ru',
+  en: 'en',
+  fa: 'fa',
+  zh: 'zh',
+} as const;
+
+export interface Preset {
+  base: string;
+  /**
+     * @minLength 1
+     * @maxLength 80
+     */
+  name: string;
+  translations?: Partial<Record<'ru' | 'en' | 'fa' | 'zh', Translation>>;
+}
+
+export type ResponsePolicyCommon = {[key: string]: ResponseRule};
+
+export type ResponsePolicyDefaults = {[key: string]: string};
+
+export type ResponsePolicyNotices = {[key: string]: Partial<Record<'ru' | 'en' | 'fa' | 'zh', Notice>>};
+
+export type ResponsePolicyPresets = {[key: string]: Preset};
+
+export interface ResponsePolicy {
+  common?: ResponsePolicyCommon;
+  default_language?: ResponsePolicyDefaultLanguage;
+  defaults?: ResponsePolicyDefaults;
+  legacy_link?: Partial<Record<'ru' | 'en' | 'fa' | 'zh', string>>;
+  notices?: ResponsePolicyNotices;
+  presets?: ResponsePolicyPresets;
+  /** @maxItems 100 */
+  rules?: ResponseRule[];
+}
+
+export type SubRuleResponseHeaders = { [key: string]: unknown };
+
+export interface SubRule {
+  blocked?: boolean;
+  /** @maxLength 80 */
+  name?: string;
+  pattern: string;
+  /** @maxItems 32 */
+  patterns?: string[];
+  response_headers?: SubRuleResponseHeaders;
+  /** @maxItems 32 */
+  responses?: ResponseRule[];
+  target: ConfigFormat;
+}
+
+export type SubscriptionResponseHeaders = { [key: string]: unknown };
+
+export interface Subscription {
+  allow_browser_config?: boolean;
+  /** @maxLength 128 */
+  announce?: string;
+  announce_url?: string;
+  applications?: Application[];
+  browser_display?: BrowserDisplay;
+  /**
+     * @minimum 1
+     * @maximum 2
+     */
+  client_editor_version?: number;
+  custom_variables?: CustomVariable[];
+  disable_sub_template?: boolean;
+  header_placement?: HeaderPlacement;
+  profile_title?: string;
+  randomize_order?: boolean;
+  response_headers?: SubscriptionResponseHeaders;
+  response_policy?: ResponsePolicy;
+  rules: SubRule[];
+  support_url?: string;
+  update_interval?: number;
+  url_prefix?: string;
+}
+
+export interface PolicyPreview {
+  /** @maxLength 512 */
+  accept?: string;
+  /** @maxLength 512 */
+  accept_language?: string;
+  config?: ResponsePolicy | null;
+  device?: PolicyPreviewDevice;
+  /** @minimum 0 */
+  device_count?: number;
+  device_limit?: number | null;
+  draft?: Subscription | null;
+  hwid?: HWIDSettings;
+  reason?: string;
+  role?: RoleHWIDSettings | null;
+  /** @maxLength 512 */
+  user_agent?: string;
+  webhook?: PolicyPreviewWebhook;
+}
+
+export type PolicyPreviewResultDecision = typeof PolicyPreviewResultDecision[keyof typeof PolicyPreviewResultDecision];
+
+
+export const PolicyPreviewResultDecision = {
+  normal_subscription: 'normal_subscription',
+  http_error: 'http_error',
+  notice_200: 'notice_200',
+} as const;
+
+export type PolicyPreviewResultFormatSource = typeof PolicyPreviewResultFormatSource[keyof typeof PolicyPreviewResultFormatSource];
+
+
+export const PolicyPreviewResultFormatSource = {
+  native_rule: 'native_rule',
+  unmatched: 'unmatched',
+} as const;
+
+export type PolicyPreviewResultLanguage = typeof PolicyPreviewResultLanguage[keyof typeof PolicyPreviewResultLanguage];
+
+
+export const PolicyPreviewResultLanguage = {
+  ru: 'ru',
+  en: 'en',
+  fa: 'fa',
+  zh: 'zh',
+} as const;
+
+export type PolicyPreviewResultResponseHeaders = {[key: string]: string};
+
+export type PolicyPreviewResultSources = {[key: string]: string};
+
+export type PolicyPreviewResultWireFormat = typeof PolicyPreviewResultWireFormat[keyof typeof PolicyPreviewResultWireFormat] | null;
+
+
+export const PolicyPreviewResultWireFormat = {
+  links: 'links',
+  links_base64: 'links_base64',
+} as const;
+
+export interface PolicyPreviewResult {
+  body: string;
+  decision: PolicyPreviewResultDecision;
+  delivery_rule_pattern: string | null;
+  effective_client_format: string | null;
+  format_source: PolicyPreviewResultFormatSource;
+  internal_status: number;
+  language: PolicyPreviewResultLanguage;
+  matched_rule_id: string | null;
+  matches: number[];
+  note: string;
+  preset: string | null;
+  preview_lines: string[];
+  preview_text: string | null;
+  preview_title: string | null;
+  reason: string | null;
+  response_headers: PolicyPreviewResultResponseHeaders;
+  sources: PolicyPreviewResultSources;
+  /**
+     * @minimum 100
+     * @maximum 599
+     */
+  status: number;
+  wire_format: PolicyPreviewResultWireFormat;
+}
+
+export interface PrepareApply {
+  /** @minimum 1 */
+  expected_config_revision: number;
+  /** @minimum 1 */
+  expected_generation: number;
+  /** @minimum 0 */
+  expected_profile_revision: number;
+  node_uuid: string;
+  rollback_revision?: number | null;
+}
+
+export interface PrepareInput {
+  /** @pattern ^[0-9a-f]{64}$ */
+  catalog_revision: string;
+  /**
+     * @minimum 1
+     * @exclusiveMaximum 2147483647
+     */
+  expected_generation: number;
+  /** @pattern ^gh:[1-9][0-9]{0,20}$ */
+  release_id: string;
+}
+
+export type PresetBindingAttachInputInsertionMode = typeof PresetBindingAttachInputInsertionMode[keyof typeof PresetBindingAttachInputInsertionMode];
+
+
+export const PresetBindingAttachInputInsertionMode = {
+  append: 'append',
+  replace: 'replace',
+  merge: 'merge',
+  concat: 'concat',
+} as const;
+
+export interface PresetBindingAttachInput {
+  block_id: string;
+  /** @minimum 1 */
+  expected_block_revision: number;
+  /** @minimum 1 */
+  expected_revision: number;
+  insertion_mode?: PresetBindingAttachInputInsertionMode;
+  pin?: boolean;
+  target_pointer?: string | null;
+}
+
 export type PresetInputData = { [key: string]: unknown };
 
 export interface PresetInput {
   data: PresetInputData;
+  expected_revision?: number | null;
   /** @pattern ^(reality|vless|routing)$ */
   kind: string;
   /**
@@ -2012,6 +4492,34 @@ export interface PresetRename {
      */
   name: string;
 }
+
+export interface PresetRenameInput {
+  /** @minimum 1 */
+  expected_revision: number;
+  /**
+     * @minLength 1
+     * @maxLength 120
+     */
+  name: string;
+}
+
+export type ProtectedNativeJsonInputDocument = { [key: string]: unknown };
+
+export interface ProtectedNativeJsonInput {
+  document: ProtectedNativeJsonInputDocument;
+  /** @minimum 1 */
+  expected_revision: number;
+}
+
+export type ProviderStatus = typeof ProviderStatus[keyof typeof ProviderStatus];
+
+
+export const ProviderStatus = {
+  preparable: 'preparable',
+  incompatible_node: 'incompatible_node',
+  unverified: 'unverified',
+  unavailable: 'unavailable',
+} as const;
 
 export interface ShadowsocksSettings {
   method?: ShadowsocksMethods;
@@ -2045,6 +4553,58 @@ export interface ProxyTable {
   vless?: VlessSettings;
   vmess?: VMessSettings;
   wireguard?: WireGuardSettings;
+}
+
+export type RankRowStatus = typeof RankRowStatus[keyof typeof RankRowStatus] | null;
+
+
+export const RankRowStatus = {
+  active: 'active',
+  disabled: 'disabled',
+  on_hold: 'on_hold',
+  limited: 'limited',
+  expired: 'expired',
+} as const;
+
+export interface RankRow {
+  download: string;
+  id: string;
+  name: string;
+  sample_count: number;
+  status: RankRowStatus;
+  total_bytes: string;
+  upload: string;
+}
+
+export type RankingDimension = typeof RankingDimension[keyof typeof RankingDimension];
+
+
+export const RankingDimension = {
+  subscription: 'subscription',
+  node: 'node',
+} as const;
+
+export type RankingInterval = typeof RankingInterval[keyof typeof RankingInterval];
+
+
+export const RankingInterval = {
+  hour: 'hour',
+  day: 'day',
+} as const;
+
+export interface RealityManualInput {
+  /** @exclusiveMinimum 0 */
+  core_id: number;
+  /**
+     * @minLength 1
+     * @maxLength 256
+     */
+  inbound_tag: string;
+  /**
+     * @minLength 40
+     * @maxLength 80
+     */
+  private_key: string;
 }
 
 export interface RealityScanRequest {
@@ -2100,14 +4660,6 @@ export interface RemoveAdminsResponse {
 }
 
 /**
- * Response model for bulk client template deletion
- */
-export interface RemoveClientTemplatesResponse {
-  count: number;
-  templates: string[];
-}
-
-/**
  * Response model for bulk core deletion
  */
 export interface RemoveCoresResponse {
@@ -2131,12 +4683,14 @@ export interface RemoveHostsResponse {
   hosts: string[];
 }
 
-/**
- * Response model for bulk user template deletion
- */
-export interface RemoveSubscriptionTemplatesResponse {
-  count: number;
-  templates: string[];
+export interface RenameInput {
+  /** @minimum 1 */
+  expected_revision: number;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
 }
 
 export interface ReorderRequest {
@@ -2147,33 +4701,80 @@ export interface ReorderRequest {
   ordered_ids: number[];
 }
 
+export type ReplaceBlockEngine = typeof ReplaceBlockEngine[keyof typeof ReplaceBlockEngine];
 
-export type SubRuleResponseHeaders = { [key: string]: unknown };
 
-export interface SubRule {
-  pattern: string;
-  response_headers?: SubRuleResponseHeaders;
-  target: ConfigFormat;
+export const ReplaceBlockEngine = {
+  any: 'any',
+  xray: 'xray',
+  blazecore: 'blazecore',
+} as const;
+
+export interface ReplaceBlock {
+  document: unknown;
+  engine: ReplaceBlockEngine;
+  /** @minimum 1 */
+  expected_revision: number;
+  /**
+     * @maxLength 63
+     * @pattern ^[a-z][a-z0-9._-]{0,62}$
+     */
+  kind: string;
+  /**
+     * @minLength 1
+     * @maxLength 120
+     */
+  name: string;
+  schema_version?: 1;
 }
 
-export type SubscriptionResponseHeaders = { [key: string]: unknown };
+export type ReplacementViewPhase = typeof ReplacementViewPhase[keyof typeof ReplacementViewPhase];
 
-export interface Subscription {
-  allow_browser_config?: boolean;
-  /** @maxLength 128 */
-  announce?: string;
-  announce_url?: string;
-  applications?: Application[];
-  custom_variables?: CustomVariable[];
-  disable_sub_template?: boolean;
-  header_placement?: HeaderPlacement;
-  profile_title?: string;
-  randomize_order?: boolean;
-  response_headers?: SubscriptionResponseHeaders;
-  rules: SubRule[];
-  support_url?: string;
-  update_interval?: number;
-  url_prefix?: string;
+
+export const ReplacementViewPhase = {
+  preparing: 'preparing',
+  prepared: 'prepared',
+  confirming: 'confirming',
+  reconciling: 'reconciling',
+  running: 'running',
+  failed: 'failed',
+  expired: 'expired',
+  rolled_back: 'rolled_back',
+  rollback_unknown: 'rollback_unknown',
+} as const;
+
+export interface ReplacementView {
+  activation_ready: boolean;
+  archive_digest: string;
+  base_generation: number;
+  base_profile_revision: number;
+  expires_at: string;
+  fingerprint: string;
+  node_uuid: string;
+  operation_id: string;
+  phase: ReplacementViewPhase;
+  reason: string | null;
+  release_id: string;
+  result_epoch: string | null;
+  result_generation: number | null;
+  result_profile_revision: number | null;
+  version: string;
+}
+
+export interface ReusableProjectionInput {
+  block_id: string;
+  /** @minimum 1 */
+  expected_block_revision: number;
+  /**
+     * @minLength 1
+     * @maxLength 120
+     */
+  name: string;
+}
+
+export interface Selection {
+  id: string | number;
+  revision?: number | null;
 }
 
 export interface WebhookInfo {
@@ -2201,6 +4802,56 @@ export interface SettingsSchema {
   webhook?: Webhook | null;
 }
 
+export interface SettingsView {
+  commercial_access_webhook?: CommercialAccessWebhookSettings;
+  device_events?: DeviceEventSettings;
+  /**
+     * @minLength 64
+     * @maxLength 64
+     */
+  edit_version: string;
+  signing_configured: boolean;
+}
+
+export interface SharedDocumentDeployInput {
+  config_id: string;
+  /** @minimum 0 */
+  expected_generation: number;
+  /** @minimum 1 */
+  expected_revision: number;
+}
+
+export interface SharedGHCRWrite {
+  /**
+     * @minLength 1
+     * @maxLength 1024
+     */
+  token: string;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  username: string;
+}
+
+export interface StandaloneSubscriptionChange {
+  device_limit?: number | null;
+  /** @pattern ^[a-f0-9]{64}$ */
+  expected_version: string;
+  expire_at?: string | null;
+  group_ids?: number[] | null;
+  traffic_limit?: number | null;
+}
+
+export type Status = typeof Status[keyof typeof Status];
+
+
+export const Status = {
+  ready: 'ready',
+  partial: 'partial',
+  unavailable: 'unavailable',
+} as const;
+
 export interface SubscriptionAccessResponse {
   created_at: string;
   /** data_limit can be 0 or greater */
@@ -2212,7 +4863,6 @@ export interface SubscriptionAccessResponse {
   hwid_limit?: number | null;
   ip?: string | null;
   lifetime_used_traffic?: number;
-  next_plan?: NextPlanModel | null;
   /** on_hold_expire_duration can be 0 or greater in seconds */
   on_hold_expire_duration?: number | null;
   on_hold_timeout?: string | number | null;
@@ -2220,6 +4870,17 @@ export interface SubscriptionAccessResponse {
   status: SubscriptionStatus;
   subscription_uuid?: string | null;
   used_traffic: number;
+}
+
+export interface SubscriptionAccessSnapshot {
+  config: Subscription;
+  /**
+     * @minLength 71
+     * @maxLength 71
+     * @pattern ^sha256:[0-9a-f]{64}$
+     */
+  etag: string;
+  hwid?: HWIDSettings | null;
 }
 
 export type SubscriptionBatchAction = typeof SubscriptionBatchAction[keyof typeof SubscriptionBatchAction];
@@ -2308,14 +4969,24 @@ export interface SubscriptionLink {
 }
 
 export interface SubscriptionSummary {
+  allowed_actions?: string[] | null;
   automatic_reset: boolean;
+  device_count: number | null;
   device_limit: number | null;
+  device_tracking: boolean;
+  edit_group_options?: GroupSimple[] | null;
+  edit_version?: string | null;
+  effective_device_limit: number | null;
   entitlement: SubscriptionEntitlement;
   entitlement_revision: number;
   expire_at: string | null;
   group_ids: number[];
+  inherited_device_limit: number | null;
+  inherited_device_tracking: boolean;
   last_traffic_at: string | null;
   managed: boolean;
+  owner?: AdminSimple | null;
+  payment_required: boolean;
   policy_revision: number;
   technical_status: string;
   traffic_limit: number | null;
@@ -2327,6 +4998,8 @@ export interface SubscriptionPage {
   items: SubscriptionSummary[];
   limit: number;
   offset: number;
+  owner_scope_id?: number | null;
+  owner_scope_name?: string | null;
   total: number;
 }
 
@@ -2338,79 +5011,6 @@ export interface SubscriptionPolicyChange {
   /** @minimum 0 */
   revision: number;
   traffic_limit?: number | null;
-}
-
-export type SubscriptionStatusCreate = typeof SubscriptionStatusCreate[keyof typeof SubscriptionStatusCreate];
-
-
-export const SubscriptionStatusCreate = {
-  active: 'active',
-  on_hold: 'on_hold',
-} as const;
-
-export interface SubscriptionTemplateCreate {
-  /** data_limit can be 0 or greater */
-  data_limit?: number | null;
-  data_limit_reset_strategy?: DataLimitResetStrategy;
-  /** expire_duration can be 0 or greater in seconds */
-  expire_duration?: number | null;
-  extra_settings?: ExtraSettings | null;
-  group_ids: number[];
-  hwid_limit?: number | null;
-  is_disabled?: boolean | null;
-  name?: string | null;
-  on_hold_timeout?: number | null;
-  reset_usages?: boolean | null;
-  status?: SubscriptionStatusCreate | null;
-}
-
-export interface SubscriptionTemplateModify {
-  /** data_limit can be 0 or greater */
-  data_limit?: number | null;
-  data_limit_reset_strategy?: DataLimitResetStrategy;
-  /** expire_duration can be 0 or greater in seconds */
-  expire_duration?: number | null;
-  extra_settings?: ExtraSettings | null;
-  group_ids?: number[] | null;
-  hwid_limit?: number | null;
-  is_disabled?: boolean | null;
-  name?: string | null;
-  on_hold_timeout?: number | null;
-  reset_usages?: boolean | null;
-  status?: SubscriptionStatusCreate | null;
-}
-
-export interface SubscriptionTemplateResponse {
-  /** data_limit can be 0 or greater */
-  data_limit?: number | null;
-  data_limit_reset_strategy?: DataLimitResetStrategy;
-  /** expire_duration can be 0 or greater in seconds */
-  expire_duration?: number | null;
-  extra_settings?: ExtraSettings | null;
-  group_ids: number[];
-  hwid_limit?: number | null;
-  id: number;
-  is_disabled?: boolean | null;
-  name?: string | null;
-  on_hold_timeout?: number | null;
-  reset_usages?: boolean | null;
-  status?: SubscriptionStatusCreate | null;
-}
-
-/**
- * Lightweight user template model with only id and name for performance.
- */
-export interface SubscriptionTemplateSimple {
-  id: number;
-  name?: string | null;
-}
-
-/**
- * Response model for lightweight user template list.
- */
-export interface SubscriptionTemplatesSimpleResponse {
-  templates: SubscriptionTemplateSimple[];
-  total: number;
 }
 
 export interface SubscriptionUpdateChartSegment {
@@ -2446,6 +5046,30 @@ export interface SubscriptionUsageStatsList {
   period?: Period | null;
   start: string;
   stats: SubscriptionUsageStatsListStats;
+}
+
+export type TargetEngine = typeof TargetEngine[keyof typeof TargetEngine];
+
+
+export const TargetEngine = {
+  xray: 'xray',
+  blazecore: 'blazecore',
+} as const;
+
+export interface Target {
+  engine: TargetEngine;
+  /**
+     * @minimum 0
+     * @exclusiveMaximum 2147483647
+     */
+  expected_generation: number;
+}
+
+export interface SwitchRequest {
+  config?: Selection | null;
+  request_id: string;
+  source: Origin;
+  target: Install | BlazePrepare | Target;
 }
 
 export interface SystemResourceStats {
@@ -2503,8 +5127,155 @@ export interface TrafficAccountingSettings {
   enabled: boolean;
 }
 
+export interface TrafficRanking {
+  billing_authoritative: false;
+  buckets: ObservedPeriod[];
+  coverage_end: string | null;
+  coverage_start: string | null;
+  direction_available: true;
+  end: string | null;
+  granularity: 'observation_utc_hour';
+  group_by: RankingDimension;
+  has_more: boolean;
+  limit: number;
+  offset: number;
+  period: RankingInterval;
+  rows: RankRow[];
+  sample_count: number;
+  source: 'node_agent_xray_usage_hours';
+  start: string | null;
+  total_bytes: string;
+  total_download: string;
+  total_groups: number;
+  total_upload: string;
+}
+
 export interface Unauthorized {
   detail?: string;
+}
+
+export interface UpdateLocalProxyInput {
+  /** @minimum 1 */
+  expected_revision: number;
+  password?: string | null;
+  port?: number | null;
+  username?: string | null;
+}
+
+export interface UpdateManagedXhttpInput {
+  /**
+     * @minLength 7
+     * @maxLength 15
+     */
+  bind_host: string;
+  /** @minimum 1 */
+  expected_revision: number;
+  /**
+     * @minLength 1
+     * @maxLength 256
+     */
+  path: string;
+  /**
+     * @minimum 1024
+     * @maximum 65535
+     */
+  port: number;
+}
+
+export interface WireguardCreateInput {
+  /**
+     * @minLength 3
+     * @maxLength 64
+     */
+  address: string;
+  amnezia: AmneziaWGInput | null;
+  /**
+     * @minLength 7
+     * @maxLength 45
+     */
+  bind_host: string;
+  /** @minimum 1 */
+  expected_revision: number;
+  /**
+     * @minimum 576
+     * @maximum 9000
+     */
+  mtu: number;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  /**
+     * @minLength 3
+     * @maxLength 64
+     */
+  peer_allowed_ip: string;
+  peer_pre_shared_key?: string | null;
+  /**
+     * @minLength 44
+     * @maxLength 44
+     */
+  peer_public_key: string;
+  /**
+     * @minimum 1024
+     * @maximum 65535
+     */
+  port: number;
+  /**
+     * @minLength 44
+     * @maxLength 44
+     */
+  private_key: string;
+}
+
+export interface WireguardPeerAddInput {
+  /**
+     * @minLength 3
+     * @maxLength 64
+     */
+  allowed_ip: string;
+  /** @minimum 1 */
+  expected_revision: number;
+  pre_shared_key?: string | null;
+  /**
+     * @minLength 44
+     * @maxLength 44
+     */
+  public_key: string;
+}
+
+export interface WireguardPeerEditInput {
+  /**
+     * @minLength 3
+     * @maxLength 64
+     */
+  allowed_ip: string;
+  clear_pre_shared_key?: boolean;
+  /** @minimum 1 */
+  expected_revision: number;
+  pre_shared_key?: string | null;
+}
+
+export interface WireguardUpdateInput {
+  amnezia: AmneziaWGInput | null;
+  /**
+     * @minLength 7
+     * @maxLength 45
+     */
+  bind_host: string;
+  /** @minimum 1 */
+  expected_revision: number;
+  /**
+     * @minimum 576
+     * @maximum 9000
+     */
+  mtu: number;
+  /**
+     * @minimum 1024
+     * @maximum 65535
+     */
+  port: number;
 }
 
 export interface WorkerHealth {
@@ -2546,6 +5317,67 @@ export interface XrayInboundSubscriptionsInput {
   expected_generation: number;
   /** @maxItems 1024 */
   users: XrayInboundSubscriptionsInputUsersItem[];
+}
+
+/**
+ * General settings write contract; legacy fields are still parsed to report 410.
+ */
+export interface AppModelsSettingsSettingsUpdate {
+  general?: GeneralSettingsUpdate | null;
+  notification_enable?: NotificationEnable | null;
+  webhook?: Webhook | null;
+}
+
+export interface AppRoutersAdminSubscriptionSettingsSettingsUpdate {
+  commercial_access_webhook?: CommercialAccessWebhookSettings;
+  device_events?: DeviceEventSettings;
+  /**
+     * @minLength 64
+     * @maxLength 64
+     */
+  edit_version: string;
+  signing_secret?: string | null;
+}
+
+export interface AppRoutersNodeBlazecoreCatalogHttpReleaseView {
+  channel: Channel;
+  id: string;
+  image: string | null;
+  published_at: string;
+  reason: string | null;
+  source_sha: string | null;
+  status: Availability;
+  tag: string;
+  version: string;
+}
+
+export interface AppRoutersNodeBlazecoreCatalogHttpCatalogView {
+  catalog_revision: string;
+  historical: HistoricalView[];
+  observed_at: string;
+  releases: AppRoutersNodeBlazecoreCatalogHttpReleaseView[];
+  status: Status;
+}
+
+export interface AppRoutersNodeCoreReleasesHttpReleaseView {
+  channel: Channel;
+  id: string;
+  provider: string;
+  published_at: string;
+  reason: string | null;
+  source_sha: string | null;
+  status: ProviderStatus;
+  tag: string;
+  verification: string;
+  version: string;
+}
+
+export interface AppRoutersNodeCoreReleasesHttpCatalogView {
+  catalog_revision: string;
+  channels: ChannelView;
+  observed_at: string;
+  releases: AppRoutersNodeCoreReleasesHttpReleaseView[];
+  status: CatalogStatus;
 }
 
 export type GetRolesParams = {
@@ -2639,6 +5471,66 @@ export const NodeHistoryPeriod = {
   day: 'day',
 } as const;
 
+export type TrafficRankingParams = {
+start?: string | null;
+end?: string | null;
+all_time?: boolean;
+group_by?: TrafficRankingGroupBy;
+period?: TrafficRankingPeriod;
+sort?: TrafficRankingSort;
+subscription_uuid?: string | null;
+node_uuid?: string | null;
+status?: TrafficRankingStatus;
+exclude_node_uuids?: string | null;
+exclude_subscription_uuids?: string | null;
+/**
+ * @minimum 1
+ * @maximum 100
+ */
+limit?: number;
+/**
+ * @minimum 0
+ * @maximum 1000000
+ */
+offset?: number;
+};
+
+export type TrafficRankingGroupBy = typeof TrafficRankingGroupBy[keyof typeof TrafficRankingGroupBy];
+
+
+export const TrafficRankingGroupBy = {
+  subscription: 'subscription',
+  node: 'node',
+} as const;
+
+export type TrafficRankingPeriod = typeof TrafficRankingPeriod[keyof typeof TrafficRankingPeriod];
+
+
+export const TrafficRankingPeriod = {
+  hour: 'hour',
+  day: 'day',
+} as const;
+
+export type TrafficRankingSort = typeof TrafficRankingSort[keyof typeof TrafficRankingSort];
+
+
+export const TrafficRankingSort = {
+  total_bytes: 'total_bytes',
+  upload: 'upload',
+  download: 'download',
+} as const;
+
+export type TrafficRankingStatus = typeof TrafficRankingStatus[keyof typeof TrafficRankingStatus] | null;
+
+
+export const TrafficRankingStatus = {
+  active: 'active',
+  disabled: 'disabled',
+  on_hold: 'on_hold',
+  limited: 'limited',
+  expired: 'expired',
+} as const;
+
 export type SubscriptionNodeTrafficSeriesParams = {
 start?: string | null;
 end?: string | null;
@@ -2657,21 +5549,77 @@ export const SubscriptionNodeTrafficSeriesPeriod = {
   day: 'day',
 } as const;
 
-export type GetClientTemplatesParams = {
-ids?: number[] | null;
-template_type?: ClientTemplateType | null;
-offset?: number | null;
-limit?: number | null;
+export type DeleteReusableBlockParams = {
+/**
+ * @minimum 1
+ */
+expected_revision: number;
 };
 
-export type GetClientTemplatesSimpleParams = {
-ids?: number[] | null;
-template_type?: ClientTemplateType | null;
-offset?: number | null;
-limit?: number | null;
-search?: string | null;
-sort?: string | null;
-all?: boolean;
+export type ListBlazecoreConfigsParams = {
+include_editor_format?: boolean;
+};
+
+export type ListBlazecoreCatalogPageParams = {
+/**
+ * @minimum 1
+ * @maximum 100
+ */
+limit?: number;
+/**
+ * @minimum 0
+ * @maximum 2147483647
+ */
+offset?: number;
+/**
+ * @maxLength 1024
+ */
+search?: string;
+compatibility?: boolean;
+};
+
+export type DeleteBlazecoreConfigParams = {
+expected_revision: number;
+};
+
+export type GetBlazecoreConfigParams = {
+compatibility?: boolean;
+};
+
+export type RemoveSavedAntiDpiAutomaticParams = {
+expected_revision: number;
+};
+
+export type DeleteSavedAntiDpiProfileParams = {
+expected_revision: number;
+};
+
+export type BlazecoreConfigAssignmentsParams = {
+include_xray?: boolean;
+};
+
+export type RemoveBlazecoreEgressPathParams = {
+expected_revision: number;
+};
+
+export type RemoveBlazecoreEgressHopParams = {
+expected_revision: number;
+};
+
+export type RemoveBlazecoreNativeEntryParams = {
+expected_revision: number;
+};
+
+export type DetachBlazecorePresetBindingParams = {
+expected_revision: number;
+};
+
+export type ListBlazecoreRoutingLinksParams = {
+editor_format?: 'json-v1' | null;
+};
+
+export type RemoveBlazecoreWireguardPeerParams = {
+expected_revision: number;
 };
 
 export type DeleteCoreConfigParams = {
@@ -2682,11 +5630,68 @@ export type ModifyCoreConfigParams = {
 restart_nodes: boolean;
 };
 
+export type ApplyAssignedRevisionParams = {
+/**
+ * @minimum 1
+ */
+expected_generation: number;
+/**
+ * @minimum 1
+ */
+expected_revision: number;
+operation_id?: string | null;
+};
+
+export type TargetedXrayReceiptParams = {
+operation_id: string;
+/**
+ * @minimum 1
+ */
+expected_generation: number;
+/**
+ * @minimum 1
+ */
+expected_revision: number;
+};
+
 export type GetAllCoresParams = {
 type?: NumericCoreEngine | null;
 ids?: number[] | null;
 offset?: number | null;
 limit?: number | null;
+};
+
+export type ListArchivedConfigsParams = {
+/**
+ * @minimum 0
+ */
+offset?: number;
+/**
+ * @minimum 1
+ * @maximum 100
+ */
+limit?: number;
+};
+
+export type RestoreEditorVersionParams = {
+/**
+ * @minimum 1
+ */
+expected_revision: number;
+};
+
+export type ListConfigurationHostCounts200 = {[key: string]: number};
+
+export type GetLegacyCoreMetadataParams = {
+/**
+ * @minimum 0
+ */
+offset?: number;
+/**
+ * @minimum 1
+ * @maximum 200
+ */
+limit?: number;
 };
 
 export type GetCoresSimpleParams = {
@@ -2698,7 +5703,26 @@ sort?: string | null;
 all?: boolean;
 };
 
+export type GroupSubscriptionsParams = {
+assigned?: boolean;
+/**
+ * @maxLength 36
+ * @pattern ^[a-fA-F0-9-]*$
+ */
+search?: string;
+/**
+ * @minimum 0
+ */
+offset?: number;
+/**
+ * @minimum 1
+ * @maximum 100
+ */
+limit?: number;
+};
+
 export type GetAllGroupsParams = {
+search?: string | null;
 ids?: number[] | null;
 offset?: number | null;
 limit?: number | null;
@@ -2725,16 +5749,67 @@ subscription_uuid?: string | null;
 days?: number;
 };
 
+export type GetBlazecoreUsageParams = {
+limit?: number;
+offset?: number;
+};
+
+export type CoreReleasesParams = {
+engine: CoreReleasesEngine;
+};
+
+export type CoreReleasesEngine = typeof CoreReleasesEngine[keyof typeof CoreReleasesEngine];
+
+
+export const CoreReleasesEngine = {
+  xray: 'xray',
+  blazecore: 'blazecore',
+} as const;
+
 export type ListNodeControlEventsParams = {
 limit?: number;
 };
+
+export type StreamConnectionsParams = {
+engine: StreamConnectionsEngine;
+/**
+ * @minimum 1
+ * @exclusiveMaximum 2147483647
+ */
+generation: number;
+};
+
+export type StreamConnectionsEngine = typeof StreamConnectionsEngine[keyof typeof StreamConnectionsEngine];
+
+
+export const StreamConnectionsEngine = {
+  xray: 'xray',
+  blazecore: 'blazecore',
+} as const;
+
+export type StreamCoreLogsParams = {
+engine: StreamCoreLogsEngine;
+/**
+ * @minimum 1
+ * @exclusiveMaximum 2147483647
+ */
+generation: number;
+};
+
+export type StreamCoreLogsEngine = typeof StreamCoreLogsEngine[keyof typeof StreamCoreLogsEngine];
+
+
+export const StreamCoreLogsEngine = {
+  xray: 'xray',
+  blazecore: 'blazecore',
+} as const;
 
 export type DisableManagedXrayInboundParams = {
 expected_generation: number;
 };
 
-export type UnbindAgentTlsParams = {
-expected_generation: number;
+export type NodePresenceParams = {
+node_uuid?: string | null;
 };
 
 export type DeleteOwnerParams = {
@@ -2742,21 +5817,6 @@ export type DeleteOwnerParams = {
  * One-time temp key for deleting the owner admin
  */
 key: string;
-};
-
-export type GetSubscriptionTemplatesParams = {
-ids?: number[] | null;
-offset?: number | null;
-limit?: number | null;
-};
-
-export type GetSubscriptionTemplatesSimpleParams = {
-ids?: number[] | null;
-offset?: number | null;
-limit?: number | null;
-search?: string | null;
-sort?: string | null;
-all?: boolean;
 };
 
 export type ListSubscriptionsParams = {
@@ -2769,6 +5829,15 @@ limit?: number;
  * @minimum 0
  */
 offset?: number;
+/**
+ * @maxLength 36
+ * @pattern ^([0-9A-Fa-f][0-9A-Fa-f-]*)?$
+ */
+uuid_search?: string;
+technical_status?: SubscriptionStatus | null;
+sort?: CatalogOrder;
+group_ids?: number[] | null;
+owner_id?: number | null;
 };
 
 export type GetSubscriptionClientUpdateMetricsParams = {
@@ -2797,6 +5866,23 @@ end?: string | null;
 admin?: string[] | null;
 core_id?: number | null;
 group_by_admin?: boolean;
+};
+
+export type SubscriptionGroupOptionsParams = {
+/**
+ * @maxLength 128
+ */
+search?: string;
+for_catalog?: boolean;
+/**
+ * @minimum 1
+ * @maximum 100
+ */
+limit?: number;
+/**
+ * @minimum 0
+ */
+offset?: number;
 };
 
 export type GetSystemStatsParams = {
@@ -3176,6 +6262,149 @@ export const useRemoveDnsAccount = <TError = ErrorType<HTTPValidationError>,
         TContext
       > => {
       return useMutation(getRemoveDnsAccountMutationOptions(options), queryClient);
+    }
+
+export const getUpdateDnsAccountUrl = (accountId: string,) => {
+
+
+
+
+  return `/api/acme/dns-accounts/${accountId}`
+}
+
+/**
+ * @summary Update Dns Account
+ */
+export const updateDnsAccount = async (accountId: string,
+    dNSAccountUpdate: DNSAccountUpdate, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getUpdateDnsAccountUrl(accountId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(dNSAccountUpdate)
+  }
+);}
+
+
+
+
+
+export const getUpdateDnsAccountMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateDnsAccount>>, TError,{accountId: string;data: BodyType<DNSAccountUpdate>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateDnsAccount>>, TError,{accountId: string;data: BodyType<DNSAccountUpdate>}, TContext> => {
+
+const mutationKey = ['updateDnsAccount'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateDnsAccount>>, {accountId: string;data: BodyType<DNSAccountUpdate>}> = (props) => {
+          const {accountId,data} = props ?? {};
+
+          return  updateDnsAccount(accountId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateDnsAccountMutationResult = NonNullable<Awaited<ReturnType<typeof updateDnsAccount>>>
+    export type UpdateDnsAccountMutationBody = BodyType<DNSAccountUpdate>
+    export type UpdateDnsAccountMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Update Dns Account
+ */
+export const useUpdateDnsAccount = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateDnsAccount>>, TError,{accountId: string;data: BodyType<DNSAccountUpdate>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateDnsAccount>>,
+        TError,
+        {accountId: string;data: BodyType<DNSAccountUpdate>},
+        TContext
+      > => {
+      return useMutation(getUpdateDnsAccountMutationOptions(options), queryClient);
+    }
+
+export const getVerifyDnsAccountUrl = (accountId: string,) => {
+
+
+
+
+  return `/api/acme/dns-accounts/${accountId}/verify`
+}
+
+/**
+ * @summary Verify Dns Account
+ */
+export const verifyDnsAccount = async (accountId: string, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getVerifyDnsAccountUrl(accountId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getVerifyDnsAccountMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof verifyDnsAccount>>, TError,{accountId: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof verifyDnsAccount>>, TError,{accountId: string}, TContext> => {
+
+const mutationKey = ['verifyDnsAccount'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof verifyDnsAccount>>, {accountId: string}> = (props) => {
+          const {accountId} = props ?? {};
+
+          return  verifyDnsAccount(accountId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type VerifyDnsAccountMutationResult = NonNullable<Awaited<ReturnType<typeof verifyDnsAccount>>>
+
+    export type VerifyDnsAccountMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Verify Dns Account
+ */
+export const useVerifyDnsAccount = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof verifyDnsAccount>>, TError,{accountId: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof verifyDnsAccount>>,
+        TError,
+        {accountId: string},
+        TContext
+      > => {
+      return useMutation(getVerifyDnsAccountMutationOptions(options), queryClient);
     }
 
 export const getListAcmeOrdersUrl = () => {
@@ -6816,6 +10045,179 @@ export function useGetAdminsSimple<TData = Awaited<ReturnType<typeof getAdminsSi
 
 
 
+export const getReadSettingsUrl = (adminId: number,) => {
+
+
+
+
+  return `/api/admins/${adminId}/subscription-settings`
+}
+
+/**
+ * @summary Read Settings
+ */
+export const readSettings = async (adminId: number, options?: RequestInit): Promise<SettingsView> => {
+
+  return orvalFetcher<SettingsView>(getReadSettingsUrl(adminId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getReadSettingsQueryKey = (adminId: number,) => {
+    return [
+    `/api/admins/${adminId}/subscription-settings`
+    ] as const;
+    }
+
+
+export const getReadSettingsQueryOptions = <TData = Awaited<ReturnType<typeof readSettings>>, TError = ErrorType<HTTPValidationError>>(adminId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readSettings>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getReadSettingsQueryKey(adminId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof readSettings>>> = ({ signal }) => readSettings(adminId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: adminId !== null && adminId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof readSettings>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ReadSettingsQueryResult = NonNullable<Awaited<ReturnType<typeof readSettings>>>
+export type ReadSettingsQueryError = ErrorType<HTTPValidationError>
+
+
+export function useReadSettings<TData = Awaited<ReturnType<typeof readSettings>>, TError = ErrorType<HTTPValidationError>>(
+ adminId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof readSettings>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof readSettings>>,
+          TError,
+          Awaited<ReturnType<typeof readSettings>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useReadSettings<TData = Awaited<ReturnType<typeof readSettings>>, TError = ErrorType<HTTPValidationError>>(
+ adminId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readSettings>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof readSettings>>,
+          TError,
+          Awaited<ReturnType<typeof readSettings>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useReadSettings<TData = Awaited<ReturnType<typeof readSettings>>, TError = ErrorType<HTTPValidationError>>(
+ adminId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readSettings>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Read Settings
+ */
+
+export function useReadSettings<TData = Awaited<ReturnType<typeof readSettings>>, TError = ErrorType<HTTPValidationError>>(
+ adminId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readSettings>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getReadSettingsQueryOptions(adminId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getUpdateSettingsUrl = (adminId: number,) => {
+
+
+
+
+  return `/api/admins/${adminId}/subscription-settings`
+}
+
+/**
+ * @summary Update Settings
+ */
+export const updateSettings = async (adminId: number,
+    appRoutersAdminSubscriptionSettingsSettingsUpdate: AppRoutersAdminSubscriptionSettingsSettingsUpdate, options?: RequestInit): Promise<SettingsView> => {
+
+  return orvalFetcher<SettingsView>(getUpdateSettingsUrl(adminId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(appRoutersAdminSubscriptionSettingsSettingsUpdate)
+  }
+);}
+
+
+
+
+
+export const getUpdateSettingsMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateSettings>>, TError,{adminId: number;data: BodyType<AppRoutersAdminSubscriptionSettingsSettingsUpdate>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateSettings>>, TError,{adminId: number;data: BodyType<AppRoutersAdminSubscriptionSettingsSettingsUpdate>}, TContext> => {
+
+const mutationKey = ['updateSettings'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateSettings>>, {adminId: number;data: BodyType<AppRoutersAdminSubscriptionSettingsSettingsUpdate>}> = (props) => {
+          const {adminId,data} = props ?? {};
+
+          return  updateSettings(adminId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateSettingsMutationResult = NonNullable<Awaited<ReturnType<typeof updateSettings>>>
+    export type UpdateSettingsMutationBody = BodyType<AppRoutersAdminSubscriptionSettingsSettingsUpdate>
+    export type UpdateSettingsMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Update Settings
+ */
+export const useUpdateSettings = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateSettings>>, TError,{adminId: number;data: BodyType<AppRoutersAdminSubscriptionSettingsSettingsUpdate>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateSettings>>,
+        TError,
+        {adminId: number;data: BodyType<AppRoutersAdminSubscriptionSettingsSettingsUpdate>},
+        TContext
+      > => {
+      return useMutation(getUpdateSettingsMutationOptions(options), queryClient);
+    }
+
 export const getCreateApiKeyUrl = () => {
 
 
@@ -7140,6 +10542,7 @@ export const getRevokeApiKeyUrl = (keyId: number,) => {
 }
 
 /**
+ * Rotate a credential without changing its enabled state.
  * @summary Revoke Api Key
  */
 export const revokeApiKey = async (keyId: number, options?: RequestInit): Promise<APIKeyCreateResponse> => {
@@ -7816,6 +11219,115 @@ export function useNodeHistory<TData = Awaited<ReturnType<typeof nodeHistory>>, 
 
 
 
+export const getTrafficRankingUrl = (params?: TrafficRankingParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/business-analytics/traffic-ranking?${stringifiedParams}` : `/api/business-analytics/traffic-ranking`
+}
+
+/**
+ * Report observed Xray bytes at UTC-hour resolution. Omitted buckets have no observations.
+ * @summary Traffic Ranking
+ */
+export const trafficRanking = async (params?: TrafficRankingParams, options?: RequestInit): Promise<TrafficRanking> => {
+
+  return orvalFetcher<TrafficRanking>(getTrafficRankingUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getTrafficRankingQueryKey = (params?: TrafficRankingParams,) => {
+    return [
+    `/api/business-analytics/traffic-ranking`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getTrafficRankingQueryOptions = <TData = Awaited<ReturnType<typeof trafficRanking>>, TError = ErrorType<HTTPValidationError>>(params?: TrafficRankingParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof trafficRanking>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getTrafficRankingQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof trafficRanking>>> = ({ signal }) => trafficRanking(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof trafficRanking>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type TrafficRankingQueryResult = NonNullable<Awaited<ReturnType<typeof trafficRanking>>>
+export type TrafficRankingQueryError = ErrorType<HTTPValidationError>
+
+
+export function useTrafficRanking<TData = Awaited<ReturnType<typeof trafficRanking>>, TError = ErrorType<HTTPValidationError>>(
+ params: undefined |  TrafficRankingParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof trafficRanking>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof trafficRanking>>,
+          TError,
+          Awaited<ReturnType<typeof trafficRanking>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useTrafficRanking<TData = Awaited<ReturnType<typeof trafficRanking>>, TError = ErrorType<HTTPValidationError>>(
+ params?: TrafficRankingParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof trafficRanking>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof trafficRanking>>,
+          TError,
+          Awaited<ReturnType<typeof trafficRanking>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useTrafficRanking<TData = Awaited<ReturnType<typeof trafficRanking>>, TError = ErrorType<HTTPValidationError>>(
+ params?: TrafficRankingParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof trafficRanking>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Traffic Ranking
+ */
+
+export function useTrafficRanking<TData = Awaited<ReturnType<typeof trafficRanking>>, TError = ErrorType<HTTPValidationError>>(
+ params?: TrafficRankingParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof trafficRanking>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getTrafficRankingQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export const getSubscriptionNodeTrafficSeriesUrl = (params?: SubscriptionNodeTrafficSeriesParams,) => {
   const normalizedParams = new URLSearchParams();
 
@@ -7925,25 +11437,25 @@ export function useSubscriptionNodeTrafficSeries<TData = Awaited<ReturnType<type
 
 
 
-export const getCreateClientTemplateUrl = () => {
+export const getListReusableBlocksUrl = () => {
 
 
 
 
-  return `/api/client_template`
+  return `/api/composable-presets`
 }
 
 /**
- * @summary Create Client Template
+ * @summary List Reusable Blocks
  */
-export const createClientTemplate = async (clientTemplateCreate: ClientTemplateCreate, options?: RequestInit): Promise<ClientTemplateResponse> => {
+export const listReusableBlocks = async ( options?: RequestInit): Promise<unknown> => {
 
-  return orvalFetcher<ClientTemplateResponse>(getCreateClientTemplateUrl(),
+  return orvalFetcher<unknown>(getListReusableBlocksUrl(),
   {
     ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(clientTemplateCreate)
+    method: 'GET'
+
+
   }
 );}
 
@@ -7951,11 +11463,112 @@ export const createClientTemplate = async (clientTemplateCreate: ClientTemplateC
 
 
 
-export const getCreateClientTemplateMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createClientTemplate>>, TError,{data: BodyType<ClientTemplateCreate>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof createClientTemplate>>, TError,{data: BodyType<ClientTemplateCreate>}, TContext> => {
+export const getListReusableBlocksQueryKey = () => {
+    return [
+    `/api/composable-presets`
+    ] as const;
+    }
 
-const mutationKey = ['createClientTemplate'];
+
+export const getListReusableBlocksQueryOptions = <TData = Awaited<ReturnType<typeof listReusableBlocks>>, TError = ErrorType<unknown>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReusableBlocks>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListReusableBlocksQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listReusableBlocks>>> = ({ signal }) => listReusableBlocks({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listReusableBlocks>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListReusableBlocksQueryResult = NonNullable<Awaited<ReturnType<typeof listReusableBlocks>>>
+export type ListReusableBlocksQueryError = ErrorType<unknown>
+
+
+export function useListReusableBlocks<TData = Awaited<ReturnType<typeof listReusableBlocks>>, TError = ErrorType<unknown>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReusableBlocks>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listReusableBlocks>>,
+          TError,
+          Awaited<ReturnType<typeof listReusableBlocks>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListReusableBlocks<TData = Awaited<ReturnType<typeof listReusableBlocks>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReusableBlocks>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listReusableBlocks>>,
+          TError,
+          Awaited<ReturnType<typeof listReusableBlocks>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListReusableBlocks<TData = Awaited<ReturnType<typeof listReusableBlocks>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReusableBlocks>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary List Reusable Blocks
+ */
+
+export function useListReusableBlocks<TData = Awaited<ReturnType<typeof listReusableBlocks>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReusableBlocks>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListReusableBlocksQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateReusableBlockUrl = () => {
+
+
+
+
+  return `/api/composable-presets`
+}
+
+/**
+ * @summary Create Reusable Block
+ */
+export const createReusableBlock = async (newBlock: NewBlock, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getCreateReusableBlockUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(newBlock)
+  }
+);}
+
+
+
+
+
+export const getCreateReusableBlockMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createReusableBlock>>, TError,{data: BodyType<NewBlock>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof createReusableBlock>>, TError,{data: BodyType<NewBlock>}, TContext> => {
+
+const mutationKey = ['createReusableBlock'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
@@ -7965,10 +11578,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createClientTemplate>>, {data: BodyType<ClientTemplateCreate>}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createReusableBlock>>, {data: BodyType<NewBlock>}> = (props) => {
           const {data} = props ?? {};
 
-          return  createClientTemplate(data,requestOptions)
+          return  createReusableBlock(data,requestOptions)
         }
 
 
@@ -7978,38 +11591,325 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
   return  { mutationFn, ...mutationOptions }}
 
-    export type CreateClientTemplateMutationResult = NonNullable<Awaited<ReturnType<typeof createClientTemplate>>>
-    export type CreateClientTemplateMutationBody = BodyType<ClientTemplateCreate>
-    export type CreateClientTemplateMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+    export type CreateReusableBlockMutationResult = NonNullable<Awaited<ReturnType<typeof createReusableBlock>>>
+    export type CreateReusableBlockMutationBody = BodyType<NewBlock>
+    export type CreateReusableBlockMutationError = ErrorType<HTTPValidationError>
 
     /**
- * @summary Create Client Template
+ * @summary Create Reusable Block
  */
-export const useCreateClientTemplate = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createClientTemplate>>, TError,{data: BodyType<ClientTemplateCreate>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+export const useCreateReusableBlock = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createReusableBlock>>, TError,{data: BodyType<NewBlock>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof createClientTemplate>>,
+        Awaited<ReturnType<typeof createReusableBlock>>,
         TError,
-        {data: BodyType<ClientTemplateCreate>},
+        {data: BodyType<NewBlock>},
         TContext
       > => {
-      return useMutation(getCreateClientTemplateMutationOptions(options), queryClient);
+      return useMutation(getCreateReusableBlockMutationOptions(options), queryClient);
     }
 
-export const getRemoveClientTemplateUrl = (templateId: number,) => {
+export const getListReusableBlockCapabilitiesUrl = () => {
 
 
 
 
-  return `/api/client_template/${templateId}`
+  return `/api/composable-presets/capabilities`
 }
 
 /**
- * @summary Remove Client Template
+ * The Backend declares compatible saved-Core block kinds and JSON shapes.
+ *
+ * Other kinds may still be authored as nested dependencies, but are not
+ * advertised as directly bindable native listener/client-group fragments.
+ * @summary List Reusable Block Capabilities
  */
-export const removeClientTemplate = async (templateId: number, options?: RequestInit): Promise<void> => {
+export const listReusableBlockCapabilities = async ( options?: RequestInit): Promise<unknown> => {
 
-  return orvalFetcher<void>(getRemoveClientTemplateUrl(templateId),
+  return orvalFetcher<unknown>(getListReusableBlockCapabilitiesUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListReusableBlockCapabilitiesQueryKey = () => {
+    return [
+    `/api/composable-presets/capabilities`
+    ] as const;
+    }
+
+
+export const getListReusableBlockCapabilitiesQueryOptions = <TData = Awaited<ReturnType<typeof listReusableBlockCapabilities>>, TError = ErrorType<unknown>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReusableBlockCapabilities>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListReusableBlockCapabilitiesQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listReusableBlockCapabilities>>> = ({ signal }) => listReusableBlockCapabilities({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listReusableBlockCapabilities>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListReusableBlockCapabilitiesQueryResult = NonNullable<Awaited<ReturnType<typeof listReusableBlockCapabilities>>>
+export type ListReusableBlockCapabilitiesQueryError = ErrorType<unknown>
+
+
+export function useListReusableBlockCapabilities<TData = Awaited<ReturnType<typeof listReusableBlockCapabilities>>, TError = ErrorType<unknown>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReusableBlockCapabilities>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listReusableBlockCapabilities>>,
+          TError,
+          Awaited<ReturnType<typeof listReusableBlockCapabilities>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListReusableBlockCapabilities<TData = Awaited<ReturnType<typeof listReusableBlockCapabilities>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReusableBlockCapabilities>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listReusableBlockCapabilities>>,
+          TError,
+          Awaited<ReturnType<typeof listReusableBlockCapabilities>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListReusableBlockCapabilities<TData = Awaited<ReturnType<typeof listReusableBlockCapabilities>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReusableBlockCapabilities>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary List Reusable Block Capabilities
+ */
+
+export function useListReusableBlockCapabilities<TData = Awaited<ReturnType<typeof listReusableBlockCapabilities>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReusableBlockCapabilities>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListReusableBlockCapabilitiesQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPrepareBlazecoreTlsPairUrl = (presetId: string,) => {
+
+
+
+
+  return `/api/composable-presets/tls/${presetId}/blazecore-pair`
+}
+
+/**
+ * Reusable TLS-to-native adapter with no certificate/private-key readback.
+ * @summary Prepare Blazecore Tls Pair
+ */
+export const prepareBlazecoreTlsPair = async (presetId: string, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getPrepareBlazecoreTlsPairUrl(presetId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getPrepareBlazecoreTlsPairMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof prepareBlazecoreTlsPair>>, TError,{presetId: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof prepareBlazecoreTlsPair>>, TError,{presetId: string}, TContext> => {
+
+const mutationKey = ['prepareBlazecoreTlsPair'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof prepareBlazecoreTlsPair>>, {presetId: string}> = (props) => {
+          const {presetId} = props ?? {};
+
+          return  prepareBlazecoreTlsPair(presetId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PrepareBlazecoreTlsPairMutationResult = NonNullable<Awaited<ReturnType<typeof prepareBlazecoreTlsPair>>>
+
+    export type PrepareBlazecoreTlsPairMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Prepare Blazecore Tls Pair
+ */
+export const usePrepareBlazecoreTlsPair = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof prepareBlazecoreTlsPair>>, TError,{presetId: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof prepareBlazecoreTlsPair>>,
+        TError,
+        {presetId: string},
+        TContext
+      > => {
+      return useMutation(getPrepareBlazecoreTlsPairMutationOptions(options), queryClient);
+    }
+
+export const getTlsBlockImpactUrl = (presetId: string,) => {
+
+
+
+
+  return `/api/composable-presets/tls/${presetId}/impact`
+}
+
+/**
+ * @summary Tls Block Impact
+ */
+export const tlsBlockImpact = async (presetId: string, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getTlsBlockImpactUrl(presetId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getTlsBlockImpactQueryKey = (presetId: string,) => {
+    return [
+    `/api/composable-presets/tls/${presetId}/impact`
+    ] as const;
+    }
+
+
+export const getTlsBlockImpactQueryOptions = <TData = Awaited<ReturnType<typeof tlsBlockImpact>>, TError = ErrorType<HTTPValidationError>>(presetId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof tlsBlockImpact>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getTlsBlockImpactQueryKey(presetId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof tlsBlockImpact>>> = ({ signal }) => tlsBlockImpact(presetId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: presetId !== null && presetId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof tlsBlockImpact>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type TlsBlockImpactQueryResult = NonNullable<Awaited<ReturnType<typeof tlsBlockImpact>>>
+export type TlsBlockImpactQueryError = ErrorType<HTTPValidationError>
+
+
+export function useTlsBlockImpact<TData = Awaited<ReturnType<typeof tlsBlockImpact>>, TError = ErrorType<HTTPValidationError>>(
+ presetId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof tlsBlockImpact>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof tlsBlockImpact>>,
+          TError,
+          Awaited<ReturnType<typeof tlsBlockImpact>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useTlsBlockImpact<TData = Awaited<ReturnType<typeof tlsBlockImpact>>, TError = ErrorType<HTTPValidationError>>(
+ presetId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof tlsBlockImpact>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof tlsBlockImpact>>,
+          TError,
+          Awaited<ReturnType<typeof tlsBlockImpact>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useTlsBlockImpact<TData = Awaited<ReturnType<typeof tlsBlockImpact>>, TError = ErrorType<HTTPValidationError>>(
+ presetId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof tlsBlockImpact>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Tls Block Impact
+ */
+
+export function useTlsBlockImpact<TData = Awaited<ReturnType<typeof tlsBlockImpact>>, TError = ErrorType<HTTPValidationError>>(
+ presetId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof tlsBlockImpact>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getTlsBlockImpactQueryOptions(presetId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getDeleteReusableBlockUrl = (blockId: string,
+    params: DeleteReusableBlockParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/composable-presets/${blockId}?${stringifiedParams}` : `/api/composable-presets/${blockId}`
+}
+
+/**
+ * @summary Delete Reusable Block
+ */
+export const deleteReusableBlock = async (blockId: string,
+    params: DeleteReusableBlockParams, options?: RequestInit): Promise<void> => {
+
+  return orvalFetcher<void>(getDeleteReusableBlockUrl(blockId,params),
   {
     ...options,
     method: 'DELETE'
@@ -8022,11 +11922,11 @@ export const removeClientTemplate = async (templateId: number, options?: Request
 
 
 
-export const getRemoveClientTemplateMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeClientTemplate>>, TError,{templateId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof removeClientTemplate>>, TError,{templateId: number}, TContext> => {
+export const getDeleteReusableBlockMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteReusableBlock>>, TError,{blockId: string;params: DeleteReusableBlockParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteReusableBlock>>, TError,{blockId: string;params: DeleteReusableBlockParams}, TContext> => {
 
-const mutationKey = ['removeClientTemplate'];
+const mutationKey = ['deleteReusableBlock'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
@@ -8036,10 +11936,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeClientTemplate>>, {templateId: number}> = (props) => {
-          const {templateId} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteReusableBlock>>, {blockId: string;params: DeleteReusableBlockParams}> = (props) => {
+          const {blockId,params} = props ?? {};
 
-          return  removeClientTemplate(templateId,requestOptions)
+          return  deleteReusableBlock(blockId,params,requestOptions)
         }
 
 
@@ -8049,38 +11949,38 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
   return  { mutationFn, ...mutationOptions }}
 
-    export type RemoveClientTemplateMutationResult = NonNullable<Awaited<ReturnType<typeof removeClientTemplate>>>
+    export type DeleteReusableBlockMutationResult = NonNullable<Awaited<ReturnType<typeof deleteReusableBlock>>>
 
-    export type RemoveClientTemplateMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+    export type DeleteReusableBlockMutationError = ErrorType<HTTPValidationError>
 
     /**
- * @summary Remove Client Template
+ * @summary Delete Reusable Block
  */
-export const useRemoveClientTemplate = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeClientTemplate>>, TError,{templateId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+export const useDeleteReusableBlock = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteReusableBlock>>, TError,{blockId: string;params: DeleteReusableBlockParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof removeClientTemplate>>,
+        Awaited<ReturnType<typeof deleteReusableBlock>>,
         TError,
-        {templateId: number},
+        {blockId: string;params: DeleteReusableBlockParams},
         TContext
       > => {
-      return useMutation(getRemoveClientTemplateMutationOptions(options), queryClient);
+      return useMutation(getDeleteReusableBlockMutationOptions(options), queryClient);
     }
 
-export const getGetClientTemplateUrl = (templateId: number,) => {
+export const getGetReusableBlockUrl = (blockId: string,) => {
 
 
 
 
-  return `/api/client_template/${templateId}`
+  return `/api/composable-presets/${blockId}`
 }
 
 /**
- * @summary Get Client Template
+ * @summary Get Reusable Block
  */
-export const getClientTemplate = async (templateId: number, options?: RequestInit): Promise<ClientTemplateResponse> => {
+export const getReusableBlock = async (blockId: string, options?: RequestInit): Promise<unknown> => {
 
-  return orvalFetcher<ClientTemplateResponse>(getGetClientTemplateUrl(templateId),
+  return orvalFetcher<unknown>(getGetReusableBlockUrl(blockId),
   {
     ...options,
     method: 'GET'
@@ -8093,69 +11993,69 @@ export const getClientTemplate = async (templateId: number, options?: RequestIni
 
 
 
-export const getGetClientTemplateQueryKey = (templateId: number,) => {
+export const getGetReusableBlockQueryKey = (blockId: string,) => {
     return [
-    `/api/client_template/${templateId}`
+    `/api/composable-presets/${blockId}`
     ] as const;
     }
 
 
-export const getGetClientTemplateQueryOptions = <TData = Awaited<ReturnType<typeof getClientTemplate>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(templateId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getClientTemplate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+export const getGetReusableBlockQueryOptions = <TData = Awaited<ReturnType<typeof getReusableBlock>>, TError = ErrorType<HTTPValidationError>>(blockId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getReusableBlock>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getGetClientTemplateQueryKey(templateId);
+  const queryKey =  queryOptions?.queryKey ?? getGetReusableBlockQueryKey(blockId);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getClientTemplate>>> = ({ signal }) => getClientTemplate(templateId, { signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getReusableBlock>>> = ({ signal }) => getReusableBlock(blockId, { signal, ...requestOptions });
 
 
 
 
 
-   return  { queryKey, queryFn, enabled: templateId !== null && templateId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getClientTemplate>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, enabled: blockId !== null && blockId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getReusableBlock>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
-export type GetClientTemplateQueryResult = NonNullable<Awaited<ReturnType<typeof getClientTemplate>>>
-export type GetClientTemplateQueryError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+export type GetReusableBlockQueryResult = NonNullable<Awaited<ReturnType<typeof getReusableBlock>>>
+export type GetReusableBlockQueryError = ErrorType<HTTPValidationError>
 
 
-export function useGetClientTemplate<TData = Awaited<ReturnType<typeof getClientTemplate>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
- templateId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getClientTemplate>>, TError, TData>> & Pick<
+export function useGetReusableBlock<TData = Awaited<ReturnType<typeof getReusableBlock>>, TError = ErrorType<HTTPValidationError>>(
+ blockId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getReusableBlock>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getClientTemplate>>,
+          Awaited<ReturnType<typeof getReusableBlock>>,
           TError,
-          Awaited<ReturnType<typeof getClientTemplate>>
+          Awaited<ReturnType<typeof getReusableBlock>>
         > , 'initialData'
       >, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetClientTemplate<TData = Awaited<ReturnType<typeof getClientTemplate>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
- templateId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getClientTemplate>>, TError, TData>> & Pick<
+export function useGetReusableBlock<TData = Awaited<ReturnType<typeof getReusableBlock>>, TError = ErrorType<HTTPValidationError>>(
+ blockId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getReusableBlock>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getClientTemplate>>,
+          Awaited<ReturnType<typeof getReusableBlock>>,
           TError,
-          Awaited<ReturnType<typeof getClientTemplate>>
+          Awaited<ReturnType<typeof getReusableBlock>>
         > , 'initialData'
       >, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetClientTemplate<TData = Awaited<ReturnType<typeof getClientTemplate>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
- templateId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getClientTemplate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+export function useGetReusableBlock<TData = Awaited<ReturnType<typeof getReusableBlock>>, TError = ErrorType<HTTPValidationError>>(
+ blockId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getReusableBlock>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * @summary Get Client Template
+ * @summary Get Reusable Block
  */
 
-export function useGetClientTemplate<TData = Awaited<ReturnType<typeof getClientTemplate>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
- templateId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getClientTemplate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+export function useGetReusableBlock<TData = Awaited<ReturnType<typeof getReusableBlock>>, TError = ErrorType<HTTPValidationError>>(
+ blockId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getReusableBlock>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getGetClientTemplateQueryOptions(templateId,options)
+  const queryOptions = getGetReusableBlockQueryOptions(blockId,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -8168,26 +12068,26 @@ export function useGetClientTemplate<TData = Awaited<ReturnType<typeof getClient
 
 
 
-export const getModifyClientTemplateUrl = (templateId: number,) => {
+export const getUpdateReusableBlockUrl = (blockId: string,) => {
 
 
 
 
-  return `/api/client_template/${templateId}`
+  return `/api/composable-presets/${blockId}`
 }
 
 /**
- * @summary Modify Client Template
+ * @summary Update Reusable Block
  */
-export const modifyClientTemplate = async (templateId: number,
-    clientTemplateModify: ClientTemplateModify, options?: RequestInit): Promise<ClientTemplateResponse> => {
+export const updateReusableBlock = async (blockId: string,
+    replaceBlock: ReplaceBlock, options?: RequestInit): Promise<unknown> => {
 
-  return orvalFetcher<ClientTemplateResponse>(getModifyClientTemplateUrl(templateId),
+  return orvalFetcher<unknown>(getUpdateReusableBlockUrl(blockId),
   {
     ...options,
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(clientTemplateModify)
+    body: JSON.stringify(replaceBlock)
   }
 );}
 
@@ -8195,11 +12095,11 @@ export const modifyClientTemplate = async (templateId: number,
 
 
 
-export const getModifyClientTemplateMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyClientTemplate>>, TError,{templateId: number;data: BodyType<ClientTemplateModify>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof modifyClientTemplate>>, TError,{templateId: number;data: BodyType<ClientTemplateModify>}, TContext> => {
+export const getUpdateReusableBlockMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateReusableBlock>>, TError,{blockId: string;data: BodyType<ReplaceBlock>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateReusableBlock>>, TError,{blockId: string;data: BodyType<ReplaceBlock>}, TContext> => {
 
-const mutationKey = ['modifyClientTemplate'];
+const mutationKey = ['updateReusableBlock'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
@@ -8209,10 +12109,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof modifyClientTemplate>>, {templateId: number;data: BodyType<ClientTemplateModify>}> = (props) => {
-          const {templateId,data} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateReusableBlock>>, {blockId: string;data: BodyType<ReplaceBlock>}> = (props) => {
+          const {blockId,data} = props ?? {};
 
-          return  modifyClientTemplate(templateId,data,requestOptions)
+          return  updateReusableBlock(blockId,data,requestOptions)
         }
 
 
@@ -8222,53 +12122,38 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
   return  { mutationFn, ...mutationOptions }}
 
-    export type ModifyClientTemplateMutationResult = NonNullable<Awaited<ReturnType<typeof modifyClientTemplate>>>
-    export type ModifyClientTemplateMutationBody = BodyType<ClientTemplateModify>
-    export type ModifyClientTemplateMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+    export type UpdateReusableBlockMutationResult = NonNullable<Awaited<ReturnType<typeof updateReusableBlock>>>
+    export type UpdateReusableBlockMutationBody = BodyType<ReplaceBlock>
+    export type UpdateReusableBlockMutationError = ErrorType<HTTPValidationError>
 
     /**
- * @summary Modify Client Template
+ * @summary Update Reusable Block
  */
-export const useModifyClientTemplate = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyClientTemplate>>, TError,{templateId: number;data: BodyType<ClientTemplateModify>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+export const useUpdateReusableBlock = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateReusableBlock>>, TError,{blockId: string;data: BodyType<ReplaceBlock>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof modifyClientTemplate>>,
+        Awaited<ReturnType<typeof updateReusableBlock>>,
         TError,
-        {templateId: number;data: BodyType<ClientTemplateModify>},
+        {blockId: string;data: BodyType<ReplaceBlock>},
         TContext
       > => {
-      return useMutation(getModifyClientTemplateMutationOptions(options), queryClient);
+      return useMutation(getUpdateReusableBlockMutationOptions(options), queryClient);
     }
 
-export const getGetClientTemplatesUrl = (params?: GetClientTemplatesParams,) => {
-  const normalizedParams = new URLSearchParams();
+export const getReusableBlockImpactUrl = (blockId: string,) => {
 
-  Object.entries(params || {}).forEach(([key, value]) => {
-    const explodeParameters = ["ids"];
 
-    if (Array.isArray(value) && explodeParameters.includes(key)) {
-      value.forEach((v) => {
-        normalizedParams.append(key, v === null ? 'null' : String(v));
-      });
-      return;
-    }
 
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : String(value))
-    }
-  });
 
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0 ? `/api/client_templates?${stringifiedParams}` : `/api/client_templates`
+  return `/api/composable-presets/${blockId}/impact`
 }
 
 /**
- * @summary Get Client Templates
+ * @summary Reusable Block Impact
  */
-export const getClientTemplates = async (params?: GetClientTemplatesParams, options?: RequestInit): Promise<ClientTemplateResponseList> => {
+export const reusableBlockImpact = async (blockId: string, options?: RequestInit): Promise<unknown> => {
 
-  return orvalFetcher<ClientTemplateResponseList>(getGetClientTemplatesUrl(params),
+  return orvalFetcher<unknown>(getReusableBlockImpactUrl(blockId),
   {
     ...options,
     method: 'GET'
@@ -8281,257 +12166,69 @@ export const getClientTemplates = async (params?: GetClientTemplatesParams, opti
 
 
 
-export const getGetClientTemplatesQueryKey = (params?: GetClientTemplatesParams,) => {
+export const getReusableBlockImpactQueryKey = (blockId: string,) => {
     return [
-    `/api/client_templates`, ...(params ? [params] : [])
+    `/api/composable-presets/${blockId}/impact`
     ] as const;
     }
 
 
-export const getGetClientTemplatesQueryOptions = <TData = Awaited<ReturnType<typeof getClientTemplates>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(params?: GetClientTemplatesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getClientTemplates>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+export const getReusableBlockImpactQueryOptions = <TData = Awaited<ReturnType<typeof reusableBlockImpact>>, TError = ErrorType<HTTPValidationError>>(blockId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof reusableBlockImpact>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getGetClientTemplatesQueryKey(params);
+  const queryKey =  queryOptions?.queryKey ?? getReusableBlockImpactQueryKey(blockId);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getClientTemplates>>> = ({ signal }) => getClientTemplates(params, { signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof reusableBlockImpact>>> = ({ signal }) => reusableBlockImpact(blockId, { signal, ...requestOptions });
 
 
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getClientTemplates>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, enabled: blockId !== null && blockId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof reusableBlockImpact>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
-export type GetClientTemplatesQueryResult = NonNullable<Awaited<ReturnType<typeof getClientTemplates>>>
-export type GetClientTemplatesQueryError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+export type ReusableBlockImpactQueryResult = NonNullable<Awaited<ReturnType<typeof reusableBlockImpact>>>
+export type ReusableBlockImpactQueryError = ErrorType<HTTPValidationError>
 
 
-export function useGetClientTemplates<TData = Awaited<ReturnType<typeof getClientTemplates>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
- params: undefined |  GetClientTemplatesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getClientTemplates>>, TError, TData>> & Pick<
+export function useReusableBlockImpact<TData = Awaited<ReturnType<typeof reusableBlockImpact>>, TError = ErrorType<HTTPValidationError>>(
+ blockId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof reusableBlockImpact>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getClientTemplates>>,
+          Awaited<ReturnType<typeof reusableBlockImpact>>,
           TError,
-          Awaited<ReturnType<typeof getClientTemplates>>
+          Awaited<ReturnType<typeof reusableBlockImpact>>
         > , 'initialData'
       >, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetClientTemplates<TData = Awaited<ReturnType<typeof getClientTemplates>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
- params?: GetClientTemplatesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getClientTemplates>>, TError, TData>> & Pick<
+export function useReusableBlockImpact<TData = Awaited<ReturnType<typeof reusableBlockImpact>>, TError = ErrorType<HTTPValidationError>>(
+ blockId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof reusableBlockImpact>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getClientTemplates>>,
+          Awaited<ReturnType<typeof reusableBlockImpact>>,
           TError,
-          Awaited<ReturnType<typeof getClientTemplates>>
+          Awaited<ReturnType<typeof reusableBlockImpact>>
         > , 'initialData'
       >, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetClientTemplates<TData = Awaited<ReturnType<typeof getClientTemplates>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
- params?: GetClientTemplatesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getClientTemplates>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+export function useReusableBlockImpact<TData = Awaited<ReturnType<typeof reusableBlockImpact>>, TError = ErrorType<HTTPValidationError>>(
+ blockId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof reusableBlockImpact>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * @summary Get Client Templates
+ * @summary Reusable Block Impact
  */
 
-export function useGetClientTemplates<TData = Awaited<ReturnType<typeof getClientTemplates>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
- params?: GetClientTemplatesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getClientTemplates>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+export function useReusableBlockImpact<TData = Awaited<ReturnType<typeof reusableBlockImpact>>, TError = ErrorType<HTTPValidationError>>(
+ blockId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof reusableBlockImpact>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getGetClientTemplatesQueryOptions(params,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
-export const getBulkDeleteClientTemplatesUrl = () => {
-
-
-
-
-  return `/api/client_templates/bulk/delete`
-}
-
-/**
- * Delete selected client templates by ID.
- * @summary Bulk Delete Client Templates
- */
-export const bulkDeleteClientTemplates = async (bulkClientTemplateSelection: BulkClientTemplateSelection, options?: RequestInit): Promise<RemoveClientTemplatesResponse> => {
-
-  return orvalFetcher<RemoveClientTemplatesResponse>(getBulkDeleteClientTemplatesUrl(),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(bulkClientTemplateSelection)
-  }
-);}
-
-
-
-
-
-export const getBulkDeleteClientTemplatesMutationOptions = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof bulkDeleteClientTemplates>>, TError,{data: BodyType<BulkClientTemplateSelection>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof bulkDeleteClientTemplates>>, TError,{data: BodyType<BulkClientTemplateSelection>}, TContext> => {
-
-const mutationKey = ['bulkDeleteClientTemplates'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof bulkDeleteClientTemplates>>, {data: BodyType<BulkClientTemplateSelection>}> = (props) => {
-          const {data} = props ?? {};
-
-          return  bulkDeleteClientTemplates(data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type BulkDeleteClientTemplatesMutationResult = NonNullable<Awaited<ReturnType<typeof bulkDeleteClientTemplates>>>
-    export type BulkDeleteClientTemplatesMutationBody = BodyType<BulkClientTemplateSelection>
-    export type BulkDeleteClientTemplatesMutationError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>
-
-    /**
- * @summary Bulk Delete Client Templates
- */
-export const useBulkDeleteClientTemplates = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof bulkDeleteClientTemplates>>, TError,{data: BodyType<BulkClientTemplateSelection>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof bulkDeleteClientTemplates>>,
-        TError,
-        {data: BodyType<BulkClientTemplateSelection>},
-        TContext
-      > => {
-      return useMutation(getBulkDeleteClientTemplatesMutationOptions(options), queryClient);
-    }
-
-export const getGetClientTemplatesSimpleUrl = (params?: GetClientTemplatesSimpleParams,) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-    const explodeParameters = ["ids"];
-
-    if (Array.isArray(value) && explodeParameters.includes(key)) {
-      value.forEach((v) => {
-        normalizedParams.append(key, v === null ? 'null' : String(v));
-      });
-      return;
-    }
-
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : String(value))
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0 ? `/api/client_templates/simple?${stringifiedParams}` : `/api/client_templates/simple`
-}
-
-/**
- * @summary Get Client Templates Simple
- */
-export const getClientTemplatesSimple = async (params?: GetClientTemplatesSimpleParams, options?: RequestInit): Promise<ClientTemplatesSimpleResponse> => {
-
-  return orvalFetcher<ClientTemplatesSimpleResponse>(getGetClientTemplatesSimpleUrl(params),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getGetClientTemplatesSimpleQueryKey = (params?: GetClientTemplatesSimpleParams,) => {
-    return [
-    `/api/client_templates/simple`, ...(params ? [params] : [])
-    ] as const;
-    }
-
-
-export const getGetClientTemplatesSimpleQueryOptions = <TData = Awaited<ReturnType<typeof getClientTemplatesSimple>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(params?: GetClientTemplatesSimpleParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getClientTemplatesSimple>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getGetClientTemplatesSimpleQueryKey(params);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getClientTemplatesSimple>>> = ({ signal }) => getClientTemplatesSimple(params, { signal, ...requestOptions });
-
-
-
-
-
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getClientTemplatesSimple>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type GetClientTemplatesSimpleQueryResult = NonNullable<Awaited<ReturnType<typeof getClientTemplatesSimple>>>
-export type GetClientTemplatesSimpleQueryError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
-
-
-export function useGetClientTemplatesSimple<TData = Awaited<ReturnType<typeof getClientTemplatesSimple>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
- params: undefined |  GetClientTemplatesSimpleParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getClientTemplatesSimple>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getClientTemplatesSimple>>,
-          TError,
-          Awaited<ReturnType<typeof getClientTemplatesSimple>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetClientTemplatesSimple<TData = Awaited<ReturnType<typeof getClientTemplatesSimple>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
- params?: GetClientTemplatesSimpleParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getClientTemplatesSimple>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getClientTemplatesSimple>>,
-          TError,
-          Awaited<ReturnType<typeof getClientTemplatesSimple>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetClientTemplatesSimple<TData = Awaited<ReturnType<typeof getClientTemplatesSimple>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
- params?: GetClientTemplatesSimpleParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getClientTemplatesSimple>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary Get Client Templates Simple
- */
-
-export function useGetClientTemplatesSimple<TData = Awaited<ReturnType<typeof getClientTemplatesSimple>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
- params?: GetClientTemplatesSimpleParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getClientTemplatesSimple>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getGetClientTemplatesSimpleQueryOptions(params,options)
+  const queryOptions = getReusableBlockImpactQueryOptions(blockId,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -8614,6 +12311,5480 @@ export const useCreateCoreConfig = <TError = ErrorType<Unauthorized | Forbidden 
         TContext
       > => {
       return useMutation(getCreateCoreConfigMutationOptions(options), queryClient);
+    }
+
+export const getListBlazecoreConfigsUrl = (params?: ListBlazecoreConfigsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/core-configurations/blazecore?${stringifiedParams}` : `/api/core-configurations/blazecore`
+}
+
+/**
+ * @summary List Blazecore Configs
+ */
+export const listBlazecoreConfigs = async (params?: ListBlazecoreConfigsParams, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getListBlazecoreConfigsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListBlazecoreConfigsQueryKey = (params?: ListBlazecoreConfigsParams,) => {
+    return [
+    `/api/core-configurations/blazecore`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListBlazecoreConfigsQueryOptions = <TData = Awaited<ReturnType<typeof listBlazecoreConfigs>>, TError = ErrorType<HTTPValidationError>>(params?: ListBlazecoreConfigsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreConfigs>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListBlazecoreConfigsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listBlazecoreConfigs>>> = ({ signal }) => listBlazecoreConfigs(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreConfigs>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListBlazecoreConfigsQueryResult = NonNullable<Awaited<ReturnType<typeof listBlazecoreConfigs>>>
+export type ListBlazecoreConfigsQueryError = ErrorType<HTTPValidationError>
+
+
+export function useListBlazecoreConfigs<TData = Awaited<ReturnType<typeof listBlazecoreConfigs>>, TError = ErrorType<HTTPValidationError>>(
+ params: undefined |  ListBlazecoreConfigsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreConfigs>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listBlazecoreConfigs>>,
+          TError,
+          Awaited<ReturnType<typeof listBlazecoreConfigs>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListBlazecoreConfigs<TData = Awaited<ReturnType<typeof listBlazecoreConfigs>>, TError = ErrorType<HTTPValidationError>>(
+ params?: ListBlazecoreConfigsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreConfigs>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listBlazecoreConfigs>>,
+          TError,
+          Awaited<ReturnType<typeof listBlazecoreConfigs>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListBlazecoreConfigs<TData = Awaited<ReturnType<typeof listBlazecoreConfigs>>, TError = ErrorType<HTTPValidationError>>(
+ params?: ListBlazecoreConfigsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreConfigs>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary List Blazecore Configs
+ */
+
+export function useListBlazecoreConfigs<TData = Awaited<ReturnType<typeof listBlazecoreConfigs>>, TError = ErrorType<HTTPValidationError>>(
+ params?: ListBlazecoreConfigsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreConfigs>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListBlazecoreConfigsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateBlazecoreConfigUrl = () => {
+
+
+
+
+  return `/api/core-configurations/blazecore`
+}
+
+/**
+ * @summary Create Blazecore Config
+ */
+export const createBlazecoreConfig = async (newConfigInput: NewConfigInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getCreateBlazecoreConfigUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(newConfigInput)
+  }
+);}
+
+
+
+
+
+export const getCreateBlazecoreConfigMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createBlazecoreConfig>>, TError,{data: BodyType<NewConfigInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof createBlazecoreConfig>>, TError,{data: BodyType<NewConfigInput>}, TContext> => {
+
+const mutationKey = ['createBlazecoreConfig'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createBlazecoreConfig>>, {data: BodyType<NewConfigInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  createBlazecoreConfig(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateBlazecoreConfigMutationResult = NonNullable<Awaited<ReturnType<typeof createBlazecoreConfig>>>
+    export type CreateBlazecoreConfigMutationBody = BodyType<NewConfigInput>
+    export type CreateBlazecoreConfigMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Create Blazecore Config
+ */
+export const useCreateBlazecoreConfig = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createBlazecoreConfig>>, TError,{data: BodyType<NewConfigInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createBlazecoreConfig>>,
+        TError,
+        {data: BodyType<NewConfigInput>},
+        TContext
+      > => {
+      return useMutation(getCreateBlazecoreConfigMutationOptions(options), queryClient);
+    }
+
+export const getListBlazecoreCatalogPageUrl = (params?: ListBlazecoreCatalogPageParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/core-configurations/blazecore/catalog-page?${stringifiedParams}` : `/api/core-configurations/blazecore/catalog-page`
+}
+
+/**
+ * @summary List Blazecore Catalog Page
+ */
+export const listBlazecoreCatalogPage = async (params?: ListBlazecoreCatalogPageParams, options?: RequestInit): Promise<CatalogPage> => {
+
+  return orvalFetcher<CatalogPage>(getListBlazecoreCatalogPageUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListBlazecoreCatalogPageQueryKey = (params?: ListBlazecoreCatalogPageParams,) => {
+    return [
+    `/api/core-configurations/blazecore/catalog-page`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListBlazecoreCatalogPageQueryOptions = <TData = Awaited<ReturnType<typeof listBlazecoreCatalogPage>>, TError = ErrorType<HTTPValidationError>>(params?: ListBlazecoreCatalogPageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreCatalogPage>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListBlazecoreCatalogPageQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listBlazecoreCatalogPage>>> = ({ signal }) => listBlazecoreCatalogPage(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreCatalogPage>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListBlazecoreCatalogPageQueryResult = NonNullable<Awaited<ReturnType<typeof listBlazecoreCatalogPage>>>
+export type ListBlazecoreCatalogPageQueryError = ErrorType<HTTPValidationError>
+
+
+export function useListBlazecoreCatalogPage<TData = Awaited<ReturnType<typeof listBlazecoreCatalogPage>>, TError = ErrorType<HTTPValidationError>>(
+ params: undefined |  ListBlazecoreCatalogPageParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreCatalogPage>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listBlazecoreCatalogPage>>,
+          TError,
+          Awaited<ReturnType<typeof listBlazecoreCatalogPage>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListBlazecoreCatalogPage<TData = Awaited<ReturnType<typeof listBlazecoreCatalogPage>>, TError = ErrorType<HTTPValidationError>>(
+ params?: ListBlazecoreCatalogPageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreCatalogPage>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listBlazecoreCatalogPage>>,
+          TError,
+          Awaited<ReturnType<typeof listBlazecoreCatalogPage>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListBlazecoreCatalogPage<TData = Awaited<ReturnType<typeof listBlazecoreCatalogPage>>, TError = ErrorType<HTTPValidationError>>(
+ params?: ListBlazecoreCatalogPageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreCatalogPage>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary List Blazecore Catalog Page
+ */
+
+export function useListBlazecoreCatalogPage<TData = Awaited<ReturnType<typeof listBlazecoreCatalogPage>>, TError = ErrorType<HTTPValidationError>>(
+ params?: ListBlazecoreCatalogPageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreCatalogPage>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListBlazecoreCatalogPageQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCaptureBlazecoreConfigUrl = () => {
+
+
+
+
+  return `/api/core-configurations/blazecore/from-node`
+}
+
+/**
+ * @summary Capture Blazecore Config
+ */
+export const captureBlazecoreConfig = async (captureInput: CaptureInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getCaptureBlazecoreConfigUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(captureInput)
+  }
+);}
+
+
+
+
+
+export const getCaptureBlazecoreConfigMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof captureBlazecoreConfig>>, TError,{data: BodyType<CaptureInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof captureBlazecoreConfig>>, TError,{data: BodyType<CaptureInput>}, TContext> => {
+
+const mutationKey = ['captureBlazecoreConfig'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof captureBlazecoreConfig>>, {data: BodyType<CaptureInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  captureBlazecoreConfig(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CaptureBlazecoreConfigMutationResult = NonNullable<Awaited<ReturnType<typeof captureBlazecoreConfig>>>
+    export type CaptureBlazecoreConfigMutationBody = BodyType<CaptureInput>
+    export type CaptureBlazecoreConfigMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Capture Blazecore Config
+ */
+export const useCaptureBlazecoreConfig = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof captureBlazecoreConfig>>, TError,{data: BodyType<CaptureInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof captureBlazecoreConfig>>,
+        TError,
+        {data: BodyType<CaptureInput>},
+        TContext
+      > => {
+      return useMutation(getCaptureBlazecoreConfigMutationOptions(options), queryClient);
+    }
+
+export const getCreateBlazecoreEditorDocumentUrl = () => {
+
+
+
+
+  return `/api/core-configurations/blazecore/new/editor-document`
+}
+
+/**
+ * @summary Create Blazecore Editor Document
+ */
+export const createBlazecoreEditorDocument = async (editorDocumentInput: EditorDocumentInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getCreateBlazecoreEditorDocumentUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(editorDocumentInput)
+  }
+);}
+
+
+
+
+
+export const getCreateBlazecoreEditorDocumentMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createBlazecoreEditorDocument>>, TError,{data: BodyType<EditorDocumentInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof createBlazecoreEditorDocument>>, TError,{data: BodyType<EditorDocumentInput>}, TContext> => {
+
+const mutationKey = ['createBlazecoreEditorDocument'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createBlazecoreEditorDocument>>, {data: BodyType<EditorDocumentInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  createBlazecoreEditorDocument(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateBlazecoreEditorDocumentMutationResult = NonNullable<Awaited<ReturnType<typeof createBlazecoreEditorDocument>>>
+    export type CreateBlazecoreEditorDocumentMutationBody = BodyType<EditorDocumentInput>
+    export type CreateBlazecoreEditorDocumentMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Create Blazecore Editor Document
+ */
+export const useCreateBlazecoreEditorDocument = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createBlazecoreEditorDocument>>, TError,{data: BodyType<EditorDocumentInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createBlazecoreEditorDocument>>,
+        TError,
+        {data: BodyType<EditorDocumentInput>},
+        TContext
+      > => {
+      return useMutation(getCreateBlazecoreEditorDocumentMutationOptions(options), queryClient);
+    }
+
+export const getDeleteBlazecoreConfigUrl = (configId: string,
+    params: DeleteBlazecoreConfigParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/core-configurations/blazecore/${configId}?${stringifiedParams}` : `/api/core-configurations/blazecore/${configId}`
+}
+
+/**
+ * @summary Delete Blazecore Config
+ */
+export const deleteBlazecoreConfig = async (configId: string,
+    params: DeleteBlazecoreConfigParams, options?: RequestInit): Promise<void> => {
+
+  return orvalFetcher<void>(getDeleteBlazecoreConfigUrl(configId,params),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteBlazecoreConfigMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteBlazecoreConfig>>, TError,{configId: string;params: DeleteBlazecoreConfigParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteBlazecoreConfig>>, TError,{configId: string;params: DeleteBlazecoreConfigParams}, TContext> => {
+
+const mutationKey = ['deleteBlazecoreConfig'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteBlazecoreConfig>>, {configId: string;params: DeleteBlazecoreConfigParams}> = (props) => {
+          const {configId,params} = props ?? {};
+
+          return  deleteBlazecoreConfig(configId,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteBlazecoreConfigMutationResult = NonNullable<Awaited<ReturnType<typeof deleteBlazecoreConfig>>>
+
+    export type DeleteBlazecoreConfigMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Delete Blazecore Config
+ */
+export const useDeleteBlazecoreConfig = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteBlazecoreConfig>>, TError,{configId: string;params: DeleteBlazecoreConfigParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteBlazecoreConfig>>,
+        TError,
+        {configId: string;params: DeleteBlazecoreConfigParams},
+        TContext
+      > => {
+      return useMutation(getDeleteBlazecoreConfigMutationOptions(options), queryClient);
+    }
+
+export const getGetBlazecoreConfigUrl = (configId: string | 'new',
+    params?: GetBlazecoreConfigParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/core-configurations/blazecore/${configId}?${stringifiedParams}` : `/api/core-configurations/blazecore/${configId}`
+}
+
+/**
+ * Resolve a direct document URL without exposing protected native entries.
+ * @summary Get Blazecore Config
+ */
+export const getBlazecoreConfig = async (configId: string | 'new',
+    params?: GetBlazecoreConfigParams, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getGetBlazecoreConfigUrl(configId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetBlazecoreConfigQueryKey = (configId: string | 'new',
+    params?: GetBlazecoreConfigParams,) => {
+    return [
+    `/api/core-configurations/blazecore/${configId}`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetBlazecoreConfigQueryOptions = <TData = Awaited<ReturnType<typeof getBlazecoreConfig>>, TError = ErrorType<HTTPValidationError>>(configId: string | 'new',
+    params?: GetBlazecoreConfigParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreConfig>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetBlazecoreConfigQueryKey(configId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getBlazecoreConfig>>> = ({ signal }) => getBlazecoreConfig(configId,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: configId !== null && configId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreConfig>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetBlazecoreConfigQueryResult = NonNullable<Awaited<ReturnType<typeof getBlazecoreConfig>>>
+export type GetBlazecoreConfigQueryError = ErrorType<HTTPValidationError>
+
+
+export function useGetBlazecoreConfig<TData = Awaited<ReturnType<typeof getBlazecoreConfig>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new',
+    params: undefined |  GetBlazecoreConfigParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreConfig>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBlazecoreConfig>>,
+          TError,
+          Awaited<ReturnType<typeof getBlazecoreConfig>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetBlazecoreConfig<TData = Awaited<ReturnType<typeof getBlazecoreConfig>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new',
+    params?: GetBlazecoreConfigParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreConfig>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBlazecoreConfig>>,
+          TError,
+          Awaited<ReturnType<typeof getBlazecoreConfig>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetBlazecoreConfig<TData = Awaited<ReturnType<typeof getBlazecoreConfig>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new',
+    params?: GetBlazecoreConfigParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreConfig>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Blazecore Config
+ */
+
+export function useGetBlazecoreConfig<TData = Awaited<ReturnType<typeof getBlazecoreConfig>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new',
+    params?: GetBlazecoreConfigParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreConfig>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetBlazecoreConfigQueryOptions(configId,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getRenameBlazecoreConfigUrl = (configId: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}`
+}
+
+/**
+ * @summary Rename Blazecore Config
+ */
+export const renameBlazecoreConfig = async (configId: string,
+    renameInput: RenameInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getRenameBlazecoreConfigUrl(configId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(renameInput)
+  }
+);}
+
+
+
+
+
+export const getRenameBlazecoreConfigMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof renameBlazecoreConfig>>, TError,{configId: string;data: BodyType<RenameInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof renameBlazecoreConfig>>, TError,{configId: string;data: BodyType<RenameInput>}, TContext> => {
+
+const mutationKey = ['renameBlazecoreConfig'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof renameBlazecoreConfig>>, {configId: string;data: BodyType<RenameInput>}> = (props) => {
+          const {configId,data} = props ?? {};
+
+          return  renameBlazecoreConfig(configId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RenameBlazecoreConfigMutationResult = NonNullable<Awaited<ReturnType<typeof renameBlazecoreConfig>>>
+    export type RenameBlazecoreConfigMutationBody = BodyType<RenameInput>
+    export type RenameBlazecoreConfigMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Rename Blazecore Config
+ */
+export const useRenameBlazecoreConfig = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof renameBlazecoreConfig>>, TError,{configId: string;data: BodyType<RenameInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof renameBlazecoreConfig>>,
+        TError,
+        {configId: string;data: BodyType<RenameInput>},
+        TContext
+      > => {
+      return useMutation(getRenameBlazecoreConfigMutationOptions(options), queryClient);
+    }
+
+export const getGetSavedAntiDpiUrl = (configId: string | 'new',) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/anti-dpi`
+}
+
+/**
+ * @summary Get Saved Anti Dpi
+ */
+export const getSavedAntiDpi = async (configId: string | 'new', options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getGetSavedAntiDpiUrl(configId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetSavedAntiDpiQueryKey = (configId: string | 'new',) => {
+    return [
+    `/api/core-configurations/blazecore/${configId}/anti-dpi`
+    ] as const;
+    }
+
+
+export const getGetSavedAntiDpiQueryOptions = <TData = Awaited<ReturnType<typeof getSavedAntiDpi>>, TError = ErrorType<HTTPValidationError>>(configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSavedAntiDpi>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetSavedAntiDpiQueryKey(configId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getSavedAntiDpi>>> = ({ signal }) => getSavedAntiDpi(configId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: configId !== null && configId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSavedAntiDpi>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetSavedAntiDpiQueryResult = NonNullable<Awaited<ReturnType<typeof getSavedAntiDpi>>>
+export type GetSavedAntiDpiQueryError = ErrorType<HTTPValidationError>
+
+
+export function useGetSavedAntiDpi<TData = Awaited<ReturnType<typeof getSavedAntiDpi>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSavedAntiDpi>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSavedAntiDpi>>,
+          TError,
+          Awaited<ReturnType<typeof getSavedAntiDpi>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetSavedAntiDpi<TData = Awaited<ReturnType<typeof getSavedAntiDpi>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSavedAntiDpi>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSavedAntiDpi>>,
+          TError,
+          Awaited<ReturnType<typeof getSavedAntiDpi>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetSavedAntiDpi<TData = Awaited<ReturnType<typeof getSavedAntiDpi>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSavedAntiDpi>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Saved Anti Dpi
+ */
+
+export function useGetSavedAntiDpi<TData = Awaited<ReturnType<typeof getSavedAntiDpi>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSavedAntiDpi>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetSavedAntiDpiQueryOptions(configId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getRemoveSavedAntiDpiAutomaticUrl = (configId: string,
+    inboundName: string,
+    params: RemoveSavedAntiDpiAutomaticParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/core-configurations/blazecore/${configId}/anti-dpi/automatic/${inboundName}?${stringifiedParams}` : `/api/core-configurations/blazecore/${configId}/anti-dpi/automatic/${inboundName}`
+}
+
+/**
+ * @summary Remove Saved Anti Dpi Automatic
+ */
+export const removeSavedAntiDpiAutomatic = async (configId: string,
+    inboundName: string,
+    params: RemoveSavedAntiDpiAutomaticParams, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getRemoveSavedAntiDpiAutomaticUrl(configId,inboundName,params),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getRemoveSavedAntiDpiAutomaticMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeSavedAntiDpiAutomatic>>, TError,{configId: string;inboundName: string;params: RemoveSavedAntiDpiAutomaticParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof removeSavedAntiDpiAutomatic>>, TError,{configId: string;inboundName: string;params: RemoveSavedAntiDpiAutomaticParams}, TContext> => {
+
+const mutationKey = ['removeSavedAntiDpiAutomatic'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeSavedAntiDpiAutomatic>>, {configId: string;inboundName: string;params: RemoveSavedAntiDpiAutomaticParams}> = (props) => {
+          const {configId,inboundName,params} = props ?? {};
+
+          return  removeSavedAntiDpiAutomatic(configId,inboundName,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RemoveSavedAntiDpiAutomaticMutationResult = NonNullable<Awaited<ReturnType<typeof removeSavedAntiDpiAutomatic>>>
+
+    export type RemoveSavedAntiDpiAutomaticMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Remove Saved Anti Dpi Automatic
+ */
+export const useRemoveSavedAntiDpiAutomatic = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeSavedAntiDpiAutomatic>>, TError,{configId: string;inboundName: string;params: RemoveSavedAntiDpiAutomaticParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof removeSavedAntiDpiAutomatic>>,
+        TError,
+        {configId: string;inboundName: string;params: RemoveSavedAntiDpiAutomaticParams},
+        TContext
+      > => {
+      return useMutation(getRemoveSavedAntiDpiAutomaticMutationOptions(options), queryClient);
+    }
+
+export const getSetSavedAntiDpiAutomaticUrl = (configId: string,
+    inboundName: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/anti-dpi/automatic/${inboundName}`
+}
+
+/**
+ * @summary Set Saved Anti Dpi Automatic
+ */
+export const setSavedAntiDpiAutomatic = async (configId: string,
+    inboundName: string,
+    antiDpiAutomaticInput: AntiDpiAutomaticInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getSetSavedAntiDpiAutomaticUrl(configId,inboundName),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(antiDpiAutomaticInput)
+  }
+);}
+
+
+
+
+
+export const getSetSavedAntiDpiAutomaticMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setSavedAntiDpiAutomatic>>, TError,{configId: string;inboundName: string;data: BodyType<AntiDpiAutomaticInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof setSavedAntiDpiAutomatic>>, TError,{configId: string;inboundName: string;data: BodyType<AntiDpiAutomaticInput>}, TContext> => {
+
+const mutationKey = ['setSavedAntiDpiAutomatic'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setSavedAntiDpiAutomatic>>, {configId: string;inboundName: string;data: BodyType<AntiDpiAutomaticInput>}> = (props) => {
+          const {configId,inboundName,data} = props ?? {};
+
+          return  setSavedAntiDpiAutomatic(configId,inboundName,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetSavedAntiDpiAutomaticMutationResult = NonNullable<Awaited<ReturnType<typeof setSavedAntiDpiAutomatic>>>
+    export type SetSavedAntiDpiAutomaticMutationBody = BodyType<AntiDpiAutomaticInput>
+    export type SetSavedAntiDpiAutomaticMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Set Saved Anti Dpi Automatic
+ */
+export const useSetSavedAntiDpiAutomatic = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setSavedAntiDpiAutomatic>>, TError,{configId: string;inboundName: string;data: BodyType<AntiDpiAutomaticInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof setSavedAntiDpiAutomatic>>,
+        TError,
+        {configId: string;inboundName: string;data: BodyType<AntiDpiAutomaticInput>},
+        TContext
+      > => {
+      return useMutation(getSetSavedAntiDpiAutomaticMutationOptions(options), queryClient);
+    }
+
+export const getCreateSavedAntiDpiDirectUrl = (configId: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/anti-dpi/direct`
+}
+
+/**
+ * @summary Create Saved Anti Dpi Direct
+ */
+export const createSavedAntiDpiDirect = async (configId: string,
+    antiDpiManualInput: AntiDpiManualInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getCreateSavedAntiDpiDirectUrl(configId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(antiDpiManualInput)
+  }
+);}
+
+
+
+
+
+export const getCreateSavedAntiDpiDirectMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createSavedAntiDpiDirect>>, TError,{configId: string;data: BodyType<AntiDpiManualInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof createSavedAntiDpiDirect>>, TError,{configId: string;data: BodyType<AntiDpiManualInput>}, TContext> => {
+
+const mutationKey = ['createSavedAntiDpiDirect'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createSavedAntiDpiDirect>>, {configId: string;data: BodyType<AntiDpiManualInput>}> = (props) => {
+          const {configId,data} = props ?? {};
+
+          return  createSavedAntiDpiDirect(configId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateSavedAntiDpiDirectMutationResult = NonNullable<Awaited<ReturnType<typeof createSavedAntiDpiDirect>>>
+    export type CreateSavedAntiDpiDirectMutationBody = BodyType<AntiDpiManualInput>
+    export type CreateSavedAntiDpiDirectMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Create Saved Anti Dpi Direct
+ */
+export const useCreateSavedAntiDpiDirect = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createSavedAntiDpiDirect>>, TError,{configId: string;data: BodyType<AntiDpiManualInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createSavedAntiDpiDirect>>,
+        TError,
+        {configId: string;data: BodyType<AntiDpiManualInput>},
+        TContext
+      > => {
+      return useMutation(getCreateSavedAntiDpiDirectMutationOptions(options), queryClient);
+    }
+
+export const getUpdateSavedAntiDpiDirectUrl = (configId: string,
+    groupName: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/anti-dpi/direct/${groupName}`
+}
+
+/**
+ * @summary Update Saved Anti Dpi Direct
+ */
+export const updateSavedAntiDpiDirect = async (configId: string,
+    groupName: string,
+    antiDpiManualRebindInput: AntiDpiManualRebindInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getUpdateSavedAntiDpiDirectUrl(configId,groupName),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(antiDpiManualRebindInput)
+  }
+);}
+
+
+
+
+
+export const getUpdateSavedAntiDpiDirectMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateSavedAntiDpiDirect>>, TError,{configId: string;groupName: string;data: BodyType<AntiDpiManualRebindInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateSavedAntiDpiDirect>>, TError,{configId: string;groupName: string;data: BodyType<AntiDpiManualRebindInput>}, TContext> => {
+
+const mutationKey = ['updateSavedAntiDpiDirect'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateSavedAntiDpiDirect>>, {configId: string;groupName: string;data: BodyType<AntiDpiManualRebindInput>}> = (props) => {
+          const {configId,groupName,data} = props ?? {};
+
+          return  updateSavedAntiDpiDirect(configId,groupName,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateSavedAntiDpiDirectMutationResult = NonNullable<Awaited<ReturnType<typeof updateSavedAntiDpiDirect>>>
+    export type UpdateSavedAntiDpiDirectMutationBody = BodyType<AntiDpiManualRebindInput>
+    export type UpdateSavedAntiDpiDirectMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Update Saved Anti Dpi Direct
+ */
+export const useUpdateSavedAntiDpiDirect = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateSavedAntiDpiDirect>>, TError,{configId: string;groupName: string;data: BodyType<AntiDpiManualRebindInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateSavedAntiDpiDirect>>,
+        TError,
+        {configId: string;groupName: string;data: BodyType<AntiDpiManualRebindInput>},
+        TContext
+      > => {
+      return useMutation(getUpdateSavedAntiDpiDirectMutationOptions(options), queryClient);
+    }
+
+export const getCreateSavedAntiDpiProfileUrl = (configId: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/anti-dpi/profiles`
+}
+
+/**
+ * @summary Create Saved Anti Dpi Profile
+ */
+export const createSavedAntiDpiProfile = async (configId: string,
+    antiDpiProfileInput: AntiDpiProfileInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getCreateSavedAntiDpiProfileUrl(configId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(antiDpiProfileInput)
+  }
+);}
+
+
+
+
+
+export const getCreateSavedAntiDpiProfileMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createSavedAntiDpiProfile>>, TError,{configId: string;data: BodyType<AntiDpiProfileInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof createSavedAntiDpiProfile>>, TError,{configId: string;data: BodyType<AntiDpiProfileInput>}, TContext> => {
+
+const mutationKey = ['createSavedAntiDpiProfile'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createSavedAntiDpiProfile>>, {configId: string;data: BodyType<AntiDpiProfileInput>}> = (props) => {
+          const {configId,data} = props ?? {};
+
+          return  createSavedAntiDpiProfile(configId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateSavedAntiDpiProfileMutationResult = NonNullable<Awaited<ReturnType<typeof createSavedAntiDpiProfile>>>
+    export type CreateSavedAntiDpiProfileMutationBody = BodyType<AntiDpiProfileInput>
+    export type CreateSavedAntiDpiProfileMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Create Saved Anti Dpi Profile
+ */
+export const useCreateSavedAntiDpiProfile = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createSavedAntiDpiProfile>>, TError,{configId: string;data: BodyType<AntiDpiProfileInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createSavedAntiDpiProfile>>,
+        TError,
+        {configId: string;data: BodyType<AntiDpiProfileInput>},
+        TContext
+      > => {
+      return useMutation(getCreateSavedAntiDpiProfileMutationOptions(options), queryClient);
+    }
+
+export const getDeleteSavedAntiDpiProfileUrl = (configId: string,
+    profileName: string,
+    params: DeleteSavedAntiDpiProfileParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/core-configurations/blazecore/${configId}/anti-dpi/profiles/${profileName}?${stringifiedParams}` : `/api/core-configurations/blazecore/${configId}/anti-dpi/profiles/${profileName}`
+}
+
+/**
+ * @summary Delete Saved Anti Dpi Profile
+ */
+export const deleteSavedAntiDpiProfile = async (configId: string,
+    profileName: string,
+    params: DeleteSavedAntiDpiProfileParams, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getDeleteSavedAntiDpiProfileUrl(configId,profileName,params),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteSavedAntiDpiProfileMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteSavedAntiDpiProfile>>, TError,{configId: string;profileName: string;params: DeleteSavedAntiDpiProfileParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteSavedAntiDpiProfile>>, TError,{configId: string;profileName: string;params: DeleteSavedAntiDpiProfileParams}, TContext> => {
+
+const mutationKey = ['deleteSavedAntiDpiProfile'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteSavedAntiDpiProfile>>, {configId: string;profileName: string;params: DeleteSavedAntiDpiProfileParams}> = (props) => {
+          const {configId,profileName,params} = props ?? {};
+
+          return  deleteSavedAntiDpiProfile(configId,profileName,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteSavedAntiDpiProfileMutationResult = NonNullable<Awaited<ReturnType<typeof deleteSavedAntiDpiProfile>>>
+
+    export type DeleteSavedAntiDpiProfileMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Delete Saved Anti Dpi Profile
+ */
+export const useDeleteSavedAntiDpiProfile = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteSavedAntiDpiProfile>>, TError,{configId: string;profileName: string;params: DeleteSavedAntiDpiProfileParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteSavedAntiDpiProfile>>,
+        TError,
+        {configId: string;profileName: string;params: DeleteSavedAntiDpiProfileParams},
+        TContext
+      > => {
+      return useMutation(getDeleteSavedAntiDpiProfileMutationOptions(options), queryClient);
+    }
+
+export const getReplaceSavedAntiDpiProfileUrl = (configId: string,
+    profileName: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/anti-dpi/profiles/${profileName}`
+}
+
+/**
+ * @summary Replace Saved Anti Dpi Profile
+ */
+export const replaceSavedAntiDpiProfile = async (configId: string,
+    profileName: string,
+    antiDpiProfileReplaceInput: AntiDpiProfileReplaceInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getReplaceSavedAntiDpiProfileUrl(configId,profileName),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(antiDpiProfileReplaceInput)
+  }
+);}
+
+
+
+
+
+export const getReplaceSavedAntiDpiProfileMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof replaceSavedAntiDpiProfile>>, TError,{configId: string;profileName: string;data: BodyType<AntiDpiProfileReplaceInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof replaceSavedAntiDpiProfile>>, TError,{configId: string;profileName: string;data: BodyType<AntiDpiProfileReplaceInput>}, TContext> => {
+
+const mutationKey = ['replaceSavedAntiDpiProfile'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof replaceSavedAntiDpiProfile>>, {configId: string;profileName: string;data: BodyType<AntiDpiProfileReplaceInput>}> = (props) => {
+          const {configId,profileName,data} = props ?? {};
+
+          return  replaceSavedAntiDpiProfile(configId,profileName,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ReplaceSavedAntiDpiProfileMutationResult = NonNullable<Awaited<ReturnType<typeof replaceSavedAntiDpiProfile>>>
+    export type ReplaceSavedAntiDpiProfileMutationBody = BodyType<AntiDpiProfileReplaceInput>
+    export type ReplaceSavedAntiDpiProfileMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Replace Saved Anti Dpi Profile
+ */
+export const useReplaceSavedAntiDpiProfile = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof replaceSavedAntiDpiProfile>>, TError,{configId: string;profileName: string;data: BodyType<AntiDpiProfileReplaceInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof replaceSavedAntiDpiProfile>>,
+        TError,
+        {configId: string;profileName: string;data: BodyType<AntiDpiProfileReplaceInput>},
+        TContext
+      > => {
+      return useMutation(getReplaceSavedAntiDpiProfileMutationOptions(options), queryClient);
+    }
+
+export const getPrepareAssignmentUrl = (configId: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/apply-plan`
+}
+
+/**
+ * @summary Prepare Assignment
+ */
+export const prepareAssignment = async (configId: string,
+    prepareApply: PrepareApply, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getPrepareAssignmentUrl(configId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(prepareApply)
+  }
+);}
+
+
+
+
+
+export const getPrepareAssignmentMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof prepareAssignment>>, TError,{configId: string;data: BodyType<PrepareApply>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof prepareAssignment>>, TError,{configId: string;data: BodyType<PrepareApply>}, TContext> => {
+
+const mutationKey = ['prepareAssignment'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof prepareAssignment>>, {configId: string;data: BodyType<PrepareApply>}> = (props) => {
+          const {configId,data} = props ?? {};
+
+          return  prepareAssignment(configId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PrepareAssignmentMutationResult = NonNullable<Awaited<ReturnType<typeof prepareAssignment>>>
+    export type PrepareAssignmentMutationBody = BodyType<PrepareApply>
+    export type PrepareAssignmentMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Prepare Assignment
+ */
+export const usePrepareAssignment = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof prepareAssignment>>, TError,{configId: string;data: BodyType<PrepareApply>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof prepareAssignment>>,
+        TError,
+        {configId: string;data: BodyType<PrepareApply>},
+        TContext
+      > => {
+      return useMutation(getPrepareAssignmentMutationOptions(options), queryClient);
+    }
+
+export const getReadAssignmentPlanUrl = (configId: string,
+    operationId: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/apply-plan/${operationId}`
+}
+
+/**
+ * @summary Read Assignment Plan
+ */
+export const readAssignmentPlan = async (configId: string,
+    operationId: string, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getReadAssignmentPlanUrl(configId,operationId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getReadAssignmentPlanQueryKey = (configId: string,
+    operationId: string,) => {
+    return [
+    `/api/core-configurations/blazecore/${configId}/apply-plan/${operationId}`
+    ] as const;
+    }
+
+
+export const getReadAssignmentPlanQueryOptions = <TData = Awaited<ReturnType<typeof readAssignmentPlan>>, TError = ErrorType<HTTPValidationError>>(configId: string,
+    operationId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readAssignmentPlan>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getReadAssignmentPlanQueryKey(configId,operationId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof readAssignmentPlan>>> = ({ signal }) => readAssignmentPlan(configId,operationId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: configId !== null && configId !== undefined && operationId !== null && operationId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof readAssignmentPlan>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ReadAssignmentPlanQueryResult = NonNullable<Awaited<ReturnType<typeof readAssignmentPlan>>>
+export type ReadAssignmentPlanQueryError = ErrorType<HTTPValidationError>
+
+
+export function useReadAssignmentPlan<TData = Awaited<ReturnType<typeof readAssignmentPlan>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string,
+    operationId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof readAssignmentPlan>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof readAssignmentPlan>>,
+          TError,
+          Awaited<ReturnType<typeof readAssignmentPlan>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useReadAssignmentPlan<TData = Awaited<ReturnType<typeof readAssignmentPlan>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string,
+    operationId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readAssignmentPlan>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof readAssignmentPlan>>,
+          TError,
+          Awaited<ReturnType<typeof readAssignmentPlan>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useReadAssignmentPlan<TData = Awaited<ReturnType<typeof readAssignmentPlan>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string,
+    operationId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readAssignmentPlan>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Read Assignment Plan
+ */
+
+export function useReadAssignmentPlan<TData = Awaited<ReturnType<typeof readAssignmentPlan>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string,
+    operationId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readAssignmentPlan>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getReadAssignmentPlanQueryOptions(configId,operationId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getAssignBlazecoreConfigUrl = (configId: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/assign`
+}
+
+/**
+ * @summary Assign Blazecore Config
+ */
+export const assignBlazecoreConfig = async (configId: string,
+    confirmedApply: ConfirmedApply, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getAssignBlazecoreConfigUrl(configId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(confirmedApply)
+  }
+);}
+
+
+
+
+
+export const getAssignBlazecoreConfigMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof assignBlazecoreConfig>>, TError,{configId: string;data: BodyType<ConfirmedApply>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof assignBlazecoreConfig>>, TError,{configId: string;data: BodyType<ConfirmedApply>}, TContext> => {
+
+const mutationKey = ['assignBlazecoreConfig'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof assignBlazecoreConfig>>, {configId: string;data: BodyType<ConfirmedApply>}> = (props) => {
+          const {configId,data} = props ?? {};
+
+          return  assignBlazecoreConfig(configId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AssignBlazecoreConfigMutationResult = NonNullable<Awaited<ReturnType<typeof assignBlazecoreConfig>>>
+    export type AssignBlazecoreConfigMutationBody = BodyType<ConfirmedApply>
+    export type AssignBlazecoreConfigMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Assign Blazecore Config
+ */
+export const useAssignBlazecoreConfig = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof assignBlazecoreConfig>>, TError,{configId: string;data: BodyType<ConfirmedApply>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof assignBlazecoreConfig>>,
+        TError,
+        {configId: string;data: BodyType<ConfirmedApply>},
+        TContext
+      > => {
+      return useMutation(getAssignBlazecoreConfigMutationOptions(options), queryClient);
+    }
+
+export const getBlazecoreConfigAssignmentsUrl = (configId: string,
+    params?: BlazecoreConfigAssignmentsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/core-configurations/blazecore/${configId}/assignments?${stringifiedParams}` : `/api/core-configurations/blazecore/${configId}/assignments`
+}
+
+/**
+ * @summary Blazecore Config Assignments
+ */
+export const blazecoreConfigAssignments = async (configId: string,
+    params?: BlazecoreConfigAssignmentsParams, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getBlazecoreConfigAssignmentsUrl(configId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getBlazecoreConfigAssignmentsQueryKey = (configId: string,
+    params?: BlazecoreConfigAssignmentsParams,) => {
+    return [
+    `/api/core-configurations/blazecore/${configId}/assignments`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getBlazecoreConfigAssignmentsQueryOptions = <TData = Awaited<ReturnType<typeof blazecoreConfigAssignments>>, TError = ErrorType<HTTPValidationError>>(configId: string,
+    params?: BlazecoreConfigAssignmentsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof blazecoreConfigAssignments>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getBlazecoreConfigAssignmentsQueryKey(configId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof blazecoreConfigAssignments>>> = ({ signal }) => blazecoreConfigAssignments(configId,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: configId !== null && configId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof blazecoreConfigAssignments>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type BlazecoreConfigAssignmentsQueryResult = NonNullable<Awaited<ReturnType<typeof blazecoreConfigAssignments>>>
+export type BlazecoreConfigAssignmentsQueryError = ErrorType<HTTPValidationError>
+
+
+export function useBlazecoreConfigAssignments<TData = Awaited<ReturnType<typeof blazecoreConfigAssignments>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string,
+    params: undefined |  BlazecoreConfigAssignmentsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof blazecoreConfigAssignments>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof blazecoreConfigAssignments>>,
+          TError,
+          Awaited<ReturnType<typeof blazecoreConfigAssignments>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useBlazecoreConfigAssignments<TData = Awaited<ReturnType<typeof blazecoreConfigAssignments>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string,
+    params?: BlazecoreConfigAssignmentsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof blazecoreConfigAssignments>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof blazecoreConfigAssignments>>,
+          TError,
+          Awaited<ReturnType<typeof blazecoreConfigAssignments>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useBlazecoreConfigAssignments<TData = Awaited<ReturnType<typeof blazecoreConfigAssignments>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string,
+    params?: BlazecoreConfigAssignmentsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof blazecoreConfigAssignments>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Blazecore Config Assignments
+ */
+
+export function useBlazecoreConfigAssignments<TData = Awaited<ReturnType<typeof blazecoreConfigAssignments>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string,
+    params?: BlazecoreConfigAssignmentsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof blazecoreConfigAssignments>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getBlazecoreConfigAssignmentsQueryOptions(configId,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCopyBlazecoreConfigUrl = (configId: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/copy`
+}
+
+/**
+ * @summary Copy Blazecore Config
+ */
+export const copyBlazecoreConfig = async (configId: string,
+    copyInput: CopyInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getCopyBlazecoreConfigUrl(configId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(copyInput)
+  }
+);}
+
+
+
+
+
+export const getCopyBlazecoreConfigMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof copyBlazecoreConfig>>, TError,{configId: string;data: BodyType<CopyInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof copyBlazecoreConfig>>, TError,{configId: string;data: BodyType<CopyInput>}, TContext> => {
+
+const mutationKey = ['copyBlazecoreConfig'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof copyBlazecoreConfig>>, {configId: string;data: BodyType<CopyInput>}> = (props) => {
+          const {configId,data} = props ?? {};
+
+          return  copyBlazecoreConfig(configId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CopyBlazecoreConfigMutationResult = NonNullable<Awaited<ReturnType<typeof copyBlazecoreConfig>>>
+    export type CopyBlazecoreConfigMutationBody = BodyType<CopyInput>
+    export type CopyBlazecoreConfigMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Copy Blazecore Config
+ */
+export const useCopyBlazecoreConfig = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof copyBlazecoreConfig>>, TError,{configId: string;data: BodyType<CopyInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof copyBlazecoreConfig>>,
+        TError,
+        {configId: string;data: BodyType<CopyInput>},
+        TContext
+      > => {
+      return useMutation(getCopyBlazecoreConfigMutationOptions(options), queryClient);
+    }
+
+export const getGetBlazecoreListenerDnsUrl = (configId: string | 'new',) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/dns`
+}
+
+/**
+ * @summary Get Blazecore Listener Dns
+ */
+export const getBlazecoreListenerDns = async (configId: string | 'new', options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getGetBlazecoreListenerDnsUrl(configId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetBlazecoreListenerDnsQueryKey = (configId: string | 'new',) => {
+    return [
+    `/api/core-configurations/blazecore/${configId}/dns`
+    ] as const;
+    }
+
+
+export const getGetBlazecoreListenerDnsQueryOptions = <TData = Awaited<ReturnType<typeof getBlazecoreListenerDns>>, TError = ErrorType<HTTPValidationError>>(configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreListenerDns>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetBlazecoreListenerDnsQueryKey(configId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getBlazecoreListenerDns>>> = ({ signal }) => getBlazecoreListenerDns(configId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: configId !== null && configId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreListenerDns>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetBlazecoreListenerDnsQueryResult = NonNullable<Awaited<ReturnType<typeof getBlazecoreListenerDns>>>
+export type GetBlazecoreListenerDnsQueryError = ErrorType<HTTPValidationError>
+
+
+export function useGetBlazecoreListenerDns<TData = Awaited<ReturnType<typeof getBlazecoreListenerDns>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreListenerDns>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBlazecoreListenerDns>>,
+          TError,
+          Awaited<ReturnType<typeof getBlazecoreListenerDns>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetBlazecoreListenerDns<TData = Awaited<ReturnType<typeof getBlazecoreListenerDns>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreListenerDns>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBlazecoreListenerDns>>,
+          TError,
+          Awaited<ReturnType<typeof getBlazecoreListenerDns>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetBlazecoreListenerDns<TData = Awaited<ReturnType<typeof getBlazecoreListenerDns>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreListenerDns>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Blazecore Listener Dns
+ */
+
+export function useGetBlazecoreListenerDns<TData = Awaited<ReturnType<typeof getBlazecoreListenerDns>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreListenerDns>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetBlazecoreListenerDnsQueryOptions(configId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetBlazecoreEditorControlsUrl = (configId: string | 'new',) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/editor-controls`
+}
+
+/**
+ * @summary Get Blazecore Editor Controls
+ */
+export const getBlazecoreEditorControls = async (configId: string | 'new', options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getGetBlazecoreEditorControlsUrl(configId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetBlazecoreEditorControlsQueryKey = (configId: string | 'new',) => {
+    return [
+    `/api/core-configurations/blazecore/${configId}/editor-controls`
+    ] as const;
+    }
+
+
+export const getGetBlazecoreEditorControlsQueryOptions = <TData = Awaited<ReturnType<typeof getBlazecoreEditorControls>>, TError = ErrorType<HTTPValidationError>>(configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreEditorControls>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetBlazecoreEditorControlsQueryKey(configId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getBlazecoreEditorControls>>> = ({ signal }) => getBlazecoreEditorControls(configId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: configId !== null && configId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreEditorControls>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetBlazecoreEditorControlsQueryResult = NonNullable<Awaited<ReturnType<typeof getBlazecoreEditorControls>>>
+export type GetBlazecoreEditorControlsQueryError = ErrorType<HTTPValidationError>
+
+
+export function useGetBlazecoreEditorControls<TData = Awaited<ReturnType<typeof getBlazecoreEditorControls>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreEditorControls>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBlazecoreEditorControls>>,
+          TError,
+          Awaited<ReturnType<typeof getBlazecoreEditorControls>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetBlazecoreEditorControls<TData = Awaited<ReturnType<typeof getBlazecoreEditorControls>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreEditorControls>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBlazecoreEditorControls>>,
+          TError,
+          Awaited<ReturnType<typeof getBlazecoreEditorControls>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetBlazecoreEditorControls<TData = Awaited<ReturnType<typeof getBlazecoreEditorControls>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreEditorControls>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Blazecore Editor Controls
+ */
+
+export function useGetBlazecoreEditorControls<TData = Awaited<ReturnType<typeof getBlazecoreEditorControls>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreEditorControls>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetBlazecoreEditorControlsQueryOptions(configId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getSaveBlazecoreEditorDocumentUrl = (configId: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/editor-document`
+}
+
+/**
+ * @summary Save Blazecore Editor Document
+ */
+export const saveBlazecoreEditorDocument = async (configId: string,
+    editorDocumentInput: EditorDocumentInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getSaveBlazecoreEditorDocumentUrl(configId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(editorDocumentInput)
+  }
+);}
+
+
+
+
+
+export const getSaveBlazecoreEditorDocumentMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveBlazecoreEditorDocument>>, TError,{configId: string;data: BodyType<EditorDocumentInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof saveBlazecoreEditorDocument>>, TError,{configId: string;data: BodyType<EditorDocumentInput>}, TContext> => {
+
+const mutationKey = ['saveBlazecoreEditorDocument'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof saveBlazecoreEditorDocument>>, {configId: string;data: BodyType<EditorDocumentInput>}> = (props) => {
+          const {configId,data} = props ?? {};
+
+          return  saveBlazecoreEditorDocument(configId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SaveBlazecoreEditorDocumentMutationResult = NonNullable<Awaited<ReturnType<typeof saveBlazecoreEditorDocument>>>
+    export type SaveBlazecoreEditorDocumentMutationBody = BodyType<EditorDocumentInput>
+    export type SaveBlazecoreEditorDocumentMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Save Blazecore Editor Document
+ */
+export const useSaveBlazecoreEditorDocument = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveBlazecoreEditorDocument>>, TError,{configId: string;data: BodyType<EditorDocumentInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof saveBlazecoreEditorDocument>>,
+        TError,
+        {configId: string;data: BodyType<EditorDocumentInput>},
+        TContext
+      > => {
+      return useMutation(getSaveBlazecoreEditorDocumentMutationOptions(options), queryClient);
+    }
+
+export const getPreviewBlazecoreEditorDocumentUrl = (configId: string | 'new',) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/editor-document/preview`
+}
+
+/**
+ * @summary Preview Blazecore Editor Document
+ */
+export const previewBlazecoreEditorDocument = async (configId: string | 'new',
+    editorDocumentInput: EditorDocumentInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getPreviewBlazecoreEditorDocumentUrl(configId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(editorDocumentInput)
+  }
+);}
+
+
+
+
+
+export const getPreviewBlazecoreEditorDocumentMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewBlazecoreEditorDocument>>, TError,{configId: string | 'new';data: BodyType<EditorDocumentInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof previewBlazecoreEditorDocument>>, TError,{configId: string | 'new';data: BodyType<EditorDocumentInput>}, TContext> => {
+
+const mutationKey = ['previewBlazecoreEditorDocument'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof previewBlazecoreEditorDocument>>, {configId: string | 'new';data: BodyType<EditorDocumentInput>}> = (props) => {
+          const {configId,data} = props ?? {};
+
+          return  previewBlazecoreEditorDocument(configId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PreviewBlazecoreEditorDocumentMutationResult = NonNullable<Awaited<ReturnType<typeof previewBlazecoreEditorDocument>>>
+    export type PreviewBlazecoreEditorDocumentMutationBody = BodyType<EditorDocumentInput>
+    export type PreviewBlazecoreEditorDocumentMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Preview Blazecore Editor Document
+ */
+export const usePreviewBlazecoreEditorDocument = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewBlazecoreEditorDocument>>, TError,{configId: string | 'new';data: BodyType<EditorDocumentInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof previewBlazecoreEditorDocument>>,
+        TError,
+        {configId: string | 'new';data: BodyType<EditorDocumentInput>},
+        TContext
+      > => {
+      return useMutation(getPreviewBlazecoreEditorDocumentMutationOptions(options), queryClient);
+    }
+
+export const getGetBlazecoreEgressCapabilitiesUrl = (configId: string | 'new',) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/egress-capabilities`
+}
+
+/**
+ * @summary Get Blazecore Egress Capabilities
+ */
+export const getBlazecoreEgressCapabilities = async (configId: string | 'new', options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getGetBlazecoreEgressCapabilitiesUrl(configId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetBlazecoreEgressCapabilitiesQueryKey = (configId: string | 'new',) => {
+    return [
+    `/api/core-configurations/blazecore/${configId}/egress-capabilities`
+    ] as const;
+    }
+
+
+export const getGetBlazecoreEgressCapabilitiesQueryOptions = <TData = Awaited<ReturnType<typeof getBlazecoreEgressCapabilities>>, TError = ErrorType<HTTPValidationError>>(configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreEgressCapabilities>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetBlazecoreEgressCapabilitiesQueryKey(configId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getBlazecoreEgressCapabilities>>> = ({ signal }) => getBlazecoreEgressCapabilities(configId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: configId !== null && configId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreEgressCapabilities>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetBlazecoreEgressCapabilitiesQueryResult = NonNullable<Awaited<ReturnType<typeof getBlazecoreEgressCapabilities>>>
+export type GetBlazecoreEgressCapabilitiesQueryError = ErrorType<HTTPValidationError>
+
+
+export function useGetBlazecoreEgressCapabilities<TData = Awaited<ReturnType<typeof getBlazecoreEgressCapabilities>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreEgressCapabilities>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBlazecoreEgressCapabilities>>,
+          TError,
+          Awaited<ReturnType<typeof getBlazecoreEgressCapabilities>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetBlazecoreEgressCapabilities<TData = Awaited<ReturnType<typeof getBlazecoreEgressCapabilities>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreEgressCapabilities>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBlazecoreEgressCapabilities>>,
+          TError,
+          Awaited<ReturnType<typeof getBlazecoreEgressCapabilities>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetBlazecoreEgressCapabilities<TData = Awaited<ReturnType<typeof getBlazecoreEgressCapabilities>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreEgressCapabilities>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Blazecore Egress Capabilities
+ */
+
+export function useGetBlazecoreEgressCapabilities<TData = Awaited<ReturnType<typeof getBlazecoreEgressCapabilities>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreEgressCapabilities>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetBlazecoreEgressCapabilitiesQueryOptions(configId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateBlazecoreEgressGroupUrl = (configId: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/egress-groups`
+}
+
+/**
+ * @summary Create Blazecore Egress Group
+ */
+export const createBlazecoreEgressGroup = async (configId: string,
+    newNativeGroupInput: NewNativeGroupInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getCreateBlazecoreEgressGroupUrl(configId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(newNativeGroupInput)
+  }
+);}
+
+
+
+
+
+export const getCreateBlazecoreEgressGroupMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createBlazecoreEgressGroup>>, TError,{configId: string;data: BodyType<NewNativeGroupInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof createBlazecoreEgressGroup>>, TError,{configId: string;data: BodyType<NewNativeGroupInput>}, TContext> => {
+
+const mutationKey = ['createBlazecoreEgressGroup'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createBlazecoreEgressGroup>>, {configId: string;data: BodyType<NewNativeGroupInput>}> = (props) => {
+          const {configId,data} = props ?? {};
+
+          return  createBlazecoreEgressGroup(configId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateBlazecoreEgressGroupMutationResult = NonNullable<Awaited<ReturnType<typeof createBlazecoreEgressGroup>>>
+    export type CreateBlazecoreEgressGroupMutationBody = BodyType<NewNativeGroupInput>
+    export type CreateBlazecoreEgressGroupMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Create Blazecore Egress Group
+ */
+export const useCreateBlazecoreEgressGroup = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createBlazecoreEgressGroup>>, TError,{configId: string;data: BodyType<NewNativeGroupInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createBlazecoreEgressGroup>>,
+        TError,
+        {configId: string;data: BodyType<NewNativeGroupInput>},
+        TContext
+      > => {
+      return useMutation(getCreateBlazecoreEgressGroupMutationOptions(options), queryClient);
+    }
+
+export const getAddBlazecoreEgressPathUrl = (configId: string,
+    groupName: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/egress-groups/${groupName}/paths`
+}
+
+/**
+ * @summary Add Blazecore Egress Path
+ */
+export const addBlazecoreEgressPath = async (configId: string,
+    groupName: string,
+    newNativePathInput: NewNativePathInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getAddBlazecoreEgressPathUrl(configId,groupName),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(newNativePathInput)
+  }
+);}
+
+
+
+
+
+export const getAddBlazecoreEgressPathMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addBlazecoreEgressPath>>, TError,{configId: string;groupName: string;data: BodyType<NewNativePathInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof addBlazecoreEgressPath>>, TError,{configId: string;groupName: string;data: BodyType<NewNativePathInput>}, TContext> => {
+
+const mutationKey = ['addBlazecoreEgressPath'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof addBlazecoreEgressPath>>, {configId: string;groupName: string;data: BodyType<NewNativePathInput>}> = (props) => {
+          const {configId,groupName,data} = props ?? {};
+
+          return  addBlazecoreEgressPath(configId,groupName,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AddBlazecoreEgressPathMutationResult = NonNullable<Awaited<ReturnType<typeof addBlazecoreEgressPath>>>
+    export type AddBlazecoreEgressPathMutationBody = BodyType<NewNativePathInput>
+    export type AddBlazecoreEgressPathMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Add Blazecore Egress Path
+ */
+export const useAddBlazecoreEgressPath = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addBlazecoreEgressPath>>, TError,{configId: string;groupName: string;data: BodyType<NewNativePathInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof addBlazecoreEgressPath>>,
+        TError,
+        {configId: string;groupName: string;data: BodyType<NewNativePathInput>},
+        TContext
+      > => {
+      return useMutation(getAddBlazecoreEgressPathMutationOptions(options), queryClient);
+    }
+
+export const getRemoveBlazecoreEgressPathUrl = (configId: string,
+    groupName: string,
+    pathName: string,
+    params: RemoveBlazecoreEgressPathParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/core-configurations/blazecore/${configId}/egress-groups/${groupName}/paths/${pathName}?${stringifiedParams}` : `/api/core-configurations/blazecore/${configId}/egress-groups/${groupName}/paths/${pathName}`
+}
+
+/**
+ * @summary Remove Blazecore Egress Path
+ */
+export const removeBlazecoreEgressPath = async (configId: string,
+    groupName: string,
+    pathName: string,
+    params: RemoveBlazecoreEgressPathParams, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getRemoveBlazecoreEgressPathUrl(configId,groupName,pathName,params),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getRemoveBlazecoreEgressPathMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeBlazecoreEgressPath>>, TError,{configId: string;groupName: string;pathName: string;params: RemoveBlazecoreEgressPathParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof removeBlazecoreEgressPath>>, TError,{configId: string;groupName: string;pathName: string;params: RemoveBlazecoreEgressPathParams}, TContext> => {
+
+const mutationKey = ['removeBlazecoreEgressPath'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeBlazecoreEgressPath>>, {configId: string;groupName: string;pathName: string;params: RemoveBlazecoreEgressPathParams}> = (props) => {
+          const {configId,groupName,pathName,params} = props ?? {};
+
+          return  removeBlazecoreEgressPath(configId,groupName,pathName,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RemoveBlazecoreEgressPathMutationResult = NonNullable<Awaited<ReturnType<typeof removeBlazecoreEgressPath>>>
+
+    export type RemoveBlazecoreEgressPathMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Remove Blazecore Egress Path
+ */
+export const useRemoveBlazecoreEgressPath = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeBlazecoreEgressPath>>, TError,{configId: string;groupName: string;pathName: string;params: RemoveBlazecoreEgressPathParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof removeBlazecoreEgressPath>>,
+        TError,
+        {configId: string;groupName: string;pathName: string;params: RemoveBlazecoreEgressPathParams},
+        TContext
+      > => {
+      return useMutation(getRemoveBlazecoreEgressPathMutationOptions(options), queryClient);
+    }
+
+export const getReorderBlazecoreEgressHopUrl = (configId: string,
+    groupName: string,
+    pathName: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/egress-groups/${groupName}/paths/${pathName}/hop-order`
+}
+
+/**
+ * @summary Reorder Blazecore Egress Hop
+ */
+export const reorderBlazecoreEgressHop = async (configId: string,
+    groupName: string,
+    pathName: string,
+    nativeHopOrderInput: NativeHopOrderInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getReorderBlazecoreEgressHopUrl(configId,groupName,pathName),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(nativeHopOrderInput)
+  }
+);}
+
+
+
+
+
+export const getReorderBlazecoreEgressHopMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof reorderBlazecoreEgressHop>>, TError,{configId: string;groupName: string;pathName: string;data: BodyType<NativeHopOrderInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof reorderBlazecoreEgressHop>>, TError,{configId: string;groupName: string;pathName: string;data: BodyType<NativeHopOrderInput>}, TContext> => {
+
+const mutationKey = ['reorderBlazecoreEgressHop'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof reorderBlazecoreEgressHop>>, {configId: string;groupName: string;pathName: string;data: BodyType<NativeHopOrderInput>}> = (props) => {
+          const {configId,groupName,pathName,data} = props ?? {};
+
+          return  reorderBlazecoreEgressHop(configId,groupName,pathName,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ReorderBlazecoreEgressHopMutationResult = NonNullable<Awaited<ReturnType<typeof reorderBlazecoreEgressHop>>>
+    export type ReorderBlazecoreEgressHopMutationBody = BodyType<NativeHopOrderInput>
+    export type ReorderBlazecoreEgressHopMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Reorder Blazecore Egress Hop
+ */
+export const useReorderBlazecoreEgressHop = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof reorderBlazecoreEgressHop>>, TError,{configId: string;groupName: string;pathName: string;data: BodyType<NativeHopOrderInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof reorderBlazecoreEgressHop>>,
+        TError,
+        {configId: string;groupName: string;pathName: string;data: BodyType<NativeHopOrderInput>},
+        TContext
+      > => {
+      return useMutation(getReorderBlazecoreEgressHopMutationOptions(options), queryClient);
+    }
+
+export const getInsertBlazecoreEgressHopUrl = (configId: string,
+    groupName: string,
+    pathName: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/egress-groups/${groupName}/paths/${pathName}/hops`
+}
+
+/**
+ * @summary Insert Blazecore Egress Hop
+ */
+export const insertBlazecoreEgressHop = async (configId: string,
+    groupName: string,
+    pathName: string,
+    nativeEgressHopInsertInput: NativeEgressHopInsertInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getInsertBlazecoreEgressHopUrl(configId,groupName,pathName),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(nativeEgressHopInsertInput)
+  }
+);}
+
+
+
+
+
+export const getInsertBlazecoreEgressHopMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof insertBlazecoreEgressHop>>, TError,{configId: string;groupName: string;pathName: string;data: BodyType<NativeEgressHopInsertInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof insertBlazecoreEgressHop>>, TError,{configId: string;groupName: string;pathName: string;data: BodyType<NativeEgressHopInsertInput>}, TContext> => {
+
+const mutationKey = ['insertBlazecoreEgressHop'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof insertBlazecoreEgressHop>>, {configId: string;groupName: string;pathName: string;data: BodyType<NativeEgressHopInsertInput>}> = (props) => {
+          const {configId,groupName,pathName,data} = props ?? {};
+
+          return  insertBlazecoreEgressHop(configId,groupName,pathName,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type InsertBlazecoreEgressHopMutationResult = NonNullable<Awaited<ReturnType<typeof insertBlazecoreEgressHop>>>
+    export type InsertBlazecoreEgressHopMutationBody = BodyType<NativeEgressHopInsertInput>
+    export type InsertBlazecoreEgressHopMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Insert Blazecore Egress Hop
+ */
+export const useInsertBlazecoreEgressHop = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof insertBlazecoreEgressHop>>, TError,{configId: string;groupName: string;pathName: string;data: BodyType<NativeEgressHopInsertInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof insertBlazecoreEgressHop>>,
+        TError,
+        {configId: string;groupName: string;pathName: string;data: BodyType<NativeEgressHopInsertInput>},
+        TContext
+      > => {
+      return useMutation(getInsertBlazecoreEgressHopMutationOptions(options), queryClient);
+    }
+
+export const getRemoveBlazecoreEgressHopUrl = (configId: string,
+    groupName: string,
+    pathName: string,
+    hopIndex: number,
+    params: RemoveBlazecoreEgressHopParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/core-configurations/blazecore/${configId}/egress-groups/${groupName}/paths/${pathName}/hops/${hopIndex}?${stringifiedParams}` : `/api/core-configurations/blazecore/${configId}/egress-groups/${groupName}/paths/${pathName}/hops/${hopIndex}`
+}
+
+/**
+ * @summary Remove Blazecore Egress Hop
+ */
+export const removeBlazecoreEgressHop = async (configId: string,
+    groupName: string,
+    pathName: string,
+    hopIndex: number,
+    params: RemoveBlazecoreEgressHopParams, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getRemoveBlazecoreEgressHopUrl(configId,groupName,pathName,hopIndex,params),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getRemoveBlazecoreEgressHopMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeBlazecoreEgressHop>>, TError,{configId: string;groupName: string;pathName: string;hopIndex: number;params: RemoveBlazecoreEgressHopParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof removeBlazecoreEgressHop>>, TError,{configId: string;groupName: string;pathName: string;hopIndex: number;params: RemoveBlazecoreEgressHopParams}, TContext> => {
+
+const mutationKey = ['removeBlazecoreEgressHop'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeBlazecoreEgressHop>>, {configId: string;groupName: string;pathName: string;hopIndex: number;params: RemoveBlazecoreEgressHopParams}> = (props) => {
+          const {configId,groupName,pathName,hopIndex,params} = props ?? {};
+
+          return  removeBlazecoreEgressHop(configId,groupName,pathName,hopIndex,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RemoveBlazecoreEgressHopMutationResult = NonNullable<Awaited<ReturnType<typeof removeBlazecoreEgressHop>>>
+
+    export type RemoveBlazecoreEgressHopMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Remove Blazecore Egress Hop
+ */
+export const useRemoveBlazecoreEgressHop = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeBlazecoreEgressHop>>, TError,{configId: string;groupName: string;pathName: string;hopIndex: number;params: RemoveBlazecoreEgressHopParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof removeBlazecoreEgressHop>>,
+        TError,
+        {configId: string;groupName: string;pathName: string;hopIndex: number;params: RemoveBlazecoreEgressHopParams},
+        TContext
+      > => {
+      return useMutation(getRemoveBlazecoreEgressHopMutationOptions(options), queryClient);
+    }
+
+export const getPatchBlazecoreEgressHopUrl = (configId: string,
+    groupName: string,
+    pathName: string,
+    hopIndex: number,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/egress-groups/${groupName}/paths/${pathName}/hops/${hopIndex}`
+}
+
+/**
+ * @summary Patch Blazecore Egress Hop
+ */
+export const patchBlazecoreEgressHop = async (configId: string,
+    groupName: string,
+    pathName: string,
+    hopIndex: number,
+    nativeEgressHopPatchInput: NativeEgressHopPatchInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getPatchBlazecoreEgressHopUrl(configId,groupName,pathName,hopIndex),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(nativeEgressHopPatchInput)
+  }
+);}
+
+
+
+
+
+export const getPatchBlazecoreEgressHopMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof patchBlazecoreEgressHop>>, TError,{configId: string;groupName: string;pathName: string;hopIndex: number;data: BodyType<NativeEgressHopPatchInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof patchBlazecoreEgressHop>>, TError,{configId: string;groupName: string;pathName: string;hopIndex: number;data: BodyType<NativeEgressHopPatchInput>}, TContext> => {
+
+const mutationKey = ['patchBlazecoreEgressHop'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof patchBlazecoreEgressHop>>, {configId: string;groupName: string;pathName: string;hopIndex: number;data: BodyType<NativeEgressHopPatchInput>}> = (props) => {
+          const {configId,groupName,pathName,hopIndex,data} = props ?? {};
+
+          return  patchBlazecoreEgressHop(configId,groupName,pathName,hopIndex,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PatchBlazecoreEgressHopMutationResult = NonNullable<Awaited<ReturnType<typeof patchBlazecoreEgressHop>>>
+    export type PatchBlazecoreEgressHopMutationBody = BodyType<NativeEgressHopPatchInput>
+    export type PatchBlazecoreEgressHopMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Patch Blazecore Egress Hop
+ */
+export const usePatchBlazecoreEgressHop = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof patchBlazecoreEgressHop>>, TError,{configId: string;groupName: string;pathName: string;hopIndex: number;data: BodyType<NativeEgressHopPatchInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof patchBlazecoreEgressHop>>,
+        TError,
+        {configId: string;groupName: string;pathName: string;hopIndex: number;data: BodyType<NativeEgressHopPatchInput>},
+        TContext
+      > => {
+      return useMutation(getPatchBlazecoreEgressHopMutationOptions(options), queryClient);
+    }
+
+export const getPatchBlazecoreEgressEndpointUrl = (configId: string,
+    groupName: string,
+    pathName: string,
+    hopIndex: number,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/egress-groups/${groupName}/paths/${pathName}/hops/${hopIndex}/endpoint`
+}
+
+/**
+ * @summary Patch Blazecore Egress Endpoint
+ */
+export const patchBlazecoreEgressEndpoint = async (configId: string,
+    groupName: string,
+    pathName: string,
+    hopIndex: number,
+    nativeEgressEndpointInput: NativeEgressEndpointInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getPatchBlazecoreEgressEndpointUrl(configId,groupName,pathName,hopIndex),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(nativeEgressEndpointInput)
+  }
+);}
+
+
+
+
+
+export const getPatchBlazecoreEgressEndpointMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof patchBlazecoreEgressEndpoint>>, TError,{configId: string;groupName: string;pathName: string;hopIndex: number;data: BodyType<NativeEgressEndpointInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof patchBlazecoreEgressEndpoint>>, TError,{configId: string;groupName: string;pathName: string;hopIndex: number;data: BodyType<NativeEgressEndpointInput>}, TContext> => {
+
+const mutationKey = ['patchBlazecoreEgressEndpoint'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof patchBlazecoreEgressEndpoint>>, {configId: string;groupName: string;pathName: string;hopIndex: number;data: BodyType<NativeEgressEndpointInput>}> = (props) => {
+          const {configId,groupName,pathName,hopIndex,data} = props ?? {};
+
+          return  patchBlazecoreEgressEndpoint(configId,groupName,pathName,hopIndex,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PatchBlazecoreEgressEndpointMutationResult = NonNullable<Awaited<ReturnType<typeof patchBlazecoreEgressEndpoint>>>
+    export type PatchBlazecoreEgressEndpointMutationBody = BodyType<NativeEgressEndpointInput>
+    export type PatchBlazecoreEgressEndpointMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Patch Blazecore Egress Endpoint
+ */
+export const usePatchBlazecoreEgressEndpoint = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof patchBlazecoreEgressEndpoint>>, TError,{configId: string;groupName: string;pathName: string;hopIndex: number;data: BodyType<NativeEgressEndpointInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof patchBlazecoreEgressEndpoint>>,
+        TError,
+        {configId: string;groupName: string;pathName: string;hopIndex: number;data: BodyType<NativeEgressEndpointInput>},
+        TContext
+      > => {
+      return useMutation(getPatchBlazecoreEgressEndpointMutationOptions(options), queryClient);
+    }
+
+export const getPatchBlazecoreEgressPolicyUrl = (configId: string,
+    groupName: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/egress-groups/${groupName}/policy`
+}
+
+/**
+ * @summary Patch Blazecore Egress Policy
+ */
+export const patchBlazecoreEgressPolicy = async (configId: string,
+    groupName: string,
+    nativeGroupPolicyInput: NativeGroupPolicyInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getPatchBlazecoreEgressPolicyUrl(configId,groupName),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(nativeGroupPolicyInput)
+  }
+);}
+
+
+
+
+
+export const getPatchBlazecoreEgressPolicyMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof patchBlazecoreEgressPolicy>>, TError,{configId: string;groupName: string;data: BodyType<NativeGroupPolicyInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof patchBlazecoreEgressPolicy>>, TError,{configId: string;groupName: string;data: BodyType<NativeGroupPolicyInput>}, TContext> => {
+
+const mutationKey = ['patchBlazecoreEgressPolicy'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof patchBlazecoreEgressPolicy>>, {configId: string;groupName: string;data: BodyType<NativeGroupPolicyInput>}> = (props) => {
+          const {configId,groupName,data} = props ?? {};
+
+          return  patchBlazecoreEgressPolicy(configId,groupName,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PatchBlazecoreEgressPolicyMutationResult = NonNullable<Awaited<ReturnType<typeof patchBlazecoreEgressPolicy>>>
+    export type PatchBlazecoreEgressPolicyMutationBody = BodyType<NativeGroupPolicyInput>
+    export type PatchBlazecoreEgressPolicyMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Patch Blazecore Egress Policy
+ */
+export const usePatchBlazecoreEgressPolicy = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof patchBlazecoreEgressPolicy>>, TError,{configId: string;groupName: string;data: BodyType<NativeGroupPolicyInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof patchBlazecoreEgressPolicy>>,
+        TError,
+        {configId: string;groupName: string;data: BodyType<NativeGroupPolicyInput>},
+        TContext
+      > => {
+      return useMutation(getPatchBlazecoreEgressPolicyMutationOptions(options), queryClient);
+    }
+
+export const getListBlazecoreNativeInboundsUrl = (configId: string | 'new',) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/inbounds`
+}
+
+/**
+ * @summary List Blazecore Native Inbounds
+ */
+export const listBlazecoreNativeInbounds = async (configId: string | 'new', options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getListBlazecoreNativeInboundsUrl(configId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListBlazecoreNativeInboundsQueryKey = (configId: string | 'new',) => {
+    return [
+    `/api/core-configurations/blazecore/${configId}/inbounds`
+    ] as const;
+    }
+
+
+export const getListBlazecoreNativeInboundsQueryOptions = <TData = Awaited<ReturnType<typeof listBlazecoreNativeInbounds>>, TError = ErrorType<HTTPValidationError>>(configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreNativeInbounds>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListBlazecoreNativeInboundsQueryKey(configId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listBlazecoreNativeInbounds>>> = ({ signal }) => listBlazecoreNativeInbounds(configId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: configId !== null && configId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreNativeInbounds>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListBlazecoreNativeInboundsQueryResult = NonNullable<Awaited<ReturnType<typeof listBlazecoreNativeInbounds>>>
+export type ListBlazecoreNativeInboundsQueryError = ErrorType<HTTPValidationError>
+
+
+export function useListBlazecoreNativeInbounds<TData = Awaited<ReturnType<typeof listBlazecoreNativeInbounds>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreNativeInbounds>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listBlazecoreNativeInbounds>>,
+          TError,
+          Awaited<ReturnType<typeof listBlazecoreNativeInbounds>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListBlazecoreNativeInbounds<TData = Awaited<ReturnType<typeof listBlazecoreNativeInbounds>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreNativeInbounds>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listBlazecoreNativeInbounds>>,
+          TError,
+          Awaited<ReturnType<typeof listBlazecoreNativeInbounds>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListBlazecoreNativeInbounds<TData = Awaited<ReturnType<typeof listBlazecoreNativeInbounds>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreNativeInbounds>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary List Blazecore Native Inbounds
+ */
+
+export function useListBlazecoreNativeInbounds<TData = Awaited<ReturnType<typeof listBlazecoreNativeInbounds>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreNativeInbounds>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListBlazecoreNativeInboundsQueryOptions(configId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getListBlazecoreLocalProxiesUrl = (configId: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/local-proxies`
+}
+
+/**
+ * @summary List Blazecore Local Proxies
+ */
+export const listBlazecoreLocalProxies = async (configId: string, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getListBlazecoreLocalProxiesUrl(configId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListBlazecoreLocalProxiesQueryKey = (configId: string,) => {
+    return [
+    `/api/core-configurations/blazecore/${configId}/local-proxies`
+    ] as const;
+    }
+
+
+export const getListBlazecoreLocalProxiesQueryOptions = <TData = Awaited<ReturnType<typeof listBlazecoreLocalProxies>>, TError = ErrorType<HTTPValidationError>>(configId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreLocalProxies>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListBlazecoreLocalProxiesQueryKey(configId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listBlazecoreLocalProxies>>> = ({ signal }) => listBlazecoreLocalProxies(configId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: configId !== null && configId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreLocalProxies>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListBlazecoreLocalProxiesQueryResult = NonNullable<Awaited<ReturnType<typeof listBlazecoreLocalProxies>>>
+export type ListBlazecoreLocalProxiesQueryError = ErrorType<HTTPValidationError>
+
+
+export function useListBlazecoreLocalProxies<TData = Awaited<ReturnType<typeof listBlazecoreLocalProxies>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreLocalProxies>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listBlazecoreLocalProxies>>,
+          TError,
+          Awaited<ReturnType<typeof listBlazecoreLocalProxies>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListBlazecoreLocalProxies<TData = Awaited<ReturnType<typeof listBlazecoreLocalProxies>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreLocalProxies>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listBlazecoreLocalProxies>>,
+          TError,
+          Awaited<ReturnType<typeof listBlazecoreLocalProxies>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListBlazecoreLocalProxies<TData = Awaited<ReturnType<typeof listBlazecoreLocalProxies>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreLocalProxies>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary List Blazecore Local Proxies
+ */
+
+export function useListBlazecoreLocalProxies<TData = Awaited<ReturnType<typeof listBlazecoreLocalProxies>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreLocalProxies>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListBlazecoreLocalProxiesQueryOptions(configId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateBlazecoreLocalProxyUrl = (configId: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/local-proxies`
+}
+
+/**
+ * @summary Create Blazecore Local Proxy
+ */
+export const createBlazecoreLocalProxy = async (configId: string,
+    newLocalProxyInput: NewLocalProxyInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getCreateBlazecoreLocalProxyUrl(configId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(newLocalProxyInput)
+  }
+);}
+
+
+
+
+
+export const getCreateBlazecoreLocalProxyMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createBlazecoreLocalProxy>>, TError,{configId: string;data: BodyType<NewLocalProxyInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof createBlazecoreLocalProxy>>, TError,{configId: string;data: BodyType<NewLocalProxyInput>}, TContext> => {
+
+const mutationKey = ['createBlazecoreLocalProxy'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createBlazecoreLocalProxy>>, {configId: string;data: BodyType<NewLocalProxyInput>}> = (props) => {
+          const {configId,data} = props ?? {};
+
+          return  createBlazecoreLocalProxy(configId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateBlazecoreLocalProxyMutationResult = NonNullable<Awaited<ReturnType<typeof createBlazecoreLocalProxy>>>
+    export type CreateBlazecoreLocalProxyMutationBody = BodyType<NewLocalProxyInput>
+    export type CreateBlazecoreLocalProxyMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Create Blazecore Local Proxy
+ */
+export const useCreateBlazecoreLocalProxy = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createBlazecoreLocalProxy>>, TError,{configId: string;data: BodyType<NewLocalProxyInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createBlazecoreLocalProxy>>,
+        TError,
+        {configId: string;data: BodyType<NewLocalProxyInput>},
+        TContext
+      > => {
+      return useMutation(getCreateBlazecoreLocalProxyMutationOptions(options), queryClient);
+    }
+
+export const getPatchBlazecoreLocalProxyUrl = (configId: string,
+    entryName: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/local-proxies/${entryName}`
+}
+
+/**
+ * @summary Patch Blazecore Local Proxy
+ */
+export const patchBlazecoreLocalProxy = async (configId: string,
+    entryName: string,
+    updateLocalProxyInput: UpdateLocalProxyInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getPatchBlazecoreLocalProxyUrl(configId,entryName),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(updateLocalProxyInput)
+  }
+);}
+
+
+
+
+
+export const getPatchBlazecoreLocalProxyMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof patchBlazecoreLocalProxy>>, TError,{configId: string;entryName: string;data: BodyType<UpdateLocalProxyInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof patchBlazecoreLocalProxy>>, TError,{configId: string;entryName: string;data: BodyType<UpdateLocalProxyInput>}, TContext> => {
+
+const mutationKey = ['patchBlazecoreLocalProxy'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof patchBlazecoreLocalProxy>>, {configId: string;entryName: string;data: BodyType<UpdateLocalProxyInput>}> = (props) => {
+          const {configId,entryName,data} = props ?? {};
+
+          return  patchBlazecoreLocalProxy(configId,entryName,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PatchBlazecoreLocalProxyMutationResult = NonNullable<Awaited<ReturnType<typeof patchBlazecoreLocalProxy>>>
+    export type PatchBlazecoreLocalProxyMutationBody = BodyType<UpdateLocalProxyInput>
+    export type PatchBlazecoreLocalProxyMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Patch Blazecore Local Proxy
+ */
+export const usePatchBlazecoreLocalProxy = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof patchBlazecoreLocalProxy>>, TError,{configId: string;entryName: string;data: BodyType<UpdateLocalProxyInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof patchBlazecoreLocalProxy>>,
+        TError,
+        {configId: string;entryName: string;data: BodyType<UpdateLocalProxyInput>},
+        TContext
+      > => {
+      return useMutation(getPatchBlazecoreLocalProxyMutationOptions(options), queryClient);
+    }
+
+export const getAppendBlazecoreNativeEntriesUrl = (configId: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/native-entries`
+}
+
+/**
+ * Append only; original encrypted credentials and published endpoints survive.
+ * @summary Append Blazecore Native Entries
+ */
+export const appendBlazecoreNativeEntries = async (configId: string,
+    nativeEntriesAppendInput: NativeEntriesAppendInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getAppendBlazecoreNativeEntriesUrl(configId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(nativeEntriesAppendInput)
+  }
+);}
+
+
+
+
+
+export const getAppendBlazecoreNativeEntriesMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof appendBlazecoreNativeEntries>>, TError,{configId: string;data: BodyType<NativeEntriesAppendInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof appendBlazecoreNativeEntries>>, TError,{configId: string;data: BodyType<NativeEntriesAppendInput>}, TContext> => {
+
+const mutationKey = ['appendBlazecoreNativeEntries'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof appendBlazecoreNativeEntries>>, {configId: string;data: BodyType<NativeEntriesAppendInput>}> = (props) => {
+          const {configId,data} = props ?? {};
+
+          return  appendBlazecoreNativeEntries(configId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AppendBlazecoreNativeEntriesMutationResult = NonNullable<Awaited<ReturnType<typeof appendBlazecoreNativeEntries>>>
+    export type AppendBlazecoreNativeEntriesMutationBody = BodyType<NativeEntriesAppendInput>
+    export type AppendBlazecoreNativeEntriesMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Append Blazecore Native Entries
+ */
+export const useAppendBlazecoreNativeEntries = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof appendBlazecoreNativeEntries>>, TError,{configId: string;data: BodyType<NativeEntriesAppendInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof appendBlazecoreNativeEntries>>,
+        TError,
+        {configId: string;data: BodyType<NativeEntriesAppendInput>},
+        TContext
+      > => {
+      return useMutation(getAppendBlazecoreNativeEntriesMutationOptions(options), queryClient);
+    }
+
+export const getRemoveBlazecoreNativeEntryUrl = (configId: string,
+    kind: 'listener' | 'group',
+    entryName: string,
+    params: RemoveBlazecoreNativeEntryParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/core-configurations/blazecore/${configId}/native-entries/${kind}/${entryName}?${stringifiedParams}` : `/api/core-configurations/blazecore/${configId}/native-entries/${kind}/${entryName}`
+}
+
+/**
+ * Delete one sealed named entry; unresolved dependencies fail closed.
+ * @summary Remove Blazecore Native Entry
+ */
+export const removeBlazecoreNativeEntry = async (configId: string,
+    kind: 'listener' | 'group',
+    entryName: string,
+    params: RemoveBlazecoreNativeEntryParams, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getRemoveBlazecoreNativeEntryUrl(configId,kind,entryName,params),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getRemoveBlazecoreNativeEntryMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeBlazecoreNativeEntry>>, TError,{configId: string;kind: 'listener' | 'group';entryName: string;params: RemoveBlazecoreNativeEntryParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof removeBlazecoreNativeEntry>>, TError,{configId: string;kind: 'listener' | 'group';entryName: string;params: RemoveBlazecoreNativeEntryParams}, TContext> => {
+
+const mutationKey = ['removeBlazecoreNativeEntry'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeBlazecoreNativeEntry>>, {configId: string;kind: 'listener' | 'group';entryName: string;params: RemoveBlazecoreNativeEntryParams}> = (props) => {
+          const {configId,kind,entryName,params} = props ?? {};
+
+          return  removeBlazecoreNativeEntry(configId,kind,entryName,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RemoveBlazecoreNativeEntryMutationResult = NonNullable<Awaited<ReturnType<typeof removeBlazecoreNativeEntry>>>
+
+    export type RemoveBlazecoreNativeEntryMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Remove Blazecore Native Entry
+ */
+export const useRemoveBlazecoreNativeEntry = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeBlazecoreNativeEntry>>, TError,{configId: string;kind: 'listener' | 'group';entryName: string;params: RemoveBlazecoreNativeEntryParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof removeBlazecoreNativeEntry>>,
+        TError,
+        {configId: string;kind: 'listener' | 'group';entryName: string;params: RemoveBlazecoreNativeEntryParams},
+        TContext
+      > => {
+      return useMutation(getRemoveBlazecoreNativeEntryMutationOptions(options), queryClient);
+    }
+
+export const getReplaceBlazecoreNativeEntryUrl = (configId: string,
+    kind: 'listener' | 'group',
+    entryName: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/native-entries/${kind}/${entryName}`
+}
+
+/**
+ * Explicit replacement of one sealed native entry; existing secrets are not projected.
+ * @summary Replace Blazecore Native Entry
+ */
+export const replaceBlazecoreNativeEntry = async (configId: string,
+    kind: 'listener' | 'group',
+    entryName: string,
+    nativeEntryReplaceInput: NativeEntryReplaceInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getReplaceBlazecoreNativeEntryUrl(configId,kind,entryName),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(nativeEntryReplaceInput)
+  }
+);}
+
+
+
+
+
+export const getReplaceBlazecoreNativeEntryMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof replaceBlazecoreNativeEntry>>, TError,{configId: string;kind: 'listener' | 'group';entryName: string;data: BodyType<NativeEntryReplaceInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof replaceBlazecoreNativeEntry>>, TError,{configId: string;kind: 'listener' | 'group';entryName: string;data: BodyType<NativeEntryReplaceInput>}, TContext> => {
+
+const mutationKey = ['replaceBlazecoreNativeEntry'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof replaceBlazecoreNativeEntry>>, {configId: string;kind: 'listener' | 'group';entryName: string;data: BodyType<NativeEntryReplaceInput>}> = (props) => {
+          const {configId,kind,entryName,data} = props ?? {};
+
+          return  replaceBlazecoreNativeEntry(configId,kind,entryName,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ReplaceBlazecoreNativeEntryMutationResult = NonNullable<Awaited<ReturnType<typeof replaceBlazecoreNativeEntry>>>
+    export type ReplaceBlazecoreNativeEntryMutationBody = BodyType<NativeEntryReplaceInput>
+    export type ReplaceBlazecoreNativeEntryMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Replace Blazecore Native Entry
+ */
+export const useReplaceBlazecoreNativeEntry = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof replaceBlazecoreNativeEntry>>, TError,{configId: string;kind: 'listener' | 'group';entryName: string;data: BodyType<NativeEntryReplaceInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof replaceBlazecoreNativeEntry>>,
+        TError,
+        {configId: string;kind: 'listener' | 'group';entryName: string;data: BodyType<NativeEntryReplaceInput>},
+        TContext
+      > => {
+      return useMutation(getReplaceBlazecoreNativeEntryMutationOptions(options), queryClient);
+    }
+
+export const getListBlazecorePresetBindingsUrl = (configId: string | 'new',) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/preset-bindings`
+}
+
+/**
+ * @summary List Blazecore Preset Bindings
+ */
+export const listBlazecorePresetBindings = async (configId: string | 'new', options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getListBlazecorePresetBindingsUrl(configId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListBlazecorePresetBindingsQueryKey = (configId: string | 'new',) => {
+    return [
+    `/api/core-configurations/blazecore/${configId}/preset-bindings`
+    ] as const;
+    }
+
+
+export const getListBlazecorePresetBindingsQueryOptions = <TData = Awaited<ReturnType<typeof listBlazecorePresetBindings>>, TError = ErrorType<HTTPValidationError>>(configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecorePresetBindings>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListBlazecorePresetBindingsQueryKey(configId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listBlazecorePresetBindings>>> = ({ signal }) => listBlazecorePresetBindings(configId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: configId !== null && configId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listBlazecorePresetBindings>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListBlazecorePresetBindingsQueryResult = NonNullable<Awaited<ReturnType<typeof listBlazecorePresetBindings>>>
+export type ListBlazecorePresetBindingsQueryError = ErrorType<HTTPValidationError>
+
+
+export function useListBlazecorePresetBindings<TData = Awaited<ReturnType<typeof listBlazecorePresetBindings>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecorePresetBindings>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listBlazecorePresetBindings>>,
+          TError,
+          Awaited<ReturnType<typeof listBlazecorePresetBindings>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListBlazecorePresetBindings<TData = Awaited<ReturnType<typeof listBlazecorePresetBindings>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecorePresetBindings>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listBlazecorePresetBindings>>,
+          TError,
+          Awaited<ReturnType<typeof listBlazecorePresetBindings>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListBlazecorePresetBindings<TData = Awaited<ReturnType<typeof listBlazecorePresetBindings>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecorePresetBindings>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary List Blazecore Preset Bindings
+ */
+
+export function useListBlazecorePresetBindings<TData = Awaited<ReturnType<typeof listBlazecorePresetBindings>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecorePresetBindings>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListBlazecorePresetBindingsQueryOptions(configId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getAttachBlazecorePresetBindingUrl = (configId: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/preset-bindings`
+}
+
+/**
+ * @summary Attach Blazecore Preset Binding
+ */
+export const attachBlazecorePresetBinding = async (configId: string,
+    presetBindingAttachInput: PresetBindingAttachInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getAttachBlazecorePresetBindingUrl(configId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(presetBindingAttachInput)
+  }
+);}
+
+
+
+
+
+export const getAttachBlazecorePresetBindingMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof attachBlazecorePresetBinding>>, TError,{configId: string;data: BodyType<PresetBindingAttachInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof attachBlazecorePresetBinding>>, TError,{configId: string;data: BodyType<PresetBindingAttachInput>}, TContext> => {
+
+const mutationKey = ['attachBlazecorePresetBinding'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof attachBlazecorePresetBinding>>, {configId: string;data: BodyType<PresetBindingAttachInput>}> = (props) => {
+          const {configId,data} = props ?? {};
+
+          return  attachBlazecorePresetBinding(configId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AttachBlazecorePresetBindingMutationResult = NonNullable<Awaited<ReturnType<typeof attachBlazecorePresetBinding>>>
+    export type AttachBlazecorePresetBindingMutationBody = BodyType<PresetBindingAttachInput>
+    export type AttachBlazecorePresetBindingMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Attach Blazecore Preset Binding
+ */
+export const useAttachBlazecorePresetBinding = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof attachBlazecorePresetBinding>>, TError,{configId: string;data: BodyType<PresetBindingAttachInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof attachBlazecorePresetBinding>>,
+        TError,
+        {configId: string;data: BodyType<PresetBindingAttachInput>},
+        TContext
+      > => {
+      return useMutation(getAttachBlazecorePresetBindingMutationOptions(options), queryClient);
+    }
+
+export const getPreviewBlazecorePresetBindingUrl = (configId: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/preset-bindings/preview`
+}
+
+/**
+ * @summary Preview Blazecore Preset Binding
+ */
+export const previewBlazecorePresetBinding = async (configId: string,
+    presetBindingAttachInput: PresetBindingAttachInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getPreviewBlazecorePresetBindingUrl(configId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(presetBindingAttachInput)
+  }
+);}
+
+
+
+
+
+export const getPreviewBlazecorePresetBindingMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewBlazecorePresetBinding>>, TError,{configId: string;data: BodyType<PresetBindingAttachInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof previewBlazecorePresetBinding>>, TError,{configId: string;data: BodyType<PresetBindingAttachInput>}, TContext> => {
+
+const mutationKey = ['previewBlazecorePresetBinding'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof previewBlazecorePresetBinding>>, {configId: string;data: BodyType<PresetBindingAttachInput>}> = (props) => {
+          const {configId,data} = props ?? {};
+
+          return  previewBlazecorePresetBinding(configId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PreviewBlazecorePresetBindingMutationResult = NonNullable<Awaited<ReturnType<typeof previewBlazecorePresetBinding>>>
+    export type PreviewBlazecorePresetBindingMutationBody = BodyType<PresetBindingAttachInput>
+    export type PreviewBlazecorePresetBindingMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Preview Blazecore Preset Binding
+ */
+export const usePreviewBlazecorePresetBinding = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewBlazecorePresetBinding>>, TError,{configId: string;data: BodyType<PresetBindingAttachInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof previewBlazecorePresetBinding>>,
+        TError,
+        {configId: string;data: BodyType<PresetBindingAttachInput>},
+        TContext
+      > => {
+      return useMutation(getPreviewBlazecorePresetBindingMutationOptions(options), queryClient);
+    }
+
+export const getDetachBlazecorePresetBindingUrl = (configId: string,
+    blockId: string,
+    params: DetachBlazecorePresetBindingParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/core-configurations/blazecore/${configId}/preset-bindings/${blockId}?${stringifiedParams}` : `/api/core-configurations/blazecore/${configId}/preset-bindings/${blockId}`
+}
+
+/**
+ * @summary Detach Blazecore Preset Binding
+ */
+export const detachBlazecorePresetBinding = async (configId: string,
+    blockId: string,
+    params: DetachBlazecorePresetBindingParams, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getDetachBlazecorePresetBindingUrl(configId,blockId,params),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDetachBlazecorePresetBindingMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof detachBlazecorePresetBinding>>, TError,{configId: string;blockId: string;params: DetachBlazecorePresetBindingParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof detachBlazecorePresetBinding>>, TError,{configId: string;blockId: string;params: DetachBlazecorePresetBindingParams}, TContext> => {
+
+const mutationKey = ['detachBlazecorePresetBinding'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof detachBlazecorePresetBinding>>, {configId: string;blockId: string;params: DetachBlazecorePresetBindingParams}> = (props) => {
+          const {configId,blockId,params} = props ?? {};
+
+          return  detachBlazecorePresetBinding(configId,blockId,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DetachBlazecorePresetBindingMutationResult = NonNullable<Awaited<ReturnType<typeof detachBlazecorePresetBinding>>>
+
+    export type DetachBlazecorePresetBindingMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Detach Blazecore Preset Binding
+ */
+export const useDetachBlazecorePresetBinding = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof detachBlazecorePresetBinding>>, TError,{configId: string;blockId: string;params: DetachBlazecorePresetBindingParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof detachBlazecorePresetBinding>>,
+        TError,
+        {configId: string;blockId: string;params: DetachBlazecorePresetBindingParams},
+        TContext
+      > => {
+      return useMutation(getDetachBlazecorePresetBindingMutationOptions(options), queryClient);
+    }
+
+export const getGetSavedProtectedNativeJsonUrl = (configId: string | 'new',) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/protected-json`
+}
+
+/**
+ * @summary Get Saved Protected Native Json
+ */
+export const getSavedProtectedNativeJson = async (configId: string | 'new', options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getGetSavedProtectedNativeJsonUrl(configId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetSavedProtectedNativeJsonQueryKey = (configId: string | 'new',) => {
+    return [
+    `/api/core-configurations/blazecore/${configId}/protected-json`
+    ] as const;
+    }
+
+
+export const getGetSavedProtectedNativeJsonQueryOptions = <TData = Awaited<ReturnType<typeof getSavedProtectedNativeJson>>, TError = ErrorType<HTTPValidationError>>(configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSavedProtectedNativeJson>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetSavedProtectedNativeJsonQueryKey(configId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getSavedProtectedNativeJson>>> = ({ signal }) => getSavedProtectedNativeJson(configId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: configId !== null && configId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSavedProtectedNativeJson>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetSavedProtectedNativeJsonQueryResult = NonNullable<Awaited<ReturnType<typeof getSavedProtectedNativeJson>>>
+export type GetSavedProtectedNativeJsonQueryError = ErrorType<HTTPValidationError>
+
+
+export function useGetSavedProtectedNativeJson<TData = Awaited<ReturnType<typeof getSavedProtectedNativeJson>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSavedProtectedNativeJson>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSavedProtectedNativeJson>>,
+          TError,
+          Awaited<ReturnType<typeof getSavedProtectedNativeJson>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetSavedProtectedNativeJson<TData = Awaited<ReturnType<typeof getSavedProtectedNativeJson>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSavedProtectedNativeJson>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSavedProtectedNativeJson>>,
+          TError,
+          Awaited<ReturnType<typeof getSavedProtectedNativeJson>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetSavedProtectedNativeJson<TData = Awaited<ReturnType<typeof getSavedProtectedNativeJson>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSavedProtectedNativeJson>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Saved Protected Native Json
+ */
+
+export function useGetSavedProtectedNativeJson<TData = Awaited<ReturnType<typeof getSavedProtectedNativeJson>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSavedProtectedNativeJson>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetSavedProtectedNativeJsonQueryOptions(configId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getSaveProtectedNativeJsonUrl = (configId: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/protected-json`
+}
+
+/**
+ * @summary Save Protected Native Json
+ */
+export const saveProtectedNativeJson = async (configId: string,
+    protectedNativeJsonInput: ProtectedNativeJsonInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getSaveProtectedNativeJsonUrl(configId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(protectedNativeJsonInput)
+  }
+);}
+
+
+
+
+
+export const getSaveProtectedNativeJsonMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveProtectedNativeJson>>, TError,{configId: string;data: BodyType<ProtectedNativeJsonInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof saveProtectedNativeJson>>, TError,{configId: string;data: BodyType<ProtectedNativeJsonInput>}, TContext> => {
+
+const mutationKey = ['saveProtectedNativeJson'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof saveProtectedNativeJson>>, {configId: string;data: BodyType<ProtectedNativeJsonInput>}> = (props) => {
+          const {configId,data} = props ?? {};
+
+          return  saveProtectedNativeJson(configId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SaveProtectedNativeJsonMutationResult = NonNullable<Awaited<ReturnType<typeof saveProtectedNativeJson>>>
+    export type SaveProtectedNativeJsonMutationBody = BodyType<ProtectedNativeJsonInput>
+    export type SaveProtectedNativeJsonMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Save Protected Native Json
+ */
+export const useSaveProtectedNativeJson = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveProtectedNativeJson>>, TError,{configId: string;data: BodyType<ProtectedNativeJsonInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof saveProtectedNativeJson>>,
+        TError,
+        {configId: string;data: BodyType<ProtectedNativeJsonInput>},
+        TContext
+      > => {
+      return useMutation(getSaveProtectedNativeJsonMutationOptions(options), queryClient);
+    }
+
+export const getListSavedRealityListenersUrl = (configId: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/reality-listeners`
+}
+
+/**
+ * @summary List Saved Reality Listeners
+ */
+export const listSavedRealityListeners = async (configId: string, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getListSavedRealityListenersUrl(configId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListSavedRealityListenersQueryKey = (configId: string,) => {
+    return [
+    `/api/core-configurations/blazecore/${configId}/reality-listeners`
+    ] as const;
+    }
+
+
+export const getListSavedRealityListenersQueryOptions = <TData = Awaited<ReturnType<typeof listSavedRealityListeners>>, TError = ErrorType<HTTPValidationError>>(configId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSavedRealityListeners>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListSavedRealityListenersQueryKey(configId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listSavedRealityListeners>>> = ({ signal }) => listSavedRealityListeners(configId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: configId !== null && configId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listSavedRealityListeners>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListSavedRealityListenersQueryResult = NonNullable<Awaited<ReturnType<typeof listSavedRealityListeners>>>
+export type ListSavedRealityListenersQueryError = ErrorType<HTTPValidationError>
+
+
+export function useListSavedRealityListeners<TData = Awaited<ReturnType<typeof listSavedRealityListeners>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSavedRealityListeners>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listSavedRealityListeners>>,
+          TError,
+          Awaited<ReturnType<typeof listSavedRealityListeners>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListSavedRealityListeners<TData = Awaited<ReturnType<typeof listSavedRealityListeners>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSavedRealityListeners>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listSavedRealityListeners>>,
+          TError,
+          Awaited<ReturnType<typeof listSavedRealityListeners>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListSavedRealityListeners<TData = Awaited<ReturnType<typeof listSavedRealityListeners>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSavedRealityListeners>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary List Saved Reality Listeners
+ */
+
+export function useListSavedRealityListeners<TData = Awaited<ReturnType<typeof listSavedRealityListeners>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSavedRealityListeners>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListSavedRealityListenersQueryOptions(configId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateSavedRealityListenerUrl = (configId: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/reality-listeners`
+}
+
+/**
+ * @summary Create Saved Reality Listener
+ */
+export const createSavedRealityListener = async (configId: string,
+    nativeRealityCreateInput: NativeRealityCreateInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getCreateSavedRealityListenerUrl(configId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(nativeRealityCreateInput)
+  }
+);}
+
+
+
+
+
+export const getCreateSavedRealityListenerMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createSavedRealityListener>>, TError,{configId: string;data: BodyType<NativeRealityCreateInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof createSavedRealityListener>>, TError,{configId: string;data: BodyType<NativeRealityCreateInput>}, TContext> => {
+
+const mutationKey = ['createSavedRealityListener'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createSavedRealityListener>>, {configId: string;data: BodyType<NativeRealityCreateInput>}> = (props) => {
+          const {configId,data} = props ?? {};
+
+          return  createSavedRealityListener(configId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateSavedRealityListenerMutationResult = NonNullable<Awaited<ReturnType<typeof createSavedRealityListener>>>
+    export type CreateSavedRealityListenerMutationBody = BodyType<NativeRealityCreateInput>
+    export type CreateSavedRealityListenerMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Create Saved Reality Listener
+ */
+export const useCreateSavedRealityListener = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createSavedRealityListener>>, TError,{configId: string;data: BodyType<NativeRealityCreateInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createSavedRealityListener>>,
+        TError,
+        {configId: string;data: BodyType<NativeRealityCreateInput>},
+        TContext
+      > => {
+      return useMutation(getCreateSavedRealityListenerMutationOptions(options), queryClient);
+    }
+
+export const getPatchSavedRealityListenerUrl = (configId: string,
+    entryName: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/reality-listeners/${entryName}`
+}
+
+/**
+ * @summary Patch Saved Reality Listener
+ */
+export const patchSavedRealityListener = async (configId: string,
+    entryName: string,
+    nativeRealityUpdateInput: NativeRealityUpdateInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getPatchSavedRealityListenerUrl(configId,entryName),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(nativeRealityUpdateInput)
+  }
+);}
+
+
+
+
+
+export const getPatchSavedRealityListenerMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof patchSavedRealityListener>>, TError,{configId: string;entryName: string;data: BodyType<NativeRealityUpdateInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof patchSavedRealityListener>>, TError,{configId: string;entryName: string;data: BodyType<NativeRealityUpdateInput>}, TContext> => {
+
+const mutationKey = ['patchSavedRealityListener'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof patchSavedRealityListener>>, {configId: string;entryName: string;data: BodyType<NativeRealityUpdateInput>}> = (props) => {
+          const {configId,entryName,data} = props ?? {};
+
+          return  patchSavedRealityListener(configId,entryName,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PatchSavedRealityListenerMutationResult = NonNullable<Awaited<ReturnType<typeof patchSavedRealityListener>>>
+    export type PatchSavedRealityListenerMutationBody = BodyType<NativeRealityUpdateInput>
+    export type PatchSavedRealityListenerMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Patch Saved Reality Listener
+ */
+export const usePatchSavedRealityListener = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof patchSavedRealityListener>>, TError,{configId: string;entryName: string;data: BodyType<NativeRealityUpdateInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof patchSavedRealityListener>>,
+        TError,
+        {configId: string;entryName: string;data: BodyType<NativeRealityUpdateInput>},
+        TContext
+      > => {
+      return useMutation(getPatchSavedRealityListenerMutationOptions(options), queryClient);
+    }
+
+export const getListBlazecoreRoutingLinksUrl = (configId: string | 'new',
+    params?: ListBlazecoreRoutingLinksParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/core-configurations/blazecore/${configId}/routing-links?${stringifiedParams}` : `/api/core-configurations/blazecore/${configId}/routing-links`
+}
+
+/**
+ * @summary List Blazecore Routing Links
+ */
+export const listBlazecoreRoutingLinks = async (configId: string | 'new',
+    params?: ListBlazecoreRoutingLinksParams, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getListBlazecoreRoutingLinksUrl(configId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListBlazecoreRoutingLinksQueryKey = (configId: string | 'new',
+    params?: ListBlazecoreRoutingLinksParams,) => {
+    return [
+    `/api/core-configurations/blazecore/${configId}/routing-links`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListBlazecoreRoutingLinksQueryOptions = <TData = Awaited<ReturnType<typeof listBlazecoreRoutingLinks>>, TError = ErrorType<HTTPValidationError>>(configId: string | 'new',
+    params?: ListBlazecoreRoutingLinksParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreRoutingLinks>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListBlazecoreRoutingLinksQueryKey(configId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listBlazecoreRoutingLinks>>> = ({ signal }) => listBlazecoreRoutingLinks(configId,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: configId !== null && configId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreRoutingLinks>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListBlazecoreRoutingLinksQueryResult = NonNullable<Awaited<ReturnType<typeof listBlazecoreRoutingLinks>>>
+export type ListBlazecoreRoutingLinksQueryError = ErrorType<HTTPValidationError>
+
+
+export function useListBlazecoreRoutingLinks<TData = Awaited<ReturnType<typeof listBlazecoreRoutingLinks>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new',
+    params: undefined |  ListBlazecoreRoutingLinksParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreRoutingLinks>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listBlazecoreRoutingLinks>>,
+          TError,
+          Awaited<ReturnType<typeof listBlazecoreRoutingLinks>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListBlazecoreRoutingLinks<TData = Awaited<ReturnType<typeof listBlazecoreRoutingLinks>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new',
+    params?: ListBlazecoreRoutingLinksParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreRoutingLinks>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listBlazecoreRoutingLinks>>,
+          TError,
+          Awaited<ReturnType<typeof listBlazecoreRoutingLinks>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListBlazecoreRoutingLinks<TData = Awaited<ReturnType<typeof listBlazecoreRoutingLinks>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new',
+    params?: ListBlazecoreRoutingLinksParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreRoutingLinks>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary List Blazecore Routing Links
+ */
+
+export function useListBlazecoreRoutingLinks<TData = Awaited<ReturnType<typeof listBlazecoreRoutingLinks>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new',
+    params?: ListBlazecoreRoutingLinksParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreRoutingLinks>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListBlazecoreRoutingLinksQueryOptions(configId,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPatchBlazecoreRoutingLinkUrl = (configId: string,
+    inboundName: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/routing-links/${inboundName}`
+}
+
+/**
+ * @summary Patch Blazecore Routing Link
+ */
+export const patchBlazecoreRoutingLink = async (configId: string,
+    inboundName: string,
+    nativeRouteLinkInput: NativeRouteLinkInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getPatchBlazecoreRoutingLinkUrl(configId,inboundName),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(nativeRouteLinkInput)
+  }
+);}
+
+
+
+
+
+export const getPatchBlazecoreRoutingLinkMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof patchBlazecoreRoutingLink>>, TError,{configId: string;inboundName: string;data: BodyType<NativeRouteLinkInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof patchBlazecoreRoutingLink>>, TError,{configId: string;inboundName: string;data: BodyType<NativeRouteLinkInput>}, TContext> => {
+
+const mutationKey = ['patchBlazecoreRoutingLink'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof patchBlazecoreRoutingLink>>, {configId: string;inboundName: string;data: BodyType<NativeRouteLinkInput>}> = (props) => {
+          const {configId,inboundName,data} = props ?? {};
+
+          return  patchBlazecoreRoutingLink(configId,inboundName,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PatchBlazecoreRoutingLinkMutationResult = NonNullable<Awaited<ReturnType<typeof patchBlazecoreRoutingLink>>>
+    export type PatchBlazecoreRoutingLinkMutationBody = BodyType<NativeRouteLinkInput>
+    export type PatchBlazecoreRoutingLinkMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Patch Blazecore Routing Link
+ */
+export const usePatchBlazecoreRoutingLink = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof patchBlazecoreRoutingLink>>, TError,{configId: string;inboundName: string;data: BodyType<NativeRouteLinkInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof patchBlazecoreRoutingLink>>,
+        TError,
+        {configId: string;inboundName: string;data: BodyType<NativeRouteLinkInput>},
+        TContext
+      > => {
+      return useMutation(getPatchBlazecoreRoutingLinkMutationOptions(options), queryClient);
+    }
+
+export const getGetBlazecoreNativeRulesUrl = (configId: string | 'new',) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/rules`
+}
+
+/**
+ * @summary Get Blazecore Native Rules
+ */
+export const getBlazecoreNativeRules = async (configId: string | 'new', options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getGetBlazecoreNativeRulesUrl(configId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetBlazecoreNativeRulesQueryKey = (configId: string | 'new',) => {
+    return [
+    `/api/core-configurations/blazecore/${configId}/rules`
+    ] as const;
+    }
+
+
+export const getGetBlazecoreNativeRulesQueryOptions = <TData = Awaited<ReturnType<typeof getBlazecoreNativeRules>>, TError = ErrorType<HTTPValidationError>>(configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreNativeRules>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetBlazecoreNativeRulesQueryKey(configId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getBlazecoreNativeRules>>> = ({ signal }) => getBlazecoreNativeRules(configId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: configId !== null && configId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreNativeRules>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetBlazecoreNativeRulesQueryResult = NonNullable<Awaited<ReturnType<typeof getBlazecoreNativeRules>>>
+export type GetBlazecoreNativeRulesQueryError = ErrorType<HTTPValidationError>
+
+
+export function useGetBlazecoreNativeRules<TData = Awaited<ReturnType<typeof getBlazecoreNativeRules>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreNativeRules>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBlazecoreNativeRules>>,
+          TError,
+          Awaited<ReturnType<typeof getBlazecoreNativeRules>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetBlazecoreNativeRules<TData = Awaited<ReturnType<typeof getBlazecoreNativeRules>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreNativeRules>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBlazecoreNativeRules>>,
+          TError,
+          Awaited<ReturnType<typeof getBlazecoreNativeRules>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetBlazecoreNativeRules<TData = Awaited<ReturnType<typeof getBlazecoreNativeRules>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreNativeRules>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Blazecore Native Rules
+ */
+
+export function useGetBlazecoreNativeRules<TData = Awaited<ReturnType<typeof getBlazecoreNativeRules>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string | 'new', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreNativeRules>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetBlazecoreNativeRulesQueryOptions(configId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getListBlazecoreTlsListenerTargetsUrl = (configId: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/tls-targets`
+}
+
+/**
+ * @summary List Blazecore Tls Listener Targets
+ */
+export const listBlazecoreTlsListenerTargets = async (configId: string, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getListBlazecoreTlsListenerTargetsUrl(configId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListBlazecoreTlsListenerTargetsQueryKey = (configId: string,) => {
+    return [
+    `/api/core-configurations/blazecore/${configId}/tls-targets`
+    ] as const;
+    }
+
+
+export const getListBlazecoreTlsListenerTargetsQueryOptions = <TData = Awaited<ReturnType<typeof listBlazecoreTlsListenerTargets>>, TError = ErrorType<HTTPValidationError>>(configId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreTlsListenerTargets>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListBlazecoreTlsListenerTargetsQueryKey(configId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listBlazecoreTlsListenerTargets>>> = ({ signal }) => listBlazecoreTlsListenerTargets(configId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: configId !== null && configId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreTlsListenerTargets>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListBlazecoreTlsListenerTargetsQueryResult = NonNullable<Awaited<ReturnType<typeof listBlazecoreTlsListenerTargets>>>
+export type ListBlazecoreTlsListenerTargetsQueryError = ErrorType<HTTPValidationError>
+
+
+export function useListBlazecoreTlsListenerTargets<TData = Awaited<ReturnType<typeof listBlazecoreTlsListenerTargets>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreTlsListenerTargets>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listBlazecoreTlsListenerTargets>>,
+          TError,
+          Awaited<ReturnType<typeof listBlazecoreTlsListenerTargets>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListBlazecoreTlsListenerTargets<TData = Awaited<ReturnType<typeof listBlazecoreTlsListenerTargets>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreTlsListenerTargets>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listBlazecoreTlsListenerTargets>>,
+          TError,
+          Awaited<ReturnType<typeof listBlazecoreTlsListenerTargets>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListBlazecoreTlsListenerTargets<TData = Awaited<ReturnType<typeof listBlazecoreTlsListenerTargets>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreTlsListenerTargets>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary List Blazecore Tls Listener Targets
+ */
+
+export function useListBlazecoreTlsListenerTargets<TData = Awaited<ReturnType<typeof listBlazecoreTlsListenerTargets>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreTlsListenerTargets>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListBlazecoreTlsListenerTargetsQueryOptions(configId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getListSavedWireguardListenersUrl = (configId: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/wireguard-listeners`
+}
+
+/**
+ * @summary List Saved Wireguard Listeners
+ */
+export const listSavedWireguardListeners = async (configId: string, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getListSavedWireguardListenersUrl(configId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListSavedWireguardListenersQueryKey = (configId: string,) => {
+    return [
+    `/api/core-configurations/blazecore/${configId}/wireguard-listeners`
+    ] as const;
+    }
+
+
+export const getListSavedWireguardListenersQueryOptions = <TData = Awaited<ReturnType<typeof listSavedWireguardListeners>>, TError = ErrorType<HTTPValidationError>>(configId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSavedWireguardListeners>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListSavedWireguardListenersQueryKey(configId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listSavedWireguardListeners>>> = ({ signal }) => listSavedWireguardListeners(configId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: configId !== null && configId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listSavedWireguardListeners>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListSavedWireguardListenersQueryResult = NonNullable<Awaited<ReturnType<typeof listSavedWireguardListeners>>>
+export type ListSavedWireguardListenersQueryError = ErrorType<HTTPValidationError>
+
+
+export function useListSavedWireguardListeners<TData = Awaited<ReturnType<typeof listSavedWireguardListeners>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSavedWireguardListeners>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listSavedWireguardListeners>>,
+          TError,
+          Awaited<ReturnType<typeof listSavedWireguardListeners>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListSavedWireguardListeners<TData = Awaited<ReturnType<typeof listSavedWireguardListeners>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSavedWireguardListeners>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listSavedWireguardListeners>>,
+          TError,
+          Awaited<ReturnType<typeof listSavedWireguardListeners>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListSavedWireguardListeners<TData = Awaited<ReturnType<typeof listSavedWireguardListeners>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSavedWireguardListeners>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary List Saved Wireguard Listeners
+ */
+
+export function useListSavedWireguardListeners<TData = Awaited<ReturnType<typeof listSavedWireguardListeners>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSavedWireguardListeners>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListSavedWireguardListenersQueryOptions(configId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateSavedWireguardListenerUrl = (configId: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/wireguard-listeners`
+}
+
+/**
+ * @summary Create Saved Wireguard Listener
+ */
+export const createSavedWireguardListener = async (configId: string,
+    wireguardCreateInput: WireguardCreateInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getCreateSavedWireguardListenerUrl(configId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(wireguardCreateInput)
+  }
+);}
+
+
+
+
+
+export const getCreateSavedWireguardListenerMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createSavedWireguardListener>>, TError,{configId: string;data: BodyType<WireguardCreateInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof createSavedWireguardListener>>, TError,{configId: string;data: BodyType<WireguardCreateInput>}, TContext> => {
+
+const mutationKey = ['createSavedWireguardListener'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createSavedWireguardListener>>, {configId: string;data: BodyType<WireguardCreateInput>}> = (props) => {
+          const {configId,data} = props ?? {};
+
+          return  createSavedWireguardListener(configId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateSavedWireguardListenerMutationResult = NonNullable<Awaited<ReturnType<typeof createSavedWireguardListener>>>
+    export type CreateSavedWireguardListenerMutationBody = BodyType<WireguardCreateInput>
+    export type CreateSavedWireguardListenerMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Create Saved Wireguard Listener
+ */
+export const useCreateSavedWireguardListener = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createSavedWireguardListener>>, TError,{configId: string;data: BodyType<WireguardCreateInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createSavedWireguardListener>>,
+        TError,
+        {configId: string;data: BodyType<WireguardCreateInput>},
+        TContext
+      > => {
+      return useMutation(getCreateSavedWireguardListenerMutationOptions(options), queryClient);
+    }
+
+export const getPatchSavedWireguardListenerUrl = (configId: string,
+    entryName: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/wireguard-listeners/${entryName}`
+}
+
+/**
+ * @summary Patch Saved Wireguard Listener
+ */
+export const patchSavedWireguardListener = async (configId: string,
+    entryName: string,
+    wireguardUpdateInput: WireguardUpdateInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getPatchSavedWireguardListenerUrl(configId,entryName),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(wireguardUpdateInput)
+  }
+);}
+
+
+
+
+
+export const getPatchSavedWireguardListenerMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof patchSavedWireguardListener>>, TError,{configId: string;entryName: string;data: BodyType<WireguardUpdateInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof patchSavedWireguardListener>>, TError,{configId: string;entryName: string;data: BodyType<WireguardUpdateInput>}, TContext> => {
+
+const mutationKey = ['patchSavedWireguardListener'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof patchSavedWireguardListener>>, {configId: string;entryName: string;data: BodyType<WireguardUpdateInput>}> = (props) => {
+          const {configId,entryName,data} = props ?? {};
+
+          return  patchSavedWireguardListener(configId,entryName,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PatchSavedWireguardListenerMutationResult = NonNullable<Awaited<ReturnType<typeof patchSavedWireguardListener>>>
+    export type PatchSavedWireguardListenerMutationBody = BodyType<WireguardUpdateInput>
+    export type PatchSavedWireguardListenerMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Patch Saved Wireguard Listener
+ */
+export const usePatchSavedWireguardListener = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof patchSavedWireguardListener>>, TError,{configId: string;entryName: string;data: BodyType<WireguardUpdateInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof patchSavedWireguardListener>>,
+        TError,
+        {configId: string;entryName: string;data: BodyType<WireguardUpdateInput>},
+        TContext
+      > => {
+      return useMutation(getPatchSavedWireguardListenerMutationOptions(options), queryClient);
+    }
+
+export const getListBlazecoreWireguardPeersUrl = (configId: string,
+    entryName: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/wireguard-listeners/${entryName}/peers`
+}
+
+/**
+ * @summary List Blazecore Wireguard Peers
+ */
+export const listBlazecoreWireguardPeers = async (configId: string,
+    entryName: string, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getListBlazecoreWireguardPeersUrl(configId,entryName),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListBlazecoreWireguardPeersQueryKey = (configId: string,
+    entryName: string,) => {
+    return [
+    `/api/core-configurations/blazecore/${configId}/wireguard-listeners/${entryName}/peers`
+    ] as const;
+    }
+
+
+export const getListBlazecoreWireguardPeersQueryOptions = <TData = Awaited<ReturnType<typeof listBlazecoreWireguardPeers>>, TError = ErrorType<HTTPValidationError>>(configId: string,
+    entryName: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreWireguardPeers>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListBlazecoreWireguardPeersQueryKey(configId,entryName);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listBlazecoreWireguardPeers>>> = ({ signal }) => listBlazecoreWireguardPeers(configId,entryName, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: configId !== null && configId !== undefined && entryName !== null && entryName !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreWireguardPeers>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListBlazecoreWireguardPeersQueryResult = NonNullable<Awaited<ReturnType<typeof listBlazecoreWireguardPeers>>>
+export type ListBlazecoreWireguardPeersQueryError = ErrorType<HTTPValidationError>
+
+
+export function useListBlazecoreWireguardPeers<TData = Awaited<ReturnType<typeof listBlazecoreWireguardPeers>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string,
+    entryName: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreWireguardPeers>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listBlazecoreWireguardPeers>>,
+          TError,
+          Awaited<ReturnType<typeof listBlazecoreWireguardPeers>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListBlazecoreWireguardPeers<TData = Awaited<ReturnType<typeof listBlazecoreWireguardPeers>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string,
+    entryName: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreWireguardPeers>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listBlazecoreWireguardPeers>>,
+          TError,
+          Awaited<ReturnType<typeof listBlazecoreWireguardPeers>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListBlazecoreWireguardPeers<TData = Awaited<ReturnType<typeof listBlazecoreWireguardPeers>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string,
+    entryName: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreWireguardPeers>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary List Blazecore Wireguard Peers
+ */
+
+export function useListBlazecoreWireguardPeers<TData = Awaited<ReturnType<typeof listBlazecoreWireguardPeers>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string,
+    entryName: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listBlazecoreWireguardPeers>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListBlazecoreWireguardPeersQueryOptions(configId,entryName,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateBlazecoreWireguardPeerUrl = (configId: string,
+    entryName: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/wireguard-listeners/${entryName}/peers`
+}
+
+/**
+ * @summary Create Blazecore Wireguard Peer
+ */
+export const createBlazecoreWireguardPeer = async (configId: string,
+    entryName: string,
+    wireguardPeerAddInput: WireguardPeerAddInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getCreateBlazecoreWireguardPeerUrl(configId,entryName),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(wireguardPeerAddInput)
+  }
+);}
+
+
+
+
+
+export const getCreateBlazecoreWireguardPeerMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createBlazecoreWireguardPeer>>, TError,{configId: string;entryName: string;data: BodyType<WireguardPeerAddInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof createBlazecoreWireguardPeer>>, TError,{configId: string;entryName: string;data: BodyType<WireguardPeerAddInput>}, TContext> => {
+
+const mutationKey = ['createBlazecoreWireguardPeer'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createBlazecoreWireguardPeer>>, {configId: string;entryName: string;data: BodyType<WireguardPeerAddInput>}> = (props) => {
+          const {configId,entryName,data} = props ?? {};
+
+          return  createBlazecoreWireguardPeer(configId,entryName,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateBlazecoreWireguardPeerMutationResult = NonNullable<Awaited<ReturnType<typeof createBlazecoreWireguardPeer>>>
+    export type CreateBlazecoreWireguardPeerMutationBody = BodyType<WireguardPeerAddInput>
+    export type CreateBlazecoreWireguardPeerMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Create Blazecore Wireguard Peer
+ */
+export const useCreateBlazecoreWireguardPeer = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createBlazecoreWireguardPeer>>, TError,{configId: string;entryName: string;data: BodyType<WireguardPeerAddInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createBlazecoreWireguardPeer>>,
+        TError,
+        {configId: string;entryName: string;data: BodyType<WireguardPeerAddInput>},
+        TContext
+      > => {
+      return useMutation(getCreateBlazecoreWireguardPeerMutationOptions(options), queryClient);
+    }
+
+export const getRemoveBlazecoreWireguardPeerUrl = (configId: string,
+    entryName: string,
+    index: number,
+    params: RemoveBlazecoreWireguardPeerParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/core-configurations/blazecore/${configId}/wireguard-listeners/${entryName}/peers/${index}?${stringifiedParams}` : `/api/core-configurations/blazecore/${configId}/wireguard-listeners/${entryName}/peers/${index}`
+}
+
+/**
+ * @summary Remove Blazecore Wireguard Peer
+ */
+export const removeBlazecoreWireguardPeer = async (configId: string,
+    entryName: string,
+    index: number,
+    params: RemoveBlazecoreWireguardPeerParams, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getRemoveBlazecoreWireguardPeerUrl(configId,entryName,index,params),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getRemoveBlazecoreWireguardPeerMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeBlazecoreWireguardPeer>>, TError,{configId: string;entryName: string;index: number;params: RemoveBlazecoreWireguardPeerParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof removeBlazecoreWireguardPeer>>, TError,{configId: string;entryName: string;index: number;params: RemoveBlazecoreWireguardPeerParams}, TContext> => {
+
+const mutationKey = ['removeBlazecoreWireguardPeer'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeBlazecoreWireguardPeer>>, {configId: string;entryName: string;index: number;params: RemoveBlazecoreWireguardPeerParams}> = (props) => {
+          const {configId,entryName,index,params} = props ?? {};
+
+          return  removeBlazecoreWireguardPeer(configId,entryName,index,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RemoveBlazecoreWireguardPeerMutationResult = NonNullable<Awaited<ReturnType<typeof removeBlazecoreWireguardPeer>>>
+
+    export type RemoveBlazecoreWireguardPeerMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Remove Blazecore Wireguard Peer
+ */
+export const useRemoveBlazecoreWireguardPeer = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeBlazecoreWireguardPeer>>, TError,{configId: string;entryName: string;index: number;params: RemoveBlazecoreWireguardPeerParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof removeBlazecoreWireguardPeer>>,
+        TError,
+        {configId: string;entryName: string;index: number;params: RemoveBlazecoreWireguardPeerParams},
+        TContext
+      > => {
+      return useMutation(getRemoveBlazecoreWireguardPeerMutationOptions(options), queryClient);
+    }
+
+export const getUpdateBlazecoreWireguardPeerUrl = (configId: string,
+    entryName: string,
+    index: number,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/wireguard-listeners/${entryName}/peers/${index}`
+}
+
+/**
+ * @summary Update Blazecore Wireguard Peer
+ */
+export const updateBlazecoreWireguardPeer = async (configId: string,
+    entryName: string,
+    index: number,
+    wireguardPeerEditInput: WireguardPeerEditInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getUpdateBlazecoreWireguardPeerUrl(configId,entryName,index),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(wireguardPeerEditInput)
+  }
+);}
+
+
+
+
+
+export const getUpdateBlazecoreWireguardPeerMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateBlazecoreWireguardPeer>>, TError,{configId: string;entryName: string;index: number;data: BodyType<WireguardPeerEditInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateBlazecoreWireguardPeer>>, TError,{configId: string;entryName: string;index: number;data: BodyType<WireguardPeerEditInput>}, TContext> => {
+
+const mutationKey = ['updateBlazecoreWireguardPeer'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateBlazecoreWireguardPeer>>, {configId: string;entryName: string;index: number;data: BodyType<WireguardPeerEditInput>}> = (props) => {
+          const {configId,entryName,index,data} = props ?? {};
+
+          return  updateBlazecoreWireguardPeer(configId,entryName,index,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateBlazecoreWireguardPeerMutationResult = NonNullable<Awaited<ReturnType<typeof updateBlazecoreWireguardPeer>>>
+    export type UpdateBlazecoreWireguardPeerMutationBody = BodyType<WireguardPeerEditInput>
+    export type UpdateBlazecoreWireguardPeerMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Update Blazecore Wireguard Peer
+ */
+export const useUpdateBlazecoreWireguardPeer = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateBlazecoreWireguardPeer>>, TError,{configId: string;entryName: string;index: number;data: BodyType<WireguardPeerEditInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateBlazecoreWireguardPeer>>,
+        TError,
+        {configId: string;entryName: string;index: number;data: BodyType<WireguardPeerEditInput>},
+        TContext
+      > => {
+      return useMutation(getUpdateBlazecoreWireguardPeerMutationOptions(options), queryClient);
+    }
+
+export const getListSavedManagedXhttpUrl = (configId: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/xhttp-listeners`
+}
+
+/**
+ * @summary List Saved Managed Xhttp
+ */
+export const listSavedManagedXhttp = async (configId: string, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getListSavedManagedXhttpUrl(configId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListSavedManagedXhttpQueryKey = (configId: string,) => {
+    return [
+    `/api/core-configurations/blazecore/${configId}/xhttp-listeners`
+    ] as const;
+    }
+
+
+export const getListSavedManagedXhttpQueryOptions = <TData = Awaited<ReturnType<typeof listSavedManagedXhttp>>, TError = ErrorType<HTTPValidationError>>(configId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSavedManagedXhttp>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListSavedManagedXhttpQueryKey(configId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listSavedManagedXhttp>>> = ({ signal }) => listSavedManagedXhttp(configId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: configId !== null && configId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listSavedManagedXhttp>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListSavedManagedXhttpQueryResult = NonNullable<Awaited<ReturnType<typeof listSavedManagedXhttp>>>
+export type ListSavedManagedXhttpQueryError = ErrorType<HTTPValidationError>
+
+
+export function useListSavedManagedXhttp<TData = Awaited<ReturnType<typeof listSavedManagedXhttp>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSavedManagedXhttp>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listSavedManagedXhttp>>,
+          TError,
+          Awaited<ReturnType<typeof listSavedManagedXhttp>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListSavedManagedXhttp<TData = Awaited<ReturnType<typeof listSavedManagedXhttp>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSavedManagedXhttp>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listSavedManagedXhttp>>,
+          TError,
+          Awaited<ReturnType<typeof listSavedManagedXhttp>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListSavedManagedXhttp<TData = Awaited<ReturnType<typeof listSavedManagedXhttp>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSavedManagedXhttp>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary List Saved Managed Xhttp
+ */
+
+export function useListSavedManagedXhttp<TData = Awaited<ReturnType<typeof listSavedManagedXhttp>>, TError = ErrorType<HTTPValidationError>>(
+ configId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSavedManagedXhttp>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListSavedManagedXhttpQueryOptions(configId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateSavedManagedXhttpUrl = (configId: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/xhttp-listeners`
+}
+
+/**
+ * @summary Create Saved Managed Xhttp
+ */
+export const createSavedManagedXhttp = async (configId: string,
+    newManagedXhttpInput: NewManagedXhttpInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getCreateSavedManagedXhttpUrl(configId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(newManagedXhttpInput)
+  }
+);}
+
+
+
+
+
+export const getCreateSavedManagedXhttpMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createSavedManagedXhttp>>, TError,{configId: string;data: BodyType<NewManagedXhttpInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof createSavedManagedXhttp>>, TError,{configId: string;data: BodyType<NewManagedXhttpInput>}, TContext> => {
+
+const mutationKey = ['createSavedManagedXhttp'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createSavedManagedXhttp>>, {configId: string;data: BodyType<NewManagedXhttpInput>}> = (props) => {
+          const {configId,data} = props ?? {};
+
+          return  createSavedManagedXhttp(configId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateSavedManagedXhttpMutationResult = NonNullable<Awaited<ReturnType<typeof createSavedManagedXhttp>>>
+    export type CreateSavedManagedXhttpMutationBody = BodyType<NewManagedXhttpInput>
+    export type CreateSavedManagedXhttpMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Create Saved Managed Xhttp
+ */
+export const useCreateSavedManagedXhttp = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createSavedManagedXhttp>>, TError,{configId: string;data: BodyType<NewManagedXhttpInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createSavedManagedXhttp>>,
+        TError,
+        {configId: string;data: BodyType<NewManagedXhttpInput>},
+        TContext
+      > => {
+      return useMutation(getCreateSavedManagedXhttpMutationOptions(options), queryClient);
+    }
+
+export const getPatchSavedManagedXhttpUrl = (configId: string,
+    entryName: string,) => {
+
+
+
+
+  return `/api/core-configurations/blazecore/${configId}/xhttp-listeners/${entryName}`
+}
+
+/**
+ * @summary Patch Saved Managed Xhttp
+ */
+export const patchSavedManagedXhttp = async (configId: string,
+    entryName: string,
+    updateManagedXhttpInput: UpdateManagedXhttpInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getPatchSavedManagedXhttpUrl(configId,entryName),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(updateManagedXhttpInput)
+  }
+);}
+
+
+
+
+
+export const getPatchSavedManagedXhttpMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof patchSavedManagedXhttp>>, TError,{configId: string;entryName: string;data: BodyType<UpdateManagedXhttpInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof patchSavedManagedXhttp>>, TError,{configId: string;entryName: string;data: BodyType<UpdateManagedXhttpInput>}, TContext> => {
+
+const mutationKey = ['patchSavedManagedXhttp'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof patchSavedManagedXhttp>>, {configId: string;entryName: string;data: BodyType<UpdateManagedXhttpInput>}> = (props) => {
+          const {configId,entryName,data} = props ?? {};
+
+          return  patchSavedManagedXhttp(configId,entryName,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PatchSavedManagedXhttpMutationResult = NonNullable<Awaited<ReturnType<typeof patchSavedManagedXhttp>>>
+    export type PatchSavedManagedXhttpMutationBody = BodyType<UpdateManagedXhttpInput>
+    export type PatchSavedManagedXhttpMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Patch Saved Managed Xhttp
+ */
+export const usePatchSavedManagedXhttp = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof patchSavedManagedXhttp>>, TError,{configId: string;entryName: string;data: BodyType<UpdateManagedXhttpInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof patchSavedManagedXhttp>>,
+        TError,
+        {configId: string;entryName: string;data: BodyType<UpdateManagedXhttpInput>},
+        TContext
+      > => {
+      return useMutation(getPatchSavedManagedXhttpMutationOptions(options), queryClient);
     }
 
 export const getListPresetsUrl = () => {
@@ -8960,6 +18131,223 @@ export const useBindPreset = <TError = ErrorType<HTTPValidationError>,
       return useMutation(getBindPresetMutationOptions(options), queryClient);
     }
 
+export const getPreviewPresetBindingUrl = () => {
+
+
+
+
+  return `/api/core-presets/bindings/preview`
+}
+
+/**
+ * @summary Preview Preset Binding
+ */
+export const previewPresetBinding = async (bindingInput: BindingInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getPreviewPresetBindingUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(bindingInput)
+  }
+);}
+
+
+
+
+
+export const getPreviewPresetBindingMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewPresetBinding>>, TError,{data: BodyType<BindingInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof previewPresetBinding>>, TError,{data: BodyType<BindingInput>}, TContext> => {
+
+const mutationKey = ['previewPresetBinding'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof previewPresetBinding>>, {data: BodyType<BindingInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  previewPresetBinding(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PreviewPresetBindingMutationResult = NonNullable<Awaited<ReturnType<typeof previewPresetBinding>>>
+    export type PreviewPresetBindingMutationBody = BodyType<BindingInput>
+    export type PreviewPresetBindingMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Preview Preset Binding
+ */
+export const usePreviewPresetBinding = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewPresetBinding>>, TError,{data: BodyType<BindingInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof previewPresetBinding>>,
+        TError,
+        {data: BodyType<BindingInput>},
+        TContext
+      > => {
+      return useMutation(getPreviewPresetBindingMutationOptions(options), queryClient);
+    }
+
+export const getUnbindRealityToManualUrl = () => {
+
+
+
+
+  return `/api/core-presets/bindings/reality/manual`
+}
+
+/**
+ * Remove a managed REALITY reference only with a valid replacement key.
+ *
+ * Active Node assignments remain fenced; the previously configured secret
+ * is never returned or decrypted for manual editing.
+ * @summary Unbind Reality To Manual
+ */
+export const unbindRealityToManual = async (realityManualInput: RealityManualInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getUnbindRealityToManualUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(realityManualInput)
+  }
+);}
+
+
+
+
+
+export const getUnbindRealityToManualMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof unbindRealityToManual>>, TError,{data: BodyType<RealityManualInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof unbindRealityToManual>>, TError,{data: BodyType<RealityManualInput>}, TContext> => {
+
+const mutationKey = ['unbindRealityToManual'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof unbindRealityToManual>>, {data: BodyType<RealityManualInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  unbindRealityToManual(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UnbindRealityToManualMutationResult = NonNullable<Awaited<ReturnType<typeof unbindRealityToManual>>>
+    export type UnbindRealityToManualMutationBody = BodyType<RealityManualInput>
+    export type UnbindRealityToManualMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Unbind Reality To Manual
+ */
+export const useUnbindRealityToManual = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof unbindRealityToManual>>, TError,{data: BodyType<RealityManualInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof unbindRealityToManual>>,
+        TError,
+        {data: BodyType<RealityManualInput>},
+        TContext
+      > => {
+      return useMutation(getUnbindRealityToManualMutationOptions(options), queryClient);
+    }
+
+export const getCreateXrayReusableProjectionUrl = () => {
+
+
+
+
+  return `/api/core-presets/from-reusable`
+}
+
+/**
+ * @summary Create Xray Reusable Projection
+ */
+export const createXrayReusableProjection = async (reusableProjectionInput: ReusableProjectionInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getCreateXrayReusableProjectionUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(reusableProjectionInput)
+  }
+);}
+
+
+
+
+
+export const getCreateXrayReusableProjectionMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createXrayReusableProjection>>, TError,{data: BodyType<ReusableProjectionInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof createXrayReusableProjection>>, TError,{data: BodyType<ReusableProjectionInput>}, TContext> => {
+
+const mutationKey = ['createXrayReusableProjection'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createXrayReusableProjection>>, {data: BodyType<ReusableProjectionInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  createXrayReusableProjection(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateXrayReusableProjectionMutationResult = NonNullable<Awaited<ReturnType<typeof createXrayReusableProjection>>>
+    export type CreateXrayReusableProjectionMutationBody = BodyType<ReusableProjectionInput>
+    export type CreateXrayReusableProjectionMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Create Xray Reusable Projection
+ */
+export const useCreateXrayReusableProjection = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createXrayReusableProjection>>, TError,{data: BodyType<ReusableProjectionInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createXrayReusableProjection>>,
+        TError,
+        {data: BodyType<ReusableProjectionInput>},
+        TContext
+      > => {
+      return useMutation(getCreateXrayReusableProjectionMutationOptions(options), queryClient);
+    }
+
 export const getCoreTargetsUrl = () => {
 
 
@@ -9202,6 +18590,79 @@ export const useReplacePreset = <TError = ErrorType<HTTPValidationError>,
         TContext
       > => {
       return useMutation(getReplacePresetMutationOptions(options), queryClient);
+    }
+
+export const getRenamePresetUrl = (presetId: string,) => {
+
+
+
+
+  return `/api/core-presets/${presetId}/name`
+}
+
+/**
+ * Rename only metadata; never decrypt or rotate the vault secret or mutate assigned Cores.
+ * @summary Rename Preset
+ */
+export const renamePreset = async (presetId: string,
+    presetRenameInput: PresetRenameInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getRenamePresetUrl(presetId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(presetRenameInput)
+  }
+);}
+
+
+
+
+
+export const getRenamePresetMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof renamePreset>>, TError,{presetId: string;data: BodyType<PresetRenameInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof renamePreset>>, TError,{presetId: string;data: BodyType<PresetRenameInput>}, TContext> => {
+
+const mutationKey = ['renamePreset'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof renamePreset>>, {presetId: string;data: BodyType<PresetRenameInput>}> = (props) => {
+          const {presetId,data} = props ?? {};
+
+          return  renamePreset(presetId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RenamePresetMutationResult = NonNullable<Awaited<ReturnType<typeof renamePreset>>>
+    export type RenamePresetMutationBody = BodyType<PresetRenameInput>
+    export type RenamePresetMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Rename Preset
+ */
+export const useRenamePreset = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof renamePreset>>, TError,{presetId: string;data: BodyType<PresetRenameInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof renamePreset>>,
+        TError,
+        {presetId: string;data: BodyType<PresetRenameInput>},
+        TContext
+      > => {
+      return useMutation(getRenamePresetMutationOptions(options), queryClient);
     }
 
 export const getScanRealityTargetUrl = () => {
@@ -9543,6 +19004,284 @@ export const useModifyCoreConfig = <TError = ErrorType<Unauthorized | Forbidden 
       return useMutation(getModifyCoreConfigMutationOptions(options), queryClient);
     }
 
+export const getApplySavedCoreToAssignedNodesUrl = (coreId: number,) => {
+
+
+
+
+  return `/api/core/${coreId}/apply`
+}
+
+/**
+ * Queue a saved public Core snapshot; a restart-only command reuses the old one.
+ * @summary Apply Saved Core To Assigned Nodes
+ */
+export const applySavedCoreToAssignedNodes = async (coreId: number, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getApplySavedCoreToAssignedNodesUrl(coreId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getApplySavedCoreToAssignedNodesMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof applySavedCoreToAssignedNodes>>, TError,{coreId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof applySavedCoreToAssignedNodes>>, TError,{coreId: number}, TContext> => {
+
+const mutationKey = ['applySavedCoreToAssignedNodes'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof applySavedCoreToAssignedNodes>>, {coreId: number}> = (props) => {
+          const {coreId} = props ?? {};
+
+          return  applySavedCoreToAssignedNodes(coreId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ApplySavedCoreToAssignedNodesMutationResult = NonNullable<Awaited<ReturnType<typeof applySavedCoreToAssignedNodes>>>
+
+    export type ApplySavedCoreToAssignedNodesMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+    /**
+ * @summary Apply Saved Core To Assigned Nodes
+ */
+export const useApplySavedCoreToAssignedNodes = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof applySavedCoreToAssignedNodes>>, TError,{coreId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof applySavedCoreToAssignedNodes>>,
+        TError,
+        {coreId: number},
+        TContext
+      > => {
+      return useMutation(getApplySavedCoreToAssignedNodesMutationOptions(options), queryClient);
+    }
+
+export const getApplyAssignedRevisionUrl = (coreId: number,
+    nodeUuid: string,
+    params: ApplyAssignedRevisionParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/core/${coreId}/assignments/${nodeUuid}/apply?${stringifiedParams}` : `/api/core/${coreId}/assignments/${nodeUuid}/apply`
+}
+
+/**
+ * @summary Apply Assigned Revision
+ */
+export const applyAssignedRevision = async (coreId: number,
+    nodeUuid: string,
+    params: ApplyAssignedRevisionParams, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getApplyAssignedRevisionUrl(coreId,nodeUuid,params),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getApplyAssignedRevisionMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof applyAssignedRevision>>, TError,{coreId: number;nodeUuid: string;params: ApplyAssignedRevisionParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof applyAssignedRevision>>, TError,{coreId: number;nodeUuid: string;params: ApplyAssignedRevisionParams}, TContext> => {
+
+const mutationKey = ['applyAssignedRevision'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof applyAssignedRevision>>, {coreId: number;nodeUuid: string;params: ApplyAssignedRevisionParams}> = (props) => {
+          const {coreId,nodeUuid,params} = props ?? {};
+
+          return  applyAssignedRevision(coreId,nodeUuid,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ApplyAssignedRevisionMutationResult = NonNullable<Awaited<ReturnType<typeof applyAssignedRevision>>>
+
+    export type ApplyAssignedRevisionMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+    /**
+ * @summary Apply Assigned Revision
+ */
+export const useApplyAssignedRevision = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof applyAssignedRevision>>, TError,{coreId: number;nodeUuid: string;params: ApplyAssignedRevisionParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof applyAssignedRevision>>,
+        TError,
+        {coreId: number;nodeUuid: string;params: ApplyAssignedRevisionParams},
+        TContext
+      > => {
+      return useMutation(getApplyAssignedRevisionMutationOptions(options), queryClient);
+    }
+
+export const getTargetedXrayReceiptUrl = (coreId: number,
+    nodeUuid: string,
+    params: TargetedXrayReceiptParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/core/${coreId}/assignments/${nodeUuid}/apply/receipt?${stringifiedParams}` : `/api/core/${coreId}/assignments/${nodeUuid}/apply/receipt`
+}
+
+/**
+ * @summary Targeted Xray Receipt
+ */
+export const targetedXrayReceipt = async (coreId: number,
+    nodeUuid: string,
+    params: TargetedXrayReceiptParams, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getTargetedXrayReceiptUrl(coreId,nodeUuid,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getTargetedXrayReceiptQueryKey = (coreId: number,
+    nodeUuid: string,
+    params?: TargetedXrayReceiptParams,) => {
+    return [
+    `/api/core/${coreId}/assignments/${nodeUuid}/apply/receipt`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getTargetedXrayReceiptQueryOptions = <TData = Awaited<ReturnType<typeof targetedXrayReceipt>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(coreId: number,
+    nodeUuid: string,
+    params: TargetedXrayReceiptParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof targetedXrayReceipt>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getTargetedXrayReceiptQueryKey(coreId,nodeUuid,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof targetedXrayReceipt>>> = ({ signal }) => targetedXrayReceipt(coreId,nodeUuid,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: coreId !== null && coreId !== undefined && nodeUuid !== null && nodeUuid !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof targetedXrayReceipt>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type TargetedXrayReceiptQueryResult = NonNullable<Awaited<ReturnType<typeof targetedXrayReceipt>>>
+export type TargetedXrayReceiptQueryError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+
+export function useTargetedXrayReceipt<TData = Awaited<ReturnType<typeof targetedXrayReceipt>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ coreId: number,
+    nodeUuid: string,
+    params: TargetedXrayReceiptParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof targetedXrayReceipt>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof targetedXrayReceipt>>,
+          TError,
+          Awaited<ReturnType<typeof targetedXrayReceipt>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useTargetedXrayReceipt<TData = Awaited<ReturnType<typeof targetedXrayReceipt>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ coreId: number,
+    nodeUuid: string,
+    params: TargetedXrayReceiptParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof targetedXrayReceipt>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof targetedXrayReceipt>>,
+          TError,
+          Awaited<ReturnType<typeof targetedXrayReceipt>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useTargetedXrayReceipt<TData = Awaited<ReturnType<typeof targetedXrayReceipt>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ coreId: number,
+    nodeUuid: string,
+    params: TargetedXrayReceiptParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof targetedXrayReceipt>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Targeted Xray Receipt
+ */
+
+export function useTargetedXrayReceipt<TData = Awaited<ReturnType<typeof targetedXrayReceipt>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ coreId: number,
+    nodeUuid: string,
+    params: TargetedXrayReceiptParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof targetedXrayReceipt>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getTargetedXrayReceiptQueryOptions(coreId,nodeUuid,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export const getRestartCoreUrl = (coreId: number,) => {
 
 
@@ -9732,6 +19471,507 @@ export function useGetAllCores<TData = Awaited<ReturnType<typeof getAllCores>>, 
 
 
 
+export const getListArchivedConfigsUrl = (params?: ListArchivedConfigsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/cores/archive?${stringifiedParams}` : `/api/cores/archive`
+}
+
+/**
+ * @summary List Archived Configs
+ */
+export const listArchivedConfigs = async (params?: ListArchivedConfigsParams, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getListArchivedConfigsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListArchivedConfigsQueryKey = (params?: ListArchivedConfigsParams,) => {
+    return [
+    `/api/cores/archive`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListArchivedConfigsQueryOptions = <TData = Awaited<ReturnType<typeof listArchivedConfigs>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(params?: ListArchivedConfigsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listArchivedConfigs>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListArchivedConfigsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listArchivedConfigs>>> = ({ signal }) => listArchivedConfigs(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listArchivedConfigs>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListArchivedConfigsQueryResult = NonNullable<Awaited<ReturnType<typeof listArchivedConfigs>>>
+export type ListArchivedConfigsQueryError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+
+export function useListArchivedConfigs<TData = Awaited<ReturnType<typeof listArchivedConfigs>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ params: undefined |  ListArchivedConfigsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listArchivedConfigs>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listArchivedConfigs>>,
+          TError,
+          Awaited<ReturnType<typeof listArchivedConfigs>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListArchivedConfigs<TData = Awaited<ReturnType<typeof listArchivedConfigs>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ params?: ListArchivedConfigsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listArchivedConfigs>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listArchivedConfigs>>,
+          TError,
+          Awaited<ReturnType<typeof listArchivedConfigs>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListArchivedConfigs<TData = Awaited<ReturnType<typeof listArchivedConfigs>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ params?: ListArchivedConfigsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listArchivedConfigs>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary List Archived Configs
+ */
+
+export function useListArchivedConfigs<TData = Awaited<ReturnType<typeof listArchivedConfigs>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ params?: ListArchivedConfigsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listArchivedConfigs>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListArchivedConfigsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCheckArchiveUrl = (engine: 'xray' | 'blazecore',
+    identifier: string,) => {
+
+
+
+
+  return `/api/cores/archive/${engine}/${identifier}`
+}
+
+/**
+ * @summary Check Archive
+ */
+export const checkArchive = async (engine: 'xray' | 'blazecore',
+    identifier: string, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getCheckArchiveUrl(engine,identifier),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getCheckArchiveQueryKey = (engine: 'xray' | 'blazecore',
+    identifier: string,) => {
+    return [
+    `/api/cores/archive/${engine}/${identifier}`
+    ] as const;
+    }
+
+
+export const getCheckArchiveQueryOptions = <TData = Awaited<ReturnType<typeof checkArchive>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(engine: 'xray' | 'blazecore',
+    identifier: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof checkArchive>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getCheckArchiveQueryKey(engine,identifier);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof checkArchive>>> = ({ signal }) => checkArchive(engine,identifier, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: engine !== null && engine !== undefined && identifier !== null && identifier !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof checkArchive>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type CheckArchiveQueryResult = NonNullable<Awaited<ReturnType<typeof checkArchive>>>
+export type CheckArchiveQueryError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+
+export function useCheckArchive<TData = Awaited<ReturnType<typeof checkArchive>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ engine: 'xray' | 'blazecore',
+    identifier: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof checkArchive>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof checkArchive>>,
+          TError,
+          Awaited<ReturnType<typeof checkArchive>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useCheckArchive<TData = Awaited<ReturnType<typeof checkArchive>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ engine: 'xray' | 'blazecore',
+    identifier: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof checkArchive>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof checkArchive>>,
+          TError,
+          Awaited<ReturnType<typeof checkArchive>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useCheckArchive<TData = Awaited<ReturnType<typeof checkArchive>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ engine: 'xray' | 'blazecore',
+    identifier: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof checkArchive>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Check Archive
+ */
+
+export function useCheckArchive<TData = Awaited<ReturnType<typeof checkArchive>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ engine: 'xray' | 'blazecore',
+    identifier: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof checkArchive>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getCheckArchiveQueryOptions(engine,identifier,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getSetArchiveUrl = (engine: 'xray' | 'blazecore',
+    identifier: string,) => {
+
+
+
+
+  return `/api/cores/archive/${engine}/${identifier}`
+}
+
+/**
+ * @summary Set Archive
+ */
+export const setArchive = async (engine: 'xray' | 'blazecore',
+    identifier: string,
+    catalogArchiveChange: CatalogArchiveChange, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getSetArchiveUrl(engine,identifier),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(catalogArchiveChange)
+  }
+);}
+
+
+
+
+
+export const getSetArchiveMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setArchive>>, TError,{engine: 'xray' | 'blazecore';identifier: string;data: BodyType<CatalogArchiveChange>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof setArchive>>, TError,{engine: 'xray' | 'blazecore';identifier: string;data: BodyType<CatalogArchiveChange>}, TContext> => {
+
+const mutationKey = ['setArchive'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setArchive>>, {engine: 'xray' | 'blazecore';identifier: string;data: BodyType<CatalogArchiveChange>}> = (props) => {
+          const {engine,identifier,data} = props ?? {};
+
+          return  setArchive(engine,identifier,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetArchiveMutationResult = NonNullable<Awaited<ReturnType<typeof setArchive>>>
+    export type SetArchiveMutationBody = BodyType<CatalogArchiveChange>
+    export type SetArchiveMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+    /**
+ * @summary Set Archive
+ */
+export const useSetArchive = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setArchive>>, TError,{engine: 'xray' | 'blazecore';identifier: string;data: BodyType<CatalogArchiveChange>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof setArchive>>,
+        TError,
+        {engine: 'xray' | 'blazecore';identifier: string;data: BodyType<CatalogArchiveChange>},
+        TContext
+      > => {
+      return useMutation(getSetArchiveMutationOptions(options), queryClient);
+    }
+
+export const getViewArchivedConfigUrl = (engine: 'xray' | 'blazecore',
+    identifier: string,) => {
+
+
+
+
+  return `/api/cores/archive/${engine}/${identifier}/document`
+}
+
+/**
+ * @summary View Archived Config
+ */
+export const viewArchivedConfig = async (engine: 'xray' | 'blazecore',
+    identifier: string, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getViewArchivedConfigUrl(engine,identifier),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getViewArchivedConfigQueryKey = (engine: 'xray' | 'blazecore',
+    identifier: string,) => {
+    return [
+    `/api/cores/archive/${engine}/${identifier}/document`
+    ] as const;
+    }
+
+
+export const getViewArchivedConfigQueryOptions = <TData = Awaited<ReturnType<typeof viewArchivedConfig>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(engine: 'xray' | 'blazecore',
+    identifier: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof viewArchivedConfig>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getViewArchivedConfigQueryKey(engine,identifier);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof viewArchivedConfig>>> = ({ signal }) => viewArchivedConfig(engine,identifier, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: engine !== null && engine !== undefined && identifier !== null && identifier !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof viewArchivedConfig>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ViewArchivedConfigQueryResult = NonNullable<Awaited<ReturnType<typeof viewArchivedConfig>>>
+export type ViewArchivedConfigQueryError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+
+export function useViewArchivedConfig<TData = Awaited<ReturnType<typeof viewArchivedConfig>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ engine: 'xray' | 'blazecore',
+    identifier: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof viewArchivedConfig>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof viewArchivedConfig>>,
+          TError,
+          Awaited<ReturnType<typeof viewArchivedConfig>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useViewArchivedConfig<TData = Awaited<ReturnType<typeof viewArchivedConfig>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ engine: 'xray' | 'blazecore',
+    identifier: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof viewArchivedConfig>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof viewArchivedConfig>>,
+          TError,
+          Awaited<ReturnType<typeof viewArchivedConfig>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useViewArchivedConfig<TData = Awaited<ReturnType<typeof viewArchivedConfig>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ engine: 'xray' | 'blazecore',
+    identifier: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof viewArchivedConfig>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary View Archived Config
+ */
+
+export function useViewArchivedConfig<TData = Awaited<ReturnType<typeof viewArchivedConfig>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ engine: 'xray' | 'blazecore',
+    identifier: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof viewArchivedConfig>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getViewArchivedConfigQueryOptions(engine,identifier,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCoreAssignmentSummaryUrl = () => {
+
+
+
+
+  return `/api/cores/assignment-summary`
+}
+
+/**
+ * @summary Core Assignment Summary
+ */
+export const coreAssignmentSummary = async ( options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getCoreAssignmentSummaryUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getCoreAssignmentSummaryQueryKey = () => {
+    return [
+    `/api/cores/assignment-summary`
+    ] as const;
+    }
+
+
+export const getCoreAssignmentSummaryQueryOptions = <TData = Awaited<ReturnType<typeof coreAssignmentSummary>>, TError = ErrorType<Unauthorized | Forbidden>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof coreAssignmentSummary>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getCoreAssignmentSummaryQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof coreAssignmentSummary>>> = ({ signal }) => coreAssignmentSummary({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof coreAssignmentSummary>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type CoreAssignmentSummaryQueryResult = NonNullable<Awaited<ReturnType<typeof coreAssignmentSummary>>>
+export type CoreAssignmentSummaryQueryError = ErrorType<Unauthorized | Forbidden>
+
+
+export function useCoreAssignmentSummary<TData = Awaited<ReturnType<typeof coreAssignmentSummary>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof coreAssignmentSummary>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof coreAssignmentSummary>>,
+          TError,
+          Awaited<ReturnType<typeof coreAssignmentSummary>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useCoreAssignmentSummary<TData = Awaited<ReturnType<typeof coreAssignmentSummary>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof coreAssignmentSummary>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof coreAssignmentSummary>>,
+          TError,
+          Awaited<ReturnType<typeof coreAssignmentSummary>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useCoreAssignmentSummary<TData = Awaited<ReturnType<typeof coreAssignmentSummary>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof coreAssignmentSummary>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Core Assignment Summary
+ */
+
+export function useCoreAssignmentSummary<TData = Awaited<ReturnType<typeof coreAssignmentSummary>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof coreAssignmentSummary>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getCoreAssignmentSummaryQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export const getBulkDeleteCoresUrl = () => {
 
 
@@ -9804,6 +20044,709 @@ export const useBulkDeleteCores = <TError = ErrorType<HTTPException | Unauthoriz
       return useMutation(getBulkDeleteCoresMutationOptions(options), queryClient);
     }
 
+export const getEditorVersionsUrl = (engine: 'xray' | 'blazecore',
+    identifier: string,) => {
+
+
+
+
+  return `/api/cores/history/${engine}/${identifier}`
+}
+
+/**
+ * @summary Editor Versions
+ */
+export const editorVersions = async (engine: 'xray' | 'blazecore',
+    identifier: string, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getEditorVersionsUrl(engine,identifier),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getEditorVersionsQueryKey = (engine: 'xray' | 'blazecore',
+    identifier: string,) => {
+    return [
+    `/api/cores/history/${engine}/${identifier}`
+    ] as const;
+    }
+
+
+export const getEditorVersionsQueryOptions = <TData = Awaited<ReturnType<typeof editorVersions>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(engine: 'xray' | 'blazecore',
+    identifier: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof editorVersions>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getEditorVersionsQueryKey(engine,identifier);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof editorVersions>>> = ({ signal }) => editorVersions(engine,identifier, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: engine !== null && engine !== undefined && identifier !== null && identifier !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof editorVersions>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type EditorVersionsQueryResult = NonNullable<Awaited<ReturnType<typeof editorVersions>>>
+export type EditorVersionsQueryError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+
+export function useEditorVersions<TData = Awaited<ReturnType<typeof editorVersions>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ engine: 'xray' | 'blazecore',
+    identifier: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof editorVersions>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof editorVersions>>,
+          TError,
+          Awaited<ReturnType<typeof editorVersions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useEditorVersions<TData = Awaited<ReturnType<typeof editorVersions>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ engine: 'xray' | 'blazecore',
+    identifier: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof editorVersions>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof editorVersions>>,
+          TError,
+          Awaited<ReturnType<typeof editorVersions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useEditorVersions<TData = Awaited<ReturnType<typeof editorVersions>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ engine: 'xray' | 'blazecore',
+    identifier: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof editorVersions>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Editor Versions
+ */
+
+export function useEditorVersions<TData = Awaited<ReturnType<typeof editorVersions>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ engine: 'xray' | 'blazecore',
+    identifier: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof editorVersions>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getEditorVersionsQueryOptions(engine,identifier,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getEditorVersionDraftUrl = (engine: 'xray' | 'blazecore',
+    identifier: string,
+    revision: number,) => {
+
+
+
+
+  return `/api/cores/history/${engine}/${identifier}/${revision}/draft`
+}
+
+/**
+ * @summary Editor Version Draft
+ */
+export const editorVersionDraft = async (engine: 'xray' | 'blazecore',
+    identifier: string,
+    revision: number, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getEditorVersionDraftUrl(engine,identifier,revision),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getEditorVersionDraftQueryKey = (engine: 'xray' | 'blazecore',
+    identifier: string,
+    revision: number,) => {
+    return [
+    `/api/cores/history/${engine}/${identifier}/${revision}/draft`
+    ] as const;
+    }
+
+
+export const getEditorVersionDraftQueryOptions = <TData = Awaited<ReturnType<typeof editorVersionDraft>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(engine: 'xray' | 'blazecore',
+    identifier: string,
+    revision: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof editorVersionDraft>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getEditorVersionDraftQueryKey(engine,identifier,revision);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof editorVersionDraft>>> = ({ signal }) => editorVersionDraft(engine,identifier,revision, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: engine !== null && engine !== undefined && identifier !== null && identifier !== undefined && revision !== null && revision !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof editorVersionDraft>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type EditorVersionDraftQueryResult = NonNullable<Awaited<ReturnType<typeof editorVersionDraft>>>
+export type EditorVersionDraftQueryError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+
+export function useEditorVersionDraft<TData = Awaited<ReturnType<typeof editorVersionDraft>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ engine: 'xray' | 'blazecore',
+    identifier: string,
+    revision: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof editorVersionDraft>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof editorVersionDraft>>,
+          TError,
+          Awaited<ReturnType<typeof editorVersionDraft>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useEditorVersionDraft<TData = Awaited<ReturnType<typeof editorVersionDraft>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ engine: 'xray' | 'blazecore',
+    identifier: string,
+    revision: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof editorVersionDraft>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof editorVersionDraft>>,
+          TError,
+          Awaited<ReturnType<typeof editorVersionDraft>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useEditorVersionDraft<TData = Awaited<ReturnType<typeof editorVersionDraft>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ engine: 'xray' | 'blazecore',
+    identifier: string,
+    revision: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof editorVersionDraft>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Editor Version Draft
+ */
+
+export function useEditorVersionDraft<TData = Awaited<ReturnType<typeof editorVersionDraft>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ engine: 'xray' | 'blazecore',
+    identifier: string,
+    revision: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof editorVersionDraft>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getEditorVersionDraftQueryOptions(engine,identifier,revision,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getRestoreEditorVersionUrl = (engine: 'xray' | 'blazecore',
+    identifier: string,
+    revision: number,
+    params: RestoreEditorVersionParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/cores/history/${engine}/${identifier}/${revision}/restore?${stringifiedParams}` : `/api/cores/history/${engine}/${identifier}/${revision}/restore`
+}
+
+/**
+ * Restore document content only. Keep current bindings and never deploy implicitly.
+ * @summary Restore Editor Version
+ */
+export const restoreEditorVersion = async (engine: 'xray' | 'blazecore',
+    identifier: string,
+    revision: number,
+    params: RestoreEditorVersionParams, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getRestoreEditorVersionUrl(engine,identifier,revision,params),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getRestoreEditorVersionMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof restoreEditorVersion>>, TError,{engine: 'xray' | 'blazecore';identifier: string;revision: number;params: RestoreEditorVersionParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof restoreEditorVersion>>, TError,{engine: 'xray' | 'blazecore';identifier: string;revision: number;params: RestoreEditorVersionParams}, TContext> => {
+
+const mutationKey = ['restoreEditorVersion'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof restoreEditorVersion>>, {engine: 'xray' | 'blazecore';identifier: string;revision: number;params: RestoreEditorVersionParams}> = (props) => {
+          const {engine,identifier,revision,params} = props ?? {};
+
+          return  restoreEditorVersion(engine,identifier,revision,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RestoreEditorVersionMutationResult = NonNullable<Awaited<ReturnType<typeof restoreEditorVersion>>>
+
+    export type RestoreEditorVersionMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+    /**
+ * @summary Restore Editor Version
+ */
+export const useRestoreEditorVersion = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof restoreEditorVersion>>, TError,{engine: 'xray' | 'blazecore';identifier: string;revision: number;params: RestoreEditorVersionParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof restoreEditorVersion>>,
+        TError,
+        {engine: 'xray' | 'blazecore';identifier: string;revision: number;params: RestoreEditorVersionParams},
+        TContext
+      > => {
+      return useMutation(getRestoreEditorVersionMutationOptions(options), queryClient);
+    }
+
+export const getListConfigurationHostCountsUrl = () => {
+
+
+
+
+  return `/api/cores/host-counts`
+}
+
+/**
+ * @summary List Configuration Host Counts
+ */
+export const listConfigurationHostCounts = async ( options?: RequestInit): Promise<ListConfigurationHostCounts200> => {
+
+  return orvalFetcher<ListConfigurationHostCounts200>(getListConfigurationHostCountsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListConfigurationHostCountsQueryKey = () => {
+    return [
+    `/api/cores/host-counts`
+    ] as const;
+    }
+
+
+export const getListConfigurationHostCountsQueryOptions = <TData = Awaited<ReturnType<typeof listConfigurationHostCounts>>, TError = ErrorType<Unauthorized | Forbidden>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listConfigurationHostCounts>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListConfigurationHostCountsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listConfigurationHostCounts>>> = ({ signal }) => listConfigurationHostCounts({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listConfigurationHostCounts>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListConfigurationHostCountsQueryResult = NonNullable<Awaited<ReturnType<typeof listConfigurationHostCounts>>>
+export type ListConfigurationHostCountsQueryError = ErrorType<Unauthorized | Forbidden>
+
+
+export function useListConfigurationHostCounts<TData = Awaited<ReturnType<typeof listConfigurationHostCounts>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listConfigurationHostCounts>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listConfigurationHostCounts>>,
+          TError,
+          Awaited<ReturnType<typeof listConfigurationHostCounts>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListConfigurationHostCounts<TData = Awaited<ReturnType<typeof listConfigurationHostCounts>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listConfigurationHostCounts>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listConfigurationHostCounts>>,
+          TError,
+          Awaited<ReturnType<typeof listConfigurationHostCounts>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListConfigurationHostCounts<TData = Awaited<ReturnType<typeof listConfigurationHostCounts>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listConfigurationHostCounts>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary List Configuration Host Counts
+ */
+
+export function useListConfigurationHostCounts<TData = Awaited<ReturnType<typeof listConfigurationHostCounts>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listConfigurationHostCounts>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListConfigurationHostCountsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getChangeHostVisibilityUrl = (engine: 'xray' | 'blazecore',
+    identifier: string,) => {
+
+
+
+
+  return `/api/cores/host-visibility/${engine}/${identifier}`
+}
+
+/**
+ * @summary Change Host Visibility
+ */
+export const changeHostVisibility = async (engine: 'xray' | 'blazecore',
+    identifier: string,
+    hostVisibilityChange: HostVisibilityChange, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getChangeHostVisibilityUrl(engine,identifier),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(hostVisibilityChange)
+  }
+);}
+
+
+
+
+
+export const getChangeHostVisibilityMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof changeHostVisibility>>, TError,{engine: 'xray' | 'blazecore';identifier: string;data: BodyType<HostVisibilityChange>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof changeHostVisibility>>, TError,{engine: 'xray' | 'blazecore';identifier: string;data: BodyType<HostVisibilityChange>}, TContext> => {
+
+const mutationKey = ['changeHostVisibility'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof changeHostVisibility>>, {engine: 'xray' | 'blazecore';identifier: string;data: BodyType<HostVisibilityChange>}> = (props) => {
+          const {engine,identifier,data} = props ?? {};
+
+          return  changeHostVisibility(engine,identifier,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ChangeHostVisibilityMutationResult = NonNullable<Awaited<ReturnType<typeof changeHostVisibility>>>
+    export type ChangeHostVisibilityMutationBody = BodyType<HostVisibilityChange>
+    export type ChangeHostVisibilityMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+    /**
+ * @summary Change Host Visibility
+ */
+export const useChangeHostVisibility = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof changeHostVisibility>>, TError,{engine: 'xray' | 'blazecore';identifier: string;data: BodyType<HostVisibilityChange>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof changeHostVisibility>>,
+        TError,
+        {engine: 'xray' | 'blazecore';identifier: string;data: BodyType<HostVisibilityChange>},
+        TContext
+      > => {
+      return useMutation(getChangeHostVisibilityMutationOptions(options), queryClient);
+    }
+
+export const getGetLegacyCoreMetadataUrl = (params?: GetLegacyCoreMetadataParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/cores/legacy?${stringifiedParams}` : `/api/cores/legacy`
+}
+
+/**
+ * @summary Get Legacy Core Metadata
+ */
+export const getLegacyCoreMetadata = async (params?: GetLegacyCoreMetadataParams, options?: RequestInit): Promise<ArchivedCoresResponse> => {
+
+  return orvalFetcher<ArchivedCoresResponse>(getGetLegacyCoreMetadataUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetLegacyCoreMetadataQueryKey = (params?: GetLegacyCoreMetadataParams,) => {
+    return [
+    `/api/cores/legacy`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetLegacyCoreMetadataQueryOptions = <TData = Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(params?: GetLegacyCoreMetadataParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetLegacyCoreMetadataQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getLegacyCoreMetadata>>> = ({ signal }) => getLegacyCoreMetadata(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetLegacyCoreMetadataQueryResult = NonNullable<Awaited<ReturnType<typeof getLegacyCoreMetadata>>>
+export type GetLegacyCoreMetadataQueryError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+
+export function useGetLegacyCoreMetadata<TData = Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ params: undefined |  GetLegacyCoreMetadataParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getLegacyCoreMetadata>>,
+          TError,
+          Awaited<ReturnType<typeof getLegacyCoreMetadata>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetLegacyCoreMetadata<TData = Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ params?: GetLegacyCoreMetadataParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getLegacyCoreMetadata>>,
+          TError,
+          Awaited<ReturnType<typeof getLegacyCoreMetadata>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetLegacyCoreMetadata<TData = Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ params?: GetLegacyCoreMetadataParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Legacy Core Metadata
+ */
+
+export function useGetLegacyCoreMetadata<TData = Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ params?: GetLegacyCoreMetadataParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetLegacyCoreMetadataQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getConfigurationOptionsUrl = (engine: 'xray' | 'blazecore',
+    identifier: string,) => {
+
+
+
+
+  return `/api/cores/options/${engine}/${identifier}`
+}
+
+/**
+ * @summary Configuration Options
+ */
+export const configurationOptions = async (engine: 'xray' | 'blazecore',
+    identifier: string, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getConfigurationOptionsUrl(engine,identifier),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getConfigurationOptionsQueryKey = (engine: 'xray' | 'blazecore',
+    identifier: string,) => {
+    return [
+    `/api/cores/options/${engine}/${identifier}`
+    ] as const;
+    }
+
+
+export const getConfigurationOptionsQueryOptions = <TData = Awaited<ReturnType<typeof configurationOptions>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(engine: 'xray' | 'blazecore',
+    identifier: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof configurationOptions>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getConfigurationOptionsQueryKey(engine,identifier);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof configurationOptions>>> = ({ signal }) => configurationOptions(engine,identifier, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: engine !== null && engine !== undefined && identifier !== null && identifier !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof configurationOptions>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ConfigurationOptionsQueryResult = NonNullable<Awaited<ReturnType<typeof configurationOptions>>>
+export type ConfigurationOptionsQueryError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+
+export function useConfigurationOptions<TData = Awaited<ReturnType<typeof configurationOptions>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ engine: 'xray' | 'blazecore',
+    identifier: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof configurationOptions>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof configurationOptions>>,
+          TError,
+          Awaited<ReturnType<typeof configurationOptions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useConfigurationOptions<TData = Awaited<ReturnType<typeof configurationOptions>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ engine: 'xray' | 'blazecore',
+    identifier: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof configurationOptions>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof configurationOptions>>,
+          TError,
+          Awaited<ReturnType<typeof configurationOptions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useConfigurationOptions<TData = Awaited<ReturnType<typeof configurationOptions>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ engine: 'xray' | 'blazecore',
+    identifier: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof configurationOptions>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Configuration Options
+ */
+
+export function useConfigurationOptions<TData = Awaited<ReturnType<typeof configurationOptions>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ engine: 'xray' | 'blazecore',
+    identifier: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof configurationOptions>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getConfigurationOptionsQueryOptions(engine,identifier,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export const getReorderCoreConfigsUrl = () => {
 
 
@@ -9875,6 +20818,107 @@ export const useReorderCoreConfigs = <TError = ErrorType<Unauthorized | Forbidde
       > => {
       return useMutation(getReorderCoreConfigsMutationOptions(options), queryClient);
     }
+
+export const getListServerAssignmentsUrl = () => {
+
+
+
+
+  return `/api/cores/server-assignments`
+}
+
+/**
+ * @summary List Server Assignments
+ */
+export const listServerAssignments = async ( options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getListServerAssignmentsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListServerAssignmentsQueryKey = () => {
+    return [
+    `/api/cores/server-assignments`
+    ] as const;
+    }
+
+
+export const getListServerAssignmentsQueryOptions = <TData = Awaited<ReturnType<typeof listServerAssignments>>, TError = ErrorType<Unauthorized | Forbidden>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listServerAssignments>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListServerAssignmentsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listServerAssignments>>> = ({ signal }) => listServerAssignments({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listServerAssignments>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListServerAssignmentsQueryResult = NonNullable<Awaited<ReturnType<typeof listServerAssignments>>>
+export type ListServerAssignmentsQueryError = ErrorType<Unauthorized | Forbidden>
+
+
+export function useListServerAssignments<TData = Awaited<ReturnType<typeof listServerAssignments>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listServerAssignments>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listServerAssignments>>,
+          TError,
+          Awaited<ReturnType<typeof listServerAssignments>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListServerAssignments<TData = Awaited<ReturnType<typeof listServerAssignments>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listServerAssignments>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listServerAssignments>>,
+          TError,
+          Awaited<ReturnType<typeof listServerAssignments>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListServerAssignments<TData = Awaited<ReturnType<typeof listServerAssignments>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listServerAssignments>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary List Server Assignments
+ */
+
+export function useListServerAssignments<TData = Awaited<ReturnType<typeof listServerAssignments>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listServerAssignments>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListServerAssignmentsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getGetCoresSimpleUrl = (params?: GetCoresSimpleParams,) => {
   const normalizedParams = new URLSearchParams();
@@ -10312,6 +21356,122 @@ export const useModifyGroup = <TError = ErrorType<Unauthorized | Forbidden | Not
       return useMutation(getModifyGroupMutationOptions(options), queryClient);
     }
 
+export const getGroupSubscriptionsUrl = (groupId: number,
+    params?: GroupSubscriptionsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/group/${groupId}/subscriptions?${stringifiedParams}` : `/api/group/${groupId}/subscriptions`
+}
+
+/**
+ * @summary Group Subscriptions
+ */
+export const groupSubscriptions = async (groupId: number,
+    params?: GroupSubscriptionsParams, options?: RequestInit): Promise<GroupSubscriptionPage> => {
+
+  return orvalFetcher<GroupSubscriptionPage>(getGroupSubscriptionsUrl(groupId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGroupSubscriptionsQueryKey = (groupId: number,
+    params?: GroupSubscriptionsParams,) => {
+    return [
+    `/api/group/${groupId}/subscriptions`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGroupSubscriptionsQueryOptions = <TData = Awaited<ReturnType<typeof groupSubscriptions>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(groupId: number,
+    params?: GroupSubscriptionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof groupSubscriptions>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGroupSubscriptionsQueryKey(groupId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof groupSubscriptions>>> = ({ signal }) => groupSubscriptions(groupId,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: groupId !== null && groupId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof groupSubscriptions>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GroupSubscriptionsQueryResult = NonNullable<Awaited<ReturnType<typeof groupSubscriptions>>>
+export type GroupSubscriptionsQueryError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+
+export function useGroupSubscriptions<TData = Awaited<ReturnType<typeof groupSubscriptions>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ groupId: number,
+    params: undefined |  GroupSubscriptionsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof groupSubscriptions>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof groupSubscriptions>>,
+          TError,
+          Awaited<ReturnType<typeof groupSubscriptions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGroupSubscriptions<TData = Awaited<ReturnType<typeof groupSubscriptions>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ groupId: number,
+    params?: GroupSubscriptionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof groupSubscriptions>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof groupSubscriptions>>,
+          TError,
+          Awaited<ReturnType<typeof groupSubscriptions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGroupSubscriptions<TData = Awaited<ReturnType<typeof groupSubscriptions>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ groupId: number,
+    params?: GroupSubscriptionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof groupSubscriptions>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Group Subscriptions
+ */
+
+export function useGroupSubscriptions<TData = Awaited<ReturnType<typeof groupSubscriptions>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ groupId: number,
+    params?: GroupSubscriptionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof groupSubscriptions>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGroupSubscriptionsQueryOptions(groupId,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export const getGetAllGroupsUrl = (params?: GetAllGroupsParams,) => {
   const normalizedParams = new URLSearchParams();
 
@@ -10644,6 +21804,107 @@ export const useBulkEnableGroups = <TError = ErrorType<HTTPException | Unauthori
       > => {
       return useMutation(getBulkEnableGroupsMutationOptions(options), queryClient);
     }
+
+export const getGroupInboundOptionsUrl = () => {
+
+
+
+
+  return `/api/groups/inbound-options`
+}
+
+/**
+ * @summary Group Inbound Options
+ */
+export const groupInboundOptions = async ( options?: RequestInit): Promise<string[]> => {
+
+  return orvalFetcher<string[]>(getGroupInboundOptionsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGroupInboundOptionsQueryKey = () => {
+    return [
+    `/api/groups/inbound-options`
+    ] as const;
+    }
+
+
+export const getGroupInboundOptionsQueryOptions = <TData = Awaited<ReturnType<typeof groupInboundOptions>>, TError = ErrorType<Unauthorized | Forbidden>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof groupInboundOptions>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGroupInboundOptionsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof groupInboundOptions>>> = ({ signal }) => groupInboundOptions({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof groupInboundOptions>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GroupInboundOptionsQueryResult = NonNullable<Awaited<ReturnType<typeof groupInboundOptions>>>
+export type GroupInboundOptionsQueryError = ErrorType<Unauthorized | Forbidden>
+
+
+export function useGroupInboundOptions<TData = Awaited<ReturnType<typeof groupInboundOptions>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof groupInboundOptions>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof groupInboundOptions>>,
+          TError,
+          Awaited<ReturnType<typeof groupInboundOptions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGroupInboundOptions<TData = Awaited<ReturnType<typeof groupInboundOptions>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof groupInboundOptions>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof groupInboundOptions>>,
+          TError,
+          Awaited<ReturnType<typeof groupInboundOptions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGroupInboundOptions<TData = Awaited<ReturnType<typeof groupInboundOptions>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof groupInboundOptions>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Group Inbound Options
+ */
+
+export function useGroupInboundOptions<TData = Awaited<ReturnType<typeof groupInboundOptions>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof groupInboundOptions>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGroupInboundOptionsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getGetGroupsSimpleUrl = (params?: GetGroupsSimpleParams,) => {
   const normalizedParams = new URLSearchParams();
@@ -11805,6 +23066,77 @@ export const useBulkEnableHosts = <TError = ErrorType<HTTPException | Unauthoriz
       return useMutation(getBulkEnableHostsMutationOptions(options), queryClient);
     }
 
+export const getReorderHostsUrl = () => {
+
+
+
+
+  return `/api/hosts/order`
+}
+
+/**
+ * @summary Reorder Hosts
+ */
+export const reorderHosts = async (hostPriorityRequest: HostPriorityRequest, options?: RequestInit): Promise<void> => {
+
+  return orvalFetcher<void>(getReorderHostsUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(hostPriorityRequest)
+  }
+);}
+
+
+
+
+
+export const getReorderHostsMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | Conflict | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof reorderHosts>>, TError,{data: BodyType<HostPriorityRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof reorderHosts>>, TError,{data: BodyType<HostPriorityRequest>}, TContext> => {
+
+const mutationKey = ['reorderHosts'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof reorderHosts>>, {data: BodyType<HostPriorityRequest>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  reorderHosts(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ReorderHostsMutationResult = NonNullable<Awaited<ReturnType<typeof reorderHosts>>>
+    export type ReorderHostsMutationBody = BodyType<HostPriorityRequest>
+    export type ReorderHostsMutationError = ErrorType<Unauthorized | Forbidden | Conflict | HTTPValidationError>
+
+    /**
+ * @summary Reorder Hosts
+ */
+export const useReorderHosts = <TError = ErrorType<Unauthorized | Forbidden | Conflict | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof reorderHosts>>, TError,{data: BodyType<HostPriorityRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof reorderHosts>>,
+        TError,
+        {data: BodyType<HostPriorityRequest>},
+        TContext
+      > => {
+      return useMutation(getReorderHostsMutationOptions(options), queryClient);
+    }
+
 export const getGetInboundsUrl = () => {
 
 
@@ -11997,6 +23329,107 @@ export function useGetInboundDetails<TData = Awaited<ReturnType<typeof getInboun
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetInboundDetailsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getReviewCapabilityUrl = () => {
+
+
+
+
+  return `/api/management-capabilities`
+}
+
+/**
+ * @summary Review Capability
+ */
+export const reviewCapability = async ( options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getReviewCapabilityUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getReviewCapabilityQueryKey = () => {
+    return [
+    `/api/management-capabilities`
+    ] as const;
+    }
+
+
+export const getReviewCapabilityQueryOptions = <TData = Awaited<ReturnType<typeof reviewCapability>>, TError = ErrorType<unknown>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof reviewCapability>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getReviewCapabilityQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof reviewCapability>>> = ({ signal }) => reviewCapability({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof reviewCapability>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ReviewCapabilityQueryResult = NonNullable<Awaited<ReturnType<typeof reviewCapability>>>
+export type ReviewCapabilityQueryError = ErrorType<unknown>
+
+
+export function useReviewCapability<TData = Awaited<ReturnType<typeof reviewCapability>>, TError = ErrorType<unknown>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof reviewCapability>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof reviewCapability>>,
+          TError,
+          Awaited<ReturnType<typeof reviewCapability>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useReviewCapability<TData = Awaited<ReturnType<typeof reviewCapability>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof reviewCapability>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof reviewCapability>>,
+          TError,
+          Awaited<ReturnType<typeof reviewCapability>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useReviewCapability<TData = Awaited<ReturnType<typeof reviewCapability>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof reviewCapability>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Review Capability
+ */
+
+export function useReviewCapability<TData = Awaited<ReturnType<typeof reviewCapability>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof reviewCapability>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getReviewCapabilityQueryOptions(options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -12362,6 +23795,107 @@ export function useAutonomousXrayUsageHours<TData = Awaited<ReturnType<typeof au
 
 
 
+export const getAssignmentStreamUrl = () => {
+
+
+
+
+  return `/api/node-registry/assignments/stream`
+}
+
+/**
+ * @summary Assignment Stream
+ */
+export const assignmentStream = async ( options?: RequestInit): Promise<void> => {
+
+  return orvalFetcher<void>(getAssignmentStreamUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getAssignmentStreamQueryKey = () => {
+    return [
+    `/api/node-registry/assignments/stream`
+    ] as const;
+    }
+
+
+export const getAssignmentStreamQueryOptions = <TData = Awaited<ReturnType<typeof assignmentStream>>, TError = ErrorType<unknown>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof assignmentStream>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAssignmentStreamQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof assignmentStream>>> = ({ signal }) => assignmentStream({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof assignmentStream>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type AssignmentStreamQueryResult = NonNullable<Awaited<ReturnType<typeof assignmentStream>>>
+export type AssignmentStreamQueryError = ErrorType<unknown>
+
+
+export function useAssignmentStream<TData = Awaited<ReturnType<typeof assignmentStream>>, TError = ErrorType<unknown>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof assignmentStream>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof assignmentStream>>,
+          TError,
+          Awaited<ReturnType<typeof assignmentStream>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useAssignmentStream<TData = Awaited<ReturnType<typeof assignmentStream>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof assignmentStream>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof assignmentStream>>,
+          TError,
+          Awaited<ReturnType<typeof assignmentStream>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useAssignmentStream<TData = Awaited<ReturnType<typeof assignmentStream>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof assignmentStream>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Assignment Stream
+ */
+
+export function useAssignmentStream<TData = Awaited<ReturnType<typeof assignmentStream>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof assignmentStream>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getAssignmentStreamQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export const getCreateClassicNodeUrl = () => {
 
 
@@ -12708,6 +24242,79 @@ export const useCreateInvitation = <TError = ErrorType<HTTPValidationError>,
       return useMutation(getCreateInvitationMutationOptions(options), queryClient);
     }
 
+export const getUpdateInvitationUrl = (invitationId: number,) => {
+
+
+
+
+  return `/api/node-registry/discovery-tokens/${invitationId}`
+}
+
+/**
+ * Manage enrollment policy without ever exposing the invitation secret.
+ * @summary Update Invitation
+ */
+export const updateInvitation = async (invitationId: number,
+    invitationSettings: InvitationSettings, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getUpdateInvitationUrl(invitationId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(invitationSettings)
+  }
+);}
+
+
+
+
+
+export const getUpdateInvitationMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateInvitation>>, TError,{invitationId: number;data: BodyType<InvitationSettings>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateInvitation>>, TError,{invitationId: number;data: BodyType<InvitationSettings>}, TContext> => {
+
+const mutationKey = ['updateInvitation'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateInvitation>>, {invitationId: number;data: BodyType<InvitationSettings>}> = (props) => {
+          const {invitationId,data} = props ?? {};
+
+          return  updateInvitation(invitationId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateInvitationMutationResult = NonNullable<Awaited<ReturnType<typeof updateInvitation>>>
+    export type UpdateInvitationMutationBody = BodyType<InvitationSettings>
+    export type UpdateInvitationMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Update Invitation
+ */
+export const useUpdateInvitation = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateInvitation>>, TError,{invitationId: number;data: BodyType<InvitationSettings>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateInvitation>>,
+        TError,
+        {invitationId: number;data: BodyType<InvitationSettings>},
+        TContext
+      > => {
+      return useMutation(getUpdateInvitationMutationOptions(options), queryClient);
+    }
+
 export const getRevokeInvitationUrl = (invitationId: number,) => {
 
 
@@ -12777,6 +24384,79 @@ export const useRevokeInvitation = <TError = ErrorType<HTTPValidationError>,
         TContext
       > => {
       return useMutation(getRevokeInvitationMutationOptions(options), queryClient);
+    }
+
+export const getRotateInvitationUrl = (invitationId: number,) => {
+
+
+
+
+  return `/api/node-registry/discovery-tokens/${invitationId}/rotate`
+}
+
+/**
+ * Replace a Discovery secret, preserving enrollment identity and policy.
+ * @summary Rotate Invitation
+ */
+export const rotateInvitation = async (invitationId: number,
+    invitationRotate: InvitationRotate, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getRotateInvitationUrl(invitationId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(invitationRotate)
+  }
+);}
+
+
+
+
+
+export const getRotateInvitationMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rotateInvitation>>, TError,{invitationId: number;data: BodyType<InvitationRotate>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof rotateInvitation>>, TError,{invitationId: number;data: BodyType<InvitationRotate>}, TContext> => {
+
+const mutationKey = ['rotateInvitation'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof rotateInvitation>>, {invitationId: number;data: BodyType<InvitationRotate>}> = (props) => {
+          const {invitationId,data} = props ?? {};
+
+          return  rotateInvitation(invitationId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RotateInvitationMutationResult = NonNullable<Awaited<ReturnType<typeof rotateInvitation>>>
+    export type RotateInvitationMutationBody = BodyType<InvitationRotate>
+    export type RotateInvitationMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Rotate Invitation
+ */
+export const useRotateInvitation = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rotateInvitation>>, TError,{invitationId: number;data: BodyType<InvitationRotate>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof rotateInvitation>>,
+        TError,
+        {invitationId: number;data: BodyType<InvitationRotate>},
+        TContext
+      > => {
+      return useMutation(getRotateInvitationMutationOptions(options), queryClient);
     }
 
 export const getListRegistrationsUrl = () => {
@@ -12868,6 +24548,107 @@ export function useListRegistrations<TData = Awaited<ReturnType<typeof listRegis
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getListRegistrationsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetRegistrationUrl = (nodeUuid: string,) => {
+
+
+
+
+  return `/api/node-registry/nodes/${nodeUuid}`
+}
+
+/**
+ * @summary Get Registration
+ */
+export const getRegistration = async (nodeUuid: string, options?: RequestInit): Promise<NodeRegistrationView> => {
+
+  return orvalFetcher<NodeRegistrationView>(getGetRegistrationUrl(nodeUuid),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetRegistrationQueryKey = (nodeUuid: string,) => {
+    return [
+    `/api/node-registry/nodes/${nodeUuid}`
+    ] as const;
+    }
+
+
+export const getGetRegistrationQueryOptions = <TData = Awaited<ReturnType<typeof getRegistration>>, TError = ErrorType<HTTPValidationError>>(nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRegistration>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetRegistrationQueryKey(nodeUuid);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getRegistration>>> = ({ signal }) => getRegistration(nodeUuid, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: nodeUuid !== null && nodeUuid !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getRegistration>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetRegistrationQueryResult = NonNullable<Awaited<ReturnType<typeof getRegistration>>>
+export type GetRegistrationQueryError = ErrorType<HTTPValidationError>
+
+
+export function useGetRegistration<TData = Awaited<ReturnType<typeof getRegistration>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRegistration>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getRegistration>>,
+          TError,
+          Awaited<ReturnType<typeof getRegistration>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetRegistration<TData = Awaited<ReturnType<typeof getRegistration>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRegistration>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getRegistration>>,
+          TError,
+          Awaited<ReturnType<typeof getRegistration>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetRegistration<TData = Awaited<ReturnType<typeof getRegistration>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRegistration>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Registration
+ */
+
+export function useGetRegistration<TData = Awaited<ReturnType<typeof getRegistration>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRegistration>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetRegistrationQueryOptions(nodeUuid,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -13024,7 +24805,1063 @@ export const useApprove = <TError = ErrorType<HTTPValidationError>,
       return useMutation(getApproveMutationOptions(options), queryClient);
     }
 
-                export const getListNodeControlEventsUrl = (nodeUuid: string,
+export const getGetDesiredBlazecoreUrl = (nodeUuid: string,) => {
+
+
+
+
+  return `/api/node-registry/nodes/${nodeUuid}/blazecore`
+}
+
+/**
+ * @summary Get Desired Blazecore
+ */
+export const getDesiredBlazecore = async (nodeUuid: string, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getGetDesiredBlazecoreUrl(nodeUuid),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetDesiredBlazecoreQueryKey = (nodeUuid: string,) => {
+    return [
+    `/api/node-registry/nodes/${nodeUuid}/blazecore`
+    ] as const;
+    }
+
+
+export const getGetDesiredBlazecoreQueryOptions = <TData = Awaited<ReturnType<typeof getDesiredBlazecore>>, TError = ErrorType<HTTPValidationError>>(nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDesiredBlazecore>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetDesiredBlazecoreQueryKey(nodeUuid);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getDesiredBlazecore>>> = ({ signal }) => getDesiredBlazecore(nodeUuid, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: nodeUuid !== null && nodeUuid !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getDesiredBlazecore>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetDesiredBlazecoreQueryResult = NonNullable<Awaited<ReturnType<typeof getDesiredBlazecore>>>
+export type GetDesiredBlazecoreQueryError = ErrorType<HTTPValidationError>
+
+
+export function useGetDesiredBlazecore<TData = Awaited<ReturnType<typeof getDesiredBlazecore>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDesiredBlazecore>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getDesiredBlazecore>>,
+          TError,
+          Awaited<ReturnType<typeof getDesiredBlazecore>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetDesiredBlazecore<TData = Awaited<ReturnType<typeof getDesiredBlazecore>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDesiredBlazecore>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getDesiredBlazecore>>,
+          TError,
+          Awaited<ReturnType<typeof getDesiredBlazecore>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetDesiredBlazecore<TData = Awaited<ReturnType<typeof getDesiredBlazecore>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDesiredBlazecore>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Desired Blazecore
+ */
+
+export function useGetDesiredBlazecore<TData = Awaited<ReturnType<typeof getDesiredBlazecore>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDesiredBlazecore>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetDesiredBlazecoreQueryOptions(nodeUuid,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getSetDesiredBlazecoreUrl = (nodeUuid: string,) => {
+
+
+
+
+  return `/api/node-registry/nodes/${nodeUuid}/blazecore`
+}
+
+/**
+ * Queue only the fixed private SOCKS pilot; never public admission.
+ * @summary Set Desired Blazecore
+ */
+export const setDesiredBlazecore = async (nodeUuid: string,
+    blazeDesiredInput: BlazeDesiredInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getSetDesiredBlazecoreUrl(nodeUuid),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(blazeDesiredInput)
+  }
+);}
+
+
+
+
+
+export const getSetDesiredBlazecoreMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setDesiredBlazecore>>, TError,{nodeUuid: string;data: BodyType<BlazeDesiredInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof setDesiredBlazecore>>, TError,{nodeUuid: string;data: BodyType<BlazeDesiredInput>}, TContext> => {
+
+const mutationKey = ['setDesiredBlazecore'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setDesiredBlazecore>>, {nodeUuid: string;data: BodyType<BlazeDesiredInput>}> = (props) => {
+          const {nodeUuid,data} = props ?? {};
+
+          return  setDesiredBlazecore(nodeUuid,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetDesiredBlazecoreMutationResult = NonNullable<Awaited<ReturnType<typeof setDesiredBlazecore>>>
+    export type SetDesiredBlazecoreMutationBody = BodyType<BlazeDesiredInput>
+    export type SetDesiredBlazecoreMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Set Desired Blazecore
+ */
+export const useSetDesiredBlazecore = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setDesiredBlazecore>>, TError,{nodeUuid: string;data: BodyType<BlazeDesiredInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof setDesiredBlazecore>>,
+        TError,
+        {nodeUuid: string;data: BodyType<BlazeDesiredInput>},
+        TContext
+      > => {
+      return useMutation(getSetDesiredBlazecoreMutationOptions(options), queryClient);
+    }
+
+export const getGetBlazecoreAccessUrl = (nodeUuid: string,) => {
+
+
+
+
+  return `/api/node-registry/nodes/${nodeUuid}/blazecore/access`
+}
+
+/**
+ * @summary Get Blazecore Access
+ */
+export const getBlazecoreAccess = async (nodeUuid: string, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getGetBlazecoreAccessUrl(nodeUuid),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetBlazecoreAccessQueryKey = (nodeUuid: string,) => {
+    return [
+    `/api/node-registry/nodes/${nodeUuid}/blazecore/access`
+    ] as const;
+    }
+
+
+export const getGetBlazecoreAccessQueryOptions = <TData = Awaited<ReturnType<typeof getBlazecoreAccess>>, TError = ErrorType<HTTPValidationError>>(nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreAccess>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetBlazecoreAccessQueryKey(nodeUuid);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getBlazecoreAccess>>> = ({ signal }) => getBlazecoreAccess(nodeUuid, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: nodeUuid !== null && nodeUuid !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreAccess>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetBlazecoreAccessQueryResult = NonNullable<Awaited<ReturnType<typeof getBlazecoreAccess>>>
+export type GetBlazecoreAccessQueryError = ErrorType<HTTPValidationError>
+
+
+export function useGetBlazecoreAccess<TData = Awaited<ReturnType<typeof getBlazecoreAccess>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreAccess>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBlazecoreAccess>>,
+          TError,
+          Awaited<ReturnType<typeof getBlazecoreAccess>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetBlazecoreAccess<TData = Awaited<ReturnType<typeof getBlazecoreAccess>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreAccess>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBlazecoreAccess>>,
+          TError,
+          Awaited<ReturnType<typeof getBlazecoreAccess>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetBlazecoreAccess<TData = Awaited<ReturnType<typeof getBlazecoreAccess>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreAccess>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Blazecore Access
+ */
+
+export function useGetBlazecoreAccess<TData = Awaited<ReturnType<typeof getBlazecoreAccess>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreAccess>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetBlazecoreAccessQueryOptions(nodeUuid,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getSetBlazecoreAccessUrl = (nodeUuid: string,) => {
+
+
+
+
+  return `/api/node-registry/nodes/${nodeUuid}/blazecore/access`
+}
+
+/**
+ * Explicit pilot opt-in; use committed group membership, never manual grants.
+ * @summary Set Blazecore Access
+ */
+export const setBlazecoreAccess = async (nodeUuid: string,
+    blazeGroupInput: BlazeGroupInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getSetBlazecoreAccessUrl(nodeUuid),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(blazeGroupInput)
+  }
+);}
+
+
+
+
+
+export const getSetBlazecoreAccessMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setBlazecoreAccess>>, TError,{nodeUuid: string;data: BodyType<BlazeGroupInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof setBlazecoreAccess>>, TError,{nodeUuid: string;data: BodyType<BlazeGroupInput>}, TContext> => {
+
+const mutationKey = ['setBlazecoreAccess'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setBlazecoreAccess>>, {nodeUuid: string;data: BodyType<BlazeGroupInput>}> = (props) => {
+          const {nodeUuid,data} = props ?? {};
+
+          return  setBlazecoreAccess(nodeUuid,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetBlazecoreAccessMutationResult = NonNullable<Awaited<ReturnType<typeof setBlazecoreAccess>>>
+    export type SetBlazecoreAccessMutationBody = BodyType<BlazeGroupInput>
+    export type SetBlazecoreAccessMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Set Blazecore Access
+ */
+export const useSetBlazecoreAccess = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setBlazecoreAccess>>, TError,{nodeUuid: string;data: BodyType<BlazeGroupInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof setBlazecoreAccess>>,
+        TError,
+        {nodeUuid: string;data: BodyType<BlazeGroupInput>},
+        TContext
+      > => {
+      return useMutation(getSetBlazecoreAccessMutationOptions(options), queryClient);
+    }
+
+export const getGetBlazecoreNativeEditorUrl = (nodeUuid: string,) => {
+
+
+
+
+  return `/api/node-registry/nodes/${nodeUuid}/blazecore/native`
+}
+
+/**
+ * @summary Get Blazecore Native Editor
+ */
+export const getBlazecoreNativeEditor = async (nodeUuid: string, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getGetBlazecoreNativeEditorUrl(nodeUuid),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetBlazecoreNativeEditorQueryKey = (nodeUuid: string,) => {
+    return [
+    `/api/node-registry/nodes/${nodeUuid}/blazecore/native`
+    ] as const;
+    }
+
+
+export const getGetBlazecoreNativeEditorQueryOptions = <TData = Awaited<ReturnType<typeof getBlazecoreNativeEditor>>, TError = ErrorType<HTTPValidationError>>(nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreNativeEditor>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetBlazecoreNativeEditorQueryKey(nodeUuid);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getBlazecoreNativeEditor>>> = ({ signal }) => getBlazecoreNativeEditor(nodeUuid, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: nodeUuid !== null && nodeUuid !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreNativeEditor>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetBlazecoreNativeEditorQueryResult = NonNullable<Awaited<ReturnType<typeof getBlazecoreNativeEditor>>>
+export type GetBlazecoreNativeEditorQueryError = ErrorType<HTTPValidationError>
+
+
+export function useGetBlazecoreNativeEditor<TData = Awaited<ReturnType<typeof getBlazecoreNativeEditor>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreNativeEditor>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBlazecoreNativeEditor>>,
+          TError,
+          Awaited<ReturnType<typeof getBlazecoreNativeEditor>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetBlazecoreNativeEditor<TData = Awaited<ReturnType<typeof getBlazecoreNativeEditor>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreNativeEditor>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBlazecoreNativeEditor>>,
+          TError,
+          Awaited<ReturnType<typeof getBlazecoreNativeEditor>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetBlazecoreNativeEditor<TData = Awaited<ReturnType<typeof getBlazecoreNativeEditor>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreNativeEditor>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Blazecore Native Editor
+ */
+
+export function useGetBlazecoreNativeEditor<TData = Awaited<ReturnType<typeof getBlazecoreNativeEditor>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreNativeEditor>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetBlazecoreNativeEditorQueryOptions(nodeUuid,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getUpdateBlazecoreNativeEditorUrl = (nodeUuid: string,) => {
+
+
+
+
+  return `/api/node-registry/nodes/${nodeUuid}/blazecore/native`
+}
+
+/**
+ * @summary Update Blazecore Native Editor
+ */
+export const updateBlazecoreNativeEditor = async (nodeUuid: string,
+    blazeNativeEditorInput: BlazeNativeEditorInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getUpdateBlazecoreNativeEditorUrl(nodeUuid),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(blazeNativeEditorInput)
+  }
+);}
+
+
+
+
+
+export const getUpdateBlazecoreNativeEditorMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateBlazecoreNativeEditor>>, TError,{nodeUuid: string;data: BodyType<BlazeNativeEditorInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateBlazecoreNativeEditor>>, TError,{nodeUuid: string;data: BodyType<BlazeNativeEditorInput>}, TContext> => {
+
+const mutationKey = ['updateBlazecoreNativeEditor'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateBlazecoreNativeEditor>>, {nodeUuid: string;data: BodyType<BlazeNativeEditorInput>}> = (props) => {
+          const {nodeUuid,data} = props ?? {};
+
+          return  updateBlazecoreNativeEditor(nodeUuid,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateBlazecoreNativeEditorMutationResult = NonNullable<Awaited<ReturnType<typeof updateBlazecoreNativeEditor>>>
+    export type UpdateBlazecoreNativeEditorMutationBody = BodyType<BlazeNativeEditorInput>
+    export type UpdateBlazecoreNativeEditorMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Update Blazecore Native Editor
+ */
+export const useUpdateBlazecoreNativeEditor = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateBlazecoreNativeEditor>>, TError,{nodeUuid: string;data: BodyType<BlazeNativeEditorInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateBlazecoreNativeEditor>>,
+        TError,
+        {nodeUuid: string;data: BodyType<BlazeNativeEditorInput>},
+        TContext
+      > => {
+      return useMutation(getUpdateBlazecoreNativeEditorMutationOptions(options), queryClient);
+    }
+
+export const getGetBlazecoreProfileUrl = (nodeUuid: string,) => {
+
+
+
+
+  return `/api/node-registry/nodes/${nodeUuid}/blazecore/profile`
+}
+
+/**
+ * @summary Get Blazecore Profile
+ */
+export const getBlazecoreProfile = async (nodeUuid: string, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getGetBlazecoreProfileUrl(nodeUuid),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetBlazecoreProfileQueryKey = (nodeUuid: string,) => {
+    return [
+    `/api/node-registry/nodes/${nodeUuid}/blazecore/profile`
+    ] as const;
+    }
+
+
+export const getGetBlazecoreProfileQueryOptions = <TData = Awaited<ReturnType<typeof getBlazecoreProfile>>, TError = ErrorType<HTTPValidationError>>(nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreProfile>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetBlazecoreProfileQueryKey(nodeUuid);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getBlazecoreProfile>>> = ({ signal }) => getBlazecoreProfile(nodeUuid, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: nodeUuid !== null && nodeUuid !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreProfile>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetBlazecoreProfileQueryResult = NonNullable<Awaited<ReturnType<typeof getBlazecoreProfile>>>
+export type GetBlazecoreProfileQueryError = ErrorType<HTTPValidationError>
+
+
+export function useGetBlazecoreProfile<TData = Awaited<ReturnType<typeof getBlazecoreProfile>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreProfile>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBlazecoreProfile>>,
+          TError,
+          Awaited<ReturnType<typeof getBlazecoreProfile>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetBlazecoreProfile<TData = Awaited<ReturnType<typeof getBlazecoreProfile>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreProfile>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBlazecoreProfile>>,
+          TError,
+          Awaited<ReturnType<typeof getBlazecoreProfile>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetBlazecoreProfile<TData = Awaited<ReturnType<typeof getBlazecoreProfile>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreProfile>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Blazecore Profile
+ */
+
+export function useGetBlazecoreProfile<TData = Awaited<ReturnType<typeof getBlazecoreProfile>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreProfile>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetBlazecoreProfileQueryOptions(nodeUuid,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetBlazecoreReleasesUrl = (nodeUuid: string,) => {
+
+
+
+
+  return `/api/node-registry/nodes/${nodeUuid}/blazecore/releases`
+}
+
+/**
+ * @summary Get Blazecore Releases
+ */
+export const getBlazecoreReleases = async (nodeUuid: string, options?: RequestInit): Promise<AppRoutersNodeBlazecoreCatalogHttpCatalogView> => {
+
+  return orvalFetcher<AppRoutersNodeBlazecoreCatalogHttpCatalogView>(getGetBlazecoreReleasesUrl(nodeUuid),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetBlazecoreReleasesQueryKey = (nodeUuid: string,) => {
+    return [
+    `/api/node-registry/nodes/${nodeUuid}/blazecore/releases`
+    ] as const;
+    }
+
+
+export const getGetBlazecoreReleasesQueryOptions = <TData = Awaited<ReturnType<typeof getBlazecoreReleases>>, TError = ErrorType<HTTPValidationError>>(nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreReleases>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetBlazecoreReleasesQueryKey(nodeUuid);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getBlazecoreReleases>>> = ({ signal }) => getBlazecoreReleases(nodeUuid, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: nodeUuid !== null && nodeUuid !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreReleases>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetBlazecoreReleasesQueryResult = NonNullable<Awaited<ReturnType<typeof getBlazecoreReleases>>>
+export type GetBlazecoreReleasesQueryError = ErrorType<HTTPValidationError>
+
+
+export function useGetBlazecoreReleases<TData = Awaited<ReturnType<typeof getBlazecoreReleases>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreReleases>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBlazecoreReleases>>,
+          TError,
+          Awaited<ReturnType<typeof getBlazecoreReleases>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetBlazecoreReleases<TData = Awaited<ReturnType<typeof getBlazecoreReleases>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreReleases>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBlazecoreReleases>>,
+          TError,
+          Awaited<ReturnType<typeof getBlazecoreReleases>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetBlazecoreReleases<TData = Awaited<ReturnType<typeof getBlazecoreReleases>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreReleases>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Blazecore Releases
+ */
+
+export function useGetBlazecoreReleases<TData = Awaited<ReturnType<typeof getBlazecoreReleases>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreReleases>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetBlazecoreReleasesQueryOptions(nodeUuid,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getReadReplacementUrl = (nodeUuid: string,) => {
+
+
+
+
+  return `/api/node-registry/nodes/${nodeUuid}/blazecore/replacement`
+}
+
+/**
+ * @summary Read Replacement
+ */
+export const readReplacement = async (nodeUuid: string, options?: RequestInit): Promise<ReplacementView | null> => {
+
+  return orvalFetcher<ReplacementView | null>(getReadReplacementUrl(nodeUuid),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getReadReplacementQueryKey = (nodeUuid: string,) => {
+    return [
+    `/api/node-registry/nodes/${nodeUuid}/blazecore/replacement`
+    ] as const;
+    }
+
+
+export const getReadReplacementQueryOptions = <TData = Awaited<ReturnType<typeof readReplacement>>, TError = ErrorType<HTTPValidationError>>(nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readReplacement>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getReadReplacementQueryKey(nodeUuid);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof readReplacement>>> = ({ signal }) => readReplacement(nodeUuid, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: nodeUuid !== null && nodeUuid !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof readReplacement>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ReadReplacementQueryResult = NonNullable<Awaited<ReturnType<typeof readReplacement>>>
+export type ReadReplacementQueryError = ErrorType<HTTPValidationError>
+
+
+export function useReadReplacement<TData = Awaited<ReturnType<typeof readReplacement>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof readReplacement>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof readReplacement>>,
+          TError,
+          Awaited<ReturnType<typeof readReplacement>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useReadReplacement<TData = Awaited<ReturnType<typeof readReplacement>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readReplacement>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof readReplacement>>,
+          TError,
+          Awaited<ReturnType<typeof readReplacement>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useReadReplacement<TData = Awaited<ReturnType<typeof readReplacement>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readReplacement>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Read Replacement
+ */
+
+export function useReadReplacement<TData = Awaited<ReturnType<typeof readReplacement>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readReplacement>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getReadReplacementQueryOptions(nodeUuid,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetBlazecoreUsageUrl = (nodeUuid: string,
+    params?: GetBlazecoreUsageParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/node-registry/nodes/${nodeUuid}/blazecore/usage?${stringifiedParams}` : `/api/node-registry/nodes/${nodeUuid}/blazecore/usage`
+}
+
+/**
+ * @summary Get Blazecore Usage
+ */
+export const getBlazecoreUsage = async (nodeUuid: string,
+    params?: GetBlazecoreUsageParams, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getGetBlazecoreUsageUrl(nodeUuid,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetBlazecoreUsageQueryKey = (nodeUuid: string,
+    params?: GetBlazecoreUsageParams,) => {
+    return [
+    `/api/node-registry/nodes/${nodeUuid}/blazecore/usage`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetBlazecoreUsageQueryOptions = <TData = Awaited<ReturnType<typeof getBlazecoreUsage>>, TError = ErrorType<HTTPValidationError>>(nodeUuid: string,
+    params?: GetBlazecoreUsageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreUsage>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetBlazecoreUsageQueryKey(nodeUuid,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getBlazecoreUsage>>> = ({ signal }) => getBlazecoreUsage(nodeUuid,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: nodeUuid !== null && nodeUuid !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreUsage>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetBlazecoreUsageQueryResult = NonNullable<Awaited<ReturnType<typeof getBlazecoreUsage>>>
+export type GetBlazecoreUsageQueryError = ErrorType<HTTPValidationError>
+
+
+export function useGetBlazecoreUsage<TData = Awaited<ReturnType<typeof getBlazecoreUsage>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string,
+    params: undefined |  GetBlazecoreUsageParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreUsage>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBlazecoreUsage>>,
+          TError,
+          Awaited<ReturnType<typeof getBlazecoreUsage>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetBlazecoreUsage<TData = Awaited<ReturnType<typeof getBlazecoreUsage>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string,
+    params?: GetBlazecoreUsageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreUsage>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBlazecoreUsage>>,
+          TError,
+          Awaited<ReturnType<typeof getBlazecoreUsage>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetBlazecoreUsage<TData = Awaited<ReturnType<typeof getBlazecoreUsage>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string,
+    params?: GetBlazecoreUsageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreUsage>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Blazecore Usage
+ */
+
+export function useGetBlazecoreUsage<TData = Awaited<ReturnType<typeof getBlazecoreUsage>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string,
+    params?: GetBlazecoreUsageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreUsage>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetBlazecoreUsageQueryOptions(nodeUuid,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCoreReleasesUrl = (nodeUuid: string,
+    params: CoreReleasesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/node-registry/nodes/${nodeUuid}/core-releases?${stringifiedParams}` : `/api/node-registry/nodes/${nodeUuid}/core-releases`
+}
+
+/**
+ * @summary Core Releases
+ */
+export const coreReleases = async (nodeUuid: string,
+    params: CoreReleasesParams, options?: RequestInit): Promise<AppRoutersNodeCoreReleasesHttpCatalogView> => {
+
+  return orvalFetcher<AppRoutersNodeCoreReleasesHttpCatalogView>(getCoreReleasesUrl(nodeUuid,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getCoreReleasesQueryKey = (nodeUuid: string,
+    params?: CoreReleasesParams,) => {
+    return [
+    `/api/node-registry/nodes/${nodeUuid}/core-releases`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getCoreReleasesQueryOptions = <TData = Awaited<ReturnType<typeof coreReleases>>, TError = ErrorType<HTTPValidationError>>(nodeUuid: string,
+    params: CoreReleasesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof coreReleases>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getCoreReleasesQueryKey(nodeUuid,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof coreReleases>>> = ({ signal }) => coreReleases(nodeUuid,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: nodeUuid !== null && nodeUuid !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof coreReleases>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type CoreReleasesQueryResult = NonNullable<Awaited<ReturnType<typeof coreReleases>>>
+export type CoreReleasesQueryError = ErrorType<HTTPValidationError>
+
+
+export function useCoreReleases<TData = Awaited<ReturnType<typeof coreReleases>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string,
+    params: CoreReleasesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof coreReleases>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof coreReleases>>,
+          TError,
+          Awaited<ReturnType<typeof coreReleases>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useCoreReleases<TData = Awaited<ReturnType<typeof coreReleases>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string,
+    params: CoreReleasesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof coreReleases>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof coreReleases>>,
+          TError,
+          Awaited<ReturnType<typeof coreReleases>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useCoreReleases<TData = Awaited<ReturnType<typeof coreReleases>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string,
+    params: CoreReleasesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof coreReleases>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Core Releases
+ */
+
+export function useCoreReleases<TData = Awaited<ReturnType<typeof coreReleases>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string,
+    params: CoreReleasesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof coreReleases>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getCoreReleasesQueryOptions(nodeUuid,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getListNodeControlEventsUrl = (nodeUuid: string,
     params?: ListNodeControlEventsParams,) => {
   const normalizedParams = new URLSearchParams();
 
@@ -13156,9 +25993,9 @@ export const getGetNodeLifecycleOperationUrl = (nodeUuid: string,) => {
  * Sanitized progress for an operator-requested Node release/reconnect.
  * @summary Get Node Lifecycle Operation
  */
-export const getNodeLifecycleOperation = async (nodeUuid: string, options?: RequestInit): Promise<unknown> => {
+export const getNodeLifecycleOperation = async (nodeUuid: string, options?: RequestInit): Promise<NodeOperationIdle | NodeOperationView> => {
 
-  return orvalFetcher<unknown>(getGetNodeLifecycleOperationUrl(nodeUuid),
+  return orvalFetcher<NodeOperationIdle | NodeOperationView>(getGetNodeLifecycleOperationUrl(nodeUuid),
   {
     ...options,
     method: 'GET'
@@ -13178,7 +26015,7 @@ export const getGetNodeLifecycleOperationQueryKey = (nodeUuid: string,) => {
     }
 
 
-export const getGetNodeLifecycleOperationQueryOptions = <TData = Awaited<ReturnType<typeof getNodeLifecycleOperation>>, TError = ErrorType<HTTPValidationError>>(nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getNodeLifecycleOperation>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+export const getGetNodeLifecycleOperationQueryOptions = <TData = Awaited<ReturnType<typeof getNodeLifecycleOperation>>, TError = ErrorType<HTTPException | NodeOperationInvalidFields>>(nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getNodeLifecycleOperation>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -13197,10 +26034,10 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 }
 
 export type GetNodeLifecycleOperationQueryResult = NonNullable<Awaited<ReturnType<typeof getNodeLifecycleOperation>>>
-export type GetNodeLifecycleOperationQueryError = ErrorType<HTTPValidationError>
+export type GetNodeLifecycleOperationQueryError = ErrorType<HTTPException | NodeOperationInvalidFields>
 
 
-export function useGetNodeLifecycleOperation<TData = Awaited<ReturnType<typeof getNodeLifecycleOperation>>, TError = ErrorType<HTTPValidationError>>(
+export function useGetNodeLifecycleOperation<TData = Awaited<ReturnType<typeof getNodeLifecycleOperation>>, TError = ErrorType<HTTPException | NodeOperationInvalidFields>>(
  nodeUuid: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getNodeLifecycleOperation>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof getNodeLifecycleOperation>>,
@@ -13210,7 +26047,7 @@ export function useGetNodeLifecycleOperation<TData = Awaited<ReturnType<typeof g
       >, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetNodeLifecycleOperation<TData = Awaited<ReturnType<typeof getNodeLifecycleOperation>>, TError = ErrorType<HTTPValidationError>>(
+export function useGetNodeLifecycleOperation<TData = Awaited<ReturnType<typeof getNodeLifecycleOperation>>, TError = ErrorType<HTTPException | NodeOperationInvalidFields>>(
  nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getNodeLifecycleOperation>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof getNodeLifecycleOperation>>,
@@ -13220,7 +26057,7 @@ export function useGetNodeLifecycleOperation<TData = Awaited<ReturnType<typeof g
       >, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetNodeLifecycleOperation<TData = Awaited<ReturnType<typeof getNodeLifecycleOperation>>, TError = ErrorType<HTTPValidationError>>(
+export function useGetNodeLifecycleOperation<TData = Awaited<ReturnType<typeof getNodeLifecycleOperation>>, TError = ErrorType<HTTPException | NodeOperationInvalidFields>>(
  nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getNodeLifecycleOperation>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
@@ -13228,7 +26065,7 @@ export function useGetNodeLifecycleOperation<TData = Awaited<ReturnType<typeof g
  * @summary Get Node Lifecycle Operation
  */
 
-export function useGetNodeLifecycleOperation<TData = Awaited<ReturnType<typeof getNodeLifecycleOperation>>, TError = ErrorType<HTTPValidationError>>(
+export function useGetNodeLifecycleOperation<TData = Awaited<ReturnType<typeof getNodeLifecycleOperation>>, TError = ErrorType<HTTPException | NodeOperationInvalidFields>>(
  nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getNodeLifecycleOperation>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
@@ -13259,9 +26096,9 @@ export const getTriggerNodeLifecycleOperationUrl = (nodeUuid: string,) => {
  * @summary Trigger Node Lifecycle Operation
  */
 export const triggerNodeLifecycleOperation = async (nodeUuid: string,
-    nodeOperationInput: NodeOperationInput, options?: RequestInit): Promise<unknown> => {
+    nodeOperationInput: NodeOperationInput, options?: RequestInit): Promise<NodeOperationAccepted> => {
 
-  return orvalFetcher<unknown>(getTriggerNodeLifecycleOperationUrl(nodeUuid),
+  return orvalFetcher<NodeOperationAccepted>(getTriggerNodeLifecycleOperationUrl(nodeUuid),
   {
     ...options,
     method: 'POST',
@@ -13274,7 +26111,7 @@ export const triggerNodeLifecycleOperation = async (nodeUuid: string,
 
 
 
-export const getTriggerNodeLifecycleOperationMutationOptions = <TError = ErrorType<HTTPValidationError>,
+export const getTriggerNodeLifecycleOperationMutationOptions = <TError = ErrorType<HTTPException | NodeOperationInvalid>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof triggerNodeLifecycleOperation>>, TError,{nodeUuid: string;data: BodyType<NodeOperationInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
 ): UseMutationOptions<Awaited<ReturnType<typeof triggerNodeLifecycleOperation>>, TError,{nodeUuid: string;data: BodyType<NodeOperationInput>}, TContext> => {
 
@@ -13303,12 +26140,12 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type TriggerNodeLifecycleOperationMutationResult = NonNullable<Awaited<ReturnType<typeof triggerNodeLifecycleOperation>>>
     export type TriggerNodeLifecycleOperationMutationBody = BodyType<NodeOperationInput>
-    export type TriggerNodeLifecycleOperationMutationError = ErrorType<HTTPValidationError>
+    export type TriggerNodeLifecycleOperationMutationError = ErrorType<HTTPException | NodeOperationInvalid>
 
     /**
  * @summary Trigger Node Lifecycle Operation
  */
-export const useTriggerNodeLifecycleOperation = <TError = ErrorType<HTTPValidationError>,
+export const useTriggerNodeLifecycleOperation = <TError = ErrorType<HTTPException | NodeOperationInvalid>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof triggerNodeLifecycleOperation>>, TError,{nodeUuid: string;data: BodyType<NodeOperationInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof triggerNodeLifecycleOperation>>,
@@ -13389,6 +26226,991 @@ export const useRevoke = <TError = ErrorType<HTTPValidationError>,
       > => {
       return useMutation(getRevokeMutationOptions(options), queryClient);
     }
+
+export const getStreamConnectionsUrl = (nodeUuid: string,
+    params: StreamConnectionsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/node-registry/nodes/${nodeUuid}/runtime/connections/stream?${stringifiedParams}` : `/api/node-registry/nodes/${nodeUuid}/runtime/connections/stream`
+}
+
+/**
+ * @summary Stream Connections
+ */
+export const streamConnections = async (nodeUuid: string,
+    params: StreamConnectionsParams, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getStreamConnectionsUrl(nodeUuid,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getStreamConnectionsQueryKey = (nodeUuid: string,
+    params?: StreamConnectionsParams,) => {
+    return [
+    `/api/node-registry/nodes/${nodeUuid}/runtime/connections/stream`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getStreamConnectionsQueryOptions = <TData = Awaited<ReturnType<typeof streamConnections>>, TError = ErrorType<HTTPValidationError>>(nodeUuid: string,
+    params: StreamConnectionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamConnections>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getStreamConnectionsQueryKey(nodeUuid,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof streamConnections>>> = ({ signal }) => streamConnections(nodeUuid,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: nodeUuid !== null && nodeUuid !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof streamConnections>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type StreamConnectionsQueryResult = NonNullable<Awaited<ReturnType<typeof streamConnections>>>
+export type StreamConnectionsQueryError = ErrorType<HTTPValidationError>
+
+
+export function useStreamConnections<TData = Awaited<ReturnType<typeof streamConnections>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string,
+    params: StreamConnectionsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamConnections>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof streamConnections>>,
+          TError,
+          Awaited<ReturnType<typeof streamConnections>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useStreamConnections<TData = Awaited<ReturnType<typeof streamConnections>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string,
+    params: StreamConnectionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamConnections>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof streamConnections>>,
+          TError,
+          Awaited<ReturnType<typeof streamConnections>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useStreamConnections<TData = Awaited<ReturnType<typeof streamConnections>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string,
+    params: StreamConnectionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamConnections>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Stream Connections
+ */
+
+export function useStreamConnections<TData = Awaited<ReturnType<typeof streamConnections>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string,
+    params: StreamConnectionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamConnections>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getStreamConnectionsQueryOptions(nodeUuid,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getInstallCoreUrl = (nodeUuid: string,) => {
+
+
+
+
+  return `/api/node-registry/nodes/${nodeUuid}/runtime/install`
+}
+
+/**
+ * @summary Install Core
+ */
+export const installCore = async (nodeUuid: string,
+    install: Install, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getInstallCoreUrl(nodeUuid),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(install)
+  }
+);}
+
+
+
+
+
+export const getInstallCoreMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof installCore>>, TError,{nodeUuid: string;data: BodyType<Install>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof installCore>>, TError,{nodeUuid: string;data: BodyType<Install>}, TContext> => {
+
+const mutationKey = ['installCore'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof installCore>>, {nodeUuid: string;data: BodyType<Install>}> = (props) => {
+          const {nodeUuid,data} = props ?? {};
+
+          return  installCore(nodeUuid,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type InstallCoreMutationResult = NonNullable<Awaited<ReturnType<typeof installCore>>>
+    export type InstallCoreMutationBody = BodyType<Install>
+    export type InstallCoreMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Install Core
+ */
+export const useInstallCore = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof installCore>>, TError,{nodeUuid: string;data: BodyType<Install>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof installCore>>,
+        TError,
+        {nodeUuid: string;data: BodyType<Install>},
+        TContext
+      > => {
+      return useMutation(getInstallCoreMutationOptions(options), queryClient);
+    }
+
+export const getRequestCoreLogsUrl = (nodeUuid: string,) => {
+
+
+
+
+  return `/api/node-registry/nodes/${nodeUuid}/runtime/logs`
+}
+
+/**
+ * @summary Request Core Logs
+ */
+export const requestCoreLogs = async (nodeUuid: string,
+    target: Target, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getRequestCoreLogsUrl(nodeUuid),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(target)
+  }
+);}
+
+
+
+
+
+export const getRequestCoreLogsMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof requestCoreLogs>>, TError,{nodeUuid: string;data: BodyType<Target>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof requestCoreLogs>>, TError,{nodeUuid: string;data: BodyType<Target>}, TContext> => {
+
+const mutationKey = ['requestCoreLogs'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof requestCoreLogs>>, {nodeUuid: string;data: BodyType<Target>}> = (props) => {
+          const {nodeUuid,data} = props ?? {};
+
+          return  requestCoreLogs(nodeUuid,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RequestCoreLogsMutationResult = NonNullable<Awaited<ReturnType<typeof requestCoreLogs>>>
+    export type RequestCoreLogsMutationBody = BodyType<Target>
+    export type RequestCoreLogsMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Request Core Logs
+ */
+export const useRequestCoreLogs = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof requestCoreLogs>>, TError,{nodeUuid: string;data: BodyType<Target>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof requestCoreLogs>>,
+        TError,
+        {nodeUuid: string;data: BodyType<Target>},
+        TContext
+      > => {
+      return useMutation(getRequestCoreLogsMutationOptions(options), queryClient);
+    }
+
+export const getStreamCoreLogsUrl = (nodeUuid: string,
+    params: StreamCoreLogsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/node-registry/nodes/${nodeUuid}/runtime/logs/stream?${stringifiedParams}` : `/api/node-registry/nodes/${nodeUuid}/runtime/logs/stream`
+}
+
+/**
+ * @summary Stream Core Logs
+ */
+export const streamCoreLogs = async (nodeUuid: string,
+    params: StreamCoreLogsParams, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getStreamCoreLogsUrl(nodeUuid,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getStreamCoreLogsQueryKey = (nodeUuid: string,
+    params?: StreamCoreLogsParams,) => {
+    return [
+    `/api/node-registry/nodes/${nodeUuid}/runtime/logs/stream`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getStreamCoreLogsQueryOptions = <TData = Awaited<ReturnType<typeof streamCoreLogs>>, TError = ErrorType<HTTPValidationError>>(nodeUuid: string,
+    params: StreamCoreLogsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamCoreLogs>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getStreamCoreLogsQueryKey(nodeUuid,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof streamCoreLogs>>> = ({ signal }) => streamCoreLogs(nodeUuid,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: nodeUuid !== null && nodeUuid !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof streamCoreLogs>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type StreamCoreLogsQueryResult = NonNullable<Awaited<ReturnType<typeof streamCoreLogs>>>
+export type StreamCoreLogsQueryError = ErrorType<HTTPValidationError>
+
+
+export function useStreamCoreLogs<TData = Awaited<ReturnType<typeof streamCoreLogs>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string,
+    params: StreamCoreLogsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamCoreLogs>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof streamCoreLogs>>,
+          TError,
+          Awaited<ReturnType<typeof streamCoreLogs>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useStreamCoreLogs<TData = Awaited<ReturnType<typeof streamCoreLogs>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string,
+    params: StreamCoreLogsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamCoreLogs>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof streamCoreLogs>>,
+          TError,
+          Awaited<ReturnType<typeof streamCoreLogs>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useStreamCoreLogs<TData = Awaited<ReturnType<typeof streamCoreLogs>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string,
+    params: StreamCoreLogsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamCoreLogs>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Stream Core Logs
+ */
+
+export function useStreamCoreLogs<TData = Awaited<ReturnType<typeof streamCoreLogs>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string,
+    params: StreamCoreLogsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamCoreLogs>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getStreamCoreLogsQueryOptions(nodeUuid,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPrepareInstallUrl = (nodeUuid: string,) => {
+
+
+
+
+  return `/api/node-registry/nodes/${nodeUuid}/runtime/prepare-install`
+}
+
+/**
+ * @summary Prepare Install
+ */
+export const prepareInstall = async (nodeUuid: string,
+    installBlazePrepare: Install | BlazePrepare, options?: RequestInit): Promise<void> => {
+
+  return orvalFetcher<void>(getPrepareInstallUrl(nodeUuid),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(installBlazePrepare)
+  }
+);}
+
+
+
+
+
+export const getPrepareInstallMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof prepareInstall>>, TError,{nodeUuid: string;data: BodyType<Install | BlazePrepare>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof prepareInstall>>, TError,{nodeUuid: string;data: BodyType<Install | BlazePrepare>}, TContext> => {
+
+const mutationKey = ['prepareInstall'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof prepareInstall>>, {nodeUuid: string;data: BodyType<Install | BlazePrepare>}> = (props) => {
+          const {nodeUuid,data} = props ?? {};
+
+          return  prepareInstall(nodeUuid,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PrepareInstallMutationResult = NonNullable<Awaited<ReturnType<typeof prepareInstall>>>
+    export type PrepareInstallMutationBody = BodyType<Install | BlazePrepare>
+    export type PrepareInstallMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Prepare Install
+ */
+export const usePrepareInstall = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof prepareInstall>>, TError,{nodeUuid: string;data: BodyType<Install | BlazePrepare>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof prepareInstall>>,
+        TError,
+        {nodeUuid: string;data: BodyType<Install | BlazePrepare>},
+        TContext
+      > => {
+      return useMutation(getPrepareInstallMutationOptions(options), queryClient);
+    }
+
+export const getProgressStreamUrl = (nodeUuid: string,) => {
+
+
+
+
+  return `/api/node-registry/nodes/${nodeUuid}/runtime/progress/stream`
+}
+
+/**
+ * @summary Progress Stream
+ */
+export const progressStream = async (nodeUuid: string, options?: RequestInit): Promise<void> => {
+
+  return orvalFetcher<void>(getProgressStreamUrl(nodeUuid),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getProgressStreamQueryKey = (nodeUuid: string,) => {
+    return [
+    `/api/node-registry/nodes/${nodeUuid}/runtime/progress/stream`
+    ] as const;
+    }
+
+
+export const getProgressStreamQueryOptions = <TData = Awaited<ReturnType<typeof progressStream>>, TError = ErrorType<HTTPValidationError>>(nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof progressStream>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getProgressStreamQueryKey(nodeUuid);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof progressStream>>> = ({ signal }) => progressStream(nodeUuid, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: nodeUuid !== null && nodeUuid !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof progressStream>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ProgressStreamQueryResult = NonNullable<Awaited<ReturnType<typeof progressStream>>>
+export type ProgressStreamQueryError = ErrorType<HTTPValidationError>
+
+
+export function useProgressStream<TData = Awaited<ReturnType<typeof progressStream>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof progressStream>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof progressStream>>,
+          TError,
+          Awaited<ReturnType<typeof progressStream>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useProgressStream<TData = Awaited<ReturnType<typeof progressStream>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof progressStream>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof progressStream>>,
+          TError,
+          Awaited<ReturnType<typeof progressStream>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useProgressStream<TData = Awaited<ReturnType<typeof progressStream>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof progressStream>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Progress Stream
+ */
+
+export function useProgressStream<TData = Awaited<ReturnType<typeof progressStream>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof progressStream>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getProgressStreamQueryOptions(nodeUuid,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getStageInstallUrl = (nodeUuid: string,) => {
+
+
+
+
+  return `/api/node-registry/nodes/${nodeUuid}/runtime/stage-install`
+}
+
+/**
+ * @summary Stage Install
+ */
+export const stageInstall = async (nodeUuid: string,
+    installBlazePrepare: Install | BlazePrepare, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getStageInstallUrl(nodeUuid),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(installBlazePrepare)
+  }
+);}
+
+
+
+
+
+export const getStageInstallMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof stageInstall>>, TError,{nodeUuid: string;data: BodyType<Install | BlazePrepare>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof stageInstall>>, TError,{nodeUuid: string;data: BodyType<Install | BlazePrepare>}, TContext> => {
+
+const mutationKey = ['stageInstall'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof stageInstall>>, {nodeUuid: string;data: BodyType<Install | BlazePrepare>}> = (props) => {
+          const {nodeUuid,data} = props ?? {};
+
+          return  stageInstall(nodeUuid,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type StageInstallMutationResult = NonNullable<Awaited<ReturnType<typeof stageInstall>>>
+    export type StageInstallMutationBody = BodyType<Install | BlazePrepare>
+    export type StageInstallMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Stage Install
+ */
+export const useStageInstall = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof stageInstall>>, TError,{nodeUuid: string;data: BodyType<Install | BlazePrepare>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof stageInstall>>,
+        TError,
+        {nodeUuid: string;data: BodyType<Install | BlazePrepare>},
+        TContext
+      > => {
+      return useMutation(getStageInstallMutationOptions(options), queryClient);
+    }
+
+export const getReadSwitchUrl = (nodeUuid: string,) => {
+
+
+
+
+  return `/api/node-registry/nodes/${nodeUuid}/runtime/switch`
+}
+
+/**
+ * @summary Read Switch
+ */
+export const readSwitch = async (nodeUuid: string, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getReadSwitchUrl(nodeUuid),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getReadSwitchQueryKey = (nodeUuid: string,) => {
+    return [
+    `/api/node-registry/nodes/${nodeUuid}/runtime/switch`
+    ] as const;
+    }
+
+
+export const getReadSwitchQueryOptions = <TData = Awaited<ReturnType<typeof readSwitch>>, TError = ErrorType<HTTPValidationError>>(nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readSwitch>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getReadSwitchQueryKey(nodeUuid);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof readSwitch>>> = ({ signal }) => readSwitch(nodeUuid, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: nodeUuid !== null && nodeUuid !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof readSwitch>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ReadSwitchQueryResult = NonNullable<Awaited<ReturnType<typeof readSwitch>>>
+export type ReadSwitchQueryError = ErrorType<HTTPValidationError>
+
+
+export function useReadSwitch<TData = Awaited<ReturnType<typeof readSwitch>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof readSwitch>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof readSwitch>>,
+          TError,
+          Awaited<ReturnType<typeof readSwitch>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useReadSwitch<TData = Awaited<ReturnType<typeof readSwitch>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readSwitch>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof readSwitch>>,
+          TError,
+          Awaited<ReturnType<typeof readSwitch>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useReadSwitch<TData = Awaited<ReturnType<typeof readSwitch>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readSwitch>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Read Switch
+ */
+
+export function useReadSwitch<TData = Awaited<ReturnType<typeof readSwitch>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readSwitch>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getReadSwitchQueryOptions(nodeUuid,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getSwitchCoreUrl = (nodeUuid: string,) => {
+
+
+
+
+  return `/api/node-registry/nodes/${nodeUuid}/runtime/switch`
+}
+
+/**
+ * @summary Switch Core
+ */
+export const switchCore = async (nodeUuid: string,
+    switchRequest: SwitchRequest, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getSwitchCoreUrl(nodeUuid),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(switchRequest)
+  }
+);}
+
+
+
+
+
+export const getSwitchCoreMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof switchCore>>, TError,{nodeUuid: string;data: BodyType<SwitchRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof switchCore>>, TError,{nodeUuid: string;data: BodyType<SwitchRequest>}, TContext> => {
+
+const mutationKey = ['switchCore'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof switchCore>>, {nodeUuid: string;data: BodyType<SwitchRequest>}> = (props) => {
+          const {nodeUuid,data} = props ?? {};
+
+          return  switchCore(nodeUuid,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SwitchCoreMutationResult = NonNullable<Awaited<ReturnType<typeof switchCore>>>
+    export type SwitchCoreMutationBody = BodyType<SwitchRequest>
+    export type SwitchCoreMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Switch Core
+ */
+export const useSwitchCore = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof switchCore>>, TError,{nodeUuid: string;data: BodyType<SwitchRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof switchCore>>,
+        TError,
+        {nodeUuid: string;data: BodyType<SwitchRequest>},
+        TContext
+      > => {
+      return useMutation(getSwitchCoreMutationOptions(options), queryClient);
+    }
+
+export const getControlCoreUrl = (nodeUuid: string,
+    action: 'restart' | 'reset' | 'enable' | 'disable',) => {
+
+
+
+
+  return `/api/node-registry/nodes/${nodeUuid}/runtime/${action}`
+}
+
+/**
+ * @summary Control Core
+ */
+export const controlCore = async (nodeUuid: string,
+    action: 'restart' | 'reset' | 'enable' | 'disable',
+    target: Target, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getControlCoreUrl(nodeUuid,action),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(target)
+  }
+);}
+
+
+
+
+
+export const getControlCoreMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof controlCore>>, TError,{nodeUuid: string;action: 'restart' | 'reset' | 'enable' | 'disable';data: BodyType<Target>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof controlCore>>, TError,{nodeUuid: string;action: 'restart' | 'reset' | 'enable' | 'disable';data: BodyType<Target>}, TContext> => {
+
+const mutationKey = ['controlCore'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof controlCore>>, {nodeUuid: string;action: 'restart' | 'reset' | 'enable' | 'disable';data: BodyType<Target>}> = (props) => {
+          const {nodeUuid,action,data} = props ?? {};
+
+          return  controlCore(nodeUuid,action,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ControlCoreMutationResult = NonNullable<Awaited<ReturnType<typeof controlCore>>>
+    export type ControlCoreMutationBody = BodyType<Target>
+    export type ControlCoreMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Control Core
+ */
+export const useControlCore = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof controlCore>>, TError,{nodeUuid: string;action: 'restart' | 'reset' | 'enable' | 'disable';data: BodyType<Target>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof controlCore>>,
+        TError,
+        {nodeUuid: string;action: 'restart' | 'reset' | 'enable' | 'disable';data: BodyType<Target>},
+        TContext
+      > => {
+      return useMutation(getControlCoreMutationOptions(options), queryClient);
+    }
+
+export const getCommandReceiptUrl = (nodeUuid: string,
+    action: 'install' | 'prepare' | 'restart' | 'reset' | 'logs' | 'enable' | 'disable',
+    operationId: string,) => {
+
+
+
+
+  return `/api/node-registry/nodes/${nodeUuid}/runtime/${action}/${operationId}`
+}
+
+/**
+ * @summary Command Receipt
+ */
+export const commandReceipt = async (nodeUuid: string,
+    action: 'install' | 'prepare' | 'restart' | 'reset' | 'logs' | 'enable' | 'disable',
+    operationId: string, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getCommandReceiptUrl(nodeUuid,action,operationId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getCommandReceiptQueryKey = (nodeUuid: string,
+    action: 'install' | 'prepare' | 'restart' | 'reset' | 'logs' | 'enable' | 'disable',
+    operationId: string,) => {
+    return [
+    `/api/node-registry/nodes/${nodeUuid}/runtime/${action}/${operationId}`
+    ] as const;
+    }
+
+
+export const getCommandReceiptQueryOptions = <TData = Awaited<ReturnType<typeof commandReceipt>>, TError = ErrorType<HTTPValidationError>>(nodeUuid: string,
+    action: 'install' | 'prepare' | 'restart' | 'reset' | 'logs' | 'enable' | 'disable',
+    operationId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof commandReceipt>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getCommandReceiptQueryKey(nodeUuid,action,operationId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof commandReceipt>>> = ({ signal }) => commandReceipt(nodeUuid,action,operationId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: nodeUuid !== null && nodeUuid !== undefined && action !== null && action !== undefined && operationId !== null && operationId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof commandReceipt>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type CommandReceiptQueryResult = NonNullable<Awaited<ReturnType<typeof commandReceipt>>>
+export type CommandReceiptQueryError = ErrorType<HTTPValidationError>
+
+
+export function useCommandReceipt<TData = Awaited<ReturnType<typeof commandReceipt>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string,
+    action: 'install' | 'prepare' | 'restart' | 'reset' | 'logs' | 'enable' | 'disable',
+    operationId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof commandReceipt>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof commandReceipt>>,
+          TError,
+          Awaited<ReturnType<typeof commandReceipt>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useCommandReceipt<TData = Awaited<ReturnType<typeof commandReceipt>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string,
+    action: 'install' | 'prepare' | 'restart' | 'reset' | 'logs' | 'enable' | 'disable',
+    operationId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof commandReceipt>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof commandReceipt>>,
+          TError,
+          Awaited<ReturnType<typeof commandReceipt>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useCommandReceipt<TData = Awaited<ReturnType<typeof commandReceipt>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string,
+    action: 'install' | 'prepare' | 'restart' | 'reset' | 'logs' | 'enable' | 'disable',
+    operationId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof commandReceipt>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Command Receipt
+ */
+
+export function useCommandReceipt<TData = Awaited<ReturnType<typeof commandReceipt>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string,
+    action: 'install' | 'prepare' | 'restart' | 'reset' | 'logs' | 'enable' | 'disable',
+    operationId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof commandReceipt>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getCommandReceiptQueryOptions(nodeUuid,action,operationId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getGetDesiredXrayUrl = (nodeUuid: string,) => {
 
@@ -13637,6 +27459,78 @@ export const useDeployEditorCore = <TError = ErrorType<HTTPValidationError>,
         TContext
       > => {
       return useMutation(getDeployEditorCoreMutationOptions(options), queryClient);
+    }
+
+export const getDeploySharedDocumentUrl = (nodeUuid: string,) => {
+
+
+
+
+  return `/api/node-registry/nodes/${nodeUuid}/xray/from-document`
+}
+
+/**
+ * @summary Deploy Shared Document
+ */
+export const deploySharedDocument = async (nodeUuid: string,
+    sharedDocumentDeployInput: SharedDocumentDeployInput, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getDeploySharedDocumentUrl(nodeUuid),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(sharedDocumentDeployInput)
+  }
+);}
+
+
+
+
+
+export const getDeploySharedDocumentMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deploySharedDocument>>, TError,{nodeUuid: string;data: BodyType<SharedDocumentDeployInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof deploySharedDocument>>, TError,{nodeUuid: string;data: BodyType<SharedDocumentDeployInput>}, TContext> => {
+
+const mutationKey = ['deploySharedDocument'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deploySharedDocument>>, {nodeUuid: string;data: BodyType<SharedDocumentDeployInput>}> = (props) => {
+          const {nodeUuid,data} = props ?? {};
+
+          return  deploySharedDocument(nodeUuid,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeploySharedDocumentMutationResult = NonNullable<Awaited<ReturnType<typeof deploySharedDocument>>>
+    export type DeploySharedDocumentMutationBody = BodyType<SharedDocumentDeployInput>
+    export type DeploySharedDocumentMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Deploy Shared Document
+ */
+export const useDeploySharedDocument = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deploySharedDocument>>, TError,{nodeUuid: string;data: BodyType<SharedDocumentDeployInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deploySharedDocument>>,
+        TError,
+        {nodeUuid: string;data: BodyType<SharedDocumentDeployInput>},
+        TContext
+      > => {
+      return useMutation(getDeploySharedDocumentMutationOptions(options), queryClient);
     }
 
 export const getListXrayInboundsUrl = (nodeUuid: string,) => {
@@ -14079,6 +27973,253 @@ export const useEnableManagedXrayInbound = <TError = ErrorType<HTTPValidationErr
       return useMutation(getEnableManagedXrayInboundMutationOptions(options), queryClient);
     }
 
+export const getReadXrayInstallUrl = (nodeUuid: string,) => {
+
+
+
+
+  return `/api/node-registry/nodes/${nodeUuid}/xray/release-install`
+}
+
+/**
+ * @summary Read Xray Install
+ */
+export const readXrayInstall = async (nodeUuid: string, options?: RequestInit): Promise<InstallView | null> => {
+
+  return orvalFetcher<InstallView | null>(getReadXrayInstallUrl(nodeUuid),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getReadXrayInstallQueryKey = (nodeUuid: string,) => {
+    return [
+    `/api/node-registry/nodes/${nodeUuid}/xray/release-install`
+    ] as const;
+    }
+
+
+export const getReadXrayInstallQueryOptions = <TData = Awaited<ReturnType<typeof readXrayInstall>>, TError = ErrorType<HTTPValidationError>>(nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readXrayInstall>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getReadXrayInstallQueryKey(nodeUuid);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof readXrayInstall>>> = ({ signal }) => readXrayInstall(nodeUuid, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: nodeUuid !== null && nodeUuid !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof readXrayInstall>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ReadXrayInstallQueryResult = NonNullable<Awaited<ReturnType<typeof readXrayInstall>>>
+export type ReadXrayInstallQueryError = ErrorType<HTTPValidationError>
+
+
+export function useReadXrayInstall<TData = Awaited<ReturnType<typeof readXrayInstall>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof readXrayInstall>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof readXrayInstall>>,
+          TError,
+          Awaited<ReturnType<typeof readXrayInstall>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useReadXrayInstall<TData = Awaited<ReturnType<typeof readXrayInstall>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readXrayInstall>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof readXrayInstall>>,
+          TError,
+          Awaited<ReturnType<typeof readXrayInstall>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useReadXrayInstall<TData = Awaited<ReturnType<typeof readXrayInstall>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readXrayInstall>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Read Xray Install
+ */
+
+export function useReadXrayInstall<TData = Awaited<ReturnType<typeof readXrayInstall>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readXrayInstall>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getReadXrayInstallQueryOptions(nodeUuid,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPrepareXrayInstallUrl = (nodeUuid: string,) => {
+
+
+
+
+  return `/api/node-registry/nodes/${nodeUuid}/xray/release-install`
+}
+
+/**
+ * @summary Prepare Xray Install
+ */
+export const prepareXrayInstall = async (nodeUuid: string,
+    prepareInput: PrepareInput, options?: RequestInit): Promise<InstallView> => {
+
+  return orvalFetcher<InstallView>(getPrepareXrayInstallUrl(nodeUuid),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(prepareInput)
+  }
+);}
+
+
+
+
+
+export const getPrepareXrayInstallMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof prepareXrayInstall>>, TError,{nodeUuid: string;data: BodyType<PrepareInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof prepareXrayInstall>>, TError,{nodeUuid: string;data: BodyType<PrepareInput>}, TContext> => {
+
+const mutationKey = ['prepareXrayInstall'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof prepareXrayInstall>>, {nodeUuid: string;data: BodyType<PrepareInput>}> = (props) => {
+          const {nodeUuid,data} = props ?? {};
+
+          return  prepareXrayInstall(nodeUuid,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PrepareXrayInstallMutationResult = NonNullable<Awaited<ReturnType<typeof prepareXrayInstall>>>
+    export type PrepareXrayInstallMutationBody = BodyType<PrepareInput>
+    export type PrepareXrayInstallMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Prepare Xray Install
+ */
+export const usePrepareXrayInstall = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof prepareXrayInstall>>, TError,{nodeUuid: string;data: BodyType<PrepareInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof prepareXrayInstall>>,
+        TError,
+        {nodeUuid: string;data: BodyType<PrepareInput>},
+        TContext
+      > => {
+      return useMutation(getPrepareXrayInstallMutationOptions(options), queryClient);
+    }
+
+export const getConfirmXrayInstallUrl = (nodeUuid: string,
+    operationId: string,) => {
+
+
+
+
+  return `/api/node-registry/nodes/${nodeUuid}/xray/release-install/${operationId}/confirm`
+}
+
+/**
+ * @summary Confirm Xray Install
+ */
+export const confirmXrayInstall = async (nodeUuid: string,
+    operationId: string,
+    confirmInput: ConfirmInput, options?: RequestInit): Promise<InstallView> => {
+
+  return orvalFetcher<InstallView>(getConfirmXrayInstallUrl(nodeUuid,operationId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(confirmInput)
+  }
+);}
+
+
+
+
+
+export const getConfirmXrayInstallMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof confirmXrayInstall>>, TError,{nodeUuid: string;operationId: string;data: BodyType<ConfirmInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof confirmXrayInstall>>, TError,{nodeUuid: string;operationId: string;data: BodyType<ConfirmInput>}, TContext> => {
+
+const mutationKey = ['confirmXrayInstall'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof confirmXrayInstall>>, {nodeUuid: string;operationId: string;data: BodyType<ConfirmInput>}> = (props) => {
+          const {nodeUuid,operationId,data} = props ?? {};
+
+          return  confirmXrayInstall(nodeUuid,operationId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ConfirmXrayInstallMutationResult = NonNullable<Awaited<ReturnType<typeof confirmXrayInstall>>>
+    export type ConfirmXrayInstallMutationBody = BodyType<ConfirmInput>
+    export type ConfirmXrayInstallMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Confirm Xray Install
+ */
+export const useConfirmXrayInstall = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof confirmXrayInstall>>, TError,{nodeUuid: string;operationId: string;data: BodyType<ConfirmInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof confirmXrayInstall>>,
+        TError,
+        {nodeUuid: string;operationId: string;data: BodyType<ConfirmInput>},
+        TContext
+      > => {
+      return useMutation(getConfirmXrayInstallMutationOptions(options), queryClient);
+    }
+
 export const getSyncEditorRoutingUrl = (nodeUuid: string,) => {
 
 
@@ -14150,263 +28291,6 @@ export const useSyncEditorRouting = <TError = ErrorType<HTTPValidationError>,
         TContext
       > => {
       return useMutation(getSyncEditorRoutingMutationOptions(options), queryClient);
-    }
-
-export const getListAgentTlsBindingsUrl = (nodeUuid: string,) => {
-
-
-
-
-  return `/api/node-registry/nodes/${nodeUuid}/xray/tls`
-}
-
-/**
- * @summary List Agent Tls Bindings
- */
-export const listAgentTlsBindings = async (nodeUuid: string, options?: RequestInit): Promise<unknown> => {
-
-  return orvalFetcher<unknown>(getListAgentTlsBindingsUrl(nodeUuid),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getListAgentTlsBindingsQueryKey = (nodeUuid: string,) => {
-    return [
-    `/api/node-registry/nodes/${nodeUuid}/xray/tls`
-    ] as const;
-    }
-
-
-export const getListAgentTlsBindingsQueryOptions = <TData = Awaited<ReturnType<typeof listAgentTlsBindings>>, TError = ErrorType<HTTPValidationError>>(nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAgentTlsBindings>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getListAgentTlsBindingsQueryKey(nodeUuid);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAgentTlsBindings>>> = ({ signal }) => listAgentTlsBindings(nodeUuid, { signal, ...requestOptions });
-
-
-
-
-
-   return  { queryKey, queryFn, enabled: nodeUuid !== null && nodeUuid !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAgentTlsBindings>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type ListAgentTlsBindingsQueryResult = NonNullable<Awaited<ReturnType<typeof listAgentTlsBindings>>>
-export type ListAgentTlsBindingsQueryError = ErrorType<HTTPValidationError>
-
-
-export function useListAgentTlsBindings<TData = Awaited<ReturnType<typeof listAgentTlsBindings>>, TError = ErrorType<HTTPValidationError>>(
- nodeUuid: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAgentTlsBindings>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listAgentTlsBindings>>,
-          TError,
-          Awaited<ReturnType<typeof listAgentTlsBindings>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListAgentTlsBindings<TData = Awaited<ReturnType<typeof listAgentTlsBindings>>, TError = ErrorType<HTTPValidationError>>(
- nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAgentTlsBindings>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listAgentTlsBindings>>,
-          TError,
-          Awaited<ReturnType<typeof listAgentTlsBindings>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListAgentTlsBindings<TData = Awaited<ReturnType<typeof listAgentTlsBindings>>, TError = ErrorType<HTTPValidationError>>(
- nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAgentTlsBindings>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary List Agent Tls Bindings
- */
-
-export function useListAgentTlsBindings<TData = Awaited<ReturnType<typeof listAgentTlsBindings>>, TError = ErrorType<HTTPValidationError>>(
- nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAgentTlsBindings>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getListAgentTlsBindingsQueryOptions(nodeUuid,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
-export const getUnbindAgentTlsUrl = (nodeUuid: string,
-    inboundTag: string,
-    params: UnbindAgentTlsParams,) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : String(value))
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0 ? `/api/node-registry/nodes/${nodeUuid}/xray/tls/${inboundTag}?${stringifiedParams}` : `/api/node-registry/nodes/${nodeUuid}/xray/tls/${inboundTag}`
-}
-
-/**
- * @summary Unbind Agent Tls
- */
-export const unbindAgentTls = async (nodeUuid: string,
-    inboundTag: string,
-    params: UnbindAgentTlsParams, options?: RequestInit): Promise<unknown> => {
-
-  return orvalFetcher<unknown>(getUnbindAgentTlsUrl(nodeUuid,inboundTag,params),
-  {
-    ...options,
-    method: 'DELETE'
-
-
-  }
-);}
-
-
-
-
-
-export const getUnbindAgentTlsMutationOptions = <TError = ErrorType<HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof unbindAgentTls>>, TError,{nodeUuid: string;inboundTag: string;params: UnbindAgentTlsParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof unbindAgentTls>>, TError,{nodeUuid: string;inboundTag: string;params: UnbindAgentTlsParams}, TContext> => {
-
-const mutationKey = ['unbindAgentTls'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof unbindAgentTls>>, {nodeUuid: string;inboundTag: string;params: UnbindAgentTlsParams}> = (props) => {
-          const {nodeUuid,inboundTag,params} = props ?? {};
-
-          return  unbindAgentTls(nodeUuid,inboundTag,params,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type UnbindAgentTlsMutationResult = NonNullable<Awaited<ReturnType<typeof unbindAgentTls>>>
-
-    export type UnbindAgentTlsMutationError = ErrorType<HTTPValidationError>
-
-    /**
- * @summary Unbind Agent Tls
- */
-export const useUnbindAgentTls = <TError = ErrorType<HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof unbindAgentTls>>, TError,{nodeUuid: string;inboundTag: string;params: UnbindAgentTlsParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof unbindAgentTls>>,
-        TError,
-        {nodeUuid: string;inboundTag: string;params: UnbindAgentTlsParams},
-        TContext
-      > => {
-      return useMutation(getUnbindAgentTlsMutationOptions(options), queryClient);
-    }
-
-export const getBindAgentTlsUrl = (nodeUuid: string,
-    inboundTag: string,) => {
-
-
-
-
-  return `/api/node-registry/nodes/${nodeUuid}/xray/tls/${inboundTag}`
-}
-
-/**
- * @summary Bind Agent Tls
- */
-export const bindAgentTls = async (nodeUuid: string,
-    inboundTag: string,
-    agentTLSBindingInput: AgentTLSBindingInput, options?: RequestInit): Promise<unknown> => {
-
-  return orvalFetcher<unknown>(getBindAgentTlsUrl(nodeUuid,inboundTag),
-  {
-    ...options,
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(agentTLSBindingInput)
-  }
-);}
-
-
-
-
-
-export const getBindAgentTlsMutationOptions = <TError = ErrorType<HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof bindAgentTls>>, TError,{nodeUuid: string;inboundTag: string;data: BodyType<AgentTLSBindingInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof bindAgentTls>>, TError,{nodeUuid: string;inboundTag: string;data: BodyType<AgentTLSBindingInput>}, TContext> => {
-
-const mutationKey = ['bindAgentTls'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof bindAgentTls>>, {nodeUuid: string;inboundTag: string;data: BodyType<AgentTLSBindingInput>}> = (props) => {
-          const {nodeUuid,inboundTag,data} = props ?? {};
-
-          return  bindAgentTls(nodeUuid,inboundTag,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type BindAgentTlsMutationResult = NonNullable<Awaited<ReturnType<typeof bindAgentTls>>>
-    export type BindAgentTlsMutationBody = BodyType<AgentTLSBindingInput>
-    export type BindAgentTlsMutationError = ErrorType<HTTPValidationError>
-
-    /**
- * @summary Bind Agent Tls
- */
-export const useBindAgentTls = <TError = ErrorType<HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof bindAgentTls>>, TError,{nodeUuid: string;inboundTag: string;data: BodyType<AgentTLSBindingInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof bindAgentTls>>,
-        TError,
-        {nodeUuid: string;inboundTag: string;data: BodyType<AgentTLSBindingInput>},
-        TContext
-      > => {
-      return useMutation(getBindAgentTlsMutationOptions(options), queryClient);
     }
 
 export const getReadNodeXrayUsageUrl = (nodeUuid: string,) => {
@@ -14511,23 +28395,28 @@ export function useReadNodeXrayUsage<TData = Awaited<ReturnType<typeof readNodeX
 
 
 
-export const getListAgentTlsTargetsUrl = () => {
+export const getNodePresenceUrl = (params?: NodePresenceParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/node-registry/tls-presets/targets`
+  return stringifiedParams.length > 0 ? `/api/node-registry/presence?${stringifiedParams}` : `/api/node-registry/presence`
 }
 
 /**
- * Offer only UUID-first approved Node TLS inbounds to certificate UI.
- *
- * The raw Xray desired JSON contains client credentials and is never returned.
- * @summary List Agent Tls Targets
+ * Each reconnect starts with current data, including updates missed during disconnection.
+ * @summary Node Presence
  */
-export const listAgentTlsTargets = async ( options?: RequestInit): Promise<unknown> => {
+export const nodePresence = async (params?: NodePresenceParams, options?: RequestInit): Promise<unknown> => {
 
-  return orvalFetcher<unknown>(getListAgentTlsTargetsUrl(),
+  return orvalFetcher<unknown>(getNodePresenceUrl(params),
   {
     ...options,
     method: 'GET'
@@ -14540,69 +28429,69 @@ export const listAgentTlsTargets = async ( options?: RequestInit): Promise<unkno
 
 
 
-export const getListAgentTlsTargetsQueryKey = () => {
+export const getNodePresenceQueryKey = (params?: NodePresenceParams,) => {
     return [
-    `/api/node-registry/tls-presets/targets`
+    `/api/node-registry/presence`, ...(params ? [params] : [])
     ] as const;
     }
 
 
-export const getListAgentTlsTargetsQueryOptions = <TData = Awaited<ReturnType<typeof listAgentTlsTargets>>, TError = ErrorType<unknown>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAgentTlsTargets>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+export const getNodePresenceQueryOptions = <TData = Awaited<ReturnType<typeof nodePresence>>, TError = ErrorType<HTTPValidationError>>(params?: NodePresenceParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof nodePresence>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getListAgentTlsTargetsQueryKey();
+  const queryKey =  queryOptions?.queryKey ?? getNodePresenceQueryKey(params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAgentTlsTargets>>> = ({ signal }) => listAgentTlsTargets({ signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof nodePresence>>> = ({ signal }) => nodePresence(params, { signal, ...requestOptions });
 
 
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAgentTlsTargets>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof nodePresence>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
-export type ListAgentTlsTargetsQueryResult = NonNullable<Awaited<ReturnType<typeof listAgentTlsTargets>>>
-export type ListAgentTlsTargetsQueryError = ErrorType<unknown>
+export type NodePresenceQueryResult = NonNullable<Awaited<ReturnType<typeof nodePresence>>>
+export type NodePresenceQueryError = ErrorType<HTTPValidationError>
 
 
-export function useListAgentTlsTargets<TData = Awaited<ReturnType<typeof listAgentTlsTargets>>, TError = ErrorType<unknown>>(
-  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAgentTlsTargets>>, TError, TData>> & Pick<
+export function useNodePresence<TData = Awaited<ReturnType<typeof nodePresence>>, TError = ErrorType<HTTPValidationError>>(
+ params: undefined |  NodePresenceParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof nodePresence>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listAgentTlsTargets>>,
+          Awaited<ReturnType<typeof nodePresence>>,
           TError,
-          Awaited<ReturnType<typeof listAgentTlsTargets>>
+          Awaited<ReturnType<typeof nodePresence>>
         > , 'initialData'
       >, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListAgentTlsTargets<TData = Awaited<ReturnType<typeof listAgentTlsTargets>>, TError = ErrorType<unknown>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAgentTlsTargets>>, TError, TData>> & Pick<
+export function useNodePresence<TData = Awaited<ReturnType<typeof nodePresence>>, TError = ErrorType<HTTPValidationError>>(
+ params?: NodePresenceParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof nodePresence>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listAgentTlsTargets>>,
+          Awaited<ReturnType<typeof nodePresence>>,
           TError,
-          Awaited<ReturnType<typeof listAgentTlsTargets>>
+          Awaited<ReturnType<typeof nodePresence>>
         > , 'initialData'
       >, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListAgentTlsTargets<TData = Awaited<ReturnType<typeof listAgentTlsTargets>>, TError = ErrorType<unknown>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAgentTlsTargets>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+export function useNodePresence<TData = Awaited<ReturnType<typeof nodePresence>>, TError = ErrorType<HTTPValidationError>>(
+ params?: NodePresenceParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof nodePresence>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * @summary List Agent Tls Targets
+ * @summary Node Presence
  */
 
-export function useListAgentTlsTargets<TData = Awaited<ReturnType<typeof listAgentTlsTargets>>, TError = ErrorType<unknown>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAgentTlsTargets>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+export function useNodePresence<TData = Awaited<ReturnType<typeof nodePresence>>, TError = ErrorType<HTTPValidationError>>(
+ params?: NodePresenceParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof nodePresence>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getListAgentTlsTargetsQueryOptions(options)
+  const queryOptions = getNodePresenceQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -14615,24 +28504,264 @@ export function useListAgentTlsTargets<TData = Awaited<ReturnType<typeof listAge
 
 
 
-export const getApplyAgentTlsPresetUrl = (presetId: string,) => {
+export const getRemoveSharedGhcrTokenUrl = () => {
 
 
 
 
-  return `/api/node-registry/tls-presets/${presetId}/apply`
+  return `/api/node-registry/tokens/ghcr`
 }
 
 /**
- * Queue a refresh on each approved autonomous Node bound to this preset.
- *
- * The response acknowledges enqueueing, not verified certificate delivery.
- * No old Node RPC calls are made by this path.
- * @summary Apply Agent Tls Preset
+ * @summary Remove Shared Ghcr Token
  */
-export const applyAgentTlsPreset = async (presetId: string, options?: RequestInit): Promise<unknown> => {
+export const removeSharedGhcrToken = async ( options?: RequestInit): Promise<unknown> => {
 
-  return orvalFetcher<unknown>(getApplyAgentTlsPresetUrl(presetId),
+  return orvalFetcher<unknown>(getRemoveSharedGhcrTokenUrl(),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getRemoveSharedGhcrTokenMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeSharedGhcrToken>>, TError,void, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof removeSharedGhcrToken>>, TError,void, TContext> => {
+
+const mutationKey = ['removeSharedGhcrToken'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeSharedGhcrToken>>, void> = () => {
+
+
+          return  removeSharedGhcrToken(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RemoveSharedGhcrTokenMutationResult = NonNullable<Awaited<ReturnType<typeof removeSharedGhcrToken>>>
+
+    export type RemoveSharedGhcrTokenMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Remove Shared Ghcr Token
+ */
+export const useRemoveSharedGhcrToken = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeSharedGhcrToken>>, TError,void, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof removeSharedGhcrToken>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getRemoveSharedGhcrTokenMutationOptions(options), queryClient);
+    }
+
+export const getGetSharedGhcrTokenMetadataUrl = () => {
+
+
+
+
+  return `/api/node-registry/tokens/ghcr`
+}
+
+/**
+ * Metadata only; the stored GHCR token is never returned by the API.
+ * @summary Get Shared Ghcr Token Metadata
+ */
+export const getSharedGhcrTokenMetadata = async ( options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getGetSharedGhcrTokenMetadataUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetSharedGhcrTokenMetadataQueryKey = () => {
+    return [
+    `/api/node-registry/tokens/ghcr`
+    ] as const;
+    }
+
+
+export const getGetSharedGhcrTokenMetadataQueryOptions = <TData = Awaited<ReturnType<typeof getSharedGhcrTokenMetadata>>, TError = ErrorType<unknown>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSharedGhcrTokenMetadata>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetSharedGhcrTokenMetadataQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getSharedGhcrTokenMetadata>>> = ({ signal }) => getSharedGhcrTokenMetadata({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSharedGhcrTokenMetadata>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetSharedGhcrTokenMetadataQueryResult = NonNullable<Awaited<ReturnType<typeof getSharedGhcrTokenMetadata>>>
+export type GetSharedGhcrTokenMetadataQueryError = ErrorType<unknown>
+
+
+export function useGetSharedGhcrTokenMetadata<TData = Awaited<ReturnType<typeof getSharedGhcrTokenMetadata>>, TError = ErrorType<unknown>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSharedGhcrTokenMetadata>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSharedGhcrTokenMetadata>>,
+          TError,
+          Awaited<ReturnType<typeof getSharedGhcrTokenMetadata>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetSharedGhcrTokenMetadata<TData = Awaited<ReturnType<typeof getSharedGhcrTokenMetadata>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSharedGhcrTokenMetadata>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSharedGhcrTokenMetadata>>,
+          TError,
+          Awaited<ReturnType<typeof getSharedGhcrTokenMetadata>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetSharedGhcrTokenMetadata<TData = Awaited<ReturnType<typeof getSharedGhcrTokenMetadata>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSharedGhcrTokenMetadata>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Shared Ghcr Token Metadata
+ */
+
+export function useGetSharedGhcrTokenMetadata<TData = Awaited<ReturnType<typeof getSharedGhcrTokenMetadata>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSharedGhcrTokenMetadata>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetSharedGhcrTokenMetadataQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getReplaceSharedGhcrTokenUrl = () => {
+
+
+
+
+  return `/api/node-registry/tokens/ghcr`
+}
+
+/**
+ * @summary Replace Shared Ghcr Token
+ */
+export const replaceSharedGhcrToken = async (sharedGHCRWrite: SharedGHCRWrite, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getReplaceSharedGhcrTokenUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(sharedGHCRWrite)
+  }
+);}
+
+
+
+
+
+export const getReplaceSharedGhcrTokenMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof replaceSharedGhcrToken>>, TError,{data: BodyType<SharedGHCRWrite>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof replaceSharedGhcrToken>>, TError,{data: BodyType<SharedGHCRWrite>}, TContext> => {
+
+const mutationKey = ['replaceSharedGhcrToken'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof replaceSharedGhcrToken>>, {data: BodyType<SharedGHCRWrite>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  replaceSharedGhcrToken(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ReplaceSharedGhcrTokenMutationResult = NonNullable<Awaited<ReturnType<typeof replaceSharedGhcrToken>>>
+    export type ReplaceSharedGhcrTokenMutationBody = BodyType<SharedGHCRWrite>
+    export type ReplaceSharedGhcrTokenMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Replace Shared Ghcr Token
+ */
+export const useReplaceSharedGhcrToken = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof replaceSharedGhcrToken>>, TError,{data: BodyType<SharedGHCRWrite>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof replaceSharedGhcrToken>>,
+        TError,
+        {data: BodyType<SharedGHCRWrite>},
+        TContext
+      > => {
+      return useMutation(getReplaceSharedGhcrTokenMutationOptions(options), queryClient);
+    }
+
+export const getCheckGhcrAccessUrl = () => {
+
+
+
+
+  return `/api/node-registry/tokens/ghcr/check`
+}
+
+/**
+ * @summary Check Ghcr Access
+ */
+export const checkGhcrAccess = async ( options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getCheckGhcrAccessUrl(),
   {
     ...options,
     method: 'POST'
@@ -14645,11 +28774,11 @@ export const applyAgentTlsPreset = async (presetId: string, options?: RequestIni
 
 
 
-export const getApplyAgentTlsPresetMutationOptions = <TError = ErrorType<HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof applyAgentTlsPreset>>, TError,{presetId: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof applyAgentTlsPreset>>, TError,{presetId: string}, TContext> => {
+export const getCheckGhcrAccessMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof checkGhcrAccess>>, TError,void, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof checkGhcrAccess>>, TError,void, TContext> => {
 
-const mutationKey = ['applyAgentTlsPreset'];
+const mutationKey = ['checkGhcrAccess'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
@@ -14659,10 +28788,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof applyAgentTlsPreset>>, {presetId: string}> = (props) => {
-          const {presetId} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof checkGhcrAccess>>, void> = () => {
 
-          return  applyAgentTlsPreset(presetId,requestOptions)
+
+          return  checkGhcrAccess(requestOptions)
         }
 
 
@@ -14672,22 +28801,197 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
   return  { mutationFn, ...mutationOptions }}
 
-    export type ApplyAgentTlsPresetMutationResult = NonNullable<Awaited<ReturnType<typeof applyAgentTlsPreset>>>
+    export type CheckGhcrAccessMutationResult = NonNullable<Awaited<ReturnType<typeof checkGhcrAccess>>>
 
-    export type ApplyAgentTlsPresetMutationError = ErrorType<HTTPValidationError>
+    export type CheckGhcrAccessMutationError = ErrorType<unknown>
 
     /**
- * @summary Apply Agent Tls Preset
+ * @summary Check Ghcr Access
  */
-export const useApplyAgentTlsPreset = <TError = ErrorType<HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof applyAgentTlsPreset>>, TError,{presetId: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+export const useCheckGhcrAccess = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof checkGhcrAccess>>, TError,void, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof applyAgentTlsPreset>>,
+        Awaited<ReturnType<typeof checkGhcrAccess>>,
         TError,
-        {presetId: string},
+        void,
         TContext
       > => {
-      return useMutation(getApplyAgentTlsPresetMutationOptions(options), queryClient);
+      return useMutation(getCheckGhcrAccessMutationOptions(options), queryClient);
+    }
+
+export const getReadNodeSubscriptionSyncUrl = (nodeUuid: string,) => {
+
+
+
+
+  return `/api/node-registry/${nodeUuid}/xray/subscriptions/sync`
+}
+
+/**
+ * Read current eligibility and only acknowledge an actually reported generation.
+ * @summary Read Node Subscription Sync
+ */
+export const readNodeSubscriptionSync = async (nodeUuid: string, options?: RequestInit): Promise<ManualReadiness> => {
+
+  return orvalFetcher<ManualReadiness>(getReadNodeSubscriptionSyncUrl(nodeUuid),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getReadNodeSubscriptionSyncQueryKey = (nodeUuid: string,) => {
+    return [
+    `/api/node-registry/${nodeUuid}/xray/subscriptions/sync`
+    ] as const;
+    }
+
+
+export const getReadNodeSubscriptionSyncQueryOptions = <TData = Awaited<ReturnType<typeof readNodeSubscriptionSync>>, TError = ErrorType<HTTPValidationError>>(nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readNodeSubscriptionSync>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getReadNodeSubscriptionSyncQueryKey(nodeUuid);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof readNodeSubscriptionSync>>> = ({ signal }) => readNodeSubscriptionSync(nodeUuid, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: nodeUuid !== null && nodeUuid !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof readNodeSubscriptionSync>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ReadNodeSubscriptionSyncQueryResult = NonNullable<Awaited<ReturnType<typeof readNodeSubscriptionSync>>>
+export type ReadNodeSubscriptionSyncQueryError = ErrorType<HTTPValidationError>
+
+
+export function useReadNodeSubscriptionSync<TData = Awaited<ReturnType<typeof readNodeSubscriptionSync>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof readNodeSubscriptionSync>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof readNodeSubscriptionSync>>,
+          TError,
+          Awaited<ReturnType<typeof readNodeSubscriptionSync>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useReadNodeSubscriptionSync<TData = Awaited<ReturnType<typeof readNodeSubscriptionSync>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readNodeSubscriptionSync>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof readNodeSubscriptionSync>>,
+          TError,
+          Awaited<ReturnType<typeof readNodeSubscriptionSync>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useReadNodeSubscriptionSync<TData = Awaited<ReturnType<typeof readNodeSubscriptionSync>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readNodeSubscriptionSync>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Read Node Subscription Sync
+ */
+
+export function useReadNodeSubscriptionSync<TData = Awaited<ReturnType<typeof readNodeSubscriptionSync>>, TError = ErrorType<HTTPValidationError>>(
+ nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readNodeSubscriptionSync>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getReadNodeSubscriptionSyncQueryOptions(nodeUuid,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getQueueNodeSubscriptionSyncUrl = (nodeUuid: string,) => {
+
+
+
+
+  return `/api/node-registry/${nodeUuid}/xray/subscriptions/sync`
+}
+
+/**
+ * Queue Xray client deltas only; a 202 does not report runtime success.
+ * @summary Queue Node Subscription Sync
+ */
+export const queueNodeSubscriptionSync = async (nodeUuid: string,
+    manualSyncInput: ManualSyncInput, options?: RequestInit): Promise<ManualQueued> => {
+
+  return orvalFetcher<ManualQueued>(getQueueNodeSubscriptionSyncUrl(nodeUuid),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(manualSyncInput)
+  }
+);}
+
+
+
+
+
+export const getQueueNodeSubscriptionSyncMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof queueNodeSubscriptionSync>>, TError,{nodeUuid: string;data: BodyType<ManualSyncInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof queueNodeSubscriptionSync>>, TError,{nodeUuid: string;data: BodyType<ManualSyncInput>}, TContext> => {
+
+const mutationKey = ['queueNodeSubscriptionSync'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof queueNodeSubscriptionSync>>, {nodeUuid: string;data: BodyType<ManualSyncInput>}> = (props) => {
+          const {nodeUuid,data} = props ?? {};
+
+          return  queueNodeSubscriptionSync(nodeUuid,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type QueueNodeSubscriptionSyncMutationResult = NonNullable<Awaited<ReturnType<typeof queueNodeSubscriptionSync>>>
+    export type QueueNodeSubscriptionSyncMutationBody = BodyType<ManualSyncInput>
+    export type QueueNodeSubscriptionSyncMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Queue Node Subscription Sync
+ */
+export const useQueueNodeSubscriptionSync = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof queueNodeSubscriptionSync>>, TError,{nodeUuid: string;data: BodyType<ManualSyncInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof queueNodeSubscriptionSync>>,
+        TError,
+        {nodeUuid: string;data: BodyType<ManualSyncInput>},
+        TContext
+      > => {
+      return useMutation(getQueueNodeSubscriptionSyncMutationOptions(options), queryClient);
     }
 
 export const getGetSettingsUrl = () => {
@@ -14802,14 +29106,14 @@ export const getModifySettingsUrl = () => {
 /**
  * @summary Modify Settings
  */
-export const modifySettings = async (settingsSchema: SettingsSchema, options?: RequestInit): Promise<SettingsSchema> => {
+export const modifySettings = async (appModelsSettingsSettingsUpdate: AppModelsSettingsSettingsUpdate, options?: RequestInit): Promise<SettingsSchema> => {
 
   return orvalFetcher<SettingsSchema>(getModifySettingsUrl(),
   {
     ...options,
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(settingsSchema)
+    body: JSON.stringify(appModelsSettingsSettingsUpdate)
   }
 );}
 
@@ -14817,9 +29121,9 @@ export const modifySettings = async (settingsSchema: SettingsSchema, options?: R
 
 
 
-export const getModifySettingsMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifySettings>>, TError,{data: BodyType<SettingsSchema>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof modifySettings>>, TError,{data: BodyType<SettingsSchema>}, TContext> => {
+export const getModifySettingsMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPException | FieldOrMessageValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifySettings>>, TError,{data: BodyType<AppModelsSettingsSettingsUpdate>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof modifySettings>>, TError,{data: BodyType<AppModelsSettingsSettingsUpdate>}, TContext> => {
 
 const mutationKey = ['modifySettings'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -14831,7 +29135,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof modifySettings>>, {data: BodyType<SettingsSchema>}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof modifySettings>>, {data: BodyType<AppModelsSettingsSettingsUpdate>}> = (props) => {
           const {data} = props ?? {};
 
           return  modifySettings(data,requestOptions)
@@ -14845,22 +29149,295 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
   return  { mutationFn, ...mutationOptions }}
 
     export type ModifySettingsMutationResult = NonNullable<Awaited<ReturnType<typeof modifySettings>>>
-    export type ModifySettingsMutationBody = BodyType<SettingsSchema>
-    export type ModifySettingsMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+    export type ModifySettingsMutationBody = BodyType<AppModelsSettingsSettingsUpdate>
+    export type ModifySettingsMutationError = ErrorType<Unauthorized | Forbidden | HTTPException | FieldOrMessageValidationError>
 
     /**
  * @summary Modify Settings
  */
-export const useModifySettings = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifySettings>>, TError,{data: BodyType<SettingsSchema>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+export const useModifySettings = <TError = ErrorType<Unauthorized | Forbidden | HTTPException | FieldOrMessageValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifySettings>>, TError,{data: BodyType<AppModelsSettingsSettingsUpdate>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof modifySettings>>,
         TError,
-        {data: BodyType<SettingsSchema>},
+        {data: BodyType<AppModelsSettingsSettingsUpdate>},
         TContext
       > => {
       return useMutation(getModifySettingsMutationOptions(options), queryClient);
     }
+
+export const getGetBlazecoreTrafficAccountingUrl = () => {
+
+
+
+
+  return `/api/settings/blazecore-traffic-accounting`
+}
+
+/**
+ * @summary Get Blazecore Traffic Accounting
+ */
+export const getBlazecoreTrafficAccounting = async ( options?: RequestInit): Promise<TrafficAccountingSettings> => {
+
+  return orvalFetcher<TrafficAccountingSettings>(getGetBlazecoreTrafficAccountingUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetBlazecoreTrafficAccountingQueryKey = () => {
+    return [
+    `/api/settings/blazecore-traffic-accounting`
+    ] as const;
+    }
+
+
+export const getGetBlazecoreTrafficAccountingQueryOptions = <TData = Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>, TError = ErrorType<Unauthorized | Forbidden>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetBlazecoreTrafficAccountingQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>> = ({ signal }) => getBlazecoreTrafficAccounting({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetBlazecoreTrafficAccountingQueryResult = NonNullable<Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>>
+export type GetBlazecoreTrafficAccountingQueryError = ErrorType<Unauthorized | Forbidden>
+
+
+export function useGetBlazecoreTrafficAccounting<TData = Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>,
+          TError,
+          Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetBlazecoreTrafficAccounting<TData = Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>,
+          TError,
+          Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetBlazecoreTrafficAccounting<TData = Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Blazecore Traffic Accounting
+ */
+
+export function useGetBlazecoreTrafficAccounting<TData = Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBlazecoreTrafficAccounting>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetBlazecoreTrafficAccountingQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getModifyBlazecoreTrafficAccountingUrl = () => {
+
+
+
+
+  return `/api/settings/blazecore-traffic-accounting`
+}
+
+/**
+ * @summary Modify Blazecore Traffic Accounting
+ */
+export const modifyBlazecoreTrafficAccounting = async (trafficAccountingSettings: TrafficAccountingSettings, options?: RequestInit): Promise<TrafficAccountingSettings> => {
+
+  return orvalFetcher<TrafficAccountingSettings>(getModifyBlazecoreTrafficAccountingUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(trafficAccountingSettings)
+  }
+);}
+
+
+
+
+
+export const getModifyBlazecoreTrafficAccountingMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyBlazecoreTrafficAccounting>>, TError,{data: BodyType<TrafficAccountingSettings>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof modifyBlazecoreTrafficAccounting>>, TError,{data: BodyType<TrafficAccountingSettings>}, TContext> => {
+
+const mutationKey = ['modifyBlazecoreTrafficAccounting'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof modifyBlazecoreTrafficAccounting>>, {data: BodyType<TrafficAccountingSettings>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  modifyBlazecoreTrafficAccounting(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ModifyBlazecoreTrafficAccountingMutationResult = NonNullable<Awaited<ReturnType<typeof modifyBlazecoreTrafficAccounting>>>
+    export type ModifyBlazecoreTrafficAccountingMutationBody = BodyType<TrafficAccountingSettings>
+    export type ModifyBlazecoreTrafficAccountingMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+    /**
+ * @summary Modify Blazecore Traffic Accounting
+ */
+export const useModifyBlazecoreTrafficAccounting = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyBlazecoreTrafficAccounting>>, TError,{data: BodyType<TrafficAccountingSettings>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof modifyBlazecoreTrafficAccounting>>,
+        TError,
+        {data: BodyType<TrafficAccountingSettings>},
+        TContext
+      > => {
+      return useMutation(getModifyBlazecoreTrafficAccountingMutationOptions(options), queryClient);
+    }
+
+export const getGetGeneralSettingsUrl = () => {
+
+
+
+
+  return `/api/settings/general`
+}
+
+/**
+ * @summary Get General Settings
+ */
+export const getGeneralSettings = async ( options?: RequestInit): Promise<General> => {
+
+  return orvalFetcher<General>(getGetGeneralSettingsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetGeneralSettingsQueryKey = () => {
+    return [
+    `/api/settings/general`
+    ] as const;
+    }
+
+
+export const getGetGeneralSettingsQueryOptions = <TData = Awaited<ReturnType<typeof getGeneralSettings>>, TError = ErrorType<Unauthorized | Forbidden>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getGeneralSettings>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetGeneralSettingsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getGeneralSettings>>> = ({ signal }) => getGeneralSettings({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getGeneralSettings>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetGeneralSettingsQueryResult = NonNullable<Awaited<ReturnType<typeof getGeneralSettings>>>
+export type GetGeneralSettingsQueryError = ErrorType<Unauthorized | Forbidden>
+
+
+export function useGetGeneralSettings<TData = Awaited<ReturnType<typeof getGeneralSettings>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getGeneralSettings>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getGeneralSettings>>,
+          TError,
+          Awaited<ReturnType<typeof getGeneralSettings>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetGeneralSettings<TData = Awaited<ReturnType<typeof getGeneralSettings>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getGeneralSettings>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getGeneralSettings>>,
+          TError,
+          Awaited<ReturnType<typeof getGeneralSettings>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetGeneralSettings<TData = Awaited<ReturnType<typeof getGeneralSettings>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getGeneralSettings>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get General Settings
+ */
+
+export function useGetGeneralSettings<TData = Awaited<ReturnType<typeof getGeneralSettings>>, TError = ErrorType<Unauthorized | Forbidden>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getGeneralSettings>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetGeneralSettingsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getGetTrafficAccountingUrl = () => {
 
@@ -15033,107 +29610,6 @@ export const useModifyTrafficAccounting = <TError = ErrorType<Unauthorized | For
       > => {
       return useMutation(getModifyTrafficAccountingMutationOptions(options), queryClient);
     }
-
-export const getGetGeneralSettingsUrl = () => {
-
-
-
-
-  return `/api/settings/general`
-}
-
-/**
- * @summary Get General Settings
- */
-export const getGeneralSettings = async ( options?: RequestInit): Promise<General> => {
-
-  return orvalFetcher<General>(getGetGeneralSettingsUrl(),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getGetGeneralSettingsQueryKey = () => {
-    return [
-    `/api/settings/general`
-    ] as const;
-    }
-
-
-export const getGetGeneralSettingsQueryOptions = <TData = Awaited<ReturnType<typeof getGeneralSettings>>, TError = ErrorType<Unauthorized | Forbidden>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getGeneralSettings>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getGetGeneralSettingsQueryKey();
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getGeneralSettings>>> = ({ signal }) => getGeneralSettings({ signal, ...requestOptions });
-
-
-
-
-
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getGeneralSettings>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type GetGeneralSettingsQueryResult = NonNullable<Awaited<ReturnType<typeof getGeneralSettings>>>
-export type GetGeneralSettingsQueryError = ErrorType<Unauthorized | Forbidden>
-
-
-export function useGetGeneralSettings<TData = Awaited<ReturnType<typeof getGeneralSettings>>, TError = ErrorType<Unauthorized | Forbidden>>(
-  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getGeneralSettings>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getGeneralSettings>>,
-          TError,
-          Awaited<ReturnType<typeof getGeneralSettings>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetGeneralSettings<TData = Awaited<ReturnType<typeof getGeneralSettings>>, TError = ErrorType<Unauthorized | Forbidden>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getGeneralSettings>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getGeneralSettings>>,
-          TError,
-          Awaited<ReturnType<typeof getGeneralSettings>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetGeneralSettings<TData = Awaited<ReturnType<typeof getGeneralSettings>>, TError = ErrorType<Unauthorized | Forbidden>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getGeneralSettings>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary Get General Settings
- */
-
-export function useGetGeneralSettings<TData = Awaited<ReturnType<typeof getGeneralSettings>>, TError = ErrorType<Unauthorized | Forbidden>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getGeneralSettings>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getGetGeneralSettingsQueryOptions(options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
 
 export const getDeleteOwnerUrl = (params: DeleteOwnerParams,) => {
   const normalizedParams = new URLSearchParams();
@@ -15430,170 +29906,20 @@ export const useUpgradeOwner = <TError = ErrorType<HTTPException | NotFound | Co
       return useMutation(getUpgradeOwnerMutationOptions(options), queryClient);
     }
 
-export const getCreateSubscriptionTemplateUrl = () => {
+export const getGetSubscriptionAccessUrl = () => {
 
 
 
 
-  return `/api/subscription_template`
+  return `/api/subscription-access`
 }
 
 /**
- * Create a new subscription template
- *
- * - **name** can be up to 64 characters
- * - **data_limit** must be in bytes and larger or equal to 0
- * - **expire_duration** must be in seconds and larger or equat to 0
- * - **group_ids** list of group ids
- * @summary Create Subscription Template
+ * @summary Get Subscription Access
  */
-export const createSubscriptionTemplate = async (subscriptionTemplateCreate: SubscriptionTemplateCreate, options?: RequestInit): Promise<SubscriptionTemplateResponse> => {
+export const getSubscriptionAccess = async ( options?: RequestInit): Promise<SubscriptionAccessSnapshot> => {
 
-  return orvalFetcher<SubscriptionTemplateResponse>(getCreateSubscriptionTemplateUrl(),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(subscriptionTemplateCreate)
-  }
-);}
-
-
-
-
-
-export const getCreateSubscriptionTemplateMutationOptions = <TError = ErrorType<Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createSubscriptionTemplate>>, TError,{data: BodyType<SubscriptionTemplateCreate>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof createSubscriptionTemplate>>, TError,{data: BodyType<SubscriptionTemplateCreate>}, TContext> => {
-
-const mutationKey = ['createSubscriptionTemplate'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createSubscriptionTemplate>>, {data: BodyType<SubscriptionTemplateCreate>}> = (props) => {
-          const {data} = props ?? {};
-
-          return  createSubscriptionTemplate(data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type CreateSubscriptionTemplateMutationResult = NonNullable<Awaited<ReturnType<typeof createSubscriptionTemplate>>>
-    export type CreateSubscriptionTemplateMutationBody = BodyType<SubscriptionTemplateCreate>
-    export type CreateSubscriptionTemplateMutationError = ErrorType<Forbidden | HTTPValidationError>
-
-    /**
- * @summary Create Subscription Template
- */
-export const useCreateSubscriptionTemplate = <TError = ErrorType<Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createSubscriptionTemplate>>, TError,{data: BodyType<SubscriptionTemplateCreate>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof createSubscriptionTemplate>>,
-        TError,
-        {data: BodyType<SubscriptionTemplateCreate>},
-        TContext
-      > => {
-      return useMutation(getCreateSubscriptionTemplateMutationOptions(options), queryClient);
-    }
-
-export const getRemoveSubscriptionTemplateUrl = (templateId: number,) => {
-
-
-
-
-  return `/api/subscription_template/${templateId}`
-}
-
-/**
- * Remove a Subscription Template by its ID
- * @summary Remove Subscription Template
- */
-export const removeSubscriptionTemplate = async (templateId: number, options?: RequestInit): Promise<void> => {
-
-  return orvalFetcher<void>(getRemoveSubscriptionTemplateUrl(templateId),
-  {
-    ...options,
-    method: 'DELETE'
-
-
-  }
-);}
-
-
-
-
-
-export const getRemoveSubscriptionTemplateMutationOptions = <TError = ErrorType<Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeSubscriptionTemplate>>, TError,{templateId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof removeSubscriptionTemplate>>, TError,{templateId: number}, TContext> => {
-
-const mutationKey = ['removeSubscriptionTemplate'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeSubscriptionTemplate>>, {templateId: number}> = (props) => {
-          const {templateId} = props ?? {};
-
-          return  removeSubscriptionTemplate(templateId,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type RemoveSubscriptionTemplateMutationResult = NonNullable<Awaited<ReturnType<typeof removeSubscriptionTemplate>>>
-
-    export type RemoveSubscriptionTemplateMutationError = ErrorType<Forbidden | HTTPValidationError>
-
-    /**
- * @summary Remove Subscription Template
- */
-export const useRemoveSubscriptionTemplate = <TError = ErrorType<Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeSubscriptionTemplate>>, TError,{templateId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof removeSubscriptionTemplate>>,
-        TError,
-        {templateId: number},
-        TContext
-      > => {
-      return useMutation(getRemoveSubscriptionTemplateMutationOptions(options), queryClient);
-    }
-
-export const getGetSubscriptionTemplateUrl = (templateId: number,) => {
-
-
-
-
-  return `/api/subscription_template/${templateId}`
-}
-
-/**
- * Get Subscription Template information with id
- * @summary Get Subscription Template
- */
-export const getSubscriptionTemplate = async (templateId: number, options?: RequestInit): Promise<SubscriptionTemplateResponse> => {
-
-  return orvalFetcher<SubscriptionTemplateResponse>(getGetSubscriptionTemplateUrl(templateId),
+  return orvalFetcher<SubscriptionAccessSnapshot>(getGetSubscriptionAccessUrl(),
   {
     ...options,
     method: 'GET'
@@ -15606,69 +29932,69 @@ export const getSubscriptionTemplate = async (templateId: number, options?: Requ
 
 
 
-export const getGetSubscriptionTemplateQueryKey = (templateId: number,) => {
+export const getGetSubscriptionAccessQueryKey = () => {
     return [
-    `/api/subscription_template/${templateId}`
+    `/api/subscription-access`
     ] as const;
     }
 
 
-export const getGetSubscriptionTemplateQueryOptions = <TData = Awaited<ReturnType<typeof getSubscriptionTemplate>>, TError = ErrorType<HTTPValidationError>>(templateId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionTemplate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+export const getGetSubscriptionAccessQueryOptions = <TData = Awaited<ReturnType<typeof getSubscriptionAccess>>, TError = ErrorType<HTTPException>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionAccess>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getGetSubscriptionTemplateQueryKey(templateId);
+  const queryKey =  queryOptions?.queryKey ?? getGetSubscriptionAccessQueryKey();
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getSubscriptionTemplate>>> = ({ signal }) => getSubscriptionTemplate(templateId, { signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getSubscriptionAccess>>> = ({ signal }) => getSubscriptionAccess({ signal, ...requestOptions });
 
 
 
 
 
-   return  { queryKey, queryFn, enabled: templateId !== null && templateId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionTemplate>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionAccess>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
-export type GetSubscriptionTemplateQueryResult = NonNullable<Awaited<ReturnType<typeof getSubscriptionTemplate>>>
-export type GetSubscriptionTemplateQueryError = ErrorType<HTTPValidationError>
+export type GetSubscriptionAccessQueryResult = NonNullable<Awaited<ReturnType<typeof getSubscriptionAccess>>>
+export type GetSubscriptionAccessQueryError = ErrorType<HTTPException>
 
 
-export function useGetSubscriptionTemplate<TData = Awaited<ReturnType<typeof getSubscriptionTemplate>>, TError = ErrorType<HTTPValidationError>>(
- templateId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionTemplate>>, TError, TData>> & Pick<
+export function useGetSubscriptionAccess<TData = Awaited<ReturnType<typeof getSubscriptionAccess>>, TError = ErrorType<HTTPException>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionAccess>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getSubscriptionTemplate>>,
+          Awaited<ReturnType<typeof getSubscriptionAccess>>,
           TError,
-          Awaited<ReturnType<typeof getSubscriptionTemplate>>
+          Awaited<ReturnType<typeof getSubscriptionAccess>>
         > , 'initialData'
       >, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetSubscriptionTemplate<TData = Awaited<ReturnType<typeof getSubscriptionTemplate>>, TError = ErrorType<HTTPValidationError>>(
- templateId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionTemplate>>, TError, TData>> & Pick<
+export function useGetSubscriptionAccess<TData = Awaited<ReturnType<typeof getSubscriptionAccess>>, TError = ErrorType<HTTPException>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionAccess>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getSubscriptionTemplate>>,
+          Awaited<ReturnType<typeof getSubscriptionAccess>>,
           TError,
-          Awaited<ReturnType<typeof getSubscriptionTemplate>>
+          Awaited<ReturnType<typeof getSubscriptionAccess>>
         > , 'initialData'
       >, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetSubscriptionTemplate<TData = Awaited<ReturnType<typeof getSubscriptionTemplate>>, TError = ErrorType<HTTPValidationError>>(
- templateId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionTemplate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+export function useGetSubscriptionAccess<TData = Awaited<ReturnType<typeof getSubscriptionAccess>>, TError = ErrorType<HTTPException>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionAccess>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * @summary Get Subscription Template
+ * @summary Get Subscription Access
  */
 
-export function useGetSubscriptionTemplate<TData = Awaited<ReturnType<typeof getSubscriptionTemplate>>, TError = ErrorType<HTTPValidationError>>(
- templateId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionTemplate>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+export function useGetSubscriptionAccess<TData = Awaited<ReturnType<typeof getSubscriptionAccess>>, TError = ErrorType<HTTPException>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionAccess>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getGetSubscriptionTemplateQueryOptions(templateId,options)
+  const queryOptions = getGetSubscriptionAccessQueryOptions(options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -15681,32 +30007,25 @@ export function useGetSubscriptionTemplate<TData = Awaited<ReturnType<typeof get
 
 
 
-export const getModifySubscriptionTemplateUrl = (templateId: number,) => {
+export const getSaveSubscriptionAccessUrl = () => {
 
 
 
 
-  return `/api/subscription_template/${templateId}`
+  return `/api/subscription-access`
 }
 
 /**
- * Modify Subscription Template
- *
- * - **name** can be up to 64 characters
- * - **data_limit** must be in bytes and larger or equal to 0
- * - **expire_duration** must be in seconds and larger or equat to 0
- * - **group_ids** list of group ids
- * @summary Modify Subscription Template
+ * @summary Save Subscription Access
  */
-export const modifySubscriptionTemplate = async (templateId: number,
-    subscriptionTemplateModify: SubscriptionTemplateModify, options?: RequestInit): Promise<SubscriptionTemplateResponse> => {
+export const saveSubscriptionAccess = async (subscriptionAccessSnapshot: SubscriptionAccessSnapshot, options?: RequestInit): Promise<SubscriptionAccessSnapshot> => {
 
-  return orvalFetcher<SubscriptionTemplateResponse>(getModifySubscriptionTemplateUrl(templateId),
+  return orvalFetcher<SubscriptionAccessSnapshot>(getSaveSubscriptionAccessUrl(),
   {
     ...options,
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(subscriptionTemplateModify)
+    body: JSON.stringify(subscriptionAccessSnapshot)
   }
 );}
 
@@ -15714,11 +30033,11 @@ export const modifySubscriptionTemplate = async (templateId: number,
 
 
 
-export const getModifySubscriptionTemplateMutationOptions = <TError = ErrorType<Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifySubscriptionTemplate>>, TError,{templateId: number;data: BodyType<SubscriptionTemplateModify>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof modifySubscriptionTemplate>>, TError,{templateId: number;data: BodyType<SubscriptionTemplateModify>}, TContext> => {
+export const getSaveSubscriptionAccessMutationOptions = <TError = ErrorType<HTTPException | FieldOrMessageValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveSubscriptionAccess>>, TError,{data: BodyType<SubscriptionAccessSnapshot>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof saveSubscriptionAccess>>, TError,{data: BodyType<SubscriptionAccessSnapshot>}, TContext> => {
 
-const mutationKey = ['modifySubscriptionTemplate'];
+const mutationKey = ['saveSubscriptionAccess'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
@@ -15728,10 +30047,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof modifySubscriptionTemplate>>, {templateId: number;data: BodyType<SubscriptionTemplateModify>}> = (props) => {
-          const {templateId,data} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof saveSubscriptionAccess>>, {data: BodyType<SubscriptionAccessSnapshot>}> = (props) => {
+          const {data} = props ?? {};
 
-          return  modifySubscriptionTemplate(templateId,data,requestOptions)
+          return  saveSubscriptionAccess(data,requestOptions)
         }
 
 
@@ -15741,54 +30060,38 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
   return  { mutationFn, ...mutationOptions }}
 
-    export type ModifySubscriptionTemplateMutationResult = NonNullable<Awaited<ReturnType<typeof modifySubscriptionTemplate>>>
-    export type ModifySubscriptionTemplateMutationBody = BodyType<SubscriptionTemplateModify>
-    export type ModifySubscriptionTemplateMutationError = ErrorType<Forbidden | HTTPValidationError>
+    export type SaveSubscriptionAccessMutationResult = NonNullable<Awaited<ReturnType<typeof saveSubscriptionAccess>>>
+    export type SaveSubscriptionAccessMutationBody = BodyType<SubscriptionAccessSnapshot>
+    export type SaveSubscriptionAccessMutationError = ErrorType<HTTPException | FieldOrMessageValidationError>
 
     /**
- * @summary Modify Subscription Template
+ * @summary Save Subscription Access
  */
-export const useModifySubscriptionTemplate = <TError = ErrorType<Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifySubscriptionTemplate>>, TError,{templateId: number;data: BodyType<SubscriptionTemplateModify>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+export const useSaveSubscriptionAccess = <TError = ErrorType<HTTPException | FieldOrMessageValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveSubscriptionAccess>>, TError,{data: BodyType<SubscriptionAccessSnapshot>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof modifySubscriptionTemplate>>,
+        Awaited<ReturnType<typeof saveSubscriptionAccess>>,
         TError,
-        {templateId: number;data: BodyType<SubscriptionTemplateModify>},
+        {data: BodyType<SubscriptionAccessSnapshot>},
         TContext
       > => {
-      return useMutation(getModifySubscriptionTemplateMutationOptions(options), queryClient);
+      return useMutation(getSaveSubscriptionAccessMutationOptions(options), queryClient);
     }
 
-export const getGetSubscriptionTemplatesUrl = (params?: GetSubscriptionTemplatesParams,) => {
-  const normalizedParams = new URLSearchParams();
+export const getGetDeviceEventsUrl = () => {
 
-  Object.entries(params || {}).forEach(([key, value]) => {
-    const explodeParameters = ["ids"];
 
-    if (Array.isArray(value) && explodeParameters.includes(key)) {
-      value.forEach((v) => {
-        normalizedParams.append(key, v === null ? 'null' : String(v));
-      });
-      return;
-    }
 
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : String(value))
-    }
-  });
 
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0 ? `/api/subscription_templates?${stringifiedParams}` : `/api/subscription_templates`
+  return `/api/subscription-access/device-events`
 }
 
 /**
- * Get a list of Subscription Templates with optional pagination
- * @summary Get Subscription Templates
+ * @summary Get Device Events
  */
-export const getSubscriptionTemplates = async (params?: GetSubscriptionTemplatesParams, options?: RequestInit): Promise<SubscriptionTemplateResponse[]> => {
+export const getDeviceEvents = async ( options?: RequestInit): Promise<unknown> => {
 
-  return orvalFetcher<SubscriptionTemplateResponse[]>(getGetSubscriptionTemplatesUrl(params),
+  return orvalFetcher<unknown>(getGetDeviceEventsUrl(),
   {
     ...options,
     method: 'GET'
@@ -15801,69 +30104,69 @@ export const getSubscriptionTemplates = async (params?: GetSubscriptionTemplates
 
 
 
-export const getGetSubscriptionTemplatesQueryKey = (params?: GetSubscriptionTemplatesParams,) => {
+export const getGetDeviceEventsQueryKey = () => {
     return [
-    `/api/subscription_templates`, ...(params ? [params] : [])
+    `/api/subscription-access/device-events`
     ] as const;
     }
 
 
-export const getGetSubscriptionTemplatesQueryOptions = <TData = Awaited<ReturnType<typeof getSubscriptionTemplates>>, TError = ErrorType<HTTPValidationError>>(params?: GetSubscriptionTemplatesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionTemplates>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+export const getGetDeviceEventsQueryOptions = <TData = Awaited<ReturnType<typeof getDeviceEvents>>, TError = ErrorType<unknown>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDeviceEvents>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getGetSubscriptionTemplatesQueryKey(params);
+  const queryKey =  queryOptions?.queryKey ?? getGetDeviceEventsQueryKey();
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getSubscriptionTemplates>>> = ({ signal }) => getSubscriptionTemplates(params, { signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getDeviceEvents>>> = ({ signal }) => getDeviceEvents({ signal, ...requestOptions });
 
 
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionTemplates>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getDeviceEvents>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
-export type GetSubscriptionTemplatesQueryResult = NonNullable<Awaited<ReturnType<typeof getSubscriptionTemplates>>>
-export type GetSubscriptionTemplatesQueryError = ErrorType<HTTPValidationError>
+export type GetDeviceEventsQueryResult = NonNullable<Awaited<ReturnType<typeof getDeviceEvents>>>
+export type GetDeviceEventsQueryError = ErrorType<unknown>
 
 
-export function useGetSubscriptionTemplates<TData = Awaited<ReturnType<typeof getSubscriptionTemplates>>, TError = ErrorType<HTTPValidationError>>(
- params: undefined |  GetSubscriptionTemplatesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionTemplates>>, TError, TData>> & Pick<
+export function useGetDeviceEvents<TData = Awaited<ReturnType<typeof getDeviceEvents>>, TError = ErrorType<unknown>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDeviceEvents>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getSubscriptionTemplates>>,
+          Awaited<ReturnType<typeof getDeviceEvents>>,
           TError,
-          Awaited<ReturnType<typeof getSubscriptionTemplates>>
+          Awaited<ReturnType<typeof getDeviceEvents>>
         > , 'initialData'
       >, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetSubscriptionTemplates<TData = Awaited<ReturnType<typeof getSubscriptionTemplates>>, TError = ErrorType<HTTPValidationError>>(
- params?: GetSubscriptionTemplatesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionTemplates>>, TError, TData>> & Pick<
+export function useGetDeviceEvents<TData = Awaited<ReturnType<typeof getDeviceEvents>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDeviceEvents>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getSubscriptionTemplates>>,
+          Awaited<ReturnType<typeof getDeviceEvents>>,
           TError,
-          Awaited<ReturnType<typeof getSubscriptionTemplates>>
+          Awaited<ReturnType<typeof getDeviceEvents>>
         > , 'initialData'
       >, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetSubscriptionTemplates<TData = Awaited<ReturnType<typeof getSubscriptionTemplates>>, TError = ErrorType<HTTPValidationError>>(
- params?: GetSubscriptionTemplatesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionTemplates>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+export function useGetDeviceEvents<TData = Awaited<ReturnType<typeof getDeviceEvents>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDeviceEvents>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * @summary Get Subscription Templates
+ * @summary Get Device Events
  */
 
-export function useGetSubscriptionTemplates<TData = Awaited<ReturnType<typeof getSubscriptionTemplates>>, TError = ErrorType<HTTPValidationError>>(
- params?: GetSubscriptionTemplatesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionTemplates>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+export function useGetDeviceEvents<TData = Awaited<ReturnType<typeof getDeviceEvents>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDeviceEvents>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getGetSubscriptionTemplatesQueryOptions(params,options)
+  const queryOptions = getGetDeviceEventsQueryOptions(options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -15876,26 +30179,25 @@ export function useGetSubscriptionTemplates<TData = Awaited<ReturnType<typeof ge
 
 
 
-export const getBulkDeleteSubscriptionTemplatesUrl = () => {
+export const getRetryDeviceEventsUrl = () => {
 
 
 
 
-  return `/api/subscription_templates/bulk/delete`
+  return `/api/subscription-access/device-events/retry`
 }
 
 /**
- * Delete selected subscription templates by ID.
- * @summary Bulk Delete Subscription Templates
+ * @summary Retry Device Events
  */
-export const bulkDeleteSubscriptionTemplates = async (bulkSubscriptionTemplateSelection: BulkSubscriptionTemplateSelection, options?: RequestInit): Promise<RemoveSubscriptionTemplatesResponse> => {
+export const retryDeviceEvents = async ( options?: RequestInit): Promise<unknown> => {
 
-  return orvalFetcher<RemoveSubscriptionTemplatesResponse>(getBulkDeleteSubscriptionTemplatesUrl(),
+  return orvalFetcher<unknown>(getRetryDeviceEventsUrl(),
   {
     ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(bulkSubscriptionTemplateSelection)
+    method: 'POST'
+
+
   }
 );}
 
@@ -15903,11 +30205,11 @@ export const bulkDeleteSubscriptionTemplates = async (bulkSubscriptionTemplateSe
 
 
 
-export const getBulkDeleteSubscriptionTemplatesMutationOptions = <TError = ErrorType<HTTPException | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof bulkDeleteSubscriptionTemplates>>, TError,{data: BodyType<BulkSubscriptionTemplateSelection>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof bulkDeleteSubscriptionTemplates>>, TError,{data: BodyType<BulkSubscriptionTemplateSelection>}, TContext> => {
+export const getRetryDeviceEventsMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof retryDeviceEvents>>, TError,void, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof retryDeviceEvents>>, TError,void, TContext> => {
 
-const mutationKey = ['bulkDeleteSubscriptionTemplates'];
+const mutationKey = ['retryDeviceEvents'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
@@ -15917,10 +30219,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof bulkDeleteSubscriptionTemplates>>, {data: BodyType<BulkSubscriptionTemplateSelection>}> = (props) => {
-          const {data} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof retryDeviceEvents>>, void> = () => {
 
-          return  bulkDeleteSubscriptionTemplates(data,requestOptions)
+
+          return  retryDeviceEvents(requestOptions)
         }
 
 
@@ -15930,198 +30232,38 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
   return  { mutationFn, ...mutationOptions }}
 
-    export type BulkDeleteSubscriptionTemplatesMutationResult = NonNullable<Awaited<ReturnType<typeof bulkDeleteSubscriptionTemplates>>>
-    export type BulkDeleteSubscriptionTemplatesMutationBody = BodyType<BulkSubscriptionTemplateSelection>
-    export type BulkDeleteSubscriptionTemplatesMutationError = ErrorType<HTTPException | Forbidden | NotFound | HTTPValidationError>
+    export type RetryDeviceEventsMutationResult = NonNullable<Awaited<ReturnType<typeof retryDeviceEvents>>>
+
+    export type RetryDeviceEventsMutationError = ErrorType<unknown>
 
     /**
- * @summary Bulk Delete Subscription Templates
+ * @summary Retry Device Events
  */
-export const useBulkDeleteSubscriptionTemplates = <TError = ErrorType<HTTPException | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof bulkDeleteSubscriptionTemplates>>, TError,{data: BodyType<BulkSubscriptionTemplateSelection>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+export const useRetryDeviceEvents = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof retryDeviceEvents>>, TError,void, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof bulkDeleteSubscriptionTemplates>>,
+        Awaited<ReturnType<typeof retryDeviceEvents>>,
         TError,
-        {data: BodyType<BulkSubscriptionTemplateSelection>},
+        void,
         TContext
       > => {
-      return useMutation(getBulkDeleteSubscriptionTemplatesMutationOptions(options), queryClient);
+      return useMutation(getRetryDeviceEventsMutationOptions(options), queryClient);
     }
 
-export const getBulkDisableSubscriptionTemplatesUrl = () => {
+export const getGetDeviceEventSummaryUrl = () => {
 
 
 
 
-  return `/api/subscription_templates/bulk/disable`
+  return `/api/subscription-access/device-events/summary`
 }
 
 /**
- * Disable selected subscription templates by ID.
- * @summary Bulk Disable Subscription Templates
+ * @summary Get Device Event Summary
  */
-export const bulkDisableSubscriptionTemplates = async (bulkSubscriptionTemplateSelection: BulkSubscriptionTemplateSelection, options?: RequestInit): Promise<BulkSubscriptionTemplatesActionResponse> => {
+export const getDeviceEventSummary = async ( options?: RequestInit): Promise<unknown> => {
 
-  return orvalFetcher<BulkSubscriptionTemplatesActionResponse>(getBulkDisableSubscriptionTemplatesUrl(),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(bulkSubscriptionTemplateSelection)
-  }
-);}
-
-
-
-
-
-export const getBulkDisableSubscriptionTemplatesMutationOptions = <TError = ErrorType<HTTPException | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof bulkDisableSubscriptionTemplates>>, TError,{data: BodyType<BulkSubscriptionTemplateSelection>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof bulkDisableSubscriptionTemplates>>, TError,{data: BodyType<BulkSubscriptionTemplateSelection>}, TContext> => {
-
-const mutationKey = ['bulkDisableSubscriptionTemplates'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof bulkDisableSubscriptionTemplates>>, {data: BodyType<BulkSubscriptionTemplateSelection>}> = (props) => {
-          const {data} = props ?? {};
-
-          return  bulkDisableSubscriptionTemplates(data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type BulkDisableSubscriptionTemplatesMutationResult = NonNullable<Awaited<ReturnType<typeof bulkDisableSubscriptionTemplates>>>
-    export type BulkDisableSubscriptionTemplatesMutationBody = BodyType<BulkSubscriptionTemplateSelection>
-    export type BulkDisableSubscriptionTemplatesMutationError = ErrorType<HTTPException | Forbidden | NotFound | HTTPValidationError>
-
-    /**
- * @summary Bulk Disable Subscription Templates
- */
-export const useBulkDisableSubscriptionTemplates = <TError = ErrorType<HTTPException | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof bulkDisableSubscriptionTemplates>>, TError,{data: BodyType<BulkSubscriptionTemplateSelection>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof bulkDisableSubscriptionTemplates>>,
-        TError,
-        {data: BodyType<BulkSubscriptionTemplateSelection>},
-        TContext
-      > => {
-      return useMutation(getBulkDisableSubscriptionTemplatesMutationOptions(options), queryClient);
-    }
-
-export const getBulkEnableSubscriptionTemplatesUrl = () => {
-
-
-
-
-  return `/api/subscription_templates/bulk/enable`
-}
-
-/**
- * Enable selected subscription templates by ID.
- * @summary Bulk Enable Subscription Templates
- */
-export const bulkEnableSubscriptionTemplates = async (bulkSubscriptionTemplateSelection: BulkSubscriptionTemplateSelection, options?: RequestInit): Promise<BulkSubscriptionTemplatesActionResponse> => {
-
-  return orvalFetcher<BulkSubscriptionTemplatesActionResponse>(getBulkEnableSubscriptionTemplatesUrl(),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(bulkSubscriptionTemplateSelection)
-  }
-);}
-
-
-
-
-
-export const getBulkEnableSubscriptionTemplatesMutationOptions = <TError = ErrorType<HTTPException | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof bulkEnableSubscriptionTemplates>>, TError,{data: BodyType<BulkSubscriptionTemplateSelection>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof bulkEnableSubscriptionTemplates>>, TError,{data: BodyType<BulkSubscriptionTemplateSelection>}, TContext> => {
-
-const mutationKey = ['bulkEnableSubscriptionTemplates'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof bulkEnableSubscriptionTemplates>>, {data: BodyType<BulkSubscriptionTemplateSelection>}> = (props) => {
-          const {data} = props ?? {};
-
-          return  bulkEnableSubscriptionTemplates(data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type BulkEnableSubscriptionTemplatesMutationResult = NonNullable<Awaited<ReturnType<typeof bulkEnableSubscriptionTemplates>>>
-    export type BulkEnableSubscriptionTemplatesMutationBody = BodyType<BulkSubscriptionTemplateSelection>
-    export type BulkEnableSubscriptionTemplatesMutationError = ErrorType<HTTPException | Forbidden | NotFound | HTTPValidationError>
-
-    /**
- * @summary Bulk Enable Subscription Templates
- */
-export const useBulkEnableSubscriptionTemplates = <TError = ErrorType<HTTPException | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof bulkEnableSubscriptionTemplates>>, TError,{data: BodyType<BulkSubscriptionTemplateSelection>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof bulkEnableSubscriptionTemplates>>,
-        TError,
-        {data: BodyType<BulkSubscriptionTemplateSelection>},
-        TContext
-      > => {
-      return useMutation(getBulkEnableSubscriptionTemplatesMutationOptions(options), queryClient);
-    }
-
-export const getGetSubscriptionTemplatesSimpleUrl = (params?: GetSubscriptionTemplatesSimpleParams,) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-    const explodeParameters = ["ids"];
-
-    if (Array.isArray(value) && explodeParameters.includes(key)) {
-      value.forEach((v) => {
-        normalizedParams.append(key, v === null ? 'null' : String(v));
-      });
-      return;
-    }
-
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : String(value))
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0 ? `/api/subscription_templates/simple?${stringifiedParams}` : `/api/subscription_templates/simple`
-}
-
-/**
- * Returns only id and name for subscription templates. Optimized for dropdowns and autocomplete.
- * @summary Get lightweight subscription template list
- */
-export const getSubscriptionTemplatesSimple = async (params?: GetSubscriptionTemplatesSimpleParams, options?: RequestInit): Promise<SubscriptionTemplatesSimpleResponse> => {
-
-  return orvalFetcher<SubscriptionTemplatesSimpleResponse>(getGetSubscriptionTemplatesSimpleUrl(params),
+  return orvalFetcher<unknown>(getGetDeviceEventSummaryUrl(),
   {
     ...options,
     method: 'GET'
@@ -16134,69 +30276,69 @@ export const getSubscriptionTemplatesSimple = async (params?: GetSubscriptionTem
 
 
 
-export const getGetSubscriptionTemplatesSimpleQueryKey = (params?: GetSubscriptionTemplatesSimpleParams,) => {
+export const getGetDeviceEventSummaryQueryKey = () => {
     return [
-    `/api/subscription_templates/simple`, ...(params ? [params] : [])
+    `/api/subscription-access/device-events/summary`
     ] as const;
     }
 
 
-export const getGetSubscriptionTemplatesSimpleQueryOptions = <TData = Awaited<ReturnType<typeof getSubscriptionTemplatesSimple>>, TError = ErrorType<HTTPValidationError>>(params?: GetSubscriptionTemplatesSimpleParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionTemplatesSimple>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+export const getGetDeviceEventSummaryQueryOptions = <TData = Awaited<ReturnType<typeof getDeviceEventSummary>>, TError = ErrorType<unknown>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDeviceEventSummary>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getGetSubscriptionTemplatesSimpleQueryKey(params);
+  const queryKey =  queryOptions?.queryKey ?? getGetDeviceEventSummaryQueryKey();
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getSubscriptionTemplatesSimple>>> = ({ signal }) => getSubscriptionTemplatesSimple(params, { signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getDeviceEventSummary>>> = ({ signal }) => getDeviceEventSummary({ signal, ...requestOptions });
 
 
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionTemplatesSimple>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getDeviceEventSummary>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
-export type GetSubscriptionTemplatesSimpleQueryResult = NonNullable<Awaited<ReturnType<typeof getSubscriptionTemplatesSimple>>>
-export type GetSubscriptionTemplatesSimpleQueryError = ErrorType<HTTPValidationError>
+export type GetDeviceEventSummaryQueryResult = NonNullable<Awaited<ReturnType<typeof getDeviceEventSummary>>>
+export type GetDeviceEventSummaryQueryError = ErrorType<unknown>
 
 
-export function useGetSubscriptionTemplatesSimple<TData = Awaited<ReturnType<typeof getSubscriptionTemplatesSimple>>, TError = ErrorType<HTTPValidationError>>(
- params: undefined |  GetSubscriptionTemplatesSimpleParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionTemplatesSimple>>, TError, TData>> & Pick<
+export function useGetDeviceEventSummary<TData = Awaited<ReturnType<typeof getDeviceEventSummary>>, TError = ErrorType<unknown>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDeviceEventSummary>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getSubscriptionTemplatesSimple>>,
+          Awaited<ReturnType<typeof getDeviceEventSummary>>,
           TError,
-          Awaited<ReturnType<typeof getSubscriptionTemplatesSimple>>
+          Awaited<ReturnType<typeof getDeviceEventSummary>>
         > , 'initialData'
       >, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetSubscriptionTemplatesSimple<TData = Awaited<ReturnType<typeof getSubscriptionTemplatesSimple>>, TError = ErrorType<HTTPValidationError>>(
- params?: GetSubscriptionTemplatesSimpleParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionTemplatesSimple>>, TError, TData>> & Pick<
+export function useGetDeviceEventSummary<TData = Awaited<ReturnType<typeof getDeviceEventSummary>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDeviceEventSummary>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getSubscriptionTemplatesSimple>>,
+          Awaited<ReturnType<typeof getDeviceEventSummary>>,
           TError,
-          Awaited<ReturnType<typeof getSubscriptionTemplatesSimple>>
+          Awaited<ReturnType<typeof getDeviceEventSummary>>
         > , 'initialData'
       >, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetSubscriptionTemplatesSimple<TData = Awaited<ReturnType<typeof getSubscriptionTemplatesSimple>>, TError = ErrorType<HTTPValidationError>>(
- params?: GetSubscriptionTemplatesSimpleParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionTemplatesSimple>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+export function useGetDeviceEventSummary<TData = Awaited<ReturnType<typeof getDeviceEventSummary>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDeviceEventSummary>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * @summary Get lightweight subscription template list
+ * @summary Get Device Event Summary
  */
 
-export function useGetSubscriptionTemplatesSimple<TData = Awaited<ReturnType<typeof getSubscriptionTemplatesSimple>>, TError = ErrorType<HTTPValidationError>>(
- params?: GetSubscriptionTemplatesSimpleParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscriptionTemplatesSimple>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+export function useGetDeviceEventSummary<TData = Awaited<ReturnType<typeof getDeviceEventSummary>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDeviceEventSummary>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getGetSubscriptionTemplatesSimpleQueryOptions(params,options)
+  const queryOptions = getGetDeviceEventSummaryQueryOptions(options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -16208,11 +30350,262 @@ export function useGetSubscriptionTemplatesSimple<TData = Awaited<ReturnType<typ
 
 
 
+
+export const getRequeueDeviceEventUrl = (eventId: string,) => {
+
+
+
+
+  return `/api/subscription-access/device-events/${eventId}/requeue`
+}
+
+/**
+ * @summary Requeue Device Event
+ */
+export const requeueDeviceEvent = async (eventId: string, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getRequeueDeviceEventUrl(eventId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getRequeueDeviceEventMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof requeueDeviceEvent>>, TError,{eventId: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof requeueDeviceEvent>>, TError,{eventId: string}, TContext> => {
+
+const mutationKey = ['requeueDeviceEvent'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof requeueDeviceEvent>>, {eventId: string}> = (props) => {
+          const {eventId} = props ?? {};
+
+          return  requeueDeviceEvent(eventId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RequeueDeviceEventMutationResult = NonNullable<Awaited<ReturnType<typeof requeueDeviceEvent>>>
+
+    export type RequeueDeviceEventMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Requeue Device Event
+ */
+export const useRequeueDeviceEvent = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof requeueDeviceEvent>>, TError,{eventId: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof requeueDeviceEvent>>,
+        TError,
+        {eventId: string},
+        TContext
+      > => {
+      return useMutation(getRequeueDeviceEventMutationOptions(options), queryClient);
+    }
+
+export const getSystemPresetsUrl = () => {
+
+
+
+
+  return `/api/subscription-access/presets`
+}
+
+/**
+ * @summary System Presets
+ */
+export const systemPresets = async ( options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getSystemPresetsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getSystemPresetsQueryKey = () => {
+    return [
+    `/api/subscription-access/presets`
+    ] as const;
+    }
+
+
+export const getSystemPresetsQueryOptions = <TData = Awaited<ReturnType<typeof systemPresets>>, TError = ErrorType<unknown>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof systemPresets>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getSystemPresetsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof systemPresets>>> = ({ signal }) => systemPresets({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof systemPresets>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type SystemPresetsQueryResult = NonNullable<Awaited<ReturnType<typeof systemPresets>>>
+export type SystemPresetsQueryError = ErrorType<unknown>
+
+
+export function useSystemPresets<TData = Awaited<ReturnType<typeof systemPresets>>, TError = ErrorType<unknown>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof systemPresets>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof systemPresets>>,
+          TError,
+          Awaited<ReturnType<typeof systemPresets>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useSystemPresets<TData = Awaited<ReturnType<typeof systemPresets>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof systemPresets>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof systemPresets>>,
+          TError,
+          Awaited<ReturnType<typeof systemPresets>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useSystemPresets<TData = Awaited<ReturnType<typeof systemPresets>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof systemPresets>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary System Presets
+ */
+
+export function useSystemPresets<TData = Awaited<ReturnType<typeof systemPresets>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof systemPresets>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getSystemPresetsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPreviewResponsePolicyUrl = () => {
+
+
+
+
+  return `/api/subscription-access/preview`
+}
+
+/**
+ * @summary Preview Response Policy
+ */
+export const previewResponsePolicy = async (policyPreview: PolicyPreview, options?: RequestInit): Promise<PolicyPreviewResult> => {
+
+  return orvalFetcher<PolicyPreviewResult>(getPreviewResponsePolicyUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(policyPreview)
+  }
+);}
+
+
+
+
+
+export const getPreviewResponsePolicyMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewResponsePolicy>>, TError,{data: BodyType<PolicyPreview>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof previewResponsePolicy>>, TError,{data: BodyType<PolicyPreview>}, TContext> => {
+
+const mutationKey = ['previewResponsePolicy'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof previewResponsePolicy>>, {data: BodyType<PolicyPreview>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  previewResponsePolicy(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PreviewResponsePolicyMutationResult = NonNullable<Awaited<ReturnType<typeof previewResponsePolicy>>>
+    export type PreviewResponsePolicyMutationBody = BodyType<PolicyPreview>
+    export type PreviewResponsePolicyMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Preview Response Policy
+ */
+export const usePreviewResponsePolicy = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewResponsePolicy>>, TError,{data: BodyType<PolicyPreview>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof previewResponsePolicy>>,
+        TError,
+        {data: BodyType<PolicyPreview>},
+        TContext
+      > => {
+      return useMutation(getPreviewResponsePolicyMutationOptions(options), queryClient);
+    }
 
 export const getListSubscriptionsUrl = (params?: ListSubscriptionsParams,) => {
   const normalizedParams = new URLSearchParams();
 
   Object.entries(params || {}).forEach(([key, value]) => {
+    const explodeParameters = ["group_ids"];
+
+    if (Array.isArray(value) && explodeParameters.includes(key)) {
+      value.forEach((v) => {
+        normalizedParams.append(key, v === null ? 'null' : String(v));
+      });
+      return;
+    }
 
     if (value !== undefined) {
       normalizedParams.append(key, value === null ? 'null' : String(value))
@@ -16809,6 +31202,114 @@ export const usePerformSubscriptionBatchAction = <TError = ErrorType<HTTPValidat
       return useMutation(getPerformSubscriptionBatchActionMutationOptions(options), queryClient);
     }
 
+export const getSubscriptionGroupOptionsUrl = (params?: SubscriptionGroupOptionsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/subscriptions/group-options?${stringifiedParams}` : `/api/subscriptions/group-options`
+}
+
+/**
+ * @summary Subscription Group Options
+ */
+export const subscriptionGroupOptions = async (params?: SubscriptionGroupOptionsParams, options?: RequestInit): Promise<GroupsSimpleResponse> => {
+
+  return orvalFetcher<GroupsSimpleResponse>(getSubscriptionGroupOptionsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getSubscriptionGroupOptionsQueryKey = (params?: SubscriptionGroupOptionsParams,) => {
+    return [
+    `/api/subscriptions/group-options`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getSubscriptionGroupOptionsQueryOptions = <TData = Awaited<ReturnType<typeof subscriptionGroupOptions>>, TError = ErrorType<HTTPValidationError>>(params?: SubscriptionGroupOptionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof subscriptionGroupOptions>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getSubscriptionGroupOptionsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof subscriptionGroupOptions>>> = ({ signal }) => subscriptionGroupOptions(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof subscriptionGroupOptions>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type SubscriptionGroupOptionsQueryResult = NonNullable<Awaited<ReturnType<typeof subscriptionGroupOptions>>>
+export type SubscriptionGroupOptionsQueryError = ErrorType<HTTPValidationError>
+
+
+export function useSubscriptionGroupOptions<TData = Awaited<ReturnType<typeof subscriptionGroupOptions>>, TError = ErrorType<HTTPValidationError>>(
+ params: undefined |  SubscriptionGroupOptionsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof subscriptionGroupOptions>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof subscriptionGroupOptions>>,
+          TError,
+          Awaited<ReturnType<typeof subscriptionGroupOptions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useSubscriptionGroupOptions<TData = Awaited<ReturnType<typeof subscriptionGroupOptions>>, TError = ErrorType<HTTPValidationError>>(
+ params?: SubscriptionGroupOptionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof subscriptionGroupOptions>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof subscriptionGroupOptions>>,
+          TError,
+          Awaited<ReturnType<typeof subscriptionGroupOptions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useSubscriptionGroupOptions<TData = Awaited<ReturnType<typeof subscriptionGroupOptions>>, TError = ErrorType<HTTPValidationError>>(
+ params?: SubscriptionGroupOptionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof subscriptionGroupOptions>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Subscription Group Options
+ */
+
+export function useSubscriptionGroupOptions<TData = Awaited<ReturnType<typeof subscriptionGroupOptions>>, TError = ErrorType<HTTPValidationError>>(
+ params?: SubscriptionGroupOptionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof subscriptionGroupOptions>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getSubscriptionGroupOptionsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export const getResetAllSubscriptionUsageUrl = () => {
 
 
@@ -17056,6 +31557,78 @@ export function useGetSubscription<TData = Awaited<ReturnType<typeof getSubscrip
 
 
 
+
+export const getEditStandaloneSubscriptionUrl = (subscriptionUuid: string,) => {
+
+
+
+
+  return `/api/subscriptions/${subscriptionUuid}`
+}
+
+/**
+ * @summary Edit Standalone Subscription
+ */
+export const editStandaloneSubscription = async (subscriptionUuid: string,
+    standaloneSubscriptionChange: StandaloneSubscriptionChange, options?: RequestInit): Promise<SubscriptionSummary> => {
+
+  return orvalFetcher<SubscriptionSummary>(getEditStandaloneSubscriptionUrl(subscriptionUuid),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(standaloneSubscriptionChange)
+  }
+);}
+
+
+
+
+
+export const getEditStandaloneSubscriptionMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof editStandaloneSubscription>>, TError,{subscriptionUuid: string;data: BodyType<StandaloneSubscriptionChange>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof editStandaloneSubscription>>, TError,{subscriptionUuid: string;data: BodyType<StandaloneSubscriptionChange>}, TContext> => {
+
+const mutationKey = ['editStandaloneSubscription'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof editStandaloneSubscription>>, {subscriptionUuid: string;data: BodyType<StandaloneSubscriptionChange>}> = (props) => {
+          const {subscriptionUuid,data} = props ?? {};
+
+          return  editStandaloneSubscription(subscriptionUuid,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type EditStandaloneSubscriptionMutationResult = NonNullable<Awaited<ReturnType<typeof editStandaloneSubscription>>>
+    export type EditStandaloneSubscriptionMutationBody = BodyType<StandaloneSubscriptionChange>
+    export type EditStandaloneSubscriptionMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Edit Standalone Subscription
+ */
+export const useEditStandaloneSubscription = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof editStandaloneSubscription>>, TError,{subscriptionUuid: string;data: BodyType<StandaloneSubscriptionChange>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof editStandaloneSubscription>>,
+        TError,
+        {subscriptionUuid: string;data: BodyType<StandaloneSubscriptionChange>},
+        TContext
+      > => {
+      return useMutation(getEditStandaloneSubscriptionMutationOptions(options), queryClient);
+    }
 
 export const getGetSubscriptionDevicesUrl = (subscriptionUuid: string,) => {
 
@@ -17475,6 +32048,179 @@ export function useGetSubscriptionLink<TData = Awaited<ReturnType<typeof getSubs
 
 
 
+export const getReadSubscriptionLinksUrl = (subscriptionUuid: string,) => {
+
+
+
+
+  return `/api/subscriptions/${subscriptionUuid}/links`
+}
+
+/**
+ * @summary Read Subscription Links
+ */
+export const readSubscriptionLinks = async (subscriptionUuid: string, options?: RequestInit): Promise<LinkSettings> => {
+
+  return orvalFetcher<LinkSettings>(getReadSubscriptionLinksUrl(subscriptionUuid),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getReadSubscriptionLinksQueryKey = (subscriptionUuid: string,) => {
+    return [
+    `/api/subscriptions/${subscriptionUuid}/links`
+    ] as const;
+    }
+
+
+export const getReadSubscriptionLinksQueryOptions = <TData = Awaited<ReturnType<typeof readSubscriptionLinks>>, TError = ErrorType<HTTPValidationError>>(subscriptionUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readSubscriptionLinks>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getReadSubscriptionLinksQueryKey(subscriptionUuid);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof readSubscriptionLinks>>> = ({ signal }) => readSubscriptionLinks(subscriptionUuid, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: subscriptionUuid !== null && subscriptionUuid !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof readSubscriptionLinks>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ReadSubscriptionLinksQueryResult = NonNullable<Awaited<ReturnType<typeof readSubscriptionLinks>>>
+export type ReadSubscriptionLinksQueryError = ErrorType<HTTPValidationError>
+
+
+export function useReadSubscriptionLinks<TData = Awaited<ReturnType<typeof readSubscriptionLinks>>, TError = ErrorType<HTTPValidationError>>(
+ subscriptionUuid: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof readSubscriptionLinks>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof readSubscriptionLinks>>,
+          TError,
+          Awaited<ReturnType<typeof readSubscriptionLinks>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useReadSubscriptionLinks<TData = Awaited<ReturnType<typeof readSubscriptionLinks>>, TError = ErrorType<HTTPValidationError>>(
+ subscriptionUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readSubscriptionLinks>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof readSubscriptionLinks>>,
+          TError,
+          Awaited<ReturnType<typeof readSubscriptionLinks>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useReadSubscriptionLinks<TData = Awaited<ReturnType<typeof readSubscriptionLinks>>, TError = ErrorType<HTTPValidationError>>(
+ subscriptionUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readSubscriptionLinks>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Read Subscription Links
+ */
+
+export function useReadSubscriptionLinks<TData = Awaited<ReturnType<typeof readSubscriptionLinks>>, TError = ErrorType<HTTPValidationError>>(
+ subscriptionUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readSubscriptionLinks>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getReadSubscriptionLinksQueryOptions(subscriptionUuid,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getUpdateSubscriptionLinksUrl = (subscriptionUuid: string,) => {
+
+
+
+
+  return `/api/subscriptions/${subscriptionUuid}/links`
+}
+
+/**
+ * @summary Update Subscription Links
+ */
+export const updateSubscriptionLinks = async (subscriptionUuid: string,
+    linkUpdate: LinkUpdate, options?: RequestInit): Promise<LinkSettings> => {
+
+  return orvalFetcher<LinkSettings>(getUpdateSubscriptionLinksUrl(subscriptionUuid),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(linkUpdate)
+  }
+);}
+
+
+
+
+
+export const getUpdateSubscriptionLinksMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateSubscriptionLinks>>, TError,{subscriptionUuid: string;data: BodyType<LinkUpdate>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateSubscriptionLinks>>, TError,{subscriptionUuid: string;data: BodyType<LinkUpdate>}, TContext> => {
+
+const mutationKey = ['updateSubscriptionLinks'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateSubscriptionLinks>>, {subscriptionUuid: string;data: BodyType<LinkUpdate>}> = (props) => {
+          const {subscriptionUuid,data} = props ?? {};
+
+          return  updateSubscriptionLinks(subscriptionUuid,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateSubscriptionLinksMutationResult = NonNullable<Awaited<ReturnType<typeof updateSubscriptionLinks>>>
+    export type UpdateSubscriptionLinksMutationBody = BodyType<LinkUpdate>
+    export type UpdateSubscriptionLinksMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Update Subscription Links
+ */
+export const useUpdateSubscriptionLinks = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateSubscriptionLinks>>, TError,{subscriptionUuid: string;data: BodyType<LinkUpdate>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateSubscriptionLinks>>,
+        TError,
+        {subscriptionUuid: string;data: BodyType<LinkUpdate>},
+        TContext
+      > => {
+      return useMutation(getUpdateSubscriptionLinksMutationOptions(options), queryClient);
+    }
+
 export const getUpdateSubscriptionPolicyUrl = (subscriptionUuid: string,) => {
 
 
@@ -17618,77 +32364,6 @@ export const useReissueSubscription = <TError = ErrorType<HTTPValidationError>,
       return useMutation(getReissueSubscriptionMutationOptions(options), queryClient);
     }
 
-export const getRotateSubscriptionAccessUrl = (subscriptionUuid: string,) => {
-
-
-
-
-  return `/api/subscriptions/${subscriptionUuid}/rotate-access`
-}
-
-/**
- * @summary Rotate Subscription Access
- */
-export const rotateSubscriptionAccess = async (subscriptionUuid: string, options?: RequestInit): Promise<SubscriptionLink> => {
-
-  return orvalFetcher<SubscriptionLink>(getRotateSubscriptionAccessUrl(subscriptionUuid),
-  {
-    ...options,
-    method: 'POST'
-
-
-  }
-);}
-
-
-
-
-
-export const getRotateSubscriptionAccessMutationOptions = <TError = ErrorType<HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rotateSubscriptionAccess>>, TError,{subscriptionUuid: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof rotateSubscriptionAccess>>, TError,{subscriptionUuid: string}, TContext> => {
-
-const mutationKey = ['rotateSubscriptionAccess'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof rotateSubscriptionAccess>>, {subscriptionUuid: string}> = (props) => {
-          const {subscriptionUuid} = props ?? {};
-
-          return  rotateSubscriptionAccess(subscriptionUuid,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type RotateSubscriptionAccessMutationResult = NonNullable<Awaited<ReturnType<typeof rotateSubscriptionAccess>>>
-
-    export type RotateSubscriptionAccessMutationError = ErrorType<HTTPValidationError>
-
-    /**
- * @summary Rotate Subscription Access
- */
-export const useRotateSubscriptionAccess = <TError = ErrorType<HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rotateSubscriptionAccess>>, TError,{subscriptionUuid: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof rotateSubscriptionAccess>>,
-        TError,
-        {subscriptionUuid: string},
-        TContext
-      > => {
-      return useMutation(getRotateSubscriptionAccessMutationOptions(options), queryClient);
-    }
-
 export const getResetSubscriptionTrafficUrl = (subscriptionUuid: string,) => {
 
 
@@ -17758,6 +32433,80 @@ export const useResetSubscriptionTraffic = <TError = ErrorType<HTTPValidationErr
         TContext
       > => {
       return useMutation(getResetSubscriptionTrafficMutationOptions(options), queryClient);
+    }
+
+export const getApplySubscriptionTrafficResetUrl = (subscriptionUuid: string,
+    operationUuid: string,) => {
+
+
+
+
+  return `/api/subscriptions/${subscriptionUuid}/traffic/resets/${operationUuid}`
+}
+
+/**
+ * Apply a durable technical reset once, returning current subscription state on replay.
+ * @summary Apply Subscription Traffic Reset
+ */
+export const applySubscriptionTrafficReset = async (subscriptionUuid: string,
+    operationUuid: string, options?: RequestInit): Promise<SubscriptionSummary> => {
+
+  return orvalFetcher<SubscriptionSummary>(getApplySubscriptionTrafficResetUrl(subscriptionUuid,operationUuid),
+  {
+    ...options,
+    method: 'PUT'
+
+
+  }
+);}
+
+
+
+
+
+export const getApplySubscriptionTrafficResetMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof applySubscriptionTrafficReset>>, TError,{subscriptionUuid: string;operationUuid: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof applySubscriptionTrafficReset>>, TError,{subscriptionUuid: string;operationUuid: string}, TContext> => {
+
+const mutationKey = ['applySubscriptionTrafficReset'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof applySubscriptionTrafficReset>>, {subscriptionUuid: string;operationUuid: string}> = (props) => {
+          const {subscriptionUuid,operationUuid} = props ?? {};
+
+          return  applySubscriptionTrafficReset(subscriptionUuid,operationUuid,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ApplySubscriptionTrafficResetMutationResult = NonNullable<Awaited<ReturnType<typeof applySubscriptionTrafficReset>>>
+
+    export type ApplySubscriptionTrafficResetMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Apply Subscription Traffic Reset
+ */
+export const useApplySubscriptionTrafficReset = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof applySubscriptionTrafficReset>>, TError,{subscriptionUuid: string;operationUuid: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof applySubscriptionTrafficReset>>,
+        TError,
+        {subscriptionUuid: string;operationUuid: string},
+        TContext
+      > => {
+      return useMutation(getApplySubscriptionTrafficResetMutationOptions(options), queryClient);
     }
 
 export const getGetSystemStatsUrl = (params?: GetSystemStatsParams,) => {
@@ -18323,6 +33072,108 @@ export const useCreateTlsPreset = <TError = ErrorType<HTTPValidationError>,
       return useMutation(getCreateTlsPresetMutationOptions(options), queryClient);
     }
 
+export const getListTlsPresetMetadataUrl = () => {
+
+
+
+
+  return `/api/tls-presets/metadata`
+}
+
+/**
+ * Credential- and certificate-body-free TLS resource choices for editors.
+ * @summary List Tls Preset Metadata
+ */
+export const listTlsPresetMetadata = async ( options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getListTlsPresetMetadataUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListTlsPresetMetadataQueryKey = () => {
+    return [
+    `/api/tls-presets/metadata`
+    ] as const;
+    }
+
+
+export const getListTlsPresetMetadataQueryOptions = <TData = Awaited<ReturnType<typeof listTlsPresetMetadata>>, TError = ErrorType<unknown>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listTlsPresetMetadata>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListTlsPresetMetadataQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listTlsPresetMetadata>>> = ({ signal }) => listTlsPresetMetadata({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listTlsPresetMetadata>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListTlsPresetMetadataQueryResult = NonNullable<Awaited<ReturnType<typeof listTlsPresetMetadata>>>
+export type ListTlsPresetMetadataQueryError = ErrorType<unknown>
+
+
+export function useListTlsPresetMetadata<TData = Awaited<ReturnType<typeof listTlsPresetMetadata>>, TError = ErrorType<unknown>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listTlsPresetMetadata>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listTlsPresetMetadata>>,
+          TError,
+          Awaited<ReturnType<typeof listTlsPresetMetadata>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListTlsPresetMetadata<TData = Awaited<ReturnType<typeof listTlsPresetMetadata>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listTlsPresetMetadata>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listTlsPresetMetadata>>,
+          TError,
+          Awaited<ReturnType<typeof listTlsPresetMetadata>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListTlsPresetMetadata<TData = Awaited<ReturnType<typeof listTlsPresetMetadata>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listTlsPresetMetadata>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary List Tls Preset Metadata
+ */
+
+export function useListTlsPresetMetadata<TData = Awaited<ReturnType<typeof listTlsPresetMetadata>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listTlsPresetMetadata>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListTlsPresetMetadataQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export const getRemoveTlsPresetUrl = (presetId: string,) => {
 
 
@@ -18406,14 +33257,14 @@ export const getRotateCertificateUrl = (presetId: string,) => {
  * @summary Rotate Certificate
  */
 export const rotateCertificate = async (presetId: string,
-    certificateRotation: CertificateRotation, options?: RequestInit): Promise<unknown> => {
+    manualCertificateRotation: ManualCertificateRotation, options?: RequestInit): Promise<unknown> => {
 
   return orvalFetcher<unknown>(getRotateCertificateUrl(presetId),
   {
     ...options,
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(certificateRotation)
+    body: JSON.stringify(manualCertificateRotation)
   }
 );}
 
@@ -18422,8 +33273,8 @@ export const rotateCertificate = async (presetId: string,
 
 
 export const getRotateCertificateMutationOptions = <TError = ErrorType<HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rotateCertificate>>, TError,{presetId: string;data: BodyType<CertificateRotation>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof rotateCertificate>>, TError,{presetId: string;data: BodyType<CertificateRotation>}, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rotateCertificate>>, TError,{presetId: string;data: BodyType<ManualCertificateRotation>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof rotateCertificate>>, TError,{presetId: string;data: BodyType<ManualCertificateRotation>}, TContext> => {
 
 const mutationKey = ['rotateCertificate'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -18435,7 +33286,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof rotateCertificate>>, {presetId: string;data: BodyType<CertificateRotation>}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof rotateCertificate>>, {presetId: string;data: BodyType<ManualCertificateRotation>}> = (props) => {
           const {presetId,data} = props ?? {};
 
           return  rotateCertificate(presetId,data,requestOptions)
@@ -18449,18 +33300,18 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
   return  { mutationFn, ...mutationOptions }}
 
     export type RotateCertificateMutationResult = NonNullable<Awaited<ReturnType<typeof rotateCertificate>>>
-    export type RotateCertificateMutationBody = BodyType<CertificateRotation>
+    export type RotateCertificateMutationBody = BodyType<ManualCertificateRotation>
     export type RotateCertificateMutationError = ErrorType<HTTPValidationError>
 
     /**
  * @summary Rotate Certificate
  */
 export const useRotateCertificate = <TError = ErrorType<HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rotateCertificate>>, TError,{presetId: string;data: BodyType<CertificateRotation>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rotateCertificate>>, TError,{presetId: string;data: BodyType<ManualCertificateRotation>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof rotateCertificate>>,
         TError,
-        {presetId: string;data: BodyType<CertificateRotation>},
+        {presetId: string;data: BodyType<ManualCertificateRotation>},
         TContext
       > => {
       return useMutation(getRotateCertificateMutationOptions(options), queryClient);
@@ -19070,7 +33921,7 @@ export const getGetSubscriptionAppsUrl = (token: string,) => {
 }
 
 /**
- * Get applications available for user's subscription.
+ * Get recommended applications without bypassing browser config admission.
  * @summary Get Subscription Apps
  */
 export const getSubscriptionApps = async (token: string, options?: RequestInit): Promise<Application[]> => {
@@ -19471,366 +34322,6 @@ export function useGetSubUserUsage<TData = Awaited<ReturnType<typeof getSubUserU
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetSubUserUsageQueryOptions(token,params,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
-export const getUserSubscriptionWithClientTypeUrl = (token: string,
-    clientType: ConfigFormat,) => {
-
-
-
-
-  return `/sub/${token}/${clientType}`
-}
-
-/**
- * Provides a subscription link based on the specified client type (e.g., Clash, V2Ray).
- * @summary User Subscription With Client Type
- */
-export const userSubscriptionWithClientType = async (token: string,
-    clientType: ConfigFormat, options?: RequestInit): Promise<unknown> => {
-
-  return orvalFetcher<unknown>(getUserSubscriptionWithClientTypeUrl(token,clientType),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getUserSubscriptionWithClientTypeQueryKey = (token: string,
-    clientType: ConfigFormat,) => {
-    return [
-    `/sub/${token}/${clientType}`
-    ] as const;
-    }
-
-
-export const getUserSubscriptionWithClientTypeQueryOptions = <TData = Awaited<ReturnType<typeof userSubscriptionWithClientType>>, TError = ErrorType<HTTPValidationError>>(token: string,
-    clientType: ConfigFormat, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionWithClientType>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getUserSubscriptionWithClientTypeQueryKey(token,clientType);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof userSubscriptionWithClientType>>> = ({ signal }) => userSubscriptionWithClientType(token,clientType, { signal, ...requestOptions });
-
-
-
-
-
-   return  { queryKey, queryFn, enabled: token !== null && token !== undefined && clientType !== null && clientType !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionWithClientType>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type UserSubscriptionWithClientTypeQueryResult = NonNullable<Awaited<ReturnType<typeof userSubscriptionWithClientType>>>
-export type UserSubscriptionWithClientTypeQueryError = ErrorType<HTTPValidationError>
-
-
-export function useUserSubscriptionWithClientType<TData = Awaited<ReturnType<typeof userSubscriptionWithClientType>>, TError = ErrorType<HTTPValidationError>>(
- token: string,
-    clientType: ConfigFormat, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionWithClientType>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof userSubscriptionWithClientType>>,
-          TError,
-          Awaited<ReturnType<typeof userSubscriptionWithClientType>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useUserSubscriptionWithClientType<TData = Awaited<ReturnType<typeof userSubscriptionWithClientType>>, TError = ErrorType<HTTPValidationError>>(
- token: string,
-    clientType: ConfigFormat, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionWithClientType>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof userSubscriptionWithClientType>>,
-          TError,
-          Awaited<ReturnType<typeof userSubscriptionWithClientType>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useUserSubscriptionWithClientType<TData = Awaited<ReturnType<typeof userSubscriptionWithClientType>>, TError = ErrorType<HTTPValidationError>>(
- token: string,
-    clientType: ConfigFormat, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionWithClientType>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary User Subscription With Client Type
- */
-
-export function useUserSubscriptionWithClientType<TData = Awaited<ReturnType<typeof userSubscriptionWithClientType>>, TError = ErrorType<HTTPValidationError>>(
- token: string,
-    clientType: ConfigFormat, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof userSubscriptionWithClientType>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getUserSubscriptionWithClientTypeQueryOptions(token,clientType,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-export type GetLegacyCoreMetadataParams = {
-/**
- * @minimum 0
- */
-offset?: number;
-/**
- * @minimum 1
- * @maximum 200
- */
-limit?: number;
-};
-
-export const getGetLegacyCoreMetadataUrl = (params?: GetLegacyCoreMetadataParams,) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : String(value))
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0 ? `/api/cores/legacy?${stringifiedParams}` : `/api/cores/legacy`
-}
-
-/**
- * @summary Get Legacy Core Metadata
- */
-export const getLegacyCoreMetadata = async (params?: GetLegacyCoreMetadataParams, options?: RequestInit): Promise<ArchivedCoresResponse> => {
-
-  return orvalFetcher<ArchivedCoresResponse>(getGetLegacyCoreMetadataUrl(params),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-export const getGetLegacyCoreMetadataQueryKey = (params?: GetLegacyCoreMetadataParams,) => {
-    return [
-    `/api/cores/legacy`, ...(params ? [params] : [])
-    ] as const;
-    }
-
-export const getGetLegacyCoreMetadataQueryOptions = <TData = Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(params?: GetLegacyCoreMetadataParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getGetLegacyCoreMetadataQueryKey(params);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getLegacyCoreMetadata>>> = ({ signal }) => getLegacyCoreMetadata(params, { signal, ...requestOptions });
-
-
-
-
-
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type GetLegacyCoreMetadataQueryResult = NonNullable<Awaited<ReturnType<typeof getLegacyCoreMetadata>>>
-
-export type GetLegacyCoreMetadataQueryError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
-
-export function useGetLegacyCoreMetadata<TData = Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
- params: undefined |  GetLegacyCoreMetadataParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getLegacyCoreMetadata>>,
-          TError,
-          Awaited<ReturnType<typeof getLegacyCoreMetadata>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-
-export function useGetLegacyCoreMetadata<TData = Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
- params?: GetLegacyCoreMetadataParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getLegacyCoreMetadata>>,
-          TError,
-          Awaited<ReturnType<typeof getLegacyCoreMetadata>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-
-export function useGetLegacyCoreMetadata<TData = Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
- params?: GetLegacyCoreMetadataParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-
-/**
- * @summary Get Legacy Core Metadata
- */
-
-export function useGetLegacyCoreMetadata<TData = Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
- params?: GetLegacyCoreMetadataParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLegacyCoreMetadata>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getGetLegacyCoreMetadataQueryOptions(params,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-export type ArchivedCoreEngine = typeof ArchivedCoreEngine[keyof typeof ArchivedCoreEngine];
-
-export const ArchivedCoreEngine = {
-  wg: 'wg',
-  singbox: 'singbox',
-  mtproto: 'mtproto',
-} as const;
-
-export interface ArchivedCoreMetadata {
-  id: number;
-  name: string;
-  type: ArchivedCoreEngine;
-}
-
-export interface ArchivedCoresResponse {
-  cores: ArchivedCoreMetadata[];
-  total: number;
-}
-
-export type NumericCoreEngine = 'xray';
-
-export type NodeRegistrationViewMachineMetrics = { [key: string]: unknown } | null;
-
-export type NodeRegistrationViewConnectionMode = typeof NodeRegistrationViewConnectionMode[keyof typeof NodeRegistrationViewConnectionMode];
-
-export const NodeRegistrationViewConnectionMode = {
-  classic: 'classic',
-  discovery: 'discovery',
-} as const;
-
-export interface NodeRegistrationView {
-  node_uuid: string;
-  display_name: string;
-  status: string;
-  node_version: string;
-  node_image: string | null;
-  last_seen_at: string | null;
-  observed_ip: string | null;
-  reported_ipv4: string | null;
-  reported_ipv6: string | null;
-  capabilities: string[];
-  machine_metrics: NodeRegistrationViewMachineMetrics;
-  connection_mode: NodeRegistrationViewConnectionMode;
-}
-
-export const getGetRegistrationUrl = (nodeUuid: string,) => {
-
-
-
-
-  return `/api/node-registry/nodes/${nodeUuid}`
-}
-
-/**
- * @summary Get Registration
- */
-export const getRegistration = async (nodeUuid: string, options?: RequestInit): Promise<NodeRegistrationView> => {
-
-  return orvalFetcher<NodeRegistrationView>(getGetRegistrationUrl(nodeUuid),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-export const getGetRegistrationQueryKey = (nodeUuid: string,) => {
-    return [
-    `/api/node-registry/nodes/${nodeUuid}`
-    ] as const;
-    }
-
-export const getGetRegistrationQueryOptions = <TData = Awaited<ReturnType<typeof getRegistration>>, TError = ErrorType<HTTPValidationError>>(nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRegistration>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getGetRegistrationQueryKey(nodeUuid);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getRegistration>>> = ({ signal }) => getRegistration(nodeUuid, { signal, ...requestOptions });
-
-
-
-
-
-   return  { queryKey, queryFn, enabled: nodeUuid !== null && nodeUuid !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getRegistration>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type GetRegistrationQueryResult = NonNullable<Awaited<ReturnType<typeof getRegistration>>>
-
-export type GetRegistrationQueryError = ErrorType<HTTPValidationError>
-
-export function useGetRegistration<TData = Awaited<ReturnType<typeof getRegistration>>, TError = ErrorType<HTTPValidationError>>(
- nodeUuid: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRegistration>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getRegistration>>,
-          TError,
-          Awaited<ReturnType<typeof getRegistration>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-
-export function useGetRegistration<TData = Awaited<ReturnType<typeof getRegistration>>, TError = ErrorType<HTTPValidationError>>(
- nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRegistration>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getRegistration>>,
-          TError,
-          Awaited<ReturnType<typeof getRegistration>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-
-export function useGetRegistration<TData = Awaited<ReturnType<typeof getRegistration>>, TError = ErrorType<HTTPValidationError>>(
- nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRegistration>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-
-/**
- * @summary Get Registration
- */
-
-export function useGetRegistration<TData = Awaited<ReturnType<typeof getRegistration>>, TError = ErrorType<HTTPValidationError>>(
- nodeUuid: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRegistration>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getGetRegistrationQueryOptions(nodeUuid,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

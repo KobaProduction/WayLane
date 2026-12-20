@@ -31,3 +31,10 @@ test('removing the last document certificate preserves unrelated TLS settings an
   assert.deepEqual(writeTlsCertificateDrafts(settings, []), { type: 'tls', serverName: 'example.invalid', verifyPeerCertByName: ['example.invalid'] })
   assert.deepEqual(settings.certificates, certificates)
 })
+
+test('Xray keeps the catalog reference through edits without copying PEM or path fields', () => {
+  const saved = { waylaneTlsPresetId: '23ca81d1-f0c7-408c-a55e-554d62db802f' }
+  const drafts = readTlsCertificateDrafts([saved])
+  assert.equal(drafts[0].mode, 'preset')
+  assert.deepEqual(writeTlsCertificateDrafts({}, drafts), { certificates: [saved] })
+})

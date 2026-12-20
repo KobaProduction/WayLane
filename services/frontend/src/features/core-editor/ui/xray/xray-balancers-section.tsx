@@ -1,3 +1,4 @@
+import { SectionAddButton } from '../shared/section-add-button'
 
 import { AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/shared/ui/alert-dialog'
 import { Button } from '@/shared/ui/button'
@@ -10,7 +11,7 @@ import { useTranslation } from 'react-i18next'
 import { cn } from '@/shared/lib/utils'
 import { Eye } from 'lucide-react'
 import type { RoutingBalancer } from '@waylane/xray-config-kit'
-import { useXrayBalancerEditor, type XrayBalancerEditor, type XrayBalancersSectionProps } from '../../model/use-xray-balancer-editor'
+import { useXrayBalancerEditor, type XrayBalancerEditor } from '../../model/use-xray-balancer-editor'
 import { XrayBalancerDialog } from './xray-balancer-dialog'
 import { XrayObservationDialog } from './xray-observation-dialog'
 
@@ -111,7 +112,10 @@ function BalancerTable({ editor }: BalancerPart) {
       columns={columns}
       data={balancers}
       validationCollection="routing/balancers"
-      toolbarActions={<ObservationButton editor={editor} />}
+      toolbarActions={<div className="flex items-center gap-2">
+        <ObservationButton editor={editor} />
+        <SectionAddButton label="coreEditor.balancer.add" onClick={editor.add} />
+      </div>}
       getSearchableText={balancerSearchHaystack}
       searchPlaceholder={t('coreEditor.balancer.searchPlaceholder', {
         defaultValue: 'Search by tag, selector outbounds, strategy…',
@@ -155,8 +159,8 @@ function FinishCurrentBalancer({ editor }: BalancerPart) {
   )
 }
 
-export function XrayBalancersSection(props: XrayBalancersSectionProps) {
-  const editor = useXrayBalancerEditor(props)
+export function XrayBalancersSection() {
+  const editor = useXrayBalancerEditor()
   const { profile } = editor
   if (!profile) return null
   return (

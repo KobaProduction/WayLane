@@ -1,5 +1,5 @@
-import json
 import re
+from copy import deepcopy
 from random import choice
 
 from app.models.subscription import (
@@ -11,20 +11,13 @@ from app.models.subscription import (
 )
 
 from .base import BaseSubscription, dumps_compact
+from .defaults import SINGBOX_DEFAULTS
 
 
 class SingBoxConfiguration(BaseSubscription):
-    def __init__(
-        self,
-        singbox_template_content: str | None = None,
-        user_agent_template_content: str | None = None,
-        grpc_user_agent_template_content: str | None = None,
-    ):
-        super().__init__(
-            user_agent_template_content=user_agent_template_content,
-            grpc_user_agent_template_content=grpc_user_agent_template_content,
-        )
-        self.config = json.loads(singbox_template_content) if singbox_template_content else {}
+    def __init__(self):
+        super().__init__()
+        self.config = deepcopy(SINGBOX_DEFAULTS)
         self.config.setdefault("endpoints", [])
         self.config.setdefault("outbounds", [])
 

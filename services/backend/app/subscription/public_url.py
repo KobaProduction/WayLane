@@ -13,7 +13,7 @@ from app.subscription.domain.public_origin import normalize_public_origin
 from config import subscription_env_settings
 
 
-def _validated_public_origin(prefix: str, subscription: Subscription) -> str:
+def validated_public_origin(prefix: str, subscription: Subscription) -> str:
     try:
         return normalize_public_origin(prefix, subscription.uuid)
     except ValueError as exc:
@@ -23,6 +23,6 @@ def _validated_public_origin(prefix: str, subscription: Subscription) -> str:
 
 
 async def issue_public_subscription_url(subscription: Subscription, *, url_prefix: str) -> str:
-    origin = _validated_public_origin(url_prefix, subscription)
+    origin = validated_public_origin(url_prefix, subscription)
     token = await subscription_token(subscription)
     return f"{origin}/{subscription_env_settings.path}/{token}"

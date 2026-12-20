@@ -127,6 +127,9 @@ func normalizeControlNumbers(value any) any {
 		return item
 	}
 }
+
+const xrayPrivateTLSCapability = "xray.private-tls.v1"
+
 func controlDesiredFromPayload(payload *structpb.Struct) (xrayDesired, error) {
 	if payload == nil {
 		return xrayDesired{}, errors.New("missing desired payload")
@@ -139,7 +142,8 @@ func controlDesiredFromPayload(payload *structpb.Struct) (xrayDesired, error) {
 		return xrayDesired{}, err
 	}
 	var desired xrayDesired
-	if err := json.Unmarshal(raw, &desired); err != nil {
+	// Reject retired detached tls_certificates rather than applying a partial profile.
+	if err := decodeCommand(raw, &desired); err != nil {
 		return xrayDesired{}, err
 	}
 	if !desired.Configured || desired.Generation < 1 || desired.Generation > 1<<53 {
@@ -148,7 +152,7 @@ func controlDesiredFromPayload(payload *structpb.Struct) (xrayDesired, error) {
 	return desired, nil
 }
 func controlTelemetryPayload(state string) (map[string]any, error) {
-	capabilities := []string{coreRuntimeCapability, coreProgressCapability, corePowerCapability, corePrepareCapability, corePrepareConfigCapability, "core.logs.v1", "docker.rootless.inspect", "xray.protobuf.binary", "xray.stats.readonly"}
+	capabilities := []string{xrayPrivateTLSCapability, coreRuntimeCapability, coreProgressCapability, corePowerCapability, corePrepareCapability, corePrepareConfigCapability, connectionCapability, "core.logs.v1", "docker.rootless.inspect", "xray.protobuf.binary", "xray.stats.readonly"}
 	if xraySubscriptionSyncSupported() {
 		capabilities = append(capabilities, xraySubscriptionSyncCapability)
 	}
@@ -231,6 +235,7 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 	var runtimeNegotiated atomic.Bool
 	var progressEnabled bool
 	var powerEnabled bool
+	var connectionsOnce sync.Once
 	sendReleaseReport := func() error {
 		if !controlHelloAccepted.Load() {
 			return nil
@@ -403,6 +408,7 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 			native := false
 			document := false
 			swap := false
+			connections := false
 			blazeOfficialNegotiated = false
 			runtimeNegotiated.Store(false)
 			progressEnabled = false
@@ -410,6 +416,9 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 			blazeTaggedNegotiated.Store(false)
 			if reply.Payload != nil {
 				for _, capability := range reply.Payload.GetFields()["server_capabilities"].GetListValue().GetValues() {
+					if capability.GetStringValue() == connectionCapability {
+						connections = true
+					}
 					if capability.GetStringValue() == coreProgressCapability {
 						progressEnabled = true
 					}
@@ -451,6 +460,9 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 			}
 			if err := sendReleaseReport(); err != nil {
 				return err
+			}
+			if connections {
+				connectionsOnce.Do(func() { go reportConnections(prepareCtx, ident.UUID, drivers, send) })
 			}
 		case "ack", "pong":
 		case "node_action":

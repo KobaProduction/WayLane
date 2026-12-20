@@ -6,7 +6,6 @@ from app.subscription.domain.device import DeviceBounds
 
 
 class CreateAccountPort[View](Protocol):
-    async def require_manual_access(self) -> None: ...
     async def device_bounds(self) -> DeviceBounds: ...
     async def check_role_limits(self, device_limit: int | None) -> None: ...
     async def prepare(self) -> None: ...
@@ -14,12 +13,9 @@ class CreateAccountPort[View](Protocol):
     async def publish(self) -> View: ...
 
 
-async def create_account[View](port: CreateAccountPort[View], *, skip_role_limits: bool = False) -> View:
-    if not skip_role_limits:
-        await port.require_manual_access()
+async def create_account[View](port: CreateAccountPort[View]) -> View:
     devices = await port.device_bounds()
-    if not skip_role_limits:
-        await port.check_role_limits(devices.limit)
+    await port.check_role_limits(devices.limit)
     devices.check()
     await port.prepare()
     await port.insert()

@@ -10,7 +10,6 @@ from uuid import uuid4
 
 BACKEND = Path(__file__).resolve().parents[1]
 CHILD_TABLES = (
-    "next_plans",
     "node_subscription_usages",
     "notification_reminders",
     "subscription_hwids",
@@ -56,7 +55,6 @@ def test_uuid_primary_key_migration_keeps_devices_traffic_and_queued_webhooks(tm
             (old_id, canonical.hex, b"0123456789abcdef"),
         )
         db.execute("INSERT INTO groups(id, name) VALUES (77, 'migration-group')")
-        db.execute("INSERT INTO next_plans(subscription_id, data_limit) VALUES (?, 1000)", (old_id,))
         db.execute(
             "INSERT INTO node_subscription_usages(subscription_id, created_at, used_traffic) VALUES (?, ?, 31)",
             (old_id, created_at),
@@ -89,8 +87,20 @@ def test_uuid_primary_key_migration_keeps_devices_traffic_and_queued_webhooks(tm
             })),
         )
 
+        db.execute(
+            "UPDATE admin_roles SET access = ?, permissions = ? WHERE id = 1",
+            (json.dumps({"allowed_group_ids": [77], "allowed_template_ids": [1], "require_template": True}),
+             json.dumps({"templates": {"read": True}, "subscriptions": {"read": 2, "activate_next_plan": 2}})),
+        )
+        db.execute("INSERT INTO next_plans(subscription_id, data_limit) VALUES (?, 1000)", (old_id,))
     _upgrade(database, "head")
     with sqlite3.connect(database) as db:
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        assert tables.isdisjoint({"client_templates", "subscription_templates", "next_plans", "template_group_association"})
+        assert "subscription_templates" not in {row[1] for row in db.execute("PRAGMA table_info(hosts)")}
+        access, permissions = db.execute("SELECT access, permissions FROM admin_roles WHERE id = 1").fetchone()
+        assert json.loads(access) == {"allowed_group_ids": [77]}
+        assert json.loads(permissions) == {"subscriptions": {"read": 2}}
         primary_key = {row[1] for row in db.execute("PRAGMA table_info(subscriptions)") if row[5]}
         assert primary_key == {"uuid"}
         assert "id" not in {row[1] for row in db.execute("PRAGMA table_info(subscriptions)")}

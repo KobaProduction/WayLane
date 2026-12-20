@@ -10,7 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.blazecore_apply.domain import profile_blocks_modern_replacement
 from app.core_catalog_records.domain import assignment_block_reason
 from app.core_configs_catalog.domain import SavedConfigurationError
+from app.db.base import begin_immediate_if_sqlite
 from app.db.composable_presets import blazecore_preset_bindings, composable_preset_blocks
+from app.db.editor_history import remember, stage_sqlite_cascade
 from app.db.models import (
     blazecore_saved_configs,
     node_agent_blazecore_desired,
@@ -27,6 +29,7 @@ def metadata(row: dict) -> dict:
 async def list_saved(db: AsyncSession, *, include_source: bool = False) -> list[dict]:
     columns = blazecore_saved_configs.c
     stmt = select(columns.id, columns.name, columns.revision, columns.native_summary, columns.created_at, columns.updated_at)
+    stmt = stmt.where(columns.archived_at.is_(None))
     if include_source:
         stmt = stmt.add_columns(columns.encrypted_native_config)
     rows = (await db.execute(stmt.order_by(columns.name, columns.id))).mappings().all()
@@ -45,6 +48,13 @@ async def saved_row(db: AsyncSession, config_id: str) -> dict | None:
     row = (await db.execute(select(blazecore_saved_configs).where(
         blazecore_saved_configs.c.id == config_id
     ))).mappings().one_or_none()
+    return dict(row) if row is not None else None
+
+
+async def assignment_source(db: AsyncSession, config_id: str) -> dict | None:
+    table = blazecore_saved_configs
+    stmt = select(table).where(table.c.id == config_id, table.c.archived_at.is_(None)).with_for_update(read=True)
+    row = (await db.execute(stmt)).mappings().one_or_none()
     return dict(row) if row is not None else None
 
 
@@ -81,8 +91,6 @@ async def save_snapshot(db: AsyncSession, name: str, profile: dict) -> dict:
 
 
 async def _archive(db: AsyncSession, previous: dict) -> None:
-    from app.db.editor_history import remember
-
     await remember(db, previous["id"], previous["revision"],
                    {"name": previous["name"], "graph": previous["encrypted_native_config"]})
 
@@ -92,6 +100,7 @@ async def rename_saved(db: AsyncSession, config_id: str, revision: int, name: st
     if not previous or previous["revision"] != revision:
         return False
     result = await db.execute(update(blazecore_saved_configs).where(
+        blazecore_saved_configs.c.archived_at.is_(None),
         blazecore_saved_configs.c.id == config_id,
         blazecore_saved_configs.c.revision == revision,
     ).values(name=name, revision=revision + 1, updated_at=datetime.now(UTC)))
@@ -150,6 +159,7 @@ async def _replace_saved_revision(db, config_id, revision, ciphertext, summary, 
     if name is not None:
         values["name"] = name
     result = await db.execute(update(blazecore_saved_configs).where(
+        blazecore_saved_configs.c.archived_at.is_(None),
         blazecore_saved_configs.c.id == config_id,
         blazecore_saved_configs.c.revision == revision,
     ).values(**values))
@@ -378,26 +388,31 @@ async def list_assignments(db: AsyncSession, config_id: str, *, document_v1: boo
     return [dict(row) for row in rows]
 
 
-async def delete_unassigned(db: AsyncSession, config_id: str, expected_revision: int) -> str:
-    """Delete only a current, unused document; lock its FK target against assignment races."""
-    row = (await db.execute(select(blazecore_saved_configs.c.revision).where(
-        blazecore_saved_configs.c.id == config_id,
-    ).with_for_update())).one_or_none()
-    if row is None or row[0] != expected_revision:
-        return "changed"
-    used = (await db.execute(select(node_agent_blazecore_profiles.c.node_uuid).where(
+async def _has_assignment(db: AsyncSession, config_id: str) -> bool:
+    native = select(node_agent_blazecore_profiles.c.node_uuid).where(
         node_agent_blazecore_profiles.c.source_config_id == config_id,
-    ).limit(1))).first()
-    if used is not None or await db.scalar(select(node_xray_document_sources.c.node_uuid).where(
-            node_xray_document_sources.c.config_id == config_id).limit(1)):
+    )
+    portable = select(node_xray_document_sources.c.node_uuid).where(node_xray_document_sources.c.config_id == config_id)
+    return bool(await db.scalar(select(native.exists() | portable.exists())))
+
+
+async def delete_unassigned(db: AsyncSession, config_id: str, expected_revision: int) -> str:
+    """Serialize deletion with edits and assignments, including SQLite without row locks."""
+    await begin_immediate_if_sqlite(db)
+    saved = blazecore_saved_configs
+    current = (saved.c.id == config_id, saved.c.revision == expected_revision, saved.c.archived_at.is_(None))
+    if await db.scalar(select(saved.c.id).where(*current).with_for_update()) is None:
+        await db.rollback()
+        return "changed"
+    if await _has_assignment(db, config_id):
+        await db.rollback()
         return "assigned"
-    await db.execute(delete(blazecore_preset_bindings).where(
-        blazecore_preset_bindings.c.config_id == config_id,
-    ))
-    await db.execute(delete(blazecore_saved_configs).where(
-        blazecore_saved_configs.c.id == config_id,
-        blazecore_saved_configs.c.revision == expected_revision,
-    ))
+    removed = await db.execute(delete(saved).where(*current))
+    if removed.rowcount != 1:
+        await db.rollback()
+        return "changed"
+    await stage_sqlite_cascade(db, blaze_ids=[config_id])
+    await db.execute(delete(blazecore_preset_bindings).where(blazecore_preset_bindings.c.config_id == config_id))
     await db.commit()
     return "deleted"
 
@@ -422,6 +437,7 @@ async def insert_preset_binding(db: AsyncSession, *, config_id: str,
                                 target_pointer: str | None = None,
                                 target_identity: str | None = None) -> bool:
     result = await db.execute(update(blazecore_saved_configs).where(
+        blazecore_saved_configs.c.archived_at.is_(None),
         blazecore_saved_configs.c.id == config_id,
         blazecore_saved_configs.c.revision == expected_revision,
     ).values(revision=expected_revision + 1, updated_at=datetime.now(UTC)))
@@ -446,6 +462,7 @@ async def remove_preset_binding(db: AsyncSession, *, config_id: str,
     if row is None:
         return False
     result = await db.execute(update(blazecore_saved_configs).where(
+        blazecore_saved_configs.c.archived_at.is_(None),
         blazecore_saved_configs.c.id == config_id,
         blazecore_saved_configs.c.revision == expected_revision,
     ).values(revision=expected_revision + 1, updated_at=datetime.now(UTC)))

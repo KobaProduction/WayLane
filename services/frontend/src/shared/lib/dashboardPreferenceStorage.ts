@@ -10,9 +10,6 @@ const NUM_ITEMS_PER_PAGE_DEFAULT = 10
 
 const CHART_VIEW_TYPE_KEY = 'waylane-chart-view-type'
 
-const CORES_LIST_USE_CONFIG_MODAL_KEY = 'waylane-cores-list-use-config-modal'
-const DEFAULT_CORES_LIST_USE_CONFIG_MODAL = false
-
 export const DATE_PICKER_PREFERENCE_KEY = 'waylane-date-picker-preference'
 export type DatePickerPreference = 'locale' | 'gregorian' | 'persian'
 const DEFAULT_DATE_PICKER_PREFERENCE: DatePickerPreference = 'locale'
@@ -59,14 +56,4 @@ export const setChartViewTypePreference = (viewType: ChartViewType) => {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent<ChartViewType>(CHART_VIEW_TYPE_CHANGE_EVENT, { detail: viewType }))
   }
-}
-
-export const getCoresListUseConfigModal = (): boolean => {
-  if (typeof localStorage === 'undefined') return DEFAULT_CORES_LIST_USE_CONFIG_MODAL
-  return localStorage.getItem(CORES_LIST_USE_CONFIG_MODAL_KEY) === 'true'
-}
-
-export const setCoresListUseConfigModal = (value: boolean) => {
-  if (typeof localStorage === 'undefined') return
-  localStorage.setItem(CORES_LIST_USE_CONFIG_MODAL_KEY, value ? 'true' : 'false')
 }

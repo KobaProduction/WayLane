@@ -1,5 +1,6 @@
+import { invalidateConfigurations } from '@/entities/core-config'
 import { type HostFormValues, hostToPayload } from '@/entities/host'
-import { type BaseHost, createHost, getGetHostsQueryKey, modifyHost } from '@/shared/api/generated'
+import { type BaseHost, createHost, modifyHost } from '@/shared/api/generated'
 import { useQueryClient } from '@tanstack/react-query'
 import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
@@ -72,5 +73,5 @@ function createHostSubmit(submission: HostSubmission, t: TFunction, refresh: () 
 export function useHostSubmission(submission: HostSubmission) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  return createHostSubmit(submission, t, () => queryClient.invalidateQueries({ queryKey: getGetHostsQueryKey() }))
+  return createHostSubmit(submission, t, () => invalidateConfigurations(queryClient, 'visibility'))
 }

@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { CoreResponse } from '@/shared/api/generated'
 import { DEFAULT_XRAY_CORE_CONFIG } from '@/entities/core-config'
-import { useCoreEditorStore } from '../model/core-editor-store'
+import { selectRawEditPending, useCoreEditorStore } from '../model/core-editor-store'
 import { selectCoreEditorHasActualChanges } from './core-editor-change-state'
-import { coreServerFingerprint, classifyCoreRefetch, shouldBlockCoreNavigation } from './core-editor-session'
+import { coreServerFingerprint, classifyCoreRefetch } from './core-editor-session'
 
 const savedCore: CoreResponse = {
   id: 1,
@@ -110,14 +110,6 @@ test('dirty draft is never replaced by a remote metadata change; a clean draft c
   useCoreEditorStore.getState().reset()
 })
 
-test('route guard covers other routes and other documents without blocking search-only navigation', () => {
-  const path = '/nodes/cores/1'
-  assert.equal(shouldBlockCoreNavigation(path, '/nodes/presets', true, false), true)
-  assert.equal(shouldBlockCoreNavigation(path, '/nodes/cores/2', false, true), true)
-  assert.equal(shouldBlockCoreNavigation(path, path, true, false), false)
-  assert.equal(shouldBlockCoreNavigation(path, '/nodes/cores', false, false), false)
-})
-
 test('unfinished filtered JSON is an actual unsaved edit and explicit discard clears it', () => {
   useCoreEditorStore.getState().reset()
   useCoreEditorStore.getState().initFromCore(savedCore)
@@ -139,4 +131,28 @@ test('new Xray drafts start clean and cannot hydrate archived standalone documen
   assert.equal(useCoreEditorStore.getState().coreName, 'My draft')
   assert.equal(currentActualChanges(), false)
   store.reset()
+})
+
+
+test('editor commands preserve unfinished JSON and stay available after an explicit discard', () => {
+  const state = useCoreEditorStore.getState
+  for (const fragment of [false, true]) {
+    state().reset()
+    state().initFromCore(savedCore)
+    state().setActiveSection('advanced')
+    if (fragment) state().setRawSectionPending(true)
+    else state().setMonacoJson('{')
+    const before = state().monacoJson
+    assert.equal(selectRawEditPending(state()), true)
+    state().syncMonacoFromDraft()
+    state().setActiveSection('routing')
+    assert.equal(state().activeSection, 'advanced')
+    assert.equal(state().monacoJson, before)
+    assert.equal(selectRawEditPending(state()), true)
+    state().discardDraft()
+    assert.equal(selectRawEditPending(state()), false)
+    state().setActiveSection('routing')
+    assert.equal(state().activeSection, 'routing')
+  }
+  state().reset()
 })

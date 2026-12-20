@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { catalogApiQuery, readCatalogLocation, updateCatalogLocation } from './catalog-filters'
+import { catalogApiQuery, readCatalogLocation, selectCatalogOwner, updateCatalogLocation } from './catalog-filters'
 
 test('subscription view keeps URL identity, sorted and deduplicated multi-group filters, and API wire names', () => {
   const params = new URLSearchParams('subscription=example&uuid=AAAA-b&status=disabled&group=4&group=2&group=4&offset=60&sort=-used_traffic')
@@ -12,4 +12,14 @@ test('subscription view keeps URL identity, sorted and deduplicated multi-group 
 test('inherited invalid URL filters never widen selected operator actions', () => {
   const filters = readCatalogLocation(new URLSearchParams('offset=-2&sort=note&status=unlisted&group=NaN&group=0&uuid=nope!'))
   expect(filters).toEqual({ offset: 0, sort: '-created_at', groups: [], uuid: '', status: '' })
+})
+
+test('owner changes preserve filters, reset pagination and remove an open detail', () => {
+  const params = new URLSearchParams('owner=3&group=4&offset=60&subscription=abc&status=disabled')
+  const scoped = selectCatalogOwner(params, 5)
+  expect(scoped.toString()).toBe('group=4&status=disabled&owner=5')
+  const query = catalogApiQuery(readCatalogLocation(scoped), 5)
+  expect(new URLSearchParams(query).get('owner_id')).toBe('5')
+  expect(selectCatalogOwner(scoped, null).toString()).toBe('group=4&status=disabled')
+  expect(params.get('owner')).toBe('3')
 })

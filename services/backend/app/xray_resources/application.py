@@ -8,14 +8,13 @@ from .domain import (
     InvalidResource,
     Refresh,
     ResourceMissing,
-    TLSBinding,
     checked_inbound,
     checked_mutable,
     checked_users,
     inbound_view,
     refresh_generation,
 )
-from .ports import CertificateBindings, Documents, Resources, RuntimeRefresh
+from .ports import Documents, Resources, RuntimeRefresh
 
 
 async def lock_mutable(resources: Resources, node: str, revision: int):
@@ -95,55 +94,3 @@ class XrayResources:
             raise Conflict("Xray state is stale or a change is pending")
         await self.resources.commit()
         return {"generation": generation, "status": "pending"}
-
-
-class XrayCertificates:
-    def __init__(self, resources: Resources, bindings: CertificateBindings, target_limit: int, apply_limit: int):
-        self.resources, self.bindings = resources, bindings
-        self.target_limit, self.apply_limit = target_limit, apply_limit
-
-    async def targets(self):
-        count, nodes = await self.bindings.targets(self.target_limit + 1)
-        if count > self.target_limit:
-            raise Conflict("Too many Nodes for the TLS certificate registry")
-        return {"targets": [target for node in nodes for target in node.targets()],
-                "bindings": await self.bindings.binding_views()}
-
-    async def for_node(self, node: str):
-        return {"bindings": await self.bindings.binding_views(node)}
-
-    async def apply(self, preset: str):
-        await self.resources.begin()
-        if not await self.bindings.has_preset(preset):
-            raise ResourceMissing("TLS preset not found")
-        nodes = await self.bindings.approved_nodes(preset, self.apply_limit + 1)
-        if len(nodes) > self.apply_limit:
-            raise Conflict("Too many Nodes are bound to one TLS preset")
-        results = [{"node_uuid": node, "status": "pending" if await self.bindings.refresh(node) else "skipped"}
-                   for node in nodes]
-        await self.resources.commit()
-        return {"nodes": results}
-
-    async def bind(self, change: TLSBinding):
-        current = await lock_mutable(self.resources, change.node, change.expected_generation)
-        if len(change.tag) > 256 or not self.bindings.has_tls_inbound(current.config, change.tag):
-            raise InvalidResource("Inbound must exist and use TLS")
-        if not await self.bindings.has_preset(change.preset):
-            raise ResourceMissing("TLS preset not found")
-        await self.bindings.bind(change.node, change.tag, change.preset)
-        if not await self.bindings.refresh(change.node, expected_generation=current.generation):
-            await self.resources.rollback()
-            raise Conflict("Xray state is stale or a change is pending")
-        await self.resources.commit()
-        return {"inbound_tag": change.tag, "preset_id": change.preset, "generation": current.generation + 1,
-                "status": "pending"}
-
-    async def unbind(self, node: str, tag: str, revision: int):
-        current = await lock_mutable(self.resources, node, revision)
-        if not await self.bindings.remove(node, tag):
-            raise ResourceMissing("Agent TLS binding not found")
-        if not await self.bindings.refresh(node, expected_generation=current.generation):
-            await self.resources.rollback()
-            raise Conflict("Xray state is stale or a change is pending")
-        await self.resources.commit()
-        return {"removed": tag, "generation": current.generation + 1}

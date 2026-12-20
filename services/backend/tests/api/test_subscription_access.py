@@ -26,12 +26,8 @@ from tests.api.helpers import (
 ACCESS = "/api/subscription-access"
 
 
-def test_dev_standalone_valid_link_renders_native_formats_and_checks_hwid(monkeypatch, access_token, mock_settings):
-    """Real public handlers and format renderers, without forging Core entitlement.
-
-    This exercises the built-in development-only unpaid gate with synthetic
-    Core, host, group and UUID. No billing state is modified.
-    """
+def test_standalone_valid_link_renders_native_formats_and_checks_hwid(monkeypatch, access_token, mock_settings):
+    """Default standalone access and subsequent Core denial across actual formats."""
     original_prefix = mock_settings["subscription"]["url_prefix"]
     original_forced = mock_settings["hwid"]["forced"]
     original_policy = mock_settings["subscription"].get("response_policy")
@@ -42,8 +38,6 @@ def test_dev_standalone_valid_link_renders_native_formats_and_checks_hwid(monkey
     original_allow_browser_config = mock_settings["subscription"].get("allow_browser_config", True)
     original_applications = mock_settings["subscription"]["applications"]
     original_rules = mock_settings["subscription"]["rules"]
-    monkeypatch.setattr(subscription_env_settings, "dev_allow_unpaid", True)
-    monkeypatch.setenv("DEPLOYMENT_ENVIRONMENT", "development")
     monkeypatch.setitem(mock_settings["subscription"], "url_prefix", "http://localhost")
     asyncio.run(refresh_caches())
     headers = auth_headers(access_token)
@@ -472,7 +466,13 @@ def test_dev_standalone_valid_link_renders_native_formats_and_checks_hwid(monkey
         assert missing_hwid.status_code == 200
         assert "HWID" in base64.b64decode(missing_hwid.content).decode()
 
-        monkeypatch.setattr(subscription_env_settings, "dev_allow_unpaid", False)
+        async def set_revision(revision):
+            async with TestSession() as session:
+                obj = await session.get(Subscription, created_sub)
+                obj.entitlement_revision = revision
+                await session.commit()
+
+        asyncio.run(set_revision(1))
         commercial_denial = client.get(path, headers=first_headers)
         assert commercial_denial.status_code == 200
         assert "Renew" in base64.b64decode(commercial_denial.content).decode()
@@ -564,7 +564,7 @@ def test_dev_standalone_valid_link_renders_native_formats_and_checks_hwid(monkey
 
         # Operator-defined denial messages also apply after technical expiry
         # and traffic exhaustion, not just commercial and HWID failures.
-        monkeypatch.setattr(subscription_env_settings, "dev_allow_unpaid", True)
+        asyncio.run(set_revision(0))
         monkeypatch.setitem(
             mock_settings["subscription"],
             "response_policy",
@@ -674,7 +674,8 @@ def test_access_requires_auth_and_retires_old_editor_paths(access_token):
     assert response.status_code == 200, response.text
     snapshot = response.json()
     assert set(snapshot) == {"etag", "config", "hwid"}
-    assert {"rules", "response_policy", "device_events"} <= set(snapshot["config"])
+    assert {"rules", "response_policy"} <= set(snapshot["config"])
+    assert {"device_events", "commercial_access_webhook"}.isdisjoint(snapshot["config"])
     assert "manual_sub_request" not in snapshot["config"]
     assert all("manual_formats" not in rule for rule in snapshot["config"]["rules"])
 
@@ -814,7 +815,6 @@ def test_full_draft_precedence_overrides_and_device_simulation(access_token):
     assert quota["preview_lines"] == ["Уберите устройство"] and quota["preview_title"] == "Лимит"
     assert preview(device_limit=0)["decision"] == "normal_subscription"
     assert preview(device="known")["decision"] == "normal_subscription"
-    draft["commercial_access_webhook"]["enabled"] = True
     assert preview(reason="payment_required", webhook="allow")["reason"] == "device_limit"
     assert preview(reason="payment_required", webhook="timeout")["reason"] == "webhook_timeout"
     assert preview(reason="traffic_limit", webhook="allow")["reason"] == "traffic_limit"

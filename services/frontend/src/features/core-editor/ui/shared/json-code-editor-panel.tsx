@@ -19,7 +19,7 @@ interface JsonCodeEditorPanelProps {
 
 /**
  * JSON editor with desktop Monaco / mobile Ace, fullscreen, and shared options
- * (same stack as `CodeEditorPanel` in core-config / client-template modals).
+ * (same stack as `CodeEditorPanel` in the core configuration modal).
  */
 export function JsonCodeEditorPanel({ value, onChange, className, readOnly, onDidBlur, dialogOpen = true, onValidate, onMount }: JsonCodeEditorPanelProps) {
   return (

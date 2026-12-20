@@ -13,13 +13,14 @@ from app.acme_issuance.domain import IssuedCertificate
 from app.db.acme import acme_dns_accounts, acme_orders
 from app.db.base import Base
 from app.db.tls import tls_presets
-from app.routers.node_xray_resources_http import SQLCertificateBindings
+from app.tls_material.adapters.xray import validate_references
 from app.tls_preset_management.adapters import SqlPresetStore
 from app.tls_preset_management.domain import ProtectedCertificate
+from tests.tls_config_fixture import tls_config
 
 pytestmark = [pytest.mark.postgres, pytest.mark.asyncio]
 NOW = datetime(2030, 1, 1, tzinfo=UTC)
-PRESET = "fixture"
+PRESET = "27e2bb8b-c7b3-452b-abb2-33232d787aca"
 CERTIFICATE = ProtectedCertificate("synthetic-public", "synthetic-encrypted", "digest", "CN=fake", NOW)
 
 
@@ -38,17 +39,15 @@ async def wait_for_lock(observer, waiting_pid: int, blocker_pid: int) -> None:
             await asyncio.sleep(0.025)
 
 
-async def test_certificate_update_and_reference_key_share_are_compatible(postgres_engine, postgres_sessions):
+async def test_certificate_reads_are_shared_across_configuration_writers(postgres_engine, postgres_sessions):
     await create_tables(postgres_engine)
     async with postgres_sessions() as writer, postgres_sessions() as binding:
         store = SqlPresetStore(writer)
         await store.create_unique(PRESET, "local fixture", CERTIFICATE)
-        assert await SQLCertificateBindings(binding).has_preset(PRESET)
+        await validate_references(binding, tls_config(PRESET))
 
         async with asyncio.timeout(5):
-            assert await store.replace_certificate(PRESET, 1, CERTIFICATE, NOW)
-            await store.commit()
-        assert await writer.scalar(select(tls_presets.c.revision)) == 2
+            await validate_references(writer, tls_config(PRESET))
         await binding.rollback()
 
 

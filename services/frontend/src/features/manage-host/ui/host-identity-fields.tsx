@@ -12,7 +12,6 @@ import { Loader2 } from 'lucide-react'
 import type { ControllerRenderProps } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import type { HostEditorForm } from '../model/host-modal-model'
-import type { XrayHostTemplates } from '../model/use-host-modal-data'
 import { ArrayInput } from './array-input'
 import { HostFieldHelp } from './host-field-help'
 
@@ -24,7 +23,6 @@ const statusOptions = [
   { value: SubscriptionStatus.on_hold, label: 'hostsDialog.status.onHold' },
 ] as const
 
-const XRAY_TEMPLATE_INBOUND_DEFAULT_VALUE = '__xray_template_inbound_default__'
 
 function useHostFieldLayout() {
   const { t } = useTranslation()
@@ -34,16 +32,20 @@ function useHostFieldLayout() {
 
 function InboundSelector({ form, field, inbounds, isLoadingInbounds }: { form: HostEditorForm; field: ControllerRenderProps<HostFormValues, 'inbound_tag'>; inbounds: string[]; isLoadingInbounds: boolean }) {
   const { t, dir } = useHostFieldLayout()
+  const unavailable = !isLoadingInbounds && field.value && !inbounds.includes(field.value)
   return (
     <FormItem>
       <FormLabel>{t('inbound')}</FormLabel>
       <Select dir={dir} onValueChange={field.onChange} value={field.value} disabled={isLoadingInbounds}>
         <FormControl className={cn(!!form.formState.errors.inbound_tag && 'border-destructive')}>
           <SelectTrigger className="py-5">
-            <SelectValue placeholder={isLoadingInbounds ? t('loading', { defaultValue: 'Loading...' }) : t('hostsDialog.selectInbound')} />
+            <SelectValue placeholder={isLoadingInbounds ? t('loading') : t('hostsDialog.selectInbound')}>
+              {unavailable ? field.value : undefined}
+            </SelectValue>
           </SelectTrigger>
         </FormControl>
         <SelectContent dir="ltr">
+          {!isLoadingInbounds && !inbounds.length && <div className="p-3 text-sm text-muted-foreground">{t('vpnLibrary.noInbounds')}</div>}
           {isLoadingInbounds ? (
             <SelectItem className="px-4" value="__loading_inbounds__" disabled>
               <span className="flex items-center gap-2">
@@ -60,6 +62,7 @@ function InboundSelector({ form, field, inbounds, isLoadingInbounds }: { form: H
           )}
         </SelectContent>
       </Select>
+      {unavailable && <p role="status" className="text-sm text-amber-600 dark:text-amber-400">{t('vpnLibrary.inboundUnavailable')}</p>}
       <FormMessage />
     </FormItem>
   )
@@ -71,81 +74,6 @@ export function HostInboundField({ form, inbounds, isLoadingInbounds }: { form: 
      control={form.control}
      name="inbound_tag"
       render={({ field }) => <InboundSelector form={form} field={field} inbounds={inbounds} isLoadingInbounds={isLoadingInbounds} />}
-   />
-  )
-}
-
-function selectedTemplateId(raw: number | string | null | undefined) {
-  if (raw == null) return null
-  const valid = typeof raw === 'number' ? raw : Number(raw)
-  return Number.isFinite(valid) && valid > 0 ? valid : null
-}
-
-function updateHostTemplate(form: HostEditorForm, value: string) {
-  const options = { shouldDirty: true, shouldTouch: true, shouldValidate: true }
-  if (value === XRAY_TEMPLATE_INBOUND_DEFAULT_VALUE) {
-    form.setValue('subscription_templates.xray', null, options)
-    return
-  }
-  const id = Number.parseInt(value, 10)
-  if (Number.isFinite(id)) form.setValue('subscription_templates', { xray: id }, options)
-}
-
-function TemplateSelector({ form, field, templates }: { form: HostEditorForm; field: ControllerRenderProps<HostFormValues, 'subscription_templates.xray'>; templates: XrayHostTemplates }) {
-  const { t, dir } = useHostFieldLayout()
-  const { xrayTemplates, isLoadingXrayTemplates, isXrayTemplateSelectDisabled, xrayTemplatePlaceholder } = templates
-  const parsedXrayTemplateId = selectedTemplateId(field.value)
-  const hasSelectedTemplate = parsedXrayTemplateId != null && xrayTemplates.some(template => Number(template.id) === parsedXrayTemplateId)
-  return (
-    <FormItem>
-      <HostFieldHelp label={t('hostsDialog.xrayTemplate')} info={t('hostsDialog.xrayTemplateInfo')} />
-      <Select
-        dir={dir}
-        value={parsedXrayTemplateId != null ? String(parsedXrayTemplateId) : XRAY_TEMPLATE_INBOUND_DEFAULT_VALUE}
-         onValueChange={value => updateHostTemplate(form, value)}
-        disabled={isXrayTemplateSelectDisabled}
-      >
-        <FormControl>
-          <SelectTrigger className="py-5" disabled={isXrayTemplateSelectDisabled}>
-            <SelectValue placeholder={xrayTemplatePlaceholder} />
-          </SelectTrigger>
-        </FormControl>
-        <SelectContent dir={dir}>
-          <SelectItem className="cursor-pointer px-4" value={XRAY_TEMPLATE_INBOUND_DEFAULT_VALUE}>
-            {t('hostsDialog.inboundDefault')}
-          </SelectItem>
-          {!hasSelectedTemplate && parsedXrayTemplateId != null ? (
-            <SelectItem className="px-4" value={String(parsedXrayTemplateId)}>
-              {t('hostsDialog.unknownXrayTemplate', { id: parsedXrayTemplateId })}
-            </SelectItem>
-          ) : null}
-          {isLoadingXrayTemplates ? (
-            <SelectItem className="px-4" value="__loading_xray_templates__" disabled>
-              <span className="flex items-center gap-2">
-                <Loader2 className="h-3 w-3 animate-spin" />
-                {t('loading', { defaultValue: 'Loading...' })}
-              </span>
-            </SelectItem>
-          ) : (
-            xrayTemplates.map(template => (
-              <SelectItem className="cursor-pointer px-4" key={template.id} value={String(template.id)}>
-                {template.name}
-              </SelectItem>
-            ))
-          )}
-        </SelectContent>
-      </Select>
-      <FormMessage />
-    </FormItem>
-  )
-}
-
-export function HostTemplateField({ form, templates }: { form: HostEditorForm; templates: XrayHostTemplates }) {
-  return (
-   <FormField
-     control={form.control}
-     name="subscription_templates.xray"
-      render={({ field }) => <TemplateSelector form={form} field={field} templates={templates} />}
    />
   )
 }

@@ -22,8 +22,9 @@ test('node details expose lifecycle and saved configuration assignment without i
 })
 
 
-test('TLS workspace manages bindings without linking to a retired node tab', () => {
-  const bindings = readFileSync('src/widgets/tls-workspace/ui/tls-binding-tab.tsx', 'utf8')
-  assert.doesNotMatch(bindings, /tab=tls/)
-  assert.match(bindings, /unbind\(b\)/)
+test('TLS selection belongs to Core configuration without a Node assignment tab', () => {
+  const workspace = readFileSync('src/widgets/tls-workspace/ui/tls-workspace.tsx', 'utf8')
+  const actions = readFileSync('src/widgets/tls-workspace/model/use-tls-workspace.ts', 'utf8')
+  assert.doesNotMatch(workspace, /TlsBindingTab|tab=bindings/)
+  assert.doesNotMatch(actions, /node-registry|applyAll|selectedTarget/)
 })

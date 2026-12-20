@@ -1,4 +1,3 @@
-import type { SubRule } from '@/shared/api/generated'
 import { browserDisplayDefaults, normalizeCustomVariablesForPayload, type SubscriptionFormData, type SubscriptionFormInput } from './subscription-settings-schema'
 import type { SubscriptionAccessSnapshot } from './subscription-access-contract'
 
@@ -15,7 +14,7 @@ function storedHeaders(values?: Record<string, unknown> | null) {
   return Object.fromEntries(Object.entries(values || {}).map(([key, value]) => [key, typeof value === 'string' ? value : JSON.stringify(value)]))
 }
 
-function readRule(rule: SubRule) {
+function readRule(rule: AccessConfig['rules'][number]) {
   return { ...rule, pattern: rule.pattern, target: rule.target, response_headers: storedHeaders(rule.response_headers) }
 }
 

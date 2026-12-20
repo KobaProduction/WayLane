@@ -95,25 +95,9 @@ compatible runtimes. See [Node registry access](../../deploy/node/README.md).
 
 Core-managed commercial changes are synchronized into WayLane through
 revision-fenced management requests; public subscription refreshes use only
-the committed local state. In the isolated WayLane DEV environment only, set
-the **runtime-only** Backend variable
-`WAYLANE_DEV_ALLOW_UNPAID_SUBSCRIPTIONS=true` with
-`DEPLOYMENT_ENVIRONMENT=development` to permit subscriptions with persisted
-`entitlement=payment_required` to receive `/sub` output and be included in
-explicitly managed VLESS/VMess/Trojan and BlazeCore WSS grants. This is for a standalone
-synthetic VPN pilot and does not call an external billing service.
-
-The switch defaults **false** and does nothing outside the exact development
-environment. It does **not** turn a suspended/cancelled/expired entitlement
-into an active one and never overrides technical disabled/on-hold policy,
-quota, expiry, group, admin, or device restrictions. Only standalone subscriptions with zero Core-owned entitlement and policy
-revisions are eligible for the synthetic payment exception. A Core-managed
-`payment_required` UUID is excluded from managed Xray and BlazeCore WSS
-reconciliation and native document delivery, even in this DEV mode.
-The stored local entitlement remains unchanged so reverting the switch
-immediately restores the local `payment_required` denial; the UI can still
-display `payment_required` as synchronized billing metadata while standalone
-DEV access is allowed. Never enable this switch in a production deployment.
+the committed local state for Core-managed subscriptions. Standalone subscriptions
+with both Core revisions at zero require no payment by default. The administrator
+account owns the optional external check and independent device events.
 Core's scoped state-synchronization API and its RBAC are unchanged. See
 [deployment contract](../../deploy/README.md).
 
@@ -348,12 +332,12 @@ certificate and metadata are returned by the admin APIs. A webhook token can
 be generated per preset (shown once); its SHA-256 digest is stored in DB, and
 the token is accepted solely for that preset's certificate rotation endpoint.
 
-API: `/api/tls-presets` and `/api/tls-presets/targets`. Presets bind to an
-existing TLS-enabled Xray inbound on an explicitly selected node. The private
-key is decrypted into the ephemeral node-facing `Start` request, never the
-persistent core JSON. Certificate rotation force-applies only to bound nodes;
-per-node outcomes are reported. External ACME/ACM provisioning is not yet part
-of this feature.
+Manage certificates through `/api/tls-presets`. A TLS preset is referenced by a core
+configuration. Manual and ACME rotations follow deployed references, including
+the deployed revision when a newer draft exists. Xray receives hydrated material
+at delivery. BlazeCore validates a staged file and atomically replaces the
+watched server identity for new handshakes. Existing sessions keep their
+identity. Automatic renewal never authorizes a listener replacement.
 
 
 ## Client-side Xray host balancer groups
@@ -488,7 +472,7 @@ signed outbound device webhooks. No separate subscription Firewall service,
 configuration table, or bot admission receiver is used.
 
 The administrative UI is **Subscriptions > Access**. Its delivery, response
-and device-event editors use `GET/PUT /api/subscription-access` and the same
+and HWID editors use `GET/PUT /api/subscription-access` and the same
 `settings.read/update` permissions. A single SHA-256 ETag checks the
 current configuration while holding the settings row lock; a stale write
 returns HTTP 409, including two tabs operated by the *same* administrator.
@@ -510,16 +494,9 @@ The retired `/api/subscription-firewall` and
    client identity is untrusted and **never grants commercial access**.
 2. Validate the signed subscription token and enforce WayLane's provider
    status, expiry and traffic/quota first. These local technical denials never
-   call an external service. Then evaluate the committed local entitlement. If
-   it denies access and the operator enabled the commercial-access webhook in
-   Subscription Access, send the canonical UUID with the shared HMAC signature:
-   Core 204 allows the commercial gate for this request only, 403 denies, and
-   timeout/unexpected status returns 503. No allow is cached and no local state
-   is changed. If the webhook is disabled or unconfigured, the local denial
-   stands. Client-block and HWID/device rules remain local final gates.
-   Core-managed policy updates still arrive through the separate scoped
-   revision-fenced management API and trigger local Node reconciliation.
-   Standalone records retain the local entitlement and DEV-only unpaid gate.
+   call an external service. Standalone payment checks are opt-in per owner.
+   A 204 grants this request only. Core-managed subscriptions follow the
+   committed entitlement with no owner override.
 3. For non-browser requests, choose the first matching SubRule or verify the
    explicit manual format. Unknown/blocked formats normally return HTTP 406;
    a valid token may instead receive an **explicit operator-configured inert
@@ -537,27 +514,18 @@ The retired `/api/subscription-firewall` and
 Successful HWID creation/metadata changes generate signed events. A rejected
 new HWID over the limit may emit a bounded `device.limit_reached` event (at
 most one per subscription every five minutes), without leaking the rejected
-HWID in the payload. Device-event destinations and the explicit private-network
-permission are configured in Subscription Access. Records are durable, signed
-with the shared `WAYLANE_DEVICE_WEBHOOK_SECRET`, retried by the scheduler with
-bounded backoff and leased claims, and can be requeued explicitly. The receiving
-service decides whether and how to notify a user; WayLane neither sends
-messages to end-users nor stores their Telegram identity.
-
-The separate commercial-access webhook URL, timeout and private-network
-permission are also configured in Subscription Access. It is called only
-after local entitlement denies access; it is not the asynchronous device-event
-outbox. The shared HMAC key is a protected runtime secret, not a destination
-URL or environment-based endpoint setting.
+HWID in the payload. Each administrator manages both endpoints under
+**Payment and webhooks**. Each integration defaults to off. The encrypted
+signing secret belongs to one administrator and is never returned by the API.
+Delivery retries are scoped to that owner and use leased claims.
 
 Refusal messages support English/Russian/Farsi/Chinese; an English translation
 is required for each configured reason and is the **only fallback** when a
 requested language is unavailable. An explicit notice 200 uses only inert
 Shadowsocks links pointing at TEST-NET-1, never real VPN endpoints. Browser
 errors preserve their original status and escape HTML content. Invalid tokens
-remain HTTP 404; locally denied entitlement/technical state stays **denied**
-unless the configured commercial-access webhook returns a signed 204 for this
-request. A webhook 403 preserves the local denial; webhook timeout or
+remain HTTP 404. Core and technical denials remain final. An optional standalone
+payment webhook must return HTTP 204 to admit one request. A timeout or
 unexpected status is HTTP 503 and is never converted to an inert 200. Normal
 locally allowed requests do not call Core. Metadata/HEAD endpoints retain real
 HTTP denials. User-Agent
@@ -671,19 +639,10 @@ Core performs provider read-back/retry through its synchronization workflow;
 a management API acknowledgement is not proof that a Node has applied its
 desired generation.
 
-Public `/sub/<UUIDv4>.<access-code>` requests validate the native token and
-first evaluate WayLane's committed entitlement. Locally allowed requests never
-call VPN Core. A local commercial denial may invoke the optional signed
-commercial-access webhook configured in Subscription Access; 204 allows only
-that request, 403 denies, and unavailable/unexpected responses fail closed
-with 503. The URL, timeout and private-network permission are persisted in the
-subscription settings document; there is no `WAYLANE_CORE_AUTHORIZATION_URL`
-environment setting. Private/internal destinations are disabled by default
-for both webhook types and require explicit per-webhook UI approval; public
-destinations require HTTPS. Provider status, expiry, quota and device policy
-remain local final gates.
+Public subscription requests follow the [Subscription Access contract](../../docs/contracts/subscription-access.md).
+Both webhook destinations require HTTPS unless the panel owner approves an internal target.
 
 Standalone subscriptions with both Core revisions at zero retain their
-independent local/DEV admission rules. Once either Core revision is positive,
+owner’s payment policy. Once either Core revision is positive,
 the scoped Core service API owns updates to the synchronized entitlement and
-policy projection; local DEV unpaid bypass cannot override it.
+policy projection. The owner cannot override these decisions.

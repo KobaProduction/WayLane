@@ -38,8 +38,8 @@ test('Subscription Response Policy has matching non-empty labels and validation 
 
 test('all static policy UI translation references are in the language bundles', () => {
   const source = readFileSync('src/features/subscriptions/ui/access-response-presets.tsx', 'utf8')
-  const expected = [...source.matchAll(/tc\('([A-Za-z0-9.]+)'\)/g)].map(match => match[1])
-  const fixed = [...source.matchAll(/subscriptionResponsePolicy\.ui\.([A-Za-z0-9.]+)/g)].map(match => match[1])
+  const expected = [...source.matchAll(/tc\('([A-Za-z0-9_.-]+)'\)/g)].map(match => match[1])
+  const fixed = [...source.matchAll(/subscriptionResponsePolicy\.ui\.([A-Za-z0-9_.-]+)/g)].map(match => match[1])
   for (const locale of locales) {
     const translations = copy(locale)
     for (const key of [...expected, ...fixed]) {

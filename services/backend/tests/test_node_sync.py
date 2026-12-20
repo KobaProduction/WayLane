@@ -16,6 +16,7 @@ from app.subscription.adapters import management as subscription_operation, modi
 async def test_unpaid_subscription_status_change_does_not_enable_node_delivery(monkeypatch):
     """A payment_required credential has no inbounds even when technically active."""
     unpaid = _user(entitlement="payment_required")
+    unpaid.payment_required = True
     assert await _apply(monkeypatch, unpaid, lambda s: setattr(s, "status", SubscriptionStatus.disabled)) == 0
 
 

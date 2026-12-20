@@ -100,6 +100,7 @@ export type NativeAntiDpiOverview = {
 export type ProxyEntry = { name: string; kind: 'mixed' | 'socks'; address: string; has_credentials: boolean }
 
 export type RealityListener = {
+  managed_users?: boolean
   name: string
   bind_host: string
   port: number

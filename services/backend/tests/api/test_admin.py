@@ -1066,8 +1066,8 @@ def test_create_admin_with_custom_role(access_token):
                 "expire_max": None,
                 "max_hwid_per_user": None,
             },
-            "features": {"can_use_reset_strategy": True, "can_use_next_plan": True},
-            "access": {"require_template": False, "allowed_template_ids": None, "allowed_group_ids": None},
+            "features": {"can_use_reset_strategy": True},
+            "access": {"allowed_group_ids": None},
         },
     )
     assert role_response.status_code == status.HTTP_201_CREATED
@@ -1117,8 +1117,8 @@ def test_custom_role_with_admin_update_can_modify_administrator(access_token):
                 "expire_max": None,
                 "max_hwid_per_user": None,
             },
-            "features": {"can_use_reset_strategy": True, "can_use_next_plan": True},
-            "access": {"require_template": False, "allowed_template_ids": None, "allowed_group_ids": None},
+            "features": {"can_use_reset_strategy": True},
+            "access": {"allowed_group_ids": None},
         },
     )
     assert role_response.status_code == status.HTTP_201_CREATED
@@ -1349,7 +1349,7 @@ def test_limited_admin_all_blocked_when_disabled_when_limited_true(access_token)
             "name": unique_name("limited_role"),
             "permissions": {"subscriptions": {"read": True, "create": True}},
             "limits": {},
-            "features": {"can_use_reset_strategy": True, "can_use_next_plan": True},
+            "features": {"can_use_reset_strategy": True},
             "access": {},
         },
     )

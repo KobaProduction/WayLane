@@ -73,7 +73,7 @@ class SqlPresetBindings:
         self, saved: SavedDocument[dict], attached: list[AttachedBinding[dict]],
         expanded: ExpandedBlock[object], placement: Placement,
     ) -> None:
-        await compilation._compose(
+        await compilation.compose_entries(
             self.db, saved.recorded, [binding.private for binding in attached], document_v1=True,
             extra=(expanded.kind, expanded.material, placement.mode, placement.pointer, placement.identity),
         )
@@ -135,7 +135,7 @@ class SqlPresetBindings:
     async def validate_draft(
         self, saved: SavedDocument[dict], entries: NativeEntries, prospective: list[AttachedBinding[dict]],
     ) -> None:
-        await compilation._compose(
+        await compilation.compose_entries(
             self.db, saved.recorded, [binding.private for binding in prospective],
             source_entries=entries, document_v1=True,
         )

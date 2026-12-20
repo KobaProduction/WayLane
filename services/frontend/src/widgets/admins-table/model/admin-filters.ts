@@ -3,6 +3,7 @@ const DEFAULT_SORT = '-created_at'
 export interface AdminFilters {
   sort: string
   username?: string
+  usernames?: string[]
   limit: number
   offset: number
 }
@@ -14,6 +15,12 @@ type AdminFilterAction =
   | { type: 'sort'; column: string; fromDropdown?: boolean }
 
 export const initialAdminFilters = (limit: number): AdminFilters => ({ sort: DEFAULT_SORT, limit, offset: 0 })
+
+export function linkedAdminFilters(params: URLSearchParams, limit: number): AdminFilters {
+  const defaults = initialAdminFilters(limit)
+  const username = params.get('username')
+  return username ? { ...defaults, usernames: [username] } : defaults
+}
 
 export function adminFiltersReducer(filters: AdminFilters, action: AdminFilterAction): AdminFilters {
   switch (action.type) {

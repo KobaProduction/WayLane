@@ -145,7 +145,7 @@ test('Xray and BlazeCore share metadata-only TLS inventory with separate owner o
   const certificates = readFileSync('src/features/core-editor/ui/xray/xray-inbound-tls-certificates.tsx', 'utf8')
   assert.ok(certificates.includes('<InboundTlsResourceCatalog model={model}'))
   assert.ok(certificates.includes('<CoreTlsResourceList resources={tlsCatalog.resources}'))
-  assert.ok(certificates.includes('/tls-presets?tab=bindings'))
+  assert.ok(certificates.includes('/tls-presets'))
   const blazeActions = readFileSync('src/features/core-editor/model/use-blaze-preset-editor.ts', 'utf8')
   assert.ok(blazeActions.includes('useCoreTlsResourceCatalog()'))
   assert.ok(blaze.includes('<CoreTlsResourceList'))

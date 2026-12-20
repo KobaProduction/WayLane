@@ -45,6 +45,21 @@ shared/contracts/NODE_CONTROL.md, services/agent/README.md and
 deploy/node/README.md. Live RootlessKit TUN/UDP client testing is pending.
 
 
+### Subscription connections
+
+After negotiating `core.connections.v1`, Node samples each running generation
+every five seconds on the existing binary WSS. Xray reports distinct active
+IPs and recent UUID-attributed access events from the local log tail.
+BlazeCore reports authenticated active session counts from inbound access,
+including tagged scopes. Its Clash flow metadata does not identify a
+subscription. Never join these sources by inferred IP or timing.
+
+The panel scopes SSE by node, engine, generation and administrator permissions.
+It expires online data after 20 seconds and retains at most 200 recent
+events per generation for 15 minutes in Valkey (or a bounded single-process
+cache). The journal is a diagnostic sample. Brief sessions between samples
+may be missed. Never use these observations for billing.
+
 ### Read-only Xray StatsService (Issue #21)
 
 Read-only Xray traffic observations are built into every Node.

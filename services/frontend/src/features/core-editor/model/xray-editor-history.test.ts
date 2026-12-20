@@ -97,5 +97,7 @@ test('frontend explicitly saves with live CAS, never calls history restore or en
   assert.match(state, /isRevisionConflict\(error\)/)
   assert.equal(state.includes('/restore'), false)
   assert.ok(!view.includes('showRestart'))
-  assert.match(view, /hidden=\{!showing\}/)
+  const workspace = readFileSync('src/features/core-editor/ui/shell/core-editor-workspace.tsx', 'utf8')
+  assert.match(view, /assignments: canReadAssignments \? <XrayAssignmentWorkspace/)
+  assert.match(workspace, /hidden=\{!active\}/)
 })

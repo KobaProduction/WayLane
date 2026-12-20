@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ListColumn } from '@/shared/ui/list-generator'
 import type { BaseHost } from '@/shared/api/generated'
-import { cn } from '@/shared/lib/utils'
+import { HostAvailability } from './host-availability'
 import { HostActionsMenu } from '@/features/manage-host'
 import { HostAddressValue } from './host-address-value'
 
@@ -19,8 +19,7 @@ type Translate = ReturnType<typeof useTranslation>['t']
 function HostNameCell({ host }: { host: BaseHost }) {
   return (
     <div className="flex min-w-0 items-center gap-2">
-      <span className={cn('h-2 w-2 shrink-0 rounded-full', host.is_disabled ? 'bg-red-500' : 'bg-green-500')} />
-      <span className="truncate font-medium">{host.remark ?? ''}</span>
+      <HostAvailability host={host} />
     </div>
   )
 }

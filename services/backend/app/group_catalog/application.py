@@ -72,13 +72,13 @@ class GroupEditing:
         return group.details()
 
     async def create(self, draft: GroupDraft) -> GroupDetails:
-        if draft.inbound_tags is not None:
+        if draft.inbound_tags:
             await self.validate_inbounds(draft.inbound_tags)
         return await self.store.create(draft)
 
     async def modify(self, group_id: int, draft: GroupDraft, *, accessible: bool) -> GroupDetails:
         group = await self._require_visible(group_id, accessible)
-        if draft.inbound_tags is not None:
+        if draft.inbound_tags:
             await self.validate_inbounds(draft.inbound_tags)
         await group.update(draft)
         batch = await self.store.reconcile_groups([group_id])

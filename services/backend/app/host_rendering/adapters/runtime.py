@@ -9,6 +9,7 @@ from nats.js.kv import KeyValue
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import on_shutdown, on_startup
+from app.core_configs_catalog.adapters.inbound_options import host_sources
 from app.core_runtime.adapters.registry import core_manager
 from app.db import GetDB
 from app.db.crud.host import get_host_by_id, get_hosts, upsert_inbounds
@@ -24,6 +25,7 @@ from app.nats.router import router
 from app.observability.adapters.logging import get_logger
 from app.subscription.adapters.config_cache import clear_sub_config_cache
 
+from .inbounds import host_inbounds
 from .projection import project_subscription_inbound
 
 
@@ -31,14 +33,16 @@ async def _prepare_subscription_inbound_data(
     host: BaseHost,
     down_settings: SubscriptionInboundData | None = None,
     omit_download_settings: bool = False,
+    *, inbounds: dict | None = None,
 ) -> SubscriptionInboundData:
     """Read the inbound, then project its client settings without any cache/SQL effects."""
-    inbound = await core_manager.get_inbound_by_tag(host.inbound_tag)
+    inbound = inbounds[host.inbound_tag] if inbounds is not None else await core_manager.get_inbound_by_tag(host.inbound_tag)
     return project_subscription_inbound(host, inbound, down_settings, omit_download_settings)
 
 
 class _HostSubscriptionPreparation:
-    def __init__(self, db: AsyncSession, host: BaseHost, logger) -> None:
+    def __init__(self, db: AsyncSession, host: BaseHost, logger, inbounds: dict) -> None:
+        self.inbounds = inbounds
         self.db = db
         self.host = host
         self.logger = logger
@@ -62,7 +66,7 @@ class _HostSubscriptionPreparation:
 
     async def prepare_download(self, reference: int) -> SubscriptionInboundData | None:
         try:
-            return await _prepare_subscription_inbound_data(BaseHost.model_validate(self._download))
+            return await _prepare_subscription_inbound_data(BaseHost.model_validate(self._download), inbounds=self.inbounds)
         except Exception as exc:
             self.logger.warning(
                 f'Download host "{reference}" of host "{self.host.id}" is invalid, serving the host without it: {exc!r}'
@@ -74,7 +78,7 @@ class _HostSubscriptionPreparation:
     ) -> SubscriptionInboundData:
         try:
             return await _prepare_subscription_inbound_data(
-                self.host, downstream, omit_download_settings=omit_download_settings
+                self.host, downstream, omit_download_settings=omit_download_settings, inbounds=self.inbounds
             )
         except Exception as exc:
             self.logger.error(f'Skipping host "{self.host.id}", its subscription settings cannot be prepared: {exc!r}')
@@ -86,11 +90,14 @@ class HostManager:
     # what unchanged hosts prepare to, so NATS installs rebuild instead of serving the old data.
     # v3: the inbound finalmask no longer carries server-only "filter" layers ("state_v2" is taken by PR #1020).
     # v4: a disabled, deleted or unserved xHTTP download host is no longer embedded in its parent.
-    STATE_CACHE_KEY = "state_v4"
+    # v5: only include host inbounds from assigned or explicitly selected, unarchived sources.
+    STATE_CACHE_KEY = "state_v5"
     KV_BUCKET_NAME = "host_manager_state"
 
     def __init__(self):
         self._hosts = {}
+        self._catalog_lock = Lock()
+        self._sources = None
         self._lock = Lock()
         self._nats_enabled = is_nats_enabled()
         self._multi_worker = is_multi_worker()
@@ -209,13 +216,14 @@ class HostManager:
         await self._add_hosts_local(db, db_hosts)
 
     async def _reset_cache(self):
+        self._sources = None
         await self.get_hosts.cache.clear()
         clear_sub_config_cache()
 
     async def _prepare_host_entry(
-        self, db: AsyncSession, host: BaseHost, inbounds_list: list[str]
+        self, db: AsyncSession, host: BaseHost, inbounds_list: dict
     ) -> tuple[int, SubscriptionInboundData] | None:
-        source = _HostSubscriptionPreparation(db, host, self._logger)
+        source = _HostSubscriptionPreparation(db, host, self._logger, inbounds_list)
         prepared = await HostConfigPreparation(source).prepare(
             HostRenderCandidate(host.inbound_tag, host.is_disabled), inbounds_list
         )
@@ -238,11 +246,30 @@ class HostManager:
                     self._hosts[host_id] = host_data
             await self._reset_cache()
 
+    async def ensure_catalog(self, db: AsyncSession) -> None:
+        """Check committed source IDs before serving a cached feed, including changes by other workers."""
+        sources = await host_sources(db)
+        if self._sources == sources:
+            return
+        async with self._catalog_lock:
+            if self._sources == sources:
+                return
+            hosts = await get_hosts(db)
+            inbounds = await host_inbounds(db, sources) if hosts else {}
+            prepared, _ = await self._project_batch(db, hosts, inbounds)
+            async with self._lock:
+                self._hosts = dict(prepared)
+                await self._reset_cache()
+                self._sources = sources
+
     async def _prepare_batch(self, db: AsyncSession, hosts: list[BaseHost]) -> tuple[list, list]:
-        serialized = [BaseHost.model_validate(host) for host in hosts]
-        inbounds = await core_manager.get_inbounds()
-        await upsert_inbounds(db, inbounds)
+        inbounds = await host_inbounds(db)
+        await upsert_inbounds(db, list(inbounds))
         await db.commit()
+        return await self._project_batch(db, hosts, inbounds)
+
+    async def _project_batch(self, db, hosts, inbounds) -> tuple[list, list]:
+        serialized = [BaseHost.model_validate(host) for host in hosts]
         prepared, removed = [], []
         for host in serialized:
             result = await self._prepare_host_entry(db, host, inbounds)

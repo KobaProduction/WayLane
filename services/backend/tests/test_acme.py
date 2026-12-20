@@ -161,9 +161,10 @@ def test_persistent_order_issuance_and_renewal_updates_tls_preset(monkeypatch, t
     from app.db import Base
     from app.db.acme import acme_dns_accounts, acme_orders
     from app.db.models import node_agent_xray_desired
-    from app.db.tls import agent_tls_bindings, tls_presets
+    from app.db.tls import tls_presets
     from app.db.xray_tls_refresh import xray_tls_refresh_pending
     from app.routers.node_registry import create_classic_node
+    from tests.tls_config_fixture import tls_config
 
     first_cert, first_key = certificate_pair(["example.org"])
     renewed_cert, renewed_key = certificate_pair(["example.org"])
@@ -223,10 +224,7 @@ def test_persistent_order_issuance_and_renewal_updates_tls_preset(monkeypatch, t
             for node, status in zip(nodes, ("running", "pending"), strict=True):
                 await db.execute(insert(node_agent_xray_desired).values(
                     node_uuid=node, generation=4, applied_generation=3, image_version="fixture",
-                    action="deploy", config={"inbounds": []}, runtime_status=status, updated_at=datetime.now(UTC),
-                ))
-                await db.execute(insert(agent_tls_bindings).values(
-                    node_uuid=node, inbound_tag="fixture", preset_id=preset["id"],
+                    action="deploy", config=tls_config(preset["id"]), runtime_status=status, updated_at=datetime.now(UTC),
                 ))
             await db.commit()
 

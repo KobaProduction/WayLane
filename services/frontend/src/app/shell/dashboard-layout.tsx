@@ -12,8 +12,7 @@ import { NavigationBreadcrumbs } from './navigation-breadcrumbs'
 
 export default function DashboardLayout() {
   const { pathname } = useLocation()
-  const isCoreEditorPage = isCoreConfigurationEditor(pathname)
-  const isDraftWorkspace = isCoreEditorPage || pathname === '/nodes/presets'
+  const isDraftWorkspace = isCoreConfigurationEditor(pathname)
   return (
     <SidebarProvider>
       <RouteGuard>

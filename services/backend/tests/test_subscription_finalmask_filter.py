@@ -66,7 +66,7 @@ def _nats_round_trip(inbound: SubscriptionInboundData) -> SubscriptionInboundDat
 
 
 def _xray_stream_settings(inbound: SubscriptionInboundData) -> dict:
-    xray = XrayConfiguration(xray_template_content=json.dumps({"outbounds": []}))
+    xray = XrayConfiguration()
     xray.add("vless", "edge.example.com", inbound, {"id": USER_ID})
     return xray.config[0]["outbounds"][0]["streamSettings"]
 

@@ -18,11 +18,9 @@ from tests.api.helpers import (
     create_core,
     create_group,
     create_hosts_for_inbounds,
-    create_subscription_template,
     delete_admin,
     delete_core,
     delete_group,
-    delete_subscription_template,
     get_inbounds,
     unique_name,
 )
@@ -66,7 +64,7 @@ def test_subscription_uuid_api_and_no_numeric_user_id_in_public_link(access_toke
         assert any(item["uuid"] == sid for item in listed.json()["items"])
         details = client.get(f"/api/subscriptions/{sid}", headers=headers).json()
         assert "id" not in details and "username" not in details and "email" not in details
-        assert client.get(f"/sub/{token}/info").status_code == 403
+        assert client.get(f"/sub/{token}/info").status_code == 200
         assert client.get(f"/sub/{sid}.{'0' * 43}/info").status_code == 404
 
         def entitlement(value, revision):
@@ -91,11 +89,11 @@ def test_subscription_uuid_api_and_no_numeric_user_id_in_public_link(access_toke
         # Reading the link and changing payment state must not rotate either part.
         assert client.get(f"/api/subscriptions/{sid}/link", headers=headers).json() == result.json()
         assert client.get(f"/sub/{sid}/info").status_code == 404
-        rotated = client.post(f"/api/subscriptions/{sid}/rotate-access", headers=headers)
+        rotated = client.post(f"/api/subscriptions/{sid}/reissue", headers=headers)
         assert rotated.status_code == 200, rotated.text
         new_token = rotated.json()["url"].split("/sub/", 1)[-1]
         new_uuid, signature = new_token.split(".", 1)
-        assert new_uuid == sid and signature != token.split(".", 1)[1]
+        assert new_uuid != sid and signature != token.split(".", 1)[1]
         assert re.fullmatch(r"[A-Za-z0-9_-]{43}", signature)
         assert client.get(f"/api/subscriptions/{sid}/link", headers=headers).json() == rotated.json()
         for suffix in ("", "/links", "/links_base64", "/xray", "/wireguard", "/sing_box", "/clash", "/clash_meta", "/outline"):
@@ -133,7 +131,7 @@ def test_product_subscription_creation_and_policy_use_uuid_only(access_token, co
         assert link.status_code == 200, link.text
         token = link.json()["url"].split("/sub/", 1)[-1]
         assert token.startswith(sid + ".")
-        assert client.get(f"/sub/{token}/info").status_code == 403
+        assert client.get(f"/sub/{token}/info").status_code == 200
 
         enabled = client.put(
             f"/api/subscriptions/{sid}/entitlement",
@@ -226,7 +224,7 @@ def test_read_all_does_not_grant_write_all_on_uuid_subscriptions(access_token):
         forbidden_batch = client.post("/api/subscriptions/bulk/disable", headers=headers, json={"uuids": [sid]})
         assert forbidden_batch.status_code == 404, forbidden_batch.text
         assert client.get(f"/api/subscriptions/{sid}", headers=owner_headers).json()["technical_status"] == "active"
-        assert client.post(f"/api/subscriptions/{sid}/rotate-access", headers=headers).status_code == 404
+        assert client.post(f"/api/subscriptions/{sid}/reissue", headers=headers).status_code == 403
         assert client.delete(f"/api/subscriptions/{sid}", headers=headers).status_code == 404
     finally:
         client.delete(f"/api/subscriptions/{sid}", headers=owner_headers)
@@ -357,6 +355,7 @@ def test_selected_subscription_bulk_reset_reissue_and_delete(access_token, core_
         rotated = client.get(f"/api/subscriptions/{sid}/link", headers=headers)
         assert rotated.status_code == 200
         assert rotated.json()["url"] != original_link.json()["url"]
+        assert f"/sub/{sid}." not in rotated.json()["url"]
         deletion = client.post(f"{batch}/delete", headers=headers, json={"uuids": [sid]})
         assert deletion.status_code == 200, deletion.text
         assert deletion.json() == {"uuids": [sid], "count": 1}
@@ -542,59 +541,6 @@ def test_scheduler_never_reactivates_or_resets_commercial_core_subscription(acce
         delete_core(access_token, core["id"])
 
 
-def test_legacy_user_bulk_and_template_mutation_routes_are_retired():
-    """No second public path may bypass commercial Core-owned UUID policy."""
-    routes = set(client.app.openapi()["paths"])
-    obsolete = {
-        "/api/users/bulk/delete",
-        "/api/users/bulk/reset",
-        "/api/users/bulk/disable",
-        "/api/users/bulk/enable",
-        "/api/users/bulk/revoke_sub",
-        "/api/users/bulk/set_owner",
-        "/api/users/bulk/from_template",
-        "/api/users/bulk/apply_template",
-        "/api/users/bulk/expire",
-        "/api/users/bulk/data_limit",
-        "/api/users/bulk/proxy_settings",
-        "/api/user/from_template",
-        "/api/user/from_template/{username}",
-        "/api/user/from_template/by-username/{username}",
-        "/api/user/from_template/by-id/{user_id}",
-        "/api/groups/bulk/add",
-        "/api/groups/bulk/remove",
-    }
-    assert obsolete.isdisjoint(routes), sorted(obsolete & routes)
-    # The entire old public User router and its numeric HWID API are gone.
-    assert not any(
-        path in ("/api/user", "/api/users") or path.startswith(("/api/user/", "/api/users/")) for path in routes
-    )
-    assert "/api/subscriptions/bulk/{action}" in routes
-
-
-
-
-def test_subscription_template_api_does_not_expose_legacy_user_naming(access_token):
-    headers = auth_headers(access_token)
-    core = create_core(access_token)
-    group = create_group(access_token, inbound_tags=[get_inbounds(access_token)[0]])
-    template = create_subscription_template(access_token, group_ids=[group["id"]])
-    try:
-        item = client.get(f"/api/subscription_template/{template['id']}", headers=headers)
-        assert item.status_code == 200, item.text
-        assert item.json()["id"] == template["id"]
-        listing = client.get("/api/subscription_templates", headers=headers)
-        assert listing.status_code == 200, listing.text
-        assert template["id"] in {row["id"] for row in listing.json()}
-        assert client.get("/api/user_templates", headers=headers).status_code == 404
-        assert client.get(f"/api/user_template/{template['id']}", headers=headers).status_code == 404
-        assert client.get(f"/api/subscription_template/{template['id']}").status_code == 401
-    finally:
-        delete_subscription_template(access_token, template["id"])
-        delete_group(access_token, group["id"])
-        delete_core(access_token, core["id"])
-
-
 def test_no_admin_mass_subscriptions_or_user_named_system_routes():
     paths = client.app.openapi()["paths"]
     obsolete = (
@@ -668,7 +614,7 @@ def test_subscription_list_paginates_uuid_only_and_rejects_legacy_identity_field
                 json={"group_ids": [group["id"]], legacy_field: "active"},
             )
             assert rejected.status_code == 422, (legacy_field, rejected.status_code, rejected.text)
-        assert client.post("/api/subscriptions", headers=headers, json={"group_ids": []}).status_code == 422
+        assert client.post("/api/subscriptions", headers=headers, json={"group_ids": None}).status_code == 422
         assert client.get("/api/subscriptions", headers=headers).json()["total"] == baseline_total + len(uuids)
     finally:
         for sid in uuids:
@@ -691,6 +637,11 @@ def test_subscription_formats_are_commercially_fenced_with_uuid_token(access_tok
         assert link.status_code == 200, link.text
         token = link.json()["url"].split("/sub/", 1)[-1]
         path = f"/sub/{token}"
+        denied = client.put(
+            f"/api/subscriptions/{sid}/entitlement", headers=core_sync_headers,
+            json={"entitlement": "payment_required", "revision": 1},
+        )
+        assert denied.status_code == 200
         for suffix in ("", "/info", "/raw"):
             blocked = client.get(path + suffix)
             assert blocked.status_code == 403, (suffix, blocked.status_code, blocked.text[:150])
@@ -698,7 +649,7 @@ def test_subscription_formats_are_commercially_fenced_with_uuid_token(access_tok
         active = client.put(
             f"/api/subscriptions/{sid}/entitlement",
             headers=core_sync_headers,
-            json={"entitlement": "active", "revision": 1},
+            json={"entitlement": "active", "revision": 2},
         )
         assert active.status_code == 200, active.text
         for target in ("links", "links_base64", "xray", "wireguard", "sing_box", "clash", "clash_meta", "outline"):
@@ -717,7 +668,7 @@ def test_subscription_formats_are_commercially_fenced_with_uuid_token(access_tok
         denied = client.put(
             f"/api/subscriptions/{sid}/entitlement",
             headers=core_sync_headers,
-            json={"entitlement": "suspended", "revision": 2},
+            json={"entitlement": "suspended", "revision": 3},
         )
         assert denied.status_code == 200, denied.text
         for suffix in ("", "/info", "/raw"):
@@ -931,6 +882,9 @@ def test_uuid_subscription_device_registration_limit_and_reset_workflow(access_t
         listing = client.get(devices_url, headers=headers)
         assert listing.status_code == 200, listing.text
         assert listing.json()["count"] == 1
+        page = client.get("/api/subscriptions", headers=headers, params={"uuid_search": sid})
+        assert page.status_code == 200
+        assert next(row for row in page.json()["items"] if row["uuid"] == sid)["device_count"] == 1
         assert listing.json()["devices"][0]["hwid"] == "uuid-device-ios-123"
         assert listing.json()["devices"][0]["device_os"] == "iOS"
         assert listing.json()["devices"][0]["os_version"] == "16.5"

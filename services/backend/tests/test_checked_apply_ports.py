@@ -6,9 +6,9 @@ from uuid import uuid4
 
 import pytest
 
-from app.blazecore_apply.application import CheckedApply, assign_saved
+from app.blazecore_apply.application import CertificateRenewal, CheckedApply, assign_saved
 from app.blazecore_apply.domain import ApplyConflict, InvalidAssignment, RevisionKey
-from app.blazecore_apply.ports import AssignmentTarget, PlanStore, ProfileStore
+from app.blazecore_apply.ports import AssignmentTarget, CertificateStore, PlanStore, ProfileStore
 
 
 def test_preflight_validates_then_persists_one_candidate_and_confirmation_is_transactional():
@@ -101,3 +101,27 @@ def test_receipt_is_filtered_before_storage_and_missing_operation_performs_no_wr
         })
 
     asyncio.run(run())
+
+
+@pytest.mark.asyncio
+async def test_certificate_renewal_defers_offline_nodes_and_never_takes_an_operator_plan():
+    plans = create_autospec(PlanStore, instance=True)
+    profiles = create_autospec(ProfileStore, instance=True)
+    store = create_autospec(CertificateStore, instance=True)
+    checked = CheckedApply(plans, profiles, clock=lambda: 1000, new_operation=lambda: "auto", allowed_errors=set())
+    service = CertificateRenewal(checked, store)
+    store.lock_due.return_value = {
+        "tls_refresh_operation": "auto", "revision": 4, "source_config_revision": 8,
+        "source_config_id": "doc", "tls_references": [{"id": "cert"}],
+    }
+    profiles.lock_running.return_value = False
+    await service.refresh("n", 11)
+    store.schedule.assert_awaited_once_with("n", 60)
+    profiles.lock_running.return_value = True
+    plans.pending.return_value = {"status": "ready", "operation_id": "operator", "expires": 1010}
+    await service.refresh("n", 11)
+    store.schedule.assert_awaited_with("n", 5)
+    store.renewed_entries.assert_not_awaited()
+    plans.queue.assert_not_awaited()
+    plans.replace_preview.assert_not_awaited()
+    store.publish.assert_not_awaited()

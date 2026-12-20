@@ -3,6 +3,32 @@ import type { ProductSubscriptionPatch } from './product-subscriptions'
 
 export type SubscriptionEditDraft = { groups: number[]; expiresAt: string; traffic: string; devices: string }
 
+const mebibyte = 1024 ** 2
+const gibibyte = 1024 ** 3
+const tebibyte = 1024 ** 4
+
+export const trafficUnits = [
+  { label: 'subscriptionOperator.units.mebibytes', scale: mebibyte },
+  { label: 'subscriptionOperator.units.gibibytes', scale: gibibyte },
+  { label: 'subscriptionOperator.units.tebibytes', scale: tebibyte },
+]
+
+export function trafficLimitInput(traffic: string) {
+  const bytes = Number(traffic)
+  const scale = bytes >= tebibyte ? tebibyte : bytes > 0 && bytes < gibibyte ? mebibyte : gibibyte
+  // Keep old byte-level quotas editable without exponential notation or loss of precision.
+  const value = traffic ? (bytes / scale).toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 20 }) : ''
+  return { scale, value }
+}
+
+export function trafficLimitBytes(text: string, scale: number) {
+  if (!text) return ''
+  if (!/^\d+([.,]\d+)?$/.test(text)) return 'invalid'
+  const bytes = Math.round(Number(text.replace(',', '.')) * scale)
+  if (!Number.isSafeInteger(bytes) || (bytes === 0 && /[1-9]/.test(text))) return 'invalid'
+  return String(bytes)
+}
+
 function localMinute(value: string) {
   const instant = new Date(value)
   return new Date(instant.getTime() - instant.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)

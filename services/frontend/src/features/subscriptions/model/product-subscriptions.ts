@@ -19,7 +19,6 @@ export type ProductSubscriptionPatch = {
 
 export type PendingSubscriptionAction =
   | { kind: 'single'; uuid: string; action: SingleSubscriptionAction }
-  | { kind: 'rotate'; subscription: Subscription }
   | { kind: 'device-delete'; subscription: Subscription; hwid: string }
   | { kind: 'devices-reset'; subscription: Subscription }
   | { kind: 'batch'; action: SubscriptionBatchAction; uuids: string[] }

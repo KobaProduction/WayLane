@@ -13,7 +13,6 @@ import { remapIndexAfterArrayMove } from '../lib/remap-index-after-move'
 import { parseRoutingRuleFieldValue, routingBalancerFieldToString } from '../lib/xray-parity-value'
 import { isBooleanParityField, type XrayProfileTagOptions } from '../lib/xray-parity-field'
 import { useCoreEditorStore } from './core-editor-store'
-import { useSectionHeaderAddPulseEffect, type SectionHeaderAddPulse } from './use-section-header-add-pulse'
 import { balancerRequiresObservation, collectOutboundSelectors, ensureObservationForProfile, uniqueNonEmptyTags, useXrayObservationDraft } from './use-xray-observation-draft'
 import { useXrayPersistModifyGuard } from './use-xray-persist-modify-guard'
 
@@ -45,11 +44,6 @@ function cloneBalancer(balancer: RoutingBalancer): RoutingBalancer {
 }
 
 type DialogMode = 'add' | 'edit'
-export interface XrayBalancersSectionProps {
-  headerAddPulse?: SectionHeaderAddPulse
-  headerAddEpoch?: number
-}
-
 type Text = ReturnType<typeof useTranslation>['t']
 type BalancerState = ReturnType<typeof useBalancerState>
 type BalancerContext = ReturnType<typeof useBalancerContext>
@@ -276,16 +270,15 @@ function useBalancerActions(context: BalancerContext, state: BalancerState, bala
   }
 }
 
-export function useXrayBalancerEditor({ headerAddPulse, headerAddEpoch }: XrayBalancersSectionProps) {
+export function useXrayBalancerEditor() {
   const { t } = useTranslation()
   const context = useBalancerContext()
   const state = useBalancerState()
   const balancer = state.draftBalancer ?? context.balancers[state.selected]
   const actions = useBalancerActions(context, state, balancer, t)
   useBalancerReset(context, state)
-  useSectionHeaderAddPulseEffect(headerAddPulse, headerAddEpoch, 'balancers', () => beginAddBalancer(context, state))
   const observation = useXrayObservationDraft(context)
-  return { ...context, ...state, ...actions, ...balancerCatalog(context, state, t), balancer, observation }
+  return { ...context, ...state, ...actions, ...balancerCatalog(context, state, t), balancer, observation, add: () => beginAddBalancer(context, state) }
 }
 
 export type XrayBalancerEditor = ReturnType<typeof useXrayBalancerEditor>

@@ -20,6 +20,7 @@ i18n
       },
       react: {
         useSuspense: true,
+        bindI18nStore: import.meta.hot ? 'added' : '',
       },
       load: 'languageOnly',
       detection: {
@@ -43,5 +44,12 @@ i18n
       document.documentElement.setAttribute('dir', i18n.dir())
     },
   )
+
+// Public locale files are fetched at runtime, outside Vite's module graph.
+if (import.meta.hot) {
+  import.meta.hot.on('waylane:locale', (language: string) => {
+    if (i18n.languages?.includes(language)) void i18n.reloadResources(language)
+  })
+}
 
 export default i18n

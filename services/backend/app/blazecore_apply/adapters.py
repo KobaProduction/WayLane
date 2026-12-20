@@ -20,7 +20,7 @@ from app.core_catalog_fields.domain.codec import project_record
 from app.core_configs_catalog.adapters import repository
 from app.core_configs_catalog.adapters.document import encode_source, is_document_source, read_source
 from app.core_configs_catalog.adapters.preset_bindings import compiled_saved_entries
-from app.core_configs_catalog.domain import editable_managed_xhttp
+from app.core_configs_catalog.adapters.scoped_grants import scoped_vless_listener
 from app.db.crud.settings import read_blazecore_traffic_accounting
 from app.db.editor_history import snapshot
 from app.db.models import blazecore_apply_plans as plans, core_editor_history as history
@@ -44,7 +44,7 @@ class NativeAssignment:
         self.write_profile = write_profile
 
     async def source(self, config_id):
-        return await repository.saved_row(self.db, config_id)
+        return await repository.assignment_source(self.db, config_id)
 
     def verify_modern(self, source):
         self.modern_entries(source["encrypted_native_config"])
@@ -91,7 +91,7 @@ class BackendProfiles:
         return await repository.assignment_targets(self.db)
 
     async def source(self, config_id: str):
-        return await repository.saved_row(self.db, config_id)
+        return await repository.assignment_source(self.db, config_id)
 
     def is_modern(self, source):
         return is_document_source(source["encrypted_native_config"])
@@ -104,7 +104,7 @@ class BackendProfiles:
 
     async def candidate(self, profile, entries, revision):
         validate_document_entries(entries, profile["ports"] if profile else {})
-        if any(editable_managed_xhttp(entry) for entry in entries):
+        if any(scoped_vless_listener(entry) for entry in entries):
             if profile and profile["ports"]:
                 raise ApplyConflict("Inbound groups cannot be combined with node-wide public listeners")
             if (await read_blazecore_traffic_accounting(self.db, lock=True)).enabled:
@@ -123,6 +123,7 @@ class BackendProfiles:
             return
         data = {field: profile[field] for field in ("generation", "source_config_revision", "source_config_id",
                                                   "encrypted_native_config", "encrypted_xhttp_publications")}
+        data["tls_references"] = profile.get("tls_references")
         blob = encrypt_private_key(json.dumps({"document": document, "revision": profile["revision"], "data": data}))
         await self.db.execute(insert(history).values(document=document, revision=profile["revision"],
                                                blaze_id=profile["source_config_id"], created_at=datetime.now(UTC),

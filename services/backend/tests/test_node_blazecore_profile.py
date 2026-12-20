@@ -4,14 +4,12 @@ import hashlib
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-import pytest
 from cryptography import x509
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from google.protobuf.json_format import MessageToDict
-from pydantic import ValidationError
 from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -38,14 +36,12 @@ from app.db.models import (
     subscriptions_groups_association,
 )
 from app.db.tls import tls_presets
-from app.models.blazecore_profile import BlazeProfileInput
 from app.models.blazecore_release import BlazeDesiredInput
 from app.models.settings import TrafficAccountingSettings
 from app.node_binary_transport import adapters as control
 from app.routers.node_registry import (
     BlazeGroupInput,
     set_blazecore_access,
-    set_blazecore_profile,
     set_desired_blazecore,
 )
 from app.tls_material.adapters.pems import validate_certificate_pair
@@ -70,17 +66,7 @@ def pair():
                               serialization.NoEncryption()).decode())
 
 
-def test_blaze_public_profile_validation():
-    base = dict(expected_generation=1, expected_revision=0, host=HOST, preset_id=uuid4(), ports={"vless": 18443})
-    assert BlazeProfileInput(**base).ports == {"vless": 18443}
-    for values in (
-        {"host": "https://vpn.example.test"}, {"host": "127.0.0.1"}, {"host": "localhost"},
-        {"ports": {"vless": 443}}, {"ports": {"vless": "18443"}},
-        {"ports": {"vless": 18443, "trojan": 18443}}, {"ports": {"socks": 18443}},
-        {"ports": {}}, {"preset_id": None}, {"private_key": "do not persist"},
-    ):
-        with pytest.raises(ValidationError):
-            BlazeProfileInput(**(base | values))
+def test_blaze_certificate_hostname():
     cert, _ = pair()
     assert certificate_covers_host(cert, HOST)
     assert not certificate_covers_host(cert, "wrong.example.test")
@@ -142,9 +128,12 @@ def test_blaze_profile_wss_export_and_accounting(tmp_path, monkeypatch):
             await report(session,0,1)
             async with sessions() as db:
                 await set_blazecore_access(node_uuid,BlazeGroupInput(expected_generation=1,group_id=group_id),db=db,_=object())
-                body=BlazeProfileInput(expected_generation=1,expected_revision=0,host=HOST,preset_id=preset,
-                    ports={"vless":18443,"vmess":18444,"trojan":18445})
-                await set_blazecore_profile(node_uuid,body,db=db,_=object())
+                # Previously deployed public listeners remain usable after the operator API is removed.
+                await db.execute(insert(node_agent_blazecore_profiles).values(
+                    node_uuid=node, generation=1, revision=1, host=HOST, preset_id=str(preset), certificate_revision=1,
+                    ports={"vless": 18443, "vmess": 18444, "trojan": 18445}, updated_at=datetime.now(UTC),
+                ))
+                await db.commit()
                 row=(await db.execute(select(node_agent_blazecore_profiles))).mappings().one()
                 assert "certificate" not in row and "private_key" not in row
                 assert await confirmed_blazecore_endpoints(db,subject)==[]
@@ -228,7 +217,10 @@ def test_blaze_profile_wss_export_and_accounting(tmp_path, monkeypatch):
                     "vmess": {"id": latest_keys["vmess"]["id"], "alterId": 0},
                     "trojan": {"password": latest_keys["trojan"]["password"]},
                 }
-                await set_blazecore_profile(node_uuid,BlazeProfileInput(expected_generation=1,expected_revision=1),db=db,_=object())
+                await db.execute(node_agent_blazecore_profiles.update().values(
+                    revision=2, host=None, ports={}, preset_id=None, certificate_revision=None, status="pending",
+                ))
+                await db.commit()
                 assert await confirmed_blazecore_endpoints(db,subject)==[]
             await session.push_desired()
             disabled=MessageToDict(pop(session,"blazecore_config").payload)
@@ -281,7 +273,8 @@ def test_blaze_profile_migration_preserves_usage(tmp_path):
             native_columns = {"encrypted_native_config", "native_summary"}
             public_columns = {"encrypted_xhttp_publications", "xhttp_publications_revision"}
             catalog_columns = {"source_config_id", "source_config_revision"}
-            all_columns = {c.name for c in node_agent_blazecore_profiles.columns}
+            renewal_columns = {"tls_references", "tls_refresh_at", "tls_refresh_operation"}
+            all_columns = {c.name for c in node_agent_blazecore_profiles.columns} - renewal_columns
             assert existing_columns == all_columns - native_columns - public_columns - catalog_columns
             editor.op = Operations(MigrationContext.configure(conn))
             editor.upgrade()
@@ -390,7 +383,7 @@ def test_confirmed_native_xhttp_export_is_revision_and_lease_bound(tmp_path, mon
                 links.add(inbound.remark, inbound.address, inbound, credentials)
                 assert "mode=packet-up" in links.render()
                 assert "encryption=mlkem768x25519plus.native.synthetic" in links.render()
-                xray = XrayConfiguration(xray_template_content='{"outbounds":[]}')
+                xray = XrayConfiguration()
                 xray.add(inbound.remark, inbound.address, inbound, credentials)
                 result = json.loads(xray.render())
                 assert result[0]["outbounds"][0]["streamSettings"]["network"] == "xhttp"
@@ -421,17 +414,11 @@ def test_confirmed_native_xhttp_export_is_revision_and_lease_bound(tmp_path, mon
                     proxy_settings={"vless": {"id": str(uuid4())}}))
                 await db.commit()
                 assert await confirmed_blazecore_endpoints(db, subject) == []
-                # A DEV-only unpaid subscription can use the same confirmed
-                # native lease; production or Core-owned state cannot.
+                # Standalone access ends when Core takes ownership.
                 await db.execute(update(Subscription).where(Subscription.uuid == subject).values(
                     proxy_settings=settings, entitlement="payment_required"))
                 await db.commit()
-                monkeypatch.setattr("config.subscription_env_settings.dev_allow_unpaid", True)
-                monkeypatch.setenv("DEPLOYMENT_ENVIRONMENT", "development")
                 assert len(await confirmed_blazecore_endpoints(db, subject)) == 1
-                monkeypatch.setenv("DEPLOYMENT_ENVIRONMENT", "production")
-                assert await confirmed_blazecore_endpoints(db, subject) == []
-                monkeypatch.setenv("DEPLOYMENT_ENVIRONMENT", "development")
                 await db.execute(update(Subscription).where(Subscription.uuid == subject).values(
                     entitlement_revision=1))
                 await db.commit()

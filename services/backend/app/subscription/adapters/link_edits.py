@@ -43,12 +43,13 @@ class SqlLinkEdits[Settings, Link: IssuedLink]:
 
     def version(self) -> LinkVersion:
         row = self._row()
-        return LinkVersion(row.access_generation, row.public_uuid)
+        return LinkVersion(row.access_generation, row.public_uuid, row.link_revision)
 
     async def update_alias(self, *, retain_previous: bool) -> None:
         row = self._row()
-        alias = (await self.issue_link(row)).url if retain_previous else self.legacy_url
-        set_alias(row, alias, self.legacy_expires_at, previous=retain_previous)
+        primary = (await self.issue_link(row)).url
+        await set_alias(row, self.legacy_url, self.legacy_expires_at, previous=retain_previous, primary=primary)
+        row.link_revision += 1
 
     def change_public_uuid(self, uuid: UUID) -> None:
         row = self._row()
@@ -64,14 +65,3 @@ class SqlLinkEdits[Settings, Link: IssuedLink]:
             await self.db.rollback()
             raise LinkCollision from None
         return result
-
-    def clear_alias_and_advance(self) -> None:
-        row = self._row()
-        row.clear_legacy_link()
-        row.access_generation += 1
-
-    async def commit_rotation(self) -> None:
-        await self.db.commit()
-
-    async def issue(self) -> Link:
-        return await self.issue_link(self._row())

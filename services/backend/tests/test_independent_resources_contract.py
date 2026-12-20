@@ -67,7 +67,6 @@ def test_backend_secret_boundaries_and_otlp_contract():
     assert env["WAYLANE_VALKEY_PASSWORD"] == "${WAYLANE_VALKEY_PASSWORD:-}"
     assert env["POSTGRES_PASSWORD"] == "${POSTGRES_PASSWORD:?}"
     assert env["WAYLANE_TLS_SECRET_KEY"] == "${WAYLANE_TLS_SECRET_KEY:?}"
-    assert env["WAYLANE_DEVICE_WEBHOOK_SECRET"] == "${WAYLANE_DEVICE_WEBHOOK_SECRET:?}"
     assert env["OTEL_ENDPOINT"] == "${OTEL_ENDPOINT:?}"
     assert env["OTEL_BEARER_TOKEN"] == "${OTEL_BEARER_TOKEN:?}"
     assert "SQLALCHEMY_DATABASE_URL" not in env

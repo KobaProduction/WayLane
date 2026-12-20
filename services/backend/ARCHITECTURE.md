@@ -244,7 +244,7 @@ transparent adapter.
 | Registered area | Inward policy and scheduling boundaries | Intentional outward owner |
 | --- | --- | --- |
 | Identity, admin, API keys, roles, passkeys, setup | Session admission and credential precedence, role/key/account lifecycle, scoped admin query and bulk commands, proof sequencing, targeted passkey authorization, owner lifecycle with one-time setup keys. | Signed credentials, password/WebAuthn algorithms, request/Origin and proof encoding, SQL/durable challenge CAS, challenge DTOs. |
-| Subscription, subscription access/template, Client Template | Scoped UUID management, entitlement, admission, reset and event ordering, device controls, signed-link retention/rotation, browser/manual/native response and delivery policy, template ownership and mutation sequencing. | Secret signing and storage, typed rendering codecs, database projections, concrete queue/signing transports and retained migration routes. |
+| Subscriptions and subscription access | Scoped UUID management, entitlement, admission, reset and event ordering, device controls, signed-link retention/rotation, browser/manual/native response and delivery policy. Client formats use built-in renderer defaults. | Secret signing and storage, typed rendering codecs, database projections, concrete queue/signing transports and retained migration routes. |
 | Saved configurations, composable presets, Core Presets | Prepared apply and guarded receipts, current/protected editor drafts, field/record lifecycle, assignment eligibility, reusable block admission and compilation, preset preview/bind/mutation with protected resolution. | Encrypted JSON and key loaders, row locks/revision stores, codec/metadata projection, raw runtime export. |
 | Host/group/balancer and generic Core | Directory and scoped mutations, route-target validation, invalidation ordering, stable reorder, protected assigned-record deletion, WireGuard subnet admission, usage preview and reconciliation. | SQL row shapes, assigned-material projection, actual kernel/device IO, metrics and UUID data loading. |
 | Node control, registry and runtime notifications | Enrollment, admission and results, lifecycle transitions, observable public and private projections, protected native grants, reconciliation and accounting mode changes. | WSS/protobuf, reporting transport, credential verification and cryptography, generation CAS, private handler payloads. |
@@ -298,14 +298,7 @@ policy selects a reported Classic hostname only for the original placeholder;
 the database still enforces the placeholder condition atomically, so a
 concurrent operator rename remains protected.
 
-Registered lifecycle checklist for the final architecture acceptance, in
-addition to the saved-editor and administrative subscription-template
-contexts:
-
-- **Client Template** (singular write routes, plural lookup/bulk routes):
-  parser-specific diagnostics feed shape policy and system/default/last
-  replacement rules, then concrete reference clearing/persistence and cache
-  dispatch. YAML/JSON/Jinja rendering and DTO conversion stay in adapters.
+Registered lifecycle checklist for the final architecture acceptance:
 - **ACME**: owner order readiness, scoped claim/issuance, explicit and due
   renewal, error and post-publication sequencing are checked with a simulated
   issuer. Lego, DNS accounts/provider calls, archive handling, certificate

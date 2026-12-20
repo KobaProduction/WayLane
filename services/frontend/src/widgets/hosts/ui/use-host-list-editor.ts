@@ -1,20 +1,17 @@
+import { invalidateConfigurations } from '@/entities/core-config'
 import { useState } from 'react'
 import { useForm, type Resolver } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import type { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { HostFormSchema, hostFormDefaultValues, hostToForm, type HostFormValues } from '@/entities/host'
-import { type BaseHost, type CreateHost, createHost, getGetHostsQueryKey, useGetInboundDetails } from '@/shared/api/generated'
+import { type BaseHost, type CreateHost, createHost, useGetInboundDetails } from '@/shared/api/generated'
 import { queryClient } from '@/shared/lib/query-client'
 
 type Translate = ReturnType<typeof useTranslation>['t']
 
 export function refreshHostsData() {
-  return queryClient.invalidateQueries({
-    queryKey: getGetHostsQueryKey(),
-    exact: true,
-    refetchType: 'active',
-  })
+  return invalidateConfigurations(queryClient, 'visibility')
 }
 
 export function useHostsRefresh(onRefresh?: () => Promise<unknown>, isRefreshingProp?: boolean) {
@@ -72,7 +69,6 @@ function duplicateHostTransport(host: BaseHost) {
     transport_settings: host.transport_settings as any, // Generated output/input types differ.
     http_headers: host.http_headers || {},
     wireguard_overrides: host.wireguard_overrides ?? undefined,
-    subscription_templates: host.subscription_templates ?? undefined,
     final_mask_settings: host.final_mask_settings ?? undefined,
     cipher_suites: host.cipher_suites ?? undefined,
   }
@@ -155,7 +151,7 @@ async function submitHostEditor(data: HostFormValues, inputs: HostEditorInputs):
 
 export function useHostListEditor(inputs: HostEditorInputs) {
   const form = useHostEditorForm()
-  const { data: inbounds = [], isLoading: isLoadingInbounds } = useGetInboundDetails()
+  const { data: inbounds = [], isLoading: isLoadingInbounds, isSuccess } = useGetInboundDetails({ query: { refetchOnMount: 'always' } })
   const handleEdit = (host: BaseHost) => editHost(host, form, inputs)
   const handleDuplicate = async (host: BaseHost) => {
     if (!inputs.canCreate || !host) return
@@ -164,5 +160,5 @@ export function useHostListEditor(inputs: HostEditorInputs) {
   const handleSubmit = (data: HostFormValues) => submitHostEditor(data, inputs)
   const handleOpenChange = (open: boolean) => openHostEditor(open, form, inputs)
 
-  return { form, inbounds, isLoadingInbounds, handleEdit, handleDuplicate, handleSubmit, handleOpenChange }
+  return { form, inbounds, isLoadingInbounds, hasInboundData: isSuccess, handleEdit, handleDuplicate, handleSubmit, handleOpenChange }
 }

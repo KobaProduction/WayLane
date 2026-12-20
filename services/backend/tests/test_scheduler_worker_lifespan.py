@@ -56,7 +56,7 @@ async def _run_worker():
         calls.append("scheduler-start")
         # Use the actual memory scheduler without picking any real product work.
         AsyncIOScheduler.start(scheduler, paused=True)
-        for job_id in ("retry_xray_tls_refresh", "send_notifications"):
+        for job_id in ("retry_core_tls_refresh", "send_notifications"):
             assert sum(job.id == job_id for job in scheduler.get_jobs()) == 1
 
     async def drain():

@@ -8,33 +8,33 @@ import { SubscriptionGroupPicker } from './subscription-group-picker'
 
 type Props = { filters: CatalogFilters; onChange: (changes: Partial<CatalogFilters>) => void; canFilterGroups: boolean }
 
-const selectClass = 'mt-1 h-9 w-full rounded-md border bg-background px-2 text-sm'
+const selectClass = 'h-9 w-full rounded-md border bg-background px-2 text-sm'
 
 function FindSubscription({ uuid, submit }: { uuid: string; submit: (value: string) => void }) {
   const { t } = useTranslation()
   const [value, setValue] = useState(uuid)
-  return <form className="flex min-w-0 flex-wrap items-end gap-2" onSubmit={event => {
+  return <form className="flex min-w-[min(100%,16rem)] flex-1 flex-wrap items-end gap-2" onSubmit={event => {
     event.preventDefault()
     submit(value.trim())
   }}>
-    <label className="min-w-36 flex-1 text-sm">{t('subscriptionBrowse.uuid')}
-      <Input type="search" dir="ltr" value={value} onChange={event => setValue(event.target.value)} maxLength={36}
+    <label className="min-w-36 flex-1 text-sm"><span className="sr-only">{t('subscriptionBrowse.uuid')}</span>
+      <Input className="h-9" type="search" dir="ltr" value={value} onChange={event => setValue(event.target.value)} maxLength={36}
         pattern={/^[\da-fA-F][\da-fA-F\-]*$/.source} placeholder={t('subscriptionUuid')} />
     </label>
-    <Button type="submit" variant="outline">{t('search')}</Button>
+    <Button type="submit" className="h-9" variant="outline">{t('search')}</Button>
   </form>
 }
 
 function OrderAndStatus({ filters, onChange }: Omit<Props, 'canFilterGroups'>) {
   const { t } = useTranslation()
   return <>
-    <label className="min-w-36 text-sm">{t('subscriptionOperator.technicalStatus')}
-      <select className={selectClass} aria-label={t("subscriptionOperator.technicalStatus")} value={filters.status} onChange={event => onChange({ status: event.target.value as CatalogStatus | '' })}>
+    <label className="min-w-36 text-sm">
+      <select className={selectClass} aria-label={t("status")} value={filters.status} onChange={event => onChange({ status: event.target.value as CatalogStatus | '' })}>
         <option value="">{t('allStatuses')}</option>
         {catalogStatuses.map(status => <option value={status} key={status}>{t(subscriptionStatusKey(status))}</option>)}
       </select>
     </label>
-    <label className="min-w-40 text-sm">{t('subscriptionBrowse.order')}
+    <label className="min-w-40 text-sm">
       <select className={selectClass} aria-label={t("subscriptionBrowse.order")} value={filters.sort} onChange={event => onChange({ sort: event.target.value as CatalogSort })}>
         {catalogSorts.map(sort => <option value={sort} key={sort}>{t('subscriptionBrowse.orders.' + sort)}</option>)}
       </select>
@@ -52,10 +52,7 @@ export function SubscriptionCatalogFilters({ filters, onChange, canFilterGroups 
       {active ? <Button type="button" variant="ghost" onClick={() => onChange({ uuid: '', groups: [], status: '', sort: '-created_at' })}>
         {t('subscriptionBrowse.reset')}
       </Button> : null}
+      {canFilterGroups && <SubscriptionGroupPicker catalog selected={filters.groups} onSelect={groups => onChange({ groups })} />}
     </div>
-    {canFilterGroups && <details className="rounded border p-3">
-      <summary className="cursor-pointer text-sm">{t('subscriptionBrowse.groupsSummary', { count: filters.groups.length })}</summary>
-      <div className="pt-3"><SubscriptionGroupPicker catalog selected={filters.groups} onSelect={groups => onChange({ groups })} /></div>
-    </details>}
   </section>
 }

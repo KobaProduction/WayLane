@@ -48,6 +48,7 @@ class _NativeProfileStore:
     def __init__(self, db: AsyncSession):
         self.db = db
         self.old = None
+        self.rollback_refs = None
 
     async def lock_running(self, node: str, generation: int):
         running = await lock_running_blaze(self.db, node, generation, editing=True)
@@ -88,7 +89,12 @@ class _NativeProfileStore:
         return Compiled(names, protected)
 
     async def consume(self, edit: Edit, revision: int):
-        from app.core_configs_catalog.adapters.apply_plan import consume
+        from app.core_configs_catalog.adapters.apply_plan import consume, lookup, previous_profile
+
+        plan = await lookup(self.db, edit.source_config, edit.operation_id)
+        if plan and (rollback := plan.get("rollback_revision")):
+            saved = await previous_profile(self.db, edit.node, edit.source_config, edit.generation, rollback)
+            self.rollback_refs = saved.get("tls_references") or []
 
         return await consume(
             self.db, edit.node, edit.operation_id, self.old, edit.entries, edit.source_config,
@@ -100,8 +106,14 @@ class _NativeProfileStore:
         return encode_xhttp_publications(edit.publications)
 
     async def save(self, edit: Edit, replacement: Replacement, *, exists: bool):
+        from app.tls_material.adapters.blaze import deployment_references
+
         table = node_agent_blazecore_profiles
-        fields = {"source_config_id": edit.source_config, "source_config_revision": replacement.source_revision,
+        refs = self.rollback_refs
+        if refs is None:
+            refs = await deployment_references(self.db, edit.source_config, replacement.source_revision)
+        fields = {"tls_references": refs, "tls_refresh_at": None, "tls_refresh_operation": None,
+                  "source_config_id": edit.source_config, "source_config_revision": replacement.source_revision,
                   "revision": replacement.revision, "encrypted_native_config": replacement.native,
                   "encrypted_xhttp_publications": replacement.publications,
                   "xhttp_publications_revision": replacement.revision if replacement.publications else None,

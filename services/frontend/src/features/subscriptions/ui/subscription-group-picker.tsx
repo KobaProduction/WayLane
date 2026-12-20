@@ -1,14 +1,15 @@
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { useTranslation } from 'react-i18next'
-import { X } from 'lucide-react'
+import { ChevronDown, ExternalLink, X } from 'lucide-react'
 import { canReadResourcePage, useAdmin } from '@/entities/administrator'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/shared/ui/tooltip'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { BoundedPageNavigation } from '@/shared/ui/bounded-page-navigation'
-import { Checkbox } from '@/shared/ui/checkbox'
-import { Input } from '@/shared/ui/input'
+import { GroupOption, GroupSearch } from '@/entities/group'
+import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/popover'
 import { useDebouncedSearch } from '@/shared/lib/use-debounced-search'
 import { getSubscriptionGroups, PRODUCT_SUBSCRIPTION_GROUPS } from '../api/product-subscriptions'
 import { catalogGroupLimit } from '../model/catalog-filters'
@@ -34,29 +35,38 @@ function useGroupOptions(catalog: boolean) {
 
 type Options = ReturnType<typeof useGroupOptions>
 
+function GroupManagementLink() {
+  const { t } = useTranslation()
+  const label = t('subscriptionOperator.groupAddLink')
+  return <Tooltip>
+    <TooltipTrigger asChild>
+      <Button asChild size="icon" className="size-9" variant="outline">
+        <Link to="/subscriptions/groups" target="_blank" rel="noopener" aria-label={label}><ExternalLink aria-hidden="true" /></Link>
+      </Button>
+    </TooltipTrigger>
+    <TooltipContent>{label}</TooltipContent>
+  </Tooltip>
+}
+
 function GroupPickerHeader({ model, catalog }: { model: Options; catalog: boolean }) {
   const { t } = useTranslation()
   const { admin } = useAdmin()
   const canManage = canReadResourcePage(admin, 'groups')
   return <div className="flex flex-wrap items-end gap-2">
-    <label className="min-w-36 flex-1 text-sm">
-      {t('subscriptionOperator.groupSearch')}
-      <Input value={model.search} maxLength={128} type="search" onChange={event => model.changeSearch(event.target.value)} />
-    </label>
-    <Button type="button" size="sm" variant="outline" onClick={() => void model.result.refetch()} disabled={model.searchPending || model.result.isFetching}>
+    <GroupSearch value={model.search} onChange={model.changeSearch} />
+    {model.result.isError && <Button type="button" size="sm" variant="outline" onClick={() => void model.result.refetch()}>
       {t('subscriptionOperator.refresh')}
-    </Button>
-    {canManage && !catalog && <Button asChild size="sm" variant="outline">
-      <Link to="/subscriptions/groups" target="_blank" rel="noopener">{t('subscriptionOperator.groupAddLink')}</Link>
     </Button>}
+    {canManage && !catalog && <GroupManagementLink />}
   </div>
 }
 
-function SelectedGroups({ selected, onSelect, names, catalog }: PickerProps & { names: Readonly<Record<number, string>> }) {
+function SelectedGroups({ selected, onSelect, names, catalog, visible }: PickerProps & { names: Readonly<Record<number, string>>; visible: Set<number> }) {
   const { t } = useTranslation()
-  if (!selected.length) return null
+  const hidden = selected.filter(id => !visible.has(id))
+  if (!hidden.length) return null
   return <div className="space-y-1">
-    <ul className="flex flex-wrap gap-2">{selected.map(id => <li key={id} className="min-w-0 max-w-full">
+    <ul className="flex flex-wrap gap-2">{hidden.map(id => <li key={id} className="min-w-0 max-w-full">
       <Badge variant="outline" className="max-w-full gap-1 pe-1 text-sm font-normal">
         <span className="truncate">{names[id] || t('subscriptionOperator.unavailableGroup', { id })}</span>
         <Button type="button" variant="ghost" size="icon" className="size-6" aria-label={t('remove') + ': ' + (names[id] || id)}
@@ -70,31 +80,27 @@ function SelectedGroups({ selected, onSelect, names, catalog }: PickerProps & { 
 type GroupChoice = { id: number; name: string }
 type GroupChoicesProps = PickerProps & { model: Options; remember: (groups: GroupChoice[]) => void }
 
-function SelectGroupPage({ selected, onSelect, remember, groups }: GroupChoicesProps & { groups: GroupChoice[] }) {
+function SelectGroupPage({ model, selected, onSelect, remember, groups }: GroupChoicesProps & { groups: GroupChoice[] }) {
   const { t } = useTranslation()
   const visible = groups.map(group => group.id)
   const toggle = (checked: boolean | 'indeterminate') => {
     if (checked === true) remember(groups)
     onSelect(updateVisibleSelection(selected, visible, checked === true))
   }
-  return <label className="flex min-h-8 cursor-pointer items-center gap-2 px-2 text-sm">
-    <Checkbox checked={pageSelectionState(selected, visible)} onCheckedChange={toggle} />
-    <span>{t('subscriptionOperator.selectPage')}</span>
-  </label>
+  const label = groups.length === model.result.data?.total ? 'selectAll' : 'subscriptionOperator.selectPage'
+  return <GroupOption all checked={pageSelectionState(selected, visible)} onChange={toggle} label={t(label)} />
 }
 
 function GroupChoiceList({ selected, onSelect, remember, catalog, groups }: GroupChoicesProps & { groups: GroupChoice[] }) {
-  const groupId = useId()
   const toggle = (group: GroupChoice, checked: boolean) => {
     if (checked) remember([group])
     onSelect(updateVisibleSelection(selected, [group.id], checked))
   }
-  return <ul className="max-h-36 overflow-auto rounded border">{groups.map(group => <li key={group.id}
-    className="flex min-h-9 items-center gap-2 px-2 py-1 text-sm">
-      <Checkbox id={groupId + '-' + group.id} aria-label={group.name} disabled={catalog && selected.length >= catalogGroupLimit && !selected.includes(group.id)}
-        checked={selected.includes(group.id)} onCheckedChange={checked => toggle(group, checked === true)} />
-      <label htmlFor={groupId + '-' + group.id}>{group.name}</label>
-  </li>)}</ul>
+  return <div className="max-h-48 space-y-1 overflow-y-auto rounded-md border p-1">
+    {groups.map(group => <GroupOption key={group.id} label={group.name}
+      disabled={catalog && selected.length >= catalogGroupLimit && !selected.includes(group.id)}
+      checked={selected.includes(group.id)} onChange={checked => toggle(group, checked)} />)}
+  </div>
 }
 
 function GroupChoices(props: GroupChoicesProps) {
@@ -107,7 +113,7 @@ function GroupChoices(props: GroupChoicesProps) {
   const groups = result.data.groups
   if (!groups.length) return <p className="text-muted-foreground text-sm">{t('subscriptionOperator.groupEmpty')}</p>
   return <>
-    {!props.catalog && <SelectGroupPage {...props} groups={groups} />}
+    {!props.catalog && groups.length > 1 && <SelectGroupPage {...props} groups={groups} />}
     <GroupChoiceList {...props} groups={groups} />
   </>
 }
@@ -116,14 +122,28 @@ export function SubscriptionGroupPicker({ selected, onSelect, initial, catalog =
   const { t } = useTranslation()
   const model = useGroupOptions(catalog)
   const [seen, setSeen] = useState<Record<number, string>>({})
-  const names = { ...initial, ...seen, ...Object.fromEntries((model.result.data?.groups ?? []).map(group => [group.id, group.name])) }
+  const names: Record<number, string> = { ...initial, ...seen, ...Object.fromEntries((model.result.data?.groups ?? []).map(group => [group.id, group.name])) }
   const remember = (groups: GroupChoice[]) => setSeen(old => ({ ...old, ...Object.fromEntries(groups.map(group => [group.id, group.name])) }))
-  return <fieldset className="space-y-2">
-    <legend className="font-medium text-sm">{t(catalog ? 'subscriptionBrowse.groups' : 'subscriptionOperator.groupAssignments')}</legend>
+  const visible = new Set(model.result.data?.groups.map(group => group.id))
+  const content = <div className="space-y-2">
     <GroupPickerHeader model={model} catalog={catalog} />
     <GroupChoices {...{ model, selected, onSelect, catalog, remember }} />
     <BoundedPageNavigation offset={model.offset} limit={limit} total={model.result.data?.total ?? 0}
       onOffset={model.setOffset} busy={model.searchPending || model.result.isFetching} />
-    <SelectedGroups {...{ selected, onSelect, names, catalog }} />
+    <SelectedGroups {...{ selected, onSelect, names, catalog, visible }} />
+  </div>
+  if (catalog) return <Popover>
+    <PopoverTrigger asChild>
+      <Button type="button" className="h-9" variant="outline">
+        {t('subscriptionBrowse.groupsSummary', { count: selected.length })}<ChevronDown />
+      </Button>
+    </PopoverTrigger>
+    <PopoverContent align="end" className="w-80">{content}</PopoverContent>
+  </Popover>
+  return <fieldset className="min-w-0 space-y-2">
+    <legend className="flex items-center gap-2 text-sm font-medium">
+      {t('groups')}<Badge variant="secondary" className="tabular-nums">{selected.length}</Badge>
+    </legend>
+    {content}
   </fieldset>
 }

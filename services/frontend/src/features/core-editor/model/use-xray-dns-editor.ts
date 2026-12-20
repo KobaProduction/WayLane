@@ -6,7 +6,6 @@ import { useForm, type UseFormReturn } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { remapIndexAfterArrayMove } from '../lib/remap-index-after-move'
 import { useCoreEditorStore } from './core-editor-store'
-import { useSectionHeaderAddPulseEffect, type SectionHeaderAddPulse } from './use-section-header-add-pulse'
 import { useXrayPersistModifyGuard } from './use-xray-persist-modify-guard'
 
 /** Kit-supported global DNS query strategies. `UseSystem` is intentionally absent (see {@link Dns}). */
@@ -32,11 +31,6 @@ export interface HostFormValues {
 }
 
 type DialogMode = 'add' | 'edit'
-
-export interface XrayDnsSectionProps {
-  headerAddPulse?: SectionHeaderAddPulse
-  headerAddEpoch?: number
-}
 
 function defaultDns(): Dns {
   return { servers: [] }
@@ -269,11 +263,10 @@ function serverCatalog(state: ServerState, context: DnsContext) {
   }
 }
 
-function useServerEditor(context: DnsContext, { headerAddPulse, headerAddEpoch }: XrayDnsSectionProps, assertAllowed: Guard, t: Translate) {
+function useServerEditor(context: DnsContext, assertAllowed: Guard, t: Translate) {
   const state = useServerState()
   useServerFormReset(state, context)
   const addServer = () => beginAddServer(state, context)
-  useSectionHeaderAddPulseEffect(headerAddPulse, headerAddEpoch, 'dns', addServer)
   const catalog = serverCatalog(state, context)
   return {
     ...state, ...catalog, addServer,
@@ -360,11 +353,11 @@ function useHostEditor(context: DnsContext, assertAllowed: Guard, t: Translate) 
   }
 }
 
-export function useXrayDnsEditor(props: XrayDnsSectionProps) {
+export function useXrayDnsEditor() {
   const { t } = useTranslation()
   const context = useDnsProfile()
   const { assertNoPersistBlockingErrors } = useXrayPersistModifyGuard()
-  const server = useServerEditor(context, props, assertNoPersistBlockingErrors, t)
+  const server = useServerEditor(context, assertNoPersistBlockingErrors, t)
   const host = useHostEditor(context, assertNoPersistBlockingErrors, t)
   return { ...context, server, host }
 }

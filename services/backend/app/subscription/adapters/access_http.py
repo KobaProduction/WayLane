@@ -1,12 +1,9 @@
 """Composition and boundary mapping for the HTTP subscription-access operations."""
 
-import os
-
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.crud.subscription_access import SqlAccessStore
-from app.device_webhook_delivery.adapters.runtime import validate_webhook_url
 from app.models.subscription_access import SubscriptionAccessSnapshot
 from app.nats.message import MessageTopic
 from app.nats.router import router as message_router
@@ -26,10 +23,7 @@ async def _refresh() -> None:
 
 
 def _service(db: AsyncSession) -> AccessService:
-    return AccessService(
-        SqlAccessStore(db), lambda url, private: validate_webhook_url(url, allow_private_network=private),
-        lambda: len(os.getenv("WAYLANE_DEVICE_WEBHOOK_SECRET", "")) >= 32, _refresh,
-    )
+    return AccessService(SqlAccessStore(db), _refresh)
 
 
 def _response(value: AccessSnapshot) -> SubscriptionAccessSnapshot:

@@ -6,6 +6,7 @@ binding catalog, while trusted composition runs on explicit Node assignment.
 
 from typing import cast
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.blazecore_native_gate.adapters.document import decode_native_entries, validate_native_entries
@@ -35,6 +36,7 @@ from app.core_configs_catalog.domain.preset_composition import (
     merge_native_blocks,
 )
 from app.core_configs_catalog.domain.preset_targets import public_native_preset_targets
+from app.db.composable_presets import blazecore_preset_bindings as links, composable_preset_blocks as catalog
 from app.tls_material.adapters.pems import validate_certificate_pair
 from app.tls_material.domain import TlsPresetError
 
@@ -66,8 +68,8 @@ def _verify_resolved_tls_pair(material: object) -> None:
 
 async def _expand(db: AsyncSession, block_id: str, expected_block_revision: int | None, *,
                   append: bool = True, source: list[dict] | None = None,
-                  pointer: str | None = None) -> tuple[str, object, dict]:
-    block = await blocks.read_block(db, block_id, lock=True)
+                  pointer: str | None = None, lock: bool = True) -> tuple[str, object, dict]:
+    block = await blocks.read_block(db, block_id, lock=lock)
     if block is None:
         raise BindingConflict("Selected protected preset block no longer exists")
     revision = block["revision"]
@@ -79,17 +81,18 @@ async def _expand(db: AsyncSession, block_id: str, expected_block_revision: int 
     # The entire reference occupies one JSON string value and is expanded only
     # inside the trusted Backend. Its private resolved content never goes to UI.
     ref = f"%preset:block:{block_id}@{revision}%"
-    material = await presets.resolve_for_node(db, ref, admission.engine)
+    material = await presets.resolve_for_node(db, ref, admission.engine, lock=lock and admission.requires_tls_pair)
     if admission.requires_tls_pair:
         _verify_resolved_tls_pair(material)
     return block["kind"], material, block
 
 
 class _ProtectedCompiler:
-    def __init__(self, db: AsyncSession, recorded: dict, document_v1: bool) -> None:
+    def __init__(self, db: AsyncSession, recorded: dict, document_v1: bool, *, lock: bool = True) -> None:
         self.db = db
         self.recorded = recorded
         self.document_v1 = document_v1
+        self.lock = lock
 
     def assert_overlay(self, mode: str, pointer: str | None) -> None:
         check_overlay(mode, pointer)
@@ -104,7 +107,7 @@ class _ProtectedCompiler:
         self, block_id: str, pinned: int | None, *, append: bool,
         source: list[dict], pointer: str | None,
     ) -> ProtectedPart[object]:
-        kind, material, _ = await _expand(self.db, block_id, pinned, append=append, source=source, pointer=pointer)
+        kind, material, _ = await _expand(self.db, block_id, pinned, append=append, source=source, pointer=pointer, lock=self.lock)
         return ProtectedPart(kind, material)
 
     def exclusive_slot(self, kind: str) -> bool:
@@ -138,9 +141,21 @@ class _ProtectedCompiler:
         validate_xhttp_publications(result, publication)
 
 
-async def _compose(db: AsyncSession, saved: dict, bindings: list[dict], *,
-                   extra: tuple[str, object, str, str | None, str | None] | None = None,
-                   source_entries: list[dict] | None = None, document_v1: bool = False) -> list[dict]:
+async def document_bindings(db, ids):
+    if not ids:
+        return {}
+    query = select(links, catalog.c.kind, catalog.c.dependencies).select_from(links.join(catalog))
+    query = query.where(links.c.config_id.in_(ids)).order_by(links.c.created_at, links.c.block_id)
+    grouped = {}
+    for binding in (await db.execute(query)).mappings():
+        grouped.setdefault(binding["config_id"], []).append(dict(binding))
+    return grouped
+
+
+async def compose_entries(db: AsyncSession, saved: dict, bindings: list[dict], *,
+                         extra: tuple[str, object, str, str | None, str | None] | None = None,
+                         source_entries: list[dict] | None = None, document_v1: bool = False,
+                         lock: bool = True) -> list[dict]:
     if source_entries is not None:
         original = source_entries
     elif document_v1:
@@ -148,7 +163,7 @@ async def _compose(db: AsyncSession, saved: dict, bindings: list[dict], *,
     else:
         original = decode_native_entries(saved["encrypted_native_config"])
     return await compile_protected_bindings(
-        _ProtectedCompiler(db, saved, document_v1), original, cast(list[BoundReference], bindings), extra=extra,
+        _ProtectedCompiler(db, saved, document_v1, lock=lock), original, cast(list[BoundReference], bindings), extra=extra,
     )
 
 
@@ -156,6 +171,6 @@ async def compiled_saved_entries(db: AsyncSession, saved: dict, *, document_v1: 
     """Private Node-facing composition; never return from an HTTP controller."""
     binding_rows = await cores.list_preset_bindings(db, saved["id"])
     try:
-        return await _compose(db, saved, binding_rows, document_v1=document_v1)
+        return await compose_entries(db, saved, binding_rows, document_v1=document_v1)
     except (CompositionError, ValueError) as exc:
         raise BindingConflict("Bound preset is stale, unavailable or invalid; inspect saved Core bindings") from exc

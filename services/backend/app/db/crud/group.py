@@ -12,7 +12,6 @@ from app.db.models import (
     Subscription,
     inbounds_groups_association,
     subscriptions_groups_association,
-    template_group_association,
 )
 from app.models.group import (
     GroupCreate,
@@ -287,7 +286,6 @@ async def remove_groups(db: AsyncSession, group_ids: list[int]) -> None:
     await db.execute(
         delete(subscriptions_groups_association).where(subscriptions_groups_association.c.groups_id.in_(group_ids))
     )
-    await db.execute(delete(template_group_association).where(template_group_association.c.group_id.in_(group_ids)))
     await db.execute(delete(inbounds_groups_association).where(inbounds_groups_association.c.group_id.in_(group_ids)))
     await db.execute(delete(Group).where(Group.id.in_(group_ids)))
     await remove_ids_from_role_access(db, "allowed_group_ids", group_ids)

@@ -1,8 +1,8 @@
 import { navigationDestinations } from './navigation-state'
 import { sidebarNavigation } from './sidebar-navigation'
 import type { AdminDetails } from '@/shared/api/generated'
-import { hasPermission } from '@/entities/administrator'
-import { Cpu, FileUser, Group, ListTodo, Server, Ticket, UserCog, type LucideIcon } from 'lucide-react'
+import { canCreateCoreDocument, canReadNodeConnections, hasPermission } from '@/entities/administrator'
+import { Cpu, FileCode2, Group, ListTodo, Lock, Logs, Network, Server, Ticket, UserCog, type LucideIcon } from 'lucide-react'
 
 export const createRoutes: Record<CommandCreateTarget, string> = {
   subscription: '/subscriptions',
@@ -10,7 +10,6 @@ export const createRoutes: Record<CommandCreateTarget, string> = {
   host: '/subscriptions/hosts',
   node: '/nodes',
   admin: '/admins',
-  template: '/templates/subscriptions',
   core: '/core-configurations/new',
 }
 
@@ -23,13 +22,27 @@ export function searchValue(...parts: Array<string | undefined>) {
     .trim()
 }
 
-export type CommandCreateTarget = 'subscription' | 'group' | 'host' | 'node' | 'admin' | 'template' | 'core'
+export type CommandCreateTarget = 'subscription' | 'group' | 'host' | 'node' | 'admin' | 'core'
 
 export function commandNavigation(admin: AdminDetails | null | undefined) {
   if (!admin) return []
   const { navMain } = sidebarNavigation(admin)
   // Theme settings already has its own keyboard-action group.
-  return navigationDestinations(navMain).filter(item => item.url !== '/settings/theme')
+  const destinations = navigationDestinations(navMain).filter(item => item.url !== '/settings/theme' && item.url !== '/nodes/logs')
+  if (hasPermission(admin, 'nodes', 'logs')) {
+    destinations.push({ title: 'nodes.logs.title', url: '/nodes/logs', icon: Logs, sectionTitle: 'nodes.infrastructure.title' })
+  }
+  if (canReadNodeConnections(admin)) {
+    destinations.push({ title: 'connections.title', url: '/nodes/connections', icon: Network, sectionTitle: 'nodes.infrastructure.title' })
+  }
+  if (hasPermission(admin, 'cores', 'read')) {
+    const sectionTitle = 'coreConfigurations.title'
+    destinations.push(
+      { title: 'coreConfigurations.presets', url: '/nodes/presets', icon: FileCode2, sectionTitle },
+      { title: 'nodes.tlsNav', url: '/tls-presets', icon: Lock, sectionTitle },
+    )
+  }
+  return destinations
 }
 
 export function commandCreation(admin: AdminDetails | null | undefined) {
@@ -39,7 +52,6 @@ export function commandCreation(admin: AdminDetails | null | undefined) {
   if (hasPermission(admin, 'hosts', 'create')) items.push({ target: 'host', title: 'hostsDialog.addHost', icon: ListTodo })
   if (hasPermission(admin, 'nodes', 'create')) items.push({ target: 'node', title: 'nodes.addNode', icon: Server })
   if (hasPermission(admin, 'admins', 'create')) items.push({ target: 'admin', title: 'admins.createAdmin', icon: UserCog })
-  if (hasPermission(admin, 'templates', 'create')) items.push({ target: 'template', title: 'templates.addTemplate', icon: FileUser })
-  if (hasPermission(admin, 'cores', 'create')) items.push({ target: 'core', title: 'nodes.infrastructure.createConfiguration', icon: Cpu })
+  if (canCreateCoreDocument(admin)) items.push({ target: 'core', title: 'nodes.infrastructure.createConfiguration', icon: Cpu })
   return items
 }

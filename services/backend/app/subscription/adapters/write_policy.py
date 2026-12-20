@@ -13,15 +13,14 @@ from app.db import AsyncSession
 from app.db.crud.group import get_groups_by_ids
 from app.db.crud.hwid import get_subscription_hwid_count
 from app.db.crud.subscription import get_subscriptions_count_by_admin, lock_admin_quota_row
-from app.db.crud.subscription_template import get_subscription_template
-from app.db.models import DataLimitResetStrategy, Group, Subscription, SubscriptionStatus, SubscriptionTemplate
+from app.db.models import DataLimitResetStrategy, Group, Subscription, SubscriptionStatus
 from app.hwid_policy.adapters import resolve_effective_hwid_settings
 from app.models.admin import AdminDetails
 from app.models.admin_role import RoleLimits
 from app.models.proxy import ProxyTable
 from app.models.settings import HWIDSettings
-from app.models.subscription_models import NextPlanModel, SubscriptionModify
-from app.operation.permissions import apply_template_access, get_effective_limits
+from app.models.subscription_models import SubscriptionModify
+from app.operation.permissions import get_effective_limits
 from app.reporting_period.domain import fix_datetime_timezone
 from app.subscription.adapters.limit_messages import limit_message
 from app.subscription.adapters.scoped_groups import read_scoped_groups
@@ -120,18 +119,6 @@ class SqlSubscriptionWritePolicy:
         except ValueError as exc:
             await self.fail(message=str(exc), code=400, db=db)
 
-    async def template_with_access(
-        self, db: AsyncSession, template_id: int, admin: AdminDetails
-    ) -> SubscriptionTemplate:
-        """Fetch a subscription template and verify the admin is allowed to access it via allowed_template_ids."""
-        allowed = apply_template_access(admin, [template_id])
-        if allowed is not None and template_id not in allowed:
-            await self.fail("Subscription Template not found", 404)
-        template = await get_subscription_template(db, template_id)
-        if template is None:
-            await self.fail("Subscription Template not found", 404)
-        return template
-
     async def enforce_limits(
         self,
         db: AsyncSession,
@@ -144,7 +131,6 @@ class SqlSubscriptionWritePolicy:
         on_hold_timeout: dt | int | None = None,
         hwid_limit: int | None = None,
         data_limit_reset_strategy: DataLimitResetStrategy | None = None,
-        next_plan: NextPlanModel | None = None,
         check_max_users: bool = False,
         require_finite_data_limit: bool = True,
         require_finite_expire: bool = True,
@@ -166,16 +152,9 @@ class SqlSubscriptionWritePolicy:
             forbidden_reset=(features is not None and not features.can_use_reset_strategy
                              and data_limit_reset_strategy is not None
                              and getattr(data_limit_reset_strategy, "value", str(data_limit_reset_strategy)) != "no_reset"),
-            forbidden_plan=features is not None and not features.can_use_next_plan and next_plan is not None,
         )
 
         await _validate_subscription_write(db, admin.id, draft, limits, check_max_users, reference_time, self.fail)
-
-    async def require_manual_access(self, admin: AdminDetails, db: AsyncSession) -> None:
-        if admin.is_owner or admin.role is None:
-            return
-        if admin.role.access.require_template:
-            await self.fail(message="Manual user create/modify is not allowed for your role", code=403, db=db)
 
     async def prepare(
         self,
@@ -183,8 +162,6 @@ class SqlSubscriptionWritePolicy:
         db_user: Subscription,
         modified_user: SubscriptionModify,
         admin: AdminDetails,
-        *,
-        skip_role_limits: bool = False,
     ) -> list[Group] | None:
         return await prepare_patch(
             resolve_device_bounds=partial(self._patch_devices, modified_user, admin),
@@ -192,9 +169,7 @@ class SqlSubscriptionWritePolicy:
             enforce_role_limits=partial(self._enforce_patch_role_limits, db, db_user, modified_user, admin),
             check_device_bounds=partial(self._check_patch_device_bounds, db),
             validate_groups=partial(self._validate_patch_groups, db, db_user, modified_user, admin),
-            validate_plan=partial(self._validate_patch_plan, db, modified_user, admin),
             prepare_proxy=partial(self._prepare_patch_proxy, db, db_user, modified_user),
-            skip_role_limits=skip_role_limits,
         )
 
     async def _patch_devices(
@@ -230,7 +205,7 @@ class SqlSubscriptionWritePolicy:
             db, admin, data_limit=draft.data_limit, expire=plan.expiry,
             status=draft.status if draft.status is not None else account.status,
             on_hold_expire_duration=plan.hold_duration, on_hold_timeout=draft.on_hold_timeout,
-            hwid_limit=limit, data_limit_reset_strategy=draft.data_limit_reset_strategy, next_plan=draft.next_plan,
+            hwid_limit=limit, data_limit_reset_strategy=draft.data_limit_reset_strategy,
             require_finite_data_limit=plan.require_data, require_finite_expire=plan.require_expiry,
             require_finite_on_hold_timeout=plan.require_timeout, require_finite_hwid_limit=plan.require_devices,
         )
@@ -253,10 +228,6 @@ class SqlSubscriptionWritePolicy:
         if draft.group_ids is None:
             return None
         return await self.groups(db, draft.group_ids, admin, existing_group_ids={group.id for group in account.groups})
-
-    async def _validate_patch_plan(self, db: AsyncSession, draft: SubscriptionModify, admin: AdminDetails) -> None:
-        if draft.next_plan is not None and draft.next_plan.subscription_template_id is not None:
-            await self.template_with_access(db, draft.next_plan.subscription_template_id, admin)
 
     async def _prepare_patch_proxy(
         self, db: AsyncSession, account: Subscription, draft: SubscriptionModify, groups: list[Group] | None,

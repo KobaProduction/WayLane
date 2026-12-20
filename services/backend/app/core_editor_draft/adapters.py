@@ -10,7 +10,6 @@ from app.core_configs_catalog.adapters import repository
 from app.core_configs_catalog.adapters.document import encode_source, modern_entries
 from app.core_configs_catalog.adapters.native_json_view import apply_document_v1, protected_document_v1
 from app.core_configs_catalog.adapters.rename import renamed_row
-from app.core_configs_catalog.adapters.xray_document import project_entries
 from app.core_configs_catalog.domain import (
     SavedConfigurationError,
     anti_dpi,
@@ -95,7 +94,6 @@ class CatalogDraftReader:
             "id": row["id"], "name": row["name"], "revision": revision, "native_summary": summary,
             "preset_bindings": bindings["workspace"], "preset_preview": bindings["preview"],
             "controls": editor_controls(updated),
-            "xray_compatible": project_entries(updated, presets, publications) is not None,
             "base_document": protected_document_v1(original, draft.config_id, revision),
             "document": protected_document_v1(updated, draft.config_id, revision),
             "inbounds": {**inbound_inventory(updated, revision), "dependencies": dependencies},

@@ -1,6 +1,7 @@
 @config '../tailwind.config.js';
 @plugin 'tailwindcss-animate';
 @import 'tailwindcss';
+@source not '../public/statics/locales';
 
 @layer base {
   :root {

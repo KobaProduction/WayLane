@@ -1,4 +1,4 @@
-"""Existing core-editor routing and encrypted TLS presets -> Agent desired-state."""
+"""Core-editor routing and assignment updates."""
 
 import copy
 import json
@@ -22,24 +22,21 @@ from app.node_event_history.adapters import append_node_event
 from app.xray_assignment_fanout.application import queue_assigned_xray
 from app.xray_assignment_fanout.domain import MAX_ASSIGNMENTS, AssignedRuntime, AssignmentFence, QueuedAssignment
 from app.xray_resources.adapters import (
-    agent_tls_material as _agent_tls_material,
     editor_core_json,
     materialize_node_xray_config as _materialize_node_xray_config,
     node_facing_editor_core_json,
     queue_xray_refresh as _queue_xray_refresh,
 )
-from app.xray_resources.domain import xray_tls_inbound as _xray_tls_inbound
+from app.xray_resources.domain import InvalidResource
 
-agent_tls_material = _agent_tls_material
 materialize_node_xray_config = _materialize_node_xray_config
 queue_xray_refresh = _queue_xray_refresh
-xray_tls_inbound = _xray_tls_inbound
 
 
 def replace_routing(config: dict, routing: dict) -> dict:
     """Same Xray JSON routing format persisted by the WayLane Core Editor."""
     if not isinstance(routing, dict):
-        raise ValueError("Routing must be an Xray routing object")
+        raise InvalidResource("Routing must be an Xray routing object")
     rules = routing.get("rules")
     if not isinstance(rules, list) or len(rules) > 2048:
         raise ValueError("Routing rules must be a bounded list")
@@ -47,7 +44,7 @@ def replace_routing(config: dict, routing: dict) -> dict:
         raise ValueError("Routing rules are too large")
     result = copy.deepcopy(config)
     if not isinstance(result.get("inbounds"), list) or not isinstance(result.get("outbounds"), list):
-        raise ValueError("Xray config is missing inbounds/outbounds")
+        raise InvalidResource("Xray config is missing inbounds/outbounds")
     result["routing"] = copy.deepcopy(routing)
     if len(json.dumps(result, ensure_ascii=False)) > 512000:
         raise ValueError("Xray config exceeds supported limit")
@@ -61,7 +58,7 @@ async def routing_from_editor(db: AsyncSession, core_id: int) -> dict:
         raise ValueError("Xray Core Editor configuration not found")
     source = json.loads(core.config) if isinstance(core.config, str) else core.config
     if not isinstance(source, dict) or not isinstance(source.get("routing"), dict):
-        raise ValueError("Saved Xray core has no routing configuration")
+        raise InvalidResource("Saved Xray core has no routing configuration")
     return source["routing"]
 
 

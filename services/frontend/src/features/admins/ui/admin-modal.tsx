@@ -3,7 +3,7 @@ import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Form } from '@/shared/ui/form'
 import { LoaderButton } from '@/shared/ui/loader-button'
-import { useAdmin, type AdminDetails } from '@/entities/administrator'
+import { isOwner, useAdmin, type AdminDetails } from '@/entities/administrator'
 import { RoleLimitFields } from '@/entities/admin-role'
 import { Pencil, Sliders, UserCog } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
@@ -15,6 +15,7 @@ import { useAdminModalSave } from '../model/use-admin-modal-save'
 import { AdminModalFields, useAdminModalRoleOptions } from './admin-modal-fields'
 import { AdminModalPasskeys } from './admin-modal-passkeys'
 import { AdminNotificationsSection } from './admin-notifications-section'
+import { AdminSubscriptionDialog } from './admin-subscription-dialog'
 import { AdminProfileSection } from './admin-profile-section'
 
 function AdminPermissionOverrides({ form }: Pick<AdminModalProps, 'form'>) {
@@ -73,6 +74,8 @@ export default function AdminModal(props: AdminModalProps) {
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4" autoComplete="off">
             <div className="-mr-4 max-h-[75dvh] space-y-4 overflow-y-auto px-2 pr-4 sm:max-h-[70dvh]">
               <AdminModalFields form={form} editingAdmin={editingAdmin} roles={roles} />
+              {props.editingAdminId && (isOwner(admin) || admin?.id === props.editingAdminId) &&
+                <AdminSubscriptionDialog adminId={props.editingAdminId} username={form.getValues('username')} compact />}
               <Accordion type="single" collapsible value={openSection} className="!mt-0 flex w-full flex-col gap-y-3"
                 onValueChange={value => setOpenSection(prev => prev === value ? undefined : value)}>
                 {passkeys.canManagePasskeys && <AdminModalPasskeys model={passkeys} />}

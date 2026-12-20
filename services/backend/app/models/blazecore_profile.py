@@ -1,38 +1,11 @@
-"""Operator profile editor request and checked native profile receipts."""
+"""Checked native profile receipts."""
 
-from typing import Annotated, Literal
+from typing import Literal
 
-from pydantic import UUID4, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import UUID4, BaseModel, ConfigDict, Field, model_validator
 
 from app.blazecore_control.domain.release import BLAZE_MAX_GENERATION
-from app.blazecore_profile.domain import PROFILE_ERRORS, valid_host
-
-Port = Annotated[int, Field(strict=True, ge=1024, le=65535)]
-
-
-class BlazeProfileInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    expected_generation: int = Field(strict=True, ge=1, le=BLAZE_MAX_GENERATION)
-    expected_revision: int = Field(strict=True, ge=0, le=BLAZE_MAX_GENERATION)
-    host: str | None = Field(default=None, max_length=253)
-    preset_id: UUID4 | None = None
-    ports: dict[Literal["vless", "vmess", "trojan"], Port] = Field(default_factory=dict, max_length=3)
-
-    @field_validator("host")
-    @classmethod
-    def dns_host(cls, value):
-        if value is not None and not valid_host(value):
-            raise ValueError("A lowercase DNS hostname is required")
-        return value
-
-    @model_validator(mode="after")
-    def endpoint_shape(self):
-        if self.ports:
-            if self.host is None or self.preset_id is None or len(set(self.ports.values())) != len(self.ports):
-                raise ValueError("Enabled endpoints require a TLS preset, hostname and distinct ports")
-        elif self.host is not None or self.preset_id is not None:
-            raise ValueError("Disabled profile must omit hostname and TLS preset")
-        return self
+from app.blazecore_profile.domain import PROFILE_ERRORS
 
 
 class BlazeProfileResult(BaseModel):

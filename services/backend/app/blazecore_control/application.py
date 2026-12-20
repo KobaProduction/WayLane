@@ -3,7 +3,6 @@
 from .domain import (
     DesiredChange,
     InvalidSelection,
-    ProfileChange,
     StateConflict,
     authorize_desired,
     desired_view,
@@ -35,26 +34,6 @@ class BlazeControl:
 
     async def get_profile(self, node: str):
         return await self.state.public_profile(node)
-
-    async def change_profile(self, command: ProfileChange):
-        if not await self.state.lock_running(command.node, command.generation):
-            raise StateConflict("Running Stable BlazeCore required")
-        if not await self.state.supports_profiles(command.node):
-            raise StateConflict("Node must support BlazeCore profile reload")
-        previous = await self.state.lock_profile(command.node)
-        revision = previous["revision"] if previous else 0
-        if revision != command.expected_revision or revision >= self.maximum:
-            raise StateConflict("Reload current profile revision")
-        await self.state.reject_queued(command.node, command.generation)
-        if self.state.has_document(previous):
-            raise StateConflict("A document profile requires a checked configuration operation")
-        if set(command.ports.values()).intersection(self.state.native_ports(previous)):
-            raise InvalidSelection("TLS ports collide with the native configuration")
-        cert = await self.state.certificate_revision(command.preset_id, command.host) if command.ports else None
-        await self.state.write_profile(command, revision + 1, cert, exists=bool(previous))
-        await self.state.invalidate_billing(command.node)
-        await self.state.commit()
-        return {"generation": command.generation, "revision": revision + 1, "status": "pending"}
 
     async def get_access(self, node: str):
         row = await self.state.group(node)

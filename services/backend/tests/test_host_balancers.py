@@ -30,12 +30,6 @@ def make_inbound(remark: str, address: str) -> SubscriptionInboundData:
     )
 
 
-TEMPLATE = {
-    "outbounds": [{"tag": "DIRECT", "protocol": "freedom"}],
-    "routing": {"rules": [{"type": "field", "domain": ["domain:internal.example"], "outboundTag": "DIRECT"}]},
-}
-
-
 @pytest.mark.parametrize("strategy,observer", [
     ("roundRobin", None),
     ("random", None),
@@ -43,7 +37,7 @@ TEMPLATE = {
     ("leastLoad", "burstObservatory"),
 ])
 def test_xray_balancer_routing_and_observatory(strategy, observer):
-    config = XrayConfiguration(xray_template_content=json.dumps(TEMPLATE))
+    config = XrayConfiguration()
     group_members = [
         ("one.example", make_inbound("One", "one.example"), {"id": "00000000-0000-0000-0000-000000000001"}),
         ("two.example", make_inbound("Two", "two.example"), {"id": "00000000-0000-0000-0000-000000000002"}),
@@ -66,7 +60,6 @@ def test_xray_balancer_routing_and_observatory(strategy, observer):
         "tag": "wlb-42", "selector": ["wlb-42-member-"], "strategy": {"type": strategy},
     }]
     assert document["routing"]["rules"][-1]["balancerTag"] == "wlb-42"
-    assert document["routing"]["rules"][0]["outboundTag"] == "DIRECT"
     assert (observer in document) if observer else ("observatory" not in document and "burstObservatory" not in document)
     if observer == "observatory":
         assert document[observer]["probeInterval"] == "90s"
@@ -120,9 +113,9 @@ def test_xray_subscriptions_include_authorized_balancer_and_hide_individual_host
                 probe_interval=60, hide_members=True, is_disabled=False,
             ))
             await session.commit()
-        conf = XrayConfiguration(xray_template_content=json.dumps(TEMPLATE))
+        conf = XrayConfiguration()
         rendered = await share.process_inbounds_and_tags(
-            user, {}, conf, {}, custom_variables=None, read_balancers=read_active_balancers, read_hosts=read_hosts,
+            user, {}, conf, custom_variables=None, read_balancers=read_active_balancers, read_hosts=read_hosts,
         )
         entries = json.loads(rendered)
         assert len(entries) == 1
@@ -130,8 +123,8 @@ def test_xray_subscriptions_include_authorized_balancer_and_hide_individual_host
         assert len([o for o in entries[0]["outbounds"] if o["tag"].startswith("wlb-1-member-")]) == 2
         # No group if fewer than two members are authorized by the user.
         user.inbounds = []
-        conf2 = XrayConfiguration(xray_template_content=json.dumps(TEMPLATE))
-        assert json.loads(await share.process_inbounds_and_tags(user, {}, conf2, {}, read_balancers=read_active_balancers, read_hosts=read_hosts)) == []
+        conf2 = XrayConfiguration()
+        assert json.loads(await share.process_inbounds_and_tags(user, {}, conf2, read_balancers=read_active_balancers, read_hosts=read_hosts)) == []
         await db.dispose()
 
     monkeypatch.setattr("app.db.GetDB", test_db)
@@ -190,15 +183,16 @@ def test_balancer_crud_and_member_existence_validation(tmp_path):
     asyncio.run(exercise())
 
 
-def test_xray_balancer_routes_before_template_catchall_but_after_specific_rules():
-    template = {
+def test_xray_balancer_routes_before_catchall_but_after_specific_rules(monkeypatch):
+    defaults = {
         "outbounds": [{"tag": "DIRECT", "protocol": "freedom"}],
         "routing": {"rules": [
             {"type": "field", "domain": ["domain:internal.example"], "outboundTag": "DIRECT"},
             {"type": "field", "network": "tcp,udp", "outboundTag": "DIRECT"},
         ]},
     }
-    config = XrayConfiguration(xray_template_content=json.dumps(template))
+    monkeypatch.setattr("app.subscription.adapters.renderers.xray.XRAY_DEFAULTS", defaults)
+    config = XrayConfiguration()
     members = [
         ("one.example", make_inbound("One", "one.example"), {"id": "00000000-0000-0000-0000-000000000001"}),
         ("two.example", make_inbound("Two", "two.example"), {"id": "00000000-0000-0000-0000-000000000002"}),
@@ -250,8 +244,8 @@ def test_xray_balancer_does_not_hide_members_when_it_cannot_build(monkeypatch, t
                 probe_interval=60, hide_members=True, is_disabled=False,
             ))
             await session.commit()
-        conf = XrayConfiguration(xray_template_content=json.dumps(TEMPLATE))
-        result = json.loads(await share.process_inbounds_and_tags(user, {}, conf, {}, read_balancers=read_active_balancers, read_hosts=read_hosts))
+        conf = XrayConfiguration()
+        result = json.loads(await share.process_inbounds_and_tags(user, {}, conf, read_balancers=read_active_balancers, read_hosts=read_hosts))
         assert len(result) == 1
         assert result[0]["remarks"] == "Two"
         await db.dispose()
@@ -260,7 +254,7 @@ def test_xray_balancer_does_not_hide_members_when_it_cannot_build(monkeypatch, t
 
 
 def test_balancer_fragment_dialers_have_unique_tags():
-    conf = XrayConfiguration(xray_template_content=json.dumps(TEMPLATE))
+    conf = XrayConfiguration()
     members = []
     for i in range(2):
         inbound = make_inbound("Fragment " + str(i), "host" + str(i) + ".example")

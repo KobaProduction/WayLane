@@ -24,8 +24,8 @@ from app.host_catalog.domain import (
     HostMissing,
     HostOrderConflict,
     HostStillReferenced,
-    HostTemplateMissing,
 )
+from app.host_rendering.adapters.inbounds import host_inbounds
 from app.models.admin import AdminDetails
 from app.models.host import BaseHost, BulkHostsActionResponse, BulkHostSelection, CreateHost, RemoveHostsResponse
 from app.utils import responses
@@ -47,8 +47,6 @@ async def _host_request(db: AsyncSession):
     except HostOrderConflict as exc:
         await db.rollback()
         raise HTTPException(409, "Host order changed; refresh the host catalog") from exc
-    except HostTemplateMissing as exc:
-        raise HTTPException(404, "Client template not found") from exc
     except EmptyHostSelection as exc:
         raise HTTPException(400, "Host selection cannot be empty") from exc
     except (DownloadHostMissing, HostEditRejected, HostStillReferenced) as exc:
@@ -63,7 +61,11 @@ def _host_write_status(exc: DownloadHostMissing | HostEditRejected | HostStillRe
 
 
 def _host_editor(db: AsyncSession, admin: AdminDetails) -> tuple[HostEditing[HostInputSnapshot], RuntimeHostWrites]:
-    store = SqlHostEditing(db, require_runtime_inbounds)
+    async def validate(tags):
+        if tags:
+            await require_runtime_inbounds(tags, set(await host_inbounds(db)))
+
+    store = SqlHostEditing(db, validate)
     effects = RuntimeHostWrites(db, admin.username, store.row_for_effects)
     return HostEditing(store, effects), effects
 

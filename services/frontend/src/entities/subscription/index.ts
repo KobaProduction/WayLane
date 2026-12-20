@@ -1,6 +1,7 @@
 export { builtInVariableKeys, customVariablesSchema, normalizeCustomVariablesForPayload } from './model/custom-variables'
-export { subscriptionStatusKey, type CommercialEntitlement, type Subscription } from './model/subscription'
+export { subscriptionState, subscriptionStatusKey, type CommercialEntitlement, type Subscription } from './model/subscription'
 export { VariablesPopover, VariablesList, CustomVariablesPopover } from './ui/variables-popover'
 export { normalizeCustomVariableKey, previewVariableValue, type CustomVariableDefinition } from './model/variable-preview'
+export { SubscriptionStatusBadge } from './ui/subscription-status-badge'
 export { UsageSliderCompact } from './ui/usage-slider-compact'
 export { listSubscriptions, readSubscription, SUBSCRIPTION_QUERY_KEY } from './api/read'

@@ -511,6 +511,17 @@ func (d *blazeCoreDriver) applyDocumentProfile(ctx context.Context, message *con
 	if err != nil {
 		return blazeProfileFailure(p.Revision, "invalid_profile")
 	}
+	activePath := filepath.Join(configDir, "config.json")
+	previous, err := readBlazePrivateFile(activePath, 192000)
+	if err != nil {
+		return blazeProfileFailure(p.Revision, "profile_unavailable")
+	}
+	files, err := prepareBlazeTLS(configDir, p.Revision, previous, candidate)
+	if err != nil {
+		return blazeProfileFailure(p.Revision, "invalid_profile")
+	}
+	defer files.discard()
+	candidate = files.document
 	digest := sha256.Sum256(candidate)
 	hash := hex.EncodeToString(digest[:])
 	j, err := readBlazeProfileJournal(base)
@@ -520,15 +531,10 @@ func (d *blazeCoreDriver) applyDocumentProfile(ctx context.Context, message *con
 	if p.Revision < j.Revision {
 		return blazeProfileFailure(p.Revision, "stale_profile")
 	}
-	if p.Revision == j.Revision && j.Hash != hash {
+	if p.Revision == j.Revision && (j.Hash != hash || len(files.changes) != 0) {
 		return blazeProfileFailure(p.Revision, "profile_conflict")
 	}
 	current, err := m.Runtime(ctx)
-	if err != nil {
-		return blazeProfileFailure(p.Revision, "profile_unavailable")
-	}
-	activePath := filepath.Join(configDir, "config.json")
-	previous, err := readBlazePrivateFile(activePath, 192000)
 	if err != nil {
 		return blazeProfileFailure(p.Revision, "profile_unavailable")
 	}
@@ -571,7 +577,7 @@ func (d *blazeCoreDriver) applyDocumentProfile(ctx context.Context, message *con
 		return blazeProfileSuccess(p.Revision, current)
 	}
 	check := message.Operation == "check"
-	if !blazeUUID.MatchString(p.OperationID) || (!check && p.ExpectedMode != "swap" && p.ExpectedMode != "unchanged") {
+	if !blazeUUID.MatchString(p.OperationID) || (!check && p.ExpectedMode != "swap" && p.ExpectedMode != "patch" && p.ExpectedMode != "unchanged") {
 		return blazeProfileFailure(p.Revision, "invalid_profile")
 	}
 	if check && !p.AllowSwap {
@@ -583,7 +589,7 @@ func (d *blazeCoreDriver) applyDocumentProfile(ctx context.Context, message *con
 	// The driver may understand the wire format even when the running Core
 	// uses a legacy config. Require the authenticated candidate dry-run before
 	// staging a document or claiming that it can be changed without restart.
-	swap, err := m.prepareSwap(ctx, current, candidate)
+	swap, err := m.prepareSwap(ctx, current, files.preview)
 	if err != nil {
 		return blazeProfileFailure(p.Revision, blazeSwapFailure(err))
 	}
@@ -599,6 +605,9 @@ func (d *blazeCoreDriver) applyDocumentProfile(ctx context.Context, message *con
 			return blazeProfileFailure(p.Revision, "profile_uncertain")
 		}
 		if current.Epoch == j.Epoch {
+			if len(files.changes) != 0 {
+				return files.applyPatch(ctx, engine, state, m, base, current, j, p, check)
+			}
 			if bytes.Equal(previous, candidate) {
 				if check {
 					return blazePlanReceipt(current, "unchanged", previous, candidate)
@@ -613,6 +622,9 @@ func (d *blazeCoreDriver) applyDocumentProfile(ctx context.Context, message *con
 				return blazeProfileSuccess(p.Revision, current)
 			}
 		}
+	}
+	if len(files.changes) != 0 {
+		return blazeProfileFailure(p.Revision, "stale_profile")
 	}
 	staged := filepath.Join(configDir, "candidate.json")
 	if writeBlazePrivate(staged, candidate) != nil {
@@ -643,6 +655,9 @@ func (d *blazeCoreDriver) applyDocumentProfile(ctx context.Context, message *con
 	if writeBlazePrivate(filepath.Join(base, "previous.json"), previous) != nil || saveBlazeProfileJournal(base, j) != nil {
 		return blazeProfileFailure(p.Revision, "profile_unavailable")
 	}
+	// The runtime may have consumed the new files even if its reply is lost.
+	stagedFiles := files.staged
+	files.staged = nil
 	applied, applyErr := m.swap(ctx, swap)
 	if applyErr == nil {
 		j.ConfirmedGeneration = applied
@@ -669,6 +684,7 @@ func (d *blazeCoreDriver) applyDocumentProfile(ctx context.Context, message *con
 	code := "profile_uncertain"
 	if (errors.Is(applyErr, errBlazeRejected) || errors.Is(applyErr, errBlazeConflict)) &&
 		observeErr == nil && observed.Epoch == current.Epoch && *observed.Generation == *current.Generation {
+		files.staged = stagedFiles
 		code = blazeSwapFailure(applyErr)
 	} else if errors.Is(applyErr, errBlazeRejected) && observeErr != nil {
 		code = "profile_recovery_required"

@@ -1,4 +1,3 @@
-import json
 from copy import deepcopy
 from random import choice
 
@@ -20,28 +19,13 @@ from app.models.subscription import (
 )
 
 from .base import BaseSubscription, dumps_compact
+from .defaults import XRAY_DEFAULTS
 
 
 class XrayConfiguration(BaseSubscription):
-    def __init__(
-        self,
-        xray_template_content: str | None = None,
-        user_agent_template_content: str | None = None,
-        grpc_user_agent_template_content: str | None = None,
-    ):
-        """Initialize an empty subscription builder from optional JSON templates.
-
-        The Xray template is the base for each added configuration. The user
-        agent templates provide lists for transports that select user agents.
-        Missing or empty template content uses empty defaults. Malformed JSON
-        in any template propagates as ``json.JSONDecodeError``.
-        """
-        super().__init__(
-            user_agent_template_content=user_agent_template_content,
-            grpc_user_agent_template_content=grpc_user_agent_template_content,
-        )
+    def __init__(self):
+        super().__init__()
         self.config = []
-        self.template = json.loads(xray_template_content) if xray_template_content else {}
 
         self.transport_handlers = self._registered_transports()
         self.protocol_handlers = self._registered_protocols()
@@ -62,11 +46,11 @@ class XrayConfiguration(BaseSubscription):
             "masque": self._build_masque, "wireguard": self._build_wireguard,
         }
 
-    def add_config(self, remarks, outbounds, template_content: str | None = None):
-        json_template = json.loads(template_content) if template_content is not None else self.template.copy()
-        json_template["remarks"] = remarks
-        json_template["outbounds"] = outbounds + json_template["outbounds"]
-        self.config.append(json_template)
+    def add_config(self, remarks, outbounds):
+        config = deepcopy(XRAY_DEFAULTS)
+        config["remarks"] = remarks
+        config["outbounds"] = outbounds + config["outbounds"]
+        self.config.append(config)
 
     def render(self):
         return dumps_compact(self.config)
@@ -77,7 +61,6 @@ class XrayConfiguration(BaseSubscription):
         address: str,
         inbound: SubscriptionInboundData,
         settings: dict,
-        template_content: str | None = None,
     ):
         """Add outbound using registry pattern"""
 
@@ -99,7 +82,7 @@ class XrayConfiguration(BaseSubscription):
         else:
             all_outbounds = [result]
 
-        self.add_config(remarks=remark, outbounds=all_outbounds, template_content=template_content)
+        self.add_config(remarks=remark, outbounds=all_outbounds)
 
     def add_balancer(
         self,
@@ -121,7 +104,7 @@ class XrayConfiguration(BaseSubscription):
         outbounds, eligible = self._balancer_members(members, tag, prefix)
         if eligible < 2:
             return False
-        config = deepcopy(self.template)
+        config = deepcopy(XRAY_DEFAULTS)
         config["remarks"] = name
         config["outbounds"] = outbounds + config.get("outbounds", [])
         self._route_balancer(config, tag, prefix, strategy)

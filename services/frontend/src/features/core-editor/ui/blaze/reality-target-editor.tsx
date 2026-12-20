@@ -131,7 +131,7 @@ function RealityTargetFields({ target, loading, publicKey, updateTarget, generat
             </div>
           </label>)}
         </div>}
-      <label className="block min-w-0 space-y-1.5 text-sm">
+      {!target.managed && <label className="block min-w-0 space-y-1.5 text-sm">
         <span>{tr('realityTargetVlessUuid')}</span>
         <div className="flex min-w-0 gap-2">
           <Input dir="ltr" maxLength={36} value={target.vlessUserId} disabled={loading}
@@ -144,7 +144,7 @@ function RealityTargetFields({ target, loading, publicKey, updateTarget, generat
               ...current, vlessUserId: crypto.randomUUID(),
             }))}>{tr('realityGenerate')}</Button>
         </div>
-      </label>
+      </label>}
       {target.vision !== undefined && <label className="flex min-w-0 items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm">
         <span>{tr('realityTargetVision')}</span>
         <Switch checked={target.vision} disabled={loading}

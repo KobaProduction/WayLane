@@ -53,6 +53,14 @@ no Node, core, or VPN interface is restarted. The optional protocol fields
 are absent for existing commands; the stable Agent is not involved and
 BlazeCore has no manual parity claim.
 
+Xray configurations with inline private keys or TLS preset references
+require `xray.private-tls.v1` on the current authenticated session. The
+Panel checks this before deployment, switch preparation, enable and
+subscription sync. Update Node before sending these configurations. Node
+extracts private material into protected files and stores file references
+in the runtime configuration and saved state. It rejects the retired
+detached `tls_certificates` field.
+
 An accepted Panel request is only queued. A matching Node result includes
 `core_id=xray/default`, the exact generation and `operation=sync_users`.
 Only a matching `running` result advances the applied generation, after

@@ -18,17 +18,17 @@ def port():
 async def test_create_checks_quota_before_insert_and_publishes_only_after_insert(port):
     assert await create_account(port) == "created"
     assert [call[0] for call in port.mock_calls] == [
-        "require_manual_access", "device_bounds", "check_role_limits", "prepare", "insert", "publish",
+        "device_bounds", "check_role_limits", "prepare", "insert", "publish",
     ]
     port.check_role_limits.assert_awaited_once_with(3)
 
 
 @pytest.mark.asyncio
-async def test_skip_role_limits_does_not_skip_device_bounds(port):
+async def test_invalid_device_bounds_prevent_creation(port):
     port.device_bounds.return_value = DeviceBounds(0, None, 5, False)
     with pytest.raises(DeviceBoundsViolation, match="cannot exceed 5"):
-        await create_account(port, skip_role_limits=True)
-    assert [call[0] for call in port.mock_calls] == ["device_bounds"]
+        await create_account(port)
+    assert [call[0] for call in port.mock_calls] == ["device_bounds", "check_role_limits"]
 
 
 @pytest.mark.asyncio

@@ -26,6 +26,16 @@ export const hasPermission = (admin: AdminDetails | null | undefined, resource: 
   return typeof value === 'object' && value !== null && value.scope != null
 }
 
+export function canCreateCoreDocument(admin: AdminDetails | null | undefined) {
+  return ['read', 'create', 'update'].every(action => hasPermission(admin, 'cores', action))
+}
+
+export function canReadNodeConnections(admin: AdminDetails | null | undefined) {
+  return hasPermission(admin, 'nodes', 'read') && hasPermission(admin, 'nodes', 'stats') &&
+    hasPermission(admin, 'nodes', 'logs') && hasPermission(admin, 'cores', 'read') &&
+    hasPermission(admin, 'subscriptions', 'read')
+}
+
 export const hasScopeAll = (admin: AdminDetails | null | undefined, resource: string, action: string) => {
   if (isOwner(admin)) return true
   if (!hasPermission(admin, resource, action)) return false
@@ -33,10 +43,13 @@ export const hasScopeAll = (admin: AdminDetails | null | undefined, resource: st
   return value === true || isScopeAllValue(value)
 }
 
+export function canBrowseSubscriptionOwners(viewer: AdminDetails | null | undefined) {
+  return hasScopeAll(viewer, 'subscriptions', 'read') && hasScopeAll(viewer, 'admins', 'read')
+}
+
 export function canPreviewAdminSubscriptions(viewer: AdminDetails | null | undefined, targetId: number | null | undefined) {
   if (!targetId || !Number.isSafeInteger(targetId) || targetId <= 0 || !hasPermission(viewer, 'subscriptions', 'read')) return false
-  return viewer?.id === targetId ||
-    (hasScopeAll(viewer, 'subscriptions', 'read') && hasScopeAll(viewer, 'admins', 'read'))
+  return viewer?.id === targetId || canBrowseSubscriptionOwners(viewer)
 }
 
 /**

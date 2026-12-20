@@ -12,8 +12,6 @@ test('migration preserves priority, matching and a reversible independent snapsh
         { pattern: '^Clash', target: 'clash' },
         { pattern: '^.*', target: 'links_base64', response_headers: { 'X-Mode': '1' } },
       ],
-      device_events: { webhook_enabled: false, webhook_url: null },
-      commercial_access_webhook: { enabled: false, webhook_url: null, timeout_seconds: 4, allow_private_network: false },
       response_policy: { rules: [], notices: { device_limit: { en: { title: 'Stop', lines: ['Full'] }, ru: { title: 'Лимит', lines: ['Мест нет'] } } } },
     },
   }

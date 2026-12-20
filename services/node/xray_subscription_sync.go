@@ -81,6 +81,10 @@ func (d *xrayCoreDriver) applySubscriptionSync(ctx context.Context, old xrayLoca
 	if result, done := xraySyncReplay(old, desired, digest); done {
 		return result, nil
 	}
+	desired.Config, err = privateXrayConfig(d.stateDir, desired.Config, verifyExistingXrayTLS)
+	if err != nil {
+		return xraySyncError(xraySyncNotLive), nil
+	}
 	return d.recordSubscriptionSync(ctx, old, desired, digest)
 }
 
@@ -221,27 +225,20 @@ func (d *xrayCoreDriver) syncRuntimeCandidate(configPath string, old xrayLocalSt
 	if err != nil || addrErr != nil || address != xrayControlSocket {
 		return nil, nil, "", errLiveRequiresRestart
 	}
-	previous, next, err := d.syncMaterializedPair(address, old, desired)
-	if err != nil || !sameJSON(active, previous) {
+	old.Config = installedXrayTLS(old.Config, active)
+	online, err := installedXrayPolicy(active, old.Config, address)
+	if err != nil || old.Status != "running" || old.ImageVersion != desired.ImageVersion || validXrayConfig(desired.Config) != nil {
 		return nil, nil, "", errLiveRequiresRestart
+	}
+	if _, err := xraySyncManagedDeltas(old.Config, desired.Config, desired.ManagedInboundTags); err != nil {
+		return nil, nil, "", err
+	}
+	next, err := materializeXrayControl(desired.Config, address, online)
+	if err != nil {
+		return nil, nil, "", err
 	}
 	deltas, err := xraySyncManagedDeltas(active, next, desired.ManagedInboundTags)
 	return next, deltas, xrayControlTarget(address), err
-}
-
-func (d *xrayCoreDriver) syncMaterializedPair(address string, old xrayLocalState, desired xrayDesired) (json.RawMessage, json.RawMessage, error) {
-	if old.Status != "running" || old.ImageVersion != desired.ImageVersion || validXrayConfig(desired.Config) != nil {
-		return nil, nil, errLiveRequiresRestart
-	}
-	if _, err := xraySyncManagedDeltas(old.Config, desired.Config, desired.ManagedInboundTags); err != nil {
-		return nil, nil, err
-	}
-	before, err := mapXrayTLS(d.stateDir, old.Generation, old.Config, desired.TLSCertificates, address, verifyExistingXrayTLS)
-	if err != nil {
-		return nil, nil, err
-	}
-	after, err := mapXrayTLS(d.stateDir, desired.Generation, desired.Config, desired.TLSCertificates, address, verifyExistingXrayTLS)
-	return before, after, err
 }
 
 func (d *xrayCoreDriver) runSubscriptionSync(ctx context.Context, old xrayLocalState, desired xrayDesired, barrier func() error) error {

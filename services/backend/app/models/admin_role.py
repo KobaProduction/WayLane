@@ -30,7 +30,7 @@ class _ResourcePermissions(BaseModel):
 
 class CRUDPermissions(_ResourcePermissions):
     """Standard create/read/read_simple/update/delete permissions.
-    Used directly by: groups, templates, client_templates, cores, admin_roles.
+    Used directly by: groups, cores, admin_roles.
     Also serves as base for resources with additional actions."""
 
     create: RoleActionValue | None = None
@@ -46,7 +46,6 @@ class SubscriptionsPermissions(CRUDPermissions):
     reset_usage: RoleActionValue | None = None
     revoke_sub: RoleActionValue | None = None
     set_owner: RoleActionValue | None = None
-    activate_next_plan: RoleActionValue | None = None
 
 
 class AdminsPermissions(CRUDPermissions):
@@ -102,14 +101,11 @@ class RoleLimits(BaseModel):
 
 class RoleFeatures(BaseModel):
     can_use_reset_strategy: bool = True
-    can_use_next_plan: bool = True
 
     model_config = ConfigDict(from_attributes=True)
 
 
 class RoleAccess(BaseModel):
-    require_template: bool = False
-    allowed_template_ids: list[int] | None = None
     allowed_group_ids: list[int] | None = None
 
     model_config = ConfigDict(from_attributes=True)
@@ -126,8 +122,6 @@ class RolePermissions(BaseModel):
     nodes: NodesPermissions | None = None
     groups: CRUDPermissions | None = None
     hosts: HostsPermissions | None = None
-    templates: CRUDPermissions | None = None
-    client_templates: CRUDPermissions | None = None
     cores: CRUDPermissions | None = None
     settings: SettingsPermissions | None = None
     system: SystemPermissions | None = None

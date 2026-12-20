@@ -75,13 +75,17 @@ class ObservedPeriod(ByteCounts):
     incomplete: bool
 
 
+type RankingDimension = Group
+type RankingInterval = Period
+
+
 class TrafficRanking(BaseModel):
     source: Literal["node_agent_xray_usage_hours"]
     granularity: Literal["observation_utc_hour"]
     direction_available: Literal[True]
     billing_authoritative: Literal[False]
-    group_by: Group
-    period: Period
+    group_by: RankingDimension
+    period: RankingInterval
     start: datetime | None
     end: datetime | None
     coverage_start: datetime | None

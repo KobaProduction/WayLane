@@ -50,7 +50,7 @@ func TestManagedXrayAlwaysEnablesUserCounters(t *testing.T) {
 	levels := policy["levels"].(map[string]any)
 	for _, id := range []string{"0", "2"} {
 		level := levels[id].(map[string]any)
-		if level["statsUserUplink"] != true || level["statsUserDownlink"] != true {
+		if level["statsUserUplink"] != true || level["statsUserDownlink"] != true || level["statsUserOnline"] != true {
 			t.Fatal("user counters missing for level", id)
 		}
 	}
@@ -122,5 +122,42 @@ func TestAgentTelemetryParser(t *testing.T) {
 	snap := collectNodeRuntimeMetrics(t.TempDir())
 	if snap.Scope != "agent-runtime" || snap.CPULogicalCount < 1 || snap.OS == "" {
 		t.Fatalf("invalid Agent runtime metrics %+v", snap)
+	}
+}
+
+func TestXrayUpgradePreservesLivePolicy(t *testing.T) {
+	dir := t.TempDir()
+	path, err := privateXrayFile(dir, "config.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := xrayLocalState{Status: "running", ImageVersion: "26.10.21", Config: syncFixture(syncClient(syncSubjectA))}
+	desired := xrayDesired{ImageVersion: old.ImageVersion, Config: syncFixture(syncClient(syncSubjectB)), ManagedInboundTags: []string{"leased"}}
+	active, err := injectXrayControlAPI(old.Config, xrayControlSocket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := strings.ReplaceAll(string(active), `"statsUserOnline":true,`, "")
+	if err := writePrivateFile(path, []byte(legacy)); err != nil {
+		t.Fatal(err)
+	}
+	driver := xrayCoreDriver{stateDir: dir}
+	next, changes, _, err := driver.syncRuntimeCandidate(path, old, desired)
+	if err != nil || len(changes) == 0 || strings.Contains(string(next), "statsUserOnline") {
+		t.Fatalf("legacy sync failed: %v", err)
+	}
+	restarted, err := xrayEnableCandidate(path, old.Config, desired)
+	if err != nil || !strings.Contains(string(restarted), "statsUserOnline") {
+		t.Fatalf("upgrade at start failed: %v", err)
+	}
+	withTLS := strings.Replace(legacy, `"tag":"leased"`, `"tag":"leased","streamSettings":{"security":"tls","tlsSettings":{"certificates":[{"certificateFile":"old.pem","keyFile":"old.key"}]}}`, 1)
+	if err := writePrivateFile(path, []byte(withTLS)); err != nil {
+		t.Fatal(err)
+	}
+	if live, err := liveXrayCandidate(path, desired.Config, xrayControlSocket); err != nil || !sameJSON(live, next) {
+		t.Fatalf("TLS reconfigure after upgrade failed: %v", err)
+	}
+	if _, _, _, err := driver.syncRuntimeCandidate(path, old, desired); err == nil {
+		t.Fatal("allowed user sync across unrelated inbound changes")
 	}
 }

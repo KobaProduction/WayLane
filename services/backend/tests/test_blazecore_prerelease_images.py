@@ -9,7 +9,7 @@ import httpx
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.blazecore_release_catalog.adapters import GitHubReleaseSource
+from app.blazecore_release_catalog.adapters import GitHubAttestation, GitHubReleaseSource
 from app.blazecore_release_catalog.application import Catalog
 from app.core_runtime.adapters import node_commands as runtime
 from app.routers import node_blazecore_catalog_http as routes
@@ -144,3 +144,22 @@ async def test_retained_nightly_uses_the_matching_workflow_and_oci_image_without
     assert entry.status == "selectable" and entry.digest == pin
     assert entry.release.source_sha == COMMIT
     verifier.verify.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_timeout_logs_cause_and_targeted_retry_does_not_cache_partial_evidence(monkeypatch, tmp_path, caplog):
+    catalog, verifier, pin = fixture(preview=False)
+    catalog.source.attestation = GitHubAttestation(str(tmp_path / "gh"))
+    failing = AsyncMock(side_effect=httpx.ReadTimeout("sensitive content"))
+    monkeypatch.setattr("app.blazecore_release_catalog.adapters._public_bundles", failing)
+    row, = (await catalog.read()).entries
+    assert row.image is None and row.pending_digest == pin
+    assert "v0.38" in caplog.text and "ReadTimeout" in caplog.text
+    assert "sensitive content" not in caplog.text
+    verifier.verify.return_value = True
+    catalog.source.attestation = verifier
+    checked, = (await catalog.recheck((row.release,))).entries
+    assert checked.digest == pin and checked.status == "selectable"
+    assert catalog.snapshot is None
+    assert (await catalog.read()).entries == (checked,)
+    assert verifier.verify.await_count == 2

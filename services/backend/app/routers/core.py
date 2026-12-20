@@ -2,9 +2,18 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, StrictBool
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from app.core_configs_catalog.adapters.archive import (
+    archive_allowed,
+    archived_document,
+    archived_page,
+    catalog_options,
+    change_archive,
+    set_host_visibility,
+)
 from app.core_configs_catalog.adapters.server_assignments import server_assignments
 from app.core_editor_history import application as history_service
 from app.core_editor_history.adapters import SQLRestoreTarget, SQLVersionHistory
@@ -12,6 +21,7 @@ from app.core_editor_history.domain import HistoryDocument, RestoreConflict, Rev
 from app.core_mutation.adapters.command import CoreOperation
 from app.db import AsyncSession, get_db
 from app.db.crud.core import get_unsupported_core_metadata
+from app.host_rendering.adapters.inbounds import configuration_host_counts
 from app.models.admin import AdminDetails
 from app.models.core import (
     ArchivedCoreMetadata,
@@ -139,6 +149,88 @@ async def get_cores_simple(
     return await core_operator.get_cores_simple(db=db, query=query)
 
 
+class CatalogArchiveChange(BaseModel):
+    archived: StrictBool
+
+
+@router.get("s/archive")
+async def list_archived_configs(
+    offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "read")),
+):
+    return await archived_page(db, offset, limit)
+
+
+@router.get("s/archive/{engine}/{identifier}/document", dependencies=[Depends(responses.prevent_credential_caching)])
+async def view_archived_config(
+    engine: Literal["xray", "blazecore"], identifier: str,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "read")),
+):
+    try:
+        document = await archived_document(db, engine, identifier)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(409, detail="unavailable") from exc
+    if document is None:
+        raise HTTPException(404, detail="missing")
+    return {"document": document}
+
+
+@router.get("s/options/{engine}/{identifier}")
+async def configuration_options(
+    engine: Literal["xray", "blazecore"], identifier: str,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "read")),
+):
+    options = await catalog_options(db, engine, identifier)
+    if options is None:
+        raise HTTPException(404, detail="missing")
+    return options
+
+
+@router.get("s/archive/{engine}/{identifier}")
+async def check_archive(
+    engine: Literal["xray", "blazecore"], identifier: str,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "read")),
+    __: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    allowed = await archive_allowed(db, engine, identifier)
+    if allowed is None:
+        raise HTTPException(409, detail="unavailable")
+    return {"allowed": allowed}
+
+
+class HostVisibilityChange(BaseModel):
+    show_in_hosts: StrictBool
+
+
+@router.put("s/host-visibility/{engine}/{identifier}")
+async def change_host_visibility(
+    engine: Literal["xray", "blazecore"], identifier: str, body: HostVisibilityChange,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "read")),
+    __: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    if not await set_host_visibility(db, engine, identifier, body.show_in_hosts):
+        raise HTTPException(409, detail="unavailable")
+    return {"show_in_hosts": body.show_in_hosts}
+
+
+@router.put("s/archive/{engine}/{identifier}")
+async def set_archive(
+    engine: Literal["xray", "blazecore"], identifier: str, body: CatalogArchiveChange,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("cores", "read")),
+    __: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    result = await change_archive(db, engine, identifier, body.archived)
+    if result != "ok":
+        raise HTTPException(404 if result == "missing" else 409, detail=result)
+    return {"archived": body.archived}
+
+
 @router.get("s/legacy", response_model=ArchivedCoresResponse)
 async def get_legacy_core_metadata(
     offset: int = Query(0, ge=0),
@@ -199,6 +291,15 @@ async def restore_editor_version(
     except (ValueError, IntegrityError) as exc:
         await db.rollback()
         raise HTTPException(409, "Revision incompatible with current configuration") from exc
+
+
+@router.get("s/host-counts")
+async def list_configuration_host_counts(
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("hosts", "read")),
+    __: AdminDetails = Depends(require_permission("cores", "read")),
+) -> dict[str, int]:
+    return await configuration_host_counts(db)
 
 
 @router.get("s/server-assignments")

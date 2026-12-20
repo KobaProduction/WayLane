@@ -181,6 +181,7 @@ async def test_progress_stream_is_scoped_and_never_relays_arbitrary_node_payload
     assert node not in bus._progress
 
 
+@pytest.mark.postgres
 @pytest.mark.asyncio
 @pytest.mark.parametrize("engine", ["xray", "blazecore"])
 async def test_postgres_install_recovery_after_missing_receipt(postgres_engine, engine):

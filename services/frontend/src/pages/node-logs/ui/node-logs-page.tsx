@@ -1,5 +1,5 @@
 import { NodeLogs } from '@/widgets/node-logs'
 
-export default function NodeLogsPage() {
-  return <NodeLogs />
+export default function NodeLogsPage({ connections = false }: { connections?: boolean }) {
+  return <NodeLogs connections={connections} />
 }

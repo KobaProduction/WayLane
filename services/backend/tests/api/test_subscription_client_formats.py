@@ -1,6 +1,5 @@
 import asyncio
 import io
-import json
 import zipfile
 from base64 import b64decode
 from copy import deepcopy
@@ -17,11 +16,9 @@ from app.settings import refresh_caches
 from tests.api import TestSession, client
 from tests.api.helpers import (
     auth_headers,
-    create_client_template,
     create_core,
     create_group,
     create_hosts_for_inbounds,
-    delete_client_template,
     delete_core,
     delete_group,
     unique_name,
@@ -431,171 +428,6 @@ def test_xray_subscription_includes_wireguard_outbound(access_token, core_sync_h
         _delete_renderable_subscription(access_token, subscription)
         delete_group(access_token, group["id"])
         client.delete(f"/api/host/{host_id}", headers=auth_headers(access_token))
-        delete_core(access_token, core["id"])
-
-
-def test_xray_subscription_uses_host_specific_template_override(access_token, core_sync_headers):
-    # Use a unique inbound tag so other tests' hosts can't affect config count.
-    unique_inbound = unique_name("xray_override_inbound")
-    core = create_core(
-        access_token,
-        config={
-            "log": {"loglevel": "info"},
-            "inbounds": [
-                {
-                    "tag": unique_inbound,
-                    "listen": "0.0.0.0",
-                    "port": 2087,
-                    "protocol": "vmess",
-                    "settings": {"clients": []},
-                    "streamSettings": {"network": "ws", "wsSettings": {"path": "/yourpath"}, "security": "none"},
-                }
-            ],
-            "outbounds": [{"protocol": "freedom", "tag": "DIRECT"}, {"protocol": "blackhole", "tag": "BLOCK"}],
-        },
-        fallbacks=[],
-    )
-    inbound = unique_inbound
-    override_template = create_client_template(
-        access_token,
-        name=unique_name("xray_host_override_template"),
-        template_type="xray_subscription",
-        content=json.dumps(
-            {
-                "log": {"loglevel": "warning"},
-                "inbounds": [{"tag": "placeholder", "protocol": "vmess", "settings": {"clients": []}}],
-                "outbounds": [{"tag": "template-marker", "protocol": "freedom", "settings": {}}],
-            }
-        ),
-    )
-
-    host_response = client.post(
-        "/api/host",
-        headers=auth_headers(access_token),
-        json={
-            "remark": "Override Host {SUBSCRIPTION_UUID}",
-            "address": ["198.51.100.50"],
-            "port": 443,
-            "sni": ["override-template.example.com"],
-            "inbound_tag": inbound,
-            "priority": 1,
-            "subscription_templates": {"xray": override_template["id"]},
-        },
-    )
-    assert host_response.status_code == status.HTTP_201_CREATED
-    host_id = host_response.json()["id"]
-
-    group = create_group(access_token, name=unique_name("xray_override_group"), inbound_tags=[inbound])
-    subscription = _create_renderable_subscription(access_token, core_sync_headers, group_ids=[group["id"]])
-
-    try:
-        response = client.get(subscription.url, headers={**subscription.request_headers, "User-Agent": "TestClient/xray"})
-        assert response.status_code == status.HTTP_200_OK
-
-        configs = response.json()
-        assert isinstance(configs, list)
-        assert len(configs) == 1
-
-        outbounds = configs[0]["outbounds"]
-        assert any(outbound["tag"] == "template-marker" for outbound in outbounds)
-    finally:
-        _delete_renderable_subscription(access_token, subscription)
-        delete_group(access_token, group["id"])
-        client.delete(f"/api/host/{host_id}", headers=auth_headers(access_token))
-        delete_client_template(access_token, override_template["id"])
-        delete_core(access_token, core["id"])
-
-
-def test_xray_subscription_template_override_isolated_per_host(access_token, core_sync_headers):
-    # Use a unique inbound tag so other tests' hosts can't affect config count.
-    unique_inbound = unique_name("xray_isolated_inbound")
-    core = create_core(
-        access_token,
-        config={
-            "log": {"loglevel": "info"},
-            "inbounds": [
-                {
-                    "tag": unique_inbound,
-                    "listen": "0.0.0.0",
-                    "port": 2087,
-                    "protocol": "vmess",
-                    "settings": {"clients": []},
-                    "streamSettings": {"network": "ws", "wsSettings": {"path": "/yourpath"}, "security": "none"},
-                }
-            ],
-            "outbounds": [{"protocol": "freedom", "tag": "DIRECT"}, {"protocol": "blackhole", "tag": "BLOCK"}],
-        },
-        fallbacks=[],
-    )
-    inbound = unique_inbound
-    override_template = create_client_template(
-        access_token,
-        name=unique_name("xray_host_isolated_template"),
-        template_type="xray_subscription",
-        content=json.dumps(
-            {
-                "log": {"loglevel": "warning"},
-                "inbounds": [{"tag": "placeholder", "protocol": "vmess", "settings": {"clients": []}}],
-                "outbounds": [{"tag": "template-marker", "protocol": "freedom", "settings": {}}],
-            }
-        ),
-    )
-
-    first_host_response = client.post(
-        "/api/host",
-        headers=auth_headers(access_token),
-        json={
-            "remark": "Host With Template {SUBSCRIPTION_UUID}",
-            "address": ["198.51.100.60"],
-            "port": 443,
-            "sni": ["host-template.example.com"],
-            "inbound_tag": inbound,
-            "priority": 1,
-            "subscription_templates": {"xray": override_template["id"]},
-        },
-    )
-    assert first_host_response.status_code == status.HTTP_201_CREATED
-    first_host_id = first_host_response.json()["id"]
-
-    second_host_response = client.post(
-        "/api/host",
-        headers=auth_headers(access_token),
-        json={
-            "remark": "Host Without Template {SUBSCRIPTION_UUID}",
-            "address": ["198.51.100.61"],
-            "port": 443,
-            "sni": ["host-default.example.com"],
-            "inbound_tag": inbound,
-            "priority": 2,
-        },
-    )
-    assert second_host_response.status_code == status.HTTP_201_CREATED
-    second_host_id = second_host_response.json()["id"]
-
-    group = create_group(access_token, name=unique_name("xray_isolated_group"), inbound_tags=[inbound])
-    subscription = _create_renderable_subscription(access_token, core_sync_headers, group_ids=[group["id"]])
-
-    try:
-        response = client.get(subscription.url, headers={**subscription.request_headers, "User-Agent": "TestClient/xray"})
-        assert response.status_code == status.HTTP_200_OK
-
-        configs = response.json()
-        assert isinstance(configs, list)
-        assert len(configs) == 2
-
-        marker_count = 0
-        for config in configs:
-            outbounds = config.get("outbounds", [])
-            if any(outbound.get("tag") == "template-marker" for outbound in outbounds):
-                marker_count += 1
-
-        assert marker_count == 1
-    finally:
-        _delete_renderable_subscription(access_token, subscription)
-        delete_group(access_token, group["id"])
-        client.delete(f"/api/host/{first_host_id}", headers=auth_headers(access_token))
-        client.delete(f"/api/host/{second_host_id}", headers=auth_headers(access_token))
-        delete_client_template(access_token, override_template["id"])
         delete_core(access_token, core["id"])
 
 

@@ -24,7 +24,9 @@ from app.db.models import (
     PasskeyChallenge,
     ReminderType,
     Subscription,
+    admin_subscription_settings,
 )
+from app.db.subscription_events import subscription_device_events
 from app.models.admin import (
     AdminCreate,
     AdminDetails,
@@ -245,6 +247,11 @@ def _apply_admin_profile(db_admin: Admin, modified_admin: AdminModify) -> None:
         db_admin.notification_enable = modified_admin.notification_enable.model_dump()
 
 
+async def _remove_subscription_integrations(db: AsyncSession, admin_ids: list[int]) -> None:
+    await db.execute(delete(admin_subscription_settings).where(admin_subscription_settings.c.admin_id.in_(admin_ids)))
+    await db.execute(delete(subscription_device_events).where(subscription_device_events.c.admin_id.in_(admin_ids)))
+
+
 async def remove_admin(db: AsyncSession, dbadmin: Admin) -> None:
     """
     Removes an admin from the database.
@@ -255,6 +262,7 @@ async def remove_admin(db: AsyncSession, dbadmin: Admin) -> None:
     """
     await db.execute(delete(APIKey).where(APIKey.admin_id == dbadmin.id))
     await db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.admin_id == dbadmin.id))
+    await _remove_subscription_integrations(db, [dbadmin.id])
     await db.delete(dbadmin)
     await db.commit()
 
@@ -372,6 +380,11 @@ def _admin_page_window(stmt, query: AdminSimpleListQuery | AdminListQuery):
     if query.limit is not None:
         stmt = stmt.limit(query.limit)
     return stmt
+
+
+async def directory_username(db: AsyncSession, admin_id: int, *, include_owner: bool) -> str | None:
+    filters = _admin_directory_filters([admin_id], None, None, include_owner)
+    return await db.scalar(select(Admin.username).where(*filters))
 
 
 async def get_admins_simple(
@@ -754,5 +767,6 @@ async def remove_admins(db: AsyncSession, admin_ids: list[int]) -> None:
     await db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.admin_id.in_(admin_ids)))
     await db.execute(delete(AdminNotificationReminder).where(AdminNotificationReminder.admin_id.in_(admin_ids)))
     await db.execute(delete(AdminUsageLogs).where(AdminUsageLogs.admin_id.in_(admin_ids)))
+    await _remove_subscription_integrations(db, admin_ids)
     await db.execute(delete(Admin).where(Admin.id.in_(admin_ids)))
     await db.commit()

@@ -192,3 +192,10 @@ test('an unchanged receipt proves the same runtime generation, never a different
   assert.equal(observeSubmission(operation, appliedReceipt, 1).plan.status, 'verifying')
   assert.equal(observeSubmission(operation, { ...noChange, epoch: 'different-epoch' }, 1).plan.status, 'verifying')
 })
+
+test('a live certificate patch must preserve the native runtime generation', () => {
+  const operation = previewReceipt(pending, { ...preview, mode: 'patch', sections: ['certificates'], disruptive: false })
+  const live = { ...appliedReceipt, native_generation: preview.native_generation }
+  assert.equal(observeSubmission(operation, live, 1).plan.status, 'applied')
+  assert.equal(observeSubmission(operation, appliedReceipt, 1).plan.status, 'verifying')
+})

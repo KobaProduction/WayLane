@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core_configs_catalog.adapters.xray_document import bind_document, shared_profile
+from app.core_configs_catalog.adapters.xray_protection import PROTECTED_FIELDS
 from app.core_preset_management.domain import CorePresetError
 from app.db.base import begin_immediate_if_sqlite
 from app.db.core_occupancy import core_slot_available, power_in_flight, switching
@@ -92,6 +93,12 @@ class SQLProfileGuard:
         self.read_saved, self.hydrate_saved = read_saved, hydrate_saved
 
     async def raw(self, node, config):
+        from app.tls_material.adapters.xray import certificate_ids
+
+        if PROTECTED_FIELDS in config:
+            raise InvalidConfiguration("Protected fields require a saved document")
+        if certificate_ids(config):
+            raise InvalidConfiguration("TLS presets require a saved Core configuration")
         tags = await managed_inbound_tags(self.db, node)
         try:
             validate_managed_inbound_baseline(config, tags)
@@ -126,10 +133,9 @@ class SQLAgentExchange:
         db: AsyncSession,
         *,
         hydrate_desired: Callable[[AsyncSession, str, dict], Awaitable[dict | None]],
-        read_certificates: Callable[[AsyncSession, str], Awaitable[list[dict]]],
     ):
         self.db = db
-        self.hydrate_desired, self.read_certificates = hydrate_desired, read_certificates
+        self.hydrate_desired = hydrate_desired
 
     async def desired(self, node):
         fields = node_agent_xray_desired.c
@@ -145,9 +151,6 @@ class SQLAgentExchange:
         return await self.hydrate_desired(self.db, node, {
             "config": desired.saved_config, "source_core_id": desired.source_core,
         })
-
-    async def certificates(self, node):
-        return await self.read_certificates(self.db, node)
 
     async def lock(self):
         await begin_immediate_if_sqlite(self.db)

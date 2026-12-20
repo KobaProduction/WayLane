@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db import Base, get_db
-from app.db.models import Admin, AdminRole, Group, ProxyHost, Subscription, SubscriptionStatus
+from app.db.models import Admin, AdminRole, Group, ProxyHost, Subscription, SubscriptionHWID, SubscriptionStatus
 from app.models.admin import AdminDetails
 from app.models.settings import HWIDSettings
 from app.routers import host, subscriptions
@@ -135,13 +135,46 @@ async def _assert_visible_owner_page(sessions, actor, other_id):
     scoped = await _owner_preview_request(sessions, reader, other_id)
     assert scoped.status_code == 200 and scoped.json()["total"] == 1
     assert scoped.json()["owner_scope_id"] == other_id
+    assert scoped.json()["owner_scope_name"] == "qa-other"
     row, = scoped.json()["items"]
+    assert "owner" not in row
     assert row["uuid"] == str(OUTSIDE) and "admin_id" not in row and "owner_id" not in row
     empty = await _owner_preview_request(sessions, reader, other_id + 1_000)
     assert empty.status_code == 200 and empty.json()["items"] == []
     assert empty.json()["owner_scope_id"] == other_id + 1_000
     invalid = await _owner_preview_request(sessions, reader, 0)
     assert invalid.status_code == 422
+
+
+async def _assert_owner_column(sessions, actor, other_id):
+    for allowed in (False, True):
+        reader = _owner_reader(actor, subscription_scope=2, read_admins=allowed)
+        async with AsyncClient(transport=ASGITransport(app=_app(sessions, reader)), base_url="http://synthetic") as client:
+            response = await client.get("/api/subscriptions")
+        assert response.status_code == 200
+        items = response.json()["items"]
+        if allowed:
+            other = next(row for row in items if row["uuid"] == str(OUTSIDE))
+            assert other["owner"] == {"id": other_id, "username": "qa-other"}
+        else:
+            assert all("owner" not in row for row in items)
+
+
+async def _assert_hidden_panel_owner(sessions, actor, other_id):
+    async with sessions() as db:
+        other = await db.get(Admin, other_id)
+        other.role = AdminRole(name="hidden-owner", is_owner=True)
+        await db.commit()
+    reader = _owner_reader(actor, subscription_scope=2, read_admins=True)
+    async with AsyncClient(transport=ASGITransport(app=_app(sessions, reader)), base_url="http://synthetic") as client:
+        page = (await client.get("/api/subscriptions")).json()
+        row = next(item for item in page["items"] if item["uuid"] == str(OUTSIDE))
+        assert "owner" not in row
+    scoped = await _owner_preview_request(sessions, reader, other_id)
+    assert scoped.json()["total"] == 0 and "owner_scope_name" not in scoped.json()
+    reader.role.is_owner = True
+    visible = await _owner_preview_request(sessions, reader, other_id)
+    assert visible.json()["owner_scope_name"] == "qa-other"
 
 
 async def _owner_preview(engine, monkeypatch):
@@ -153,6 +186,41 @@ async def _owner_preview(engine, monkeypatch):
         other_id = await db.scalar(select(Admin.id).where(Admin.username == "qa-other"))
     await _assert_owner_scope(sessions, actor, other_id)
     await _assert_visible_owner_page(sessions, actor, other_id)
+    await _assert_owner_column(sessions, actor, other_id)
+    await _assert_hidden_panel_owner(sessions, actor, other_id)
+
+
+async def _detail_limits(engine, monkeypatch):
+    await _create_all(engine)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    actor, _, _ = await _seed(sessions)
+    policy = HWIDSettings(enabled=True, fallback_limit=5)
+    monkeypatch.setattr(subscriptions, "hwid_settings", AsyncMock(return_value=policy))
+    async with sessions() as db:
+        db.add(SubscriptionHWID(subscription_uuid=VISIBLE[0], hwid="test-device"))
+        row = await db.scalar(select(Subscription).where(Subscription.uuid == VISIBLE[1]))
+        row.hwid_limit = 3
+        await db.commit()
+    async with AsyncClient(transport=ASGITransport(app=_app(sessions, actor)), base_url="http://synthetic") as client:
+        hidden = await client.get(f"/api/subscriptions/{VISIBLE[0]}")
+        assert hidden.json()["device_count"] is None
+        assert (await client.get(f"/api/subscriptions/{OUTSIDE}")).status_code == 404
+    await _assert_device_limits(sessions, actor, policy)
+
+
+async def _assert_device_limits(sessions, actor, policy):
+    reader = AdminDetails(id=actor.id, username=actor.username, role={
+        "id": actor.role.id, "permissions": {"subscriptions": {"read": True}, "hwids": {"read": True}},
+    })
+    async with AsyncClient(transport=ASGITransport(app=_app(sessions, reader)), base_url="http://synthetic") as client:
+        inherited = (await client.get(f"/api/subscriptions/{VISIBLE[0]}")).json()
+        assert inherited["device_count"] == 1 and inherited["effective_device_limit"] == 5
+        own = (await client.get(f"/api/subscriptions/{VISIBLE[1]}")).json()
+        assert own["device_count"] == 0 and own["effective_device_limit"] == 3
+        assert own["inherited_device_tracking"] and own["inherited_device_limit"] == 5
+        policy.enabled = False
+        disabled = (await client.get(f"/api/subscriptions/{VISIBLE[0]}")).json()
+        assert not disabled["inherited_device_tracking"] and disabled["device_count"] is None
 
 
 async def _host_order(engine, monkeypatch):
@@ -183,7 +251,7 @@ async def _host_order(engine, monkeypatch):
             assert [row.id for row in rows] == [a.id]
 
 
-@pytest.mark.parametrize("scenario", [_catalog, _host_order, _owner_preview])
+@pytest.mark.parametrize("scenario", [_catalog, _host_order, _owner_preview, _detail_limits])
 async def test_catalog_workflows_sqlite(tmp_path, monkeypatch, scenario):
     engine = create_async_engine("sqlite+aiosqlite:///" + str(tmp_path / "catalog-test.db"))
     try:
@@ -193,6 +261,6 @@ async def test_catalog_workflows_sqlite(tmp_path, monkeypatch, scenario):
 
 
 @pytest.mark.postgres
-@pytest.mark.parametrize("scenario", [_catalog, _host_order, _owner_preview])
+@pytest.mark.parametrize("scenario", [_catalog, _host_order, _owner_preview, _detail_limits])
 async def test_catalog_workflows_postgres(postgres_engine, monkeypatch, scenario):
     await scenario(postgres_engine, monkeypatch)

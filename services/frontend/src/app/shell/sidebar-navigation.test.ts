@@ -19,8 +19,13 @@ test('infrastructure, settings policy and subscription permissions remain indepe
   assert.deepEqual(links(operator, 'subscriptions'), ['/subscriptions/access'])
   assert.deepEqual(links(operator, 'settings.title'), ['/settings/theme'])
   const catalog = member({ cores: { read: true }, settings: { read_general: true, update: true } })
-  assert.deepEqual(links(catalog, 'nodes.infrastructure.title'), ['/core-configurations', '/nodes/presets', '/tls-presets'])
+  assert.deepEqual(links(catalog, 'nodes.infrastructure.title'), ['/core-configurations'])
   assert.deepEqual(links(catalog, 'settings.title'), ['/settings/general', '/settings/theme'])
+})
+
+test('TLS settings follow certificate management access, independent of general settings', () => {
+  assert.deepEqual(links(member({ cores: { read: true, update: true } }), 'settings.title'), ['/settings/tls', '/settings/theme'])
+  assert.ok(!links(member({ settings: { read: true, update: true } }), 'settings.title')?.includes('/settings/tls'))
 })
 
 test('host and group catalogs live under subscriptions without granting access to the subscription list', () => {
@@ -28,21 +33,25 @@ test('host and group catalogs live under subscriptions without granting access t
   assert.deepEqual(links(directory, 'subscriptions'), ['/subscriptions/groups', '/subscriptions/hosts'])
 })
 
-test('subscription statistics is owner-only; operational nodes and telemetry keep separate grants and symbols', () => {
+test('operators open core logs inside nodes and only owners see subscription statistics', () => {
   const technical = member({ nodes: { read: true, logs: true, stats: true } })
   const menu = sidebarNavigation(technical).navMain
   assert.deepEqual(menu.find(item => item.url === '/statistics')?.items?.map(item => item.url), ['/statistics/node-status'])
   const infrastructure = menu.find(item => item.title === 'nodes.infrastructure.title')?.items ?? []
   const nodes = infrastructure.find(item => item.url === '/nodes')
-  const logs = infrastructure.find(item => item.url === '/nodes/logs')
   assert.equal(nodes?.title, 'nodes.directoryTitle')
-  assert.equal(logs?.title, 'nodes.logs.title')
-  assert.deepEqual(infrastructure.slice(0, 2).map(item => item.url), ['/nodes', '/nodes/logs'])
-  assert.notEqual(nodes?.icon, logs?.icon)
+  assert.ok(nodes?.matchPaths?.includes('/nodes/logs'))
+  assert.ok(!infrastructure.some(item => item.url === '/nodes/logs' || item.title === 'nodes.logs.title'))
   const owner = { ...technical, role: { ...technical.role, is_owner: true } } as AdminDetails
   assert.equal(sidebarNavigation(owner).navMain.find(item => item.url === '/statistics')?.items?.length, 5)
   assert.ok(links(owner, 'settings.title')?.includes('/settings/archive'))
   assert.ok(!links(technical, 'settings.title')?.includes('/settings/archive'))
+})
+
+test('logs-only operators enter through Nodes without a directory grant', () => {
+  const admin = member({ nodes: { logs: true } })
+  const items = sidebarNavigation(admin).navMain.find(item => item.title === 'nodes.infrastructure.title')?.items
+  assert.deepEqual(items?.map(item => [item.title, item.url]), [['nodes.directoryTitle', '/nodes/logs']])
 })
 
 test('every operator gets one localized source link; community access is unchanged', () => {

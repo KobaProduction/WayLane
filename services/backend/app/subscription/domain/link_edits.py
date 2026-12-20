@@ -8,6 +8,7 @@ from uuid import UUID
 class LinkVersion:
     generation: int
     public_uuid: UUID
+    revision: int
 
 
 @dataclass(frozen=True)
@@ -26,9 +27,8 @@ class InvalidRetainedLink(Exception):
 
 
 def should_change_uuid(current: LinkVersion, draft: LinkEdit) -> bool:
-    if current.generation != draft.version.generation:
+    if current != draft.version:
         raise LinkRotated
-    changing = current.public_uuid != draft.version.public_uuid
-    if draft.retain_previous and (not changing or draft.has_explicit_alias):
+    if draft.retain_previous and draft.has_explicit_alias:
         raise InvalidRetainedLink
-    return changing
+    return draft.retain_previous

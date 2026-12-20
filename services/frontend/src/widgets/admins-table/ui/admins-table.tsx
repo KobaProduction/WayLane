@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { useGetAdmins, type AdminDetails, type AdministratorCounts } from '@/entities/administrator'
 import { DeleteAlertDialog, ResetUsersUsageConfirmationDialog, ToggleAdminStatusModal, useAdminBulkActions } from '@/features/admins'
@@ -5,7 +6,7 @@ import { DataTable } from './data-table'
 import { setupColumns } from './columns'
 import { Filters, PaginationControls } from './filters'
 import { useCallback, useEffect, useReducer, useState, useRef } from 'react'
-import { adminFiltersReducer, initialAdminFilters } from '../model/admin-filters'
+import { adminFiltersReducer, linkedAdminFilters } from '../model/admin-filters'
 import { getAdminsPerPageLimitSize, setAdminsPerPageLimitSize } from '@/shared/lib/dashboardPreferenceStorage'
 import { useAdmin } from '@/entities/administrator'
 import { BulkActionItem, BulkActionsBar } from '@/shared/ui/bulk-actions-bar'
@@ -59,13 +60,27 @@ function useAdminTablePermissions() {
   }
 }
 
+function useAdminSearch() {
+  const [params, setParams] = useSearchParams()
+  const [filters, dispatch] = useReducer(adminFiltersReducer, params, query => linkedAdminFilters(query, getAdminsPerPageLimitSize()))
+  const handleSearch = (username: string) => {
+    dispatch({ type: 'search', username })
+    if (!params.has('username')) return
+    const next = new URLSearchParams(params)
+    next.delete('username')
+    next.delete('admin')
+    setParams(next, { replace: true })
+  }
+  return { filters, dispatch, handleSearch }
+}
+
 function useAdminTablePaging() {
-  const [filters, dispatch] = useReducer(adminFiltersReducer, null, () => initialAdminFilters(getAdminsPerPageLimitSize()))
+  const { filters, dispatch, handleSearch } = useAdminSearch()
   const [isChangingPage, setIsChangingPage] = useState(false)
   const currentPage = Math.floor(filters.offset / filters.limit)
   return {
     filters, currentPage, isChangingPage, setIsChangingPage,
-    handleSearch: (username: string) => dispatch({ type: 'search', username }),
+    handleSearch,
     handleSort: (column: string, fromDropdown = false) => dispatch({ type: 'sort', column, fromDropdown }),
     handlePageChange: (page: number) => {
       if (page === currentPage || isChangingPage) return
@@ -209,6 +224,23 @@ function scopedAdminPaging(paging: ReturnType<typeof useAdminTablePaging>, clear
   }
 }
 
+function useLinkedAdmin(rows: AdminDetails[], edit: AdminsTableProps['onEdit'] | undefined) {
+  const [params, setParams] = useSearchParams()
+  const target = params.get('admin')
+  const username = params.get('username')
+  const opened = useRef<string | null>(null)
+  useEffect(() => {
+    if (!target || !edit || opened.current === target) return
+    const account = rows.find(row => String(row.id) === target && row.username === username)
+    if (!account) return
+    opened.current = target
+    edit(account)
+    const next = new URLSearchParams(params)
+    next.delete('admin')
+    setParams(next, { replace: true })
+  }, [target, username, rows, edit, params, setParams])
+}
+
 export default function AdminsTable(props: AdminsTableProps) {
   const { t } = useTranslation()
   const permissions = useAdminTablePermissions()
@@ -216,6 +248,7 @@ export default function AdminsTable(props: AdminsTableProps) {
   const data = useAdminTableData(paging, props.onTotalAdminsChange)
   const selection = useAdminSelection(data.admins, JSON.stringify(paging.filters), permissions.username)
   const row = useAdminRowActions(props, permissions)
+  useLinkedAdmin(data.admins, row.edit)
   const bulk = useAdminBulkToolbar(permissions, selection)
   const pageActions = scopedAdminPaging(paging, selection.clearSelection)
   const columns = setupColumns({

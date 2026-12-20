@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import os
 import re
 import shutil
@@ -36,6 +37,8 @@ from .domain import (
     Selection,
 )
 from .ports import ReleaseSourceUnavailable
+
+logger = logging.getLogger(__name__)
 
 _GITHUB = "https://api.github.com/repos/" + OFFICIAL_REPOSITORY
 _REGISTRY = "https://ghcr.io"
@@ -279,6 +282,26 @@ def _verified_subject(raw: bytes, digest: str, *, name: str = OFFICIAL_IMAGE) ->
                for record in results for subject in _verified_subjects(record))
 
 
+class _AttestationUnavailable(Exception):
+    """The verifier could not complete its check due to a temporary failure."""
+
+
+def _proof_failure(release: Release, reason: str, *, temporary: bool = False) -> bool:
+    logger.warning("BlazeCore %s attestation failed: %s", release.tag, reason)
+    if temporary:
+        raise _AttestationUnavailable(reason)
+    return False
+
+
+async def _measure_image(binary: str, source: str, manifest: _Manifest, bundles: bytes) -> bytes | None:
+    with TemporaryDirectory(prefix="waylane-blaze-proof-") as directory:
+        payload = Path(directory) / "index.json"
+        proof = Path(directory) / "provenance.jsonl"
+        payload.write_bytes(manifest.raw)
+        proof.write_bytes(bundles)
+        return await _verify_process(binary, source, payload, proof)
+
+
 class GitHubAttestation:
     """Verify public signed bundles locally with a fenced GitHub CLI invocation."""
 
@@ -288,20 +311,23 @@ class GitHubAttestation:
     async def verify(self, client: httpx.AsyncClient, release: Release, manifest: _Manifest) -> bool:
         path = os.environ.get("PATH") if os.name == "nt" else "/usr/local/bin:/usr/bin"
         binary = self.binary or shutil.which("gh.exe" if os.name == "nt" else "gh", path=path)
-        if not binary or release.source_sha is None or not SOURCE_SHA.fullmatch(release.source_sha):
-            return False
-        if not Path(binary).is_absolute() or not OCI_DIGEST.fullmatch(manifest.digest):
-            return False
+        if not binary or not Path(binary).is_absolute():
+            return _proof_failure(release, "GitHub CLI unavailable")
+        if not SOURCE_SHA.fullmatch(release.source_sha or "") or not OCI_DIGEST.fullmatch(manifest.digest):
+            return _proof_failure(release, "invalid source or manifest digest")
         try:
             bundles = await _public_bundles(client, manifest.digest)
-            with TemporaryDirectory(prefix="waylane-blaze-proof-") as directory:
-                payload, proof = Path(directory) / "index.json", Path(directory) / "provenance.jsonl"
-                payload.write_bytes(manifest.raw)
-                proof.write_bytes(bundles)
-                measured = await _verify_process(binary, release.source_sha, payload, proof)
-            return measured is not None and _verified_subject(measured, manifest.digest)
-        except (httpx.HTTPError, OSError, ValueError):
-            return False
+            measured = await _measure_image(binary, release.source_sha, manifest, bundles)
+            if measured is None:
+                return _proof_failure(release, "GitHub CLI rejected proof")
+            return _verified_subject(measured, manifest.digest) or _proof_failure(release, "subject or source mismatch")
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            return _proof_failure(release, f"GitHub HTTP {code}", temporary=code in {408, 429} or code >= 500)
+        except (httpx.TransportError, TimeoutError) as exc:
+            return _proof_failure(release, type(exc).__name__, temporary=True)
+        except (httpx.HTTPError, OSError, ValueError) as exc:
+            return _proof_failure(release, type(exc).__name__)
 
 
 async def _verify_process(
@@ -333,9 +359,11 @@ async def _wait_verifier(process: asyncio.subprocess.Process, *, timeout: int) -
         async with asyncio.timeout(timeout):
             assert process.stdout is not None
             output = await _read_proof_output(process.stdout)
-            return output if await process.wait() == 0 else None
-    except TimeoutError:
-        return None
+            code = await process.wait()
+            if code:
+                logger.warning("GitHub attestation verifier exited with code %d", code)
+                return None
+            return output
     finally:
         if process.returncode is None:
             try:
@@ -418,16 +446,16 @@ class GitHubReleaseSource:
         self.attestation = attestation
         self.transport = transport
 
-    async def entries(self) -> tuple[Entry, ...]:
+    async def entries(self, releases: tuple[Release, ...] | None = None) -> tuple[Entry, ...]:
         try:
             async with httpx.AsyncClient(
                 follow_redirects=False, trust_env=False, timeout=httpx.Timeout(4),
                 limits=httpx.Limits(max_connections=8), transport=self.transport,
                 headers={"User-Agent": "WayLane-BlazeCore-release-catalog", "Accept": "application/vnd.github+json"},
             ) as client:
-                releases = await _releases(client)
                 registry = await _registry(client, self.key)
-                releases = await _with_nightlies(registry, releases)
+                if releases is None:
+                    releases = await _with_nightlies(registry, await _releases(client))
                 entries = await asyncio.gather(*(self._entry(client, registry, release) for release in releases))
         except (httpx.HTTPError, ValueError) as exc:
             raise ReleaseSourceUnavailable("Official release metadata is unavailable") from exc
@@ -450,8 +478,11 @@ class GitHubReleaseSource:
             return Entry(release, "registry_unavailable", reason=_registry_reason(error))
         except ValueError:
             return Entry(release, "unverified", reason="image_metadata_unverified")
-        if release.channel == "stable" and not await self.attestation.verify(client, release, manifest):
-            return Entry(release, "unverified", reason="official_attestation_unverified")
+        try:
+            if release.channel == "stable" and not await self.attestation.verify(client, release, manifest):
+                return Entry(release, "unverified", reason="official_attestation_unverified")
+        except _AttestationUnavailable:
+            return Entry(release, "unverified", reason="official_attestation_unverified", pending_digest=manifest.digest)
         return Entry(release, "selectable", digest=manifest.digest)
 
 

@@ -22,7 +22,7 @@ from app.core_configs_catalog.adapters.scoped_grants import requires_scopes, sco
 from app.core_configs_catalog.adapters.server_assignments import server_assignments
 from app.core_configs_catalog.adapters.xray_document import annotate_compatibility
 from app.core_configs_catalog.domain import managed_xhttp_entry
-from app.core_configs_catalog.domain.portable import compile_xray
+from app.core_configs_catalog.domain.portable import project_xray
 from app.db.base import Base
 from app.db.core_occupancy import core_slot_available
 from app.db.models import (
@@ -102,17 +102,19 @@ def listeners():
 def test_portable_routes_are_preserved_or_rejected_whole():
     entries = listeners()
     entries[1]["rules"][0] = {"conditions": {"any_destination": True}, "action": "block"}
-    config = compile_xray(entries, limit=2)
+    config = project_xray(entries, limit=2).config
     assert [item["outboundTag"] for item in config["routing"]["rules"]] == ["direct", "block"]
     assert config["outbounds"][0]["protocol"] == "blackhole"
     assert all(rule["network"] == "tcp" for rule in config["routing"]["rules"])
     assert config["inbounds"][1]["streamSettings"]["xhttpSettings"]["path"] == "/blue"
     assert all(not inbound["settings"]["clients"] for inbound in config["inbounds"])
     with pytest.raises(ValueError):
-        compile_xray(entries, limit=1)
+        project_xray(entries, limit=1)
     entries[0]["rules"][0]["anti_dpi"] = True
-    with pytest.raises(ValueError):
-        compile_xray(entries, limit=2)
+    partial = project_xray(entries, limit=2)
+    assert partial.warnings == ({"code": "routing", "name": "red"},)
+    assert [item["tag"] for item in partial.config["inbounds"]] == ["blue"]
+    assert project_xray(entries[:1], limit=2).config is None
 
 
 async def document_inventory(db, record):
@@ -298,10 +300,12 @@ def test_editor_exposes_managed_inbounds_before_installation(tmp_path, monkeypat
                 invalid = {**body, "inbound_changes": [{**changes[0], "name": bad}]}
                 assert (await client.post(preview, json=invalid)).status_code == 422
             proposed = await client.post(preview, json=body)
-            assert proposed.status_code == 200 and proposed.json()["xray_compatible"]
+            assert proposed.status_code == 200 and proposed.json()["native_summary"]["listener_count"] == 2
+            assert {"xray_compatible", "xray_warnings"}.isdisjoint(proposed.json())
             created = await client.post(root + "/new/editor-document", json=body)
             assert created.status_code == 201
             path = root + "/" + created.json()["id"]
+            assert {"xray_compatible", "xray_warnings"}.isdisjoint((await client.get(path)).json())
             assert (await client.get(path + "?compatibility=true")).json()["xray_compatible"]
             catalog = (await client.get(root + "/catalog-page?compatibility=true")).json()
             assert catalog["items"][0]["xray_compatible"]

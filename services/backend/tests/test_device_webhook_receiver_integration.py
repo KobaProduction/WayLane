@@ -29,6 +29,7 @@ from app.db.crud.hwid import delete_subscription_hwid, register_subscription_hwi
 from app.db.models import Subscription
 from app.db.subscription_events import subscription_device_events
 from app.device_webhook_delivery.adapters import runtime as device_webhook
+from tests.support.owner_webhooks import webhook_owner
 
 
 def sign(body: bytes, secret: str, timestamp: str, event_id: str, event_type: str) -> dict:
@@ -49,10 +50,9 @@ async def test_real_receiver_validates_signed_device_lifecycle_and_retries(tmp_p
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     key = secrets.token_urlsafe(40)
-    monkeypatch.setenv("WAYLANE_DEVICE_WEBHOOK_SECRET", key)
     monkeypatch.setenv("WAYLANE_WEBHOOK_ALLOW_LOCAL_TEST", "1")
     receiver_script = Path(__file__).parent / "support" / "device_webhook_receiver.py"
-    env = {**os.environ, "WAYLANE_RECEIVER_FAIL_FIRST": "1"}
+    env = {**os.environ, "WAYLANE_RECEIVER_FAIL_FIRST": "1", "WAYLANE_DEVICE_WEBHOOK_SECRET": key}
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         str(receiver_script),
@@ -135,11 +135,9 @@ async def test_real_receiver_validates_signed_device_lifecycle_and_retries(tmp_p
             async with engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
             async with sessions() as db:
-                async def device_settings():
-                    return {"webhook_enabled": True, "webhook_url": base_url + "/webhook/devices"}
-                monkeypatch.setattr(device_webhook, "load_device_settings", device_settings)
                 subscription_uuid = uuid4()
-                db.add(Subscription(uuid=subscription_uuid))
+                admin_id = await webhook_owner(db, monkeypatch, base_url + "/webhook/devices", key)
+                db.add(Subscription(admin_id=admin_id, uuid=subscription_uuid))
                 await db.commit()
                 subscription_uuid = await db.scalar(select(Subscription.uuid).where(Subscription.uuid == subscription_uuid))
                 assert await register_subscription_hwid(db, subscription_uuid, "local-device-A", "Android", "14", "Phone")

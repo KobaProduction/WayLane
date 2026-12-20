@@ -1,6 +1,7 @@
 """Operator-owned BlazeCore document shape and runtime ownership rules."""
 
 import json
+import re
 from collections.abc import Callable
 from ipaddress import ip_address
 from typing import Any
@@ -180,10 +181,31 @@ def _register_socket(ip, port: int, kind: str, transport: str, sockets: set[tupl
         raise ValueError("Local proxy must use loopback")
 
 
+def managed_reality_leaf(entry: NativeEntry) -> dict | None:
+    """A single REALITY target maps to one VLESS host and one grant scope."""
+    protocol = entry.get("protocol")
+    if not isinstance(protocol, dict) or set(protocol) != {"type", "reality_targets"}:
+        return None
+    targets = protocol["reality_targets"]
+    if protocol["type"] != "tls" or not isinstance(targets, dict) or len(targets) != 1:
+        return None
+    target = next(iter(targets.values()))
+    leaf = target.get("protocol") if isinstance(target, dict) else None
+    if not isinstance(leaf, dict) or set(leaf) - {"type", "managed_users", "udp_enabled"}:
+        return None
+    if entry.get("transport", "tcp") != "tcp" or leaf.get("type") != "vless":
+        return None
+    return leaf if leaf.get("managed_users") is True else None
+
+
 def _check_document_listener_ownership(entry: NativeEntry, kind: str, protocol: dict) -> None:
     inner = protocol.get("protocol")
     owned = inner if (kind == "xhttp" and isinstance(inner, dict) and inner.get("type") == "vless"
                       and protocol.get("mode") == "packet-up") else None
+    if kind == "tls":
+        owned = managed_reality_leaf(entry)
+        if owned and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", entry["name"]):
+            raise ValueError("Invalid managed REALITY listener name")
     _check_owned_fields(entry, managed_leaf=owned)
 
 

@@ -3,7 +3,7 @@ from uuid import UUID
 
 import pytest
 
-from app.subscription.application.link_edits import rotate_link, update_links
+from app.subscription.application.link_edits import update_links
 from app.subscription.application.single_lifecycle import reissue_account, remove_account
 from app.subscription.domain.link_edits import InvalidRetainedLink, LinkEdit, LinkRotated, LinkVersion
 
@@ -15,19 +15,18 @@ NEW = UUID(int=2)
 def port():
     store = Mock()
     store.lock = AsyncMock()
-    store.version.return_value = LinkVersion(2, OLD)
+    store.version.return_value = LinkVersion(2, OLD, 1)
     store.update_alias = AsyncMock()
     store.persist_settings = AsyncMock()
-    store.commit_rotation = AsyncMock()
-    store.issue = AsyncMock()
     return store
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("draft", "error"), [
-    (LinkEdit(LinkVersion(1, NEW), False, False), LinkRotated),
-    (LinkEdit(LinkVersion(2, OLD), True, False), InvalidRetainedLink),
-    (LinkEdit(LinkVersion(2, NEW), True, True), InvalidRetainedLink),
+    (LinkEdit(LinkVersion(2, OLD, 2), False, True), LinkRotated),
+    (LinkEdit(LinkVersion(1, NEW, 1), False, False), LinkRotated),
+    (LinkEdit(LinkVersion(2, NEW, 1), True, False), LinkRotated),
+    (LinkEdit(LinkVersion(2, OLD, 1), True, True), InvalidRetainedLink),
 ])
 async def test_invalid_link_change_has_no_alias_or_persistence_effect(port, draft, error):
     with pytest.raises(error):
@@ -37,27 +36,20 @@ async def test_invalid_link_change_has_no_alias_or_persistence_effect(port, draf
 
 @pytest.mark.asyncio
 async def test_retain_previous_happens_before_identity_rotation(port):
-    draft = LinkEdit(LinkVersion(2, NEW), True, False)
+    draft = LinkEdit(LinkVersion(2, OLD, 1), True, False)
     assert await update_links(port, draft) is port.persist_settings.return_value
     assert [call[0] for call in port.mock_calls] == [
         "lock", "version", "update_alias", "change_public_uuid", "persist_settings",
     ]
     port.update_alias.assert_awaited_once_with(retain_previous=True)
-    port.change_public_uuid.assert_called_once_with(NEW)
+    port.change_public_uuid.assert_called_once()
+    assert port.change_public_uuid.call_args.args[0] != OLD
 
 
 @pytest.mark.asyncio
 async def test_alias_only_edit_keeps_current_public_generation(port):
-    await update_links(port, LinkEdit(LinkVersion(2, OLD), False, True))
+    await update_links(port, LinkEdit(LinkVersion(2, OLD, 1), False, True))
     port.change_public_uuid.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_explicit_rotate_clears_alias_commits_and_only_then_issues_link(port):
-    assert await rotate_link(port) is port.issue.return_value
-    assert [call[0] for call in port.mock_calls] == [
-        "lock", "clear_alias_and_advance", "commit_rotation", "issue",
-    ]
 
 
 @pytest.mark.asyncio

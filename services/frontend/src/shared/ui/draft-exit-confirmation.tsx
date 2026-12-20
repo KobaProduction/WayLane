@@ -4,15 +4,15 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 
 type DraftExitCopy = { savingTitle: string; savingDescription: string; discardTitle: string; discardDescription: string }
 
-export function DraftExitConfirmation({ exit, copy }: { exit: DraftExit; copy?: DraftExitCopy }) {
+export function DraftExitConfirmation({ exit, copy }: { exit: DraftExit; copy: DraftExitCopy }) {
   const { t } = useTranslation()
   const { busy } = exit
   return (
     <AlertDialog open={exit.confirming} onOpenChange={open => { if (!open) exit.stay() }}>
       <AlertDialogContent onCloseAutoFocus={event => { event.preventDefault(); exit.restoreDraftFocus() }}>
         <AlertDialogHeader>
-          <AlertDialogTitle>{draftTitle(busy, copy, t)}</AlertDialogTitle>
-          <AlertDialogDescription>{draftDescription(busy, copy, t)}</AlertDialogDescription>
+          <AlertDialogTitle>{busy ? copy.savingTitle : copy.discardTitle}</AlertDialogTitle>
+          <AlertDialogDescription>{busy ? copy.savingDescription : copy.discardDescription}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>{t('draftExit.stay')}</AlertDialogCancel>
@@ -21,14 +21,4 @@ export function DraftExitConfirmation({ exit, copy }: { exit: DraftExit; copy?: 
       </AlertDialogContent>
     </AlertDialog>
   )
-}
-
-type Translate = ReturnType<typeof useTranslation>['t']
-
-function draftTitle(busy: boolean, copy: DraftExitCopy | undefined, t: Translate) {
-  return busy ? copy?.savingTitle ?? t('draftExit.savingTitle') : copy?.discardTitle ?? t('draftExit.discardTitle')
-}
-
-function draftDescription(busy: boolean, copy: DraftExitCopy | undefined, t: Translate) {
-  return busy ? copy?.savingDescription ?? t('draftExit.savingDescription') : copy?.discardDescription ?? t('draftExit.discardDescription')
 }

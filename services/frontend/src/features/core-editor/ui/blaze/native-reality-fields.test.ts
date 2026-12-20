@@ -10,6 +10,11 @@ test('Native REALITY form validates and emits canonical shared private X25519 ke
   draft.name = 'reality-entry'
   draft.privateKey = synthetic(3)
   draft.shortId = '0123456789abcdef'
+  assert.ok(validNativeRealityDraft(draft, true))
+  const managed = nativeRealityRequest(draft, true)
+  assert.equal(managed.managed_users, true)
+  assert.equal('vless_user_id' in managed, false)
+  draft.managed = false
   draft.vlessUserId = uuid
   assert.ok(validNativeRealityDraft(draft, true))
   assert.deepEqual(nativeRealityRequest(draft, true), {

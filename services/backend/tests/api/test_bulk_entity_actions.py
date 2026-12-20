@@ -12,11 +12,9 @@ from tests.api.helpers import (
     create_core,
     create_group,
     create_hosts_for_inbounds,
-    create_subscription_template,
     delete_admin,
     delete_core,
     delete_group,
-    delete_subscription_template,
     unique_name,
 )
 
@@ -32,12 +30,6 @@ Yy5jb22CFCoubWV0cmljLmdzdGF0aWMuY29tMAoGCCqGSM49BAMCA0gAMEUCIQC1
 XMIz1XwJrcu3BSZQFlNteutyepHrIttrtsfdd05YsQIgAtCg53wGUSSOYGL8921d
 KuUcpBWSPkvH6y3Ak+YsTMg=
 -----END CERTIFICATE-----"""
-
-
-
-
-
-
 
 
 def set_admin_used_traffic(username: str, used_traffic: int) -> None:
@@ -148,50 +140,6 @@ def test_bulk_disable_and_enable_hosts(access_token):
         for host in hosts:
             delete_host_if_present(access_token, host["id"])
         delete_core(access_token, core["id"])
-
-
-def test_bulk_disable_and_enable_subscription_templates(access_token):
-    core = create_core(access_token, name=unique_name("bulk_templates_core"))
-    group = create_group(access_token, name=valid_group_name("bulktemplategroup"))
-    template = create_subscription_template(
-        access_token,
-        name=unique_name("bulk_template"),
-        group_ids=[group["id"]],
-    )
-    try:
-        response = client.post(
-            "/api/subscription_templates/bulk/disable",
-            headers=auth_headers(access_token),
-            json={"ids": [template["id"]]},
-        )
-        assert response.status_code == status.HTTP_200_OK
-        assert response.json()["count"] == 1
-
-        template_response = client.get(
-            f"/api/subscription_template/{template['id']}", headers=auth_headers(access_token)
-        )
-        assert template_response.status_code == status.HTTP_200_OK
-        assert template_response.json()["is_disabled"] is True
-
-        response = client.post(
-            "/api/subscription_templates/bulk/enable",
-            headers=auth_headers(access_token),
-            json={"ids": [template["id"]]},
-        )
-        assert response.status_code == status.HTTP_200_OK
-        assert response.json()["count"] == 1
-
-        template_response = client.get(
-            f"/api/subscription_template/{template['id']}", headers=auth_headers(access_token)
-        )
-        assert template_response.status_code == status.HTTP_200_OK
-        assert template_response.json()["is_disabled"] is False
-    finally:
-        delete_subscription_template(access_token, template["id"])
-        delete_group(access_token, group["id"])
-        delete_core(access_token, core["id"])
-
-
 
 
 def test_bulk_disable_enable_and_reset_admins(access_token):

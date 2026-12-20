@@ -7,7 +7,6 @@ from sqlalchemy.exc import IntegrityError
 
 from app.db import AsyncSession
 from app.db.base import begin_immediate_if_sqlite
-from app.db.crud.client_template import get_client_template_by_id
 from app.db.crud.host import (
     create_host,
     get_host_by_id,
@@ -31,7 +30,6 @@ from app.host_catalog.domain import (
     HostMissing,
 )
 from app.host_rendering.adapters.runtime import host_manager
-from app.models.client_template import ClientTemplateType
 from app.models.host import BaseHost, CreateHost, HostListQuery
 from app.notification_delivery.adapters import events as notification
 from app.observability.adapters.logging import get_logger
@@ -58,9 +56,8 @@ class HostInputSnapshot:
         return self._input.model_copy(deep=True)
 
 
-def _draft_facts(host: CreateHost) -> tuple[int | None, str | None, int | None, int | None]:
-    template = host.subscription_templates.xray if host.subscription_templates else None
-    return host.id, host.inbound_tag, template, download_host_id(host)
+def _draft_facts(host: CreateHost) -> tuple[int | None, str | None, int | None]:
+    return host.id, host.inbound_tag, download_host_id(host)
 
 
 def draft_from_input(host: CreateHost) -> HostDraft[HostInputSnapshot]:
@@ -70,7 +67,7 @@ def draft_from_input(host: CreateHost) -> HostDraft[HostInputSnapshot]:
 
 def _checked_input(draft: HostDraft[HostInputSnapshot]) -> CreateHost:
     saved = draft.persistence.clone()
-    if _draft_facts(saved) != (draft.id, draft.inbound_tag, draft.template_id, draft.download_host_id):
+    if _draft_facts(saved) != (draft.id, draft.inbound_tag, draft.download_host_id):
         raise HostEditRejected("Host draft changed after validation")
     return saved
 
@@ -139,12 +136,6 @@ class SqlHostEditing:
     def row_for_effects(self, host_id: int) -> ProxyHost:
         assert self._saved is not None and self._saved.id == host_id
         return self._saved
-
-    async def xray_template_eligibility(self, template_id: int) -> bool | None:
-        template = await get_client_template_by_id(self.db, template_id)
-        if template is None:
-            return None
-        return template.template_type == ClientTemplateType.xray_subscription.value
 
     async def lookup_reference(self, host_id: int) -> HostEntry | None:
         host = await get_host_by_id(self.db, host_id)

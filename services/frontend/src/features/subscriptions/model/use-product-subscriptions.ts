@@ -1,12 +1,12 @@
 import { SUBSCRIPTION_QUERY_KEY, type Subscription } from '@/entities/subscription'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback, useRef, useState, type FormEvent } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useCallback, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { hasPermission, useAdmin } from '@/entities/administrator'
+import { canBrowseSubscriptionOwners, hasPermission, useAdmin } from '@/entities/administrator'
 import { useCommandCreate } from '@/shared/lib/use-command-create'
 import {
-  batchProductSubscriptions, createProductSubscription, deleteProductSubscriptionDevice, getProductSubscriptionDevices, getProductSubscriptionLink, PRODUCT_SUBSCRIPTION_DEVICES, resetProductSubscriptionDevices, rotateSubscriptionAccess,
+  batchProductSubscriptions, createProductSubscription, deleteProductSubscriptionDevice, getProductSubscriptionLink, PRODUCT_SUBSCRIPTION_DEVICES, resetProductSubscriptionDevices,
 } from '../api/product-subscriptions'
 import { type PendingSubscriptionAction, type SingleSubscriptionAction, type SubscriptionBatchAction } from './product-subscriptions'
 import { singleActionSelection } from './subscription-detail-actions'
@@ -14,18 +14,19 @@ import { useCatalogSelection } from './use-catalog-selection'
 
 type Text = ReturnType<typeof useTranslation>['t']
 
-function useSubscriptionRights() {
+function useSubscriptionRights(ownerId: number | null) {
   const { admin } = useAdmin()
-  const canReadDevices = hasPermission(admin, 'hwids', 'read')
-  const canManageDevices = hasPermission(admin, 'hwids', 'delete')
-  const canCreate = hasPermission(admin, 'subscriptions', 'create')
+  const canCreate = (ownerId === null || admin?.id === ownerId) && hasPermission(admin, 'subscriptions', 'create')
+  const browseOwners = canBrowseSubscriptionOwners(admin)
+  const showOwner = ownerId === null && browseOwners
+  const canFilterOwners = browseOwners && hasPermission(admin, 'admins', 'read_simple')
   const canUpdate = hasPermission(admin, 'subscriptions', 'update')
   const canDelete = hasPermission(admin, 'subscriptions', 'delete')
   const canResetUsage = hasPermission(admin, 'subscriptions', 'reset_usage')
   const canReissue = hasPermission(admin, 'subscriptions', 'revoke_sub')
   const canBulk = canUpdate || canDelete || canResetUsage || canReissue
   const canFilterGroups = hasPermission(admin, 'groups', 'read_simple') || hasPermission(admin, 'groups', 'read')
-  return { canReadDevices, canManageDevices, canCreate, canUpdate, canDelete, canResetUsage, canReissue, canBulk, canFilterGroups }
+  return { showOwner, canFilterOwners, canCreate, canUpdate, canDelete, canResetUsage, canReissue, canBulk, canFilterGroups }
 }
 
 function useProductCreate(t: Text, canCreate: boolean, afterCreate: () => void) {
@@ -52,19 +53,9 @@ type CreateModel = ReturnType<typeof useProductCreate>
 export function submitProductSubscription(event: FormEvent, model: CreateModel) {
   const { groupIds, expiresAt, deviceLimit, create } = model
   event.preventDefault()
-  if (!groupIds.length || create.isPending) return
+  if (create.isPending) return
   const expires = expiresAt ? new Date(expiresAt).toISOString() : undefined
   create.mutate({ group_ids: groupIds, device_limit: deviceLimit ? Number(deviceLimit) : undefined, expire_at: expires })
-}
-
-function useProductDevices(canReadDevices: boolean) {
-  const [deviceSubscription, setDeviceSubscription] = useState<Subscription | null>(null)
-  const devices = useQuery({
-    queryKey: [...PRODUCT_SUBSCRIPTION_DEVICES, deviceSubscription?.uuid],
-    queryFn: () => getProductSubscriptionDevices(deviceSubscription!.uuid),
-    enabled: !!deviceSubscription && canReadDevices,
-  })
-  return { devices, deviceSubscription, setDeviceSubscription }
 }
 
 type Refresh = () => Promise<unknown>
@@ -85,10 +76,6 @@ function useSingleAction(t: Text, refresh: Refresh) {
 
 function useSubscriptionMutations(t: Text, refresh: Refresh, clearSelection: () => void) {
   const onError = () => toast.error(t('subscriptionRequestFailed'))
-  const rotate = useMutation({
-    mutationFn: async (item: Subscription) => { await rotateSubscriptionAccess(item) }, retry: false,
-    onSuccess: async () => { toast.success(t('subscriptionCodeRotated')); await refresh() }, onError,
-  })
   const batch = useMutation({
     mutationFn: batchProductSubscriptions,
     onSuccess: result => {
@@ -99,10 +86,12 @@ function useSubscriptionMutations(t: Text, refresh: Refresh, clearSelection: () 
       void refresh()
     }, onError,
   })
-  return { rotate, batch, single: useSingleAction(t, refresh) }
+  return { batch, single: useSingleAction(t, refresh) }
 }
 
-function useDeviceMutations(t: Text, refresh: Refresh) {
+function useDeviceMutations(t: Text, refreshCatalog: Refresh) {
+  const client = useQueryClient()
+  const refresh = () => Promise.all([refreshCatalog(), client.invalidateQueries({ queryKey: PRODUCT_SUBSCRIPTION_DEVICES })])
   const onError = () => toast.error(t('subscriptionRequestFailed'))
   const deleteDevice = useMutation({
     mutationFn: deleteProductSubscriptionDevice,
@@ -120,7 +109,6 @@ type ProductMutations = ReturnType<typeof useSubscriptionMutations> & ReturnType
 function runConfirmedOperation(pending: PendingSubscriptionAction, operations: ProductMutations) {
   switch (pending.kind) {
     case 'single': operations.single.mutate({ action: pending.action, uuid: pending.uuid }); break
-    case 'rotate': operations.rotate.mutate(pending.subscription); break
     case 'device-delete': operations.deleteDevice.mutate({ subscription: pending.subscription, hwid: pending.hwid }); break
     case 'devices-reset': operations.resetDevices.mutate(pending.subscription); break
     case 'batch': operations.batch.mutate({ action: pending.action, uuids: pending.uuids }); break
@@ -154,28 +142,21 @@ function useCopySubscription(t: Text) {
   return { copying, copyLink }
 }
 
-function useLinksDialog() {
-  const [linkId, setLinkId] = useState<string | null>(null)
-  const trigger = useRef<HTMLElement | null>(null)
-  const openLinks = (uuid: string, button: HTMLElement) => { trigger.current = button; setLinkId(uuid) }
-  return { linkId, setLinkId, openLinks, restoreLinksFocus: () => trigger.current?.focus() }
-}
-
-export function useProductSubscriptions() {
+export function useProductSubscriptions(ownerId: number | null = null) {
   const { t } = useTranslation()
-  const rights = useSubscriptionRights()
+  const rights = useSubscriptionRights(ownerId)
   const queryClient = useQueryClient()
-  const page = useCatalogSelection()
+  const page = useCatalogSelection(ownerId)
   const refresh = () => queryClient.invalidateQueries({ queryKey: SUBSCRIPTION_QUERY_KEY })
   const creating = useProductCreate(t, rights.canCreate, () => { page.setOffset(0); void refresh() })
-  const devices = useProductDevices(rights.canReadDevices)
   const operations = {
     ...useSubscriptionMutations(t, refresh, () => page.setSelectedUuids([])),
-    ...useDeviceMutations(t, () => queryClient.invalidateQueries({ queryKey: PRODUCT_SUBSCRIPTION_DEVICES })),
+    ...useDeviceMutations(t, refresh),
   }
   return {
-    t, rights, page, creating, devices, batchPending: operations.batch.isPending,
-    detailMutationPending: operations.single.isPending || operations.rotate.isPending, ...useLinksDialog(),
+    t, rights, page, creating, batchPending: operations.batch.isPending,
+    detailMutationPending: operations.single.isPending,
+    deviceMutationPending: operations.deleteDevice.isPending || operations.resetDevices.isPending,
     ...useActionConfirmation(operations, page.selectedUuids), ...useCopySubscription(t),
   }
 }

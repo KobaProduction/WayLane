@@ -46,7 +46,6 @@ async def test_atomic_subscription_access_configuration_and_conflict(tmp_path):
                 changed = original.model_copy(deep=True)
                 changed.hwid.fallback_limit = 5
                 changed.config.update_interval = 17
-                changed.config.device_events.webhook_url = "https://example.com/events"
                 changed.config.response_policy.notices = {
                     "device_limit": {"en": Notice(title="Limit", lines=["Remove a device"])}
                 }
@@ -64,7 +63,7 @@ async def test_atomic_subscription_access_configuration_and_conflict(tmp_path):
                 assert restored.hwid.fallback_limit == 5
                 assert restored.config.response_policy.rules[0].id == "notice"
                 row = (await db.execute(select(Settings))).scalar_one()
-                assert row.subscription["device_events"]["webhook_url"] == "https://example.com/events"
+                assert "device_events" not in row.subscription
 
                 with pytest.raises(HTTPException) as stale:
                     await update_subscription_access(db, original)
@@ -72,7 +71,7 @@ async def test_atomic_subscription_access_configuration_and_conflict(tmp_path):
                 assert (await read_subscription_access(db)).etag == persisted.etag
 
                 attack = restored.model_copy(deep=True)
-                attack.config.device_events.webhook_url = "http://127.0.0.1:8000/admin"
+                attack.config.response_headers = {"new-url": "invalid"}
                 with pytest.raises(HTTPException) as invalid:
                     await update_subscription_access(db, attack)
                 assert invalid.value.status_code == 422

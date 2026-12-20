@@ -14,7 +14,6 @@ export interface CoreEditorSession {
   readonly saving: boolean
   isSaving?: () => boolean
   readonly canSave?: boolean
-  readonly saveLabel?: string
   readonly undo?: () => void
   readonly redo?: () => void
   readonly openVersion?: (revision: number, draft: {
@@ -23,7 +22,7 @@ export interface CoreEditorSession {
   /** Optional authoritative refresh supplied by adapters which can reload their document. */
   readonly reload?: () => Promise<unknown>
   onSave: () => void
-  onDiscard: () => void
+  onDiscard?: () => void
   onCancel: () => void
 }
 
@@ -53,8 +52,4 @@ export function coreServerFingerprint(core: CoreResponse): string {
 export function classifyCoreRefetch(baseline: string | null, incoming: string, dirty: boolean): 'unchanged' | 'rehydrate' | 'conflict' {
   if (baseline === incoming) return 'unchanged'
   return dirty ? 'conflict' : 'rehydrate'
-}
-
-export function shouldBlockCoreNavigation(currentPath: string, nextPath: string, dirty: boolean, saving: boolean): boolean {
-  return currentPath !== nextPath && (dirty || saving)
 }

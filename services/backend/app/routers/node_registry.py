@@ -19,19 +19,19 @@ from app.blazecore_native_gate.adapters.document import BlazeNativeEditorInput
 from app.db.base import get_db
 from app.db.models import node_agent_operations, node_agent_registrations
 from app.models.admin import AdminDetails
-from app.models.blazecore_profile import BlazeProfileInput
 from app.models.blazecore_release import BlazeDesiredInput
 from app.models.node_operations import NodeOperationInput
 from app.models.node_registry import NodeRegistrationView, SharedGHCRWrite
 from app.models.node_telemetry import Heartbeat
 from app.node_oci_settings.adapters import clear_shared_ghcr, save_shared_ghcr, shared_ghcr_metadata
 from app.node_oci_settings.adapters.ghcr import check_shared_access
+from app.tls_material.adapters.xray import supports_private_tls
 from app.utils import responses
 from app.xray_control.domain import Deploy as XrayDeploy
 
 from .authentication import get_current, require_permission
 from .node_blazecore_catalog_http import CatalogView, release_catalog, verified_desired
-from .node_blazecore_http import blaze_control, native_editor_http, profile_change
+from .node_blazecore_http import blaze_control, native_editor_http
 from .node_blazecore_replacement_http import router as blazecore_replacement_router
 from .node_core_releases_http import router as core_releases_router
 from .node_core_runtime_http import assignments_router, router as core_runtime_router
@@ -49,7 +49,7 @@ from .node_presence_http import router as presence_router
 from .node_subscription_sync_http import router as manual_subscription_sync_router
 from .node_xray_http import agent_report, desired_change as xray_desired_change, editor_deploy, xray_agent, xray_control
 from .node_xray_release_install_http import router as xray_install_router
-from .node_xray_resources_http import tls_binding, xray_certificates, xray_resources
+from .node_xray_resources_http import xray_resources
 
 node_control_router = APIRouter(prefix="/api/node-control", tags=["Node control"])
 node_registry_router = APIRouter(prefix="/api/node-registry", tags=["Nodes"])
@@ -535,17 +535,6 @@ async def get_blazecore_profile(
         return await state.get_profile(str(node_uuid))
 
 
-@node_registry_router.put("/nodes/{node_uuid}/blazecore/profile")
-async def set_blazecore_profile(
-    node_uuid: UUID, body: BlazeProfileInput, db: AsyncSession = Depends(get_db),
-    _: AdminDetails = Depends(require_permission("nodes", "update_core")),
-    _tls_admin: AdminDetails = Depends(require_permission("cores", "update")),
-):
-    with blaze_control(db) as state:
-        return await state.change_profile(profile_change(node_uuid, body))
-
-
-
 @node_registry_router.get("/nodes/{node_uuid}/blazecore/native")
 async def get_blazecore_native_editor(
     node_uuid: UUID, response: Response, db: AsyncSession = Depends(get_db),
@@ -610,12 +599,6 @@ class EditorRoutingInput(BaseModel):
     expected_generation: int = Field(ge=1)
 
 
-class AgentTLSBindingInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    preset_id: UUID
-    expected_generation: int = Field(ge=1)
-
-
 @node_registry_router.put("/nodes/{node_uuid}/xray/routing/from-core")
 async def sync_editor_routing(
     node_uuid: UUID,
@@ -626,34 +609,6 @@ async def sync_editor_routing(
     """Reuse saved Xray Core Editor routing, including balancers/rules."""
     with xray_resources(db) as service:
         return await service.set_routing(str(node_uuid), body.expected_generation, body.core_id)
-
-
-@node_registry_router.get("/tls-presets/targets")
-async def list_agent_tls_targets(
-    db: AsyncSession = Depends(get_db),
-    _: AdminDetails = Depends(require_permission("cores", "read")),
-):
-    """Offer only UUID-first approved Node TLS inbounds to certificate UI.
-
-    The raw Xray desired JSON contains client credentials and is never returned.
-    """
-    with xray_certificates(db) as service:
-        return await service.targets()
-
-
-@node_registry_router.post("/tls-presets/{preset_id}/apply")
-async def apply_agent_tls_preset(
-    preset_id: UUID,
-    db: AsyncSession = Depends(get_db),
-    _: AdminDetails = Depends(require_permission("cores", "update")),
-):
-    """Queue a refresh on each approved autonomous Node bound to this preset.
-
-    The response acknowledges enqueueing, not verified certificate delivery.
-    No old Node RPC calls are made by this path.
-    """
-    with xray_certificates(db) as service:
-        return await service.apply(str(preset_id))
 
 
 @node_registry_router.get("/nodes/{node_uuid}/xray/usage")
@@ -709,40 +664,6 @@ async def disable_managed_xray_inbound(
         return await service.disable(str(node_uuid), inbound_tag, expected_generation)
 
 
-@node_registry_router.get("/nodes/{node_uuid}/xray/tls")
-async def list_agent_tls_bindings(
-    node_uuid: UUID,
-    db: AsyncSession = Depends(get_db),
-    _: AdminDetails = Depends(require_permission("nodes", "read")),
-):
-    with xray_certificates(db) as service:
-        return await service.for_node(str(node_uuid))
-
-
-@node_registry_router.put("/nodes/{node_uuid}/xray/tls/{inbound_tag}")
-async def bind_agent_tls(
-    node_uuid: UUID,
-    inbound_tag: str,
-    body: AgentTLSBindingInput,
-    db: AsyncSession = Depends(get_db),
-    _: AdminDetails = Depends(require_permission("cores", "update")),
-):
-    with xray_certificates(db) as service:
-        return await service.bind(tls_binding(node_uuid, inbound_tag, body))
-
-
-@node_registry_router.delete("/nodes/{node_uuid}/xray/tls/{inbound_tag}")
-async def unbind_agent_tls(
-    node_uuid: UUID,
-    inbound_tag: str,
-    expected_generation: int,
-    db: AsyncSession = Depends(get_db),
-    _: AdminDetails = Depends(require_permission("cores", "update")),
-):
-    with xray_certificates(db) as service:
-        return await service.unbind(str(node_uuid), inbound_tag, expected_generation)
-
-
 @node_registry_router.get("/nodes/{node_uuid}/xray/inbounds")
 async def list_xray_inbounds(
     node_uuid: UUID,
@@ -792,9 +713,12 @@ async def agent_xray_desired(
     x_node_secret: str = Header(),
     db: AsyncSession = Depends(get_db),
 ):
-    await valid_agent(db, node_uuid, x_node_secret)
+    registration = await valid_agent(db, node_uuid, x_node_secret)
     with xray_agent(db) as service:
-        return await service.desired(str(node_uuid))
+        payload = await service.desired(str(node_uuid))
+    if not supports_private_tls(payload.get("config"), registration["capabilities"] or []):
+        raise HTTPException(409, "Node does not support private Xray TLS material")
+    return payload
 
 
 async def agent_xray_report(

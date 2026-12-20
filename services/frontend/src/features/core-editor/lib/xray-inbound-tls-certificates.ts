@@ -1,5 +1,6 @@
 export interface TlsCertificateDraft {
-  mode: 'path' | 'content'
+  mode: 'path' | 'content' | 'preset'
+  presetId?: string
   certificateFile: string
   keyFile: string
   certificate: string
@@ -19,7 +20,8 @@ function readCertificateDraft(item: Record<string, unknown>): TlsCertificateDraf
   const key = textFromCertificateContent(item.key)
   const hasContent = ['certificate', 'key'].some(name => Object.prototype.hasOwnProperty.call(item, name))
   return {
-    mode: hasContent || certificate || key ? 'content' : 'path',
+    mode: typeof item.waylaneTlsPresetId === 'string' ? 'preset' : hasContent || certificate || key ? 'content' : 'path',
+    ...(typeof item.waylaneTlsPresetId === 'string' ? { presetId: item.waylaneTlsPresetId } : {}),
     certificateFile: typeof item.certificateFile === 'string' ? item.certificateFile : '',
     keyFile: typeof item.keyFile === 'string' ? item.keyFile : '',
     certificate,
@@ -39,6 +41,7 @@ function pemContentLines(text: string): string[] {
 }
 
 function encodeCertificateDraft(item: TlsCertificateDraft) {
+  if (item.mode === 'preset') return { waylaneTlsPresetId: item.presetId }
   const ocsp = item.ocspStapling.trim()
   const seconds = ocsp === '' ? undefined : Number(ocsp)
   const base = {

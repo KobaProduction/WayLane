@@ -8,6 +8,8 @@ subscription_device_events = sa.Table(
     "subscription_device_events",
     Base.metadata,
     sa.Column("id", sa.String(36), primary_key=True),
+    sa.Column("admin_id", sa.BigInteger, nullable=True),
+    sa.Column("device_route", sa.String(32)),
     sa.Column("event_type", sa.String(64), nullable=False),
     sa.Column("subscription_uuid", sa.Uuid(as_uuid=True), nullable=False),
     sa.Column("hwid", sa.String(256), nullable=True),

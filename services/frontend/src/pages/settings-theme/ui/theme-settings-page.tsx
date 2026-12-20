@@ -11,15 +11,13 @@ import { cn } from '@/shared/lib/utils'
 import { isPersianLocaleLanguage } from '@/shared/lib/datePickerUtils'
 import {
   getChartViewTypePreference,
-  getCoresListUseConfigModal,
   getDatePickerPreference,
   setChartViewTypePreference,
-  setCoresListUseConfigModal,
   setDatePickerPreference,
   type ChartViewType,
   type DatePickerPreference,
 } from '@/shared/lib/dashboardPreferenceStorage'
-import { BarChart3, CalendarClock, Check, FileJson2, Languages, Monitor, Moon, Palette, RotateCcw, Ruler, Sun, SunMoon, SwatchBook, TrendingUp } from 'lucide-react'
+import { BarChart3, CalendarClock, Check, Languages, Monitor, Moon, Palette, RotateCcw, Ruler, Sun, SunMoon, SwatchBook, TrendingUp } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -90,13 +88,11 @@ function themeAppearanceHandlers(theme: ThemeState, t: ThemeTranslation) {
 function useThemePreferenceValues() {
   const [datePickerPreference, setCalendar] = useState<DatePickerPreference>('locale')
   const [chartViewType, setChart] = useState<ChartViewType>('bar')
-  const [coresListUseConfigModal, setEditor] = useState(false)
   useEffect(() => {
     setCalendar(getDatePickerPreference())
     setChart(getChartViewTypePreference())
-    setEditor(getCoresListUseConfigModal())
   }, [])
-  return { datePickerPreference, chartViewType, coresListUseConfigModal, setCalendar, setChart, setEditor }
+  return { datePickerPreference, chartViewType, setCalendar, setChart }
 }
 
 type ThemePreferenceState = ReturnType<typeof useThemePreferenceValues>
@@ -111,23 +107,12 @@ function updateChart(view: ChartViewType, state: ThemePreferenceState) {
   setChartViewTypePreference(view)
 }
 
-function updateEditor(modal: boolean, state: ThemePreferenceState) {
-  state.setEditor(modal)
-  setCoresListUseConfigModal(modal)
-}
-
 function calendarModeCopy(t: ThemeTranslation): Record<DatePickerPreference, string> {
   return {
     locale: t('theme.datePickerModeLocale'),
     gregorian: t('theme.datePickerModeGregorian'),
     persian: t('theme.datePickerModePersian'),
   }
-}
-
-function saveEditorPreference(state: ThemePreferenceState, t: ThemeTranslation, modal: boolean) {
-  updateEditor(modal, state)
-  const label = t(modal ? 'theme.coresListEditorModal' : 'theme.coresListEditorFullPage')
-  toastThemeChange(t, `${t('theme.coresListEditorSaved')} • ${label}`)
 }
 
 function themePreferencesHandlers(state: ThemePreferenceState, t: ThemeTranslation, localeCalendar: 'persian' | 'gregorian') {
@@ -145,7 +130,6 @@ function themePreferencesHandlers(state: ThemePreferenceState, t: ThemeTranslati
       updateChart(view, state)
       toastThemeChange(t, `${t('theme.chartViewSaved')} • ${t(view === 'bar' ? 'theme.chartViewBar' : 'theme.chartViewArea')}`)
     },
-    handleCoresListUseConfigModalChange: (checked: boolean) => saveEditorPreference(state, t, checked),
   }
 }
 
@@ -158,7 +142,6 @@ function useThemeReset(theme: ThemeState, state: ThemePreferenceState) {
       theme.resetToDefaults()
       updateCalendar('locale', state)
       updateChart('bar', state)
-      updateEditor(false, state)
       toast.success(t('success'), { description: t('theme.resetSuccess'), duration: 3000 })
     } catch {
       toast.error(t('error'), { description: t('theme.resetFailed'), duration: 3000 })
@@ -291,11 +274,11 @@ function ThemeAppearanceSections({ appearance }: { appearance: ThemeState }) {
 function ThemePreferenceSections({ state }: { state: ThemePreferenceState }) {
   const { t, i18n } = useTranslation()
   const dir = useDirDetection()
-  const { datePickerPreference, chartViewType, coresListUseConfigModal } = state
+  const { datePickerPreference, chartViewType } = state
   const isDatePickerFollowingLocale = datePickerPreference === 'locale'
   const localeCalendar = isPersianLocaleLanguage(i18n.resolvedLanguage ?? i18n.language) ? 'persian' : 'gregorian'
   const datePickerModeCopy = calendarModeCopy(t)
-  const { persistDatePickerPreference, handleDatePickerAutoToggle, handleChartViewTypeChange, handleCoresListUseConfigModalChange } =
+  const { persistDatePickerPreference, handleDatePickerAutoToggle, handleChartViewTypeChange } =
     themePreferencesHandlers(state, t, localeCalendar)
   return <>
     <Section icon={<CalendarClock className="text-primary h-4 w-4" />} title={t('theme.datePicker')} description={t('theme.datePickerDescription')}>
@@ -336,15 +319,6 @@ function ThemePreferenceSections({ state }: { state: ThemePreferenceState }) {
       />
     </Section>
 
-    <Section icon={<FileJson2 className="text-primary h-4 w-4" />} title={t('theme.coresListEditor')} description={t('theme.coresListEditorDescription')}>
-      <div className="border-border/70 bg-muted/30 flex items-start justify-between gap-3 rounded-lg border p-3 sm:items-center sm:p-4">
-        <div className="min-w-0 space-y-0.5">
-          <p className="text-foreground text-sm font-medium">{t('theme.coresListEditorModal')}</p>
-          <p className="text-muted-foreground text-xs leading-relaxed">{t('theme.coresListEditorModalHint')}</p>
-        </div>
-        <Switch className="shrink-0" checked={coresListUseConfigModal} onCheckedChange={handleCoresListUseConfigModalChange} aria-label={t('theme.coresListEditorModal')} />
-      </div>
-    </Section>
   </>
 }
 

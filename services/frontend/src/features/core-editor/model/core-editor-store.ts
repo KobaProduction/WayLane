@@ -228,10 +228,16 @@ function lifecycleActions(set: SetEditor, get: GetEditor) {
   }
 }
 
-function metadataActions(set: SetEditor) {
+export function selectRawEditPending(state: CoreEditorStoreState) {
+  return state.monacoDirty || state.rawSectionPending
+}
+
+function metadataActions(set: SetEditor, get: GetEditor) {
   return {
     setCoreName: (coreName: string) => set({ coreName, dirty: true }),
-    setActiveSection: (activeSection: CoreEditorStoreState['activeSection']) => set({ activeSection }),
+    setActiveSection: (activeSection: CoreEditorStoreState['activeSection']) => {
+      if (!selectRawEditPending(get())) set({ activeSection })
+    },
     setFallbacksInboundTags: (fallbacksInboundTags: string[]) => set({ fallbacksInboundTags, dirty: true }),
     setExcludeInboundTags: (excludeInboundTags: string[]) => set({ excludeInboundTags, dirty: true }),
   }
@@ -250,6 +256,7 @@ function xrayModelActions(set: SetEditor, get: GetEditor) {
 }
 
 function syncEditorJson(set: SetEditor, get: GetEditor): void {
+  if (selectRawEditPending(get())) return
   const { xrayProfile } = get()
   try {
     if (xrayProfile) set({ monacoJson: serializeXrayDraft(xrayProfile), monacoDirty: false })
@@ -300,7 +307,7 @@ function rawEditorActions(set: SetEditor, get: GetEditor): Pick<CoreEditorStoreS
 export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
   ...emptyCoreEditorFields(),
   ...lifecycleActions(set, get),
-  ...metadataActions(set),
+  ...metadataActions(set, get),
   ...xrayModelActions(set, get),
   ...rawEditorActions(set, get),
 }))

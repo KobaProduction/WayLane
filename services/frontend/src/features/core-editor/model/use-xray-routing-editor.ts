@@ -11,7 +11,6 @@ import { collectRoutingRuleDialogFormErrors, collectRoutingRuleDialogIssues, rou
 import { parseRoutingRuleFieldValue, routingRuleFieldToString } from '../lib/xray-parity-value'
 import { routingActionTargetPatch } from '../lib/routing-action-target'
 import { useCoreEditorStore } from './core-editor-store'
-import { useSectionHeaderAddPulseEffect, type SectionHeaderAddPulse } from './use-section-header-add-pulse'
 import { isBooleanParityField } from '../lib/xray-parity-field'
 import { useXrayPersistModifyGuard } from './use-xray-persist-modify-guard'
 
@@ -94,11 +93,6 @@ function buildSectionedFields(fieldOrder: readonly string[]): Map<RoutingSection
 }
 
 type DialogMode = 'add' | 'edit'
-
-export interface XrayRoutingSectionProps {
-  headerAddPulse?: SectionHeaderAddPulse
-  headerAddEpoch?: number
-}
 
 type RoutingForm = UseFormReturn<Record<string, string>>
 type RoutingCaps = ReturnType<typeof getRoutingRuleFormCapabilities>
@@ -187,7 +181,7 @@ function isUnaddedDraft({ detailOpen, dialogMode, draftRule }: RoutingState) {
   return detailOpen && dialogMode === 'add' && draftRule !== null
 }
 
-function useRoutingDialog(state: RoutingState, rules: RoutingRule[], hasProfile: boolean, { headerAddPulse, headerAddEpoch }: XrayRoutingSectionProps) {
+function useRoutingDialog(state: RoutingState, rules: RoutingRule[], hasProfile: boolean) {
   const beginAddRule = useCallback(() => {
     if (!hasProfile) return
     if (isUnaddedDraft(state)) return state.setBlockAddWhileDraftOpen(true)
@@ -197,8 +191,8 @@ function useRoutingDialog(state: RoutingState, rules: RoutingRule[], hasProfile:
     state.setDialogMode('add')
     state.setDetailOpen(true)
   }, [hasProfile, state])
-  useSectionHeaderAddPulseEffect(headerAddPulse, headerAddEpoch, 'routing', beginAddRule)
   return {
+    beginAddRule,
     onDetailOpenChange: (open: boolean) => open ? state.setDetailOpen(true) : finalizeDetailClose(state),
     editAt: (index: number) => beginEditRule(state, rules, index),
   }
@@ -334,14 +328,14 @@ function reorderRoutingRules(update: RoutingUpdate, state: RoutingState, from: n
   state.setSelected(selected => remapIndexAfterArrayMove(selected, from, to))
 }
 
-export function useXrayRoutingEditor(props: XrayRoutingSectionProps) {
+export function useXrayRoutingEditor() {
   const { t } = useTranslation()
   const { profile, updateXrayProfile } = useRoutingProfile()
   const state = useRoutingState()
   const caps = useRoutingCapabilities(profile)
   const rules = (profile?.routing ?? defaultRouting()).rules
   const rule = state.draftRule ?? rules[state.selected]
-  const dialog = useRoutingDialog(state, rules, !!profile, props)
+  const dialog = useRoutingDialog(state, rules, !!profile)
   useRoutingReset(state, profile, caps.routingCaps)
   const actions = useRoutingActions({ profile, state, caps: caps.routingCaps, update: updateXrayProfile, t, rule, rules })
   return { ...caps, ...state, ...dialog, ...actions, profile, rules, rule }

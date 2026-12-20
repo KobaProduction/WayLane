@@ -42,7 +42,7 @@ def config(tag="allow-vless", protocol="vless"):
             "outbounds": [{"tag": "direct", "protocol": "freedom"}]}
 
 
-async def setup_db(tmp_path, *, protocol="vless"):
+async def setup_db(tmp_path, *, protocol="vless", unpaid_revision=1):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/subscriptions-wss.db")
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -52,7 +52,7 @@ async def setup_db(tmp_path, *, protocol="vless"):
         group = Group(name="paid-group", inbounds=[])
         paid = Subscription(entitlement="active", status=SubscriptionStatus.active,
                             proxy_settings={protocol: {"id": str(uuid4())}})
-        unpaid = Subscription(entitlement="payment_required", status=SubscriptionStatus.active,
+        unpaid = Subscription(entitlement="payment_required", entitlement_revision=unpaid_revision, status=SubscriptionStatus.active,
                               proxy_settings={protocol: {"id": str(uuid4())}})
         db.add_all([inbound, group, paid, unpaid])
         await db.flush()
@@ -106,7 +106,7 @@ def test_opt_in_to_managed_inbound_and_revocation_over_binary_wss(tmp_path, monk
                 await agent_xray_report(XrayReport(node_uuid=node_uuid, generation=2, status="running"),
                                         x_node_secret=agent["node_token"], db=db)
                 await db.execute(update(Subscription).where(Subscription.uuid == paid_uuid).values(
-                    entitlement="payment_required"))
+                    entitlement="payment_required", entitlement_revision=1))
                 await db.commit()
                 assert await enqueue_managed_subscription_changes(db) == 1
                 await session.push_desired()

@@ -1,4 +1,4 @@
-"""Render through the existing cache, template and settings adapter."""
+"""Render through the existing cache and settings adapter."""
 
 from collections.abc import Awaitable, Callable
 from functools import partial
@@ -11,7 +11,6 @@ from app.db.host_balancer import host_balancers
 from app.models.settings import Subscription
 from app.models.subscription_models import SubscriptionWithInbounds
 from app.settings import subscription_settings
-from app.subscription.adapters.client_templates import subscription_client_templates, subscription_xray_templates
 from app.subscription.adapters.config_cache import (
     get_or_create_sub_config,
     get_sub_config,
@@ -49,7 +48,6 @@ async def generate_subscription(
     produce = partial(
         render, user, config_format, as_base64, randomize_order,
         read_endpoints=read_confirmed_endpoints, read_balancers=read_active_balancers, read_hosts=read_hosts,
-        read_templates=subscription_client_templates, read_xray_templates=subscription_xray_templates,
         read_settings=read_settings,
     )
     if config_format == "wireguard":

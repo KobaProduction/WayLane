@@ -41,6 +41,27 @@ func taggedDocument(raw []byte) ([]byte, error) {
 	return json.Marshal(doc)
 }
 
+// Only the declared VLESS leaf can request per-inbound grants. A REALITY
+// listener with multiple targets cannot be represented by one host.
+func managedLeafPath(protocol map[string]any) []string {
+	switch protocol["type"] {
+	case "xhttp":
+		return []string{"protocol"}
+	case "tls":
+		targets := nativeMap(protocol["reality_targets"])
+		if len(targets) != 1 || !nativeKeys(protocol, "type reality_targets") {
+			return nil
+		}
+		for name, target := range targets {
+			inner := nativeMap(nativeMap(target)["protocol"])
+			if inner["type"] == "vless" && nativeKeys(inner, "type managed_users udp_enabled") {
+				return []string{"reality_targets", name, "protocol"}
+			}
+		}
+	}
+	return nil
+}
+
 func managedScopes(raw []byte) ([]string, bool, error) {
 	var doc map[string]any
 	if json.Unmarshal(raw, &doc) != nil {
@@ -53,10 +74,14 @@ func managedScopes(raw []byte) ([]string, bool, error) {
 			continue
 		}
 		protocol := nativeMap(nativeMap(value)["protocol"])
-		if protocol["type"] != "xhttp" {
+		path := managedLeafPath(protocol)
+		if len(path) == 0 {
 			continue
 		}
-		inner := nativeMap(protocol["protocol"])
+		inner := protocol
+		for _, key := range path {
+			inner = nativeMap(inner[key])
+		}
 		if inner["managed_users"] != true {
 			continue
 		}

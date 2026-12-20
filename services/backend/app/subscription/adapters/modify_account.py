@@ -36,15 +36,12 @@ class SqlModifyAccount:
     def require_authority(self, *, core_policy: bool) -> None:
         require_core_policy_context(self.row, core_policy=core_policy)
 
-    async def require_manual_access(self) -> None:
-        await self.policy.require_manual_access(self.admin, self.db)
-
     async def signature(self) -> NodeSignature:
         return await self.sign(self.row)
 
-    async def prepare(self, *, skip_role_limits: bool) -> None:
+    async def prepare(self) -> None:
         self.groups = await self.policy.prepare(
-            self.db, self.row, self.draft, self.admin, skip_role_limits=skip_role_limits,
+            self.db, self.row, self.draft, self.admin,
         )
 
     def status(self) -> str:
@@ -77,23 +74,3 @@ class SqlModifyAccount:
             old = getattr(old_status, "value", old_status)
             new = getattr(view.status, "value", view.status)
             logger.info(f'Subscription "{self.row.uuid}" status changed from "{old}" to "{new}"')
-
-def notify_template_update(
-    user: SubscriptionNotificationResponse, admin: AdminDetails, *, previous_status: str,
-    reset_usages: bool, emit_reset_status: bool,
-) -> None:
-    status_changed = user.status != previous_status
-    early_status = reset_usages and emit_reset_status and status_changed
-    if early_status:
-        asyncio.create_task(notification.subscription_status_change(user, admin))
-    if reset_usages:
-        asyncio.create_task(notification.reset_subscription_data_usage(user, admin))
-        logger.info(f'Subscription "{user.uuid}" usage was reset by admin "{admin.username}"')
-    asyncio.create_task(notification.modify_subscription(user, admin))
-    logger.info(f'Subscription "{user.uuid}" with id "{user.uuid}" modified by admin "{admin.username}"')
-    if status_changed:
-        if not early_status:
-            asyncio.create_task(notification.subscription_status_change(user, admin))
-        old = getattr(previous_status, "value", previous_status)
-        new = getattr(user.status, "value", user.status)
-        logger.info(f'Subscription "{user.uuid}" status changed from "{old}" to "{new}"')

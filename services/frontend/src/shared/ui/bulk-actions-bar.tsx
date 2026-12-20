@@ -1,7 +1,7 @@
 import { memo } from 'react'
 import { createPortal } from 'react-dom'
 import type { LucideIcon } from 'lucide-react'
-import { Link2Off, MoreHorizontal, RefreshCcw, Settings, Trash2, UserCog, X } from 'lucide-react'
+import { MoreHorizontal, Trash2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from './button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './dropdown-menu'
@@ -22,38 +22,13 @@ interface BulkActionsBarProps {
   onClear: () => void
   actions?: BulkActionItem[]
   onDelete?: () => void
-  onResetUsage?: () => void
-  onRevokeSub?: () => void
-  onChangeOwner?: () => void
-  onApplyTemplate?: () => void
 }
 
-type Translate = ReturnType<typeof useTranslation>['t']
-type DefaultActionProp = 'onDelete' | 'onResetUsage' | 'onRevokeSub' | 'onChangeOwner' | 'onApplyTemplate'
-type DefaultAction = Pick<BulkActionItem, 'key' | 'icon' | 'direct' | 'destructive'> & {
-  handler: DefaultActionProp
-  labelKey: string
-}
-
-const defaultActionDescriptors: DefaultAction[] = [
-  { handler: 'onDelete', key: 'delete', labelKey: 'subscriptionsTable.delete', icon: Trash2, direct: true, destructive: true },
-  { handler: 'onResetUsage', key: 'reset', labelKey: 'subscriptionDialog.resetUsage', icon: RefreshCcw },
-  { handler: 'onRevokeSub', key: 'revoke', labelKey: 'subscriptionDialog.revokeSubscription', icon: Link2Off },
-  { handler: 'onChangeOwner', key: 'owner', labelKey: 'setOwnerModal.title', icon: UserCog },
-  { handler: 'onApplyTemplate', key: 'apply_template', labelKey: 'bulk.applyTemplate', icon: Settings },
-]
-
-function buildDefaultActions(handlers: Pick<BulkActionsBarProps, DefaultActionProp>, t: Translate): BulkActionItem[] {
-  return defaultActionDescriptors.flatMap(({ handler, labelKey, ...action }) => {
-    const onClick = handlers[handler]
-    return onClick ? [{ ...action, label: t(labelKey), onClick }] : []
-  })
-}
-
-export const BulkActionsBar = memo(({ selectedCount, onClear, actions, onDelete, onResetUsage, onRevokeSub, onChangeOwner, onApplyTemplate }: BulkActionsBarProps) => {
+export const BulkActionsBar = memo(({ selectedCount, onClear, actions, onDelete }: BulkActionsBarProps) => {
   const { t } = useTranslation()
-  const defaultActions = buildDefaultActions({ onDelete, onResetUsage, onRevokeSub, onChangeOwner, onApplyTemplate }, t)
-  const resolvedActions = actions ?? defaultActions
+  const resolvedActions: BulkActionItem[] = actions ?? (onDelete ? [{
+    key: 'delete', label: t('delete'), icon: Trash2, direct: true, destructive: true, onClick: onDelete,
+  }] : [])
   const directActions = resolvedActions.filter(action => action.direct)
   const menuActions = resolvedActions.filter(action => !action.direct)
 
@@ -72,7 +47,7 @@ export const BulkActionsBar = memo(({ selectedCount, onClear, actions, onDelete,
         )}
       >
         <span className="text-xs font-medium whitespace-nowrap sm:text-sm">
-          {selectedCount} {t('bulk.targets')}
+          {t('rowSelection.selectedCount', { count: selectedCount })}
         </span>
         {directActions.map(action => (
           <div key={action.key} className="contents">

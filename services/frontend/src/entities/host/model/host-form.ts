@@ -106,9 +106,6 @@ export interface HostFormValues {
     keepalive_seconds?: number
     dns?: string[]
   }
-  subscription_templates?: {
-    xray?: number | null
-  }
   transport_settings?: {
     masque_settings?: {
       remote_dns?: string[]
@@ -563,11 +560,6 @@ export const HostFormSchema = z.object({
       dns: z.array(z.string()).optional(),
     })
     .optional(),
-  subscription_templates: z
-    .object({
-      xray: z.number().int().positive().nullable().optional(),
-    })
-    .optional(),
   final_mask_settings: z.custom<FinalMask>().optional(),
   cipher_suites: z.string().optional(),
 })
@@ -600,7 +592,6 @@ export const hostFormDefaultValues: HostFormValues = {
   pinned_peer_cert_sha256: undefined,
   verify_peer_cert_by_name: [],
   fragment_settings: undefined,
-  subscription_templates: undefined,
   final_mask_settings: undefined,
   cipher_suites: undefined,
 }

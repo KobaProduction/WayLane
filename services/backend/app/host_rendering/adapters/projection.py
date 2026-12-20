@@ -106,10 +106,6 @@ def _tls_projection(host: BaseHost, inbound: dict) -> TLSConfig:
     )
 
 
-def _host_template_overrides(host: BaseHost) -> dict | None:
-    return host.subscription_templates.model_dump(exclude_none=True) if host.subscription_templates else None
-
-
 def _wireguard_options(overrides: WireGuardHostOverrides, inbound: dict) -> dict:
     seconds = overrides.keepalive_seconds
     return {
@@ -151,7 +147,6 @@ class _HostProjection:
             "finalmask_link": finalmask_link,
             "priority": self.host.priority,
             "status": list(self.host.status) if self.host.status else None,
-            "subscription_templates": _host_template_overrides(self.host),
         }
 
     def _final_mask(self):

@@ -1,5 +1,5 @@
 export { GroupCard } from './ui/group-card'
-export { GroupsSelector } from './ui/groups-selector'
 export { GroupStatus } from './ui/group-status'
 export { GroupSubscriptionCount } from './ui/group-subscription-count'
 export { GroupInbounds } from './ui/group-inbounds'
+export { GroupOption, GroupSearch } from './ui/group-options'

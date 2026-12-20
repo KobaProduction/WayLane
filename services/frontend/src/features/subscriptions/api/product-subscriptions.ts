@@ -15,8 +15,6 @@ export const patchProductSubscription = (uuid: string, data: ProductSubscription
 export const getProductSubscriptionDevices = (uuid: string) => fetcher<ProductDeviceList>(`/api/subscriptions/${uuid}/devices`)
 export const createProductSubscription = (data: ProductSubscriptionCreate) =>
   fetcher<Subscription>('/api/subscriptions', { method: 'POST', body: data })
-export const rotateSubscriptionAccess = (item: Subscription) =>
-  fetcher<SubscriptionLink>(`/api/subscriptions/${item.uuid}/rotate-access`, { method: 'POST' })
 export const deleteProductSubscriptionDevice = ({ subscription, hwid }: { subscription: Subscription; hwid: string }) =>
   fetcher(`/api/subscriptions/${subscription.uuid}/devices/${encodeURIComponent(hwid)}`, { method: 'DELETE' })
 export const resetProductSubscriptionDevices = (item: Subscription) =>

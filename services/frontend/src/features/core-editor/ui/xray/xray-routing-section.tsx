@@ -1,8 +1,9 @@
+import { SectionAddButton } from '../shared/section-add-button'
 
 import { AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/shared/ui/alert-dialog'
 import { CoreEditorDataTable } from '../shared/core-editor-data-table'
 import { RoutingTopologyOverview } from './routing-topology-overview'
-import { routingRuleAsRecord, useXrayRoutingEditor, type XrayRoutingEditor, type XrayRoutingSectionProps } from '../../model/use-xray-routing-editor'
+import { routingRuleAsRecord, useXrayRoutingEditor, type XrayRoutingEditor } from '../../model/use-xray-routing-editor'
 import { XrayRoutingRuleDialog } from './xray-routing-rule-dialog'
 import type { RoutingRule } from '@waylane/xray-config-kit'
 import type { ColumnDef } from '@tanstack/react-table'
@@ -120,6 +121,7 @@ function RoutingRulesTable({ editor }: { editor: XrayRoutingEditor }) {
       columns={columns}
       data={editor.rules}
       validationCollection="routing/rules"
+      toolbarActions={<SectionAddButton label="coreEditor.routing.addRule" onClick={editor.beginAddRule} />}
       getSearchableText={routingRuleSearchHaystack}
       searchPlaceholder={t('coreEditor.routing.searchPlaceholder', {
         defaultValue: 'Search by tags, domain, port, network…',
@@ -163,8 +165,8 @@ function FinishCurrentRule({ editor }: { editor: XrayRoutingEditor }) {
   )
 }
 
-export function XrayRoutingSection(props: XrayRoutingSectionProps) {
-  const editor = useXrayRoutingEditor(props)
+export function XrayRoutingSection() {
+  const editor = useXrayRoutingEditor()
   const { profile } = editor
   if (!profile) return null
   return (

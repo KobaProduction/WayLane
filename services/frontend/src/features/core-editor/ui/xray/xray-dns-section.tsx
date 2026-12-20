@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/shared/ui/switch'
 import { CoreEditorDataTable } from '../shared/core-editor-data-table'
 import { DnsHostDialog, DnsServerDialog } from './xray-dns-dialogs'
-import { QUERY_STRATEGY_OPTIONS, useXrayDnsEditor, type DnsServerEntry, type QueryStrategy, type XrayDnsEditor, type XrayDnsSectionProps } from '../../model/use-xray-dns-editor'
+import { QUERY_STRATEGY_OPTIONS, useXrayDnsEditor, type DnsServerEntry, type QueryStrategy, type XrayDnsEditor } from '../../model/use-xray-dns-editor'
 import { cn } from '@/shared/lib/utils'
 import useDirDetection from '@/shared/lib/use-dir-detection'
 import type { ColumnDef } from '@tanstack/react-table'
@@ -279,8 +279,8 @@ function FinishCurrentServer({ editor }: DnsPart) {
   )
 }
 
-export function XrayDnsSection(props: XrayDnsSectionProps) {
-  const editor = useXrayDnsEditor(props)
+export function XrayDnsSection() {
+  const editor = useXrayDnsEditor()
   if (!editor.profile) return null
   return (
     <div className="space-y-6">

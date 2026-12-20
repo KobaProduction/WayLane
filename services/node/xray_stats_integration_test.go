@@ -26,8 +26,15 @@ func TestMaterializedXrayReportsRealTrafficWithoutReset(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	finish := make(chan struct{})
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		_, _ = io.WriteString(w, "waylane-stats-acceptance")
+		w.(http.Flusher).Flush()
+		select {
+		case <-finish:
+		case <-req.Context().Done():
+		case <-ctx.Done():
+		}
 	}))
 	defer origin.Close()
 	originPort := origin.Listener.Addr().(*net.TCPAddr).Port
@@ -70,7 +77,7 @@ func TestMaterializedXrayReportsRealTrafficWithoutReset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clientRaw := []byte(fmt.Sprintf(`{"log":{"loglevel":"warning"},"inbounds":[{"listen":"127.0.0.1","port":%d,"protocol":"http","settings":{}}],"outbounds":[{"protocol":"vless","settings":{"vnext":[{"address":"127.0.0.1","port":%d,"users":[{"id":"%s","encryption":"none"}]}]},"streamSettings":{"network":"tcp","security":"none"}}]}`, proxyPort, serverPort, uid))
+	clientRaw := []byte(fmt.Sprintf(`{"log":{"loglevel":"warning"},"inbounds":[{"listen":"127.0.0.1","port":%d,"protocol":"http","settings":{}}],"outbounds":[{"sendThrough":"127.0.0.2","protocol":"vless","settings":{"vnext":[{"address":"127.0.0.1","port":%d,"users":[{"id":"%s","encryption":"none"}]}]},"streamSettings":{"network":"tcp","security":"none"}}]}`, proxyPort, serverPort, uid))
 	start := func(name string, raw []byte, port int) {
 		t.Helper()
 		file := filepath.Join(work, name+".json")
@@ -109,6 +116,14 @@ func TestMaterializedXrayReportsRealTrafficWithoutReset(t *testing.T) {
 	response, err := (&http.Client{Transport: transport, Timeout: 5 * time.Second}).Do(req)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// 127.0.0.1 is deliberately excluded from the core's online map.
+	online, queryErr := exec.CommandContext(ctx, binary, "api", "statsonlineiplist", "-s", statsAddress, "-all").Output()
+	close(finish)
+	rows, ok := xrayOnline(online)
+	if queryErr != nil || !ok || len(rows) != 1 || rows[0].(map[string]any)["subscription"] != uid ||
+		rows[0].(map[string]any)["ip"] != "127.0.0.2" {
+		t.Errorf("unexpected active client from private stats service: %v %s", queryErr, online)
 	}
 	body, err := io.ReadAll(response.Body)
 	_ = response.Body.Close()

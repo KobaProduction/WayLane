@@ -45,47 +45,30 @@ type BalancerReader = Callable[[], Awaitable[list[XrayBalancer]]]
 type HostReader = Callable[[], Awaitable[dict[int, SubscriptionInboundData]]]
 
 
-_TEMPLATE_BUILDERS = {
-    "clash": (ClashConfiguration, "clash_template_content", "CLASH_SUBSCRIPTION_TEMPLATE"),
-    "clash_meta": (ClashMetaConfiguration, "clash_template_content", "CLASH_SUBSCRIPTION_TEMPLATE"),
-    "sing_box": (SingBoxConfiguration, "singbox_template_content", "SINGBOX_SUBSCRIPTION_TEMPLATE"),
-    "xray": (XrayConfiguration, "xray_template_content", "XRAY_SUBSCRIPTION_TEMPLATE"),
+_BUILDERS = {
+    "links": StandardLinks,
+    "clash": ClashConfiguration,
+    "clash_meta": ClashMetaConfiguration,
+    "sing_box": SingBoxConfiguration,
+    "xray": XrayConfiguration,
+    "outline": OutlineConfiguration,
+    "wireguard": WireGuardConfiguration,
 }
-
-
-def _build_subscription_config(config_format: str, templates: dict[str, str]) -> ConfigBuilder | None:
-    common = {
-        "user_agent_template_content": templates["USER_AGENT_TEMPLATE"],
-        "grpc_user_agent_template_content": templates["GRPC_USER_AGENT_TEMPLATE"],
-    }
-    if config_format == "links":
-        return StandardLinks(**common)
-    if entry := _TEMPLATE_BUILDERS.get(config_format):
-        builder, keyword, template = entry
-        return builder(**common, **{keyword: templates[template]})
-    if config_format == "outline":
-        return OutlineConfiguration()
-    if config_format == "wireguard":
-        return WireGuardConfiguration()
-    return None
 
 
 async def render_subscription(
     user: SubscriptionWithInbounds, config_format: str, as_base64: bool, randomize_order: bool,
     *, read_endpoints: EndpointReader | None, read_balancers: BalancerReader | None,
-    read_hosts: HostReader | None, read_templates: Callable[[], Awaitable[dict[str, str]]],
-    read_xray_templates: Callable[[], Awaitable[dict[int, str]]], read_settings: Callable,
+    read_hosts: HostReader | None, read_settings: Callable,
 ) -> str | bytes:
-    templates = await read_templates()
-    overrides = await read_xray_templates() if config_format == "xray" else None
-    builder = _build_subscription_config(config_format, templates)
+    builder = _BUILDERS.get(config_format)
     if builder is None:
         raise ValueError(f'Unsupported format "{config_format}"')
     settings = await read_settings()
     custom = get_effective_custom_variables(user, settings.custom_variables)
     variables = setup_format_variables(user, settings.custom_variables)
     config = await process_inbounds_and_tags(
-        user, variables, builder, templates, xray_template_overrides=overrides, randomize_order=randomize_order,
+        user, variables, builder(), randomize_order=randomize_order,
         custom_variables=custom, read_endpoints=read_endpoints, read_balancers=read_balancers, read_hosts=read_hosts,
     )
     return base64.b64encode(config.encode()).decode() if as_base64 and not isinstance(config, bytes) else config
@@ -298,7 +281,6 @@ async def _prepare_download_settings(
     format_variables: dict,
     inbounds: list[str],
     proxies: dict,
-    client_templates: dict[str, str],
     custom_variables: list | tuple | None,
     conf: StandardLinks
     | XrayConfiguration
@@ -319,11 +301,7 @@ async def _prepare_download_settings(
         download_copy.address = _format_dynamic_value(download_copy.address, format_variables)
 
     if isinstance(conf, StandardLinks):
-        xc = XrayConfiguration(
-            xray_template_content=client_templates["XRAY_SUBSCRIPTION_TEMPLATE"],
-            user_agent_template_content=client_templates["USER_AGENT_TEMPLATE"],
-            grpc_user_agent_template_content=client_templates["GRPC_USER_AGENT_TEMPLATE"],
-        )
+        xc = XrayConfiguration()
         return xc._download_config(download_copy, link_format=True)
 
     return download_copy
@@ -337,21 +315,18 @@ class HostRender:
     user: SubscriptionWithInbounds
     variables: dict
     proxy: dict
-    templates: dict[str, str]
-    overrides: dict[int, str] | None
     custom: list | tuple | None
 
 
 async def process_inbounds_and_tags(
     user: SubscriptionWithInbounds, format_variables: dict, conf: ConfigBuilder,
-    client_templates: dict[str, str], xray_template_overrides: dict[int, str] | None = None,
     randomize_order: bool = False, custom_variables: list | tuple | None = None, *,
     read_endpoints: EndpointReader | None = None, read_balancers: BalancerReader | None = None,
     read_hosts: HostReader | None = None,
 ) -> str | bytes:
     proxy = user.proxy_settings.dict()
     proxy["_subscription_uuid"] = user.uuid
-    context = HostRender(user, format_variables, proxy, client_templates, xray_template_overrides, custom_variables)
+    context = HostRender(user, format_variables, proxy, custom_variables)
     entries = await _renderable_host_entries(user, randomize_order, read_hosts)
     suppressed = await _render_balancers_for_config(conf, entries, context, read_balancers)
     for host_id, host in entries:
@@ -402,7 +377,7 @@ async def _emit_balancer(
         if isinstance(download, SubscriptionInboundData):
             inbound.transport_config.download_settings = await _prepare_download_settings(
                 download, context.variables.copy(), context.user.inbounds, context.proxy,
-                context.templates, context.custom, conf,
+                context.custom, conf,
             )
     return conf.add_balancer(
         balancer_id=balancer.id, name=_format_dynamic_value(balancer.name, context.variables),
@@ -424,18 +399,7 @@ async def _add_host_to_config(conf: ConfigBuilder, host: SubscriptionInboundData
     if has_markup_unsafe_chars(address):
         return
     await _prepare_host_download(conf, inbound, context)
-    if xray:
-        template = _host_xray_template(inbound, context.overrides)
-        conf.add(remark=remark, address=address, inbound=inbound, settings=settings, template_content=template)
-    else:
-        conf.add(remark=remark, address=address, inbound=inbound, settings=settings)
-
-
-def _host_xray_template(inbound: SubscriptionInboundData, overrides: dict[int, str] | None) -> str | None:
-    if overrides is None or not isinstance(inbound.subscription_templates, dict):
-        return None
-    template_id = inbound.subscription_templates.get("xray")
-    return overrides.get(template_id) if isinstance(template_id, int) else None
+    conf.add(remark=remark, address=address, inbound=inbound, settings=settings)
 
 
 async def _prepare_host_download(conf: ConfigBuilder, inbound: SubscriptionInboundData, context: HostRender) -> None:
@@ -444,7 +408,7 @@ async def _prepare_host_download(conf: ConfigBuilder, inbound: SubscriptionInbou
         return
     if isinstance(download, SubscriptionInboundData):
         download = await _prepare_download_settings(
-            download, context.variables, context.user.inbounds, context.proxy, context.templates, context.custom, conf,
+            download, context.variables, context.user.inbounds, context.proxy, context.custom, conf,
         )
     if hasattr(inbound.transport_config, "download_settings"):
         inbound.transport_config.download_settings = download

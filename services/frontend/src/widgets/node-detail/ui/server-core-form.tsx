@@ -11,7 +11,7 @@ import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { NODE_CORES, selectedAssignments, confirmedRunning, confirmedDisabled, useServerAssignments, type NodeRegistration, type ServerAssignment, type StandaloneCoreId } from '@/entities/node'
-import { useConfigurationOptions, type ConfigurationOption } from '@/entities/core-config'
+import { useConfigurationOptions, XrayWarnings, type ConfigurationOption } from '@/entities/core-config'
 import { AssignmentPlanDialog, type AssignmentPlan } from '@/features/apply-core-profile'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/shared/ui/alert-dialog'
 import { Button } from '@/shared/ui/button'
@@ -77,6 +77,7 @@ function ConfirmSelection({ step, option, disabled, send }: Confirm) {
         <AlertDialogTitle>{label}</AlertDialogTitle>
         <AlertDialogDescription>{changed ? t('serverCore.changed') :
           t('serverCore.confirm_' + step.action, { name: option?.name, engine: NODE_CORES.find(core => core.id === step.row?.engine)?.name })}</AlertDialogDescription>
+        {!changed && step.row?.engine === 'xray' && <XrayWarnings report={option?.saved} />}
       </AlertDialogHeader>
       <AlertDialogFooter>
         <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
@@ -102,8 +103,9 @@ function ConfigurationPicker({ selection, locked }: { selection: ReturnType<type
         {!options.data?.length && <SelectItem value="empty" disabled className="text-muted-foreground data-[disabled]:opacity-100">{t('serverCore.empty')}</SelectItem>}
         {options.data?.map(item => {
           const incompatible = !compatibleConfiguration(engine, item)
+          const partial = engine === 'xray' && !incompatible && !!item.saved?.xray_warnings?.length
           return <SelectItem key={item.id} value={item.id} disabled={incompatible} className="break-all">
-            {item.name}{incompatible && ' · ' + t('serverCore.incompatible')}
+            {item.name}{incompatible && ' · ' + t('serverCore.incompatible')}{partial && ' · ' + t('vpnLibrary.partial')}
           </SelectItem>
         })}
       </SelectContent>
@@ -126,6 +128,7 @@ function ServerSelection(props: Loaded & { selection: ReturnType<typeof useSelec
       <ConfigurationPicker selection={selection} locked={locked} />
       {canManage && !props.extraActions && (installed ? <ConfirmSelection step={step} option={selected} disabled={blocked} send={operation.mutate} /> : props.action)}
     </div>
+    {engine === 'xray' && <XrayWarnings report={selected?.saved} />}
     <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground empty:hidden">
       {stale && !options.isPending && <span role="alert">{t('serverCore.changed')}</span>}
       {options.isError && <button onClick={() => void options.refetch()}>{t('nodes.details.loadFailed')} · {t('nodes.workspace.refresh')}</button>}

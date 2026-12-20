@@ -110,7 +110,7 @@ async def delete_role(db: AsyncSession, role: AdminRole) -> None:
 
 
 async def remove_ids_from_role_access(db: AsyncSession, field: str, removed_ids: Iterable[int]) -> None:
-    """Drop deleted group or template ids from every role's `access[field]` allowlist (no commit).
+    """Drop deleted group ids from every role's `access[field]` allowlist (no commit).
 
     SQLite hands a freed id to the next insert, so a stale entry would grant the next new row. An
     allowlist left empty stays empty (nothing allowed); it never becomes None (everything allowed).

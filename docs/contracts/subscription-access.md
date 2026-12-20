@@ -21,11 +21,11 @@ configuration owner, reverse proxy, bot check or fallback.
 1. **One configurable module:** `Subscriptions → Access` owns client
    classification/format rules, native headers, browser presentation,
    admission settings, denial-reason response rules, translated notices,
-   device events and webhook delivery. `Subscriptions → List / Groups / Hosts`
+   and the device delivery journal. Administrator accounts own both webhook destinations. `Subscriptions → List / Groups / Hosts`
    remain in the same product navigation area.
 2. **One access snapshot** covers `settings.subscription` plus `settings.hwid` on the same row. Its
    `rules` (`SubRule`), `response_headers`,
-   `browser_display`, `response_policy` and `device_events` are one
+   `browser_display` and `response_policy` are one
    configuration document; updates use `GET/PUT /api/subscription-access`,
    an ETag and one database transaction. An ETag protects against *two
    browser tabs of one administrator*, not only multi-admin deployments.
@@ -65,21 +65,19 @@ Offer device management, subscription links and copying the feed link inside
 details. Show mutations only for the corresponding operator permission
 and ownership policy. Opening details is not permission to change them.
 In particular, local VPN enable/disable, quota reset and editable fields
-must respect the standalone/Core boundary. Rotating a link and reissuing
-VPN credentials are different operations with different permissions and
-consequences. Confirm the affected operation before applying either.
+must respect the standalone/Core boundary. Offer one full access reissue
+and a separate, temporary migration. Confirm the consequences of each.
 
 The details response for the **currently open UUID**, not a previous row's
 cached state, determines entitlement and available actions. Do not show
 actionable stale details while a different subscription is loading or when
 its read fails. Closing an auxiliary dialog returns to the same subscription.
 
-`payment_required` is a commercial entitlement reported by the billing
-owner, not an invoice, a checkout address or permission to settle a payment.
-Show **Pay** only with an authenticated, subscription-specific checkout
-destination from that owner. Without one, explain that payment is unavailable
-in the panel; never substitute a feed link, a guessed URL, a local entitlement
-change or enabling VPN access.
+The list and details show a single subscription status, expiry, usage and
+device limits. A standalone subscription with no payment check displays its
+technical state. The default stored `payment_required` value alone does not
+indicate an invoice. Payment and device webhook controls belong to the
+administrator account. There is no per-subscription exemption or checkout UI.
 
 ### Stable subscription URL
 
@@ -89,50 +87,86 @@ for a valid signed token. Happ receives an inert invalid-link notice with
 HTTP 200 on these paths. Other clients receive 404. The separate metadata
 operations `info`, `raw`, `apps` and `usage` keep their existing paths.
 
-The public UUIDv4 defaults to the internal subscription UUID. Existing
-signatures remain valid after the schema upgrade. The internal UUID stays
-fixed for Core, HWID, usage, groups and keys. Changing the public UUID
-rotates the 43-character HMAC-SHA256 signature. Ordinary access rotation
-and VPN reissue both remove the legacy binding. Reissue also replaces VPN
-credentials.
+The public UUIDv4 initially defaults to the internal subscription UUID. The
+internal row identity stays fixed for Core, HWID, usage and groups. A full
+access reissue requires `revoke_sub`. One transaction replaces the public
+UUID, signing nonce, generation and VPN credentials, clears the migration
+binding and requests reconciliation. Old links fail immediately. Existing
+VPN credentials stop working as the nodes apply the new configuration.
+Validate the public origin before revocation. The single and bulk operations
+share these guarantees. There is no independent code or public UUID editor.
 
-### Optional PasarGuard address
+### Temporary migration
 
-In **Subscriptions → Subscription links**, paste one exact old HTTPS feed
-address or change the public UUID and choose to retain the previous WayLane
-URL. The two options share one slot. A blank expiry keeps the address valid
-until removal. The editor displays local time and sends UTC. The last-use
-timestamp records successful legacy responses, without claiming that the
-client saved the new address.
+In **Subscriptions → Links**, paste the subscriber's earlier address into
+**Previous link** to bind or replace it without changing the primary.
+Replacement requires confirmation. The existing mapping remains in effect
+until verification succeeds. Unlinking stops delivery. An operator can
+explicitly bind a verified address again until a full access reissue.
 
-- Keep the old DNS and TLS endpoint pointing to WayLane. Forward the original
-  host, scheme and path. Configure a trusted proxy for TLS termination and
-  redact both old and current bearer paths in proxy access logs.
-- The old address must have a path prefix and a URL-safe PasarGuard token
-  of at least 15 characters. Queries, fragments, credentials, reserved panel
-  paths and format suffixes are unsupported. Plain HTTP is local-only.
-  Host case, default ports and a trailing slash are normalized.
-- Configure a public origin in Subscription Access and keep the deployment
-  vault key `WAYLANE_TLS_SECRET_KEY` stable. A separate derived key encrypts
-  the stored address. A unique SHA-256 digest supports exact lookups.
-- The binding grants the same feed access as the primary link. WayLane does
-  not call the old panel or verify its signatures. Only register a known
-  address for its intended subscription. Revoke it here when retiring it.
-- Both feeds use the same policy, client selection and HWID quota. A
-  successful Happ GET on the old address adds `new-url` with the current
-  primary address. Configure `providerid` in the universal header editor.
-  Both remain HTTP headers under body placement. Refusals, primary requests
-  and other clients never receive the automatic migration header. Metadata
-  routes remain on the primary link.
+**Create new link** retains the exact current signed WayLane URL and issues
+a new public UUID and signature. For a domain move, do this before changing
+the public origin, then distribute the new URL.
+Keep the old DNS and TLS endpoint pointing to WayLane. Forward the original
+host, scheme and path through a trusted proxy. Redact bearer paths in logs.
+Keep `WAYLANE_TLS_SECRET_KEY` stable for encrypted address storage.
 
-`GET /api/subscriptions/{uuid}/link` still returns the primary URL.
-`GET /api/subscriptions/{uuid}/links` requires subscription read permission.
-`PUT` on the plural endpoint requires update permission. Submit the public
-UUID, current generation, legacy URL (null clears it), optional expiry and
-`keep_previous`. To retain the current primary URL, send a different public
-UUID, `keep_previous=true` and a null legacy URL. A conflicting UUID,
-duplicate alias or stale rotation generation returns 409. Saving a new
-alias replaces the previous one. Link responses use `Cache-Control: no-store`.
+- One old address is supported per subscription. The deadline defaults to
+  seven days. The editor displays local time and sends UTC. Ending migration
+  clears the binding. Last use records a successful response without implying
+  the client saved the new address. Previously unbounded links require an
+  explicit deadline and successful verification before serving again.
+- On lookup, check the exact canonical address digest, expiry and proof.
+  A manually supplied WayLane URL must use the configured origin and feed
+  path or exactly match the existing binding. Verify its signature against
+  the subscription's earlier issuing generations with its current nonce.
+  The encrypted binding records the verified generation for a single
+  verification on subsequent requests. Previously stored URLs without
+  generation metadata use the immediately preceding generation for WayLane.
+  Only generations at or above the subscription's migration floor qualify.
+  Upgrade `ce8a4b032e21` sets that floor to the current generation. Existing
+  primary URLs remain valid. Earlier WayLane links, including stored aliases,
+  cannot be distinguished from revoked links and stop qualifying at upgrade.
+  Full reissue rotates the nonce and advances the floor to the new generation.
+- PasarGuard requires a signed export from a trusted issuer that verified
+  original issuance and ownership. Never sign arbitrary operator input.
+  Configure `WAYLANE_PASARGUARD_MIGRATIONS_FILE` with the path inside the
+  backend container to a UTF-8 JSON object keyed by internal subscription
+  UUID. Each value contains integer `generation`, lowercase `url_sha256`
+  of the canonical old URL and timezone-aware ISO 8601 `valid_until`.
+  Place the raw detached Ed25519 signature over the exact bytes at
+  `<path>.sig`. Set `WAYLANE_PASARGUARD_MIGRATION_PUBLIC_KEY` to the
+  standard Base64-encoded raw public key. The issuer keeps its private key.
+  Missing or invalid proof disables the binding. Its deadline cannot exceed
+  the signed deadline. A reissue invalidates the signed generation.
+- Use HTTPS and a path prefix with a URL-safe token of at least 15 characters.
+  No queries, fragments, credentials, reserved panel paths or format suffixes.
+  Plain HTTP is local-only. Host case, default ports and a trailing slash
+  are normalized. WayLane never contacts the submitted URL.
+
+### Successful legacy_link event
+
+Run the usual access checks, including client selection, payment, device
+limits and HWID. After successful admission serve the real configuration.
+The `legacy_link` success preset adds a localized reminder to refresh and
+manually replace the old link if the message persists. Preserve any configured
+announcement and respect header placement. Happ additionally receives
+`sub-info-text` and the current primary URL in HTTP `new-url`. The latter
+is omitted for other clients, refusals, metadata and primary requests.
+The next primary Happ refresh clears the message. The simulator can preview
+this event without issuing a link. Denials take priority over the reminder.
+
+`GET /api/subscriptions/{uuid}/link` returns the primary URL. The plural
+`/links` endpoint requires read permission for GET and update for PUT.
+Send the current public UUID, generation and `link_revision` from GET.
+Every successful edit of a binding, including removal and expiry changes,
+advances the revision under the subscription lock. A stale PUT returns 409
+without restoring a prior binding. Editing the binding alone preserves VPN
+credentials and generation. Use
+`keep_previous=true` with null legacy URL for WayLane migration. Otherwise
+submit an earlier signed WayLane or verified PasarGuard address, the saved address for deadline edits,
+or null to end migration. A stale public UUID or generation returns 409.
+Link responses use `Cache-Control: no-store`. Successful saves stay on Links.
 
 ## 2. Request pipeline and required order
 
@@ -152,36 +186,28 @@ rendered appropriately; no client-supplied field may grant access.
 3. **Check local technical and commercial admission.** After validating the
    token and loading the WayLane record, enforce provider-owned `status`,
    expiry and traffic quota first. These checks are final and never invoke or
-   defer to an external service. Then evaluate the committed local
-   `entitlement`. If it allows access, no external request is made. If it
-   denies access and the operator enabled `commercial_access_webhook`,
-   WayLane sends the subscription UUID to that configured webhook with the
-   shared HMAC signature: `204` grants only the commercial gate for this
-   request, `403` preserves the denial, and timeout, invalid signature or any
-   unexpected response fails closed with internal status `503`. No allow is cached and no
-   local entitlement is mutated by the response. If the webhook is
-   disabled/unconfigured, the local denial stands. Client-block, format and
-   HWID/device rules remain provider-owned and cannot be bypassed by an
-   external commercial allow. Core-managed entitlement/policy updates
-   continue through the separate revision-fenced management API and trigger
-   Node reconciliation. The sync API acknowledgement is not proof that a Node
-   has applied its generation. Standalone subscriptions retain the local
-   entitlement/DEV gate. A positive Core-owned revision prevents the
-   standalone DEV unpaid bypass.
+   defer to an external service. Core-managed subscriptions (a positive
+   entitlement or policy revision) follow their committed entitlement. A
+   local administrator cannot override a Core refusal. Suspended, expired
+   and cancelled entitlements stay denied. Active entitlements are allowed.
 
-   The conditional commercial check and asynchronous device-event delivery are
-   independent webhook settings in the same Subscription Access document.
-   Commercial settings are `commercial_access_webhook.enabled`,
-   `webhook_url`, `timeout_seconds` and `allow_private_network`; device
-   delivery uses `device_events.webhook_enabled`, `webhook_url` and
-   `allow_private_network`. Neither destination URL is an environment
-   variable. Both private-network permissions default to `false`; an operator
-   must explicitly enable them for a trusted internal receiver. HTTP is allowed
-   only for an explicitly approved internal/private destination. Loopback,
-   link-local, reserved, multicast and unspecified destinations remain
-   prohibited outside the local test override. Public webhook destinations
-   require HTTPS. The shared `WAYLANE_DEVICE_WEBHOOK_SECRET` remains a
-   protected runtime HMAC secret, not a destination setting.
+   For a standalone `payment_required` record with both revisions at zero,
+   the owner's payment switch defaults to off in every environment. The
+   absence of an owner or settings row has the same effect. Enabling
+   `commercial_access_webhook.enabled` requires an endpoint and signing key.
+   A signed request then requires HTTP 204 for this request only. HTTP 403
+   denies, and timeouts or unexpected answers fail closed with internal 503.
+   No result is cached or written as a local entitlement. Durable Xray and
+   BlazeCore admission uses the same default-free rule or committed active
+   entitlement. A successful one-request check cannot provision a node.
+
+   `GET/PUT /api/admins/{admin_id}/subscription-settings` requires the
+   administrator's own session or the panel owner's session. Commercial and
+   device integrations have independent enable flags and URLs. The commercial
+   timeout is 1–10 seconds. Only the panel owner may approve private targets.
+   Public destinations require HTTPS. Delivery pins the validated address.
+   The administrator's write-only signing secret is encrypted under a key
+   derived for that administrator from `WAYLANE_TLS_SECRET_KEY`.
 
    The commercial receiver contract is a POST with the compact JSON body
    `{"subscription_uuid":"<UUIDv4>"}`. WayLane signs the exact UTF-8 body
@@ -209,13 +235,18 @@ rendered appropriately; no client-supplied field may grant access.
    would exceed the cap is rejected before config generation.
    Browser metadata may be viewable without HWID, but config copy/QR/import
    may not bypass a strict device limit.
-6. **Emit device events.** Register `device.added` / `device.updated`
+6. **Emit device events.** Only when the owner enables delivery, register `device.added` / `device.updated`
    atomically with the device change, then enqueue signed outbound webhook
    delivery. Rejected new devices may produce
    `device.limit_reached`, rate-limited per subscription, without
    exposing rejected HWID. Deletion/reset have their own events.
    Delivery is at-least-once with retry, lease and receiver deduplication
-   by event ID. The receiving app owns Telegram/user notifications; WayLane
+   by event ID. An unavailable signing key records a failed attempt with
+   backoff. No unsigned request leaves the panel, and other owners' events
+   can proceed. Retries require the same current owner. Disabling delivery
+   or replacing the destination cancels pending and leased retries. Migration
+   never assigns historical events or old global endpoints to a new recipient.
+   The receiving app owns Telegram/user notifications. WayLane
    does not send them directly. Do not emit a false `device.added` for a
    denied registration.
 7. **Build response.** Only admitted requests produce usable configs in
@@ -246,7 +277,8 @@ HEAD and the named metadata routes are outside this invariant.
 
 On failure send only Base64 inert links, UTF-8 encoded labels, Base64
 `announce` and `sub-info-text`. Exclude conflicting sub-expire headers.
-Successful refresh sets `sub-info-text: 0`. Keep the actual decision, internal
+Successful primary refresh sets `sub-info-text: 0`. A successful old-link
+refresh uses the localized `legacy_link` message. Keep the actual decision, internal
 status and wire status in the refusal log and metric. Never enable VPN
 access or register a device because the wire response was successful.
 This guarantee starts at the application route. A gateway that terminates
@@ -324,7 +356,7 @@ HTTP 200 on Happ feed GET**, regardless of configured options.
 | Unsupported client/format | 406 | Conditional; see above | Never return usable config |
 | Explicit client block | 403 | Only if rule allows | User-Agent is not secure identity |
 | Rate limited | 429 | Conservative, rule-based | Rate limiting not bypassed |
-| Core synchronization unavailable | No effect on already-committed local access; if a configured fallback check is needed, its internal status is 503 | Compatible notice | Normal locally allowed requests do not call Core; local denials call the configured webhook only when enabled |
+| Core synchronization unavailable | No effect on already-committed local access; if a configured fallback check is needed, its internal status is 503 | Compatible notice | Only opted-in standalone payment checks call the owner endpoint |
 
 ## 4. Browser presentation contract
 
@@ -360,7 +392,7 @@ private keys or administrative tokens. Browser pages use no-store caching.
 ## 5. Administration, API and data
 
 - Navigation: `Subscriptions → List | Access | Groups | Hosts`; Access has
-  common rules, client cards, presets, devices, browser, integrations and
+  common rules, client cards, presets, devices, browser, event history and
   simulator in one draft. Notification reminders retain their separate API. Navigation follows existing RBAC; a single
   administrator should not require artificial user-to-admin bindings to
   access these controls.
@@ -376,12 +408,24 @@ private keys or administrative tokens. Browser pages use no-store caching.
   throttling becomes a product requirement, define its scope and limits before
   implementing it. Traffic quotas and HWID caps are separate controls.
 - `subscription_device_events` outbox records events. It must not be used
-  as a second configuration source; webhook delivery settings reside in
-  `settings.subscription.device_events`.
+  as a second configuration source. Webhook delivery settings reside in
+  `admin_subscription_settings` independently of the global access snapshot.
 - Historical schema migrations are retained for lineage, but deprecated
   tables, routes, bot integration and editor are not runtime fallbacks.
 
 ### Standalone subscription operator editor
+
+An operator can create a group without inbound tags and a standalone
+subscription without groups. An empty array clears the last assignment.
+Omitting the array on edit preserves existing assignments. An empty group
+grants no inbounds. Assigning a group later keeps the signed URL stable.
+The development payment exemption is reported separately from the durable
+entitlement and does not change commercial ownership or technical limits.
+
+Single-target BlazeCore REALITY listeners can use per-inbound VLESS grants.
+Switching a static listener to this mode explicitly replaces its fixed
+UUID. The shared REALITY material preset remains attached. The listener
+uses the same group membership and admission checks as managed XHTTP.
 
 List and card views share the same UUID-based detail action. The panel loads
 `GET /api/subscriptions/{uuid}`; it offers a policy edit only for a standalone
@@ -402,6 +446,18 @@ on the server; unchanged disabled or out-of-scope memberships are not dropped
 from drafts. Opening authorized group creation in a separate tab leaves the
 subscription draft intact. These are local operator controls; they do not
 demonstrate a deployed node applying an updated generation.
+
+### Host visibility
+
+An unarchived configuration supplies host choices when assigned to an approved
+Node or when an operator enables **Show in hosts list** for an external server.
+This option defaults to off. It does not grant group membership, deploy the
+configuration or verify external connectivity. Archiving takes precedence over
+the option and requires zero linked subscriptions, including disabled ones.
+Hosts retain their inbound tags for repair. A tag without an eligible source
+is unavailable for selection and the host is omitted from subsequent feeds.
+Restoring a configuration preserves its manual visibility setting. If another
+eligible configuration provides the same tag, that tag remains available.
 
 ### Migration and rollback
 
@@ -425,8 +481,8 @@ independently verified; pending entries remain pending across agent handoffs.
 | ID | Acceptance scenario | Current evidence / status |
 | --- | --- | --- |
 | SA-01 | Signed valid link; native Happ/V2RayTun/ClientHub/Clash/Meta/sing-box on the universal URL contain actual syntactically valid nodes | HTTP integration `tests/api/test_subscription_access.py` passed on synthetic Core; actual imported devices not accepted |
-| SA-02 | Internal invalid link 404 and admission refusal 403, Happ feed 200 | HTTP integration `tests/api/test_subscription_uuid_access.py` verifies active and suspended entitlement across public token surfaces; conditional external commercial webhook is called only when local entitlement denies and is configured |
-| SA-03 | A locally denied payment-required/suspended entitlement conditionally checks the configured external commercial webhook; signed 204 allows only this request, 403 denies, and 503 fails closed. Happ always receives inert 200 on refusal | Local WayLane entitlement and response-policy integration tests passed; Windows refresh evidence below |
+| SA-02 | Invalid links return 404, Core refusal stays final and Happ receives an inert feed | `tests/api/test_subscription_uuid_access.py` and `test_subscription_access.py` cover signed links, refusals and HWID gating. |
+| SA-03 | Payment and device events default off and follow the owner independently. A standalone payment webhook 204 is request-only, 403 denies, and failures are closed. | `test_owner_payment_and_webhooks_are_scoped` checks two accounts, stale settings rejection with HTTP 409, 204, 403 and a final Core denial. `test_migrated_denial_never_calls_owner_payment` checks HTTP 403 without a webhook for suspended and expired accounts with zero revisions. `test_device_webhook_delivery_sqlite.py` checks ownership, destination changes, address validation, deletion and delivery to a second owner when the first key is unavailable (batch size one). The late-event case changes recipients twice in a separate transaction. The old route cannot be claimed, retried or requeued and is cancelled. |
 | SA-04 | Expired/traffic/blocked/unsupported/rate-limited reasons with correct status, custom notice, language, no usable nodes | **HTTP verified for payment/HWID/expiry/traffic and unsupported client; engine verified for client block, locally synchronized entitlement, generic and upstream 429 presentation.** Native subscription refresh rate limiting is not implemented and needs an explicit threshold/identity policy before development |
 | SA-05 | Strict per-subscription HWID requires identification, admits known device, atomically adds new one under cap | **HTTP verified**: a positive cap requires HWID even with `forced=false`; anonymous browser and `/apps` return no import URLs; known HWID is admitted; real devices not tested |
 | SA-06 | `device.added` / `device.updated` / `device.limit_reached` delivery with dedupe/retry | Local outbox and signed receiver tests passed; external receiver interoperability pending |
@@ -457,17 +513,58 @@ not verify mobile rendering, actual tunnel connectivity or upstream ingress.
 
 **Evidence owners (keep these aligned with the acceptance IDs):**
 
+- Operator link editor. The isolated browser fixture in
+  `services/frontend/tests/integration-subscription-access.mjs` covers
+  cancellation, both choices for the current address, the next generation
+  on a second update, and keeping Links selected after a save. It checks
+  the UI and request bodies only. Live subscription credentials were unchanged.
+
+- SA-01 standalone group membership. The API tests in `test_group.py` and
+  `test_standalone_subscription_editor.py` cover empty selections and
+  reassignment. A local signed Happ request yielded one VLESS REALITY
+  host on BlazeCore. Xray bundled with Happ reached an HTTPS site through
+  that host. Detaching the last group emptied the feed and the previously
+  issued credential stopped connecting. Reassignment restored HTTPS on
+  the same URL. This loopback test used standalone DEV admission. Import
+  through the Happ UI and external network access remain unverified.
+
+- SA-01 built-in client formats. The delivery path builds client documents
+  without an editable template catalog or per-host format overrides.
+  `tests/api/test_subscription_client_formats.py` exercises subscription delivery,
+  and `tests/test_xray_loopback_migration.py` checks local Xray listeners.
+  Real client import and refresh remain separate acceptance steps.
+
+- SA-01 host visibility. `services/backend/tests/api/test_host_visibility.py`
+  covers a signed feed with an external Xray host, archive exclusion, restore
+  and immediate changes with a populated response cache. The SQLite and
+  PostgreSQL fixtures in `tests/test_core_config_archive.py` cover assigned
+  Xray, BlazeCore and portable profiles. The SQLite tests
+  `test_assigned_hosts_keep_listener_snapshots_and_exclusions` and
+  `test_cached_and_cold_feeds_use_assigned_path_until_apply` cover assigned
+  snapshots, external publication after detachment, and the XHTTP path in
+  the host manager before and after Apply. Real client refresh remains separate.
+
+- `test_detail_actions_use_the_target_owner_for_each_scope` verifies that
+  subscription details expose actions scoped to the target administrator.
+  An operator with global read access and own-only changes can inspect
+  another administrator's subscription but cannot reset its devices.
 - `services/backend/tests/api/test_subscription_access.py` — public signed
   token, synthetic valid formats, strict HWID, browser visibility,
   payment/expiry/traffic denial, unknown-client notice and auxiliary routes.
 - `services/backend/tests/test_subscription_delivery_policy.py` —
   response-rule matching, inert payload safety, language fallback, refusal
   reason matrix and prohibited header/status combinations.
+- `services/backend/tests/test_subscription_migration_floor.py` applies
+  the migration to SQLite fixtures and checks manual binding and direct
+  verification after a pre-upgrade revocation that retained the same nonce.
 - `services/backend/tests/test_subscription_mutation_order.py` — concurrent VPN
   reissues preserve their individual link generations; scheduled expiry and
   quota review recheck current state without undoing a committed renewal.
   Exercised with synthetic SQLite and PostgreSQL. Existing saved-link
-  migration is independently covered in `tests/api/test_legacy_links.py`.
+  migration, signed PasarGuard proof, successful warnings, refusal precedence,
+  primary clearing and missing-origin handling are covered in
+  `tests/api/test_legacy_links.py`, including stale edits after removal. Real Happ automatic URL replacement
+  and physical-device warning visibility still require client acceptance.
 - `services/backend/tests/test_node_xray_billing.py`,
   `test_node_blazecore_access.py`, `test_subscription_reset_admission.py` and
   `test_subscription_bulk_reset_admission.py` —
@@ -557,22 +654,10 @@ received state locally, and queues Node reconciliation. Core retries failed
 synchronization and reads back the provider state before advancing its own
 applied revision.
 
-A public `/sub` request validates the WayLane token and evaluates the
-committed local entitlement first. If it allows access, Core is not contacted.
-Only a local entitlement denial can trigger the optional commercial access
-webhook configured in the Subscription Access UI. The signed request contains
-the canonical subscription UUID; Core `204` allows the commercial gate for
-this request only, `403` denies, and timeout/invalid signature/unexpected
-response produces internal refusal `503`. No allow is cached and no local entitlement is
-mutated. When the webhook is disabled or not configured, the local denial
-stands. The shared HMAC signing secret remains a protected runtime secret;
-the endpoint URL, timeout and private-network permission are UI settings.
-
-A successful external commercial check does not override WayLane's own
-provider status, expiry, traffic quota, format, client-block or HWID/device
-checks. Core synchronization may also be pending; the last committed local
-state remains the first decision source, and the fallback check is used only
-for a local commercial denial.
+A public request checks the signed token, technical conditions, owner policy
+and committed Core state as specified in section 2. Device and format checks
+still apply after a positive response. Only the scoped synchronization API
+can persist a commercial grant.
 
 A Core sync API acknowledgement/read-back is not proof that a VPN Node has
 applied its desired generation. WayLane's own Node reconciliation and

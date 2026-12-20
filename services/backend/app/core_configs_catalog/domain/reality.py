@@ -1,8 +1,7 @@
 """Secret-safe REALITY/VLESS native listener editor adapter for saved BlazeCore Core.
 
-Creating a new ingress needs explicit private material. Existing listeners
-can be patched only in unambiguous non-secret fields; protected keys, identities,
-SNI targets, routing and client chains stay untouched.
+Existing listeners retain their protected material. An explicit switch to
+subscription access replaces the static VLESS UUID on a single target.
 """
 
 import base64
@@ -61,7 +60,7 @@ def _private_key(value: str) -> str:
     return value
 
 
-def _client_uuid(value: str) -> str:
+def _client_uuid(value: str | None) -> str:
     try:
         parsed = UUID(value)
     except (ValueError, TypeError, AttributeError):
@@ -71,9 +70,16 @@ def _client_uuid(value: str) -> str:
     return value
 
 
+def _vless_access(user_id: str | None, managed_users: bool) -> dict:
+    if managed_users and user_id is not None:
+        raise ValueError("Managed VLESS does not accept a static UUID")
+    access = {"managed_users": True} if managed_users else {"user_id": _client_uuid(user_id)}
+    return {"type": "vless", **access, "udp_enabled": True}
+
+
 def native_reality_entry(*, name: str, bind_host: str, port: int, sni: str,
                          destination: str, private_key: str, short_id: str,
-                         vless_user_id: str) -> dict:
+                         vless_user_id: str | None = None, managed_users: bool = False) -> dict:
     _operator_listener_name(name)
     address = _ipv4_bind(bind_host, port)
     hostname = _dns(sni)
@@ -85,7 +91,7 @@ def native_reality_entry(*, name: str, bind_host: str, port: int, sni: str,
             hostname: {
                 "private_key": _private_key(private_key), "short_ids": [short_id],
                 "dest": _destination(destination),
-                "protocol": {"type": "vless", "user_id": _client_uuid(vless_user_id), "udp_enabled": True},
+                "protocol": _vless_access(vless_user_id, managed_users),
             },
         }},
         "rules": [{"conditions": {"any_destination": True}, "action": "allow",
@@ -127,13 +133,14 @@ def public_reality_listeners(entries: list[dict]) -> list[dict]:
         result.append({
             "name": entry["name"], "bind_host": bind_host, "port": int(port),
             "target_count": len(entry["protocol"]["reality_targets"]),
+            "managed_users": all(target["protocol"].get("managed_users") is True for target in targets),
             "has_private_key": any(bool(target.get("private_key")) for target in targets),
         })
     return result
 
 
 def change_reality_listener(entries: list[dict], *, name: str, bind_host: str,
-                            port: int) -> list[dict]:
+                            port: int, managed_users: bool = False) -> list[dict]:
     target_indexes = [index for index, value in enumerate(entries)
                       if value.get("name") == name and editable_reality_listener(value)]
     if len(target_indexes) != 1:
@@ -141,4 +148,15 @@ def change_reality_listener(entries: list[dict], *, name: str, bind_host: str,
     address = _ipv4_bind(bind_host, port)
     updated = deepcopy(entries)
     updated[target_indexes[0]]["address"] = address
+    if managed_users:
+        _enable_subscription_access(updated[target_indexes[0]])
     return updated
+
+
+def _enable_subscription_access(entry: dict) -> None:
+    targets = entry["protocol"]["reality_targets"]
+    if len(targets) != 1:
+        raise ValueError("Managed REALITY requires a single target")
+    leaf = next(iter(targets.values()))["protocol"]
+    leaf.pop("user_id", None)
+    leaf["managed_users"] = True

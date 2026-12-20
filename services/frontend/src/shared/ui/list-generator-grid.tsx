@@ -92,9 +92,7 @@ function GridCard<T>(props: GridCardProps<T>) {
   const canSelectRow = enableSelection && injectSelectionProps && (isRowSelectable ? isRowSelectable(item) : true)
   const isSelected = selectedRowSet.has(rowId)
   const gridItem = renderItem(item, index)
-  const selectionLabel = t(isSelected ? 'selected' : 'select', {
-    defaultValue: isSelected ? 'Selected' : 'Select',
-  })
+  const selectionLabel = t(isSelected ? 'rowSelection.selected' : 'select')
 
   const selectionControl = canSelectRow
     ? <GridCardSelection selected={isSelected} label={selectionLabel} onToggle={() => handleToggleRowSelection(rowId, item)} />

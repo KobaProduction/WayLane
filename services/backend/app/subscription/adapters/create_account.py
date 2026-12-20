@@ -32,9 +32,6 @@ class SqlCreateAccount:
         self.groups: list[Group] = []
         self.created: Subscription | None = None
 
-    async def require_manual_access(self) -> None:
-        await self.policy.require_manual_access(self.admin, self.db)
-
     async def device_bounds(self) -> DeviceBounds:
         effective = resolve_effective_hwid_settings(await self.policy.read_hwid(), self.admin.role.hwid if self.admin.role else None)
         return DeviceBounds(
@@ -49,14 +46,10 @@ class SqlCreateAccount:
             self.db, self.admin, data_limit=draft.data_limit, expire=draft.expire, status=draft.status,
             on_hold_expire_duration=draft.on_hold_expire_duration, on_hold_timeout=draft.on_hold_timeout,
             hwid_limit=device_limit, data_limit_reset_strategy=draft.data_limit_reset_strategy,
-            next_plan=draft.next_plan, check_max_users=True,
+            check_max_users=True,
         )
 
     async def prepare(self) -> None:
-        if self.draft.next_plan is not None and self.draft.next_plan.subscription_template_id is not None:
-            await self.policy.template_with_access(
-                self.db, self.draft.next_plan.subscription_template_id, self.admin,
-            )
         self.groups = await self.policy.groups(self.db, self.draft.group_ids, self.admin)
 
     async def insert(self) -> None:

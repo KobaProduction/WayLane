@@ -11,7 +11,7 @@ import { CoreCatalogFeedback } from './core-catalog-feedback'
 import { SearchToolbar } from '@/shared/ui/search-toolbar'
 import { CatalogDocumentName, catalogCreatedColumn, catalogIdentityColumn } from './core-catalog-columns'
 import { CatalogActionMenu } from './catalog-action-menu'
-import { SavedRemovalStatus, useSavedRemovalGuard } from './saved-removal-guard'
+import { documentActionRequest, SavedDocumentVersion, SavedRemovalStatus, useSavedRemovalGuard } from '@/features/manage-core-config'
 import { $fetch } from '@/shared/api/http'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
@@ -22,7 +22,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import useDirDetection from '@/shared/lib/use-dir-detection'
 import { useAdmin } from '@/entities/administrator'
 import { useTranslation } from 'react-i18next'
-import { hasPermission, type AdminDetails } from '@/entities/administrator'
+import { savedCatalogPermissions } from '../model/catalog-permissions'
 
 type NodeChoice = { node_uuid: string; display_name: string; status: string }
 type CreateMode = 'blank' | 'from-node'
@@ -82,18 +82,6 @@ export function DocumentIdentity({ item, canEdit, onOpen }: Pick<DocumentRowProp
   </div>
 }
 
-export function savedCatalogPermissions(admin: AdminDetails | null | undefined) {
-  const canCreate = hasPermission(admin, 'cores', 'create')
-  const canReadNodes = hasPermission(admin, 'nodes', 'read')
-  const canRead = hasPermission(admin, 'cores', 'read')
-  const canEdit = canRead && hasPermission(admin, 'cores', 'update')
-  const canCopy = canCreate && canRead
-  const canDelete = hasPermission(admin, 'cores', 'delete')
-  const canCapture = canCreate && canReadNodes
-
-  return { canCreate, canRead, canReadNodes, canEdit, canCopy, canDelete, canCapture }
-}
-
 function useCatalogNodeChoices(allowed: boolean) {
   const [nodes, setNodes] = useState<NodeChoice[]>([])
   const [nodesFailed, setNodesFailed] = useState(false)
@@ -117,14 +105,6 @@ function useCatalogNodeChoices(allowed: boolean) {
 async function createSavedDocument({ createMode, name, nodeId }: { createMode: CreateMode; name: string; nodeId: string }) {
   const body = createMode === 'blank' ? blankBlazeCoreBody(name) : { node_uuid: nodeId, name: name.trim() }
   return $fetch<{ id: string; editor_format?: 'json-v1' }>(createMode === 'blank' ? library : `${library}/from-node`, { method: 'POST', body })
-}
-
-function documentActionRequest({ item, kind }: DocumentAction, actionName: string) {
-  const documentUrl = `${library}/${item.id}`
-  const body = { expected_revision: item.revision, name: actionName.trim() }
-  if (kind === 'copy') return $fetch<{ id: string }>(documentUrl + '/copy', { method: 'POST', body })
-  if (kind === 'rename') return $fetch(documentUrl, { method: 'PATCH', body }).then(() => null)
-  return $fetch(`${documentUrl}?expected_revision=${item.revision}`, { method: 'DELETE' }).then(() => null)
 }
 
 function openSavedConfig(navigate: ReturnType<typeof useNavigate>, id: string, tab?: 'assignments') {
@@ -290,7 +270,7 @@ function SavedActionHeader({ action }: { action: DocumentAction }) {
   const labels = { delete: 'delete', rename: 'edit', copy: 'duplicate' }
   return <DialogHeader>
     <DialogTitle>{t(labels[action.kind])}: {action.item.name}</DialogTitle>
-    <DialogDescription>BlazeCore · {action.item.id} · v{action.item.revision}</DialogDescription>
+    <DialogDescription><SavedDocumentVersion item={action.item} /></DialogDescription>
   </DialogHeader>
 }
 

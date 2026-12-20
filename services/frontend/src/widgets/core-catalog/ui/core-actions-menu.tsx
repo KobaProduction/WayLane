@@ -1,12 +1,13 @@
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/shared/ui/dropdown-menu'
 import { Copy, Pencil, Trash2 } from 'lucide-react'
 import { CatalogActionMenu } from './catalog-action-menu'
-import { CoreResponse } from '@/shared/api/generated'
 
-interface CoreActionsMenuProps {
-  core: CoreResponse
-  onEdit: (core: CoreResponse) => void
+interface CoreActionsMenuProps<T> {
+  children?: ReactNode
+  core: T
+  onEdit: (core: T) => void
   onDuplicate?: () => void
   onDelete?: () => void
   canUpdate?: boolean
@@ -15,11 +16,10 @@ interface CoreActionsMenuProps {
   className?: string
 }
 
-export default function CoreActionsMenu({ core, onEdit, onDuplicate, onDelete, canUpdate = true, canCreate = true, canDelete = true, className }: CoreActionsMenuProps) {
+export default function CoreActionsMenu<T extends { name: string }>({ core, onEdit, onDuplicate, onDelete, canUpdate = true, canCreate = true, canDelete = true, className, children }: CoreActionsMenuProps<T>) {
   const { t } = useTranslation()
 
   const handleDeleteClick = (event: Event) => {
-    event.preventDefault()
     event.stopPropagation()
     if (!canDelete) return
     if (onDelete) {
@@ -27,7 +27,7 @@ export default function CoreActionsMenu({ core, onEdit, onDuplicate, onDelete, c
     }
   }
 
-  const hasActions = canUpdate || (canCreate && !!onDuplicate) || (canDelete && !!onDelete)
+  const hasActions = children || canUpdate || (canCreate && !!onDuplicate) || (canDelete && !!onDelete)
   if (!hasActions) return null
 
   return (
@@ -54,7 +54,8 @@ export default function CoreActionsMenu({ core, onEdit, onDuplicate, onDelete, c
           {t('duplicate')}
         </DropdownMenuItem>
       )}
-      {(canUpdate || (canCreate && onDuplicate)) && canDelete && onDelete && <DropdownMenuSeparator />}
+      {children}
+      {(children || canUpdate || (canCreate && onDuplicate)) && canDelete && onDelete && <DropdownMenuSeparator />}
       {canDelete && onDelete && (
         <DropdownMenuItem onSelect={handleDeleteClick} className="text-destructive">
           <Trash2 className="mr-2 h-4 w-4" />

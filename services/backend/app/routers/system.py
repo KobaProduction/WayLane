@@ -65,15 +65,15 @@ async def get_system_subscriptions_stats(
 
 
 @router.get("/inbounds", response_model=list[str])
-async def get_inbounds(_: AdminDetails = Depends(require_permission("system", "read"))):
+async def get_inbounds(db: AsyncSession = Depends(get_db), _: AdminDetails = Depends(require_permission("system", "read"))):
     """Retrieve inbound configurations grouped by protocol."""
-    return await read_inbound_names()
+    return await read_inbound_names(db)
 
 
 @router.get("/inbounds/details", response_model=list[InboundSummary])
-async def get_inbound_details(_: AdminDetails = Depends(require_permission("system", "read"))):
+async def get_inbound_details(db: AsyncSession = Depends(get_db), _: AdminDetails = Depends(require_permission("system", "read"))):
     """Retrieve lightweight inbound metadata for dashboard forms."""
-    return await read_inbound_details()
+    return await read_inbound_details(db)
 
 
 @router.get("/workers/health", response_model=WorkersHealth)

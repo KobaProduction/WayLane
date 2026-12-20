@@ -10,13 +10,14 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db.base import Base
 from app.db.models import node_agent_registrations as registrations, node_agent_xray_desired as desired
-from app.db.tls import agent_tls_bindings, tls_presets
+from app.db.tls import tls_presets
 from app.xray_control.domain import StateConflict
 from app.xray_release_install.adapters import SqlInstall
 from app.xray_release_install.adapters.wire import payload
 from app.xray_release_install.application import Install
 from app.xray_release_install.domain import CAPABILITY, OBSERVE_CAPABILITY, Artifact, Conflict, Report
 from app.xray_resources.adapters import sql_agent_exchange
+from tests.tls_config_fixture import tls_config
 
 ARTIFACT = Artifact("ghcr.io/xtls/xray-core@sha256:" + "a" * 64, "26.11.9", "b" * 40)
 CONFIG = {"inbounds": [], "outbounds": [{"tag": "unchanged"}]}
@@ -107,7 +108,7 @@ async def _bind_private_preset(db, node):
         id=preset, name="Disposable TLS rotation", certificate_pem="fixture-only", encrypted_private_key="unused",
         fingerprint_sha256="b" * 64, subject="synthetic", not_after=datetime.now(UTC), revision=1,
     ))
-    await db.execute(insert(agent_tls_bindings).values(node_uuid=node, inbound_tag="fixture-inbound", preset_id=preset))
+    await db.execute(update(desired).where(desired.c.node_uuid == node).values(config=tls_config(preset)))
     await db.commit()
     return preset
 
@@ -150,15 +151,15 @@ async def _assert_terminal_after_tls_publication(db, use, confirmed, receipt, pr
     node = issued.baseline.node_uuid
     await _rotate(db, preset)
     measured = replace(receipt, status="running", applied_generation=5, prior_image=None)
-    await db.execute(update(agent_tls_bindings).where(agent_tls_bindings.c.node_uuid == node)
-                     .values(inbound_tag="fixture-different-inbound"))
+    await db.execute(update(desired).where(desired.c.node_uuid == node)
+                     .values(config=tls_config(preset, "other")))
     await db.commit()
     with pytest.raises(Conflict, match="baseline_changed"):
         await use.report(node, 4, "confirm", measured)
-    await db.execute(update(agent_tls_bindings).where(agent_tls_bindings.c.node_uuid == node)
-                     .values(inbound_tag="fixture-inbound"))
+    await db.execute(update(desired).where(desired.c.node_uuid == node)
+                     .values(config=tls_config(preset)))
     await db.commit()
     completed = await use.report(node, 4, "confirm", measured)
     row = await _read(db, node)
-    assert completed.phase == "running" and row["generation"] == 5 and row["config"] == CONFIG
+    assert completed.phase == "running" and row["generation"] == 5 and row["config"] == tls_config(preset)
     assert row["release_install_operation_id"] is None

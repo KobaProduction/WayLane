@@ -19,7 +19,7 @@ import { SubscriptionResponseHeadersSection } from './subscription-response-head
 import { SubscriptionResponsePolicyRules } from './subscription-response-policy-rules'
 import { SubscriptionRulesSection } from './subscription-rules-section'
 import { SubscriptionSettingsSkeleton } from './subscription-settings-skeleton'
-import { SubscriptionWebhooks } from './subscription-device-admission'
+import { SubscriptionDeviceEvents } from './subscription-device-events'
 
 type ActiveAccessProps = { model: AccessEditorModel; section: string; canEdit: boolean }
 type AccessSectionProps = Omit<ActiveAccessProps, 'section'>
@@ -163,11 +163,11 @@ function BrowserAccessTabs({ model, active, onChange }: { model: AccessEditorMod
   )
 }
 
-function AccessIntegrations({ model, draft, policy, common }: {
-  model: AccessEditorModel; draft: SubscriptionAccessSnapshot; policy: ResponsePolicy; common: PolicyData['common']
+function AccessIntegrations({ model, canEdit, policy, common }: {
+  model: AccessEditorModel; canEdit: boolean; policy: ResponsePolicy; common: PolicyData['common']
 }) {
   return <>
-    <SubscriptionWebhooks draft={draft} setDraft={change => model.setDraft(change(draft))} />
+    <SubscriptionDeviceEvents canUpdate={canEdit} />
     <h3 className="text-sm font-medium">{model.t('accessEditor.webhook')}</h3>
     <Responses common rows={Object.values(policy.common ?? {})} onChange={common}
       reasons={['commercial_denied', 'payment_required', 'subscription_expired', 'webhook_timeout', 'service_unavailable']}
@@ -198,7 +198,7 @@ function LoadedAccessEditor({ model, draft, catalog, section, canEdit, tabs }: A
             {section === 'clients' && <AccessClients model={model} policy={policy} update={update} canEdit={canEdit} />}
             {section === 'response-policies' && <Presets />}
             {section === 'hwid' && <HwidPolicyFields form={hwid} Hint={SubscriptionInfoHint} />}
-            {section === 'webhooks' && <AccessIntegrations model={model} draft={draft} policy={policy} common={common} />}
+            {section === 'webhooks' && <AccessIntegrations model={model} canEdit={canEdit} policy={policy} common={common} />}
             {section === 'simulator' && <Simulator draft={{ ...draft, hwid: deviceValues, config: { ...draft.config, ...model.values } as SubscriptionAccessSnapshot['config'] }} />}
             {section === 'browser' && <BrowserAccessTabs model={model} {...tabs.browser} />}
           </fieldset>

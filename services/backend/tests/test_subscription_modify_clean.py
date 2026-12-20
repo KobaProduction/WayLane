@@ -13,7 +13,6 @@ def make_port(core_changed):
     port = Mock()
     old_sig = ("uuid", b"before", ())
     new_sig = ("uuid", b"after", ()) if core_changed else old_sig
-    port.require_manual_access = AsyncMock()
     port.signature = AsyncMock(side_effect=[old_sig, new_sig])
     port.prepare = AsyncMock()
     port.status.return_value = "active"
@@ -29,9 +28,9 @@ def make_port(core_changed):
 ])
 async def test_modify_does_not_duplicate_core_dispatch(core_policy, changed, redistribute):
     port = make_port(changed)
-    assert await modify_account(port, skip_role_limits=False, core_policy=core_policy) == "view"
+    assert await modify_account(port, core_policy=core_policy) == "view"
     assert [call[0] for call in port.mock_calls] == [
-        "require_authority", "require_manual_access", "signature", "prepare",
+        "require_authority", "signature", "prepare",
         "require_authority", "status", "write", *([] if core_policy else ["signature"]),
         "commit", "project", "notify",
     ]
@@ -45,8 +44,7 @@ async def test_modify_aborted_write_never_projects_or_notifies():
     port = make_port(True)
     port.write.side_effect = ValueError("aborted")
     with pytest.raises(ValueError, match="aborted"):
-        await modify_account(port, skip_role_limits=True, core_policy=False)
-    port.require_manual_access.assert_not_awaited()
+        await modify_account(port, core_policy=False)
     port.commit.assert_not_awaited()
     port.project.assert_not_awaited()
     port.notify.assert_not_called()
@@ -79,19 +77,18 @@ async def test_patch_preparation_preserves_checks_and_effect_order():
     hooks.enforce_role_limits = AsyncMock()
     hooks.check_device_bounds = AsyncMock()
     hooks.validate_groups = AsyncMock(return_value=[])
-    hooks.validate_plan = AsyncMock()
     hooks.prepare_proxy = AsyncMock()
     names = (
         "resolve_device_bounds", "require_device_capacity", "enforce_role_limits", "check_device_bounds",
-        "validate_groups", "validate_plan", "prepare_proxy",
+        "validate_groups", "prepare_proxy",
     )
     callbacks = {name: getattr(hooks, name) for name in names}
-    assert await prepare_patch(**callbacks, skip_role_limits=False) == []
+    assert await prepare_patch(**callbacks) == []
     assert [call[0] for call in hooks.mock_calls] == list(names)
     hooks.check_device_bounds.assert_awaited_once_with(bounds)
     hooks.prepare_proxy.assert_awaited_once_with([])
     hooks.reset_mock()
     hooks.require_device_capacity.side_effect = ValueError("device count")
     with pytest.raises(ValueError, match="device count"):
-        await prepare_patch(**callbacks, skip_role_limits=True)
+        await prepare_patch(**callbacks)
     assert [call[0] for call in hooks.mock_calls] == list(names[:2])

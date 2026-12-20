@@ -32,7 +32,8 @@ const NodeDetailPage = lazyWithChunkRecovery(() => import('@/pages/node-detail')
 const NodeLogs = lazyWithChunkRecovery(() => import('@/pages/node-logs'))
 const NodeTokens = lazyWithChunkRecovery(() => import('@/pages/node-tokens'))
 const NodeRegistries = lazyWithChunkRecovery(() => import('@/pages/node-registries'))
-const XrayPresets = lazyWithChunkRecovery(() => import('@/pages/node-presets'))
+const CorePresets = lazyWithChunkRecovery(() => import('@/pages/node-presets'))
+const TlsSettings = lazyWithChunkRecovery(() => import('@/pages/settings-tls'))
 const Settings = lazyWithChunkRecovery(() => import('@/pages/settings'))
 const CleanupSettings = lazyWithChunkRecovery(() => import('@/pages/settings-cleanup'))
 const GeneralSettings = lazyWithChunkRecovery(() => import('@/pages/settings-general'))
@@ -42,9 +43,6 @@ const WebhookSettings = lazyWithChunkRecovery(() => import('@/pages/settings-web
 const Statistics = lazyWithChunkRecovery(() => import('@/pages/statistics'))
 const ArchivePreferences = lazyWithChunkRecovery(() => import('@/pages/statistics')
   .then(module => ({ default: module.ArchivePreferencesPage })))
-const TemplatesLayout = lazyWithChunkRecovery(() => import('@/pages/templates'))
-const SubscriptionTemplates = lazyWithChunkRecovery(() => import('@/pages/subscription-templates'))
-const ClientTemplates = lazyWithChunkRecovery(() => import('@/pages/client-templates'))
 const Subscriptions = lazyWithChunkRecovery(() => import('@/pages/subscriptions'))
 const Login = lazyWithChunkRecovery(() => import('@/pages/login'))
 
@@ -68,13 +66,6 @@ function StatisticsEntry() {
 function OldCoreConfigurationsBookmark() {
   const { pathname, search, hash } = useLocation()
   return <Navigate to={{ pathname: canonicalCoreConfigurationPath(pathname), search, hash }} replace />
-}
-
-function TemplatesIndex() {
-  const { admin } = useAdmin()
-  const defaultPath = hasPermission(admin, 'templates', 'read') ? '/templates/subscriptions' : hasPermission(admin, 'client_templates', 'read') ? '/templates/client' : '/settings/theme'
-
-  return <Navigate to={defaultPath} replace />
 }
 
 async function fetchAdminLoader({ request }: LoaderFunctionArgs): Promise<AdminDetails> {
@@ -138,12 +129,15 @@ export const router = createHashRouter([
         element: withRouteSuspense(<HostBalancers />),
       },
       {
-        path: coreConfigurationsRoot,
         element: withRouteSuspense(<CoresLayout />),
         children: [
-          { index: true, element: withRouteSuspense(<CoresIndex />) },
-          { path: 'approvals', element: withRouteSuspense(<ManagementApprovals />) },
-          { path: ':coreId', element: withRouteSuspense(<CoresCoreEditorRoute />) },
+          { path: coreConfigurationsRoot, children: [
+            { index: true, element: withRouteSuspense(<CoresIndex />) },
+            { path: 'approvals', element: withRouteSuspense(<ManagementApprovals />) },
+            { path: ':coreId', element: withRouteSuspense(<CoresCoreEditorRoute />) },
+          ] },
+          { path: '/nodes/presets', element: withRouteSuspense(<CorePresets />) },
+          { path: '/tls-presets', element: withRouteSuspense(<TlsPresetsPage />) },
         ],
       },
       {
@@ -159,10 +153,6 @@ export const router = createHashRouter([
             element: withRouteSuspense(<NodesPage />),
           },
           {
-            path: '/nodes/presets',
-            element: withRouteSuspense(<XrayPresets />),
-          },
-          {
             path: '/nodes/tokens',
             element: withRouteSuspense(<NodeTokens />),
           },
@@ -173,6 +163,10 @@ export const router = createHashRouter([
           {
             path: '/nodes/logs',
             element: withRouteSuspense(<NodeLogs />),
+          },
+          {
+            path: '/nodes/connections',
+            element: withRouteSuspense(<NodeLogs connections />),
           },
           {
             path: '/nodes/wireguard',
@@ -189,34 +183,12 @@ export const router = createHashRouter([
         element: withRouteSuspense(<Groups />),
       },
       {
-        path: '/templates',
-        element: withRouteSuspense(<TemplatesLayout />, <TabbedRouteSuspenseFallback />),
-        children: [
-          {
-            index: true,
-            element: <TemplatesIndex />,
-          },
-          {
-            path: '/templates/subscriptions',
-            element: withRouteSuspense(<SubscriptionTemplates />),
-          },
-          {
-            path: '/templates/client',
-            element: withRouteSuspense(<ClientTemplates />),
-          },
-        ],
-      },
-      {
         path: '/admins',
         element: withRouteSuspense(<AdminsPage />),
       },
       {
         path: '/admin-roles',
         element: withRouteSuspense(<AdminRolesPage />),
-      },
-      {
-        path: '/tls-presets',
-        element: withRouteSuspense(<TlsPresetsPage />),
       },
       {
         path: '/api-keys',
@@ -243,6 +215,7 @@ export const router = createHashRouter([
             path: '/settings/cleanup',
             element: withRouteSuspense(<CleanupSettings />),
           },
+          { path: '/settings/tls', element: withRouteSuspense(<TlsSettings />) },
           {
             path: '/settings/theme',
             element: withRouteSuspense(<ThemePage />),

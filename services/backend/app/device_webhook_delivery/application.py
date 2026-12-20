@@ -24,12 +24,9 @@ async def enqueue_device_event(
     hwid: str | None,
     details: dict | None,
     *,
-    enabled: Callable[[], Awaitable[bool]],
     new_id: Callable[[], str],
     clock: Callable[[], datetime],
 ) -> str | None:
-    if not await enabled():
-        return None
     confirmed = await writer.find_subscription_uuid(subscription_uuid)
     if confirmed is None:
         return None
@@ -42,13 +39,11 @@ class DeviceDelivery:
     def __init__(
         self,
         store: WebhookPersistence,
-        settings: Callable[[], Awaitable[DeliverySettings]],
         clock: Callable[[], datetime],
         new_id: Callable[[], str],
         observer: DeliveryObserver,
     ) -> None:
         self.store = store
-        self.settings = settings
         self.clock = clock
         self.new_id = new_id
         self.observer = observer
@@ -58,12 +53,11 @@ class DeviceDelivery:
         event_id: str,
         force: bool,
         *,
-        signing_ready: bool,
         send: Callable[[dict, DeliverySettings], Awaitable[SendOutcome]],
     ) -> bool:
         async with self.store.transaction() as tx:
-            settings = await self.settings()
-            if not settings.enabled or not settings.url or not signing_ready:
+            settings = await tx.settings(event_id)
+            if not settings.enabled or not settings.url:
                 return False
             now = self.clock()
             claim = AttemptClaim(event_id, self.new_id(), now, now + timedelta(seconds=15), force)
@@ -79,7 +73,10 @@ class DeviceDelivery:
         claimed: ClaimedAttempt,
         settings: DeliverySettings,
     ) -> bool:
-        outcome = await send(claimed.payload, settings)
+        if settings.secret:
+            outcome = await send(claimed.payload, settings)
+        else:
+            outcome = SendOutcome(False, "signing_key_unavailable")
         completion = complete_attempt(claimed.attempts, outcome, self.clock())
         finalized = await self.store.finish(claim, completion)
         if finalized:
@@ -91,13 +88,12 @@ class DeviceDelivery:
     ) -> dict[str, int]:
         now = self.clock()
         async with self.store.transaction() as tx:
+            cancelled = await tx.cancel_unroutable()
             exhausted = await tx.exhaust_expired(now)
-            if exhausted:
+            if exhausted or cancelled:
                 await tx.commit()
+            if exhausted:
                 self.observer.exhausted_on_recovery(exhausted)
-            settings = await self.settings()
-            if not settings.enabled or not settings.url:
-                return batch_counts(0, 0)
             events = await tx.due_events(now, bounded_retry_limit(limit))
         return await self._process_due(events, delivery)
 

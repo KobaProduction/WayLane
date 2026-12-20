@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { ChevronDown, AlertCircle } from 'lucide-react'
 import { Button } from '@/shared/ui/button'
 import { groupValidationIssues } from '../../lib/validation-location'
-import { useCoreEditorStore } from '../../model/core-editor-store'
+import { selectRawEditPending, useCoreEditorStore } from '../../model/core-editor-store'
 
 import {
   filterValidationListBlockingErrors, formatXrayProfilePath, type ValidationListItem,
@@ -68,7 +68,7 @@ export function CoreValidationOverview({ items }: { items: readonly ValidationLi
   const { t } = useTranslation()
   const activeSection = useCoreEditorStore(s => s.activeSection)
   const setActiveSection = useCoreEditorStore(s => s.setActiveSection)
-  const rawPending = useCoreEditorStore(s => s.monacoDirty || s.rawSectionPending)
+  const rawPending = useCoreEditorStore(selectRawEditPending)
   if (items.length === 0) return null
   const errors = filterValidationListBlockingErrors(items)
   const groups = groupValidationIssues(items)

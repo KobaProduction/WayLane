@@ -31,7 +31,6 @@ class WriteDraft:
     finite_timeout: bool = True
     finite_devices: bool = True
     forbidden_reset: bool = False
-    forbidden_plan: bool = False
 
 
 class LimitViolation(Exception):
@@ -105,8 +104,6 @@ def validate_limits(
     _validate_devices(draft, limits)
     if draft.forbidden_reset:
         raise FeatureForbidden("Reset strategy")
-    if draft.forbidden_plan:
-        raise FeatureForbidden("Next plan")
 
 
 @dataclass(frozen=True, kw_only=True)

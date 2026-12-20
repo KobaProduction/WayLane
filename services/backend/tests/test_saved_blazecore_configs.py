@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 from cryptography.fernet import Fernet
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.blazecore_control.domain.release import (
@@ -25,8 +25,10 @@ from app.core_catalog_records.adapters import saved_catalog
 from app.core_catalog_records.domain import RecordConflict
 from app.core_configs_catalog.adapters import editor as application, inbound_queries, repository
 from app.db.base import Base
+from app.db.editor_history import versions
 from app.db.models import (
     blazecore_saved_configs,
+    core_editor_history,
     node_agent_blazecore_desired,
     node_agent_blazecore_profiles,
     node_agent_registrations,
@@ -221,12 +223,16 @@ def test_saved_config_copy_assignment_usage_and_safe_delete(tmp_path, monkeypatc
                     "applied_revision": 6, "status": "applied",
                 }]
                 assert "do-not-disclose" not in str(assigned)
+                assert await repository.rename_saved(db, copied["id"], 1, "Assigned")
                 with pytest.raises(RecordConflict, match="assigned"):
-                    await saved_catalog(db).delete(copied["id"], 1)
+                    await saved_catalog(db).delete(copied["id"], 2)
                 assert await repository.saved_row(db, copied["id"]) is not None
                 with pytest.raises(RecordConflict, match="changed"):
                     await saved_catalog(db).delete(identifier, 1)
+                assert await versions(db, f"blazecore:{identifier}")
                 await saved_catalog(db).delete(identifier, 2)
+                assert not await versions(db, f"blazecore:{identifier}")
+                assert await versions(db, "blazecore:" + copied["id"])
                 assert await repository.saved_row(db, identifier) is None
                 assert await repository.saved_row(db, copied["id"]) is not None
                 remaining = (await db.execute(select(node_agent_blazecore_profiles))).mappings().one()
@@ -235,3 +241,32 @@ def test_saved_config_copy_assignment_usage_and_safe_delete(tmp_path, monkeypatc
             await engine.dispose()
 
     asyncio.run(exercise())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("foreign_keys", [False, True])
+async def test_delete_cascades_only_the_selected_blaze_history(tmp_path, monkeypatch, foreign_keys):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'history.db'}")
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+            await db.execute(text("PRAGMA foreign_keys=ON" if foreign_keys else "PRAGMA foreign_keys=OFF"))
+            assert bool(await db.scalar(text("PRAGMA foreign_keys"))) is foreign_keys
+            saved = await application.create_saved_configuration(db, "Disposable")
+            identifier = saved["id"]
+            assert await repository.rename_saved(db, identifier, 1, "Renamed")
+            node = f"node:{uuid4()}"
+            await db.execute(insert(core_editor_history).values(
+                document=node, revision=3, blaze_id=identifier, created_at=datetime.now(UTC),
+                ciphertext=encrypt_private_key("{}"),
+            ))
+            await db.commit()
+            assert await versions(db, f"blazecore:{identifier}")
+            await saved_catalog(db).delete(identifier, 2)
+            assert not await versions(db, f"blazecore:{identifier}")
+            assert not await versions(db, node)
+            assert not (await db.execute(text("PRAGMA foreign_key_check(core_editor_history)"))).all()
+    finally:
+        await engine.dispose()

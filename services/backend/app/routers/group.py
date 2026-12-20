@@ -71,14 +71,14 @@ async def group_inbound_options(
     db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_permission("system", "read")),
 ):
-    names = set(await read_inbound_names())
+    names = set(await read_inbound_names(db))
     return sorted(names | await shared_inbound_names(db))
 
 
 def _group_editor(db: AsyncSession) -> GroupEditing:
     async def validate(tags):
         shared = await shared_inbound_names(db)
-        await require_runtime_inbounds([tag for tag in tags if tag not in shared])
+        await require_runtime_inbounds(tags, shared | set(await read_inbound_names(db)))
 
     return GroupEditing(SqlGroupCommands(db, sync_subscriptions), validate)
 

@@ -24,11 +24,12 @@ from app.core_wireguard_deployment.application import WireGuardDeployment
 from app.core_wireguard_deployment.domain import InterfaceLayout, WireGuardSubnetRejected
 from app.db import AsyncSession
 from app.db.crud.core import (
+    CoreRevisionConflict,
     create_core_config,
     get_core_configs,
     get_cores_simple,
+    lock_deletion_selection,
     modify_core_config,
-    remove_core_config,
     remove_cores,
     reorder_core_configs,
 )
@@ -55,6 +56,7 @@ from app.notification_delivery.adapters import events as notification
 from app.observability.adapters.logging import get_logger
 from app.operator_context.adapters import BaseOperation
 from app.reality_diagnostics.adapters import RealityScanError, scan_reality_target
+from app.tls_material.adapters.xray import validate_references
 
 logger = get_logger("core-operation")
 _WIREGUARD_RETRY = "WireGuard range inventory is busy or unavailable; retry the Core change"
@@ -109,6 +111,7 @@ class CoreOperation(BaseOperation):
 
     async def _validate_core_configuration(self, db: AsyncSession, request: CoreCreate):
         try:
+            await validate_references(db, request.config)
             return core_manager.validate_core(
                 request.config, request.exclude_inbound_tags, request.fallbacks_inbound_tags, request.type,
             )
@@ -148,7 +151,7 @@ class CoreOperation(BaseOperation):
         return core
 
     async def get_all_cores(self, db: AsyncSession, query: CoreListQuery) -> CoreResponseList:
-        db_cores, count = await get_core_configs(db, query)
+        db_cores, count = await get_core_configs(db, query, catalog_only=True)
         return CoreResponseList(cores=db_cores, count=count)
 
     async def get_cores_simple(self, db: AsyncSession, query: CoreSimpleListQuery) -> CoresSimpleResponse:
@@ -217,13 +220,27 @@ class CoreOperation(BaseOperation):
         except CoreStillAssigned as exc:
             await self.raise_error(str(exc), 409, db=db)
 
+    async def _deletion_selection(self, db, ids):
+        rows = await lock_deletion_selection(db, ids)
+        if any(row.archived_at is not None for row in rows):
+            await self.raise_error("Archived configuration is read-only", 409, db=db)
+        if not rows:
+            await self.raise_error("Configuration not found", 404, db=db)
+        return rows
+
+    async def _delete_selection(self, db, ids):
+        try:
+            await remove_cores(db, ids)
+        except CoreRevisionConflict:
+            await self.raise_error("Configuration changed during deletion", 409, db=db)
+
     async def delete_core(self, db: AsyncSession, core_id: int, admin: AdminDetails) -> None:
+        [db_core] = await self._deletion_selection(db, [core_id])
         guard = CoreDeletionGuard(SqlCoreAssignmentReader(db))
         await self._check_delete_admission(db, guard.admit_single(core_id))
-        db_core = await self.get_validated_core_config(db, core_id)
         was_wg = bool(wg_core_interfaces(db_core))
 
-        await remove_core_config(db, db_core)
+        await self._delete_selection(db, [core_id])
         await core_manager.remove_core(db_core.id)
 
         asyncio.create_task(notification.remove_core(db_core.id, admin.username))
@@ -239,7 +256,7 @@ class CoreOperation(BaseOperation):
     ) -> RemoveCoresResponse:
         """Remove multiple cores by ID"""
         ids_list = list(bulk_cores.ids)
-        db_cores_list, _ = await get_core_configs(db, CoreListQuery(ids=ids_list, limit=len(ids_list)))
+        db_cores_list = await self._deletion_selection(db, ids_list)
 
         core_ids = [c.id for c in db_cores_list]
         guard = CoreDeletionGuard(SqlCoreAssignmentReader(db))
@@ -247,8 +264,7 @@ class CoreOperation(BaseOperation):
         core_names = [c.name for c in db_cores_list]
         any_wg = any(wg_core_interfaces(c) for c in db_cores_list)
 
-        # Batch delete using CRUD function
-        await remove_cores(db, core_ids)
+        await self._delete_selection(db, core_ids)
 
         # Remove from core manager and notify
         for core_id, core_name in zip(core_ids, core_names):

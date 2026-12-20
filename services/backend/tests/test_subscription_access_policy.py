@@ -34,6 +34,7 @@ def test_subscription_access_uses_current_provider_state(monkeypatch, status, is
         return SimpleNamespace(
             uuid=subscription_uuid,
             status=status,
+            payment_required=False,
             is_expired=is_expired,
             is_limited=is_limited,
             created_at=datetime.now(UTC) - timedelta(days=2),

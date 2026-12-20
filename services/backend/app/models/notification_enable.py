@@ -36,7 +36,6 @@ class HostNotificationEnable(BaseNotificationEnable):
 class SubscriptionNotificationEnable(BaseNotificationEnable):
     status_change: bool = Field(default=True)
     reset_data_usage: bool = Field(default=True)
-    data_reset_by_next: bool = Field(default=True)
     subscription_revoked: bool = Field(default=True)
 
 
@@ -48,7 +47,6 @@ class NotificationEnable(BaseModel):
     host: HostNotificationEnable = Field(default_factory=HostNotificationEnable)
     node: NodeNotificationEnable = Field(default_factory=NodeNotificationEnable)
     subscription: SubscriptionNotificationEnable = Field(default_factory=SubscriptionNotificationEnable)
-    subscription_template: BaseNotificationEnable = Field(default_factory=BaseNotificationEnable)
     api_key: BaseNotificationEnable = Field(default_factory=BaseNotificationEnable)
     days_left: bool = Field(default=True)
     percentage_reached: bool = Field(default=True)
