@@ -16,11 +16,11 @@ def compose(path: str) -> dict:
     return yaml.safe_load((ROOT / path).read_text())
 
 
-def test_postgres_is_only_stable_dependency_and_never_host_published():
+def test_postgres_and_valkey_are_independent_and_never_host_published():
     base = compose("deploy/dependencies/docker-compose.yaml")
     adapter = compose("deploy/dependencies/docker-compose.coolify.yaml")
-    assert set(base["services"]) == {"waylane-postgres"}
-    assert set(adapter["services"]) == {"waylane-postgres"}
+    assert set(base["services"]) == {"waylane-postgres", "waylane-valkey"}
+    assert set(adapter["services"]) == {"waylane-postgres", "waylane-valkey"}
     service = base["services"]["waylane-postgres"]
     assert service["image"] == "postgres:17-alpine"
     assert service["environment"] == {
@@ -30,7 +30,7 @@ def test_postgres_is_only_stable_dependency_and_never_host_published():
     }
     assert service["volumes"] == ["postgres-data:/var/lib/postgresql/data"]
     assert service["expose"] == ["5432"] and "ports" not in service
-    assert set(base["volumes"]) == set(adapter["volumes"]) == {"postgres-data"}
+    assert set(base["volumes"]) == set(adapter["volumes"]) == {"postgres-data", "valkey-data"}
     assert "healthcheck" in service
     assert adapter["services"]["waylane-postgres"]["extends"] == {
         "file": "docker-compose.yaml",
@@ -38,7 +38,14 @@ def test_postgres_is_only_stable_dependency_and_never_host_published():
     }
     assert adapter["services"]["waylane-postgres"]["environment"] == service["environment"]
     assert "x-watch-path-coolify" not in adapter
-    assert not any("valkey" in name.lower() for name in base["services"])
+    cache = base["services"]["waylane-valkey"]
+    assert cache["image"] == "valkey/valkey:8.1-alpine"
+    assert cache["volumes"] == ["valkey-data:/data"]
+    assert cache["expose"] == ["6379"] and "ports" not in cache
+    assert cache["environment"] == {"VALKEYCLI_AUTH": "${WAYLANE_VALKEY_PASSWORD:?}"}
+    assert adapter["services"]["waylane-valkey"]["extends"]["service"] == "waylane-valkey"
+    assert adapter["services"]["waylane-valkey"]["environment"] == cache["environment"]
+    assert "healthcheck" in cache
 
 
 def test_applications_are_independent_without_parser_watch_hints():
@@ -56,6 +63,8 @@ def test_applications_are_independent_without_parser_watch_hints():
 def test_backend_secret_boundaries_and_otlp_contract():
     b = compose("services/backend/docker-compose.coolify.yaml")
     env = b["services"]["waylane-api"]["environment"]
+    assert env["WAYLANE_VALKEY_HOST"] == "waylane-valkey"
+    assert env["WAYLANE_VALKEY_PASSWORD"] == "${WAYLANE_VALKEY_PASSWORD:-}"
     assert env["POSTGRES_PASSWORD"] == "${POSTGRES_PASSWORD:?}"
     assert env["WAYLANE_TLS_SECRET_KEY"] == "${WAYLANE_TLS_SECRET_KEY:?}"
     assert env["WAYLANE_DEVICE_WEBHOOK_SECRET"] == "${WAYLANE_DEVICE_WEBHOOK_SECRET:?}"
@@ -66,6 +75,7 @@ def test_backend_secret_boundaries_and_otlp_contract():
     f = compose("services/frontend/docker-compose.coolify.yaml")
     assert f["services"]["frontend"]["environment"] == {"SERVICE_URL_FRONTEND_8080": "/"}
     assert "OTEL_BEARER_TOKEN" not in repr(f)
+    assert "VALKEY" not in repr(f)
     assert "POSTGRES_PASSWORD" not in repr(f)
     assert "WAYLANE_TLS_SECRET_KEY" not in repr(f)
 

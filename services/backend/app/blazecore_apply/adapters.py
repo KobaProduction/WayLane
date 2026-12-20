@@ -78,7 +78,7 @@ class BackendProfiles:
         self.db = db
 
     async def lock_running(self, node: str, generation: int):
-        running = await lock_running_blaze(self.db, node, generation)
+        running = await lock_running_blaze(self.db, node, generation, editing=True)
         return running is not None and not await replacement_switching(self.db, node)
 
     async def active(self, node: str):

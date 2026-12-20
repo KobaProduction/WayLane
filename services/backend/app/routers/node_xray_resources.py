@@ -13,7 +13,6 @@ from app.db.base import begin_immediate_if_sqlite
 from app.db.crud.core import active_numeric_cores
 from app.db.models import (
     CoreConfig,
-    CoreType,
     node_agent_registrations,
     node_agent_xray_desired,
 )
@@ -24,11 +23,12 @@ from app.xray_assignment_fanout.application import queue_assigned_xray
 from app.xray_assignment_fanout.domain import MAX_ASSIGNMENTS, AssignedRuntime, AssignmentFence, QueuedAssignment
 from app.xray_resources.adapters import (
     agent_tls_material as _agent_tls_material,
+    editor_core_json,
     materialize_node_xray_config as _materialize_node_xray_config,
     node_facing_editor_core_json,
     queue_xray_refresh as _queue_xray_refresh,
 )
-from app.xray_resources.domain import validate_editor_core, xray_tls_inbound as _xray_tls_inbound
+from app.xray_resources.domain import xray_tls_inbound as _xray_tls_inbound
 
 agent_tls_material = _agent_tls_material
 materialize_node_xray_config = _materialize_node_xray_config
@@ -63,14 +63,6 @@ async def routing_from_editor(db: AsyncSession, core_id: int) -> dict:
     if not isinstance(source, dict) or not isinstance(source.get("routing"), dict):
         raise ValueError("Saved Xray core has no routing configuration")
     return source["routing"]
-
-
-async def editor_core_json(db: AsyncSession, core_id: int) -> tuple[CoreConfig, dict]:
-    """Read a saved Xray editor profile without exposing its managed secrets."""
-    core = await db.get(CoreConfig, core_id)
-    if core is None or core.type != CoreType.xray:
-        raise ValueError("Saved Xray Core Editor profile not found")
-    return core, copy.deepcopy(validate_editor_core(core.config))
 
 
 def xray_assignment_available(row, now: datetime) -> bool:

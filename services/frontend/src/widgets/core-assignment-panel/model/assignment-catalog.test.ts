@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { BlazeAssignment, BlazeTarget } from '@/features/apply-core-profile'
-import { assignmentCatalog } from './assignment-catalog'
+import { assignmentCatalog, xrayAssignmentLink } from './assignment-catalog'
 
 const node: BlazeTarget = { node_uuid: 'one', display_name: 'Local', generation: 1, profile_revision: 3 }
 const saved: BlazeAssignment = { ...node, source_config_revision: 2, applied_revision: 3, status: 'applied' }
@@ -31,4 +31,20 @@ test('new targets and pending confirmations never shadow or repeat assignments',
   const listing = assignmentCatalog({ items: [pending], targets: [node, fresh] }, 4)
   assert.deepEqual(listing.availableTargets, [fresh])
   assert.deepEqual(listing.eligible, [])
+})
+
+test('shared editor exposes only compatible Xray targets at the saved revision and keeps previous assignments visible', () => {
+  const available = { node_uuid: 'one', display_name: 'Local', ready: true, runtime_status: 'running', source_revision: null }
+  const assigned = { ...available, node_uuid: 'two', source_revision: 1, ready: false, runtime_status: 'pending' }
+  const xray = { config_id: 'doc', revision: 3, compatible: true, nodes: [available, assigned] }
+  const view = assignmentCatalog({ xray }, 3)
+  assert.deepEqual(view.availableXray, [available])
+  assert.deepEqual(view.assignedXray, [assigned])
+  assert.equal(xrayAssignmentLink(available, xray, 3), '/nodes/registry/one?config=doc&revision=3')
+  assert.equal(xrayAssignmentLink(assigned, xray, 3), null)
+  for (const changed of [{ ...xray, compatible: false }, { ...xray, revision: 4 }]) {
+    const next = assignmentCatalog({ xray: changed }, 3)
+    assert.deepEqual(next.assignedXray, [assigned])
+    assert.deepEqual(next.availableXray, [])
+  }
 })

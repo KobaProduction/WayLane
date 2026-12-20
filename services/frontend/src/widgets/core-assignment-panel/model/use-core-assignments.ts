@@ -51,7 +51,7 @@ async function readAssignmentSnapshot(url: string, signal: AbortSignal, setters:
   setAssignmentsLoading: (loading: boolean) => void
 }) {
   try {
-    const result = await $fetch<AssignmentSnapshot>(url + '/assignments', { signal, retry: 0 })
+    const result = await $fetch<AssignmentSnapshot>(url + '/assignments', { query: { include_xray: true }, signal, retry: 0 })
     if (!signal.aborted) setters.setSnapshot(result)
   } catch {
     if (!signal.aborted) setters.setAssignmentsError(true)
@@ -100,6 +100,7 @@ function selectableAssignments(data: Snapshot, followUp: AssignmentPlan[], revis
   const eligible = catalogue.eligible.filter(item => !awaitingByNode.has(item.node_uuid))
   return {
     assignments, targets, blocked, availableTargets, eligible,
+    assignedXray: catalogue.assignedXray, availableXray: catalogue.availableXray,
     matchesTarget: (item: BlazeAssignment) => !awaitingByNode.has(item.node_uuid) && catalogue.matchesTarget(item),
     targetIsCurrent: catalogue.matchesTarget,
     selectedTarget: availableTargets.find(target => target.node_uuid === data.targetId),

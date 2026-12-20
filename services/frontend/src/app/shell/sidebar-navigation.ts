@@ -21,6 +21,7 @@ function infrastructureItems(admin: SidebarAdmin): NavigationItem[] {
   return [
     ...visible(canReadResourcePage(admin, 'nodes'),
       { title: 'nodes.directoryTitle', url: '/nodes', icon: Server, matchPaths: ['/nodes/registry'] }),
+    ...visible(hasPermission(admin, 'nodes', 'logs'), { title: 'nodes.logs.title', url: '/nodes/logs', icon: Logs }),
     ...visible(canReadResourcePage(admin, 'cores'),
       { title: 'coreConfigurations.title', url: '/core-configurations', icon: Cpu, matchPrefix: true },
       { title: 'nodes.presets.blocks.catalogName', url: '/nodes/presets', icon: FileCode2 },
@@ -28,7 +29,6 @@ function infrastructureItems(admin: SidebarAdmin): NavigationItem[] {
     ...visible(canReadResourcePage(admin, 'nodes'),
       { title: 'nodes.infrastructure.invitations', url: '/nodes/tokens', icon: KeyRound },
       { title: 'nodes.infrastructure.registries', url: '/nodes/registries', icon: Database }),
-    ...visible(hasPermission(admin, 'nodes', 'logs'), { title: 'navigationUX.telemetry', url: '/nodes/logs', icon: Logs }),
   ]
 }
 

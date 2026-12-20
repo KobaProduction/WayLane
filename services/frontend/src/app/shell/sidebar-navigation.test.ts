@@ -36,7 +36,8 @@ test('subscription statistics is owner-only; operational nodes and telemetry kee
   const nodes = infrastructure.find(item => item.url === '/nodes')
   const logs = infrastructure.find(item => item.url === '/nodes/logs')
   assert.equal(nodes?.title, 'nodes.directoryTitle')
-  assert.equal(logs?.title, 'navigationUX.telemetry')
+  assert.equal(logs?.title, 'nodes.logs.title')
+  assert.deepEqual(infrastructure.slice(0, 2).map(item => item.url), ['/nodes', '/nodes/logs'])
   assert.notEqual(nodes?.icon, logs?.icon)
   const owner = { ...technical, role: { ...technical.role, is_owner: true } } as AdminDetails
   assert.equal(sidebarNavigation(owner).navMain.find(item => item.url === '/statistics')?.items?.length, 5)

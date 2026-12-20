@@ -13,6 +13,12 @@ from app.db.models import (
 )
 from app.db.node_machine_metrics import read_machine_metrics
 from app.db.xray_assignment_view import xray_assignment_control_fields
+from app.node_event_history.adapters import result_metadata
+
+
+def _event_record(row):
+    fields = result_metadata(row["kind"], row["status"], row["operation"], row["error_code"])
+    return {**{key: row[key] for key in ("event_uuid", "created_at", "kind", "status", "core_id", "generation")}, **fields}
 
 
 def _registration_observation(row):
@@ -38,18 +44,20 @@ class SQLObservations:
         return await self.db.scalar(select(nodes.c.node_uuid).where(nodes.c.node_uuid == node)) is not None
 
     async def events(self, node, limit):
-        return await self._rows(select(events.c.event_uuid, events.c.created_at, events.c.kind, events.c.status,
-            events.c.core_id, events.c.generation).where(events.c.node_uuid == node)
-            .order_by(events.c.created_at.desc(), events.c.event_uuid.desc()).limit(limit))
+        rows = await self._rows(select(events).where(events.c.node_uuid == node)
+                                .order_by(events.c.created_at.desc(), events.c.event_uuid.desc()).limit(limit))
+        return [_event_record(row) for row in rows]
 
     async def registrations(self, limit):
         rows = await self._rows(select(nodes.c.node_uuid, nodes.c.display_name, nodes.c.status,
             nodes.c.last_seen_at, nodes.c.machine_metrics).order_by(nodes.c.display_name).limit(limit))
         return [_registration_observation(row) for row in rows]
 
-    async def counters(self, limit):
-        return await self._rows(select(cursors.c.node_uuid, cursors.c.total_uplink, cursors.c.total_downlink)
-                                .limit(limit))
+    async def counters(self, limit, identities: set[str] | None = None):
+        query = select(cursors.c.node_uuid, cursors.c.total_uplink, cursors.c.total_downlink)
+        if identities is not None:
+            query = query.where(cursors.c.node_uuid.in_(identities))
+        return await self._rows(query.limit(limit))
 
     async def hours(self, since, node, subscription, limit):
         query = select(hours.c.node_uuid, hours.c.subscription_uuid, hours.c.bucket_start, hours.c.uplink,

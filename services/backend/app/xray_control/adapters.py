@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core_configs_catalog.adapters.xray_document import bind_document, shared_profile
 from app.core_preset_management.domain import CorePresetError
 from app.db.base import begin_immediate_if_sqlite
-from app.db.core_occupancy import core_slot_available
+from app.db.core_occupancy import core_slot_available, power_in_flight, switching
 from app.db.crud.core import lock_core_config_for_projection
 from app.db.models import CoreConfig, node_agent_registrations, node_agent_xray_desired
 from app.db.xray_desired import compare_write, insert_initial
@@ -36,12 +36,17 @@ class SQLControlState:
     async def current(self, node, *, row_lock):
         fields = node_agent_xray_desired.c
         query = select(fields.generation, fields.runtime_status, fields.image_version, fields.config, fields.region,
-                       fields.source_core_id).where(fields.node_uuid == node)
+                       fields.source_core_id, fields.action, fields.applied_generation, fields.reported_at).where(
+            fields.node_uuid == node)
         if row_lock:
             query = query.with_for_update()
         row = (await self.db.execute(query)).one_or_none()
+        if row is None:
+            return None
+        confirmed = (row.runtime_status == "running" and row.action != "stop"
+                     and row.generation == row.applied_generation and row.reported_at is not None)
         return Current(int(row.generation), row.runtime_status, row.image_version, row.config,
-                       row.region, row.source_core_id) if row is not None else None
+                       row.region, row.source_core_id, confirmed)
 
     async def public_status(self, node):
         fields = node_agent_xray_desired.c
@@ -52,6 +57,10 @@ class SQLControlState:
         return dict(row) if row is not None else None
 
     async def write_and_commit(self, node, queued, *, expected_generation):
+        if await self.db.scalar(select(power_in_flight("xray", node, expected_generation))):
+            raise StateConflict("Core power change in progress")
+        if await switching(self.db, node):
+            raise StateConflict("Core switch in progress")
         if queued.action != "stop" and not await core_slot_available(self.db, node, starting_xray=True):
             raise StateConflict("Stop BlazeCore and wait for confirmation before starting Xray")
         values = {
@@ -126,7 +135,7 @@ class SQLAgentExchange:
         fields = node_agent_xray_desired.c
         query = select(fields.generation, fields.applied_generation, fields.action, fields.image_version,
                        fields.region, fields.source_core_id, fields.config, fields.release_install_operation_id,
-                       fields.release_install_image).where(fields.node_uuid == node)
+                       fields.release_install_image).where(fields.node_uuid == node, fields.runtime_status != "disabled")
         row = (await self.db.execute(query)).one_or_none()
         if row is not None and (row.release_install_operation_id or row.release_install_image):
             raise StateConflict("Xray official release requires negotiated binary control")
@@ -146,7 +155,7 @@ class SQLAgentExchange:
     async def previous_report(self, node):
         fields = node_agent_xray_desired.c
         query = select(fields.generation, fields.applied_generation, fields.release_install_operation_id,
-                       fields.release_install_image, fields.action).where(fields.node_uuid == node)
+                       fields.release_install_image, fields.action).where(fields.node_uuid == node, fields.runtime_status != "disabled")
         row = (await self.db.execute(query.with_for_update())).one_or_none()
         if row is not None and (row.release_install_operation_id or row.release_install_image):
             raise StateConflict("Xray official release requires negotiated binary control")

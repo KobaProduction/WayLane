@@ -38,6 +38,7 @@ from app.db.models import (
 )
 from app.node_binary_transport import adapters as control
 from app.routers.node_registry import SharedDocumentDeployInput, create_classic_node, deploy_shared_document
+from app.routers.saved_core_configs import blazecore_config_assignments
 from app.xray_admission_projection.adapters import inject_managed_subscriptions, managed_inbound_tags
 from app.xray_control.adapters import SQLControlState
 from app.xray_control.domain import Change, StateConflict as XrayConflict, check_desired_change
@@ -113,6 +114,31 @@ def test_portable_routes_are_preserved_or_rejected_whole():
         compile_xray(entries, limit=2)
 
 
+async def document_inventory(db, record):
+    result = await blazecore_config_assignments(UUID(record["id"]), db=db, include_xray=True, _=object(), __=object())
+    return result["xray"]
+
+
+async def confirm_xray_installation(db, node, record):
+    request = SharedDocumentDeployInput(config_id=record["id"], expected_revision=1, expected_generation=0)
+    with pytest.raises(HTTPException) as absent:
+        await deploy_shared_document(UUID(node), request, db=db, _=object(), __=object())
+    assert absent.value.status_code == 409
+    await db.rollback()
+    now = datetime.now(UTC)
+    await db.execute(insert(xray).values(node_uuid=node, generation=1, action="install", image_version="26.11.9",
+                                        updated_at=now, runtime_status="running", applied_generation=0, reported_at=now))
+    await db.commit()
+    assert (await document_inventory(db, record))["nodes"] == []
+    with pytest.raises(HTTPException) as unconfirmed:
+        await deploy_shared_document(UUID(node), request.model_copy(update={"expected_generation": 1}),
+                                     db=db, _=object(), __=object())
+    assert unconfirmed.value.status_code == 409
+    await db.rollback()
+    await db.execute(update(xray).where(xray.c.node_uuid == node).values(applied_generation=1))
+    await db.commit()
+
+
 async def deploy_document(db):
     node = (await create_classic_node(db=db, _=object()))["node_uuid"]
     await db.execute(update(node_agent_registrations).where(node_agent_registrations.c.node_uuid == node)
@@ -122,7 +148,11 @@ async def deploy_document(db):
     items = [dict(record), dict(blank)]
     await annotate_compatibility(db, items)
     assert [item["xray_compatible"] for item in items] == [True, False]
-    request = SharedDocumentDeployInput(config_id=record["id"], expected_revision=2, expected_generation=0)
+    await confirm_xray_installation(db, node, record)
+    available = await document_inventory(db, record)
+    assert available["compatible"] and available["nodes"][0]["source_revision"] is None
+    assert (await document_inventory(db, blank))["nodes"] == []
+    request = SharedDocumentDeployInput(config_id=record["id"], expected_revision=2, expected_generation=1)
     with pytest.raises(HTTPException) as stale:
         await deploy_shared_document(UUID(node), request, db=db, _=object(), __=object())
     assert stale.value.status_code == 409
@@ -131,6 +161,8 @@ async def deploy_document(db):
     await deploy_shared_document(UUID(node), request, db=db, _=object(), __=object())
     row, = await server_assignments(db)
     assert row["engine"] == "xray" and row["name"] == "Shared" and row["config_id"] == record["id"]
+    assigned, = (await document_inventory(db, record))["nodes"]
+    assert assigned["node_uuid"] == node and assigned["source_revision"] == 1 and not assigned["ready"]
     assert await managed_inbound_tags(db, node) == ["blue", "red"]
     assert await delete_unassigned(db, record["id"], 1) == "assigned"
     await verify_memberships(db, node, record)
@@ -243,3 +275,39 @@ async def test_shorter_scope_lease_is_sent_without_renewal_delay():
     grant["expires_at"] = "105"
     await session._send_scope(3, report, "red", [grant], "2")
     assert MessageToDict(session.outgoing.get_nowait().payload)["grants"] == [grant]
+
+def test_editor_exposes_managed_inbounds_before_installation(tmp_path, monkeypatch):
+    from app.routers import group, saved_core_configs
+    from tests.node_registry_fixture import node_http
+
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+    monkeypatch.setattr(group, "emit_group_creation", lambda *_: None)
+    root = "/api/core-configurations/blazecore"
+    changes = [
+        {"operation": "xhttp_create", "name": tag, "bind_host": "127.0.0.1", "port": port, "path": "/" + tag}
+        for tag, port in (("red", 8080), ("blue", 8081))
+    ]
+    body = {"name": "Shared", "expected_revision": 1, "inbound_changes": changes}
+
+    async def run():
+        actor = SimpleNamespace(is_owner=True, username="fixture", id=1)
+        async with node_http(tmp_path, extra_routers=[saved_core_configs.router, group.router], actor=actor) as client:
+            preview = root + "/new/editor-document/preview"
+            for bad in ("not/valid", "x" * 65, "waylane-reserved", "_red"):
+                invalid = {**body, "inbound_changes": [{**changes[0], "name": bad}]}
+                assert (await client.post(preview, json=invalid)).status_code == 422
+            proposed = await client.post(preview, json=body)
+            assert proposed.status_code == 200 and proposed.json()["xray_compatible"]
+            created = await client.post(root + "/new/editor-document", json=body)
+            assert created.status_code == 201
+            path = root + "/" + created.json()["id"]
+            assert (await client.get(path + "?compatibility=true")).json()["xray_compatible"]
+            catalog = (await client.get(root + "/catalog-page?compatibility=true")).json()
+            assert catalog["items"][0]["xray_compatible"]
+            assert (await client.get(path + "/assignments?include_xray=true")).json()["xray"]["nodes"] == []
+            assert (await client.get("/api/groups/inbound-options")).json() == ["blue", "red"]
+            for tag in ("red", "blue"):
+                group_response = await client.post("/api/group", json={"name": tag, "inbound_tags": [tag]})
+                assert group_response.status_code == 201 and group_response.json()["inbound_tags"] == [tag]
+
+    asyncio.run(run())

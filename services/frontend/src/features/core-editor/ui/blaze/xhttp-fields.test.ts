@@ -15,12 +15,17 @@ test('XHTTP draft validates bounded name, port, path before submitting a documen
   const draft = { ...emptyXhttpDraft, name: 'private-xhttp', port: '29443', path: '/private-up' }
   assert.equal(validXhttpDraft(draft, true), true)
   for (const patch of [
-    { name: 'waylane-owned' }, { name: 'bad name' }, { name: '' },
+    { name: 'waylane-owned' }, { name: '_red' }, { name: 'a'.repeat(65) }, { name: 'red/listener' }, { name: 'bad name' }, { name: '' },
     { port: '443' }, { port: '65536' }, { port: '29443x' },
     { path: '' }, { path: 'relative' }, { path: '//duplicate' },
     { path: '/query?bad' }, { path: '/fragment#bad' }, { path: '/bad path' },
   ]) assert.equal(validXhttpDraft({ ...draft, ...patch }, true), false, JSON.stringify(patch))
-  assert.equal(validXhttpDraft({ ...draft, name: '' }, false), true) // immutable name on edit
+  for (const name of ['_edge', 'Москва', 'x'.repeat(65), 'x'.repeat(128)]) {
+    assert.equal(validXhttpDraft({ ...draft, name }, false), true)
+    assert.equal(validXhttpDraft({ ...draft, name }, true), false)
+  }
+  assert.equal(validXhttpDraft({ ...draft, name: 'wl-inline-test' }, true), false)
+  assert.equal(validXhttpDraft({ ...draft, name: '1' + 'x'.repeat(63) }, true), true)
 })
 
 test('an existing XHTTP listener with a non-private bind must be moved to a private IPv4 before saving', () => {

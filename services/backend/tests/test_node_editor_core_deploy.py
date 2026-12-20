@@ -65,7 +65,7 @@ def test_save_core_deploy_rejects_stale_and_preserves_source(tmp_path):
                 assert await server_assignments(db) == [{
                     "node_uuid": str(node_uuid), "engine": "xray", "action": "deploy", "generation": 1,
                     "applied_generation": 0, "runtime_status": "pending", "reported_at": None,
-                    "config_id": str(core.id), "name": core.name, "profile_revision": None, "core_version": None,
+                    "config_id": str(core.id), "name": core.name, "profile_revision": None, "core_version": None, "requested_version": row["image_version"],
                 }]
                 public = await get_desired_xray(node_uuid, db=db, _=object())
                 assert public["source_core_id"] == core.id

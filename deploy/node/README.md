@@ -349,35 +349,35 @@ SHA-256 hashes, not plaintext. Only creation and rotation return the new
 token once. Revocation or rotation does not change installed Node identities,
 Agents or Core configuration.
 
-The separate infrastructure page `/nodes/registries` accepts one optional
-WayLane-wide GitHub Container Registry identity for **pulling the official
-Node service image** `ghcr.io/kobaproduction/waylane-node`. Use a dedicated
-account with access to that package and a token with package-read permission
-only. Do not enter a general GitHub, organization admin, publish or delete
-credential. Backend encrypts the token and returns only repository, username,
-configured status and update time. Replacement and deletion are write-only;
-the original value is never returned by the settings API.
+Configure the optional shared GHCR key in `/nodes/registries`. Use a dedicated
+GitHub username and a classic PAT with read:packages for the official
+`kobaproduction/waylane-node` and `kobaproduction/blazecore` packages.
+Use **Check access** to test package visibility without starting a deployment.
+The first Node still comes from the bundled seed. Enrollment, the outer Agent
+bootstrap, public Xray pulls and CI publication remain independent.
 
-The installed Agent bootstraps the first Node from its bundled seed. Shared
-registry access is not an enrollment prerequisite and is not used to list,
-verify or install Xray and BlazeCore Core versions. An inaccessible Core
-artifact does not prompt for Node image credentials.
+Backend stores the write-only PAT in the encrypted
+`node_shared_registry_credentials` table (Alembic `c4bd1a9fa212`). The Panel
+exchanges it at GHCR for a repository-specific pull grant. Only this grant
+crosses the authenticated binary WSS. Node uses it for the official BlazeCore
+image, or forwards the Node image grant to Agent over the private Unix socket.
+The owner supplies the grant directly to the private Docker Engine for a
+digest-pinned pull. Keep the PAT out of Compose, environment variables and
+per-Node settings. Previously stored overrides for the official Node package
+are ignored.
 
-Backend stores this identity in `node_shared_registry_credentials`
-(Alembic `c4bd1a9fa212`). Never copy the token into Node/Agent environment,
-Compose or Coolify settings. For an explicitly authorized update of the
-**Node service**, the Backend selects any existing per-Node override first
-and otherwise uses the shared identity for the canonical repository only.
-The configured credential is passed transiently to the selected Node over
-authenticated WSS and then to its Agent over the private Unix socket. It is
-not placed in either service's persistent state. The transport does not
-mint a short-lived access grant or verify upstream token scopes: using a
-dedicated package-read credential is an operational requirement.
+Private pulls require Node capability `ghcr.pull.v1` for BlazeCore and
+`node.ghcr-pull.v1` for Node updates through a compatible Agent. Older
+installations need updated images before they can use the new protocol.
+Package access alone does not establish signed image provenance or a
+successful runtime installation. Test those separately on a designated Node.
 
-The official Node release CI remains independent of these credentials: its
-GitHub Actions publisher uses the job-scoped `GITHUB_TOKEN`. A live GHCR
-read/pull is not accepted by a source-level test alone; provision a read-only
-PAT and test an actual immutable release with the target Node when available.
+BlazeCore stable and prerelease versions are selectable in the same OCI
+catalog. Stable releases use the promoted version tag and the stable workflow
+attestation. Prereleases use the exact build tag published for the GitHub
+release commit. Both paths check the Linux amd64 manifest and revision,
+then pin the resolved image digest for installation. A missing preview
+image never falls back to the moving master tag.
 
 ### Existing private Node image registry compatibility
 
@@ -399,7 +399,7 @@ credential-present indicator. Configured credentials are not copied to the
 Backend release-operation journal or publicly exposed as Node metadata. A
 Node's registered registry does not authorize any other Node.
 
-When the authorized operator requests an explicit release, Backend checks
+For a legacy custom repository update, Backend checks
 that the selected image repository belongs to that Node and sends its decrypted
 credentials **only in the authenticated binary WSS command** to the correct
 Node. Node forwards that one operation via the private mode-0600 Unix Agent

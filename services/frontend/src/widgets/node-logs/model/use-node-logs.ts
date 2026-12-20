@@ -4,12 +4,13 @@ import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
 import { $fetch } from '@/shared/api/http'
 import { useAdmin, hasPermission } from '@/entities/administrator'
+import { useServerAssignments } from '@/entities/node'
+import { coreLogSources, currentLogSource } from './core-log-source'
 import { eventSourceNode } from './node-event-source'
 import { eventPeriod, eventSnapshotRange, matchesEventPeriod } from './event-snapshot-window'
-import { useNodeEventSnapshot } from './use-node-event-snapshot'
-import { eventCategory, eventCoreName, matchesEventCategory, nodeEventPage, type NodeControlEvent } from '@/entities/node-event'
+import { useNodeEventSnapshot, eventCategory, eventCoreName, matchesEventCategory, nodeEventPage, type NodeControlEvent } from '@/entities/node-event'
 
-type RegisteredNode = { node_uuid: string; display_name: string }
+type RegisteredNode = { node_uuid: string; display_name: string; status: string }
 type NodeDirectory = { phase: 'loading' | 'ready' | 'error'; nodes: RegisteredNode[] }
 const emptyEvents: NodeControlEvent[] = []
 
@@ -43,7 +44,7 @@ function useEventRoute(nodes: RegisteredNode[], canListNodes: boolean, setPage: 
     const next = new URLSearchParams(params)
     if (value) next.set(key, value)
     else next.delete(key)
-    if (key === 'node') next.delete('result')
+    if (key === 'node') { next.delete('result'); next.delete('engine') }
     setPage(0)
     setParams(next, { replace: true })
   }
@@ -64,6 +65,8 @@ function useEventFilters() {
 function containsEventText(event: NodeControlEvent, term: string, t: TFunction, language: string) {
   const text = [
     t('nodes.eventTable.kind.' + event.kind, { defaultValue: event.kind }),
+    event.operation && t('nodeEventDetails.operation.' + event.operation),
+    event.error_code, event.error_code && t('nodeEventDetails.cause.' + event.error_code),
     event.kind, event.status && t('nodes.eventTable.status.' + event.status, { defaultValue: event.status }),
     event.status, eventCoreName(event.core_id), event.core_id, event.generation,
   ].join(' ').toLocaleLowerCase(language)
@@ -95,7 +98,7 @@ function eventStatuses(events: NodeControlEvent[], retained: string) {
 
 function downloadEvents(visibleEvents: NodeControlEvent[]) {
   const body = visibleEvents.map(item =>
-    [item.timestamp, item.kind, item.core_id ?? '-', item.generation ?? '-', item.status ?? '-'].join(' | ')
+    [item.timestamp, item.kind, item.core_id ?? '-', item.generation ?? '-', item.status ?? '-', item.operation ?? '-', item.error_code ?? '-'].join(' | ')
   ).join('\n')
   const url = URL.createObjectURL(new Blob([body], { type: 'text/plain;charset=utf-8' }))
   const anchor = document.createElement('a')
@@ -105,6 +108,26 @@ function downloadEvents(visibleEvents: NodeControlEvent[]) {
   URL.revokeObjectURL(url)
 }
 
+function useLogView(route: EventRoute, nodes: RegisteredNode[], canReadCore: boolean) {
+  const [params, setParams] = useSearchParams()
+  const journal = !canReadCore || params.get('view') === 'events' || params.has('category')
+  const query = useServerAssignments(!journal)
+  const sources = coreLogSources(nodes, query.data)
+  const nodeUUID = !journal && !route.requestedNode ? sources[0]?.row.node_uuid ?? route.nodeUUID : route.nodeUUID
+  const source = currentLogSource(sources, nodeUUID, params.get('engine'))
+  const selectCore = (key: string) => {
+    const target = sources.find(item => item.key === key)
+    if (target) setParams({ node: target.row.node_uuid, engine: target.row.engine }, { replace: true })
+  }
+  const showJournal = (events: boolean) => {
+    const next = new URLSearchParams({ view: events ? 'events' : 'core' })
+    if (nodeUUID) next.set('node', nodeUUID)
+    if (source) next.set('engine', source.row.engine)
+    setParams(next, { replace: true })
+  }
+  return { canReadCore, journal, showJournal, sources, source, selectCore, query, nodeUUID }
+}
+
 export function useNodeLogs() {
   const { admin } = useAdmin()
   const allowed = hasPermission(admin, 'nodes', 'logs')
@@ -112,14 +135,15 @@ export function useNodeLogs() {
   const directory = useNodesForEvents(allowed && canListNodes)
   const filters = useEventFilters()
   const route = useEventRoute(directory.nodes, canListNodes, filters.setPage)
-  const { snapshot, phase, refresh } = useNodeEventSnapshot(allowed, route.nodeUUID)
+  const mode = useLogView(route, directory.nodes, allowed && canListNodes && hasPermission(admin, 'cores', 'read'))
+  const { snapshot, phase, refresh } = useNodeEventSnapshot(allowed && mode.journal, mode.nodeUUID)
   const events = snapshot?.events ?? emptyEvents
   const matching = useFilteredEvents(events, snapshot?.fetchedAt ?? 0, route, filters.search)
   const paged = nodeEventPage(matching.visibleEvents, filters.page, filters.size)
   const canDownload = phase === 'ready' && matching.visibleEvents.length > 0
   return {
-    allowed, canListNodes, directory, ...filters, ...route, phase, refresh, ...matching, paged, canDownload,
-    loaded: events.length, fetchedAt: snapshot?.fetchedAt ?? null, range: eventSnapshotRange(events),
+    allowed, canListNodes, directory, ...filters, ...route, ...mode, phase, refresh, ...matching, paged, canDownload,
+    history: events, loaded: events.length, fetchedAt: snapshot?.fetchedAt ?? null, range: eventSnapshotRange(events),
     download: () => { if (canDownload) downloadEvents(matching.visibleEvents) },
   }
 }

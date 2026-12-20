@@ -15,9 +15,12 @@ export function isPrivateXhttpBind(host: string): boolean {
   return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
 }
 
+export function validManagedTag(name: string) {
+  return /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(name) && !name.startsWith('waylane-') && !name.startsWith('wl-inline-')
+}
+
 export function validXhttpDraft(draft: XhttpDraft, isNew: boolean): boolean {
-  if (isNew && (!draft.name || draft.name.length > 128 || draft.name.startsWith('waylane-') ||
-    [...draft.name].some(char => char.charCodeAt(0) < 33 || char.charCodeAt(0) === 127))) return false
+  if (isNew && !validManagedTag(draft.name)) return false
   if (!isPrivateXhttpBind(draft.bindHost)) return false
   const port = Number(draft.port)
   if (!/^\d+$/.test(draft.port) || !Number.isInteger(port) || port < 1024 || port > 65535) return false

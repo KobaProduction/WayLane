@@ -43,6 +43,7 @@ jobs:
     env:
       POSTGRES_USERNAME: ci_waylane
       POSTGRES_PASSWORD: synthetic-compose-ci-only
+      WAYLANE_VALKEY_PASSWORD: synthetic-valkey-ci-only
       POSTGRES_DATABASE: waylane_test
       EXTERNAL_NETWORK_NAME: ci-external-network
       DEPLOYMENT_ENVIRONMENT: development

@@ -1,0 +1,15 @@
+{
+  "agent": "ghcr.io/kobaproduction/waylane-node",
+  "node": "ghcr.io/kobaproduction/blazecore",
+  "path": "/v1.48/images/create",
+  "validTokens": ["test-only", "fixture_Aa09.~/+-=="],
+  "invalidTokens": ["", "a b", "a\nb", "a:b", "a=b", "a==="],
+  "success": "{\"status\":\"pulling\"}\n{\"status\":\"downloaded\"}",
+  "failures": [
+    "",
+    "{}",
+    "{\"status\":\"pulling\"}{\"error\":\"test-only\"}",
+    "{\"errorDetail\":{\"message\":\"failed\"}}",
+    "{\"status\":\"pulling\"}{"
+  ]
+}

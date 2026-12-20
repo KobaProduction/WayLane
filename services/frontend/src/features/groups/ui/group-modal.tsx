@@ -7,11 +7,12 @@ import { useTranslation } from 'react-i18next'
 import { UseFormReturn } from 'react-hook-form'
 import { useCreateGroup, useModifyGroup } from '@/shared/api/generated'
 import { toast } from 'sonner'
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem } from '@/shared/ui/command'
+import { useState } from 'react'
+import { Checkbox } from '@/shared/ui/checkbox'
+import { inboundSelection } from '../model/inbound-selection'
 import { Badge } from '@/shared/ui/badge'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Pencil, X, Group } from 'lucide-react'
-import { cn } from '@/shared/lib/utils'
 import { queryClient } from '@/shared/lib/query-client'
 import useDynamicErrorHandler from '@/shared/lib/use-dynamic-errors'
 import type { GroupFormValues } from '../model/group-form'
@@ -66,65 +67,39 @@ function InboundPicker({ currentTags, inbounds, isLoadingInbounds, onChange }: {
   currentTags: string[]; inbounds?: string[]; isLoadingInbounds: boolean; onChange: (tags: string[]) => void
 }) {
   const { t } = useTranslation()
-  const allSelected = inbounds && inbounds.length > 0 && inbounds.every(inbound => currentTags.includes(inbound))
-  const handleSelectAll = () => onChange(allSelected ? [] : inbounds || [])
-  return (
-    <FormItem>
+  const [query, setQuery] = useState('')
+  const { visible, all, toggle, checked } = inboundSelection(inbounds ?? [], currentTags, query)
+  return <FormItem>
+    <div className="flex items-center justify-between gap-2">
       <FormLabel>{t('inboundTags')}</FormLabel>
-      <div className="space-y-2">
-        {inbounds && inbounds.length > 0 && (
-          <div className="mb-2 flex justify-end">
-            <Button type="button" variant="ghost" size="sm" onClick={handleSelectAll} className="h-7 text-xs" disabled={isLoadingInbounds}>
-              {allSelected ? t('deselectAll') : t('selectAll')}
-            </Button>
-          </div>
-        )}
-        <Command className="mb-3 rounded-md border">
-          <CommandInput placeholder={t('searchInbounds')} disabled={isLoadingInbounds} />
-          {!isLoadingInbounds && <CommandEmpty>{t('noInboundsFound')}</CommandEmpty>}
-          <CommandGroup dir="ltr" className="max-h-40 overflow-auto">
-            {isLoadingInbounds ? (
-              <div className="space-y-2 px-2 py-3">
-                {Array.from({ length: 4 }).map((_, index) => (
-                  <div key={index} className="flex items-center gap-2">
-                    <Skeleton className="h-4 w-4 rounded-sm" />
-                    <Skeleton className="h-4 w-full max-w-[220px]" />
-                  </div>
-                ))}
-              </div>
-            ) : (
-              inbounds?.map(inbound => (
-                <CommandItem
-                  key={inbound}
-                  onSelect={() => {
-                    const newTags = currentTags.includes(inbound) ? currentTags.filter(tag => tag !== inbound) : [...currentTags, inbound]
-                    onChange(newTags)
-                  }}
-                >
-                  <div className={cn('mr-2 h-4 w-4 rounded-sm border', currentTags.includes(inbound) ? 'border-primary bg-primary' : 'border-muted')} />
-                  {inbound}
-                </CommandItem>
-              ))
-            )}
-          </CommandGroup>
-        </Command>
-        <div className="flex flex-wrap gap-2">
-          {currentTags.map(tag => (
-            <Badge key={tag} variant="secondary" className="flex items-center gap-1">
-              {tag}
-              <X
-                className="h-3 w-3 cursor-pointer"
-                onClick={() => {
-                  onChange(currentTags.filter(t => t !== tag))
-                }}
-              />
-            </Badge>
-          ))}
-        </div>
+      {!!visible.length && <Button type="button" variant="ghost" size="sm" className="h-7 text-xs"
+        disabled={isLoadingInbounds} onClick={() => onChange(toggle(visible, !all))}>
+        {t(all ? 'groupInbounds.clearVisible' : 'groupInbounds.selectVisible')}
+      </Button>}
+    </div>
+    <div className="space-y-2">
+      <Input type="search" aria-label={t('searchInbounds')} placeholder={t('searchInbounds')} value={query}
+        onChange={event => setQuery(event.target.value)} disabled={isLoadingInbounds}
+        onKeyDown={event => { if (event.key === 'Enter') event.preventDefault() }} />
+      <div className="max-h-44 overflow-y-auto rounded-md border p-1" role="group" aria-label={t('inboundTags')}>
+        {isLoadingInbounds ? <Skeleton className="h-10" /> : visible.map(tag =>
+          <label key={tag} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-muted">
+            <Checkbox aria-label={tag} checked={checked.has(tag)} onCheckedChange={value => onChange(toggle([tag], value === true))} />
+            <bdi dir="ltr" className="break-all">{tag}</bdi>
+          </label>)}
+        {!isLoadingInbounds && !visible.length && <p className="p-3 text-sm text-muted-foreground">{t('noInboundsFound')}</p>}
       </div>
-      <FormMessage />
-    </FormItem>
-  )
+      <div className="flex flex-wrap gap-2">
+        {currentTags.map(tag => <Badge key={tag} variant="secondary" className="flex max-w-full items-center gap-1">
+          <bdi className="truncate" dir="ltr">{tag}</bdi>
+          <button type="button" aria-label={t('remove') + ' ' + tag} onClick={() => onChange(toggle([tag], false))}>
+            <X className="size-3" />
+          </button>
+        </Badge>)}
+      </div>
+    </div>
+    <FormMessage />
+  </FormItem>
 }
 
 export default function GroupModal(props: GroupModalProps) {
@@ -140,7 +115,7 @@ export default function GroupModal(props: GroupModalProps) {
             {editingGroup ? <Pencil className="h-5 w-5" /> : <Group className="h-5 w-5" />}
             <span>{editingGroup ? t('editGroup', { defaultValue: 'Edit Group' }) : t('createGroup')}</span>
           </DialogTitle>
-          <DialogDescription className="sr-only">Modify the group settings below</DialogDescription>
+          <DialogDescription>{t('groupInbounds.help')}</DialogDescription>
         </DialogHeader>
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
@@ -167,7 +142,7 @@ export default function GroupModal(props: GroupModalProps) {
               />
             </div>
             <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => onOpenChange(false)}>
+              <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                 {t('cancel')}
               </Button>
               <LoaderButton

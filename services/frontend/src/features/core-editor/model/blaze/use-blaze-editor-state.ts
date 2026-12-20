@@ -24,6 +24,7 @@ import type { NativeDnsSnapshot, NativeRulesSnapshot, NativeAntiDpiOverview, Nat
 import { canReplaceBlazeDraft, isBlazeRevisionMismatch } from './revision-conflict'
 
 type Saved = {
+  xray_compatible?: boolean
   id: string
   name: string
   revision: number
@@ -32,6 +33,7 @@ type Saved = {
 }
 
 type DocumentPreview = {
+  xray_compatible?: boolean
   native_summary: Saved['native_summary']
   revision: number
   base_document: JsonValue
@@ -158,7 +160,7 @@ async function loadBlazeDocument(state: BlazeDomain) {
   setLoading(true)
   setLoadError(null)
   try {
-    const next = await $fetch<Saved>(url)
+    const next = await $fetch<Saved>(url, { query: { compatibility: true } })
     if (next?.id !== coreId) throw new Error('Saved BlazeCore configuration does not match the requested ID')
     receiveBlazeDocument(state, next)
   } catch {
@@ -397,7 +399,7 @@ async function replaceConflictedBlazeDraft(state: BlazeDomain): Promise<boolean>
   if (!saved || !revisionConflict || !canEdit || loading || savingDocument || applying) return false
   setLoading(true)
   try {
-    const current = await $fetch<Saved>(url, { retry: 0 })
+    const current = await $fetch<Saved>(url, { retry: 0, query: { compatibility: true } })
     if (!canReplaceBlazeDraft(saved, current)) throw Error('Expected a newer revision of the same editor document')
     replaceBlazeDraft(state, current)
     return true
@@ -431,7 +433,8 @@ async function saveBlazeDocument(state: BlazeDomain, showFieldError: (reason: un
   if (!validBlazeSaveFields(state, saved)) return
   setSavingDocument(true)
   try {
-    replaceBlazeDraft(state, { ...saved, ...await saveBlazeRequest(state, saved) })
+    const preview = state.protectedJsonDirty ? state.verified : state.visualPreview ?? saved
+    replaceBlazeDraft(state, { ...saved, xray_compatible: preview?.xray_compatible, ...await saveBlazeRequest(state, saved) })
     toast.success(tr('documentSaved'))
   } catch (reason) {
     showFieldError(reason)

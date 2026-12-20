@@ -1,5 +1,4 @@
 import { runningXrayGeneration, type XrayInstallInput, type XrayInstallReceipt, type XrayRuntimeRead } from '../api/xray-release-install-contract'
-import type { CoreInstallStatus, CoreVersionEvidence } from './core-versions'
 
 export type XrayInstallChoice = { input: XrayInstallInput; version: string; previousId: string | null }
 export type XrayVersionRead = { receipt: XrayInstallReceipt | null; runtime: XrayRuntimeRead | null }
@@ -37,29 +36,6 @@ export function finishedXrayInstall(receipt: XrayInstallReceipt | null, runtime:
   return runningXrayGeneration(runtime, measured.generation) ? measured.version : null
 }
 
-export function hasEarlierMeasuredXrayVersion({ receipt, runtime }: XrayVersionRead): boolean {
-  const measured = measuredXrayInstall(receipt)
-  return measured !== null && runtime !== null && runtime.generation > measured.generation
-}
-
 export function isXrayInstallPending(receipt: XrayInstallReceipt | null) {
   return receipt?.phase === 'preparing' || receipt?.phase === 'prepared' || receipt?.phase === 'confirming'
-}
-
-export function xrayVersionEvidence(read: XrayVersionRead, last: string | null, waiting: boolean): CoreVersionEvidence | null {
-  const { receipt, runtime } = read
-  const installed = finishedXrayInstall(receipt, runtime)
-  if (installed) return { version: installed, current: true }
-  if (receipt?.phase !== 'running' && receipt?.active_version && receipt.active_generation != null
-    && runningXrayGeneration(runtime, receipt.active_generation)) {
-    return { version: receipt.active_version, current: !waiting && receipt.phase !== 'confirming' && receipt.phase !== 'rollback_unknown' }
-  }
-  const previous = measuredXrayInstall(receipt)?.version ?? last
-  return previous ? { version: previous, current: false } : null
-}
-
-export function classifyXrayInstallError(reason: unknown): CoreInstallStatus {
-  const status = reason && typeof reason === 'object' && 'status' in reason ? reason.status : null
-  if (status === 409 || status === 410) return 'stale'
-  return typeof status !== 'number' || status >= 500 || status === 408 ? 'unknown' : 'failed'
 }

@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, insert, select
+from sqlalchemy import and_, delete, insert, or_, select
 
 from app.core_configs_catalog.adapters.document import modern_entries
 from app.core_configs_catalog.domain.portable import compile_xray
@@ -10,6 +10,8 @@ from app.db.composable_presets import blazecore_preset_bindings as presets
 from app.db.crud.host import upsert_inbounds
 from app.db.models import (
     blazecore_saved_configs as saved,
+    node_agent_registrations as registrations,
+    node_agent_xray_desired as xray,
     node_agent_xray_managed_inbounds as managed,
     node_xray_document_sources as sources,
 )
@@ -23,14 +25,21 @@ def _snapshot():
                   saved.c.encrypted_xhttp_publications, has_presets.label("presets"))
 
 
-def _project(row) -> dict | None:
-    if row.presets or row.encrypted_xhttp_publications:
+def project_entries(entries, bindings, publications) -> dict | None:
+    if bindings or publications:
         return None
     try:
-        entries = modern_entries(row.encrypted_native_config)
         return compile_xray(entries, limit=MAX_MANAGED_INBOUNDS)
     except (ValueError, KeyError, TypeError, AttributeError, IndexError):
         return None
+
+
+def _project(row) -> dict | None:
+    try:
+        entries = modern_entries(row.encrypted_native_config)
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError):
+        return None
+    return project_entries(entries, row.presets, row.encrypted_xhttp_publications)
 
 
 async def annotate_compatibility(db, items) -> None:
@@ -40,6 +49,32 @@ async def annotate_compatibility(db, items) -> None:
     versions = {row.id: row.revision for row in await db.execute(stmt) if _project(row)}
     for item in items:
         item["xray_compatible"] = versions.get(item["id"]) == item["revision"]
+
+
+def _document_nodes(config_id: str):
+    node, state = registrations.c, xray.c
+    assigned = sources.c.config_id == config_id
+    ready = and_(node.status == "approved", state.runtime_status == "running",
+                 state.action != "stop", state.applied_generation == state.generation,
+                 state.reported_at.is_not(None), state.release_install_operation_id.is_(None))
+    link = xray.join(registrations, node.node_uuid == state.node_uuid)
+    link = link.outerjoin(sources, and_(sources.c.node_uuid == node.node_uuid, assigned))
+    return select(
+        node.node_uuid, node.display_name, sources.c.revision.label("source_revision"),
+        state.runtime_status, ready.label("ready"),
+    ).select_from(link).where(or_(assigned, ready)).order_by(node.display_name, node.node_uuid)
+
+
+async def document_xray_inventory(db, config_id: str) -> dict | None:
+    document = (await db.execute(_snapshot().where(saved.c.id == config_id))).one_or_none()
+    if document is None:
+        return None
+    compatible = _project(document) is not None
+    rows = (await db.execute(_document_nodes(config_id))).mappings()
+    return {
+        "config_id": config_id, "revision": document.revision, "compatible": compatible,
+        "nodes": [dict(row) for row in rows if row["source_revision"] is not None or compatible],
+    }
 
 
 async def shared_profile(db, request, validate):

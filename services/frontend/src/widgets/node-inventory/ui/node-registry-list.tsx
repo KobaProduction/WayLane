@@ -1,4 +1,4 @@
-import { useMemo, useEffect, useRef, useState } from 'react'
+import { useCallback, useMemo, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
 import { Button } from '@/shared/ui/button'
@@ -11,9 +11,9 @@ import { hasPermission } from '@/entities/administrator'
 import { usePersistedViewMode } from '@/shared/lib/use-persisted-view-mode'
 import { InventoryFilters } from './inventory-filters'
 import { selectedAssignments, filterByRegistration, useServerAssignments, validRegistrationFilter } from '@/entities/node'
-import { NODE_STATUS_REFRESH_MS } from '@/entities/node'
+import { mergeNodes, useNodePresence } from '@/entities/node'
 import { matchesServer } from '../model/server-search'
-import type { NodeRegistration, NodeTelemetrySummary } from '@/entities/node'
+import type { NodeRegistration } from '@/entities/node'
 import { NodeInventoryTable } from './node-inventory-table'
 
 function EmptyNodeInventory({ description, showCreate }: { description: string; showCreate?: boolean }) {
@@ -29,31 +29,18 @@ function EmptyNodeInventory({ description, showCreate }: { description: string; 
 
 function useInventoryState() {
   const [nodes, setNodes] = useState<NodeRegistration[]>([])
-  const [observations, setObservations] = useState<NodeTelemetrySummary['nodes'] | null>(null)
-  const [checkedAt, setCheckedAt] = useState<number | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [loaded, setLoaded] = useState(false)
   const generation = useRef(0)
-  return { nodes, setNodes, observations, setObservations, checkedAt, setCheckedAt, error, setError, loading, setLoading, loaded, setLoaded, generation }
+  return { nodes, setNodes, error, setError, loading, setLoading, loaded, setLoaded, generation }
 }
 
 type InventoryState = ReturnType<typeof useInventoryState>
 
-async function refreshWss(state: InventoryState, current: () => boolean) {
-  try {
-    const snapshot = await $fetch<NodeTelemetrySummary>('/api/node-registry/analytics/summary')
-    if (!current()) return
-    state.setObservations(snapshot.nodes)
-    state.setCheckedAt(Date.now())
-  } catch { /* Registration data remains valid even when WSS analytics is unavailable. */ }
-}
-
 function updateRegistrations(state: InventoryState, nodes: NodeRegistration[]) {
   state.setNodes(nodes)
   state.setError('')
-  state.setObservations(null)
-  state.setCheckedAt(null)
 }
 
 function finishInventoryLoad(state: InventoryState, current: () => boolean) {
@@ -62,7 +49,7 @@ function finishInventoryLoad(state: InventoryState, current: () => boolean) {
   state.setLoading(false)
 }
 
-function loadInventory(canRead: boolean, canReadStats: boolean, state: InventoryState) {
+function loadInventory(canRead: boolean, state: InventoryState) {
   return async () => {
     if (!canRead) return
     const id = ++state.generation.current
@@ -72,7 +59,6 @@ function loadInventory(canRead: boolean, canReadStats: boolean, state: Inventory
       const result = await $fetch<{ nodes: NodeRegistration[] }>('/api/node-registry/nodes')
       if (!current()) return
       updateRegistrations(state, result.nodes)
-      if (canReadStats) await refreshWss(state, current)
     } catch {
       if (current()) state.setError('nodes.details.loadFailed')
     } finally {
@@ -83,23 +69,23 @@ function loadInventory(canRead: boolean, canReadStats: boolean, state: Inventory
 
 function useRegistrationOverview(canRead: boolean, canReadStats: boolean) {
   const state = useInventoryState()
-  const { generation } = state
-  const refresh = useMemo(() => loadInventory(canRead, canReadStats, state), [canRead, canReadStats])
+  const { generation, setNodes } = state
+  const refresh = useMemo(() => loadInventory(canRead, state), [canRead])
+  const apply = useCallback((nodes: NodeRegistration[], snapshot: boolean) => {
+    setNodes(previous => mergeNodes(previous, nodes, snapshot))
+  }, [setNodes])
+  const presence = useNodePresence(canRead && canReadStats && state.loaded, apply)
 
   useEffect(() => {
     void refresh()
     const onRegistered = () => { void refresh() }
     window.addEventListener('waylane:nodes-refresh', onRegistered)
-    const interval = window.setInterval(() => {
-      if (canReadStats && document.visibilityState === 'visible') void refresh()
-    }, NODE_STATUS_REFRESH_MS)
     return () => {
       generation.current++
-      window.clearInterval(interval)
       window.removeEventListener('waylane:nodes-refresh', onRegistered)
     }
-  }, [canReadStats, generation, refresh])
-  return { ...state, refresh }
+  }, [generation, refresh])
+  return { ...state, ...presence, refresh }
 }
 
 export default function NodeRegistryList() {
@@ -109,7 +95,7 @@ export default function NodeRegistryList() {
   const canCreate = hasPermission(admin, 'nodes', 'create')
   const canReadStats = hasPermission(admin, 'nodes', 'stats')
   const showProfiles = hasPermission(admin, 'cores', 'read')
-  const assignments = useServerAssignments(canRead && showProfiles)
+  const assignments = useServerAssignments(canRead && showProfiles, canReadStats ? 'presence' : 'dedicated')
   const [params] = useSearchParams()
   const [mode, setMode] = usePersistedViewMode('view-mode:nodes')
   const editable = hasPermission(admin, 'nodes', 'update_core')

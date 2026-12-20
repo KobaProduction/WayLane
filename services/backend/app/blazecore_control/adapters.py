@@ -19,7 +19,7 @@ from app.blazecore_usage.adapters import invalidate_blaze_billing, lock_running_
 from app.core_configs_catalog.adapters.apply_plan import reject_queued
 from app.core_configs_catalog.adapters.document import is_document_source
 from app.db.base import begin_immediate_if_sqlite
-from app.db.core_occupancy import core_slot_available
+from app.db.core_occupancy import core_slot_available, power_in_flight, switching
 from app.db.crud.settings import read_blazecore_traffic_accounting
 from app.db.models import (
     Group,
@@ -48,7 +48,7 @@ class SQLBlazeState:
         await begin_immediate_if_sqlite(self.db)
         row = (await self.db.execute(select(registrations.c.status, registrations.c.capabilities)
                .where(registrations.c.node_uuid == node).with_for_update())).one_or_none()
-        if row and await replacement_switching(self.db, node):
+        if row and (await replacement_switching(self.db, node) or await switching(self.db, node)):
             raise StateConflict("BlazeCore replacement is in progress")
         caps = (row.capabilities or []) if row else []
         return NodeCapabilities(
@@ -61,7 +61,10 @@ class SQLBlazeState:
         query = select(desired).where(desired.c.node_uuid == node)
         if lock:
             query = query.with_for_update()
-        return (await self.db.execute(query)).mappings().one_or_none()
+        row = (await self.db.execute(query)).mappings().one_or_none()
+        if lock and row and await self.db.scalar(select(power_in_flight("blazecore", node, row["generation"]))):
+            raise StateConflict("BlazeCore power change is in progress")
+        return row
 
     async def _save(self, table, node, fields, exists):
         statement = (update(table).where(table.c.node_uuid == node).values(**fields) if exists
@@ -87,7 +90,7 @@ class SQLBlazeState:
         await self.db.execute(delete(groups).where(groups.c.node_uuid == node))
 
     async def lock_running(self, node, generation):
-        running = await lock_running_blaze(self.db, node, generation)
+        running = await lock_running_blaze(self.db, node, generation, editing=True)
         return running is not None and not await replacement_switching(self.db, node)
 
     async def supports_profiles(self, node):

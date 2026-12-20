@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ListColumn } from '@/shared/ui/list-generator'
 import { GroupResponse } from '@/shared/api/generated'
-import { GroupStatus, GroupSubscriptionCount } from '@/entities/group'
+import { GroupStatus, GroupSubscriptionCount, GroupInbounds } from '@/entities/group'
 import GroupActionsMenu from './group-actions-menu'
 
 interface UseGroupsListColumnsProps {
@@ -21,11 +21,14 @@ function nameColumn(t: Text, onEdit?: UseGroupsListColumnsProps['onEdit']): List
     header: t('name'),
     width: '3fr',
     cell: group => (
-      <div className="flex min-w-0 items-center gap-2">
-        <GroupStatus disabled={group.is_disabled} iconOnly />
-        {onEdit ? <button type="button" className="truncate rounded text-start font-medium focus-visible:outline-2"
-          onClick={event => { event.stopPropagation(); onEdit(group) }}>{group.name}</button> :
-          <span className="truncate font-medium">{group.name}</span>}
+      <div className="min-w-0 space-y-1">
+        <div className="flex min-w-0 items-center gap-2">
+          <GroupStatus disabled={group.is_disabled} iconOnly />
+          {onEdit ? <button type="button" className="truncate rounded text-start font-medium focus-visible:outline-2"
+            onClick={event => { event.stopPropagation(); onEdit(group) }}>{group.name}</button> :
+            <span className="truncate font-medium">{group.name}</span>}
+        </div>
+        <div className="md:hidden"><GroupInbounds tags={group.inbound_tags} /></div>
       </div>
     ),
   }
@@ -35,8 +38,8 @@ function inboundsColumn(t: Text): ListColumn<GroupResponse> {
   return {
     id: 'inbounds',
     header: t('inbounds', { defaultValue: t('inbound') }),
-    width: '1fr',
-    cell: group => <span className="text-muted-foreground truncate text-xs">{group.inbound_tags?.length || 0}</span>,
+    width: '2fr',
+    cell: group => <GroupInbounds tags={group.inbound_tags} />,
     hideOnMobile: true,
   }
 }

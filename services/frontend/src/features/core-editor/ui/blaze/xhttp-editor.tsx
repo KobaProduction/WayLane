@@ -5,7 +5,7 @@ import type { BlazeInboundChange } from '../../lib/blaze-document-draft'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
-import { emptyXhttpDraft, validXhttpDraft, type XhttpDraft } from './xhttp-fields'
+import { emptyXhttpDraft, validManagedTag, validXhttpDraft, type XhttpDraft } from './xhttp-fields'
 
 import type { XhttpListener } from '../../model/blaze/runtime-snapshots'
 
@@ -62,9 +62,10 @@ export function BlazeCoreXhttpDialog({ item, onClose, onStage, onDirtyChange }: 
     </Button>}>
     <div className="space-y-3">
       <label className="block space-y-1 text-sm"><span>{tr('xhttpName')}</span>
-        <Input dir="ltr" maxLength={128} value={draft.name} disabled={saving || item !== 'new'}
+        <Input dir="ltr" maxLength={item === 'new' ? 64 : 128} value={draft.name} aria-invalid={item === 'new' && !!draft.name && !validManagedTag(draft.name)} disabled={saving || item !== 'new'}
           onChange={event => setDraft(value => ({ ...value, name: event.target.value }))} placeholder="private-xhttp" />
       </label>
+      {item === 'new' && <p className="text-xs text-muted-foreground">{t('documentNodes.tag')}</p>}
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_120px]">
         <label className="block space-y-1 text-sm"><span>{tr('xhttpBind')}</span>
           <Input dir="ltr" value={draft.bindHost} disabled={saving}

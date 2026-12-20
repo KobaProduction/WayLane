@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from app.db.base import begin_immediate_if_sqlite
 from app.db.models import node_agent_registrations as nodes, node_discovery_invitations as invites
 from app.db.node_machine_metrics import read_machine_metrics, stored_machine_metrics
+from app.nats.node_presence import registration_changed
 
 from .domain import Invitation, RegisteredNode, RegistrationCollision
 
@@ -13,6 +14,7 @@ from .domain import Invitation, RegisteredNode, RegistrationCollision
 class SQLRegistry:
     def __init__(self, db):
         self.db = db
+        self.changed_node = None
 
     async def create_invite(self, token_hash, label, now, expires_at, auto_approve):
         result = await self.db.execute(insert(invites).values(
@@ -45,6 +47,7 @@ class SQLRegistry:
             return Invitation(row["id"], row["revoked"] == "0", row["expires_at"], row["auto_approve"] == "1")
 
     async def insert_classic(self, node, secret_hash, name, now):
+        self.changed_node = node
         await self.db.execute(insert(nodes).values(
             node_uuid=node, secret_hash=secret_hash, invitation_id=None, display_name=name,
             agent_version="unknown", status="approved", capabilities=[], created_at=now, last_seen_at=None,
@@ -55,6 +58,7 @@ class SQLRegistry:
         return dict(row) if row is not None else None
 
     async def record_heartbeat(self, node, changes):
+        self.changed_node = node
         values = dict(changes)
         if "machine_metrics" in values:
             values["machine_metrics"] = stored_machine_metrics(values["machine_metrics"], values["last_seen_at"])
@@ -77,7 +81,8 @@ class SQLRegistry:
                 agent_version=version, status=status, observed_ip=observed_ip, capabilities=[],
                 created_at=now, last_seen_at=now,
             ))
-            await self.db.commit()
+            self.changed_node = node
+            await self.commit()
         except IntegrityError as exc:
             await self.db.rollback()
             raise RegistrationCollision("Registration collision") from exc
@@ -87,10 +92,12 @@ class SQLRegistry:
         return (await self.db.execute(select(nodes.c.status).where(nodes.c.node_uuid == node))).scalar_one_or_none()
 
     async def write_status(self, node, status):
+        self.changed_node = node
         result = await self.db.execute(update(nodes).where(nodes.c.node_uuid == node).values(status=status))
         return bool(result.rowcount)
 
     async def rename(self, node, name):
+        self.changed_node = node
         result = await self.db.execute(update(nodes).where(nodes.c.node_uuid == node).values(display_name=name))
         return result.rowcount == 1
 
@@ -104,8 +111,11 @@ class SQLRegistry:
     def _node_view(row):
         return dict(row, machine_metrics=read_machine_metrics(row["machine_metrics"])[0])
 
-    async def list_nodes(self):
-        rows = (await self.db.execute(self._public_nodes().order_by(nodes.c.created_at.desc()))).mappings()
+    async def list_nodes(self, identities: set[str] | None = None):
+        query = self._public_nodes().order_by(nodes.c.created_at.desc())
+        if identities is not None:
+            query = query.where(nodes.c.node_uuid.in_(identities))
+        rows = (await self.db.execute(query)).mappings()
         return [self._node_view(row) for row in rows]
 
     async def node(self, node: str):
@@ -115,3 +125,6 @@ class SQLRegistry:
 
     async def commit(self):
         await self.db.commit()
+        if self.changed_node:
+            await registration_changed(self.changed_node)
+            self.changed_node = None

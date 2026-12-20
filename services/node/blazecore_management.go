@@ -105,9 +105,10 @@ func blazeManagedDocumentConfig(dir, secret string) ([]byte, error) {
 }
 
 type blazeRuntimeSnapshot struct {
-	Epoch      string  `json:"epoch"`
-	Generation *uint64 `json:"generation"`
-	Ready      bool    `json:"ready"`
+	Epoch           string  `json:"epoch"`
+	Generation      *uint64 `json:"generation"`
+	Ready           bool    `json:"ready"`
+	AntiDPIFailures uint64  `json:"anti_dpi_failures,omitempty"`
 }
 type blazeSubjectSnapshot struct {
 	Subject        string  `json:"subject"`

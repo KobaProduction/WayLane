@@ -39,18 +39,17 @@ async function readBlaze(signal: AbortSignal): Promise<ConfigurationOption[]> {
   }
 }
 
-async function options(signal: AbortSignal, engine?: ConfigEngine) {
-  if (engine === 'blazecore') return (await readBlaze(signal)).filter(item => item.saved?.editor_format === 'json-v1')
+export async function readConfigurationOptions(signal: AbortSignal) {
   const [numeric, documents] = await Promise.all([readXray(signal), readBlaze(signal)])
   const items = documents.map(item => ({ ...item, portable: item.saved?.xray_compatible === true }))
-  const shared = engine === 'xray' ? items.filter(item => item.portable) : items
-  return [...numeric, ...shared].sort((a, b) => a.name.localeCompare(b.name))
+  return [...numeric, ...items].sort((a, b) => a.name.localeCompare(b.name))
 }
 
-export function useConfigurationOptions(engine?: ConfigEngine) {
+export function useConfigurationOptions() {
   return useQuery({
-    queryKey: ['configuration-options', engine ?? 'all'],
-    queryFn: ({ signal }) => options(signal, engine),
+    queryKey: ['configuration-options', 'all'],
+    queryFn: ({ signal }) => readConfigurationOptions(signal),
+    refetchOnWindowFocus: false,
     retry: false,
   })
 }

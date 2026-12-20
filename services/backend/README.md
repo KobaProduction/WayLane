@@ -83,15 +83,13 @@ secret rotation. An invitation secret is never returned by listing and is
 stored as a one-way hash. A rotated invitation changes new enrollments only;
 previously registered Node identities remain valid.
 
-One optional shared GHCR credential for the official
-`ghcr.io/kobaproduction/waylane-node` repository is stored in the encrypted
-`node_shared_registry_credentials` table (Alembic `c4bd1a9fa212`). Routes
-`GET/PUT/DELETE /api/node-registry/tokens/ghcr` deliberately have **no
-plaintext read operation**: GET returns non-secret metadata, PUT saves or
-replaces, DELETE removes. At authenticated Node update dispatch, Backend uses
-Node-specific GHCR credentials when present, otherwise the shared identity.
-The token is not stored in the operation journal or rendered in Node API
-responses. Custom registries never inherit the GHCR token.
+The Panel stores one encrypted, write-only GHCR key for the official
+WayLane Node and BlazeCore packages in `node_shared_registry_credentials`
+(Alembic `c4bd1a9fa212`). GET, PUT and DELETE on
+`/api/node-registry/tokens/ghcr` return metadata only. POST to the same path
+with `/check` tests both packages with the saved key. The Panel exchanges
+the PAT for a package-specific pull grant. Only the grant is delivered to
+compatible runtimes. See [Node registry access](../../deploy/node/README.md).
 
 ## Optional standalone DEV subscription admission (no VPN Core payment dependency)
 

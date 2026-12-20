@@ -280,15 +280,63 @@ func dockerXray(ctx context.Context, socket string, timeout time.Duration, args 
 func startXrayContainer(ctx context.Context, socket, image, configFile string) error {
 	// Root here is only inside the private rootless Docker's user namespace,
 	// never the host root; required to read mode-0600 mounted Xray config.
-	return dockerXray(ctx, socket, 45*time.Second,
-		"run", "-d", "--name", xrayChildName,
+	args := []string{"run", "-d", "--name", xrayChildName}
+	if xrayReleaseImageRE.MatchString(image) {
+		args = append(args, "--pull", "never")
+	}
+	return dockerXray(ctx, socket, 45*time.Second, append(args,
 		"--restart", "on-failure:3", "--network", "host",
 		"--read-only", "--cap-drop", "ALL",
 		"--security-opt", "no-new-privileges", "--tmpfs", xrayControlTmpfs,
 		"--user", "0:0",
 		"--mount", "type=bind,source="+configFile+",target=/usr/local/etc/xray/config.json,readonly",
 		"--mount", "type=bind,source="+filepath.Dir(configFile)+",target=/etc/waylane-xray,readonly",
-		image, "run", "-config", "/usr/local/etc/xray/config.json")
+		image, "run", "-config", "/usr/local/etc/xray/config.json")...)
+}
+
+func ensureXrayImage(ctx context.Context, socket, dir, image string) error {
+	if xrayReleaseImageRE.MatchString(image) {
+		runtime := xrayReleaseRuntime{dir: dir, socket: socket}
+		_, err := runtime.stagePinned(ctx, image)
+		return err
+	}
+	coreProgress(ctx, "pulling")
+	return dockerXray(ctx, socket, 180*time.Second, "pull", image)
+}
+
+func checkXrayCandidate(ctx context.Context, socket, dir, image string, desired xrayDesired, materialized []byte) error {
+	checked, _ := ctx.Value(xrayBootstrapKey{}).(*checkedBootstrap)
+	if checked != nil && desired.Action == "deploy" && checked.image == image && checked.version == desired.ImageVersion && bytes.Equal(checked.config, materialized) {
+		return nil
+	}
+	// Live reconfiguration may not pull an image or restart a child.
+	if desired.Action != "reconfigure" {
+		if err := ensureXrayImage(ctx, socket, dir, image); err != nil {
+			return err
+		}
+	}
+	coreProgress(ctx, "verifying")
+	staged, err := privateXrayFile(dir, "candidate.json")
+	if err != nil {
+		return err
+	}
+	if err := writePrivateFile(staged, materialized); err != nil {
+		return err
+	}
+	args := []string{"run", "--rm", "--network", "host", "--read-only"}
+	if xrayReleaseImageRE.MatchString(image) {
+		args = append(args, "--pull", "never")
+	}
+	err = dockerXray(ctx, socket, 45*time.Second, append(args,
+		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--tmpfs", xrayControlTmpfs,
+		"--user", "0:0",
+		"--mount", "type=bind,source="+staged+",target=/usr/local/etc/xray/config.json,readonly",
+		"--mount", "type=bind,source="+filepath.Dir(staged)+",target=/etc/waylane-xray,readonly",
+		image, "run", "-test", "-config", "/usr/local/etc/xray/config.json")...)
+	if err != nil {
+		return fmt.Errorf("Xray configuration rejected: %w", err)
+	}
+	return nil
 }
 
 func applyXrayDesired(ctx context.Context, socket, dir string, current xrayLocalState, desired xrayDesired) (xrayLocalState, error) {
@@ -332,35 +380,12 @@ func applyXrayDesired(ctx context.Context, socket, dir string, current xrayLocal
 	if err != nil {
 		return next, err
 	}
-	// A live reconfigure must never silently pull/restart the core.
-	if desired.Action != "reconfigure" {
-		if err := dockerXray(ctx, socket, 180*time.Second, "pull", image); err != nil {
-			return next, err
-		}
+	if err := checkXrayCandidate(ctx, socket, dir, image, desired, materialized); err != nil {
+		return next, err
 	}
 	configFile, err := privateXrayFile(dir, "config.json")
 	if err != nil {
 		return next, err
-	}
-	staged, err := privateXrayFile(dir, "candidate.json")
-	if err != nil {
-		return next, err
-	}
-	if err := writePrivateFile(staged, materialized); err != nil {
-		return next, err
-	}
-	args := []string{"run", "--rm", "--network", "host", "--read-only"}
-	if xrayReleaseImageRE.MatchString(image) {
-		args = append(args, "--pull", "never")
-	}
-	err = dockerXray(ctx, socket, 45*time.Second, append(args,
-		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--tmpfs", xrayControlTmpfs,
-		"--user", "0:0",
-		"--mount", "type=bind,source="+staged+",target=/usr/local/etc/xray/config.json,readonly",
-		"--mount", "type=bind,source="+filepath.Dir(staged)+",target=/etc/waylane-xray,readonly",
-		image, "run", "-test", "-config", "/usr/local/etc/xray/config.json")...)
-	if err != nil {
-		return next, fmt.Errorf("Xray configuration rejected: %w", err)
 	}
 	if desired.Action == "reconfigure" {
 		if err := applyXrayLive(ctx, socket, dir, current, desired, materialized); err != nil {
@@ -380,6 +405,7 @@ func applyXrayDesired(ctx context.Context, socket, dir string, current xrayLocal
 	if err := dockerXray(ctx, socket, 15*time.Second, "rm", xrayChildName); err != nil && !strings.Contains(err.Error(), "container missing") {
 		return next, err
 	}
+	coreProgress(ctx, "starting")
 	previousRuntimeConfig, previousConfigErr := os.ReadFile(configFile)
 	if previousConfigErr != nil && !errors.Is(previousConfigErr, os.ErrNotExist) {
 		return next, previousConfigErr

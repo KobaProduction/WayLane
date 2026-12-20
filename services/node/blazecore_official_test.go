@@ -231,3 +231,21 @@ func TestBlazeOfficialManagementReadinessProvesPrivateDocumentAPI(t *testing.T) 
 		t.Fatalf("private authenticated runtime, access and document capabilities were not accepted: %v", err)
 	}
 }
+
+func TestBlazeGrantDoesNotChangeGeneration(t *testing.T) {
+	runtime, _ := testBlazeOfficialRuntime(t)
+	d := &blazeCoreDriver{engine: runtime, stateDir: runtime.stateDir}
+	msg := testBlazeOfficialMessage(t, 1)
+	if result, err := d.ApplyDesired(context.Background(), msg); err != nil || result.Status != "running" {
+		t.Fatal("fixture not running")
+	}
+	msg.Payload.Fields["registry_token"] = structpb.NewStringValue("ephemeral-test")
+	if result, err := d.ApplyDesired(context.Background(), msg); err != nil || result.Status != "running" {
+		t.Fatal("fresh grant broke replay")
+	}
+	legacy := blazeTestMessage(t, 2, "deploy")
+	legacy.Payload.Fields["registry_token"] = structpb.NewStringValue("ephemeral-test")
+	if _, err := decodeBlazeDesired(legacy.Payload); err == nil {
+		t.Fatal("unrelated package accepted grant")
+	}
+}

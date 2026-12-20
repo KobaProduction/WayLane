@@ -33,6 +33,7 @@ class Current:
     official_release_required: bool = False
     official_release: VerifiedBlazeRelease | None = None
     separate_archive_result_required: bool = False
+    timed_out: bool = False
 
 
 @dataclass(frozen=True)
@@ -62,6 +63,8 @@ def _matches_official_blaze_result(result: CoreResult, current: Current) -> bool
 
 def reconcile(result: CoreResult, current: Current | None) -> Applied | None:
     if current is None or current.generation != result.generation:
+        return None
+    if current.runtime_status == "disabled" or current.timed_out:
         return None
     if result.core == "xray" and not matches_xray_result(result, current):
         return None

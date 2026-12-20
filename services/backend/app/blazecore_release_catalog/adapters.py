@@ -1,7 +1,8 @@
-"""Fixed-origin GitHub releases, anonymous immutable OCI resolution, and standard provenance verification."""
+"""Fixed-origin GitHub releases, authenticated or public immutable OCI resolution, and standard provenance verification."""
 
 import asyncio
 import json
+import os
 import re
 import shutil
 from dataclasses import dataclass, replace
@@ -11,6 +12,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import httpx
+
+from app.node_oci_settings.adapters.ghcr import SharedKey, exchange
 
 from .application import ArchiveCatalog
 from .domain import (
@@ -102,7 +105,10 @@ def _release(row: dict) -> Release | None:
         return None
     if published_at.tzinfo is None:
         return None
-    return Release(f"gh:{identifier}", tag, "prerelease" if prerelease else "stable", published_at)
+    channel = "prerelease" if prerelease else "stable"
+    if prerelease and row.get("name") == f"BlazeCore Nightly {tag[1:]}":
+        channel = "nightly"
+    return Release(f"gh:{identifier}", tag, channel, published_at)
 
 
 async def _releases(client: httpx.AsyncClient) -> tuple[Release, ...]:
@@ -159,7 +165,7 @@ def _blob_location(raw: str | None) -> httpx.URL:
     return url
 
 
-class AnonymousOCI:
+class ReleaseRegistry:
     """Never use WayLane Node credentials or import the controller's Docker auth."""
 
     def __init__(self, client: httpx.AsyncClient, token: str) -> None:
@@ -167,7 +173,7 @@ class AnonymousOCI:
         self.header = {"Authorization": f"Bearer {token}"}
 
     @classmethod
-    async def open(cls, client: httpx.AsyncClient) -> AnonymousOCI:
+    async def open(cls, client: httpx.AsyncClient) -> ReleaseRegistry:
         raw, _ = await _request(client, _REGISTRY + "/token", params={
             "service": "ghcr.io", "scope": f"repository:{_PACKAGE}:pull",
         })
@@ -208,8 +214,13 @@ class AnonymousOCI:
         raw, _ = await _request(self.client, str(location))
         return raw
 
-    async def stable_index(self, release: Release) -> _Manifest:
-        index = await self.manifest(release.tag, _INDEX_TYPES)
+    async def release_index(self, release: Release) -> _Manifest:
+        # docker-publish.yml promotes only stable builds to a version-only tag.
+        # Resolve the original build tag for previews, never the moving master alias.
+        reference = release.tag
+        if release.channel in {"prerelease", "nightly"}:
+            reference = f"sha-{release.source_sha}-{release.tag}"
+        index = await self.manifest(reference, _INDEX_TYPES)
         child = _amd64(index.document)
         image = await self.manifest(child, _MANIFEST_TYPES)
         if image.digest != child:
@@ -231,6 +242,7 @@ async def _public_bundles(client: httpx.AsyncClient, digest: str) -> bytes:
 
 def _verifier_environment(workspace: Path) -> dict[str, str]:
     return {
+        **({"SystemRoot": os.environ.get("SystemRoot", ""), "USERPROFILE": str(workspace)} if os.name == "nt" else {}),
         "PATH": "/usr/local/bin:/usr/bin", "HOME": str(workspace),
         "GH_CONFIG_DIR": str(workspace / "github"), "XDG_CACHE_HOME": str(workspace / "cache"),
         "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1",
@@ -274,7 +286,8 @@ class GitHubAttestation:
         self.binary = binary
 
     async def verify(self, client: httpx.AsyncClient, release: Release, manifest: _Manifest) -> bool:
-        binary = self.binary or shutil.which("gh", path="/usr/local/bin:/usr/bin")
+        path = os.environ.get("PATH") if os.name == "nt" else "/usr/local/bin:/usr/bin"
+        binary = self.binary or shutil.which("gh.exe" if os.name == "nt" else "gh", path=path)
         if not binary or release.source_sha is None or not SOURCE_SHA.fullmatch(release.source_sha):
             return False
         if not Path(binary).is_absolute() or not OCI_DIGEST.fullmatch(manifest.digest):
@@ -299,10 +312,10 @@ async def _verify_process(
         binary, "attestation", "verify", str(payload), "--bundle", str(proof),
         "--repo", OFFICIAL_REPOSITORY, "--source-digest", source, "--source-ref", source_ref,
         "--signer-workflow", workflow, "--format", "json",
-        cwd="/", env=_verifier_environment(payload.parent),
+        cwd=str(payload.parent), env=_verifier_environment(payload.parent),
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
     )
-    return await _wait_verifier(process)
+    return await _wait_verifier(process, timeout=30 if workflow == _SIGNER_WORKFLOW else 8)
 
 
 async def _read_proof_output(stream: asyncio.StreamReader) -> bytes:
@@ -315,9 +328,9 @@ async def _read_proof_output(stream: asyncio.StreamReader) -> bytes:
     return b"".join(parts)
 
 
-async def _wait_verifier(process: asyncio.subprocess.Process) -> bytes | None:
+async def _wait_verifier(process: asyncio.subprocess.Process, *, timeout: int) -> bytes | None:
     try:
-        async with asyncio.timeout(8):
+        async with asyncio.timeout(timeout):
             assert process.stdout is not None
             output = await _read_proof_output(process.stdout)
             return output if await process.wait() == 0 else None
@@ -341,15 +354,67 @@ def _registry_reason(error: Exception) -> str:
     return "registry_pull_unavailable"
 
 
-async def _registry(client: httpx.AsyncClient) -> AnonymousOCI | str:
+async def _registry(client: httpx.AsyncClient, key: SharedKey | None) -> ReleaseRegistry | str:
     try:
-        return await AnonymousOCI.open(client)
+        if key is not None:
+            return ReleaseRegistry(client, await exchange(client, key, OFFICIAL_IMAGE))
+        return await ReleaseRegistry.open(client)
     except (httpx.HTTPError, ValueError) as error:
         return _registry_reason(error)
 
 
+def _nightly_run(run: dict, tags: set[str]) -> Release | None:
+    if (run.get("event"), run.get("head_branch"), run.get("conclusion")) != ("push", "master", "success"):
+        return None
+    source, number = run.get("head_sha"), run.get("run_number")
+    if type(number) is not int or not isinstance(source, str) or not SOURCE_SHA.fullmatch(source):
+        return None
+    prefix = f"sha-{source}-"
+    matches = [item[len(prefix):] for item in tags if item.startswith(prefix) and RELEASE_TAG.fullmatch(item[len(prefix):])]
+    if len(matches) != 1 or matches[0].split(".")[-1] != str(number):
+        return None
+    tag = matches[0]
+    release = _release({"id": run.get("id"), "draft": False, "tag_name": tag,
+                        "published_at": run.get("created_at"), "prerelease": True})
+    return replace(release, channel="nightly", source_sha=source) if release else None
+
+
+async def _nightly_images(registry: ReleaseRegistry) -> tuple[Release, ...]:
+    raw, _ = await _request(registry.client, f"{_REGISTRY}/v2/{_PACKAGE}/tags/list",
+                            params={"n": 1000}, headers=registry.header)
+    listed = _object(raw).get("tags")
+    if not isinstance(listed, list) or not all(isinstance(item, str) for item in listed):
+        return ()
+    tags = set(listed)
+    raw, _ = await _request(registry.client, _GITHUB + "/actions/workflows/build.yml/runs",
+                            params={"branch": "master", "event": "push", "status": "success", "per_page": 12})
+    runs = _object(raw).get("workflow_runs")
+    if not isinstance(runs, list) or len(runs) > 12:
+        return ()
+    return tuple(release for run in runs if isinstance(run, dict) and (release := _nightly_run(run, tags)))
+
+
+async def _with_nightlies(registry: ReleaseRegistry | str, releases: tuple[Release, ...]) -> tuple[Release, ...]:
+    if isinstance(registry, str):
+        return releases
+    try:
+        extra = await _nightly_images(registry)
+    except (httpx.HTTPError, ValueError):
+        return releases
+    ids, tags = {item.id for item in releases}, {item.tag for item in releases}
+    result = list(releases)
+    for row in extra:
+        if row.id not in ids and row.tag not in tags:
+            result.append(row)
+            tags.add(row.tag)
+            ids.add(row.id)
+    return tuple(result[:len(releases) + 4])
+
+
 class GitHubReleaseSource:
-    def __init__(self, attestation: GitHubAttestation, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
+    def __init__(self, attestation: GitHubAttestation, *, transport: httpx.AsyncBaseTransport | None = None,
+                 key: SharedKey | None = None) -> None:
+        self.key = key
         self.attestation = attestation
         self.transport = transport
 
@@ -361,33 +426,31 @@ class GitHubReleaseSource:
                 headers={"User-Agent": "WayLane-BlazeCore-release-catalog", "Accept": "application/vnd.github+json"},
             ) as client:
                 releases = await _releases(client)
-                if not releases:
-                    return ()
-                registry = await _registry(client)
+                registry = await _registry(client, self.key)
+                releases = await _with_nightlies(registry, releases)
                 entries = await asyncio.gather(*(self._entry(client, registry, release) for release in releases))
         except (httpx.HTTPError, ValueError) as exc:
             raise ReleaseSourceUnavailable("Official release metadata is unavailable") from exc
         return tuple(entries)
 
-    async def _entry(self, client: httpx.AsyncClient, registry: AnonymousOCI | str, release: Release) -> Entry:
-        try:
-            release = await _source(client, release)
-        except (httpx.HTTPError, ValueError):
-            return Entry(release, "unverified", reason="source_unverified")
+    async def _entry(self, client: httpx.AsyncClient, registry: ReleaseRegistry | str, release: Release) -> Entry:
         if isinstance(registry, str):
             return Entry(release, "registry_unavailable", reason=registry)
-        if release.channel != "stable":
-            return Entry(release, "unverified", reason="prerelease_provenance_unavailable")
+        try:
+            if release.source_sha is None:
+                release = await _source(client, release)
+        except (httpx.HTTPError, ValueError):
+            return Entry(release, "unverified", reason="source_unverified")
         return await self._verified_release(client, registry, release)
 
-    async def _verified_release(self, client: httpx.AsyncClient, registry: AnonymousOCI, release: Release) -> Entry:
+    async def _verified_release(self, client: httpx.AsyncClient, registry: ReleaseRegistry, release: Release) -> Entry:
         try:
-            manifest = await registry.stable_index(release)
+            manifest = await registry.release_index(release)
         except httpx.HTTPError as error:
             return Entry(release, "registry_unavailable", reason=_registry_reason(error))
         except ValueError:
             return Entry(release, "unverified", reason="image_metadata_unverified")
-        if not await self.attestation.verify(client, release, manifest):
+        if release.channel == "stable" and not await self.attestation.verify(client, release, manifest):
             return Entry(release, "unverified", reason="official_attestation_unverified")
         return Entry(release, "selectable", digest=manifest.digest)
 
@@ -421,9 +484,7 @@ def _potential_archive(row: dict) -> ArchiveCandidate | None:
     if release is None or not ARCHIVE_TAG.fullmatch(release.tag):
         return None
     if release.channel == "prerelease":
-        if row.get("name") != f"BlazeCore Nightly {release.version}":
-            return None
-        release = replace(release, channel="nightly")
+        return None
     return _asset_metadata(row, release)
 
 

@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.base import get_db
 from app.models.admin import AdminDetails
 from app.operation.permissions import PermissionDenied, enforce_permission
-from app.xray_release_catalog.adapters import catalog
+from app.release_inventory.adapters.selection import verified_xray
 from app.xray_release_catalog.domain import SelectionConflict
 from app.xray_release_install.adapters import SqlInstall, available
 from app.xray_release_install.application import Install
@@ -130,7 +130,7 @@ async def prepare_xray_install(
         raise HTTPException(409, {"code": "node_not_ready"})
     await db.rollback()
     try:
-        chosen = await catalog.resolve(body.release_id, body.catalog_revision)
+        chosen = await verified_xray(body.release_id, body.catalog_revision)
         artifact = Artifact(chosen.image, chosen.version, chosen.source_sha)
         op = await Install(store, int(time())).prepare(node, actor, body.expected_generation, body.release_id, artifact)
     except SelectionConflict as exc:

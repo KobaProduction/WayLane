@@ -41,12 +41,10 @@ async def test_official_release_visible_but_not_selectable_on_anonymous_registry
                 "id": 123, "tag_name": "v0.33", "draft": False, "prerelease": False,
                 "published_at": NOW.isoformat(), "body": "sha256:" + "a" * 64,
             }])
-        if request.url.path.endswith("/commits/v0.33"):
-            return httpx.Response(200, json={"sha": SOURCE})
         assert request.url.path == "/token" and "authorization" not in request.headers
         return httpx.Response(401)
     source = GitHubReleaseSource(NoAttestation(), transport=httpx.MockTransport(remote))
-    assert await source.entries() == (Entry(RELEASE, "registry_unavailable", reason="registry_auth_required"),)
+    assert await source.entries() == (Entry(replace(RELEASE, source_sha=None), "registry_unavailable", reason="registry_auth_required"),)
 
 
 def test_selection_fences_catalog_and_only_uses_exact_immutable_digest():
@@ -222,3 +220,51 @@ async def test_locked_pending_official_generation_cannot_accept_a_legacy_shaped_
             assert (running["status"], running["applied_generation"], running["reported_version"]) == ("running", 5, "0.33")
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_panel_key_used_only_for_ghcr_pull_scope_and_invalidated_on_rotation(monkeypatch):
+    import base64
+
+    from cryptography.fernet import Fernet
+
+    from app.node_oci_settings.adapters.ghcr import SharedKey, exchange
+    from app.routers.node_blazecore_catalog_http import _catalog_for
+    from app.tls_material.adapters.vault import encrypt_private_key
+
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+    key = SharedKey("reader", encrypt_private_key("test-secret"), NOW)
+    rotated = replace(key, encrypted=encrypt_private_key("other"))
+    assert _catalog_for(key) is _catalog_for(key)
+    assert _catalog_for(key) is not _catalog_for(rotated)
+    assert _catalog_for(rotated) is not _catalog_for(None)
+    paths = []
+
+    def remote(request):
+        paths.append(request.url.path)
+        if request.url.path == "/token":
+            assert request.url.host == "ghcr.io"
+            assert request.url.params["scope"] == "repository:kobaproduction/blazecore:pull"
+            assert request.headers["authorization"] == "Basic " + base64.b64encode(b"reader:test-secret").decode()
+            return httpx.Response(200, json={"token": "scoped-grant"})
+        if request.url.host == "api.github.com":
+            assert "authorization" not in request.headers
+            if request.url.path.endswith("/releases"):
+                return httpx.Response(200, json=[{
+                    "id": 123, "tag_name": "v0.33", "draft": False, "prerelease": False,
+                    "published_at": NOW.isoformat(),
+                }])
+            return httpx.Response(200, json={"sha": SOURCE})
+        assert request.url.host == "ghcr.io"
+        assert request.headers["authorization"] == "Bearer scoped-grant"
+        return httpx.Response(403)
+
+    transport = httpx.MockTransport(remote)
+    source = GitHubReleaseSource(NoAttestation(), transport=transport, key=key)
+    entries = await source.entries()
+    assert paths[-1].endswith("/manifests/v0.33")
+    assert entries[0].reason == "registry_auth_required"
+    assert "test-secret" not in repr(entries) and "scoped-grant" not in repr(entries)
+    async with httpx.AsyncClient(transport=transport) as client:
+        with pytest.raises(ValueError):
+            await exchange(client, key, "ghcr.io/third/party")

@@ -160,14 +160,23 @@ func (r xrayReleaseRuntime) stageImage(ctx context.Context, artifact xrayRelease
 	if !artifact.valid() {
 		return "", errXrayReleaseRuntime
 	}
-	id, err := r.imageID(ctx, artifact.Image)
+	return r.stagePinned(ctx, artifact.Image)
+}
+
+func (r xrayReleaseRuntime) stagePinned(ctx context.Context, image string) (string, error) {
+	if !xrayReleaseImageRE.MatchString(image) {
+		return "", errXrayReleaseRuntime
+	}
+	id, err := r.imageID(ctx, image)
 	if err == nil {
 		return id, nil
 	}
-	if _, err = r.docker(ctx, 120*time.Second, "pull", "--platform", "linux/amd64", artifact.Image); err != nil {
+	coreProgress(ctx, "pulling")
+	if _, err = r.docker(ctx, 120*time.Second, "pull", "--platform", "linux/amd64", image); err != nil {
 		return "", err
 	}
-	return r.imageID(ctx, artifact.Image)
+	coreProgress(ctx, "verifying")
+	return r.imageID(ctx, image)
 }
 
 func xrayReleaseNativeVersion(output string) string {
@@ -184,8 +193,7 @@ func (r xrayReleaseRuntime) preflight(ctx context.Context, artifact xrayReleaseA
 	if err != nil || id != actual {
 		return errXrayReleaseRuntime
 	}
-	args := append([]string{"run", "--rm", "--network", "none"}, xrayReleaseFlags()...)
-	response, err := r.docker(ctx, 12*time.Second, append(args, artifact.Image, "version")...)
+	response, err := runPreflight(ctx, r.docker, append(xrayReleaseFlags(), artifact.Image, "version")...)
 	if err != nil || xrayReleaseNativeVersion(response) != artifact.Version {
 		return errXrayReleaseRuntime
 	}
@@ -212,9 +220,8 @@ func (r xrayReleaseRuntime) testInstalledXrayConfig(ctx context.Context, artifac
 	if err != nil {
 		return err
 	}
-	args := append([]string{"run", "--rm", "--network", "none"}, xrayReleaseFlags()...)
-	args = append(args, mounts...)
-	_, err = r.docker(ctx, 30*time.Second, append(args, artifact.Image, "run", "-test", "-config", xrayReleaseConfig)...)
+	args := append(xrayReleaseFlags(), mounts...)
+	_, err = runPreflight(ctx, r.docker, append(args, artifact.Image, "run", "-test", "-config", xrayReleaseConfig)...)
 	return err
 }
 
@@ -411,6 +418,7 @@ func (r xrayReleaseRuntime) retainPrior(ctx context.Context, j xrayReleaseJourna
 }
 
 func (r xrayReleaseRuntime) runCandidate(ctx context.Context, j xrayReleaseJournal) error {
+	coreProgress(ctx, "starting")
 	args := append([]string{"run", "-d", "--name", xrayChildName, "--network", "host", "--restart", "on-failure:3",
 		"--label", xrayReleaseLabel + "=" + j.Request.OperationID,
 		"--label", xrayReleaseGenerationLabel + "=" + strconv.Itoa(j.Request.TargetGeneration)}, xrayReleaseFlags()...)

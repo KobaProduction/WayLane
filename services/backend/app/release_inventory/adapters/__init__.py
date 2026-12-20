@@ -1,0 +1,1 @@
+"""Panel release inventory adapters."""

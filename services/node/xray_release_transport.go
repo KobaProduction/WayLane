@@ -16,6 +16,7 @@ type xrayReleaseStream struct {
 	send         func(*controlEnvelope) error
 	inFlight     chan struct{}
 	workers      sync.WaitGroup
+	progress     bool
 	acknowledged bool
 	enabled      bool
 	observe      bool
@@ -48,6 +49,8 @@ func (s *xrayReleaseStream) negotiate(m *controlEnvelope) {
 	}
 	for _, candidate := range m.Payload.GetFields()["server_capabilities"].GetListValue().GetValues() {
 		switch candidate.GetStringValue() {
+		case coreProgressCapability:
+			s.progress = true
 		case xrayReleaseCapability:
 			s.enabled = true
 		case xrayReleaseObserveCapability:
@@ -82,6 +85,7 @@ func (s *xrayReleaseStream) execute(m *controlEnvelope) {
 	defer func() { <-s.inFlight }()
 	ctx, cancel := context.WithTimeout(s.ctx, 5*time.Minute)
 	defer cancel()
+	ctx = withCoreProgress(ctx, s.progress, m, s.send)
 	payload, status, code := s.driver.applyXrayRelease(ctx, m)
 	if s.ctx.Err() == nil && payload != nil {
 		_ = s.result(m, payload, status, code)

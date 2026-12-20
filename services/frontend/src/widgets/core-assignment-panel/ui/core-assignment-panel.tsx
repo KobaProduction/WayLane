@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
+import { xrayAssignmentLink, type XrayAssignment, type XrayInventory } from '../model/assignment-catalog'
 import { Button } from '@/shared/ui/button'
 import { AssignmentPlanDialog, assignmentError, assignmentRequest } from '@/features/apply-core-profile'
 import { requiresStatusRead, useCoreAssignments, type CoreAssignmentPanelProps } from '../model/use-core-assignments'
@@ -36,30 +37,44 @@ function FollowUpStatus({ model, item, canApply, tr }: { model: AssignmentModel;
 
 type AssignmentPanelPart = { model: AssignmentModel; props: CoreAssignmentPanelProps; tr: Translate }
 
+function TargetPicker({ model, props }: AssignmentPanelPart) {
+  const { t } = useTranslation()
+  const { saved, navigationDirty, savingDocument, loading } = props
+  const { applying, availableTargets, selectedTarget, targetId, setTargetId, applyRevision, availableXray, snapshot } = model
+  const xray = availableXray.find(node => node.node_uuid === targetId)
+  const link = xray && snapshot.xray && xrayAssignmentLink(xray, snapshot.xray, saved.revision)
+  const locked = applying || navigationDirty || savingDocument || loading
+  if (!availableTargets.length && !availableXray.length) return null
+  return <div className="flex flex-wrap items-center gap-2">
+    <select className="min-w-0 max-w-full rounded-md border bg-background p-2 text-sm"
+      aria-label={t('documentNodes.choose')} value={targetId} disabled={locked}
+      onChange={event => setTargetId(event.target.value)}>
+      <option value="">{t('documentNodes.choose')}</option>
+      {availableTargets.map(node => <option key={node.node_uuid} value={node.node_uuid}>
+        {node.display_name} · BlazeCore
+      </option>)}
+      {availableXray.map(node => <option key={node.node_uuid} value={node.node_uuid}>
+        {node.display_name} · Xray
+      </option>)}
+    </select>
+    {link && !locked ? <Button asChild size="sm"><Link to={link}>{t('serverCore.review')}</Link></Button>
+      : <Button type="button" size="sm" disabled={!selectedTarget || locked}
+        onClick={() => { if (selectedTarget) void applyRevision(selectedTarget) }}>
+        {t('coreEditor.blaze.applyRevision', { revision: saved.revision })}
+      </Button>}
+  </div>
+}
+
 function AssignRevision({ model, props, tr }: AssignmentPanelPart) {
-  const { canApply, navigationDirty, savingDocument, loading, saved } = props
-  const { applying, assignmentsLoading, assignmentsError, availableTargets, selectedTarget, targetId, setTargetId, applyRevision, eligible, selected } = model
+  const { canApply, navigationDirty, savingDocument, loading } = props
+  const { applying, assignmentsLoading, assignmentsError, applyRevision, eligible, selected } = model
   if (!canApply) return null
   return (
     <>
       {eligible.length > 1 && <Button variant="outline" size="sm" disabled={applying || !selected.length || navigationDirty || loading || savingDocument || assignmentsLoading}
         onClick={() => void applyRevision(...selected)}>
         {tr('applyPlan')} ({selected.length})</Button>}
-      {!assignmentsLoading && !assignmentsError && availableTargets.length > 0 &&
-        <div className="flex flex-wrap items-center gap-2">
-          <select className="min-w-0 max-w-full rounded-md border bg-background p-2 text-sm"
-            aria-label={tr('selectTarget')} value={targetId} disabled={applying || navigationDirty || savingDocument}
-            onChange={event => setTargetId(event.target.value)}>
-            <option value="">{tr('selectTarget')}</option>
-            {availableTargets.map(target => <option key={target.node_uuid} value={target.node_uuid}>
-              {target.display_name} · {target.node_uuid.slice(0, 8)}
-            </option>)}
-          </select>
-          <Button type="button" size="sm" disabled={!selectedTarget || applying || navigationDirty || savingDocument || loading}
-            onClick={() => { if (selectedTarget) void applyRevision(selectedTarget) }}>
-            {tr('applyRevision', { revision: saved.revision })}
-          </Button>
-        </div>}
+      {!assignmentsLoading && !assignmentsError && <TargetPicker model={model} props={props} tr={tr} />}
     </>
   )
 }
@@ -107,7 +122,7 @@ function AssignmentRow({ model, props, tr, item }: AssignmentPanelPart & { item:
           event.target.checked ? [...previous, nodeId] : previous.filter(id => id !== nodeId))} />}
       {reasons.map(node => <span key={node.node_uuid} className="text-muted-foreground">{tr(node.reason)}</span>)}
       {!targetIsCurrent(item) && reasons.length === 0 && <span className="text-muted-foreground">{tr(targetStatus)}</span>}
-      {item.native_generation && <span className="text-xs text-muted-foreground">Runtime {item.native_generation}</span>}
+      <span className="text-muted-foreground">BlazeCore</span>
       <Link className="break-words font-medium text-primary hover:underline" to={`/nodes/registry/${nodeId}`}>{displayName}</Link>
       <span className="text-xs text-muted-foreground">{tr('pageAssignmentRevision', { version: item.source_config_revision, applied: item.applied_revision, profile: item.profile_revision, status: item.status })}</span>
       {item.last_error && reasons.length === 0 && <span className="text-sm text-destructive">{tr(assignmentError(item.last_error))}</span>}
@@ -116,12 +131,30 @@ function AssignmentRow({ model, props, tr, item }: AssignmentPanelPart & { item:
   )
 }
 
+function XrayRow({ item, catalog, props }: { item: XrayAssignment; catalog: XrayInventory; props: CoreAssignmentPanelProps }) {
+  const { t } = useTranslation()
+  const link = xrayAssignmentLink(item, catalog, props.saved.revision)
+  const canReview = props.canApply && !props.navigationDirty && !props.savingDocument && !props.loading
+  const state = item.ready ? 'coreEditor.blaze.nodeApplied' : item.runtime_status === 'pending' ? 'serverCore.waiting' : 'coreEditor.blaze.nodeUnavailable'
+  return <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-md border p-3 text-sm">
+    <span className="text-muted-foreground">Xray</span>
+    <Link className="break-all font-medium text-primary hover:underline" to={'/nodes/registry/' + item.node_uuid}>{item.display_name}</Link>
+    <span className="text-xs text-muted-foreground">{t('documentNodes.revision', { revision: item.source_revision })} · {t(state)}</span>
+    {canReview && link && item.source_revision !== props.saved.revision &&
+      <Button size="sm" variant="outline" asChild><Link to={link}>{t('serverCore.review')}</Link></Button>}
+  </div>
+}
+
 function AssignmentRows({ model, props, tr }: AssignmentPanelPart) {
   const { assignmentsLoading, assignmentsError, assignments } = model
   if (assignmentsLoading) return <p role="status" className="text-sm text-muted-foreground">{tr('pageAssignedLoading')}</p>
   if (assignmentsError) return <p role="alert" className="text-sm text-destructive">{tr('pageAssignedError')}</p>
-  if (assignments.length === 0) return <p className="rounded-md border p-4 text-sm text-muted-foreground">{tr('pageAssignedEmpty')}</p>
-  return <>{assignments.map(item => <AssignmentRow key={item.node_uuid} model={model} props={props} tr={tr} item={item} />)}</>
+  if (!assignments.length && !model.assignedXray.length) return <p className="rounded-md border p-4 text-sm text-muted-foreground">{tr('pageAssignedEmpty')}</p>
+  const xray = model.snapshot.xray
+  return <>
+    {xray && model.assignedXray.map(item => <XrayRow key={item.node_uuid} item={item} catalog={xray} props={props} />)}
+    {assignments.map(item => <AssignmentRow key={item.node_uuid} model={model} props={props} tr={tr} item={item} />)}
+  </>
 }
 
 export function CoreAssignmentPanel(props: CoreAssignmentPanelProps) {

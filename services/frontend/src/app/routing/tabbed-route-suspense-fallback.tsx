@@ -15,9 +15,9 @@ function nodesHeader(pathname: string): { title: string; description: string } {
   }
   if (pathname === '/nodes/registries') return { title: 'nodes.infrastructure.registries', description: 'nodes.infrastructure.registriesHint' }
   if (pathname.startsWith('/nodes/logs')) {
-    return { title: 'nodes.logs.title', description: 'nodes.logs.description' }
+    return { title: 'nodes.logs.title', description: '' }
   }
-  return { title: 'nodes.directoryTitle', description: 'nodes.workspace.listHint' }
+  return { title: 'nodes.directoryTitle', description: '' }
 }
 
 function ContentSpinner() {

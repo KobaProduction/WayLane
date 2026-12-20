@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import get_db
 from app.models.admin import AdminDetails
-from app.xray_release_catalog.adapters import catalog as xray_catalog
+from app.release_inventory.adapters.runtime import inventories
 from app.xray_release_catalog.domain import PROOF_TIER, PROVIDER, Entry
 from app.xray_release_install.adapters import SqlInstall, available as xray_available
 
@@ -77,7 +77,7 @@ def _blaze_image(item: ImageRelease) -> ReleaseView:
 
 async def _catalog(engine: Literal["xray", "blazecore"], node, db: AsyncSession, node_uuid: UUID) -> CatalogView:
     if engine == "xray":
-        xray = await xray_catalog.read()
+        xray = await inventories.xray.read(inventories.cache)
         rows = [_xray_entry(item, xray_available(node)) for item in xray.entries]
         return {"catalog_revision": xray.revision, "observed_at": xray.observed_at, "status": xray.status,
                 "channels": _channels(rows, xray.status), "releases": rows}

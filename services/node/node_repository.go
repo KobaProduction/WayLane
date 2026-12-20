@@ -59,7 +59,8 @@ func approvedNodeImageWithSources(image string, additional []string) bool {
 }
 
 type registryPullCredential struct {
-	Repository string `json:"repository"`
-	Username   string `json:"username"`
-	Password   string `json:"password"`
+	Repository    string `json:"repository"`
+	Username      string `json:"username"`
+	Password      string `json:"password"`
+	RegistryToken string `json:"registry_token,omitempty"`
 }

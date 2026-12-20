@@ -128,7 +128,7 @@ func (m *manager) startRelease(parent context.Context, id, image string, options
 	if credential.Repository == "" && imageRepository(image) == ghcrNodeRepository {
 		credential.Repository = ghcrNodeRepository
 	}
-	if !releaseOpID.MatchString(id) || imageRepository(image) == "" ||
+	if !credential.validGrant() || !releaseOpID.MatchString(id) || imageRepository(image) == "" ||
 		imageRepository(image) != credential.Repository || (credential.Username == "") != (credential.Password == "") ||
 		len(credential.Username) > 128 || len(credential.Password) > 1024 ||
 		strings.ContainsAny(credential.Username, "\r\n\x00") || strings.ContainsAny(credential.Password, "\r\n\x00") {
@@ -177,7 +177,9 @@ func (m *manager) executeRelease(parent context.Context, job nodeReleaseOperatio
 	}
 	// No interruption to the existing Node until the immutable image is pulled.
 	var pullErr error
-	if credential.Username != "" {
+	if credential.RegistryToken != "" {
+		pullErr = pullWithGrant(ctx, dockerSocket, job.Image, credential.RegistryToken)
+	} else if credential.Username != "" {
 		pull := m.authenticatedPull
 		if pull == nil {
 			pull = pullNodeWithPrivateCredentials
@@ -340,12 +342,13 @@ func (m *manager) registerReleaseRoutes(mux *http.ServeMux, ctx context.Context)
 			return
 		}
 		var cmd struct {
-			APIVersion  int    `json:"api_version"`
-			OperationID string `json:"operation_id"`
-			Image       string `json:"image"`
-			Repository  string `json:"repository"`
-			Username    string `json:"username"`
-			Password    string `json:"password"`
+			APIVersion    int    `json:"api_version"`
+			OperationID   string `json:"operation_id"`
+			Image         string `json:"image"`
+			Repository    string `json:"repository"`
+			Username      string `json:"username"`
+			Password      string `json:"password"`
+			RegistryToken string `json:"registry_token,omitempty"`
 		}
 		dec := json.NewDecoder(bytes.NewReader(raw))
 		dec.DisallowUnknownFields()
@@ -354,7 +357,7 @@ func (m *manager) registerReleaseRoutes(mux *http.ServeMux, ctx context.Context)
 			return
 		}
 		op, err := m.startRelease(ctx, cmd.OperationID, cmd.Image, registryPullCredential{
-			Repository: cmd.Repository, Username: cmd.Username, Password: cmd.Password,
+			Repository: cmd.Repository, Username: cmd.Username, Password: cmd.Password, RegistryToken: cmd.RegistryToken,
 		})
 		if err != nil {
 			http.Error(w, "release conflict or private state unavailable", 409)

@@ -3,7 +3,8 @@ import { runningXrayGeneration, type XrayInstallReceipt, type XrayInstallScope }
 import { confirmableXrayInstall, confirmXrayAck, finishedXrayInstall, isXrayInstallPending, sameXrayOperation, selectionAck,
   type XrayInstallChoice, type XrayVersionRead,
 } from './xray-install-evidence'
-import type { CoreInstallStatus } from './core-versions'
+
+type CoreInstallStatus = 'unknown' | 'failed'
 
 export type XrayInstallIntent = {
   scope: XrayInstallScope; choice: XrayInstallChoice; signal: AbortSignal; permits: () => boolean

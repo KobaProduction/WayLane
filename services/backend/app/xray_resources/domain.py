@@ -30,7 +30,7 @@ def refresh_generation(candidate: RefreshCandidate | None) -> int | None:
     # Do not let a background refresh replace an explicit operation in flight.
     if candidate is None or not candidate.has_configuration:
         return None
-    if candidate.runtime_status == "stopped" or candidate.action == "stop":
+    if candidate.runtime_status in {"stopped", "disabled"} or candidate.action == "stop":
         return None
     if candidate.runtime_status == "pending" and candidate.action in {"deploy", "update", "restart"}:
         return None
@@ -63,7 +63,7 @@ def checked_mutable(current: Snapshot | None, expected: int) -> Snapshot:
         raise Conflict("Xray must be configured first")
     if current.generation != expected or current.status == "pending":
         raise Conflict("Xray state is stale or a change is pending")
-    if current.status == "stopped":
+    if current.status in {"stopped", "disabled"}:
         raise Conflict("Xray is stopped; explicitly start it before applying resources")
     return current
 
@@ -73,7 +73,7 @@ def checked_users(current: Snapshot | None, expected: int) -> Snapshot:
         raise Conflict("Xray must be deployed before synchronizing users")
     if current.generation != expected:
         raise Conflict("Stale Xray generation; reload status")
-    if current.status == "pending":
+    if current.status in {"disabled", "pending"}:
         raise Conflict("Previous Xray operation still pending")
     return current
 

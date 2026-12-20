@@ -13,9 +13,9 @@ from app.blazecore_apply.domain import RevisionKey
 from app.blazecore_profile.domain import PROFILE_ERRORS
 
 
-def _checked(db):
+def _checked(db, operation=None):
     return CheckedApply(SQLPlans(db), BackendProfiles(db), clock=lambda: int(time.time()),
-                        new_operation=lambda: str(uuid4()), allowed_errors=PROFILE_ERRORS)
+                        new_operation=lambda: operation or str(uuid4()), allowed_errors=PROFILE_ERRORS)
 
 
 async def previous_profile(db, node, config_id, generation, revision):
@@ -33,8 +33,8 @@ async def assign(db, node, config_id, generation, profile_revision, config_revis
                               operation)
 
 
-async def prepare(db, key: RevisionKey, rollback_revision: int | None = None):
-    return await _checked(db).prepare(key, rollback_revision)
+async def prepare(db, key: RevisionKey, rollback_revision: int | None = None, *, operation=None):
+    return await _checked(db, operation).prepare(key, rollback_revision)
 
 
 async def lookup(db, config_id, operation):

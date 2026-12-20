@@ -1,5 +1,5 @@
 import type { NodeRegistration } from '@/entities/node'
-import type { serverAction } from './server-selection'
+import { compatibleConfiguration, type serverAction } from './server-selection'
 import type { ConfigurationOption } from '@/entities/core-config'
 import { applySavedNodeXrayCore } from '@/features/manage-node-xray'
 import { $fetch } from '@/shared/api/http'
@@ -26,8 +26,8 @@ async function applyXray(node: NodeRegistration, option: ConfigurationOption, ge
 export async function submitServerAction(node: NodeRegistration, step: ReturnType<typeof serverAction>, option: ConfigurationOption) {
   const base = '/api/node-registry/nodes/' + encodeURIComponent(node.node_uuid)
   const generation = step.row?.generation ?? 0
-  if (step.action !== 'apply') throw new Error('Awaiting confirmation')
-  if (option.engine === 'xray' || option.portable) {
+  if (step.action !== 'apply' || !compatibleConfiguration(step.row.engine, option)) throw new Error('Invalid assignment')
+  if (step.row.engine === 'xray') {
     await applyXray(node, option, generation)
   } else {
     return preview(node, base + '/blazecore', generation, option)

@@ -69,8 +69,9 @@ from app.core_configs_catalog.adapters.scoped_grants import (
     scoped_grants,
     scoped_request,
 )
-from app.core_runtime.adapters import node_commands as core_commands
+from app.core_runtime.adapters import node_commands as core_commands, switching
 from app.db.base import SessionLocal
+from app.db.core_occupancy import power_in_flight, switching as switch_pending
 from app.db.models import (
     node_agent_blazecore_desired,
     node_agent_blazecore_profiles,
@@ -82,10 +83,12 @@ from app.db.node_machine_metrics import stored_machine_metrics
 from app.db.tls import tls_presets
 from app.models.blazecore_profile import BlazeProfileResult
 from app.models.node_telemetry import Heartbeat
+from app.nats.node_presence import core_progress, registration_changed
 from app.node_core_results.adapters import SQLResultStore
 from app.node_core_results.application import accept_result
 from app.node_core_results.domain import CoreResult, VerifiedBlazeRelease
 from app.node_enrollment.domain import active_capabilities, classic_hostname_adoption
+from app.node_oci_settings.adapters.ghcr import AGENT_PULL_CAPABILITY, PULL_CAPABILITY, pull_grant
 from app.node_subscription_sync.domain import MANUAL_SYNC_ACTION, MANUAL_SYNC_CAPABILITY
 from app.observability.operations import emit
 from app.xray_admission_projection.adapters import MAX_MANAGED_INBOUNDS, managed_inbound_tags
@@ -210,6 +213,14 @@ def _xray_pin_payload(xray) -> dict[str, str]:
     return {"image_pin": pin} if pin else {}
 
 
+SERVER_CAPABILITIES = [
+    BLAZE_ACCESS_CAPABILITY, BLAZE_PROFILE_CAPABILITY, OFFICIAL_IMAGE_CAPABILITY, TAGGED_CAPABILITY,
+    core_commands.CAPABILITY, core_commands.PROGRESS, core_commands.POWER, core_commands.PREPARE,
+    core_commands.PREPARE_CONFIG, PULL_CAPABILITY, AGENT_PULL_CAPABILITY, BLAZE_NATIVE_CAPABILITY,
+    BLAZE_DOCUMENT_CAPABILITY, BLAZE_SWAP_CAPABILITY, XRAY_INSTALL_CAPABILITY, XRAY_INSTALL_OBSERVE,
+]
+
+
 class AgentBinarySession:
     def __init__(
         self, node_uuid: str, secret: str, *, xray_exchange: Callable[..., AgentExchange] | None = None,
@@ -229,12 +240,17 @@ class AgentBinarySession:
         self._reset_blaze_delivery()
         self._last_sent_operation_generation = 0
         self._last_sent_operation_at = 0.0
+        self._grant_retry_after = 0.0
         self._session_capabilities: set[str] = set()
+        self._observe_power_at = 0.0
         self._last_seen_ids: set[str] = set()
         self.outgoing: asyncio.Queue[pb.Envelope | None] = asyncio.Queue(maxsize=8)
         self.stopped = asyncio.Event()
+        self._switch_active = False
+        self._receipt_ready = asyncio.Event()
 
     def _reset_xray_delivery(self) -> None:
+        self._checked_install = False
         self._report_xray_state = True
         self._last_xray_state = None
         self._last_sent_generation = 0
@@ -268,11 +284,16 @@ class AgentBinarySession:
             return
         handler = self._handler(message.kind)
         await handler(message)
+        if self._switch_active and message.kind in {
+            "core_command_result", "result", "blazecore_plan_result", "blazecore_config_result",
+        }:
+            self._receipt_ready.set()
 
     def _handler(self, kind: str) -> Callable[[pb.Envelope], Awaitable[None]]:
         handlers = {
             "telemetry": self._receive_telemetry,
             "core_command_result": self._core_command_result,
+            "core_progress": self._core_progress,
             "blazecore_plan_result": self._receive_blazecore_plan_result,
             "blazecore_config_result": self._receive_blazecore_config_result,
             "blazecore_access": self._receive_blazecore_access,
@@ -312,11 +333,7 @@ class AgentBinarySession:
             new_message(
                 "hello_ack", self.node_uuid, payload={
                     "transport_protocol": "protobuf-v1", "binary_only": True,
-                    "server_capabilities": [BLAZE_ACCESS_CAPABILITY, BLAZE_PROFILE_CAPABILITY,
-                                            OFFICIAL_IMAGE_CAPABILITY, TAGGED_CAPABILITY, core_commands.CAPABILITY,
-                                            BLAZE_NATIVE_CAPABILITY, BLAZE_DOCUMENT_CAPABILITY,
-                                            BLAZE_SWAP_CAPABILITY,
-                                            XRAY_INSTALL_CAPABILITY, XRAY_INSTALL_OBSERVE],
+                    "server_capabilities": SERVER_CAPABILITIES,
                 }
             )
         )
@@ -333,6 +350,7 @@ class AgentBinarySession:
                 .values(**changes)
             )
             await db.commit()
+        await registration_changed(self.node_uuid)
         emit("node.heartbeat", node_uuid=self.node_uuid,
              stats_readonly="xray.stats.readonly" in self._session_capabilities,
              xray_supported="xray.protobuf.binary" in self._session_capabilities)
@@ -551,6 +569,7 @@ class AgentBinarySession:
                 await self._send_result_ack(message, core, "stale")
                 return
         await self._send_result_ack(message, core, "accepted")
+        await core_progress(self.node_uuid, core, message.generation, "changed")
 
     def _matches_official_blaze_result(self, message: pb.Envelope) -> bool:
         if message.core_id != BLAZE_CORE_ID or message.status != "running":
@@ -913,34 +932,124 @@ class AgentBinarySession:
         await check_agent(self.node_uuid, self._secret)
         return True
 
+    async def _core_progress(self, message):
+        if core_commands.PROGRESS not in self._session_capabilities:
+            return
+        engine = {CORE_ID: "xray", BLAZE_CORE_ID: "blazecore"}.get(message.core_id)
+        if engine and message.status in ("stopping", "pulling", "verifying", "starting", "checking", "restarting", "checking_state"):
+            await core_progress(self.node_uuid, engine, message.generation, message.status)
+
     async def _core_command_result(self, message):
         if core_commands.CAPABILITY not in self._session_capabilities:
             raise ValueError("Core commands not negotiated")
+        if message.operation in {"disable", "enable"} and core_commands.POWER not in self._session_capabilities:
+            raise ValueError("Core power not negotiated")
         payload = MessageToDict(message.payload, preserving_proto_field_name=True)
         async with SessionLocal() as db:
-            await core_commands.receive_result(db, self.node_uuid, message, payload)
+            if await core_commands.receive_result(db, self.node_uuid, message, payload) == "observe":
+                self._observe_power_at = time.monotonic() + 15
+
+    async def _prepare_grant(self, db, row, request) -> bool:
+        if row["operation"] != "prepare":
+            return True
+        if core_commands.PREPARE not in self._session_capabilities:
+            return False
+        if not await switching.add_candidate(db, self.node_uuid, row, request):
+            return False
+        if row["engine"] != "blazecore":
+            return True
+        try:
+            grant = await pull_grant(db, request["image"])
+        except ValueError:
+            return False
+        if grant and PULL_CAPABILITY not in self._session_capabilities:
+            return False
+        request.update(grant)
+        return True
+
+    async def _observe_pending_install(self, db):
+        if not self._checked_install and core_commands.PROGRESS in self._session_capabilities:
+            self._checked_install = True
+            if core_commands.PREPARE_CONFIG in self._session_capabilities:
+                await core_commands.resume_switch_reset(db, self.node_uuid)
+            pending = await core_commands.unconfirmed_install(db, self.node_uuid)
+            if pending:
+                await self.outgoing.put(new_message(
+                    "core_command", self.node_uuid, core_id=CORE_ID, operation="observe_install",
+                    generation=pending["generation"], payload={"operation_id": pending["operation_id"],
+                                                              "request": pending["request"]},
+                ))
+
+    async def _observe_pending_power(self, db):
+        if time.monotonic() < self._observe_power_at or core_commands.POWER not in self._session_capabilities:
+            return
+        self._observe_power_at = float("inf")
+        async for row in core_commands.unconfirmed_power(db, self.node_uuid):
+            await self.outgoing.put(new_message(
+                "core_command", self.node_uuid, core_id=row["engine"] + "/default",
+                generation=row["generation"], operation="observe_" + row["operation"],
+                payload={"operation_id": row["operation_id"], "request": row["request"]},
+            ))
+
+    async def _prepare_power(self, db, row, request) -> bool:
+        if row["operation"] not in {"disable", "enable"}:
+            return True
+        if core_commands.POWER not in self._session_capabilities:
+            return False
+        if row["engine"] != "xray" or row["operation"] != "enable":
+            return True
+        fields = node_agent_xray_desired.c
+        query = select(node_agent_xray_desired).where(
+            fields.node_uuid == self.node_uuid, fields.generation == row["generation"],
+            fields.applied_generation == row["generation"], fields.runtime_status == "disabled",
+        )
+        current = (await db.execute(query)).mappings().one_or_none()
+        if current is None:
+            return False
+        try:
+            request.update(await self._subscription_projection(db, current, self._xray_exchange(db), "enable"))
+        except (ValueError, SQLAlchemyError):
+            await db.rollback()
+            return False
+        return True
 
     async def _push_core_commands(self, db):
         if core_commands.CAPABILITY not in self._session_capabilities:
             return
+        await self._observe_pending_install(db)
+        await self._observe_pending_power(db)
         for row in await core_commands.claim(db, self.node_uuid):
             request = dict(row["request"])
+            request.pop("review", None)
+            if not await self._prepare_power(db, row, request) or not await self._prepare_grant(db, row, request):
+                await core_commands.fail_preparation(db, row)
+                continue
             await self.outgoing.put(new_message(
                 "core_command", self.node_uuid, core_id=row["engine"] + "/default",
                 generation=row["generation"], operation=row["operation"],
                 payload={"operation_id": row["operation_id"], "request": request},
             ))
 
-    async def push_desired(self) -> None:
-        if not self._started:
-            return
-        await check_agent(self.node_uuid, self._secret)
+    async def _push_blaze_reconciliation(self):
         try:
             await self._push_blaze_profile()
             await self._push_blaze_access()
         except SQLAlchemyError as exc:
             self._blaze_report = None
             logger.warning("BlazeCore lease reconciliation unavailable (%s)", type(exc).__name__)
+
+    async def push_desired(self) -> None:
+        if not self._started:
+            return
+        await check_agent(self.node_uuid, self._secret)
+        async with SessionLocal() as db:
+            if core_commands.PREPARE in self._session_capabilities:
+                self._switch_active = await switching.advance(db, self.node_uuid)
+            elif await switch_pending(db, self.node_uuid):
+                # A downgraded session can update the Node but cannot resume a switch.
+                await self._push_node_operation(db)
+                return
+        await self._push_blaze_reconciliation()
         async with SessionLocal() as db:
             node_capabilities = (await db.execute(select(
                 node_agent_registrations.c.capabilities,
@@ -1011,8 +1120,10 @@ class AgentBinarySession:
             return await XrayReleaseInstall(store, now).dispatch(op)
 
     async def _push_xray(self, db) -> None:
+        fields = node_agent_xray_desired.c
+        busy = power_in_flight("xray", fields.node_uuid, fields.generation)
         xray = (
-            (await db.execute(select(node_agent_xray_desired).where(
+            (await db.execute(select(node_agent_xray_desired, busy.label("changing_power")).where(
                 node_agent_xray_desired.c.node_uuid == self.node_uuid
             ))).mappings().one_or_none()
         )
@@ -1034,7 +1145,9 @@ class AgentBinarySession:
     def _may_publish_xray(self, xray, generation: int) -> bool:
         if xray is None or generation <= self._last_sent_generation or xray.get("release_install_operation_id"):
             return False
-        if xray["action"] in {"install", "reset"}:
+        if xray["action"] in {"install", "reset"} or xray["runtime_status"] == "disabled":
+            return False
+        if xray.get("changing_power") or xray.get("last_error") == "switch_timeout":
             return False
         if xray.get("release_install_image") and XRAY_INSTALL_CAPABILITY not in self._session_capabilities:
             return False
@@ -1059,20 +1172,23 @@ class AgentBinarySession:
         }
 
     async def _prepare_manual_xray_desired(self, db, xray, exchange: AgentExchange) -> dict:
-        from app.xray_resources.adapters import materialize_node_xray_config
-
-        tags = sorted(await managed_inbound_tags(db, self.node_uuid))
-        if not 1 <= len(tags) <= MAX_MANAGED_INBOUNDS or not all(tag.strip() for tag in tags):
-            raise ValueError("Managed Xray subscription sync has no valid inbound scope")
         applied = xray["applied_generation"]
         if applied <= 0 or xray["generation"] != applied + 1:
             raise ValueError("Managed Xray subscription sync has no exact running baseline")
+        return await self._subscription_projection(db, xray, exchange, MANUAL_SYNC_ACTION)
+
+    async def _subscription_projection(self, db, xray, exchange: AgentExchange, action: str) -> dict:
+        from app.xray_resources.adapters import materialize_node_xray_config
+
+        tags = sorted(await managed_inbound_tags(db, self.node_uuid))
+        if (not tags and action != "enable") or len(tags) > MAX_MANAGED_INBOUNDS or not all(tag.strip() for tag in tags):
+            raise ValueError("Managed Xray subscription sync has no valid inbound scope")
         config = await materialize_node_xray_config(db, self.node_uuid, xray, managed_tags=tags)
         if config is None:
             raise ValueError("Managed Xray subscription sync has no configuration")
         return {
-            "configured": True, "generation": xray["generation"], "applied_generation": applied,
-            "action": MANUAL_SYNC_ACTION, "image_version": xray["image_version"], "region": xray["region"] or "",
+            "configured": True, "generation": xray["generation"], "applied_generation": xray["applied_generation"],
+            "action": action, "image_version": xray["image_version"], "region": xray["region"] or "",
             "config": config, "tls_certificates": await exchange.certificates(self.node_uuid),
             "managed_inbound_tags": tags,
             **_xray_pin_payload(xray),
@@ -1164,7 +1280,7 @@ class AgentBinarySession:
         operation = (await db.execute(select(node_agent_operations).where(
             node_agent_operations.c.node_uuid == self.node_uuid
         ))).mappings().one_or_none()
-        if not self._should_publish_operation(operation):
+        if not self._should_publish_operation(operation) or time.monotonic() < self._grant_retry_after:
             return
         try:
             credential = (
@@ -1172,8 +1288,10 @@ class AgentBinarySession:
                 if operation["action"] == "update" else {}
             )
         except ValueError:
-            return  # A formerly approved repository can no longer be delivered.
-        await self._send_node_operation(operation, credential)
+            self._grant_retry_after = time.monotonic() + 30
+            return
+        if "registry_token" not in credential or AGENT_PULL_CAPABILITY in self._session_capabilities:
+            await self._send_node_operation(operation, credential)
 
     async def _send_node_operation(self, operation, credential) -> None:
         await self.outgoing.put(new_message(
@@ -1215,8 +1333,12 @@ class AgentBinarySession:
         if BLAZE_CAPABILITY not in node_capabilities or BLAZE_CAPABILITY not in self._session_capabilities:
             return
         table = node_agent_blazecore_desired
-        desired = (await db.execute(select(table).where(table.c.node_uuid == self.node_uuid))).mappings().one_or_none()
-        if not desired or desired["generation"] <= self._last_sent_blaze_generation:
+        query = select(table).where(table.c.node_uuid == self.node_uuid,
+                                    ~power_in_flight("blazecore", table.c.node_uuid, table.c.generation))
+        desired = (await db.execute(query)).mappings().one_or_none()
+        if not desired or desired["runtime_status"] == "disabled" or desired["generation"] <= self._last_sent_blaze_generation:
+            return
+        if desired.get("last_error") == "switch_timeout":
             return
         if desired["image"] is None and decode_archive_config(desired["config"]) is not None:
             self._recognize_archive_slot(int(desired["generation"]))
@@ -1230,11 +1352,30 @@ class AgentBinarySession:
             self._last_sent_blaze_generation = generation
             self._archive_blaze_generation = generation
 
+    async def _authorize_blaze_pull(self, db, desired, payload) -> bool:
+        if desired["applied_generation"] == desired["generation"]:
+            return True
+        if core_commands.PREPARE in self._session_capabilities and await core_commands.prepared_blaze(db, self.node_uuid, payload):
+            return True
+        if time.monotonic() < self._grant_retry_after:
+            return False
+        try:
+            grant = await pull_grant(db, payload["image"])
+        except ValueError:
+            self._grant_retry_after = time.monotonic() + 30
+            return False
+        if grant and PULL_CAPABILITY not in self._session_capabilities:
+            return False
+        payload.update(grant)
+        return True
+
     async def _publish_blaze_desired(self, db, table, desired) -> None:
         generation = int(desired["generation"])
         payload = self._blaze_desired_payload(desired)
         if payload is not None:
             if "version" in payload:
+                if not await self._authorize_blaze_pull(db, desired, payload):
+                    return
                 self._last_sent_official_blaze = (generation, payload["image"], payload["version"])
             await self.outgoing.put(new_message(
                 "desired", self.node_uuid, core_id=BLAZE_CORE_ID,
@@ -1252,18 +1393,19 @@ class AgentBinarySession:
 
     async def publisher(self) -> None:
         """Send desired changes and bounded protobuf heartbeats (no text ping)."""
-        elapsed = 0
+        next_ping = time.monotonic() + 12
         try:
             while not self.stopped.is_set():
+                self._receipt_ready.clear()
                 if self._started:
                     await self.push_desired()
-                    if elapsed >= 12 and not self.outgoing.full():
+                    if time.monotonic() >= next_ping and not self.outgoing.full():
                         await self.outgoing.put(new_message("ping", self.node_uuid))
-                        elapsed = 0
+                        next_ping = time.monotonic() + 12
                 try:
-                    await asyncio.wait_for(self.stopped.wait(), timeout=4)
+                    await asyncio.wait_for(self._receipt_ready.wait(), timeout=4)
                 except TimeoutError:
-                    elapsed += 4
+                    continue
         except (HTTPException, ValueError):
             self.stopped.set()
         except Exception as exc:
@@ -1285,3 +1427,4 @@ class AgentBinarySession:
 
     async def close(self) -> None:
         self.stopped.set()
+        self._receipt_ready.set()

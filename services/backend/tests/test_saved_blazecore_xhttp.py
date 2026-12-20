@@ -10,13 +10,27 @@ from pydantic import ValidationError
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.blazecore_native_gate.adapters.document import BlazeNativeEditorInput, decode_native_entries
+from app.blazecore_native_gate.adapters.document import (
+    BlazeDocumentEditorInput,
+    BlazeNativeEditorInput,
+    decode_native_entries,
+)
 from app.blazecore_xhttp.adapters import XHTTPPublication, encode_xhttp_publications
 from app.core_configs_catalog.adapters import editor as application, inbound_queries, repository
-from app.core_configs_catalog.domain import editable_managed_xhttp, managed_xhttp_entry, public_managed_xhttp
+from app.core_configs_catalog.domain import (
+    editable_managed_xhttp,
+    managed_xhttp_entry,
+    public_managed_xhttp,
+    update_managed_xhttp_entry,
+)
 from app.db.base import Base
 from app.db.models import blazecore_saved_configs, node_agent_blazecore_profiles
-from app.routers.saved_core_configs import NewManagedXhttpInput, UpdateManagedXhttpInput
+from app.routers.saved_core_configs import (
+    EditorXhttpCreate,
+    EditorXhttpUpdate,
+    NewManagedXhttpInput,
+    UpdateManagedXhttpInput,
+)
 from app.tls_material.adapters.vault import encrypt_private_key
 
 
@@ -45,6 +59,36 @@ def test_managed_xhttp_is_private_and_validates_node_contract():
     with pytest.raises(ValidationError):
         UpdateManagedXhttpInput(expected_revision=1, bind_host="127.0.0.1",
                                 port=29351, path="/up", arbitrary=True)
+
+
+@pytest.mark.parametrize("name", ["_edge", "Москва", "x" * 65, "x" * 128])
+def test_existing_xhttp_names_survive_assignment_edit_and_restore(name):
+    listener = managed_xhttp_entry("edge", "127.0.0.1", 29351, "/up")
+    listener["name"] = name
+    revision = {"expected_generation": 3, "expected_revision": 1}
+    original = BlazeDocumentEditorInput(**revision, entries=[listener])
+    edit = EditorXhttpUpdate(operation="xhttp_update", name=name, bind_host="127.0.0.1", port=29351, path="/new")
+    updated = update_managed_xhttp_entry(original.entries, **edit.model_dump(exclude={"operation"}))
+    assert BlazeDocumentEditorInput(**revision, entries=updated).entries[0]["name"] == name
+    assert BlazeDocumentEditorInput(**revision, entries=original.entries).entries[0] == listener
+
+
+@pytest.mark.parametrize("model,extra", [(NewManagedXhttpInput, {"expected_revision": 1}),
+                                         (EditorXhttpCreate, {"operation": "xhttp_create"})])
+def test_new_xhttp_tags_share_a_portable_contract(model, extra):
+    kwargs = dict(bind_host="127.0.0.1", port=29351, path="/up", **extra)
+    schema = model.model_json_schema()["properties"]["name"]
+    assert schema["minLength"] == 1 and schema["maxLength"] == 64
+    assert schema["pattern"] == r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+    assert schema["not"]["pattern"] == "^(waylane-|wl-inline-)"
+    for name in ("_edge", "Москва", "x" * 65, "waylane-test", "wl-inline-test", "bad/name"):
+        with pytest.raises(ValidationError):
+            model(name=name, **kwargs)
+        with pytest.raises(ValueError):
+            managed_xhttp_entry(name, "127.0.0.1", 29351, "/up")
+    for name in ("a", "1a-._", "x" * 64):
+        assert model(name=name, **kwargs).name == name
+        assert managed_xhttp_entry(name, "127.0.0.1", 29351, "/up")["name"] == name
 
 
 def test_saved_xhttp_projections_keep_private_decryption_hidden():

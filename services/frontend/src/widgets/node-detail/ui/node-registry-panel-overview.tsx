@@ -1,263 +1,226 @@
-import { nodeAddresses, releaseLabel } from '@/entities/node'
-import type { ReactNode } from 'react'
+import { PowerStatus } from '@/features/manage-server-runtime'
+import { SectionLinks } from '@/shared/ui/section-links'
+import { useState, type ReactNode } from 'react'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/shared/ui/tooltip'
 import type { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
-import { NODE_PRIMARY_TABS, primaryNodeTab, observedWssPresence, nodeSupportsCore, type NodeRegistration, type NodeWssObservation } from '@/entities/node'
-import { NodeControlEvents } from '@/entities/node-event'
-import { Table, TableBody, TableCell, TableRow } from '@/shared/ui/table'
+import { NODE_CORES, nodeAddresses, type ServerAssignment, observedWssPresence, type NodeRegistration, type NodeWssObservation } from '@/entities/node'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent } from '@/shared/ui/card'
 import { cn } from '@/shared/lib/utils'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/shared/ui/collapsible'
-import { ChevronDown } from 'lucide-react'
+import { Activity, Globe2, LayoutDashboard, Logs, Network, Pencil, RefreshCw, Unplug, PowerOff, TriangleAlert } from 'lucide-react'
 import { Input } from '@/shared/ui/input'
 import { Badge } from '@/shared/ui/badge'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/shared/ui/alert-dialog'
-import type { NodeRegistryAccess, NodeRenaming, NodeRegistrationActions, RegistryPanelTab, RegistryReturnStatus } from './node-registry-panel-state'
-import { isRegistryXrayTab } from './node-registry-panel-state'
+import type { NodeRenaming, NodeRegistrationActions, RegistryPanelTab, RegistryReturnStatus } from './node-registry-panel-state'
 
 export type RegistryTranslate = ReturnType<typeof useTranslation>['t']
 type Observation = { wssCheckedAt: number | null; observations: NodeWssObservation[] | null }
 
-type RegistryHeaderProps = {
+type RegistryHeaderProps = Observation & {
   currentNode?: NodeRegistration
+  active?: ServerAssignment
   returnUrl: string
   t: RegistryTranslate
   detailTab: RegistryPanelTab
   returnStatus: RegistryReturnStatus
   loading: boolean
-  canManageRegistration: boolean
+  renaming?: NodeRenaming
+  canReadEvents: boolean
+  canReadCoreLogs: boolean
   refresh: () => Promise<void>
 }
 
-function nodeTabPath(tab: RegistryPanelTab, returnStatus: RegistryReturnStatus, core?: 'xray' | 'blazecore') {
+function nodeTabPath(tab: RegistryPanelTab, returnStatus: RegistryReturnStatus) {
   const params = new URLSearchParams({ tab })
   if (returnStatus !== 'all') params.set('returnStatus', returnStatus)
-  if (core) params.set('core', core)
   return '?' + params.toString()
 }
 
-function NodeNavigationLink({ to, current, children }: { to: string; current: boolean; children: ReactNode }) {
-  return <Button asChild variant="ghost" size="sm" className={cn(
-    'h-9 shrink-0 rounded-none border-b-2 border-transparent px-3 font-medium text-muted-foreground',
-    current && 'border-primary text-foreground',
-  )}>
-    <Link to={to} aria-current={current ? 'page' : undefined}>{children}</Link>
-  </Button>
+function NodeTabs({ detailTab, returnStatus, t, canReadCoreLogs, canReadEvents }: RegistryHeaderProps) {
+  const stream = detailTab === 'core-logs'
+  const events = detailTab === 'events'
+  return <SectionLinks label={t('nodes.details.tabsTitle')} items={[
+    { to: nodeTabPath('overview', returnStatus), label: t('nodes.details.tabs.overview'), icon: LayoutDashboard, active: !stream && !events, visible: true },
+    { to: nodeTabPath('core-logs', returnStatus), label: t('runtime.logs'), icon: Logs, active: stream, visible: canReadCoreLogs },
+    { to: nodeTabPath('events', returnStatus), label: t('runtime.history'), icon: Activity, active: events, visible: canReadEvents },
+  ]} />
 }
 
-export function NodeRegistryHeader({ currentNode, returnUrl, t, detailTab, returnStatus, loading, canManageRegistration, refresh }: RegistryHeaderProps) {
-  return (
-    <header className="space-y-3 pb-3">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <Button asChild size="sm" variant="link" className="h-auto p-0">
-            <Link to={returnUrl}>{t('nodes.details.back')}</Link>
-          </Button>
-          <h1 className="break-words text-xl font-semibold tracking-tight sm:text-2xl">{currentNode?.display_name ?? t('nodes.details.title')}</h1>
+function ConnectionStatus({ currentNode, wssCheckedAt, observations, t }: RegistryHeaderProps) {
+  if (!currentNode) return null
+  if (currentNode.status !== 'approved') return <Badge variant={currentNode.status === 'pending' ? 'yellow' : 'red'}>
+    {t('serverInfo.' + currentNode.status)}
+  </Badge>
+  const connection = observedWssPresence(currentNode.node_uuid, wssCheckedAt, observations)
+  return <span role="status" className={cn('inline-flex items-center gap-1.5 whitespace-nowrap px-3 text-xs font-medium', {
+    recent: 'text-emerald-700 dark:text-emerald-400',
+    stale: 'text-destructive', unknown: 'text-muted-foreground',
+  }[connection])}>
+    <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
+    {t('nodes.workspace.connection.' + connection)}
+  </span>
+}
+
+function NodeRefresh({ refresh, loading, t }: RegistryHeaderProps) {
+  const [busy, setBusy] = useState(false)
+  const label = t('nodes.workspace.refresh')
+  async function reload() {
+    setBusy(true)
+    try { await refresh() } finally { setBusy(false) }
+  }
+  return <TooltipProvider delayDuration={250}>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button type="button" variant="ghost" size="icon" className="size-8 rounded-md text-muted-foreground hover:text-foreground" aria-label={label}
+          aria-busy={busy} onClick={() => void reload()} disabled={loading || busy}>
+          <RefreshCw className={cn('size-4', busy && 'motion-safe:animate-spin')} />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{label}</TooltipContent>
+    </Tooltip>
+  </TooltipProvider>
+}
+
+function RunningCore({ row, t }: { row: ServerAssignment; t: RegistryTranslate }) {
+  const name = NODE_CORES.find(core => core.id === row.engine)?.name
+  const disabled = row.runtime_status === 'disabled'
+  const state = t(disabled ? 'power.disabled' : 'runtime.running')
+  return <TooltipProvider delayDuration={250}>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span tabIndex={0} className="inline-flex items-center gap-1.5 whitespace-nowrap px-2 text-sm sm:px-3">
+          {disabled ? <PowerOff aria-hidden="true" className="size-4 text-muted-foreground" />
+            : <Activity aria-hidden="true" className="size-4 text-emerald-600 dark:text-emerald-400" />}
+          <span className={cn('inline-flex items-center gap-x-1.5', disabled && 'max-sm:grid max-sm:grid-cols-[auto_auto]')}>
+            <span className="font-medium">{name}</span>
+            <span className="tabular-nums text-muted-foreground" dir="ltr">{row.core_version}</span>
+            <span className={disabled ? 'text-xs text-muted-foreground max-sm:col-span-2' : 'sr-only'}>{state}</span>
+          </span>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{name} · {state}</TooltipContent>
+    </Tooltip>
+  </TooltipProvider>
+}
+
+export function NodeRegistryHeader(props: RegistryHeaderProps) {
+  const { currentNode, returnUrl, t, detailTab, renaming } = props
+  const overview = detailTab !== 'core-logs' && detailTab !== 'events'
+  return <header className="mb-4 space-y-2">
+    <Link className="text-sm text-primary hover:underline" to={returnUrl}>{t('nodes.details.back')}</Link>
+    <div className="flex flex-wrap items-center gap-2">
+      {overview && currentNode && renaming ? <NodeNameSettings node={currentNode} t={t} renaming={renaming} />
+        : <h1 className="me-auto break-words text-xl font-semibold">{currentNode?.display_name ?? t('nodes.details.title')}</h1>}
+      <div className="ms-auto flex max-w-full flex-wrap items-center justify-between gap-y-1 rounded-xl border bg-muted/30 p-1 max-sm:min-h-12 max-sm:w-full">
+        {props.active && <RunningCore row={props.active} t={t} />}
+        <div className={cn('flex items-center', props.active && 'sm:border-s')}>
+          <ConnectionStatus {...props} />
+          {overview && <div className="border-s ps-1"><NodeRefresh {...props} /></div>}
         </div>
-        <Button type="button" variant="outline" size="sm" onClick={() => void refresh()} disabled={loading}>
-          {t('nodes.workspace.refresh')}
-        </Button>
       </div>
-      {currentNode && <nav aria-label={t('nodes.details.tabsTitle')} className="flex min-w-0 gap-1 overflow-x-auto border-b">
-        {NODE_PRIMARY_TABS.filter(tab => tab !== 'operations' || currentNode.status === 'approved' || canManageRegistration).map(tab => {
-          const destination = tab === 'operations' && currentNode.status === 'approved' ? 'cores' : tab
-          return <NodeNavigationLink key={tab} to={nodeTabPath(destination, returnStatus)} current={primaryNodeTab(detailTab) === tab}>
-            {tab === 'operations' ? t('nodes.workspace.settings') : t('nodes.details.tabs.' + tab)}
-          </NodeNavigationLink>
-        })}
-      </nav>}
-    </header>
-  )
-}
-
-type RegistryOverviewProps = Observation & {
-  node: NodeRegistration
-  canApprove: boolean
-  t: RegistryTranslate
-  renaming: NodeRenaming
-}
-
-export function NodeRegistryOverview({ node, canApprove, t, renaming, observations, wssCheckedAt }: RegistryOverviewProps) {
-  const { nameEditors, renameBusy, setNameEditor, clearNameEditor, renameNode } = renaming
-  const connection = observedWssPresence(node.node_uuid, wssCheckedAt, observations)
-  return (
-    <>
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <Badge variant={connection === 'recent' ? 'green' : 'outline'}>
-          {t('nodes.workspace.connectionLabel')}: {t('nodes.workspace.connection.' + connection)}
-        </Badge>
-        {node.status !== 'approved' && <Badge variant={node.status === 'pending' ? 'yellow' : 'red'}>
-          {t('serverInfo.' + node.status)}
-        </Badge>}
-        {wssCheckedAt !== null && <span className="text-xs text-muted-foreground">{t('nodes.workspace.checkedAt')}: {new Date(wssCheckedAt).toLocaleTimeString()}</span>}
-      </div>
-      {canApprove && !(node.node_uuid in nameEditors) && <Button size="sm" variant="outline"
-        onClick={() => setNameEditor(node.node_uuid, node.display_name)}>{t('nodes.registryOverview.rename')}</Button>}
     </div>
-    {canApprove && node.node_uuid in nameEditors && (
-      <div className="flex flex-wrap gap-2">
-        <Input aria-label={t('nodes.details.nodeName')} value={nameEditors[node.node_uuid]}
-          maxLength={128} className="max-w-xs"
-          onChange={event => setNameEditor(node.node_uuid, event.target.value)} />
-        <Button size="sm" disabled={renameBusy !== null}
-          onClick={() => void renameNode(node.node_uuid)}>{t('nodes.details.saveName')}</Button>
-        <Button size="sm" variant="outline" disabled={renameBusy !== null}
-          onClick={() => clearNameEditor(node.node_uuid)}>
-          {t('nodes.blazecore.cancel')}
-        </Button>
-      </div>
-    )}
-
-    <section aria-label={t('nodes.workspace.serverInfo')}>
-      <Card>
-        <CardContent className="p-4">
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-3 lg:grid-cols-5">
-            {[
-              [t('serverInfo.external'), nodeAddresses(node).external.join(' · ') || '—'],
-              [t('serverInfo.internal'), nodeAddresses(node).internal.join(' · ') || '—'],
-              [t('nodes.workspace.cpu'), node.machine_metrics?.cpu_logical_count ?? '—'],
-              [t('nodes.workspace.memory'), node.machine_metrics ? (node.machine_metrics.memory_total_bytes / 1024 ** 3).toFixed(1) + ' GiB' : '—'],
-              [t('nodes.workspace.load'), node.machine_metrics?.load_1.toFixed(2) ?? '—'],
-            ].map(([label, value]) => <div key={label} className="min-w-0">
-              <dt className="text-xs text-muted-foreground">{label}</dt>
-              <dd className="mt-1 break-all text-sm font-medium tabular-nums">{value}</dd>
-            </div>)}
-          </dl>
-        </CardContent>
-      </Card>
-    </section>
-    </>
-  )
+    {currentNode && <NodeTabs {...props} />}
+  </header>
 }
 
-export function NodeRegistryDiagnostics({ node, canReadEvents, t, wssCheckedAt, observations }: Observation & { node: NodeRegistration; canReadEvents: boolean; t: RegistryTranslate }) {
-  return (
-    <>
-    <NodeControlEvents key={node.node_uuid} nodeUuid={node.node_uuid} allowed={canReadEvents} />
+type RegistryOverviewProps = { node: NodeRegistration; t: RegistryTranslate; actions?: ReactNode; children?: ReactNode }
+
+function AddressList({ addresses }: { addresses: string[] }) {
+  if (!addresses.length) return <span className="text-muted-foreground">—</span>
+  return <ul dir="ltr" className="divide-y font-mono text-sm tabular-nums">
+    {addresses.map(ip => <li key={ip} className="break-all py-1.5 first:pt-0 last:pb-0">{ip}</li>)}
+  </ul>
+}
+
+function AddressCard({ title, addresses, internal }: { title: string; addresses: string[]; internal?: boolean }) {
+  const Icon = internal ? Network : Globe2
+  return <Card role="region" aria-label={title} className={cn('min-w-0', internal && 'md:col-start-2 md:row-span-2 md:row-start-1')}>
+    <CardContent className="space-y-3 p-4">
+      <h2 className="flex items-center gap-2 text-sm font-medium">
+        <Icon className="size-4 text-muted-foreground" aria-hidden="true" />{title}
+      </h2>
+      <AddressList addresses={addresses} />
+    </CardContent>
+  </Card>
+}
+
+function ServerInfo({ node, t }: Pick<RegistryOverviewProps, 'node' | 't'>) {
+  const { external, internal } = nodeAddresses(node)
+  const metrics = node.machine_metrics
+  const stats = [
+    [t('nodes.workspace.cpu'), metrics?.cpu_logical_count ?? '—'],
+    [t('nodes.workspace.memory'), metrics ? (metrics.memory_total_bytes / 1024 ** 3).toFixed(1) + ' GiB' : '—'],
+    [t('nodes.workspace.load'), metrics?.load_1.toFixed(2) ?? '—'],
+  ]
+  return <section aria-label={t('nodes.workspace.serverInfo')} className="grid gap-3 md:grid-cols-2">
+    <AddressCard title={t('serverInfo.external')} addresses={external} />
+    <AddressCard title={t('serverInfo.internal')} addresses={internal} internal />
     <Card className="min-w-0">
-      <Collapsible>
-        <CollapsibleTrigger asChild>
-          <Button type="button" variant="ghost" className="group w-full justify-between px-4">
-            {t('nodes.technicalDetails')}
-            <ChevronDown className="size-4 transition-transform group-data-[state=open]:rotate-180" aria-hidden="true" />
-          </Button>
-        </CollapsibleTrigger>
-        <CollapsibleContent className="overflow-hidden border-t">
-          <Table><TableBody>
-            {[
-              ['UUID', node.node_uuid],
-              [t('nodes.workspace.registration'), t('serverInfo.' + node.status)],
-              [t('nodes.workspace.registrationMode'), t(node.connection_mode === 'classic' ? 'serverInfo.modeClassic' : 'serverInfo.modeDiscovery')],
-              [t('nodes.lastSeen'), node.last_seen_at ? new Date(node.last_seen_at).toLocaleString() : '—'],
-              [t('serverInfo.node'), releaseLabel(node.node_version) ?? '—'],
-              [t('serverInfo.agent'), releaseLabel(node.machine_metrics?.agent_version) ?? '—'],
-              ['WSS', t('nodes.workspace.connection.' + observedWssPresence(node.node_uuid, wssCheckedAt, observations))],
-              [t('nodes.workspace.checkedAt'), wssCheckedAt !== null ? new Date(wssCheckedAt).toLocaleString() : '—'],
-              [t('nodes.connectionAddress'), node.observed_ip ?? '—'],
-              [t('serverInfo.external'), nodeAddresses(node).external.join(' · ') || '—'],
-              [t('serverInfo.internal'), nodeAddresses(node).internal.join(' · ') || '—'],
-              [t('nodes.capabilities'), node.capabilities?.join(', ') || '—'],
-              ['OS', node.machine_metrics ? node.machine_metrics.os + '/' + node.machine_metrics.arch : '—'],
-            ].map(([label, value]) => <TableRow key={label}><TableCell className="w-[32%] py-1.5 text-xs text-muted-foreground">{label}</TableCell><TableCell className="break-all py-1.5 text-xs">{value}</TableCell></TableRow>)}
-          </TableBody></Table>
-        </CollapsibleContent>
-      </Collapsible>
+      <CardContent className="p-4">
+        <dl className="grid grid-cols-3 gap-x-3 gap-y-1">{stats.map(([label, value]) => <div key={label} className="row-span-2 grid grid-rows-subgrid">
+          <dt className="text-xs text-muted-foreground">{label}</dt>
+          <dd className="text-sm font-medium tabular-nums">{value}</dd>
+        </div>)}</dl>
+      </CardContent>
     </Card>
-    </>
-  )
+  </section>
 }
 
-const registrySettingsTitle = {
-  cores: 'nodes.workspace.cores',
-  'core-versions': 'nodeCoreVersions.title',
-  'core-logs': 'runtime.logs',
-  operations: 'nodes.details.registrationAccess',
-} as const
-type SettingsBracket = keyof typeof registrySettingsTitle
-
-type SettingsNavigationProps = Pick<RegistryHeaderProps, 'detailTab' | 'returnStatus' | 't'> & {
-  node: NodeRegistration; canApprove: boolean; canSync: boolean; canReadEvents: boolean
-}
-
-function visibleNodeSettings({ node, canApprove, canSync, canReadEvents }: SettingsNavigationProps): SettingsBracket[] {
-  const hasRegistrationActions = (canApprove && node.status !== 'revoked') || canSync
-  if (node.status !== 'approved') return hasRegistrationActions ? ['operations'] : []
-  const tabs: SettingsBracket[] = ['cores', 'core-versions']
-  if (canReadEvents) tabs.push('core-logs')
-  if (hasRegistrationActions) tabs.push('operations')
-  return tabs
-}
-
-function CoreConfigurationNavigation({ detailTab, returnStatus, t }: SettingsNavigationProps) {
-  if (detailTab !== 'xray' && detailTab !== 'blazecore' && detailTab !== 'tls') return null
-  return <div className="flex flex-wrap items-center gap-3">
-    <h2 className="text-base font-semibold">{detailTab === 'blazecore' ? 'BlazeCore' : 'Xray'}</h2>
-    <Button asChild size="sm" variant="link" className="h-auto p-0">
-      <Link to={nodeTabPath('core-versions', returnStatus, detailTab === 'blazecore' ? 'blazecore' : 'xray')}>{t('nodeCoreVersions.title')}</Link>
-    </Button>
-    {detailTab !== 'blazecore' && <Button asChild size="sm" variant="link" className="h-auto p-0">
-      <Link to={nodeTabPath(detailTab === 'tls' ? 'xray' : 'tls', returnStatus)}>
-        {detailTab === 'tls' ? t('nodes.workspace.coreConfiguration') : t('nodes.details.tabs.tls')}
-      </Link>
-    </Button>}
+export function NodeActionBar({ children }: { children: ReactNode }) {
+  return <div className="grid auto-cols-fr grid-flow-col gap-2 empty:hidden sm:gap-3 [&>button]:h-10 [&>button]:min-w-0 [&>button]:px-2 max-sm:[&>button]:h-auto max-sm:[&>button]:min-h-18 max-sm:[&>button>svg]:size-4 max-sm:[&>button]:flex-col max-sm:[&>button]:gap-1 max-sm:[&>button]:whitespace-normal max-sm:[&>button]:px-1 max-sm:[&>button]:py-2 max-sm:[&>button]:text-xs max-[350px]:[&>button]:text-[0.6875rem]">
+    {children}
   </div>
 }
 
-export function NodeRegistrySubNavigation(props: SettingsNavigationProps) {
-  const { detailTab, returnStatus, t } = props
-  if (primaryNodeTab(detailTab) !== 'operations') return null
-  const sections = visibleNodeSettings(props)
-  const selected = ['xray', 'blazecore', 'tls'].includes(detailTab) ? 'cores' : detailTab
-  return <>
-    {sections.length > 0 && <nav aria-label={t('nodes.workspace.settings')} className="flex min-w-0 gap-1 overflow-x-auto border-b">
-      {sections.map(tab => <NodeNavigationLink key={tab} to={nodeTabPath(tab, returnStatus)} current={tab === selected}>
-        {t(registrySettingsTitle[tab])}
-      </NodeNavigationLink>)}
-    </nav>}
-    <CoreConfigurationNavigation {...props} />
-  </>
+export function NodeRegistryOverview({ node, t, actions, children }: RegistryOverviewProps) {
+  return <div className="min-w-0 space-y-4">
+    {actions && <NodeActionBar>{actions}</NodeActionBar>}
+    {children}
+    {node.status === 'approved' && <PowerStatus uuid={node.node_uuid} />}
+    <ServerInfo node={node} t={t} />
+  </div>
 }
 
-export function NodeRegistryStatusNotes({ detailTab, node, t, canManageXray }: Pick<NodeRegistryAccess, 'canManageXray'> & { detailTab: RegistryPanelTab; node: NodeRegistration; t: RegistryTranslate }) {
-  return (
-    <>
-    {detailTab !== 'overview' && node.status !== 'approved' && <p role="status" className="text-sm text-muted-foreground">
-      {t('nodes.details.notApproved')}
-    </p>}
-    {isRegistryXrayTab(detailTab) && node.status === 'approved' &&
-      (!canManageXray || !nodeSupportsCore(node, 'xray')) && <p role="status" className="text-sm text-muted-foreground">
-        {t('nodes.details.xrayUnavailable')}
-      </p>}
-    {detailTab === 'blazecore' && node.status === 'approved' && !nodeSupportsCore(node, 'blazecore') &&
-      <p role="status" className="text-sm text-muted-foreground">{t('nodes.details.blazeUnavailable')}</p>}
-    </>
-  )
+function NodeNameSettings({ node, t, renaming }: Pick<RegistryOverviewProps, 'node' | 't'> & { renaming: NodeRenaming }) {
+  const { nameEditors, renameBusy, setNameEditor, clearNameEditor, renameNode } = renaming
+  const id = node.node_uuid
+  if (!(id in nameEditors)) return <div className="flex min-w-0 items-center gap-1">
+    <h1 className="break-all text-xl font-semibold tracking-tight sm:text-2xl">{node.display_name}</h1>
+    <Button size="icon" variant="ghost" aria-label={t('nodes.registryOverview.rename')}
+      onClick={() => setNameEditor(id, node.display_name)}><Pencil className="size-4" /></Button>
+  </div>
+  return <form className="me-auto flex min-w-0 flex-wrap gap-2" onSubmit={event => { event.preventDefault(); void renameNode(id) }}>
+    <Input aria-label={t('nodes.details.nodeName')} value={nameEditors[id]} maxLength={128} className="max-w-xs"
+      onChange={event => setNameEditor(id, event.target.value)} />
+    <Button type="submit" size="sm" disabled={renameBusy !== null}>{t('nodes.details.saveName')}</Button>
+    <Button type="button" size="sm" variant="outline" disabled={renameBusy !== null}
+      onClick={() => clearNameEditor(id)}>{t('nodes.blazecore.cancel')}</Button>
+  </form>
 }
 
 export function RevokeNodeRegistration({ node, actions, t }: { node: NodeRegistration; actions: NodeRegistrationActions; t: RegistryTranslate }) {
   const { loading, decide } = actions
   return (
-    <div className="flex flex-wrap justify-end gap-2 border-t pt-3">
-      <AlertDialog>
+    <AlertDialog>
         <AlertDialogTrigger asChild>
-          <Button variant="outline" className="text-destructive" size="sm" disabled={loading}>{t('nodes.details.revoke')}</Button>
+          <Button variant="outline" size="sm" disabled={loading}>
+            <Unplug className="size-4" />{t('nodes.details.revoke')}
+          </Button>
         </AlertDialogTrigger>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{t('nodes.details.revokeTitle')}</AlertDialogTitle>
+            <TriangleAlert aria-hidden="true" className="mb-1 size-6 text-destructive" />
+            <AlertDialogTitle className="break-words">{t('nodes.details.revokeTitle', { name: node.display_name })}</AlertDialogTitle>
             <AlertDialogDescription>
               {t('nodes.details.revokeDescription')}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t('nodes.blazecore.cancel')}</AlertDialogCancel>
-            <AlertDialogAction disabled={loading} onClick={() => void decide(node.node_uuid, 'revoke')}>{t('nodes.details.revokeAction')}</AlertDialogAction>
+            <AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" disabled={loading} onClick={() => void decide(node.node_uuid, 'revoke')}>{t('nodes.details.revokeAction')}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
-      </AlertDialog>
-    </div>
+    </AlertDialog>
   )
 }

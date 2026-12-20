@@ -28,6 +28,7 @@ class Current:
     config: dict | None = field(repr=False)
     region: str | None = None
     source: int | None = None
+    confirmed: bool = False
 
 
 @dataclass(frozen=True)
@@ -74,7 +75,15 @@ class Queued:
                 "image_version": self.image, "region": self.region}
 
 
+def failed_initial_install(row) -> bool:
+    return bool(row and row["action"] == "install" and row["runtime_status"] == "error"
+                and row["applied_generation"] == 0 and row["reported_at"] is not None
+                and row["last_error"] == "core_command_failed")
+
+
 def check_desired_change(command: Change, previous: Current | None):
+    if previous and previous.status == "disabled" and command.action != "stop":
+        raise StateConflict("Enable Xray before changing its configuration")
     if command.action != "reconfigure" and command.expected_generation is not None and (
         not previous or previous.generation != command.expected_generation
     ):
@@ -88,8 +97,12 @@ def check_desired_change(command: Change, previous: Current | None):
 
 
 def check_deploy(command: Deploy, previous: Current | None):
+    if previous and previous.status == "disabled":
+        raise StateConflict("Enable Xray before assigning a configuration")
     if command.expected_generation != (previous.generation if previous else 0):
         raise StateConflict("Xray generation changed; reload Node status before deploying")
+    if isinstance(command.core, str) and (not previous or not previous.confirmed):
+        raise StateConflict("Install Xray and wait for confirmation before assigning a shared configuration")
     if previous and previous.status == "pending":
         raise StateConflict("Another Xray operation is already pending")
 

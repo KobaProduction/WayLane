@@ -96,17 +96,21 @@ func submitAgentRelease(ctx context.Context, id, image string, options ...regist
 	if len(options) == 1 {
 		credential = options[0]
 	}
-	if !releaseOperationUUID.MatchString(id) || imageRepository(image) == "" ||
+	if !credential.validGrant() || !releaseOperationUUID.MatchString(id) || imageRepository(image) == "" ||
 		imageRepository(image) != credential.Repository ||
 		(credential.Username == "") != (credential.Password == "") ||
 		len(credential.Username) > 128 || len(credential.Password) > 1024 ||
 		strings.ContainsAny(credential.Username, "\r\n\x00") || strings.ContainsAny(credential.Password, "\r\n\x00") {
 		return agentReleaseStatus{}, errors.New("Invalid pinned Agent release request")
 	}
-	response, _, err := agentReleaseRequest(ctx, http.MethodPut, "/v1/node/release", map[string]any{
+	body := map[string]any{
 		"api_version": 1, "operation_id": id, "image": image,
 		"repository": credential.Repository, "username": credential.Username, "password": credential.Password,
-	})
+	}
+	if credential.RegistryToken != "" {
+		body["registry_token"] = credential.RegistryToken
+	}
+	response, _, err := agentReleaseRequest(ctx, http.MethodPut, "/v1/node/release", body)
 	return response, err
 }
 func (status agentReleaseStatus) awaitingWSSProof() bool {
@@ -144,38 +148,39 @@ func agentReleaseTelemetry(ctx context.Context) (map[string]any, error) {
 
 // Node image is non-secret metadata, independently reported by the private Agent.
 func readCurrentAgentNodeImage(ctx context.Context) string {
-	image, _ := readAgentVersions(ctx)
+	image, _, _ := readAgentVersions(ctx)
 	return image
 }
 
-func readAgentVersions(ctx context.Context) (string, string) {
+func readAgentVersions(ctx context.Context) (string, string, bool) {
 	client, err := agentReleaseClient()
 	if err != nil {
-		return "", ""
+		return "", "", false
 	}
 	defer client.CloseIdleConnections()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, privateAgentOrigin+"/v1/node", nil)
 	if err != nil {
-		return "", ""
+		return "", "", false
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return "", ""
+		return "", "", false
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return "", ""
+		return "", "", false
 	}
 	var doc struct {
 		APIVersion   int    `json:"api_version"`
 		AgentVersion string `json:"agent_version"`
+		GHCRPull     bool   `json:"ghcr_pull_v1"`
 		Image        string `json:"image"`
 	}
 	if json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&doc) != nil || doc.APIVersion != 1 {
-		return "", ""
+		return "", "", false
 	}
 	if doc.Image == "waylane-node-seed:bootstrap" || imageRepository(doc.Image) != "" {
-		return doc.Image, strings.TrimPrefix(doc.AgentVersion, "agent-v")
+		return doc.Image, strings.TrimPrefix(doc.AgentVersion, "agent-v"), doc.GHCRPull
 	}
-	return "", ""
+	return "", "", false
 }

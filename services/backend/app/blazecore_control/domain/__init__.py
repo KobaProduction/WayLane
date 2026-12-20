@@ -62,10 +62,19 @@ def _confirmed_stop(previous) -> bool:
     return previous.get("applied_generation") == previous["generation"] and previous.get("reported_at") is not None
 
 
+def failed_initial_install(row) -> bool:
+    return bool(row and row.get("action") == "deploy" and row.get("runtime_status") == "error"
+                and row.get("last_error") == "blazecore_apply_failed" and row.get("applied_generation") == 0
+                and row.get("reported_at") is not None)
+
+
 def next_generation(previous, command: DesiredChange, maximum: int):
     current = previous["generation"] if previous else 0
     if command.expected_generation != current or current >= maximum:
         raise StateConflict("Reload current BlazeCore generation")
+    if command.action == "deploy" and command.release and failed_initial_install(previous):
+        # The driver still checks the local journal and absence of an owned child.
+        return current + 1
     if command.action == "deploy" and previous and previous["runtime_status"] != "stopped":
         raise StateConflict("Confirm BlazeCore stop before deployment")
     if command.release is not None and previous and not _confirmed_stop(previous):
@@ -105,7 +114,7 @@ def confirmed_archive_view(row) -> dict | None:
 
 
 def confirmed_official_version(row) -> str | None:
-    if row["runtime_status"] != "running" or row["generation"] != row["applied_generation"]:
+    if row["runtime_status"] not in {"running", "disabled"} or row["generation"] != row["applied_generation"]:
         return None
     if row["reported_at"] is None or not is_official_namespace(row["image"]):
         return None

@@ -24,7 +24,8 @@ class Catalog:
         snapshot = self.snapshot
         if snapshot is None:
             return False
-        ttl = timedelta(seconds=20) if snapshot.status == "unavailable" else timedelta(minutes=5)
+        # Browsing resolves multiple Git tags per page. Installs always revalidate independently.
+        ttl = timedelta(seconds=20) if snapshot.status == "unavailable" else timedelta(minutes=15)
         return datetime.now(UTC) - snapshot.observed_at < ttl
 
     async def _discover(self) -> Snapshot:

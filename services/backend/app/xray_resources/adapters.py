@@ -1,5 +1,6 @@
 """Local SQL/catalog adapters and authenticated runtime payload readers."""
 
+import copy
 import json
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -8,7 +9,10 @@ from sqlalchemy import delete, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import begin_immediate_if_sqlite
+from app.db.core_occupancy import power_in_flight
 from app.db.models import (
+    CoreConfig,
+    CoreType,
     ProxyInbound,
     node_agent_registrations,
     node_agent_xray_desired,
@@ -21,7 +25,15 @@ from app.xray_admission_projection.adapters import managed_inbound_tags
 from app.xray_admission_projection.domain import ManagedSubscriptionError, _inbound_map
 from app.xray_control.ports import AgentExchange
 from app.xray_resources.application import queue_runtime_refresh
-from app.xray_resources.domain import InvalidResource, Refresh, RefreshCandidate, Snapshot, TargetNode, xray_tls_inbound
+from app.xray_resources.domain import (
+    InvalidResource,
+    Refresh,
+    RefreshCandidate,
+    Snapshot,
+    TargetNode,
+    validate_editor_core,
+    xray_tls_inbound,
+)
 
 
 def sql_agent_exchange(db: AsyncSession) -> AgentExchange:
@@ -29,6 +41,14 @@ def sql_agent_exchange(db: AsyncSession) -> AgentExchange:
     from app.xray_control.adapters import SQLAgentExchange
 
     return SQLAgentExchange(db, hydrate_desired=materialize_node_xray_config, read_certificates=agent_tls_material)
+
+
+async def editor_core_json(db: AsyncSession, core_id: int) -> tuple[CoreConfig, dict]:
+    """Read a saved Xray editor profile without exposing its managed secrets."""
+    core = await db.get(CoreConfig, core_id)
+    if core is None or core.type != CoreType.xray:
+        raise ValueError("Saved Xray Core Editor profile not found")
+    return core, copy.deepcopy(validate_editor_core(core.config))
 
 
 async def node_facing_editor_core_json(db: AsyncSession, core_id: int, public_config: dict) -> dict:
@@ -122,6 +142,8 @@ class SQLResources:
         return result.rowcount == 1
 
     async def queue(self, node, generation, config=None, *, expected_runtime_status):
+        if await _power_busy(self.db, node, generation - 1):
+            return False
         options = {} if config is None else {"config": config}
         return await compare_write(self.db, node, generation - 1, {
             **options, "generation": generation, "action": "reconfigure", "runtime_status": "pending",
@@ -222,6 +244,12 @@ class SQLCertificateBindings:
         return await queue_xray_refresh(self.db, node, expected_generation=expected_generation)
 
 
+async def _power_busy(db, node, generation):
+    fields = node_agent_xray_desired.c
+    await db.execute(select(fields.node_uuid).where(fields.node_uuid == node).with_for_update())
+    return await db.scalar(select(power_in_flight("xray", node, generation)))
+
+
 class _SQLRuntimeRefresh:
     def __init__(self, db: AsyncSession):
         self.db = db
@@ -240,6 +268,8 @@ class _SQLRuntimeRefresh:
         )
 
     async def queue_refresh(self, node: str, current: RefreshCandidate, change: Refresh) -> bool:
+        if await _power_busy(self.db, node, current.generation):
+            return False
         return await compare_write(self.db, node, current.generation, change.values(),
                                    expected_runtime_status=current.runtime_status)
 

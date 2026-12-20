@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,7 +20,12 @@ from app.core_catalog_records.domain import (
     RecordNotFound,
 )
 from app.core_configs_catalog.adapters import editor as application, inbound_queries, repository
-from app.core_configs_catalog.domain import SavedConfigurationError
+from app.core_configs_catalog.domain import (
+    MANAGED_TAG_PATTERN,
+    RESERVED_TAG_PREFIXES,
+    SavedConfigurationError,
+    new_managed_tag,
+)
 from app.core_editor_draft import adapters as draft_editor
 from app.core_editor_draft.domain import Draft, DraftIntegrityConflict
 from app.db.base import get_db
@@ -72,10 +77,18 @@ class UpdateLocalProxyInput(BaseModel):
     port: int | None = Field(default=None, strict=True, ge=1024, le=65535)
 
 
+NewManagedTag = Annotated[
+    str,
+    Field(min_length=1, max_length=64, pattern=MANAGED_TAG_PATTERN,
+          json_schema_extra={"not": {"pattern": "^(" + "|".join(RESERVED_TAG_PREFIXES) + ")"}}),
+    AfterValidator(new_managed_tag),
+]
+
+
 class NewManagedXhttpInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(strict=True, ge=1)
-    name: str = Field(min_length=1, max_length=128)
+    name: NewManagedTag
     bind_host: str = Field(min_length=7, max_length=15)
     port: int = Field(strict=True, ge=1024, le=65535)
     path: str = Field(min_length=1, max_length=256)
@@ -627,7 +640,7 @@ class EditorLocalProxyUpdate(BaseModel):
 class EditorXhttpCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     operation: Literal["xhttp_create"]
-    name: str = Field(min_length=1, max_length=128)
+    name: NewManagedTag
     bind_host: str = Field(min_length=7, max_length=15)
     port: int = Field(strict=True, ge=1024, le=65535)
     path: str = Field(min_length=1, max_length=256)
@@ -903,7 +916,7 @@ async def create_blazecore_config(
 
 @router.get("/{config_id}")
 async def get_blazecore_config(
-    config_id: UUID | Literal["new"], db: AsyncSession = Depends(get_db),
+    config_id: UUID | Literal["new"], db: AsyncSession = Depends(get_db), compatibility: bool = False,
     _: AdminDetails = Depends(require_permission("cores", "read")),
 ):
     """Resolve a direct document URL without exposing protected native entries."""
@@ -911,7 +924,12 @@ async def get_blazecore_config(
         record = await saved_catalog(db).detail(str(config_id))
     except RecordNotFound as exc:
         raise HTTPException(404, str(exc)) from exc
-    return {**record.summary, "editor_format": "json-v1" if record.modern else "unsupported"}
+    result = {**record.summary, "editor_format": "json-v1" if record.modern else "unsupported"}
+    if compatibility and record.modern and config_id != "new":
+        from app.core_configs_catalog.adapters.xray_document import annotate_compatibility
+
+        await annotate_compatibility(db, [result])
+    return result
 
 
 @router.get("/{config_id}/local-proxies")
@@ -1868,12 +1886,17 @@ async def copy_blazecore_config(
 
 @router.get("/{config_id}/assignments")
 async def blazecore_config_assignments(
-    config_id: UUID, db: AsyncSession = Depends(get_db),
+    config_id: UUID, db: AsyncSession = Depends(get_db), include_xray: bool = False,
     _: AdminDetails = Depends(require_permission("cores", "read")),
     __: AdminDetails = Depends(require_permission("nodes", "read")),
 ):
     try:
-        return await inventory(SqlCatalogRecords(db), str(config_id))
+        result = await inventory(SqlCatalogRecords(db), str(config_id))
+        if include_xray and "targets" in result:
+            from app.core_configs_catalog.adapters.xray_document import document_xray_inventory
+
+            result["xray"] = await document_xray_inventory(db, str(config_id))
+        return result
     except RecordNotFound as exc:
         raise HTTPException(404, str(exc)) from exc
 

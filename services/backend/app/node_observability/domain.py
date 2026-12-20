@@ -35,8 +35,12 @@ def public_assignment(row, apply_available: bool):
 
 
 def public_event(row):
-    return {"event_uuid": row["event_uuid"], "timestamp": row["created_at"],
+    details = {key: row[key] for key in ("operation", "error_code") if row.get(key)}
+    return {**details, "event_uuid": row["event_uuid"], "timestamp": row["created_at"],
             "kind": row["kind"], "status": row["status"], "core_id": row["core_id"], "generation": row["generation"]}
+
+
+HEARTBEAT_TTL = timedelta(seconds=90)
 
 
 def summary_rows(registrations, counters, now):
@@ -45,7 +49,7 @@ def summary_rows(registrations, counters, now):
         total = totals[counter["node_uuid"]]
         total[0] += counter["total_uplink"]
         total[1] += counter["total_downlink"]
-    return [_summary_row(row, totals[row["node_uuid"]], now - timedelta(seconds=90)) for row in registrations]
+    return [_summary_row(row, totals[row["node_uuid"]], now - HEARTBEAT_TTL) for row in registrations]
 
 
 def _summary_row(row, totals, cutoff):

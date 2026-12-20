@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
 import { openFixtureServer } from './fsd-visual-parity.mjs'
 
-const groups = [{ id: 4, name: 'Fixture Alpha', is_disabled: false }, { id: 6, name: 'Fixture Beta', is_disabled: false }]
+const groups = [{ id: 4, name: 'Fixture Alpha', is_disabled: false, inbound_tags: ['red', 'retained'] }, { id: 6, name: 'Fixture Beta', is_disabled: false }]
 const uuid = 'a1100000-0000-4000-8000-000000000001'
 const assigned = { uuid, managed: false, entitlement: 'active', entitlement_revision: 1, edit_version: 'fixture-1',
   technical_status: 'active', group_ids: [6], expire_at: null, traffic_limit: null, used_traffic: 0,
@@ -23,6 +23,7 @@ function response(url) {
     const matches = groups.filter(group => group.name.toLowerCase().includes(search))
     return { groups: matches, total: matches.length }
   }
+  if (url.pathname === '/api/groups/inbound-options') return ['red', 'blue', 'green']
   if (url.pathname === '/api/group/4') return groups[0]
   if (url.pathname === '/api/group/4/subscriptions') {
     const members = url.searchParams.get('assigned') === 'false' ? [uuid] : []
@@ -58,9 +59,30 @@ async function selection(page, origin) {
   await dialog.waitFor({ state: 'hidden' })
 }
 
+async function inboundPicker(page) {
+  await page.getByText('red', { exact: true }).waitFor()
+  await page.getByRole('button', { name: locale.editGroup, exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: locale.editGroup, exact: true })
+  const inbound = name => dialog.getByRole('checkbox', { name, exact: true })
+  await inbound('red').waitFor()
+  assert.ok(await inbound('red').isChecked())
+  const search = dialog.getByRole('searchbox', { name: locale.searchInbounds, exact: true })
+  await search.fill('blue')
+  await dialog.getByRole('button', { name: locale.groupInbounds.selectVisible, exact: true }).click()
+  assert.ok(await inbound('blue').isChecked())
+  await dialog.getByRole('button', { name: locale.groupInbounds.clearVisible, exact: true }).click()
+  await search.fill('')
+  assert.ok(await inbound('red').isChecked())
+  assert.ok(!await inbound('blue').isChecked())
+  await dialog.getByRole('button', { name: locale.remove + ' retained', exact: true }).waitFor()
+  await dialog.getByRole('button', { name: locale.cancel, exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+}
+
 async function membership(page, origin) {
   const first = requests.length
   await page.goto(origin + '/#/subscriptions/groups?group=4')
+  await inboundPicker(page)
   const before = page.getByRole('tab', { name: locale.groupCatalog.members, exact: true })
   const after = page.getByRole('tab', { name: locale.groupCatalog.available, exact: true })
   await before.focus()

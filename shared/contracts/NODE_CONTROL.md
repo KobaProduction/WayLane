@@ -147,6 +147,46 @@ without the separately accepted commercial billing setting, the entire stream re
 Real-traffic correctness, quota enforcement and multi-Node reconciliation
 remain separate deployment acceptance gates.
 
+## Core power and lost receipts
+
+The Panel and Node negotiate `core.runtime.v1` and `core.power.v2` for
+`disable` and `enable`. A v1-only Node needs a manual Node update for these
+two actions. Restart of an already running child remains a runtime command.
+Disabling retains the owned child, mounted configuration, image, assignment
+and applied generation. A detached assignment restored after a failed switch
+requires installation through a new switch before it can serve traffic.
+
+Automatic Xray subscription changes are deferred while disabled or changing
+power. The Panel materializes current admission at dispatch of `enable`, using
+the same bounded projection as `sync_users` with both generations equal to
+the installed generation. The command mailbox stores no credentials. Before
+starting the stopped child, Node checks the installed image and verifies
+that only accounts on the managed inbound tags changed. A failed projection
+or validation leaves the child stopped. BlazeCore checks its profile revision
+and reports fresh readiness before lease reconciliation.
+
+Before calling Docker the Node records the operation UUID, action, generation
+and child ID in a private per-engine file. After reconnect the Panel may send
+`observe_disable` or `observe_enable` for a sent command on the same applied
+generation, even when its UI deadline has elapsed. This query includes the
+original operation UUID and BlazeCore revision where applicable. It never
+reissues a start, stop or restart. Node checks the recorded attempt, ownership
+and actual Docker state, including API readiness for a running child. The
+`core_command_result` names the original action and UUID. A superseded or
+wrong-generation receipt cannot change the active assignment.
+
+If startup or readiness fails during the original enable, Node stops that
+exact container and checks that it exited. When it cannot confirm shutdown,
+it returns `unconfirmed`. The Panel retains the sent command and requests
+another read-only observation after 15 seconds or on a new session. The
+observation confirms readiness or a stopped child without replaying a start.
+The same retry applies after a stop if Docker cannot confirm the resulting
+state. A verified unchanged child terminates the operation as an error.
+
+The [GHCR pull test vectors](ghcr-pull.json) cover the wire contract shared
+by Agent and Node. Each independent build validates its own repository
+allowlist, grant syntax, Docker Engine request and streamed failure handling.
+
 ## Scoped official Core installation
 
 [Core version installation](../../docs/contracts/node-maintenance.md#install-an-official-core-version)
@@ -157,6 +197,34 @@ fenced to the authenticated Node, negotiated engine capability, exact
 operation, artifact, running baseline, and reviewed generation. Publication
 of an artifact, queueing or staged preparation alone never confirms the
 running version. Uncertain cutover or recovery is not auto-activated.
+
+### Preparing a replacement before stopping a Core
+
+Nodes advertising `core.prepare.v1` accept a `core_command` with operation
+`prepare`. The Panel resolves the selected release and sends its pinned
+image, version and operation ID. A private BlazeCore pull may also receive
+a short-lived registry grant on the authenticated stream. The command uses
+the target engine's current generation plus one for correlation. It leaves
+the desired and applied generations unchanged.
+
+The Node checks the executable version and bootstrap configuration in
+isolated containers with networking disabled. It returns the image and
+version in a successful `core_command_result`. Within the same session,
+the checked bootstrap can be used once for that image and version for up
+to five minutes. The serving Core remains active throughout preparation.
+
+Each local version or configuration probe has 30 seconds within the
+four-minute command deadline. It carries a unique container name and
+an operation label. On interruption the Node allows up to 12 seconds
+for a delayed container creation to appear and removes only the exact
+Docker ID with both matching name and label. This cleanup cannot extend
+an activation permit.
+
+The overview waits for the matching successful receipt and rechecks the
+current assignment and selected configuration before requesting a stop.
+The replacement still needs to bind its ports and pass startup checks.
+A selected saved profile is applied after startup. Existing connections
+may close when the previous container stops.
 
 ## Experimental BlazeCore (WayLane #26)
 

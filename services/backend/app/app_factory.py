@@ -199,6 +199,9 @@ def _register_nats_handlers(
 ):
     """Register product messages when this application owns the runtime."""
     async def start_router():
+        from app.nats.node_presence import receive_presence
+
+        router.register_handler(MessageTopic.NODE_PRESENCE, receive_presence)
         if enable_settings:
             router.register_handler(MessageTopic.SETTING, handle_settings_message)
         if enable_client_templates:
@@ -307,11 +310,13 @@ def _configure_panel(app: FastAPI, plan: Lifecycle) -> None:
     if runtime_settings.role.runs_panel:
         import dashboard
         from app.management_mcp.adapters.transport_config import ManagementMcpSettings
+        from app.release_inventory.adapters.runtime import inventories
         from app.routers import api_router
         from app.routers.management_approvals import capabilities, router as approval_router
         from app.routers.management_mcp import configure_management_mcp
 
         _register_local_managers(plan, panel=True)
+        plan.resource(inventories.start, inventories.stop, phase=CleanupPhase.QUIESCE)
         dashboard.setup_dashboard(app, register=plan.on_startup, register_shutdown=plan.on_shutdown)
         app.include_router(api_router)
         app.state.management_review_enabled = ManagementMcpSettings().enabled

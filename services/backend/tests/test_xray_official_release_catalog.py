@@ -54,6 +54,8 @@ class OfficialFixture:
             assert "authorization" not in request.headers
             if path == f"{REPO}/releases":
                 return httpx.Response(200, json=self.release_rows)
+            if path == f"{REPO}/releases/latest":
+                return httpx.Response(404)
             assert path == f"{REPO}/git/ref/tags/{TAG}"
             return httpx.Response(200, json={"ref": "refs/tags/" + TAG, "object": {"type": "commit", "sha": self.ref}})
         assert request.url.host == "ghcr.io"
@@ -109,3 +111,31 @@ async def test_no_alias_or_wrong_platform_when_exact_official_oci_proof_unavaila
     snapshot = await remote.catalog().read()
     assert snapshot.status == "partial" and snapshot.entries[0].status != "preparable"
     assert snapshot.entries[0].artifact is None
+
+
+@pytest.mark.asyncio
+async def test_browsing_reuses_inventory_but_installation_rechecks_tags():
+    from dataclasses import replace
+    from datetime import timedelta
+
+    remote = OfficialFixture()
+    catalog = remote.catalog()
+    first = await catalog.read()
+    paths = remote.paths.copy()
+    catalog.snapshot = replace(first, observed_at=first.observed_at - timedelta(minutes=12))
+    assert (await catalog.read()).revision == first.revision
+    assert remote.paths == paths
+    remote.ref = "e" * 40
+    with pytest.raises(SelectionConflict, match="catalog_changed"):
+        await catalog.resolve(first.entries[0].release.id, first.revision)
+    assert len(remote.paths) > len(paths)
+
+
+@pytest.mark.asyncio
+async def test_versioned_nightly_is_distinct_from_an_ordinary_preview_and_floating_alias():
+    remote = OfficialFixture()
+    remote.release_rows[0].update(prerelease=True, name=f"Xray-core Nightly {TAG}")
+    snapshot = await remote.catalog().read()
+    entry, = snapshot.entries
+    assert entry.release.channel == "nightly" and entry.status == "preparable"
+    assert upstream._release(_release(prerelease=True)).channel == "prerelease"

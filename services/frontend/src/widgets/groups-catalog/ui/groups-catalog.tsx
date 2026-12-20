@@ -1,5 +1,6 @@
 import { useSearchParams } from 'react-router'
 import { useGetGroup, type GroupResponse } from '@/shared/api/generated'
+import { GroupInbounds } from '@/entities/group'
 import { useAdmin, hasPermission } from '@/entities/administrator'
 import { GroupSubscriptionMembers } from '@/features/subscriptions'
 import { Button } from '@/shared/ui/button'
@@ -167,7 +168,9 @@ function GroupIdentity({ group, onEdit }: GroupDisplay) {
   const { t } = useTranslation()
   return <header className="flex flex-wrap items-center justify-between gap-2">
     <div><h2 className="text-xl font-semibold">{group.name}</h2>
-      <p className="text-muted-foreground text-sm">{t(group.is_disabled ? 'groupCatalog.status.disabled' : 'groupCatalog.status.active')}</p></div>
+      <p className="text-muted-foreground text-sm">{t(group.is_disabled ? 'groupCatalog.status.disabled' : 'groupCatalog.status.active')}</p>
+      <div className="mt-2"><GroupInbounds tags={group.inbound_tags} full /></div>
+    </div>
     {onEdit && <Button variant="outline" onClick={() => onEdit(group)}>{t('editGroup')}</Button>}
   </header>
 }

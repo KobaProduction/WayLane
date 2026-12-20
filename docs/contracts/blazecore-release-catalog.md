@@ -1,52 +1,80 @@
 # BlazeCore official release catalog
 
-The existing Agent continues to manage the installed Node. It is not replaced
-by a Core release. In DEV, the operator selects an official release by version
-in the Node's **Core versions** settings with BlazeCore selected. A separate
-legacy OCI operator API remains for supported, already-stopped targets; it is
-not exposed as a second way to install from the version selector. Server-side
-GitHub metadata, the exact commit
-behind the tag, an immutable Linux amd64 OCI identity, and verified official
-provenance are distinct checks. A GitHub release or a mutable OCI tag alone
-cannot authorize a deployment. Old approved legacy image pins and already
-running cores retain their meaning.
+## Selecting a Core image
 
-The request is bound to the reviewed catalog revision, artifact digest and
-Node generation. The private control connection must negotiate the specific
-official-release capability. Queued shows accepted work, not a loaded Core.
-Only the matching Node generation, exact measured version and immutable
-artifact receipt can make the version active. Runtime acknowledgment does not
-by itself prove restored profile, group binding, access leases, or real traffic.
+In the Node overview, select BlazeCore, the channel, the version and
+optionally a saved configuration. This changes the Core inside the private
+rootless Docker engine. The installed Agent, Node image, and enrollment
+remain in place. The panel resolves the version to an approved Linux amd64
+image in `ghcr.io/kobaproduction/blazecore` and sends a digest-pinned image.
+An arbitrary tag or digest supplied by the browser cannot authorize a pull.
 
-## OCI compatibility path
+Stable releases require matching source, image metadata and verified
+official build attestation. The **Prerelease** selector also lists Nightly
+images. A Nightly can come from an official prerelease or a successful
+push build of the official master branch whose commit and run number
+match a unique versioned GHCR tag. A workflow run or registry tag alone is
+insufficient. Prerelease and Nightly images still require a matching source
+commit, version, platform and immutable digest. Missing attestation does
+not block these images. A version already represented by a release is
+not listed again as a workflow build.
 
-Selecting a release alone never stops a running Core. The existing independent
-Stop command interrupts connections and may clear the public profile and group
-binding; it is not an update step. The direct OCI deploy path still requires
-an explicitly approved, empty or already-confirmed stopped target. Verify
-artifact pull/readability and Linux amd64, then actual private management
-readiness. Do not select a private image using Node-image credentials, substitute
-a different old pin, or interpret failure to pull as permission to use another
-registry. A separate Core-only read identity must have legitimate package
-permission and an approved delivery and storage path; the existing Node image
-credential is not reused.
+## Registry access
 
-## Official archive: Stable and Nightly
+One shared GHCR account in the panel can read the approved Node and
+BlazeCore packages. Check pull access to each package separately. The
+panel stores the encrypted credential and exchanges it directly at GHCR
+for a temporary pull token scoped to the requested image repository.
+The control command pairs that repository token with the exact selected
+digest. GHCR's pull scope covers the image repository. The command
+and runtime checks restrict the requested digest.
+The Node receives only the short-lived pull grant for the requested
+package. The Agent receives its own package grant when updating Node.
+The shared password must never enter runtime messages, browser readbacks,
+logs, progress events or receipts. Require the corresponding pull
+capability for a private image. A failed pull cannot authorize a fallback
+to a different version, registry or distribution.
 
-The selector offers the official BlazeCore public Linux amd64 archive if the
-named artifact is available and the Node supports the workflow. The publisher
-publishes the numbered `vN.N` archive as a named Nightly prerelease and may
-later promote the same tagged, signed bytes to Stable. The same release is
-never listed twice. A mutable tag, workflow-only build or historical orphan
-tag does not constitute a Nightly release. If there is no distinct eligible
-Nightly, the selector says so. For either channel, preparation rechecks the
-reviewed catalog revision, exact tag commit, archive bytes and the official
-build attestation. The published digest alone is not the attestation.
+## Installation, switch and recovery
 
-One deliberate **Install** authorizes both phases below for the same selected
-version, target and serving baseline. Preparation occurs automatically; it is
-not a second user action. A changed scope, expired or lost confirmation, or
-an unknown response must not automatically resume or resubmit.
+The panel checks the selected release ID, catalog revision, artifact digest
+and Node generation again before changing the runtime. An initial install
+uses an available, empty or confirmed stopped slot. A switch of an occupied
+slot binds the source engine, generation, runtime state and configuration
+revisions to the reviewed target. The server owns preparation, cutover and
+recovery after the switch is accepted. It checks the selected configuration
+before interrupting the previous Core and retains a rollback snapshot.
+A rejected preflight leaves the previous state intact. A failed cutover
+must report whether the prior state was restored. The browser may observe
+the operation after reload and must never implicitly submit it again.
+
+The same selector keeps a running Xray installation on its in-place
+version update path when the assigned profile and revision stay the same.
+Changing the version together with a profile or revision requires one
+server-side switch that prepares both changes before stopping the Core.
+
+When enabling a disabled Core with a different configuration or revision,
+the same switch operation uses the pinned image without a fresh release
+selection. A detached Core also requires this operation. If the required
+pin is unavailable, the panel rejects the request. An unchanged, attached
+Core can resume directly, including an empty Core. The previous profile
+must never be enabled as an intermediate step before applying a newly
+selected one.
+
+Only matching operation, generation and runtime evidence can establish
+the active version. A queued request does not prove readiness. Confirm
+the applied profile and group bindings, current access leases and actual
+traffic separately. Manage access through groups and configurations and
+manage certificate bindings in the TLS workspace.
+
+## Legacy public archive provider
+
+The separate archive API retains its own verification and acceptance
+requirements for existing installations. The overview selector uses OCI
+images. It never falls back to archives. The legacy archive provider
+requires an official named Stable or Nightly release, exact tag commit,
+verified bytes and an official build attestation for the archive itself.
+Do not infer archive eligibility from the OCI prerelease policy.
 
 ### Public archive prepare and confirm
 
@@ -92,7 +120,7 @@ traffic from registry, catalog, queued, or health-only observations.
 
 ### Archive-specific acceptance gates
 
-The selector chooses the published, supported artifact for the reviewed version. It has a GitHub
+The legacy provider requires a published artifact for the reviewed version. It has a GitHub
 release and asset identity, source commit, byte count and archive SHA-256;
 the separately verified launcher is not the Core artifact. The only approved
 launcher for this support level is the signed Linux amd64 Google Distroless

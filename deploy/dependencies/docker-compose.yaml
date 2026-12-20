@@ -1,4 +1,4 @@
-# Independently owned, persistent WayLane PostgreSQL dependency.
+# Independently owned WayLane data services.
 # This resource MUST NOT watch backend/frontend/Node source changes.
 services:
   waylane-postgres:
@@ -19,5 +19,27 @@ services:
       retries: 10
       start_period: 20s
 
+  waylane-valkey:
+    image: valkey/valkey:8.1-alpine
+    restart: unless-stopped
+    environment:
+      VALKEYCLI_AUTH: ${WAYLANE_VALKEY_PASSWORD:?}
+    command:
+      - sh
+      - -ec
+      - |
+        exec valkey-server --requirepass "$$VALKEYCLI_AUTH" --appendonly yes --maxmemory 64mb --maxmemory-policy allkeys-lru
+    user: valkey
+    expose:
+      - "6379"
+    volumes:
+      - valkey-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", 'valkey-cli --no-auth-warning -a "$$VALKEYCLI_AUTH" ping | grep -q PONG']
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
 volumes:
   postgres-data: {}
+  valkey-data: {}

@@ -1,16 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
-import { validNodeDetailTab, validRegistrationFilter, type NodeRegistration } from '@/entities/node'
+import { validNodeDetailTab, validRegistrationFilter } from '@/entities/node'
 import { $fetch } from '@/shared/api/http'
 import { useAdmin, hasPermission } from '@/entities/administrator'
-import type { TLSPresetSummary } from '@/features/manage-node-tls'
-import type { useNodeXrayRuntime } from '../model/use-node-xray-runtime'
-import type { UnresolvedNodeAssignment } from './node-blazecore-panel'
+import type { UnresolvedNodeAssignment } from '../model/use-blaze-node-panel'
 
 export type RegistryPanelTab = ReturnType<typeof validNodeDetailTab>
 export type RegistryReturnStatus = ReturnType<typeof validRegistrationFilter>
-export type RegistryXray = ReturnType<typeof useNodeXrayRuntime>
 export type RegistryAdmin = ReturnType<typeof useAdmin>['admin']
 
 export function nodeRegistryAccess(admin: RegistryAdmin) {
@@ -18,9 +15,10 @@ export function nodeRegistryAccess(admin: RegistryAdmin) {
     canRead: hasPermission(admin, 'nodes', 'read'),
     canReadWss: hasPermission(admin, 'nodes', 'stats'),
     canReadEvents: hasPermission(admin, 'nodes', 'logs'),
+    canReadCoreLogs: hasPermission(admin, 'nodes', 'logs') && hasPermission(admin, 'cores', 'read'),
     canApprove: hasPermission(admin, 'nodes', 'update'),
-    canManageXray: hasPermission(admin, 'nodes', 'update_core'),
-    canBindTLS: hasPermission(admin, 'cores', 'update'),
+    canManageCore: hasPermission(admin, 'nodes', 'update_core'),
+    canReadCores: hasPermission(admin, 'cores', 'read'),
   }
 }
 
@@ -113,45 +111,3 @@ export function useUnresolvedNodeAssignments() {
 }
 
 export type UnresolvedNodeAssignments = ReturnType<typeof useUnresolvedNodeAssignments>
-
-export function isRegistryXrayTab(tab: RegistryPanelTab): tab is 'xray' | 'tls' {
-  return tab === 'xray' || tab === 'tls'
-}
-
-function loadXraySection(uuid: string, tab: RegistryPanelTab, canManageXray: boolean, node: NodeRegistration, xray: RegistryXray) {
-  if (!isRegistryXrayTab(tab) || !canManageXray || !node.capabilities?.includes('xray.protobuf.binary')) {
-    xray.setXrayTarget(null)
-    return
-  }
-  xray.setXrayTarget(uuid)
-  void xray.readXray(uuid)
-  if (tab === 'xray') {
-    void xray.readXrayInbounds(uuid)
-    void xray.readManagedInbounds(uuid)
-    void xray.readEditorCores()
-    void xray.readXrayUsage(uuid)
-  }
-  if (tab === 'tls') {
-    void xray.refreshTLSBindings(uuid)
-    void $fetch<TLSPresetSummary[]>('/api/tls-presets').then(xray.setTlsPresetChoices).catch(() => xray.setTlsPresetChoices([]))
-  }
-}
-
-type ActiveRegistrySection = {
-  detailNodeUuid: string
-  detailTab: RegistryPanelTab
-  canManageXray: boolean
-  currentNode?: NodeRegistration
-  xray: RegistryXray
-}
-
-export function useOpenedRegistrySection({ detailNodeUuid, detailTab, canManageXray, currentNode, xray }: ActiveRegistrySection) {
-  // Load only the currently opened Node section; no prefetch or additional watcher.
-  useEffect(() => {
-    if (!detailNodeUuid || currentNode?.status !== 'approved') {
-      xray.setXrayTarget(null)
-      return
-    }
-    loadXraySection(detailNodeUuid, detailTab, canManageXray, currentNode, xray)
-  }, [detailNodeUuid, detailTab, currentNode?.node_uuid, currentNode?.status, canManageXray])
-}

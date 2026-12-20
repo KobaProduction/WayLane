@@ -27,6 +27,7 @@ from app.blazecore_grants.application import BoundGrantProjection, build_checked
 from app.blazecore_usage.application import reconcile_usage
 from app.blazecore_usage.domain import Observation, SampleDecision, UsageSample, UsageSnapshot, observed_lease
 from app.db.base import begin_immediate_if_sqlite
+from app.db.core_occupancy import owned_operation, power_in_flight, switching
 from app.db.crud.settings import read_blazecore_traffic_accounting
 from app.db.models import (
     Admin,
@@ -125,9 +126,11 @@ class BlazeAccessReport(BaseModel):
         return self
 
 
-async def lock_running_blaze(db: AsyncSession, node_uuid: str, generation: int, *, transaction_started: bool = False):
+async def lock_running_blaze(
+    db: AsyncSession, node_uuid: str, generation: int, *, transaction_started: bool = False, editing: bool = False,
+):
     """Lock Node then desired row; use the same order as lifecycle/group writes."""
-    if not transaction_started:
+    if not transaction_started and not (editing and owned_operation(db)):
         await begin_immediate_if_sqlite(db)
     node = (await db.execute(select(
         node_agent_registrations.c.status, node_agent_registrations.c.capabilities,
@@ -135,6 +138,9 @@ async def lock_running_blaze(db: AsyncSession, node_uuid: str, generation: int, 
     if (not node or node.status != "approved"
             or not {BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY}
             <= set(node.capabilities or [])):
+        return None
+    if editing and (await switching(db, node_uuid)
+                    or await db.scalar(select(power_in_flight("blazecore", node_uuid, generation)))):
         return None
     row = (await db.execute(select(node_agent_blazecore_desired).where(
         node_agent_blazecore_desired.c.node_uuid == node_uuid).with_for_update())).mappings().one_or_none()

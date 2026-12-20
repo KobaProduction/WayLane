@@ -952,6 +952,8 @@ node_agent_events = Table(
     Column("core_id", String(32), nullable=True),
     Column("generation", Integer, nullable=True),
     Column("status", String(24), nullable=True),
+    Column("operation", String(24), nullable=True),
+    Column("error_code", String(64), nullable=True),
 )
 Index("ix_node_agent_events_node_created",
       node_agent_events.c.node_uuid, node_agent_events.c.created_at)

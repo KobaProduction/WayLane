@@ -1,5 +1,6 @@
 """Framework-independent saved Core document invariants."""
 
+import re
 from copy import deepcopy
 from dataclasses import dataclass
 from ipaddress import IPv4Address, ip_address, ip_network
@@ -124,9 +125,20 @@ def managed_xhttp_fields(bind_host: str, port: int, path: str) -> tuple[str, str
     return f"{ip}:{port}", path
 
 
+MANAGED_TAG_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+RESERVED_TAG_PREFIXES = ("waylane-", "wl-inline-")
+
+
+def new_managed_tag(name: str) -> str:
+    """Only newly created listeners need portable tags. Existing names identify saved references."""
+    if not re.fullmatch(MANAGED_TAG_PATTERN, name) or name.startswith(RESERVED_TAG_PREFIXES):
+        raise ValueError("Invalid managed inbound tag name")
+    return name
+
+
 def managed_xhttp_entry(name: str, bind_host: str, port: int, path: str) -> dict:
     """Create a private packet-up VLESS listener; public TLS ingress is separate."""
-    _operator_listener_name(name)
+    new_managed_tag(name)
     address, validated_path = managed_xhttp_fields(bind_host, port, path)
     return {
         "name": name, "address": address, "transport": "tcp",

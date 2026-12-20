@@ -9,6 +9,44 @@ import (
 )
 
 const coreRuntimeCapability = "core.runtime.v1"
+const corePowerCapability = "core.power.v2"
+
+func corePowerAction(operation string) bool {
+	return operation == "disable" || operation == "enable" || operation == "restart"
+}
+
+// A disabled core retains its owned container, image, mounts and generation.
+func changeCorePower(ctx context.Context, run func(context.Context, time.Duration, ...string) (string, error), id, operation string, running bool) error {
+	var args []string
+	switch operation {
+	case "disable":
+		coreProgress(ctx, "stopping")
+		if running {
+			args = []string{"stop", "--timeout", "5", id}
+		}
+	case "enable":
+		coreProgress(ctx, "starting")
+		if !running {
+			args = []string{"start", id}
+		}
+	case "restart":
+		if !running {
+			return errCoreCommand
+		}
+		coreProgress(ctx, "restarting")
+		args = []string{"restart", "--timeout", "5", id}
+	default:
+		return errCoreCommand
+	}
+	if len(args) > 0 {
+		if _, err := run(ctx, 25*time.Second, args...); err != nil {
+			return err
+		}
+	}
+	coreProgress(ctx, "checking_state")
+	return nil
+}
+
 const xrayBootstrap = `{"inbounds":[],"outbounds":[{"protocol":"blackhole","tag":"block"}]}`
 
 var errCoreCommand = errors.New("core command unconfirmed")
@@ -36,23 +74,28 @@ func executeCoreCommand(ctx context.Context, drivers map[string]coreDriver, msg 
 	payload := map[string]any{"operation_id": request.OperationID}
 	work, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
-	switch d := drivers[msg.CoreID].(type) {
-	case *blazeCoreDriver:
-		err = d.runCoreCommand(work, msg, request, payload)
-	case *xrayCoreDriver:
-		err = d.runCoreCommand(work, msg, request, payload)
-	default:
-		return nil, errCoreCommand
+	if corePowerAction(msg.Operation) {
+		coreProgress(ctx, "checking")
+	}
+	if msg.Operation == "prepare" {
+		work = context.WithValue(work, preflightOperationKey{}, request.OperationID)
+		err = prepareCore(work, drivers[msg.CoreID], request.Request, payload)
+	} else {
+		switch d := drivers[msg.CoreID].(type) {
+		case *blazeCoreDriver:
+			err = d.runCoreCommand(work, msg, request, payload)
+		case *xrayCoreDriver:
+			err = d.runCoreCommand(work, msg, request, payload)
+		default:
+			return nil, errCoreCommand
+		}
 	}
 	reply, buildErr := newControlMessage(msg.NodeUUID, "core_command_result", msg.CoreID, msg.Generation, payload)
 	if buildErr != nil {
 		return nil, buildErr
 	}
-	reply.Operation = msg.Operation
-	reply.Status = "ok"
-	if err != nil {
-		reply.Status = "error"
-	}
+	reply.Operation = commandResultOperation(msg.Operation)
+	reply.Status = powerResultStatus(msg.Operation, err)
 	return reply, nil
 }
 
@@ -78,7 +121,8 @@ func (d *blazeCoreDriver) runCoreCommand(ctx context.Context, msg *controlEnvelo
 	var guard struct {
 		Revision int `json:"revision"`
 	}
-	if msg.Operation != "restart" || decodeCommand(req.Request, &guard) != nil {
+	action := commandResultOperation(msg.Operation)
+	if !corePowerAction(action) || decodeCommand(req.Request, &guard) != nil {
 		return errCoreCommand
 	}
 	base, err := r.generationDir(generation)
@@ -89,12 +133,26 @@ func (d *blazeCoreDriver) runCoreCommand(ctx context.Context, msg *controlEnvelo
 	if err != nil || journal.Revision != guard.Revision || (journal.Revision > 0 && journal.Status != "applied") {
 		return errCoreCommand
 	}
-	if _, err = r.run(ctx, 25*time.Second, "restart", "--timeout", "5", child.id); err != nil {
+	if msg.Operation == "enable" && child.running {
+		return errPowerUnconfirmed
+	}
+	if err = applyPower(ctx, r.run, d.stateDir, child.id, child.running, msg, req.OperationID); err != nil {
 		return err
+	}
+	after, err := r.ownedChild(ctx)
+	if err != nil || after == nil || after.id != child.id || after.running != (action != "disable") {
+		if action == "disable" {
+			return errPowerUnconfirmed
+		}
+		return failedEnable(ctx, r.run, child.id, msg.Operation, errCoreCommand)
+	}
+	if !after.running {
+		return nil
 	}
 	// The next access report carries the new epoch. Profile replay verifies
 	// the persisted document before the panel renews any inbound leases.
-	return r.waitBlazeReady(ctx, generation, state.Image)
+	err = r.waitBlazeReady(ctx, generation, state.Image)
+	return failedEnable(ctx, r.run, child.id, msg.Operation, err)
 }
 
 func (d *xrayCoreDriver) runCoreCommand(ctx context.Context, msg *controlEnvelope, req coreCommand, result map[string]any) error {
@@ -110,6 +168,9 @@ func (d *xrayCoreDriver) runCoreCommand(ctx context.Context, msg *controlEnvelop
 	if err != nil {
 		return err
 	}
+	if msg.Operation == "reset" && generation == local.Generation && local.Status == "stopped" && child == nil {
+		return nil
+	}
 	if msg.Operation == "reset" && generation > local.Generation {
 		if child != nil {
 			if _, err = r.docker(ctx, 20*time.Second, "rm", "-f", child.ID); err != nil {
@@ -117,6 +178,9 @@ func (d *xrayCoreDriver) runCoreCommand(ctx context.Context, msg *controlEnvelop
 			}
 		}
 		return saveXrayState(d.stateDir, xrayLocalState{Generation: generation, Status: "stopped"})
+	}
+	if msg.Operation == "observe_install" {
+		return observeInstalledXray(ctx, r, local, child, generation, req, result)
 	}
 	if msg.Operation == "install" {
 		if generation <= local.Generation || (local.Status != "" && local.Status != "stopped") || (child != nil && child.Running) {
@@ -130,13 +194,33 @@ func (d *xrayCoreDriver) runCoreCommand(ctx context.Context, msg *controlEnvelop
 	if msg.Operation == "logs" {
 		return coreContainerLogs(ctx, child.ID, result)
 	}
-	if msg.Operation != "restart" {
+	image, err := local.imageForVersion(local.ImageVersion)
+	if err != nil || child.Reference != image {
 		return errCoreCommand
 	}
-	if _, err = r.docker(ctx, 25*time.Second, "restart", "--timeout", "5", child.ID); err != nil {
+	if msg.Operation == "enable" {
+		if child.Running {
+			return errPowerUnconfirmed
+		}
+		if d.prepareXrayEnable(ctx, local, req.Request) != nil {
+			return errCoreCommand
+		}
+	}
+	if err = applyPower(ctx, r.docker, d.stateDir, child.ID, child.Running, msg, req.OperationID); err != nil {
 		return err
 	}
-	return r.waitRestarted(ctx, child)
+	if commandResultOperation(msg.Operation) == "disable" {
+		after, err := r.inspect(ctx, xrayChildName)
+		if err != nil || after == nil || after.ID != child.ID || after.Running {
+			return errPowerUnconfirmed
+		}
+		return nil
+	}
+	if msg.Operation == "observe_enable" {
+		child.StartedAt = ""
+	}
+	err = r.waitRestarted(ctx, child)
+	return failedEnable(ctx, r.docker, child.ID, msg.Operation, err)
 }
 
 func (r xrayReleaseRuntime) waitRestarted(ctx context.Context, before *xrayReleaseChild) error {
@@ -169,6 +253,9 @@ func (d *xrayCoreDriver) installXray(ctx context.Context, r xrayReleaseRuntime, 
 	}
 	desired := xrayDesired{Action: "deploy", Generation: generation, ImageVersion: artifact.Version, ImagePin: artifact.Image, Config: json.RawMessage(xrayBootstrap)}
 	state := xrayLocalState{ImagePin: artifact.Image, ImageVersion: artifact.Version}
+	if checked := d.prepared.take(artifact.Image, artifact.Version); checked != nil {
+		ctx = context.WithValue(ctx, xrayBootstrapKey{}, checked)
+	}
 	next, err := applyXrayDesired(ctx, d.socket, d.stateDir, state, desired)
 	if err != nil {
 		return err
@@ -182,5 +269,25 @@ func (d *xrayCoreDriver) installXray(ctx context.Context, r xrayReleaseRuntime, 
 	}
 	result["image"] = artifact.Image
 	result["version"] = artifact.Version
+	return nil
+}
+
+// A lost receipt may be recovered on reconnect, but must never trigger a second install.
+func observeInstalledXray(ctx context.Context, r xrayReleaseRuntime, local xrayLocalState, child *xrayReleaseChild, generation int, req coreCommand, result map[string]any) error {
+	var artifact struct {
+		Image   string `json:"image"`
+		Version string `json:"version"`
+	}
+	if decodeCommand(req.Request, &artifact) != nil || !xrayReleaseImageRE.MatchString(artifact.Image) || !validXrayReleaseVersion(artifact.Version) {
+		return errCoreCommand
+	}
+	if child == nil || !child.Running || child.Reference != artifact.Image || local.Generation != generation || local.Status != "running" || local.ImageVersion != artifact.Version || local.ImagePin != artifact.Image {
+		return errCoreCommand
+	}
+	output, err := r.docker(ctx, 8*time.Second, "exec", child.ID, xrayReleaseBin, "version")
+	if err != nil || xrayReleaseNativeVersion(output) != artifact.Version {
+		return errCoreCommand
+	}
+	result["version"], result["image"] = artifact.Version, artifact.Image
 	return nil
 }

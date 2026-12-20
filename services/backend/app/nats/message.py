@@ -7,6 +7,7 @@ from pydantic import BaseModel
 class MessageTopic(str, Enum):
     """Enum for message topics/routing targets."""
 
+    NODE_PRESENCE = "node_presence"
     CORE = "core"
     HOST = "host"
     SETTING = "setting"

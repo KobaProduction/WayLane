@@ -27,6 +27,7 @@ type blazeDockerRunner interface {
 }
 
 type blazeChildRuntime struct {
+	prepared                bootstrapCache
 	runner                  blazeDockerRunner
 	stateDir                string
 	probe                   func(context.Context, string) error
@@ -137,29 +138,44 @@ func (r *blazeChildRuntime) startBlaze(ctx context.Context, generation int, imag
 	if existing != nil {
 		return errors.New("BlazeCore child already exists; stop explicitly")
 	}
-	if err = r.pullAndCheckBlazeVersion(ctx, image, version); err != nil {
-		return err
+	checked := r.prepared.take(image, version)
+	if checked == nil {
+		if err = r.pullAndCheckBlazeVersion(ctx, image, version); err != nil {
+			return err
+		}
 	}
-	bindings, err := r.stageBlazeBootstrap(generation, image, version)
+	bindings, err := r.createBlazeBootstrap(generation, image, version, checked)
 	if err != nil {
 		return err
 	}
-	if err = r.checkBlazeBootstrap(ctx, image, bindings); err != nil {
-		return err
+	if checked == nil {
+		if err = r.checkBlazeBootstrap(ctx, image, bindings); err != nil {
+			return err
+		}
 	}
+	coreProgress(ctx, "starting")
 	return r.launchBlaze(ctx, generation, image, bindings)
 }
 
 func (r *blazeChildRuntime) pullAndCheckBlazeVersion(ctx context.Context, image, expected string) error {
-	if _, err := r.run(ctx, 120*time.Second, "pull", image); err != nil {
-		return errors.New("BlazeCore image unavailable")
+	if !r.hasBlazeImage(ctx, image) {
+		coreProgress(ctx, "pulling")
+		if token, _ := ctx.Value(blazeGrantKey{}).(string); token != "" {
+			runner, ok := r.runner.(privateDockerRunner)
+			if !ok || pullWithGrant(ctx, runner.socket, image, token) != nil {
+				return errRegistryPull
+			}
+		} else if _, err := r.run(ctx, 120*time.Second, "pull", image); err != nil {
+			return errors.New("BlazeCore image unavailable")
+		}
 	}
-	args := append([]string{"run", "--rm", "--network", "none"}, blazeContainerArgs()...)
+	coreProgress(ctx, "verifying")
+	args := append([]string{"--pull", "never"}, blazeContainerArgs()...)
 	flag := "--version"
 	if expected != "" {
 		flag = "-V"
 	}
-	out, err := r.run(ctx, 20*time.Second, append(args, image, flag)...)
+	out, err := runPreflight(ctx, r.run, append(args, image, flag)...)
 	if err != nil || !blazeImageVersionMatches(image, out, expected) {
 		return errors.New("BlazeCore image version mismatch")
 	}
@@ -171,7 +187,7 @@ type blazeBootstrapBindings struct {
 	run    string
 }
 
-func (r *blazeChildRuntime) stageBlazeBootstrap(generation int, image, version string) (blazeBootstrapBindings, error) {
+func (r *blazeChildRuntime) createBlazeBootstrap(generation int, image, version string, checked *checkedBootstrap) (blazeBootstrapBindings, error) {
 	var bindings blazeBootstrapBindings
 	base, err := r.generationDir(generation)
 	if err != nil {
@@ -185,16 +201,17 @@ func (r *blazeChildRuntime) stageBlazeBootstrap(generation int, image, version s
 	if err = os.Mkdir(bindings.run, 0700); err != nil {
 		return bindings, err
 	}
-	bindings.config, err = writeBlazeBootstrap(base, image, version)
+	if checked != nil {
+		bindings.config, err = saveBlazeBootstrap(base, checked.adminToken, checked.config)
+	} else {
+		bindings.config, err = writeBlazeBootstrap(base, image, version)
+	}
 	return bindings, err
 }
 
 func writeBlazeBootstrap(base, image, version string) (string, error) {
 	secret, err := newBlazeSecret()
 	if err != nil {
-		return "", err
-	}
-	if err = writeBlazePrivate(filepath.Join(base, "admin-token"), []byte(secret)); err != nil {
 		return "", err
 	}
 	content, err := blazeBootstrapConfig(image, secret)
@@ -204,9 +221,16 @@ func writeBlazeBootstrap(base, image, version string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return saveBlazeBootstrap(base, []byte(secret), content)
+}
+
+func saveBlazeBootstrap(base string, secret, content []byte) (string, error) {
+	if err := writeBlazePrivate(filepath.Join(base, "admin-token"), secret); err != nil {
+		return "", err
+	}
 	// Mount the directory: replacement config inodes remain visible for reloads.
 	configDir := filepath.Join(base, "config")
-	if err = os.Mkdir(configDir, 0700); err != nil {
+	if err := os.Mkdir(configDir, 0700); err != nil {
 		return "", err
 	}
 	return "type=bind,source=" + configDir + ",target=/etc/blazecore,readonly",
@@ -214,8 +238,8 @@ func writeBlazeBootstrap(base, image, version string) (string, error) {
 }
 
 func (r *blazeChildRuntime) checkBlazeBootstrap(ctx context.Context, image string, bind blazeBootstrapBindings) error {
-	args := append([]string{"run", "--rm", "--network", "none"}, blazeContainerArgs()...)
-	_, err := r.run(ctx, 30*time.Second, append(args, "--mount", bind.config,
+	args := append([]string{"--pull", "never"}, blazeContainerArgs()...)
+	_, err := runPreflight(ctx, r.run, append(args, "--mount", bind.config,
 		"--mount", "type=bind,source="+bind.run+",target="+blazeContainerSocketDir+",readonly", image, "check", blazeContainerConfig)...)
 	if err != nil {
 		return errors.New("BlazeCore native preflight rejected")
@@ -224,7 +248,7 @@ func (r *blazeChildRuntime) checkBlazeBootstrap(ctx context.Context, image strin
 }
 
 func (r *blazeChildRuntime) launchBlaze(ctx context.Context, generation int, image string, bind blazeBootstrapBindings) (err error) {
-	args := append([]string{"run", "-d", "--name", blazeChildName, "--label", "waylane.core.id=" + blazeCoreID,
+	args := append([]string{"run", "-d", "--pull", "never", "--name", blazeChildName, "--label", "waylane.core.id=" + blazeCoreID,
 		"--label", "waylane.core.generation=" + strconv.Itoa(generation), "--restart", "on-failure:3", "--network", "host"}, blazeContainerArgs()...)
 	defer func() {
 		if err != nil {

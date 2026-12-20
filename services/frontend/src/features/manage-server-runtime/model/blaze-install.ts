@@ -1,8 +1,5 @@
-export type BlazeInstall = {
-  action: 'deploy'
-  expected_generation: number
-  release: { id: string; catalog_revision: string; expected_digest: string }
-}
+import type { BlazeInstall } from '@/entities/core-release'
+export type { BlazeInstall }
 
 export function queuedGeneration(command: BlazeInstall, receipt: unknown): number {
   const expected = command.expected_generation + 1

@@ -22,7 +22,18 @@ from app.routers.node_registry import create_classic_node
 IMAGE = GHCR_NODE_REPOSITORY + "@sha256:" + "a" * 64
 
 
-def test_ghcr_token_write_only_and_node_wss_fallback(tmp_path, monkeypatch):
+def test_ghcr_panel_key_is_exchanged_for_scoped_node_and_blaze_grants(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+
+    from app.node_oci_settings.adapters import ghcr
+    from app.tls_material.adapters.vault import decrypt_private_key
+
+    async def exchange(client, key, repo):
+        assert repo in {ghcr.GHCR_NODE_REPOSITORY, ghcr.BLAZE_REPOSITORY}
+        assert decrypt_private_key(key.encrypted) in {fixture, "replaced-test-value"}
+        return "temporary-" + key.username
+
+    monkeypatch.setattr(ghcr, "exchange", exchange)
     monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
     fixture = "synthetic-credential-42"
 
@@ -46,15 +57,17 @@ def test_ghcr_token_write_only_and_node_wss_fallback(tmp_path, monkeypatch):
                     profile = (await public_registry_list(db, UUID(node["node_uuid"])))["registries"][0]
                     assert profile["credential_scope"] == "shared" and profile["has_credentials"]
                     assert fixture not in str(profile)
-                    assert (await transport_registry(db, node["node_uuid"], IMAGE))["password"] == fixture
-                await save_node_registry(db, UUID(first["node_uuid"]), RegistryUpdate(
-                    repository=GHCR_NODE_REPOSITORY, username="local", password="local-test-value"))
-                assert (await transport_registry(db, first["node_uuid"], IMAGE))["username"] == "local"
+                    auth = await transport_registry(db, node["node_uuid"], IMAGE)
+                    assert auth["registry_token"] == "temporary-robot" and fixture not in str(auth)
+                with pytest.raises(HTTPException) as failure:
+                    await save_node_registry(db, UUID(first["node_uuid"]), RegistryUpdate(
+                        repository=GHCR_NODE_REPOSITORY, username="local", password="local-test-value"))
+                assert failure.value.status_code == 422
                 await save_shared_ghcr(db, SharedGHCRWrite(username="rotated", token="replaced-test-value"))
-                assert (await transport_registry(db, second["node_uuid"], IMAGE))["password"] == "replaced-test-value"
+                assert (await transport_registry(db, second["node_uuid"], IMAGE))["registry_token"] == "temporary-rotated"
                 await db.execute(update(node_agent_registrations).where(
                     node_agent_registrations.c.node_uuid == second["node_uuid"]
-                ).values(last_seen_at=datetime.now(UTC), capabilities=["node.release.v1"]))
+                ).values(last_seen_at=datetime.now(UTC), capabilities=["node.release.v1", ghcr.AGENT_PULL_CAPABILITY, ghcr.PULL_CAPABILITY]))
                 await db.commit()
                 queued = await queue_node_operation(db, UUID(second["node_uuid"]), NodeOperationInput(
                     action="update", image=IMAGE, expected_generation=0))
@@ -63,18 +76,24 @@ def test_ghcr_token_write_only_and_node_wss_fallback(tmp_path, monkeypatch):
                 await session.receive(control.new_message("hello", second["node_uuid"]))
                 assert (await session.outgoing.get()).kind == "hello_ack"
                 await session.receive(control.new_message("telemetry", second["node_uuid"], payload={
-                    "node_version": "0.1.0", "capabilities": ["node.release.v1"],
+                    "node_version": "0.1.0", "capabilities": ["node.release.v1", ghcr.AGENT_PULL_CAPABILITY, ghcr.PULL_CAPABILITY],
                 }))
                 await session.push_desired()
                 frame = await session.outgoing.get()
                 assert frame.kind == "node_action"
-                assert frame.payload.fields["username"].string_value == "rotated"
-                assert frame.payload.fields["password"].string_value == "replaced-test-value"
+                assert frame.payload.fields["registry_token"].string_value == "temporary-rotated"
+                assert b"replaced-test-value" not in frame.SerializeToString()
+                payload = {"image": ghcr.BLAZE_REPOSITORY + "@sha256:" + "a" * 64}
+                desired = {"generation": 1, "applied_generation": 0}
+                assert await session._authorize_blaze_pull(db, desired, payload)
+                assert payload["registry_token"] == "temporary-rotated"
+                session._session_capabilities.clear()
+                assert not await session._authorize_blaze_pull(db, desired, {"image": payload["image"]})
                 await session.close()
                 cleared = await clear_shared_ghcr(db)
                 assert not cleared["configured"]
                 assert not (await transport_registry(db, second["node_uuid"], IMAGE))["password"]
-                assert (await transport_registry(db, first["node_uuid"], IMAGE))["password"] == "local-test-value"
+                assert "registry_token" not in (await transport_registry(db, first["node_uuid"], IMAGE))
         finally:
             await engine.dispose()
 

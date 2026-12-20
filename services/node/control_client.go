@@ -148,7 +148,7 @@ func controlDesiredFromPayload(payload *structpb.Struct) (xrayDesired, error) {
 	return desired, nil
 }
 func controlTelemetryPayload(state string) (map[string]any, error) {
-	capabilities := []string{coreRuntimeCapability, "docker.rootless.inspect", "xray.protobuf.binary", "xray.stats.readonly"}
+	capabilities := []string{coreRuntimeCapability, coreProgressCapability, corePowerCapability, corePrepareCapability, corePrepareConfigCapability, "core.logs.v1", "docker.rootless.inspect", "xray.protobuf.binary", "xray.stats.readonly"}
 	if xraySubscriptionSyncSupported() {
 		capabilities = append(capabilities, xraySubscriptionSyncCapability)
 	}
@@ -165,7 +165,10 @@ func controlTelemetryPayload(state string) (map[string]any, error) {
 	}
 	check, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	image, agent := readAgentVersions(check)
+	image, agent, supportsGrant := readAgentVersions(check)
+	if supportsGrant {
+		capabilities = append(capabilities, "node.ghcr-pull.v1")
+	}
 	nodeVersion := strings.TrimPrefix(strings.TrimPrefix(version, "node-v"), "agent-v")
 	raw, err := json.Marshal(map[string]any{"node_version": nodeVersion,
 		"node_image":      image,
@@ -214,6 +217,8 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 	if err := stream.Send(hello); err != nil {
 		return err
 	}
+	var logs logSubscription
+	defer logs.stop()
 	var sender sync.Mutex
 	send := func(msg *controlEnvelope) error {
 		sender.Lock()
@@ -224,6 +229,8 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 	var lastReleaseReport string
 	var controlHelloAccepted atomic.Bool
 	var runtimeNegotiated atomic.Bool
+	var progressEnabled bool
+	var powerEnabled bool
 	sendReleaseReport := func() error {
 		if !controlHelloAccepted.Load() {
 			return nil
@@ -271,6 +278,9 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 		return nil
 	}
 	blazeOfficialSupported := officialBlazeDriverSupported(drivers)
+	prepareCtx, cancelPrepare := context.WithCancel(ctx)
+	defer cancelPrepare()
+	preparing := make(chan struct{}, 1)
 	xrayJobs := newXrayReleaseStream(ctx, ident.UUID, drivers, send)
 	defer xrayJobs.close()
 	sendTelemetry := func() error {
@@ -286,7 +296,7 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 		}
 		if blazeOfficialSupported {
 			capabilities, _ := payload["capabilities"].([]any)
-			payload["capabilities"] = append(capabilities, blazeOfficialImageCapability)
+			payload["capabilities"] = append(capabilities, blazeOfficialImageCapability, "ghcr.pull.v1")
 		}
 		if xrayJobs.supported() {
 			capabilities, _ := payload["capabilities"].([]any)
@@ -395,9 +405,17 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 			swap := false
 			blazeOfficialNegotiated = false
 			runtimeNegotiated.Store(false)
+			progressEnabled = false
+			powerEnabled = false
 			blazeTaggedNegotiated.Store(false)
 			if reply.Payload != nil {
 				for _, capability := range reply.Payload.GetFields()["server_capabilities"].GetListValue().GetValues() {
+					if capability.GetStringValue() == coreProgressCapability {
+						progressEnabled = true
+					}
+					if capability.GetStringValue() == corePowerCapability {
+						powerEnabled = true
+					}
 					if capability.GetStringValue() == coreRuntimeCapability {
 						runtimeNegotiated.Store(true)
 					}
@@ -440,12 +458,13 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 				return errors.New("unsupported Node operation")
 			}
 			var input struct {
-				OperationID string `json:"operation_id"`
-				Action      string `json:"action"`
-				Image       string `json:"image"`
-				Repository  string `json:"repository"`
-				Username    string `json:"username"`
-				Password    string `json:"password"`
+				OperationID   string `json:"operation_id"`
+				Action        string `json:"action"`
+				Image         string `json:"image"`
+				Repository    string `json:"repository"`
+				Username      string `json:"username"`
+				Password      string `json:"password"`
+				RegistryToken string `json:"registry_token,omitempty"`
 			}
 			raw, marshalErr := json.Marshal(reply.Payload.AsMap())
 			if marshalErr != nil || json.Unmarshal(raw, &input) != nil || !releaseOperationUUID.MatchString(input.OperationID) {
@@ -464,7 +483,7 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 			}
 			jobCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
 			job, updateErr := submitAgentRelease(jobCtx, input.OperationID, input.Image, registryPullCredential{
-				Repository: input.Repository, Username: input.Username, Password: input.Password,
+				Repository: input.Repository, Username: input.Username, Password: input.Password, RegistryToken: input.RegistryToken,
 			})
 			if updateErr != nil {
 				// The requester may die after Agent accepted the operation.
@@ -555,14 +574,27 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 			if !runtimeNegotiated.Load() {
 				return errors.New("core commands not negotiated")
 			}
-			result, err := executeCoreCommand(ctx, drivers, reply)
+			if action := commandResultOperation(reply.Operation); !powerEnabled && (action == "enable" || action == "disable") {
+				return errors.New("core power not negotiated")
+			}
+			if reply.Operation == "prepare" {
+				startPreparation(prepareCtx, preparing, drivers, reply, progressEnabled, send)
+				continue
+			}
+			var target logTarget
+			work := context.WithValue(ctx, logTargetKey{}, &target)
+			work = withCoreProgress(work, progressEnabled && (reply.Operation == "install" || corePowerAction(reply.Operation)), reply, send)
+			result, err := executeCoreCommand(work, drivers, reply)
 			if err != nil {
 				return err
 			}
 			if err = send(result); err != nil {
 				return err
 			}
-			if reply.CoreID == blazeCoreID && result.Status == "ok" && reply.Operation != "logs" {
+			if reply.Operation == "logs" && result.Status == "ok" {
+				logs.start(ctx, target, reply, send)
+			}
+			if reply.CoreID == blazeCoreID && result.Status == "ok" && reply.Operation != "logs" && reply.Operation != "disable" {
 				if err = sendBlazeAccess(); err != nil {
 					return err
 				}
@@ -579,6 +611,10 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 				return errors.New("binary command targeted unknown core")
 			}
 			workCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
+			workCtx = withCoreProgress(workCtx, progressEnabled, reply, send)
+			if reply.Operation == "stop" {
+				coreProgress(workCtx, "stopping")
+			}
 			outcome, err := driver.ApplyDesired(workCtx, reply)
 			cancel()
 			if err != nil {

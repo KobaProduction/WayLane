@@ -26,12 +26,13 @@ const blazeMaxGeneration = 2147483647
 var blazeImageRE = regexp.MustCompile(`^ghcr[.]io/arthurkoba/blazecore@sha256:[0-9a-f]{64}$`)
 
 type blazeDesired struct {
-	Configured bool            `json:"configured"`
-	Generation int             `json:"generation"`
-	Action     string          `json:"action"`
-	Image      string          `json:"image,omitempty"`
-	Version    string          `json:"version,omitempty"`
-	Config     json.RawMessage `json:"config,omitempty"`
+	RegistryToken string          `json:"registry_token,omitempty"`
+	Configured    bool            `json:"configured"`
+	Generation    int             `json:"generation"`
+	Action        string          `json:"action"`
+	Image         string          `json:"image,omitempty"`
+	Version       string          `json:"version,omitempty"`
+	Config        json.RawMessage `json:"config,omitempty"`
 }
 
 type blazeState struct {
@@ -80,12 +81,12 @@ func decodeBlazeDesired(payload *structpb.Struct) (blazeDesired, error) {
 	}
 	switch d.Action {
 	case "deploy":
-		if !d.validRelease() {
+		if !d.validRelease() || (d.RegistryToken != "" && (!d.officialImage() || !validPullToken(d.RegistryToken))) {
 			return d, errors.New("BlazeCore requires an approved digest, valid version and exact private bootstrap configuration")
 		}
 		d.Config = json.RawMessage(blazeConfigForImage(d.Image))
 	case "stop":
-		if d.Image != "" || d.Version != "" || len(d.Config) != 0 {
+		if d.RegistryToken != "" || d.Image != "" || d.Version != "" || len(d.Config) != 0 {
 			return d, errors.New("BlazeCore stop must not include image/version/config")
 		}
 	default:
@@ -246,6 +247,11 @@ func (d *blazeCoreDriver) ApplyDesired(ctx context.Context, message *controlEnve
 	}
 	if message.CoreID != blazeCoreID || message.Generation != uint64(desired.Generation) || message.Operation != desired.Action {
 		return blazeResult("blazecore_invalid_envelope"), nil
+	}
+	// A refreshed bearer must not change generation identity or enter the journal.
+	if desired.RegistryToken != "" {
+		ctx = context.WithValue(ctx, blazeGrantKey{}, desired.RegistryToken)
+		desired.RegistryToken = ""
 	}
 	raw, err := json.Marshal(desired)
 	if err != nil {

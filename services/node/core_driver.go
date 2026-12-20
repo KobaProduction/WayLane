@@ -21,6 +21,7 @@ type coreApplyResult struct {
 
 // xrayCoreDriver owns the Xray child and its independent generation state.
 type xrayCoreDriver struct {
+	prepared  bootstrapCache
 	socket    string
 	stateDir  string
 	mu        sync.Mutex

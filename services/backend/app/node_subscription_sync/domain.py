@@ -27,6 +27,7 @@ class Target:
     status: str
     action: str
     release_installing: bool = False
+    runtime_changing: bool = False
 
     def next_action(self) -> str:
         if self.explicit_runtime_pending():
@@ -37,6 +38,8 @@ class Target:
         return self.defer_subscription_refresh() or (self.status == "pending" and self.action in EXPLICIT_RUNTIME_ACTIONS)
 
     def defer_subscription_refresh(self) -> bool:
+        if self.status == "disabled" or self.runtime_changing:
+            return True
         return self.release_installing or manual_sync_unsettled(
             self.action, self.status, self.generation, self.applied_generation,
         )

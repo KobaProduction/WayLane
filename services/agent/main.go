@@ -468,7 +468,7 @@ func (m *manager) serve(ctx context.Context) error {
 	mux.HandleFunc("GET /v1/node", func(w http.ResponseWriter, r *http.Request) {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		_ = json.NewEncoder(w).Encode(map[string]any{"api_version": 1, "image": m.image, "agent_version": agentVersion})
+		_ = json.NewEncoder(w).Encode(map[string]any{"api_version": 1, "image": m.image, "agent_version": agentVersion, "ghcr_pull_v1": true})
 	})
 	m.registerReleaseRoutes(mux, ctx)
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}

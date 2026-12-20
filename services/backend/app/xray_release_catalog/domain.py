@@ -13,7 +13,7 @@ VERSION = re.compile(r"(?:0|[1-9][0-9]{0,3})(?:\.(?:0|[1-9][0-9]{0,3})){2}")
 PIN = re.compile(r"sha256:[0-9a-f]{64}")
 SOURCE = re.compile(r"[0-9a-f]{40}")
 RELEASE_ID = re.compile(r"gh:[1-9][0-9]{0,20}")
-type Channel = Literal["stable", "prerelease"]
+type Channel = Literal["stable", "prerelease", "nightly"]
 type Availability = Literal["preparable", "unverified", "unavailable"]
 type Status = Literal["ready", "partial", "unavailable"]
 

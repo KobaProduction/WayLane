@@ -65,9 +65,3 @@ def registry_view(registry: Registry, preferred: str, official: str, shared: str
 
 def safe_registry_text(value: str) -> bool:
     return all(separator not in value for separator in ("\r", "\n", "\0"))
-
-
-def credential_delivery_scope(repository: str, official: str, *, configured: bool, local_secret: bool) -> str:
-    if not configured and repository != official:
-        raise InvalidRegistry("Registry is no longer configured for this Node")
-    return "shared" if repository == official and not local_secret else "node"

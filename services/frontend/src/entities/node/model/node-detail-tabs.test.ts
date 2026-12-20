@@ -9,9 +9,11 @@ test('node detail links accept only known tabs and fall back to overview', () =>
   }
 })
 
-test('primary navigation groups existing Core and registry deep links', async () => {
-  const { NODE_PRIMARY_TABS, primaryNodeTab } = await import('./node-detail-tabs')
-  assert.deepEqual([...NODE_PRIMARY_TABS], ['overview', 'operations', 'diagnostics'])
-  for (const tab of ['cores', 'xray', 'blazecore', 'tls'] as const) assert.equal(primaryNodeTab(tab), 'operations')
-  assert.equal(validNodeDetailTab('registry'), 'cores', 'retired Node registry bookmark opens Core settings')
+test('obsolete settings tabs resolve to overview and journals retain their routes', () => {
+  assert.equal(validNodeDetailTab('operations'), 'overview')
+  assert.equal(validNodeDetailTab('diagnostics'), 'events')
+  assert.equal(validNodeDetailTab('core-logs'), 'core-logs')
+  for (const retired of ['registry', 'cores', 'core-versions', 'xray', 'blazecore', 'tls']) {
+    assert.equal(validNodeDetailTab(retired), 'overview')
+  }
 })

@@ -1,10 +1,12 @@
+import { CoreLogs } from '@/features/manage-server-runtime'
+import { NODE_CORES } from '@/entities/node'
 import { Link } from 'react-router'
 import { Download, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { CatalogReadFailure } from '@/shared/ui/catalog-read-failure'
-import { EVENT_CATEGORIES, NODE_EVENT_LIMIT, NodeEventTable } from '@/entities/node-event'
+import { EVENT_CATEGORIES, NodeEventTable } from '@/entities/node-event'
 import { EVENT_PERIODS } from '../model/event-snapshot-window'
 import { useNodeLogs } from '../model/use-node-logs'
 
@@ -15,12 +17,30 @@ function NodeLogSource({ view }: { view: LogsView }) {
   const { t } = useTranslation()
   const { canListNodes, directory, requestedNode, nodeUUID, updateQuery } = view
   if (!canListNodes) return <NodeLogExactSource key={requestedNode} requestedNode={requestedNode} select={value => updateQuery('node', value)} />
-  return <select aria-label={t('nodes.controlJournal.node')} className={selectClass + ' max-w-full sm:max-w-64'}
-    disabled={directory.phase !== 'ready' || !directory.nodes.length}
-    value={nodeUUID} onChange={event => updateQuery('node', event.target.value)}>
-    {!nodeUUID && <option value="">{t('nodes.controlJournal.selectNode')}</option>}
-    {directory.nodes.map(node => <option key={node.node_uuid} value={node.node_uuid}>{node.display_name}</option>)}
-  </select>
+  return <label className="grid min-w-0 flex-1 gap-1 text-sm font-medium sm:max-w-xs">
+    {t('nodes.controlJournal.node')}
+    <select className={selectClass + ' w-full font-normal'} disabled={directory.phase !== 'ready' || !directory.nodes.length}
+      value={nodeUUID} onChange={event => updateQuery('node', event.target.value)}>
+      {!nodeUUID && <option value="">{t('nodes.controlJournal.selectNode')}</option>}
+      {directory.nodes.map(node => <option key={node.node_uuid} value={node.node_uuid}>{node.display_name}</option>)}
+    </select>
+  </label>
+}
+
+function CoreSourcePicker({ view }: { view: LogsView }) {
+  const { t } = useTranslation()
+  const { source, sources, selectCore, nodeUUID, query } = view
+  return <label className="grid min-w-0 flex-1 gap-1 text-sm font-medium sm:max-w-xs">
+    {t('nodes.workspace.core')}
+    <select className={selectClass + ' w-full font-normal'} value={source?.key ?? ''} disabled={!sources.length}
+      onChange={event => selectCore(event.target.value)}>
+      {!source && <option value="" disabled>{t(query.isPending ? 'nodes.workspace.loading' : 'serverInfo.notRunning')}</option>}
+      {sources.map(item => <option key={item.key} value={item.key}>
+        {NODE_CORES.find(core => core.id === item.row.engine)?.name} {item.row.core_version}
+        {item.row.node_uuid !== nodeUUID && ' · ' + item.node}
+      </option>)}
+    </select>
+  </label>
 }
 
 function NodeLogExactSource({ requestedNode, select }: { requestedNode: string; select: (value: string) => void }) {
@@ -36,11 +56,19 @@ function NodeLogExactSource({ requestedNode, select }: { requestedNode: string; 
 
 function NodeLogActions({ view }: { view: LogsView }) {
   const { t } = useTranslation()
-  const { canListNodes, directory, phase, nodeUUID, refresh, canDownload, download } = view
-  return <div className="flex flex-wrap items-center gap-2">
-    <NodeLogSource view={view} />
-    {nodeUUID && canListNodes && <Link className="text-sm text-primary hover:underline" to={'/nodes/registry/' + encodeURIComponent(nodeUUID) + '?tab=diagnostics'}>{t('nodes.controlJournal.backToNode')}</Link>}
-    <div className="flex flex-wrap items-center gap-2 sm:ms-auto">
+  const { canListNodes, directory, phase, nodeUUID, refresh, canDownload, download, journal } = view
+  return <div className="flex flex-wrap items-end gap-3">
+    <div className="flex w-full min-w-0 flex-wrap items-end gap-3 sm:w-auto sm:flex-1 sm:basis-80">
+      <NodeLogSource view={view} />
+      {!journal && <CoreSourcePicker view={view} />}
+    </div>
+    {nodeUUID && canListNodes && <Button asChild size="sm" variant="link" className="px-0">
+      <Link to={'/nodes/registry/' + encodeURIComponent(nodeUUID) + '?tab=overview'}>{t('nodes.controlJournal.backToNode')}</Link>
+    </Button>}
+    {view.canReadCore && <Button size="sm" variant="outline" className="ms-auto" onClick={() => view.showJournal(!journal)}>
+      {t(journal ? 'nodes.logs.title' : 'runtime.history')}
+    </Button>}
+    {journal && <div className="flex flex-wrap items-center gap-2 sm:ms-auto">
       <Button size="sm" variant="outline" disabled={nodeUUID ? phase === 'loading' : !canListNodes || directory.phase !== 'ready'}
         onClick={() => nodeUUID ? void refresh() : directory.reload()}>
         <RefreshCw aria-hidden="true" className="me-1.5 size-4" />{t('nodes.controlJournal.refresh')}
@@ -48,7 +76,7 @@ function NodeLogActions({ view }: { view: LogsView }) {
       <Button size="sm" variant="outline" disabled={!canDownload} onClick={download}>
         <Download aria-hidden="true" className="me-1.5 size-4" />{t('nodes.controlJournal.export')}
       </Button>
-    </div>
+    </div>}
   </div>
 }
 
@@ -71,17 +99,6 @@ function NodeLogFilters({ view }: { view: LogsView }) {
       <option value="">{t('nodes.controlJournal.allResults')}</option>
       {statusOptions.map(value => <option key={value} value={value}>{t('nodes.eventTable.status.' + value, { defaultValue: value })}</option>)}
     </select>
-  </div>
-}
-
-function NodeLogSnapshot({ view }: { view: LogsView }) {
-  const { t, i18n } = useTranslation()
-  const { fetchedAt, loaded, range, visibleEvents } = view
-  const fmt = new Intl.DateTimeFormat(i18n.resolvedLanguage, { dateStyle: 'medium', timeStyle: 'short' })
-  return <div className="space-y-1 text-xs text-muted-foreground" role="note" aria-label={t('nodes.controlJournal.scopeLabel')}>
-    <p>{t('nodes.controlJournal.scope', { limit: NODE_EVENT_LIMIT })}</p>
-    {fetchedAt !== null && <p>{t('nodes.controlJournal.snapshot', { time: fmt.format(fetchedAt), matched: visibleEvents.length, loaded })}</p>}
-    {range && <p>{t('nodes.controlJournal.loadedRange', { oldest: fmt.format(range.oldest), newest: fmt.format(range.newest) })}</p>}
   </div>
 }
 
@@ -129,6 +146,15 @@ function NodeLogPagination({ view }: { view: LogsView }) {
   </div>
 }
 
+function SelectedCoreLogs({ view }: { view: LogsView }) {
+  const { query, source } = view
+  const { t } = useTranslation()
+  if (query.isError) return <CatalogReadFailure retry={() => void query.refetch()} />
+  if (query.isPending) return <p role="status">{t('nodes.workspace.loading')}</p>
+  if (!source) return null
+  return <CoreLogs row={source.row} compact />
+}
+
 export default function NodeLogs() {
   const { t } = useTranslation()
   const view = useNodeLogs()
@@ -136,12 +162,12 @@ export default function NodeLogs() {
   return <section className="min-w-0 space-y-3 px-4 py-3" aria-label={t('nodes.logs.title')}>
     <NodeLogActions view={view} />
     <NodeLogDirectoryStatus view={view} />
-    <NodeLogSnapshot view={view} />
-    {view.nodeUUID && <>
+    {!view.journal && view.nodeUUID && <SelectedCoreLogs view={view} />}
+    {view.journal && view.nodeUUID && <>
       <NodeLogFilters view={view} />
       <NodeLogEventStatus view={view} />
       {view.paged.rows.length > 0 && <>
-        <NodeEventTable key={view.nodeUUID} events={view.paged.rows} details />
+        <NodeEventTable key={view.nodeUUID} events={view.paged.rows} history={view.history} />
         <NodeLogPagination view={view} />
       </>}
     </>}

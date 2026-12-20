@@ -16,4 +16,4 @@ export {
   coreConfigurationDocumentUrl, coreConfigurationDocumentId, isArchivedCoreHint,
   type ConfigEngine, type ConfigCatalogEngine,
 } from './model/core-configuration-routes'
-export { useConfigurationOptions, type ConfigurationOption } from './api/use-configuration-options'
+export { readConfigurationOptions, useConfigurationOptions, type ConfigurationOption } from './api/use-configuration-options'

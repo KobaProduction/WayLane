@@ -28,6 +28,8 @@ async def public_registry_list(db, node):
 
 
 async def save_node_registry(db, node, body):
+    if body.repository == GHCR_NODE_REPOSITORY:
+        raise HTTPException(422, "Configure GHCR once in the panel registry settings")
     with settings(db) as service:
         return await service.save(Change(str(node), body.repository, body.username, body.password, body.set_default))
 

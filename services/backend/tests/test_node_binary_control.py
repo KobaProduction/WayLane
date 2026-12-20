@@ -645,3 +645,25 @@ def test_manual_xray_sync_requires_fresh_websocket_delivery_before_exact_confirm
         assert await recorded_state() == ("running", 2, [2])
 
     asyncio.run(run())
+
+
+@pytest.mark.asyncio
+async def test_switch_receipts_wake_publisher_without_waiting_for_heartbeat(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    agent = control.AgentBinarySession(NODE_UUID, SECRET)
+    agent._started = agent._switch_active = True
+    monkeypatch.setattr(control, "check_agent", AsyncMock())
+    monkeypatch.setattr(agent, "_receive_result", AsyncMock())
+    sent = asyncio.Event()
+    monkeypatch.setattr(agent, "push_desired", AsyncMock(side_effect=sent.set))
+    publisher = asyncio.create_task(agent.publisher())
+    try:
+        await asyncio.wait_for(sent.wait(), 1)
+        sent.clear()
+        await agent.receive(control.new_message("result", NODE_UUID, generation=1))
+        await asyncio.wait_for(sent.wait(), 1)
+        assert agent.push_desired.await_count == 2
+    finally:
+        await agent.close()
+        await asyncio.wait_for(publisher, 1)

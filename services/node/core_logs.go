@@ -33,6 +33,9 @@ func coreContainerLogs(ctx context.Context, id string, result map[string]any) er
 	if err := cmd.Run(); err != nil {
 		return err
 	}
+	if target, ok := ctx.Value(logTargetKey{}).(*logTarget); ok {
+		target.container = id
+	}
 	result["events"] = parseCoreLog(output.String())
 	return nil
 }

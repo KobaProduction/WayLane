@@ -337,11 +337,10 @@ async def _assignment_target_rows(db: AsyncSession, *, node_uuid: str | None = N
     return (await db.execute(query)).mappings()
 
 
-def _assignment_target_block(row):
+def supports_document_assignment(capabilities):
     from app.blazecore_control.domain.release import (
         BLAZE_CAPABILITY,
         BLAZE_MANAGEMENT_CAPABILITY,
-        valid_managed_config,
     )
     from app.blazecore_grants.domain import BLAZE_ACCESS_CAPABILITY
     from app.blazecore_native_gate.adapters.document import BLAZE_DOCUMENT_CAPABILITY, BLAZE_NATIVE_CAPABILITY
@@ -351,11 +350,17 @@ def _assignment_target_block(row):
         BLAZE_PROFILE_CAPABILITY, BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY,
         BLAZE_NATIVE_CAPABILITY, BLAZE_DOCUMENT_CAPABILITY, BLAZE_SWAP_CAPABILITY,
     }
+    return required <= set(capabilities or [])
+
+
+def _assignment_target_block(row):
+    from app.blazecore_control.domain.release import valid_managed_config
+
     return assignment_block_reason(
         last_error=row["last_error"],
         profile_generation=row["profile_generation"], generation=row["generation"], profile_status=row["status"],
         has_legacy_profile=lambda: legacy_profile_blocks_document_swap(row),
-        supports_native_editor=lambda: required <= set(row["capabilities"] or []),
+        supports_native_editor=lambda: supports_document_assignment(row["capabilities"]),
         supports_runtime=lambda: valid_managed_config(row["image"], row["config"]),
     )
 

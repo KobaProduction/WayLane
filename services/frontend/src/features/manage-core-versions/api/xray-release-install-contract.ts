@@ -1,4 +1,4 @@
-import { exactReleaseId, isRecord, opaqueRevision, releaseVersionSyntax, stringMatches, wireStamp } from './core-release-contract'
+import { exactReleaseId, isRecord, opaqueRevision, releaseVersionSyntax, stringMatches, wireStamp } from '@/entities/core-release'
 
 const uuid4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const phases = new Set<unknown>(['preparing', 'prepared', 'confirming', 'running', 'failed', 'expired', 'rolled_back', 'rollback_unknown'])

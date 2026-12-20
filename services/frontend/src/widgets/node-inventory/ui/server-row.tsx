@@ -3,7 +3,7 @@ import { useAdmin, hasPermission } from '@/entities/administrator'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate } from 'react-router'
-import { Activity, ChevronDown, Download, FileText, Gauge, Link2, MoreVertical, Package, Pencil, Server, Settings, Upload } from 'lucide-react'
+import { Activity, Download, FileText, Gauge, Link2, MoreVertical, Package, Pencil, Server, Upload } from 'lucide-react'
 import { nodeAddresses, releaseLabel, NODE_CORES, type NodeRegistration, type NodeTelemetrySummary, type ServerAssignment, type wssObservationState } from '@/entities/node'
 import { coreConfigurationDocumentUrl } from '@/entities/core-config'
 import { cn } from '@/shared/lib/utils'
@@ -43,46 +43,36 @@ export function Identity({ row, card }: Props & { card?: boolean }) {
 
 export function Addresses({ row }: Props) {
   const { t } = useTranslation()
-  const { external, internal } = nodeAddresses(row.node)
-  return <dl className="min-w-0 space-y-1 text-xs">
-    {([['external', external], ['internal', internal]] as const).map(([key, ips]) =>
-      <div className="flex flex-wrap items-start gap-x-2 gap-y-0.5" key={key}>
-        <dt className="inline-flex items-center gap-1 text-muted-foreground">
-          {key === 'external' && <Link2 className="size-3 opacity-70" />}{t('serverInfo.' + key)}
-        </dt>
-        <dd className="min-w-0 break-all font-mono" dir="ltr">
-          {ips.length > 1 ? <details className="group/address">
-            <summary className="flex cursor-pointer list-none items-center gap-1" aria-label={t('serverInfo.' + key)}>
-              {ips[0]} <span className="text-primary group-open/address:hidden">+{ips.length - 1}</span>
-              <ChevronDown className="size-3 text-primary group-open/address:rotate-180" />
-            </summary>
-            {ips.slice(1).map(ip => <div key={ip} className="mt-0.5">{ip}</div>)}
-          </details> : ips[0] ?? '—'}
-        </dd>
-      </div>)}
+  const { external } = nodeAddresses(row.node)
+  return <dl className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-0.5 text-xs">
+    <dt className="inline-flex items-center gap-1 text-muted-foreground">
+      <Link2 className="size-3 opacity-70" />{t('serverInfo.external')}
+    </dt>
+    <dd className="min-w-0 break-all font-mono" dir="ltr">
+      {external.length ? external.map(ip => <div key={ip}>{ip}</div>) : '—'}
+    </dd>
   </dl>
 }
 
 export function Versions({ row, card }: Props & { card?: boolean }) {
   const { t } = useTranslation()
   const agent = releaseLabel(row.node.machine_metrics?.agent_version)
-  const node = releaseLabel(row.node.node_version)
   return <div className={cn('flex min-w-0 flex-col gap-1 text-xs', card && 'mt-2 border-t pt-2')}>
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      {([['node', node], ['agent', agent]] as const).map(([name, version]) =>
-        <span key={name} className="inline-flex min-w-0 items-center gap-1.5">
-          <Server className="size-3 shrink-0 text-muted-foreground" />
-          <span className="text-muted-foreground">{t('serverInfo.' + name)}</span>
-          <bdi className="break-all font-mono">{version ?? '—'}</bdi>
-        </span>)}
-    </div>
+    <span className="inline-flex min-w-0 items-center gap-1.5">
+      <Server className="size-3 shrink-0 text-muted-foreground" />
+      <span className="text-muted-foreground">{t('serverInfo.agent')}</span>
+      <bdi className="break-all font-mono">{agent ?? '—'}</bdi>
+    </span>
     {!row.assignments.length && <span className="inline-flex items-center gap-1.5 text-muted-foreground">
       <Package className="size-3" />{t(row.known ? 'runtime.absent' : 'serverInfo.unknown')}
     </span>}
     {row.assignments.map(item => <span key={item.engine} className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
       <Package className="size-3 shrink-0 text-muted-foreground" />
       <span className="text-muted-foreground">{t('nodes.workspace.core')}</span>
-      <bdi className="font-medium">{NODE_CORES.find(core => core.id === item.engine)?.name} {releaseLabel(item.core_version) ?? '—'}</bdi>
+      <bdi className="font-medium">{NODE_CORES.find(core => core.id === item.engine)?.name} {releaseLabel(item.core_version ?? item.requested_version)}</bdi>
+      {item.runtime_status !== 'running' && <span className={item.runtime_status === 'error' ? 'text-destructive' : 'text-muted-foreground'}>
+        {t(item.runtime_status === 'disabled' ? 'power.disabled' : item.runtime_status === 'error' ? 'nodes.workspace.error' : 'serverCore.waiting')}
+      </span>}
       {item.config_id && item.name && <Link className="truncate text-primary hover:underline" onClick={event => event.stopPropagation()}
         to={coreConfigurationDocumentUrl(item.config_id, item.engine)}>{item.name}</Link>}
     </span>)}
@@ -116,15 +106,13 @@ export function NodeActions({ row }: Props) {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         <DropdownMenuItem asChild><Link to={row.path}><Pencil />{t('nodes.details.tabs.overview')}</Link></DropdownMenuItem>
-        {row.node.status === 'approved' && <DropdownMenuItem asChild><Link to={tab + 'cores'}><Settings />{t('nodes.workspace.settings')}</Link></DropdownMenuItem>}
         {row.node.status === 'approved' && <>
-          {row.known && <DropdownMenuItem asChild><Link to={active ? tab + 'core-versions&core=' + active.engine : row.path}>
-            <Download />{t(active ? 'nodeCoreVersions.title' : 'runtime.install')}
-          </Link></DropdownMenuItem>}
-          {hasPermission(admin, 'nodes', 'logs') && <DropdownMenuItem asChild><Link to={tab + 'core-logs'}><FileText />{t('runtime.logs')}</Link></DropdownMenuItem>}
-          <RuntimeActions menu node={row.node} row={active} />
+          {hasPermission(admin, 'nodes', 'logs') && hasPermission(admin, 'cores', 'read') && <DropdownMenuItem asChild><Link to={tab + 'core-logs'}><FileText />{t('runtime.logs')}</Link></DropdownMenuItem>}
+          <RuntimeActions menu enableUrl={tab + 'overview'} node={row.node} row={active} />
         </>}
-        <DropdownMenuItem asChild><Link to={tab + 'diagnostics'}><Activity />{t('nodes.details.tabs.diagnostics')}</Link></DropdownMenuItem>
+        {hasPermission(admin, 'nodes', 'logs') && <DropdownMenuItem asChild>
+          <Link to={tab + 'events'}><Activity />{t('runtime.history')}</Link>
+        </DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>
   </div>

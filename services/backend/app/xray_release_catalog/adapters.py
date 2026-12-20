@@ -64,7 +64,10 @@ def _release(row: object) -> Release | None:
         return None
     if when.tzinfo is None:
         return None
-    return Release(f"gh:{identifier}", tag, tag[1:], "prerelease" if row["prerelease"] else "stable", when)
+    channel = "prerelease" if row["prerelease"] else "stable"
+    if channel == "prerelease" and re.search(r"\bnightly\b", str(row.get("name", "")), re.IGNORECASE):
+        channel = "nightly"
+    return Release(f"gh:{identifier}", tag, tag[1:], channel, when)
 
 
 async def _listed_releases(client: httpx.AsyncClient) -> tuple[Release, ...]:
@@ -78,7 +81,8 @@ async def _listed_releases(client: httpx.AsyncClient) -> tuple[Release, ...]:
     ordered = sorted(releases, key=lambda row: (row.published_at, row.id), reverse=True)
     stable = tuple(item for item in ordered if item.channel == "stable")[:4]
     prereleases = tuple(item for item in ordered if item.channel == "prerelease")[:2]
-    return (stable or await _latest_stable(client)) + prereleases
+    nightly = tuple(item for item in ordered if item.channel == "nightly")[:2]
+    return (stable or await _latest_stable(client)) + prereleases + nightly
 
 
 async def _latest_stable(client: httpx.AsyncClient) -> tuple[Release, ...]:

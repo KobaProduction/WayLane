@@ -25,16 +25,15 @@ class SQLResultStore:
         if result.core == "blazecore":
             return await self._current_blaze(result.node)
         fields = TABLES[result.core].c
-        query = select(fields.generation, fields.applied_generation, fields.action, fields.runtime_status).where(
-            fields.node_uuid == result.node,
-        )
+        query = select(fields.generation, fields.applied_generation, fields.action, fields.runtime_status,
+                       fields.last_error).where(fields.node_uuid == result.node).with_for_update()
         row = (await self.db.execute(query)).one_or_none()
-        return Current(*row) if row is not None else None
+        return Current(*row[:4], timed_out=row.last_error == "switch_timeout") if row is not None else None
 
     async def _current_blaze(self, node: str) -> Current | None:
         fields = node_agent_blazecore_desired.c
         query = select(fields.generation, fields.applied_generation, fields.action, fields.runtime_status,
-                       fields.image, fields.config).where(fields.node_uuid == node).with_for_update()
+                       fields.image, fields.config, fields.last_error).where(fields.node_uuid == node).with_for_update()
         row = (await self.db.execute(query)).one_or_none()
         if row is None:
             return None
@@ -44,6 +43,7 @@ class SQLResultStore:
         identity = VerifiedBlazeRelease(row.image, release.version) if release is not None else None
         return Current(
             row.generation, row.applied_generation, row.action, row.runtime_status, official, identity,
+            timed_out=row.last_error == "switch_timeout",
             separate_archive_result_required=row.action == "deploy" and row.image is None,
         )
 
@@ -73,9 +73,10 @@ class SQLResultStore:
     async def rollback(self):
         await self.db.rollback()
 
-    async def publish_event(self, result):
+    async def publish_event(self, result, operation):
         await append_node_event(self.db, result.node, kind=f"{result.core}_result", core_id=result.core_id,
-                                generation=result.generation, status=result.status)
+                                generation=result.generation, status=result.status,
+                                operation=operation, error_code=result.error)
 
     async def commit(self):
         await self.db.commit()

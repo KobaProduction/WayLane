@@ -9,5 +9,12 @@ services:
       POSTGRES_USER: ${POSTGRES_USERNAME:-waylane}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
       POSTGRES_DB: ${POSTGRES_DATABASE:-waylane}
+  waylane-valkey:
+    extends:
+      file: docker-compose.yaml
+      service: waylane-valkey
+    environment:
+      VALKEYCLI_AUTH: ${WAYLANE_VALKEY_PASSWORD:?}
 volumes:
   postgres-data: {}
+  valkey-data: {}

@@ -6,10 +6,13 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 from pydantic import BaseModel, field_serializer
+from sqlalchemy import select
 
+from app.db.models import node_agent_registrations
 from app.node_lifecycle.adapters import SQLQueueStore
 from app.node_lifecycle.application import QueueOperation
 from app.node_lifecycle.domain import Conflict, InvalidOperation, Request
+from app.node_oci_settings.adapters.ghcr import AGENT_PULL_CAPABILITY, panel_key
 from app.node_oci_settings.domain.images import GHCR_NODE_REPOSITORY, image_repository
 
 
@@ -53,7 +56,19 @@ class NodeOperationInvalid(BaseModel):
     detail: str | dict[str, str]
 
 
+async def _check_private_pull(db, node, body):
+    if body.action != "update" or image_repository(body.image) != GHCR_NODE_REPOSITORY:
+        return
+    if await panel_key(db) is None:
+        return
+    fields = node_agent_registrations.c
+    capabilities = await db.scalar(select(fields.capabilities).where(fields.node_uuid == str(node)))
+    if capabilities is not None and AGENT_PULL_CAPABILITY not in capabilities:
+        raise HTTPException(409, "Node and Agent need GHCR pull support")
+
+
 async def queue_node_operation(db, node, body):
+    await _check_private_pull(db, node, body)
     service = QueueOperation(
         SQLQueueStore(db), lambda: datetime.now(UTC), lambda: str(uuid4()), image_repository, GHCR_NODE_REPOSITORY,
     )

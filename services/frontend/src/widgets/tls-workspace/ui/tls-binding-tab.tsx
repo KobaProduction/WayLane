@@ -15,7 +15,6 @@ function TlsBindingRow({ b, targets, busy, unbind, canUpdate }: { b: TlsBinding;
         <div className="text-muted-foreground text-xs">{b.preset_name} · ревизия {b.revision} · доставка TLS не проверена</div>
       </div>
       <div className="flex flex-wrap gap-2">
-        <Link className="text-sm underline" to={`/nodes/registry/${encodeURIComponent(b.node_uuid)}?tab=tls`}>TLS на Node</Link>
         {canUpdate && <AlertDialog>
           <AlertDialogTrigger asChild>
             <Button variant="outline" size="sm" disabled={busy}>Отключить</Button>

@@ -6,7 +6,13 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import begin_immediate_if_sqlite
-from app.db.models import node_agent_registrations, node_agent_xray_desired, node_agent_xray_managed_inbounds
+from app.db.core_occupancy import SWITCH_RESULTS, power_in_flight
+from app.db.models import (
+    node_agent_registrations,
+    node_agent_xray_desired,
+    node_agent_xray_managed_inbounds,
+    node_core_commands,
+)
 from app.db.subscription_reconcile import lock_scoped_retry_ledger, stage_scoped_retries
 from app.db.xray_assignment_view import xray_assignment_control_fields
 from app.db.xray_desired import compare_write
@@ -73,6 +79,14 @@ def _refreshable_targets_query():
     )
 
 
+def _runtime_change(node, generation):
+    fields = node_core_commands.c
+    switching = select(1).where(
+        fields.node_uuid == node, fields.operation == "switch", fields.status.not_in(SWITCH_RESULTS),
+    ).exists()
+    return switching | power_in_flight("xray", node, generation)
+
+
 async def lock_refreshable_targets(
     db: AsyncSession, *, limit: int, after: str | None = None, node_uuid: str | None = None,
 ) -> list[Target]:
@@ -83,7 +97,16 @@ async def lock_refreshable_targets(
     if node_uuid is not None:
         query = query.where(fields.node_uuid == node_uuid)
     query = query.order_by(fields.node_uuid).limit(limit).with_for_update(of=node_agent_xray_desired)
-    return [Target(*row) for row in (await db.execute(query)).all()]
+    rows = (await db.execute(query)).all()
+    if not rows:
+        return []
+    # A power command or switch may have committed while we waited for the desired locks.
+    busy = select(fields.node_uuid).where(
+        fields.node_uuid.in_([row.node_uuid for row in rows]),
+        _runtime_change(fields.node_uuid, fields.generation),
+    )
+    changing = set(await db.scalars(busy))
+    return [Target(*row, runtime_changing=row.node_uuid in changing) for row in rows]
 
 
 async def stage_subscription_refresh(db: AsyncSession, node_uuid: str, generation: int, action: str) -> bool:
@@ -115,7 +138,8 @@ def _manual_snapshot_query(node: str):
         select(control.c.registration_status, control.c.capabilities, control.c.last_seen_at, control.c.lifecycle_active,
                fields.source_core_id, fields.generation, fields.applied_generation, fields.runtime_status, fields.action,
                fields.reported_at, fields.config.is_not(None).label("configured"), managed.label("managed"),
-               fields.release_install_operation_id.is_not(None).label("release_installing"))
+               (fields.release_install_operation_id.is_not(None)
+                | _runtime_change(node, fields.generation)).label("runtime_busy"))
         .select_from(control.outerjoin(desired, desired.c.node_uuid == control.c.node_uuid))
     )
 
@@ -126,7 +150,7 @@ def _manual_snapshot(row) -> ManualSnapshot:
         row["source_core_id"], row["generation"], row["applied_generation"], row["runtime_status"], row["action"],
         row["reported_at"], row["last_seen_at"], row["registration_status"] == "approved",
         "xray.protobuf.binary" in caps and MANUAL_SYNC_CAPABILITY in caps,
-        bool(row["managed"]), bool(row["configured"]), bool(row["lifecycle_active"] or row["release_installing"]),
+        bool(row["managed"]), bool(row["configured"]), bool(row["lifecycle_active"] or row["runtime_busy"]),
     )
 
 

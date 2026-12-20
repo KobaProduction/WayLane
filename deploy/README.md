@@ -8,7 +8,7 @@ resources. **Do not** use the all-in-one root Compose or legacy
 | --- | --- | --- | --- | --- |
 | **WayLane / Backend** | `/services/backend` | `/docker-compose.coolify.yaml` | `services/backend/**` | GitHub App → automatic on `main` push |
 | **WayLane / Frontend** | `/services/frontend` | `/docker-compose.coolify.yaml` | `services/frontend/**` | GitHub App → automatic on `main` push |
-| **WayLane / Dependencies** | `/deploy/dependencies` | `/docker-compose.coolify.yaml` | Not applicable while manual; future scope `deploy/dependencies/**` | **Manual only**; PostgreSQL must not redeploy for app changes |
+| **WayLane / Dependencies** | `/deploy/dependencies` | `/docker-compose.coolify.yaml` | Not applicable while manual; future scope `deploy/dependencies/**` | **Manual only**; PostgreSQL and Valkey must not redeploy for app changes |
 | **WayLane / Node** (server pilot) | `/deploy/node/discovery` | `/docker-compose.yaml` (Raw mode) | Not applicable while manual | **Manual only**; stable Agent, inner Node and VPN Core have independent lifecycles |
 
 The resource named **WayLane / Dependencies** contains the single PostgreSQL
@@ -77,16 +77,20 @@ external client connectivity, routing and firewall rules are accepted.
 
 ## Dependency isolation
 
-PostgreSQL 17 is the only dependency in this stack initially. The
-`waylane-postgres` service owns `postgres-data` exclusively. There is no
-Valkey, PgBouncer or database container inside Backend. PostgreSQL is not
-host-published. Backend must not start before PostgreSQL readiness and
+PostgreSQL 17 owns `postgres-data`. Valkey 8.1 owns `valkey-data` and serves
+the shared Xray and BlazeCore inventories on `waylane-valkey:6379`. Set the
+same protected `WAYLANE_VALKEY_PASSWORD` in Dependencies and Backend. Use a
+different secret per environment. Both services stay on the private network.
+The panel refreshes the inventories hourly and retains the last successful
+listing for up to seven days. Install operations still check the upstream
+release evidence. Without Valkey, the API can serve its in-memory inventory.
+Backend must not start before PostgreSQL readiness and
 successful schema migration. Separate Coolify resources do not support a
 cross-resource `depends_on`; deploy and validate the dependency first.
 
 Select the same **real predefined Docker network** for all three Coolify
 resources and enable *Connect To Predefined Network* on each resource.
-Verify that `waylane-postgres:5432` resolves/replies from Backend and
+Verify that `waylane-postgres:5432` and `waylane-valkey:6379` respond from Backend and
 `waylane-api:8000` resolves from Frontend, rather than assuming a
 Destination label creates a network connection. Do not publish the database
 or API host port. Only Frontend owns a Coolify-managed HTTP(S) route:
@@ -105,6 +109,8 @@ putting their values in Git or revealing them in logs:
 - `WAYLANE_POSTGRES_PASSWORD` — used by resource
   `POSTGRES_PASSWORD={{environment.WAYLANE_POSTGRES_PASSWORD}}`
   on both PostgreSQL and Backend
+- `WAYLANE_VALKEY_PASSWORD` — shared by Dependencies and Backend via
+  `WAYLANE_VALKEY_PASSWORD={{environment.WAYLANE_VALKEY_PASSWORD}}`
 - `WAYLANE_TLS_SECRET_KEY` — Fernet encryption for backend-held TLS keys,
   referenced as `{{environment.WAYLANE_TLS_SECRET_KEY}}`
 - `WAYLANE_DEVICE_WEBHOOK_SECRET` — internal webhook HMAC,

@@ -60,7 +60,7 @@ def test_successful_report_keeps_status_write_and_event_atomic(status, error, ap
         assert await accept_result(store, report)
         assert store.mock_calls == [
             call.lock(), call.current(report), call.write(report, Applied(applied, error[:240] or None)),
-            call.publish_event(report), call.commit(),
+            call.publish_event(report, "reconfigure"), call.commit(),
         ]
 
     asyncio.run(run())
