@@ -41,7 +41,7 @@ from app.routers.node_registry import SharedDocumentDeployInput, create_classic_
 from app.routers.saved_core_configs import blazecore_config_assignments
 from app.xray_admission_projection.adapters import inject_managed_subscriptions, managed_inbound_tags
 from app.xray_control.adapters import SQLControlState
-from app.xray_control.domain import Change, StateConflict as XrayConflict, check_desired_change
+from app.xray_control.domain import Change, Current, StateConflict as XrayConflict, check_desired_change
 
 
 async def assert_blocked(db, node, starting_xray):
@@ -87,11 +87,12 @@ def test_one_confirmed_engine(tmp_path, starting_xray):
     asyncio.run(run())
 
 
-def test_stop_cannot_interrupt_a_newer_generation():
+@pytest.mark.parametrize("status", ["running", "disabled"])
+def test_stop_cannot_interrupt_a_newer_generation(status):
     request = Change("node", "stop", 2, None, None)
     with pytest.raises(XrayConflict, match="generation"):
-        check_desired_change(request, SimpleNamespace(generation=3))
-    check_desired_change(request, SimpleNamespace(generation=2))
+        check_desired_change(request, Current(3, status, "fixture", None))
+    check_desired_change(request, Current(2, status, "fixture", None))
 
 
 def listeners():

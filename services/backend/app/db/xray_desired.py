@@ -11,7 +11,7 @@ from app.db.models import node_agent_xray_desired as desired
 
 async def compare_write(
     db: AsyncSession, node: str, expected_generation: int, values: Mapping[str, object], *,
-    expected_runtime_status: str | None = None,
+    expected_runtime_status: str | None = None, runtime_report: bool = False,
 ) -> bool:
     """Write only the observed generation; caller owns any events and transaction."""
     statement = update(desired).where(desired.c.node_uuid == node, desired.c.generation == expected_generation)
@@ -24,6 +24,12 @@ async def compare_write(
         ))
     if expected_runtime_status is not None:
         statement = statement.where(desired.c.runtime_status == expected_runtime_status)
+    if runtime_report:
+        # Power changes and switch expiry can win without advancing the generation.
+        statement = statement.where(
+            desired.c.runtime_status != "disabled",
+            desired.c.last_error.is_distinct_from("switch_timeout"),
+        )
     return (await db.execute(statement.values(**values))).rowcount == 1
 
 

@@ -177,6 +177,26 @@ async def test_postgres_losing_result_ack_is_stale_and_event_stays_absent(postgr
 
 @pytest.mark.postgres
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("status", "error"), [("disabled", None), ("error", "switch_timeout")])
+async def test_postgres_xray_receipt_cannot_overwrite_same_generation_transition(postgres_engine, status, error):
+    sessions, node, _ = await _seed(postgres_engine)
+    report = CoreResult(node, "xray", control.CORE_ID, 1, "running", "")
+    async with sessions() as reader:
+        store = SQLResultStore(reader)
+        await store.lock()
+        assert (await store.current(report)).runtime_status == "running"
+        async with sessions() as writer:
+            async with asyncio.timeout(8):
+                assert await compare_write(writer, node, 1, {"runtime_status": status, "last_error": error})
+                await writer.commit()
+        assert not await store.write(report, Applied(1, None))
+        await store.rollback()
+        row = await _state(reader, node)
+        assert (row["runtime_status"], row["last_error"]) == (status, error)
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
 async def test_postgres_lost_resource_refresh_rolls_back_its_binding_write(postgres_engine):
     sessions, node, _ = await _seed(postgres_engine)
     staged = asyncio.Event()

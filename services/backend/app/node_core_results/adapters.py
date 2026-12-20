@@ -26,7 +26,7 @@ class SQLResultStore:
             return await self._current_blaze(result.node)
         fields = TABLES[result.core].c
         query = select(fields.generation, fields.applied_generation, fields.action, fields.runtime_status,
-                       fields.last_error).where(fields.node_uuid == result.node).with_for_update()
+                       fields.last_error).where(fields.node_uuid == result.node)
         row = (await self.db.execute(query)).one_or_none()
         return Current(*row[:4], timed_out=row.last_error == "switch_timeout") if row is not None else None
 
@@ -54,7 +54,7 @@ class SQLResultStore:
             if result.status not in {"running", "stopped"}:
                 # A nonterminal report cannot roll back a same-generation success.
                 values.pop("applied_generation")
-            return await compare_write(self.db, result.node, result.generation, values,
+            return await compare_write(self.db, result.node, result.generation, values, runtime_report=True,
                                        expected_runtime_status="pending" if result.operation == "sync_users" else None)
         table = TABLES[result.core]
         stmt = update(table).where(table.c.node_uuid == result.node, table.c.generation == result.generation)
