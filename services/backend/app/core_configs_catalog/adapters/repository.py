@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.blazecore_apply.domain import profile_blocks_modern_replacement
 from app.core_catalog_records.domain import assignment_block_reason
-from app.core_configs_catalog.domain import SavedConfigurationError
+from app.core_configs_catalog.domain import SavedConfigurationError, SavedRevisionConflict
 from app.db.base import begin_immediate_if_sqlite
 from app.db.composable_presets import blazecore_preset_bindings, composable_preset_blocks
 from app.db.editor_history import remember, stage_sqlite_cascade
@@ -247,7 +247,7 @@ async def write_native_document(
 
     revision = row["revision"] if expected_revision is None else expected_revision
     if revision != row["revision"]:
-        raise SavedConfigurationError("Configuration changed; reload editor before saving")
+        raise SavedRevisionConflict("Configuration changed; reload editor before saving")
     summary = await validate_native_document(
         db, row, entries, retained_bindings=retained_bindings, document_v1=document_v1,
     )
@@ -259,7 +259,7 @@ async def write_native_document(
         name=name, binding_changes=binding_changes, skip_archive=skip_archive,
         renamed=row if "renamed_bindings" in row else None, commit=commit,
     ):
-        raise SavedConfigurationError("Configuration changed; reload editor before saving")
+        raise SavedRevisionConflict("Configuration changed; reload editor before saving")
     return {"id": row["id"], "revision": revision + 1,
             "name": name if name is not None else row["name"], "native_summary": summary}
 

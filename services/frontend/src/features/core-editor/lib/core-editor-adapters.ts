@@ -10,14 +10,12 @@ import type { CoreEditorEngineId } from '../model/core-document-identity'
 export { resolveCoreEditorEngine, type CoreEditorEngineId } from '../model/core-document-identity'
 
 export type CoreEditorJsonShape = 'object'
-export type CoreEditorAdvancedMode = 'full-document' | 'guarded-document-and-fragments'
 export type CoreEditorPresetMode = 'typed' | 'typed-protected'
 
 export type CoreEditorSectionDefinition = Readonly<XraySectionNavItem>
 
 export interface CoreEditorAdapterCapabilities {
   readonly visualEditor: boolean
-  readonly advancedMode: CoreEditorAdvancedMode
   readonly presetMode: CoreEditorPresetMode
   readonly assignments: boolean
 }
@@ -85,7 +83,7 @@ const xrayAdapter: CoreEditorAdapter<'xray'> = {
   jsonShape: 'object',
   sections: XRAY_CORE_SECTION_NAV,
   capabilities: {
-    visualEditor: true, advancedMode: 'full-document', presetMode: 'typed',
+    visualEditor: true, presetMode: 'typed',
     assignments: true,
   },
   createEmpty: createNewXrayProfile,
@@ -128,7 +126,7 @@ const blazeCoreAdapter: CoreEditorAdapter<'blazecore'> = {
   jsonShape: 'object',
   sections: BLAZE_CORE_SECTION_NAV,
   capabilities: {
-    visualEditor: true, advancedMode: 'guarded-document-and-fragments',
+    visualEditor: true,
     presetMode: 'typed-protected', assignments: true,
   },
   createEmpty: () => ({ version: 1, inbounds: {}, outbounds: {}, routing: {} }),

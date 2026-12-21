@@ -182,6 +182,7 @@ class DraftBindingPlan[Binding]:
     preview: dict | None
     normalized: list[dict]
     retained: list[AttachedBinding[Binding]] = field(repr=False)
+    compiled: list[dict] | None = field(default=None, repr=False)
 
 
 class BoundReference(TypedDict):

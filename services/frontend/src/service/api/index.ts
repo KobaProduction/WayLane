@@ -2466,6 +2466,22 @@ export interface EditorEndpoint {
   wrapper_password?: string | null;
 }
 
+export type EditorRealityTargetsTargetsItem = { [key: string]: unknown };
+
+export interface EditorRealityTargets {
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  operation: 'reality_targets_update';
+  /**
+     * @minItems 1
+     * @maxItems 256
+     */
+  targets: EditorRealityTargetsTargetsItem[];
+}
+
 export interface EditorReloadGrace {
   operation: 'reload_grace';
   seconds: number | null;
@@ -2871,31 +2887,6 @@ export interface EditorWireguardPeerRemove {
   operation: 'wireguard_peer_remove';
 }
 
-export type EditorPresetBindingAttachInsertionMode = typeof EditorPresetBindingAttachInsertionMode[keyof typeof EditorPresetBindingAttachInsertionMode];
-
-
-export const EditorPresetBindingAttachInsertionMode = {
-  append: 'append',
-  replace: 'replace',
-  merge: 'merge',
-  concat: 'concat',
-} as const;
-
-export interface EditorPresetBindingAttach {
-  block_id: string;
-  /** @minimum 1 */
-  expected_block_revision: number;
-  insertion_mode?: EditorPresetBindingAttachInsertionMode;
-  operation: 'preset_binding_attach';
-  pin?: boolean;
-  target_pointer?: string | null;
-}
-
-export interface EditorPresetBindingDetach {
-  block_id: string;
-  operation: 'preset_binding_detach';
-}
-
 export type EditorRoutingLinkInputMode = typeof EditorRoutingLinkInputMode[keyof typeof EditorRoutingLinkInputMode];
 
 
@@ -3163,6 +3154,58 @@ export interface EditorRuleReference {
   scope: EditorRuleReferenceScope;
 }
 
+export type EditorJsonStepDocument = { [key: string]: unknown };
+
+/**
+ * Apply the form changes that produced the source before merging the edited JSON.
+ */
+export interface EditorJsonStep {
+  /** @maxItems 64 */
+  anti_dpi_changes?: (EditorAntiDpiProfileCreate | EditorAntiDpiProfileUpdate | EditorAntiDpiProfileRemove | EditorAntiDpiDirectCreate | EditorAntiDpiDirectUpdate | EditorAntiDpiAutomaticSet | EditorAntiDpiAutomaticRemove)[];
+  binding_count?: number | null;
+  /** @maxItems 32 */
+  dns_changes?: (EditorListenerDnsSet | EditorListenerDnsRemove | ScopeDnsSet | ScopeDnsRemove)[];
+  document: EditorJsonStepDocument;
+  /** @maxItems 64 */
+  egress_changes?: (EditorEgressGroupCreate | EditorEgressPathCreate | EditorEgressPathRemove | EditorEgressHopInsert | EditorEgressHopPatch | EditorEgressHopReorder | EditorEgressHopRemove)[];
+  /** @maxItems 32 */
+  entry_changes?: (EditorNativeEntryRemove | EditorNativeEntriesAppend | EditorNativeEntryReplace | EditorPath | EditorEndpoint | EditorRealityTargets | EditorReloadGrace | EditorImport | EditorRestore | EditorPolicy | EditorRenameObject)[];
+  /** @maxItems 32 */
+  group_policies?: EditorGroupPolicyInput[];
+  /** @maxItems 64 */
+  inbound_changes?: (EditorQuicListener | EditorLocalProxyCreate | EditorLocalProxyUpdate | EditorXhttpCreate | EditorXhttpUpdate | EditorWireguardCreate | EditorWireguardUpdate | EditorRealityCreate | EditorRealityUpdate | EditorWireguardPeerCreate | EditorWireguardPeerUpdate | EditorWireguardPeerRemove)[];
+  native?: boolean;
+  /** @maxItems 32 */
+  routing_links?: EditorRoutingLinkInput[];
+  /** @maxItems 32 */
+  rule_changes?: (EditorRuleAdd | EditorRuleReplace | EditorRuleRetarget | EditorRuleMove | EditorRuleFallback | EditorRuleRemove | EditorRuleReference)[];
+}
+
+export type EditorPresetBindingAttachInsertionMode = typeof EditorPresetBindingAttachInsertionMode[keyof typeof EditorPresetBindingAttachInsertionMode];
+
+
+export const EditorPresetBindingAttachInsertionMode = {
+  append: 'append',
+  replace: 'replace',
+  merge: 'merge',
+  concat: 'concat',
+} as const;
+
+export interface EditorPresetBindingAttach {
+  block_id: string;
+  /** @minimum 1 */
+  expected_block_revision: number;
+  insertion_mode?: EditorPresetBindingAttachInsertionMode;
+  operation: 'preset_binding_attach';
+  pin?: boolean;
+  target_pointer?: string | null;
+}
+
+export interface EditorPresetBindingDetach {
+  block_id: string;
+  operation: 'preset_binding_detach';
+}
+
 /**
  * One revision-fenced editor save; omitted areas are unchanged.
  */
@@ -3174,13 +3217,15 @@ export interface EditorDocumentInput {
   /** @maxItems 64 */
   egress_changes?: (EditorEgressGroupCreate | EditorEgressPathCreate | EditorEgressPathRemove | EditorEgressHopInsert | EditorEgressHopPatch | EditorEgressHopReorder | EditorEgressHopRemove)[];
   /** @maxItems 32 */
-  entry_changes?: (EditorNativeEntryRemove | EditorNativeEntriesAppend | EditorNativeEntryReplace | EditorPath | EditorEndpoint | EditorReloadGrace | EditorImport | EditorRestore | EditorPolicy | EditorRenameObject)[];
+  entry_changes?: (EditorNativeEntryRemove | EditorNativeEntriesAppend | EditorNativeEntryReplace | EditorPath | EditorEndpoint | EditorRealityTargets | EditorReloadGrace | EditorImport | EditorRestore | EditorPolicy | EditorRenameObject)[];
   /** @minimum 1 */
   expected_revision: number;
   /** @maxItems 32 */
   group_policies?: EditorGroupPolicyInput[];
   /** @maxItems 64 */
   inbound_changes?: (EditorQuicListener | EditorLocalProxyCreate | EditorLocalProxyUpdate | EditorXhttpCreate | EditorXhttpUpdate | EditorWireguardCreate | EditorWireguardUpdate | EditorRealityCreate | EditorRealityUpdate | EditorWireguardPeerCreate | EditorWireguardPeerUpdate | EditorWireguardPeerRemove)[];
+  /** @maxItems 32 */
+  json_steps?: EditorJsonStep[];
   name?: string | null;
   /** @maxItems 32 */
   preset_binding_changes?: (EditorPresetBindingAttach | EditorPresetBindingDetach)[];
@@ -5310,6 +5355,13 @@ export interface XrayDesiredInput {
   region?: string | null;
 }
 
+export type XrayEditorPreviewConfig = { [key: string]: unknown };
+
+export interface XrayEditorPreview {
+  config: XrayEditorPreviewConfig;
+  expected_revision?: number | null;
+}
+
 export type XrayInboundSubscriptionsInputUsersItem = { [key: string]: unknown };
 
 export interface XrayInboundSubscriptionsInput {
@@ -5596,6 +5648,14 @@ expected_revision: number;
 
 export type BlazecoreConfigAssignmentsParams = {
 include_xray?: boolean;
+};
+
+export type OwnerEditorJsonParams = {
+render?: boolean;
+};
+
+export type PreviewBlazecoreEditorDocumentParams = {
+render?: boolean;
 };
 
 export type RemoveBlazecoreEgressPathParams = {
@@ -14357,21 +14417,111 @@ export const useSaveBlazecoreEditorDocument = <TError = ErrorType<HTTPValidation
       return useMutation(getSaveBlazecoreEditorDocumentMutationOptions(options), queryClient);
     }
 
-export const getPreviewBlazecoreEditorDocumentUrl = (configId: string | 'new',) => {
+export const getOwnerEditorJsonUrl = (configId: string | 'new',
+    params?: OwnerEditorJsonParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/core-configurations/blazecore/${configId}/editor-document/json?${stringifiedParams}` : `/api/core-configurations/blazecore/${configId}/editor-document/json`
+}
+
+/**
+ * @summary Owner Editor Json
+ */
+export const ownerEditorJson = async (configId: string | 'new',
+    editorDocumentInput: EditorDocumentInput,
+    params?: OwnerEditorJsonParams, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getOwnerEditorJsonUrl(configId,params),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(editorDocumentInput)
+  }
+);}
 
 
 
 
-  return `/api/core-configurations/blazecore/${configId}/editor-document/preview`
+
+export const getOwnerEditorJsonMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof ownerEditorJson>>, TError,{configId: string | 'new';data: BodyType<EditorDocumentInput>;params?: OwnerEditorJsonParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof ownerEditorJson>>, TError,{configId: string | 'new';data: BodyType<EditorDocumentInput>;params?: OwnerEditorJsonParams}, TContext> => {
+
+const mutationKey = ['ownerEditorJson'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof ownerEditorJson>>, {configId: string | 'new';data: BodyType<EditorDocumentInput>;params?: OwnerEditorJsonParams}> = (props) => {
+          const {configId,data,params} = props ?? {};
+
+          return  ownerEditorJson(configId,data,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type OwnerEditorJsonMutationResult = NonNullable<Awaited<ReturnType<typeof ownerEditorJson>>>
+    export type OwnerEditorJsonMutationBody = BodyType<EditorDocumentInput>
+    export type OwnerEditorJsonMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Owner Editor Json
+ */
+export const useOwnerEditorJson = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof ownerEditorJson>>, TError,{configId: string | 'new';data: BodyType<EditorDocumentInput>;params?: OwnerEditorJsonParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof ownerEditorJson>>,
+        TError,
+        {configId: string | 'new';data: BodyType<EditorDocumentInput>;params?: OwnerEditorJsonParams},
+        TContext
+      > => {
+      return useMutation(getOwnerEditorJsonMutationOptions(options), queryClient);
+    }
+
+export const getPreviewBlazecoreEditorDocumentUrl = (configId: string | 'new',
+    params?: PreviewBlazecoreEditorDocumentParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/core-configurations/blazecore/${configId}/editor-document/preview?${stringifiedParams}` : `/api/core-configurations/blazecore/${configId}/editor-document/preview`
 }
 
 /**
  * @summary Preview Blazecore Editor Document
  */
 export const previewBlazecoreEditorDocument = async (configId: string | 'new',
-    editorDocumentInput: EditorDocumentInput, options?: RequestInit): Promise<unknown> => {
+    editorDocumentInput: EditorDocumentInput,
+    params?: PreviewBlazecoreEditorDocumentParams, options?: RequestInit): Promise<unknown> => {
 
-  return orvalFetcher<unknown>(getPreviewBlazecoreEditorDocumentUrl(configId),
+  return orvalFetcher<unknown>(getPreviewBlazecoreEditorDocumentUrl(configId,params),
   {
     ...options,
     method: 'POST',
@@ -14385,8 +14535,8 @@ export const previewBlazecoreEditorDocument = async (configId: string | 'new',
 
 
 export const getPreviewBlazecoreEditorDocumentMutationOptions = <TError = ErrorType<HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewBlazecoreEditorDocument>>, TError,{configId: string | 'new';data: BodyType<EditorDocumentInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof previewBlazecoreEditorDocument>>, TError,{configId: string | 'new';data: BodyType<EditorDocumentInput>}, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewBlazecoreEditorDocument>>, TError,{configId: string | 'new';data: BodyType<EditorDocumentInput>;params?: PreviewBlazecoreEditorDocumentParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof previewBlazecoreEditorDocument>>, TError,{configId: string | 'new';data: BodyType<EditorDocumentInput>;params?: PreviewBlazecoreEditorDocumentParams}, TContext> => {
 
 const mutationKey = ['previewBlazecoreEditorDocument'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -14398,10 +14548,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof previewBlazecoreEditorDocument>>, {configId: string | 'new';data: BodyType<EditorDocumentInput>}> = (props) => {
-          const {configId,data} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof previewBlazecoreEditorDocument>>, {configId: string | 'new';data: BodyType<EditorDocumentInput>;params?: PreviewBlazecoreEditorDocumentParams}> = (props) => {
+          const {configId,data,params} = props ?? {};
 
-          return  previewBlazecoreEditorDocument(configId,data,requestOptions)
+          return  previewBlazecoreEditorDocument(configId,data,params,requestOptions)
         }
 
 
@@ -14419,11 +14569,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  * @summary Preview Blazecore Editor Document
  */
 export const usePreviewBlazecoreEditorDocument = <TError = ErrorType<HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewBlazecoreEditorDocument>>, TError,{configId: string | 'new';data: BodyType<EditorDocumentInput>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewBlazecoreEditorDocument>>, TError,{configId: string | 'new';data: BodyType<EditorDocumentInput>;params?: PreviewBlazecoreEditorDocumentParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof previewBlazecoreEditorDocument>>,
         TError,
-        {configId: string | 'new';data: BodyType<EditorDocumentInput>},
+        {configId: string | 'new';data: BodyType<EditorDocumentInput>;params?: PreviewBlazecoreEditorDocumentParams},
         TContext
       > => {
       return useMutation(getPreviewBlazecoreEditorDocumentMutationOptions(options), queryClient);
@@ -19281,6 +19431,78 @@ export function useTargetedXrayReceipt<TData = Awaited<ReturnType<typeof targete
 
 
 
+
+export const getPreviewXrayDocumentUrl = (coreId: number | 'new',) => {
+
+
+
+
+  return `/api/core/${coreId}/editor-document/preview`
+}
+
+/**
+ * @summary Preview Xray Document
+ */
+export const previewXrayDocument = async (coreId: number | 'new',
+    xrayEditorPreview: XrayEditorPreview, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getPreviewXrayDocumentUrl(coreId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(xrayEditorPreview)
+  }
+);}
+
+
+
+
+
+export const getPreviewXrayDocumentMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewXrayDocument>>, TError,{coreId: number | 'new';data: BodyType<XrayEditorPreview>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof previewXrayDocument>>, TError,{coreId: number | 'new';data: BodyType<XrayEditorPreview>}, TContext> => {
+
+const mutationKey = ['previewXrayDocument'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof previewXrayDocument>>, {coreId: number | 'new';data: BodyType<XrayEditorPreview>}> = (props) => {
+          const {coreId,data} = props ?? {};
+
+          return  previewXrayDocument(coreId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PreviewXrayDocumentMutationResult = NonNullable<Awaited<ReturnType<typeof previewXrayDocument>>>
+    export type PreviewXrayDocumentMutationBody = BodyType<XrayEditorPreview>
+    export type PreviewXrayDocumentMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+    /**
+ * @summary Preview Xray Document
+ */
+export const usePreviewXrayDocument = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewXrayDocument>>, TError,{coreId: number | 'new';data: BodyType<XrayEditorPreview>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof previewXrayDocument>>,
+        TError,
+        {coreId: number | 'new';data: BodyType<XrayEditorPreview>},
+        TContext
+      > => {
+      return useMutation(getPreviewXrayDocumentMutationOptions(options), queryClient);
+    }
 
 export const getRestartCoreUrl = (coreId: number,) => {
 

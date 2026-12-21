@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 import { $fetch } from '@/shared/api/http'
 import { useCoreTlsResourceCatalog, type CoreTlsResource } from './use-core-tls-resource-catalog'
 import type { NativePresetPlacement } from '../lib/blaze-native-preset-targets'
-import { matchNativePresetSlot, matchNativePresetTarget, type NativePresetIntent } from '../lib/native-preset-slots'
+import { presetSlotModes, matchNativePresetSlot, matchNativePresetTarget, type NativePresetIntent } from '../lib/native-preset-slots'
 import type { BlazePresetBindingChange } from '../lib/blaze-document-draft'
 import {
   presetAttachInput, presetPlacementFields, presetTlsTargets, previewMatchesBinding,
@@ -37,7 +37,6 @@ function usePresetState() {
   const [pin, setPin] = useState(true)
   const [placement, setPlacement] = useState<NativePresetPlacement>('append')
   const [targetPointer, setTargetPointer] = useState('')
-  const [manualPointer, setManualPointer] = useState(false)
   const [unavailableField, setUnavailableField] = useState(false)
   const [preview, setPreview] = useState<NativePresetAttachPreview | null>(null)
   const [detachId, setDetachId] = useState<string | null>(null)
@@ -45,7 +44,7 @@ function usePresetState() {
   const [previewLoading, setPreviewLoading] = useState(false)
   return {
     selectedId, setSelectedId, tlsTargetPointer, setTlsTargetPointer, tlsPreparing, setTlsPreparing, pin, setPin,
-    placement, setPlacement, targetPointer, setTargetPointer, manualPointer, setManualPointer, unavailableField, setUnavailableField,
+    placement, setPlacement, targetPointer, setTargetPointer, unavailableField, setUnavailableField,
     preview, setPreview, detachId, setDetachId, pending, setPending, previewLoading, setPreviewLoading,
   }
 }
@@ -104,11 +103,10 @@ function initialPresetIntent({ initialIntent, initialTargetName, initialFieldPat
 function applyPresetIntent(state: State, workspace: NativePresetWorkspace, intent: NativePresetIntent) {
   const target = matchNativePresetTarget(workspace.targets, intent)
   const slot = target ? matchNativePresetSlot(target, intent) : undefined
-  state.setPlacement(slot?.field === 'tls.certificate_pair' ? 'merge' : 'replace')
+  state.setPlacement(presetSlotModes(slot)[0])
   if (slot?.field === 'tls.certificate_pair') state.setTlsTargetPointer(slot.pointer)
   state.setTargetPointer(slot?.pointer ?? (target ? target.pointer ?? '/' + target.index : ''))
   state.setUnavailableField(!slot)
-  state.setManualPointer(false)
   state.setSelectedId('')
 }
 
@@ -146,7 +144,7 @@ function presetSelection(props: NativePresetEditorProps, state: State, saved: Sa
   const selected = workspace?.candidates.find(candidate => candidate.id === state.selectedId)
   const attached = workspace?.bindings.find(binding => binding.block_id === state.detachId)
   const selectedCompatible = isSelectedCompatible(selected, state, fields)
-  const validField = fields.pointerReady && (!fields.isOverlay || state.manualPointer || !!fields.matchedSlot)
+  const validField = fields.pointerReady && (!fields.isOverlay || !!fields.matchedSlot)
   return {
     ...fields, ...tls, serverStale, workspaceReady, canMutate, selected, attached, selectedCompatible,
     canPrepare: canMutate && selectedCompatible && validField,
@@ -166,7 +164,6 @@ function choosePreparedTls(state: State, pointer: string, blockId: string) {
   state.setTargetPointer(pointer)
   state.setTlsTargetPointer(pointer)
   state.setSelectedId(blockId)
-  state.setManualPointer(false)
   state.setUnavailableField(false)
   state.setPin(true)
 }
@@ -227,9 +224,9 @@ async function detachBinding({ selection, state, props, tr }: Commands) {
   } finally { state.setPending(false) }
 }
 
-function usePresetTlsResources() {
+function usePresetTlsResources(enabled: boolean) {
   const { resources: certificates, loading: tlsLoading, error: tlsError,
-    refresh: refreshTls } = useCoreTlsResourceCatalog()
+    refresh: refreshTls } = useCoreTlsResourceCatalog(enabled)
   return { certificates, tlsLoading, tlsError, refreshTls }
 }
 
@@ -239,8 +236,8 @@ export function useBlazePresetEditor(props: NativePresetEditorProps) {
   const tr = (key: string, values?: Record<string, string | number>) => t(`coreEditor.blaze.${key}`, values)
   const state = usePresetState()
   const saved = useSavedWorkspace(props, state.setPreview)
-  const tlsResources = usePresetTlsResources()
   const selection = presetSelection(props, state, saved)
+  const tlsResources = usePresetTlsResources(selection.tlsSlots.length > 0)
   const context = { props, state, selection, refresh: saved.refresh, tr }
   useInitialPresetTarget(props, state, saved.workspace)
   usePendingReport(props, state)

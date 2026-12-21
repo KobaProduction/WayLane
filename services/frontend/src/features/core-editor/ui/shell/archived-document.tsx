@@ -9,7 +9,7 @@ import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { getCoreEditorAdapter } from '../../lib/core-editor-adapters'
 import type { CoreDocumentIdentity } from '../../model/core-document-identity'
-import { JsonCodeEditorPanel } from '../shared/json-code-editor-panel'
+import { ConfigurationPreview } from '../shared/configuration-preview'
 import { CoreEditorViewSwitch } from './core-editor-view-switch'
 
 type Snapshot = Record<string, unknown>
@@ -43,7 +43,7 @@ function Fields({ value }: { value: unknown }) {
 
 export function ArchivedDocument({ document, name }: { document: CoreDocumentIdentity; name: string }) {
   const { t } = useTranslation()
-  const [mode, setMode] = useState<'visual' | 'json'>('visual')
+  const [preview, setPreview] = useState(false)
   const [section, setSection] = useState('inbounds')
   const snapshot = useQuery({
     queryKey: ['archived-document', document.key], gcTime: 0, retry: false,
@@ -60,12 +60,12 @@ export function ArchivedDocument({ document, name }: { document: CoreDocumentIde
       <h1 className="break-all text-lg font-semibold">{name}</h1>
       <Badge variant="outline">{adapter.label}{typeof snapshot.data?.version === 'number' && ' v' + snapshot.data.version}</Badge>
       <Badge variant="secondary">{t('vpnLibrary.readOnlyArchive')}</Badge>
-      <div className="ms-auto"><CoreEditorViewSwitch mode={mode} onChange={setMode} /></div>
+      <div className="ms-auto"><CoreEditorViewSwitch json={preview} disabled={false} onChange={setPreview} /></div>
     </div>
     {snapshot.isPending && <p>{t('loading')}</p>}
     {snapshot.isError && <p role="alert">{t('vpnLibrary.viewError')}</p>}
-    {snapshot.data && (mode === 'json'
-      ? <JsonCodeEditorPanel readOnly className="min-h-96 flex-1" value={JSON.stringify(snapshot.data, null, 2)} onChange={() => {}} />
+    {snapshot.data && (preview
+      ? <ConfigurationPreview document={snapshot.data} />
       : <div className="grid items-start gap-4 md:grid-cols-[13rem_1fr]">
         <nav className="flex flex-wrap gap-1 md:flex-col">
           {sections.map(key => {

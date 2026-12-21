@@ -50,6 +50,9 @@ class Draft:
     rule_changes: list[dict] | None = field(default=None, repr=False)
     entry_changes: list[dict] | None = field(default=None, repr=False)
     protected_document: dict | None = field(default=None, repr=False)
+    binding_count: int | None = None
+    source_document: dict | None = field(default=None, repr=False)
+    json_steps: tuple[Draft, ...] = field(default=(), repr=False)
 
     @property
     def creating(self):

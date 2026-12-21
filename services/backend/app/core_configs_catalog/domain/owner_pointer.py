@@ -85,26 +85,34 @@ def indexed_target_key(container: dict, token: str, *, parent_key: str | None) -
     return ordered[index]
 
 
-def native_pointer_node(source: list[dict], pointer: str) -> Any:
-    value: Any = source
-    previous: str | None = None
-    for token in resolve_tokens(source, pointer):
-        if isinstance(value, list):
-            if not token.isascii() or not token.isdecimal() or str(int(token)) != token:
-                raise NativePointerError("Native preset array index is invalid")
-            index = int(token)
-            if index >= len(value):
-                raise NativePointerError("Native preset array index is unavailable")
-            value = value[index]
-        elif isinstance(value, dict):
-            key = indexed_target_key(value, token, parent_key=previous)
-            if key not in value:
-                raise NativePointerError("Protected native field is unavailable")
-            value = value[key]
-        else:
-            raise NativePointerError("Protected native pointer crosses a scalar")
+def _slot(value: Any, token: str, previous: str | None) -> str | int:
+    if isinstance(value, list):
+        if not token.isascii() or not token.isdecimal() or str(int(token)) != token:
+            raise NativePointerError("Native preset array index is invalid")
+        if int(token) >= len(value):
+            raise NativePointerError("Native preset array index is unavailable")
+        return int(token)
+    if not isinstance(value, dict):
+        raise NativePointerError("Protected native pointer crosses a scalar")
+    key = indexed_target_key(value, token, parent_key=previous)
+    if key not in value:
+        raise NativePointerError("Protected native target is unavailable")
+    return key
+
+
+def pointer_position(value: Any, tokens: list[str]) -> tuple[Any, str | int]:
+    if not tokens:
+        raise NativePointerError("Missing native preset target")
+    previous = None
+    for token in tokens[:-1]:
+        value = value[_slot(value, token, previous)]
         previous = token
-    return value
+    return value, _slot(value, tokens[-1], previous)
+
+
+def native_pointer_node(source: list[dict], pointer: str) -> Any:
+    parent, key = pointer_position(source, resolve_tokens(source, pointer))
+    return parent[key]
 
 
 def compatible_tls_pair_target(source: list[dict], pointer: str) -> bool:

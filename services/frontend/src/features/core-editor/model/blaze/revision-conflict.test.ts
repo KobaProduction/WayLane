@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
-import { canReplaceBlazeDraft, isBlazeRevisionMismatch } from './revision-conflict'
+import { canReplaceBlazeDraft, isDocumentRevisionMismatch } from '../revision-conflict'
 
 test('revision fencing is distinct from other backend conflicts', () => {
-  const mismatch = { status: 409, data: { detail: 'Saved configuration changed; reload editor before saving' } }
-  assert.equal(isBlazeRevisionMismatch(mismatch), true)
-  assert.equal(isBlazeRevisionMismatch({ ...mismatch, status: 422 }), false)
-  assert.equal(isBlazeRevisionMismatch({ ...mismatch, data: { detail: 'Dependent core uses this block' } }), false)
+  const mismatch = { status: 409, data: { detail: { code: 'document_revision_conflict' } } }
+  assert.equal(isDocumentRevisionMismatch(mismatch), true)
+  assert.equal(isDocumentRevisionMismatch({ ...mismatch, status: 422 }), false)
+  assert.equal(isDocumentRevisionMismatch({ ...mismatch, data: { detail: 'Dependent core uses this block' } }), false)
 })
 
 test('old, unrelated or legacy documents cannot replace a preserved Blaze draft', () => {

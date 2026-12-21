@@ -1,55 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { nativeInboundRows, nativeInboundSnapshotFromProtectedDocument } from '../../lib/blaze-inbound-projection'
-
-test('guarded JSON changes immediately re-project into the visual Inbounds snapshot', () => {
-  const marker = { $waylane_protected: 'opaque' }
-  const base = {
-    revision: 7,
-    proxies: [{ name: 'proxy', kind: 'socks' as const, address: '127.0.0.1:31001', has_credentials: true }],
-    xhttp: [{ name: 'xhttp', bind_host: '127.0.0.1', port: 32001, path: '/old', has_private_decryption: true }],
-    wireguard: [{ name: 'wg', bind_host: '0.0.0.0', port: 51820, mtu: 1408,
-      peer_count: 1, has_private_key: true, amnezia: null }],
-    wireguard_peers: [{ revision: 7, name: 'wg', peer_count: 1, editable: true, peers: [
-      { index: 0, allowed_ip: '10.77.0.2/32', has_pre_shared_key: true, preset_fields: ['wg.peer_public_key' as const] },
-    ] }],
-    reality: [{ name: 'reality', bind_host: '0.0.0.0', port: 29443, target_count: 1, has_private_key: true }],
-    tls: [],
-  }
-  const document = { version: 1, inbounds: {
-    'proxy': { address: '127.0.0.1:31101',
-      protocol: { type: 'socks', username: marker, password: marker } },
-    'xhttp': { address: marker, protocol: { type: 'xhttp', path: '/next' } },
-    'wg': { address: marker,
-      protocol: { type: 'wireguard', private_key: marker, mtu: 1420, peers: [
-        { allowed_ips: [marker], pre_shared_key: marker },
-        { allowed_ips: ['10.77.0.3/32'], pre_shared_key: 'new-private-psk' },
-      ] } },
-    'reality': { address: marker,
-      protocol: { type: 'tls', reality_targets: [{ target_index: 0, fields: { private_key: marker } }] } },
-    'new-proxy': { address: '127.0.0.1:31200',
-      protocol: { type: 'mixed', username: 'new-user', password: 'new-password' } },
-  } }
-  assert.equal(nativeInboundSnapshotFromProtectedDocument(Object.values(document.inbounds), base), base)
-  const result = nativeInboundSnapshotFromProtectedDocument(document, base)
-  assert.equal(result.revision, 7)
-  assert.equal(result.proxies.find(item => item.name === 'proxy')?.address, '127.0.0.1:31101')
-  assert.equal(result.proxies.find(item => item.name === 'proxy')?.has_credentials, true)
-  assert.equal(result.xhttp[0].path, '/next')
-  assert.equal(result.xhttp[0].port, 32001, 'an unchanged protected address uses the safe source projection')
-  assert.equal(result.wireguard[0].mtu, 1420)
-  assert.equal(result.wireguard[0].peer_count, 2)
-  assert.equal(result.wireguard[0].has_private_key, true)
-  assert.deepEqual(result.wireguard_peers[0].peers.map(peer => peer.allowed_ip),
-    ['10.77.0.2/32', '10.77.0.3/32'])
-  assert.deepEqual(result.wireguard_peers[0].peers.map(peer => peer.has_pre_shared_key), [true, true])
-  assert.deepEqual(result.wireguard_peers[0].peers[0].preset_fields, ['wg.peer_public_key'])
-  assert.equal(JSON.stringify(result).includes('new-private-psk'), false)
-  assert.equal(result.reality[0].target_count, 1)
-  assert.equal(result.proxies.find(item => item.name === 'new-proxy')?.has_credentials, true)
-  assert.equal(JSON.stringify(result).includes('new-password'), false)
-  assert.equal(result.tls, base.tls)
-})
+import { nativeInboundRows } from '../../lib/blaze-inbound-projection'
 
 test('all saved native listeners appear in one shared list without leaking credential material', () => {
   const rows = nativeInboundRows(

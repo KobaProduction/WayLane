@@ -2,8 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
-  matchNativePresetTarget, matchNativePresetSlot, slotSupportsPlacement,
-  protectedNativeJsonOutline, type NativePresetTarget,
+  matchNativePresetTarget, matchNativePresetSlot, slotSupportsPlacement, presetSlotLabel, presetSlotModes,
+  type NativePresetTarget,
 } from './native-preset-slots'
 
 const targets: NativePresetTarget[] = [
@@ -51,42 +51,23 @@ test('Multiple WireGuard peers bind only to a server-projected peer index', () =
     peerIndex: 0, field: 'wg.pre_shared_key' }), undefined)
   assert.equal(matchNativePresetSlot(listener, { name: 'wg-native', kind: 'listener',
     field: 'wg.peer_public_key' }), undefined)
-  const projection = JSON.stringify(protectedNativeJsonOutline([listener], 8, []))
-  assert.ok(projection.includes('peer_index'))
-  assert.ok(!projection.includes('peer-secret-value'))
 })
 
-test('Redacted JSON structure never includes native endpoints, PSKs or secret-bearing values', () => {
-  const outline = protectedNativeJsonOutline(targets, 5, [{
-    insertion_mode: 'replace', target_pointer: '/2/client_chains/0/chain/1/protocol/private_key',
-    name: 'Shared tunnel key',
-  }])
-  const json = JSON.stringify(outline)
-  assert.ok(json.includes('Shared tunnel key'))
-  assert.ok(json.includes('[protected]'))
-  assert.ok(!json.includes('vpn.example.org:51820'))
-  assert.ok(!json.includes('synthetic-secret'))
-  assert.equal(outline.revision, 5)
-  assert.equal(outline.entries[1].protected_fields[0].preset, 'Shared tunnel key')
-  assert.equal(outline.entries[0].protected_fields[0].preset, null)
-  assert.deepEqual(protectedNativeJsonOutline([{ index: 3, name: 'plain', kind: 'pem' }], 1, []).entries[0].protected_fields, [])
+test('REALITY field links resolve the selected target even when several share a listener', () => {
+  const listener: NativePresetTarget = { index: 0, name: 'edge', kind: 'listener', slots: [0, 1].map(index => ({
+    field: 'reality.private_key', pointer: '/inbounds/edge/protocol/reality_targets/' + index + '/private_key',
+    target_index: index, target_kind: 'reality', path_name: null, hop_index: null, shape: 'string',
+  })) }
+  const intent = { name: listener.name, kind: listener.kind, field: 'reality.private_key' }
+  assert.equal(matchNativePresetSlot(listener, { ...intent, targetIndex: 1 }), listener.slots?.[1])
+  assert.equal(matchNativePresetSlot(listener, { ...intent, targetIndex: 2 }), undefined)
+  assert.deepEqual(listener.slots?.map(slot => presetSlotLabel(slot, () => 'Key')),
+    ['Key · REALITY #1', 'Key · REALITY #2'])
+  const key = listener.slots![0]
+  assert.deepEqual(presetSlotModes(key), ['replace'])
+  assert.deepEqual(presetSlotModes({ ...key, field: 'reality.material', shape: 'object' }), ['merge'])
+  assert.deepEqual(presetSlotModes({ ...key, field: 'rules', shape: 'array' }), ['replace', 'concat'])
 })
-
-test('Native protected JSON edits the shared revision-bound document draft', () => {
-  const source = readFileSync(
-    'src/features/core-editor/ui/blaze/blazecore-native-templates-section.tsx', 'utf8') as string
-  const page = readFileSync('src/features/core-editor/model/blaze/use-blaze-editor-state.ts', 'utf8')
-  assert.ok(source.includes("mode === 'edit'"))
-  const nativeModel = readFileSync('src/features/core-editor/model/use-blaze-native-template.ts', 'utf8')
-  assert.ok(nativeModel.includes('/protected-json'))
-  assert.ok(!nativeModel.includes('encrypted_native_config'))
-  assert.ok(source.includes('onProtectedDraftChange(value)'))
-  assert.ok(!source.includes('saveProtected()'))
-  assert.ok(page.includes("url + '/editor-document'"))
-  assert.ok(page.includes('protectedJsonDirty ? protectedEntries : null'))
-  assert.ok(!source.includes('encrypted_native_config'))
-})
-
 
 test('Native TLS target locations are safe indexed slots suitable for a guarded object merge', () => {
   const listener: NativePresetTarget = { index: 3, name: 'tls-inbound', kind: 'listener', slots: [
@@ -98,10 +79,6 @@ test('Native TLS target locations are safe indexed slots suitable for a guarded 
   assert.ok(slotSupportsPlacement(listener.slots![0], 'merge'))
   assert.equal(slotSupportsPlacement(listener.slots![0], 'replace'), true)
   assert.equal(slotSupportsPlacement(listener.slots![0], 'concat'), false)
-  const body = JSON.stringify(protectedNativeJsonOutline([listener], 12, []))
-  assert.ok(body.includes('/3/protocol/tls_targets/0'))
-  assert.ok(!body.includes('secret-sni.example.org'))
-  assert.ok(!body.includes('secret-certificate'))
   const ui = readFileSync('src/features/core-editor/ui/blaze/blazecore-presets-section.tsx', 'utf8')
   const workspaceModel = readFileSync('src/features/core-editor/model/blaze-preset-workspace.ts', 'utf8')
   const actions = readFileSync('src/features/core-editor/model/use-blaze-preset-editor.ts', 'utf8')
@@ -147,7 +124,7 @@ test('Xray and BlazeCore share metadata-only TLS inventory with separate owner o
   assert.ok(certificates.includes('<CoreTlsResourceList resources={tlsCatalog.resources}'))
   assert.ok(certificates.includes('/tls-presets'))
   const blazeActions = readFileSync('src/features/core-editor/model/use-blaze-preset-editor.ts', 'utf8')
-  assert.ok(blazeActions.includes('useCoreTlsResourceCatalog()'))
+  assert.ok(blazeActions.includes('useCoreTlsResourceCatalog(enabled)'))
   assert.ok(blaze.includes('<CoreTlsResourceList'))
   assert.ok(blazeActions.includes('/blazecore-pair'))
 })

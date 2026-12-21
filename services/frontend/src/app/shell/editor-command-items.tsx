@@ -19,9 +19,6 @@ export default function EditorCommandItems({ close }: { close: () => void }) {
     <CommandGroup heading={t('coreEditor.command.actions')}>
       <CommandItem value={searchValue(t('coreEditor.command.discard'), 'discard')} disabled={!commands.discard}
         onSelect={() => { commands.discard?.(); close() }}>{t('coreEditor.command.discard')}</CommandItem>
-      {commands.syncJson && <CommandItem disabled={commands.blocked}
-        value={searchValue(t('coreEditor.command.syncJson'), 'sync json preview')}
-        onSelect={() => { commands.syncJson?.(); close() }}>{t('coreEditor.command.syncJson')}</CommandItem>}
     </CommandGroup>
   </>
 }

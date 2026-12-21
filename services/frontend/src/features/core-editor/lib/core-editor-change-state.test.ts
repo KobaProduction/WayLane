@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { CoreResponse } from '@/shared/api/generated'
 import { DEFAULT_XRAY_CORE_CONFIG } from '@/entities/core-config'
-import { selectRawEditPending, useCoreEditorStore } from '../model/core-editor-store'
+import { useCoreEditorStore } from '../model/core-editor-store'
 import { selectCoreEditorHasActualChanges } from './core-editor-change-state'
 import { coreServerFingerprint, classifyCoreRefetch } from './core-editor-session'
 
@@ -25,7 +25,6 @@ test('opening an existing Core and switching sections never invents an unsaved e
   useCoreEditorStore.getState().initFromCore(savedCore)
   assert.equal(currentActualChanges(), false)
   assert.equal(useCoreEditorStore.getState().dirty, false)
-  assert.equal(useCoreEditorStore.getState().monacoDirty, false)
   for (const section of ['balancers', 'routing', 'inbounds', 'bindings', 'presets'] as const) {
     useCoreEditorStore.getState().setActiveSection(section)
     assert.equal(currentActualChanges(), false, `No edits while opening ${section}`)
@@ -55,7 +54,7 @@ test('a genuine Core change is detected and reverting the saved value restores c
   assert.equal(currentActualChanges(), true)
   useCoreEditorStore.getState().setCoreName(savedCore.name)
   assert.equal(currentActualChanges(), false)
-  useCoreEditorStore.getState().setMonacoJson('{"testing":"unsaved"}', { dirty: true })
+  useCoreEditorStore.getState().setFallbacksInboundTags(['edge'])
   assert.equal(currentActualChanges(), true)
   useCoreEditorStore.getState().discardDraft()
   assert.equal(currentActualChanges(), false)
@@ -75,7 +74,6 @@ test('a genuine clean-state server refetch updates the snapshot without generati
   assert.equal(currentActualChanges(), false)
   assert.equal(useCoreEditorStore.getState().activeSection, 'balancers')
   assert.equal(useCoreEditorStore.getState().serverHydratedFingerprint, coreServerFingerprint(newerSavedCore))
-  assert.equal(useCoreEditorStore.getState().monacoDirty, false)
   useCoreEditorStore.getState().reset()
 })
 
@@ -110,17 +108,6 @@ test('dirty draft is never replaced by a remote metadata change; a clean draft c
   useCoreEditorStore.getState().reset()
 })
 
-test('unfinished filtered JSON is an actual unsaved edit and explicit discard clears it', () => {
-  useCoreEditorStore.getState().reset()
-  useCoreEditorStore.getState().initFromCore(savedCore)
-  useCoreEditorStore.getState().setRawSectionPending(true)
-  assert.equal(currentActualChanges(), true)
-  useCoreEditorStore.getState().discardDraft()
-  assert.equal(useCoreEditorStore.getState().rawSectionPending, false)
-  assert.equal(currentActualChanges(), false)
-  useCoreEditorStore.getState().reset()
-})
-
 test('new Xray drafts start clean and cannot hydrate archived standalone documents', () => {
   const store = useCoreEditorStore.getState()
   store.reset()
@@ -134,25 +121,16 @@ test('new Xray drafts start clean and cannot hydrate archived standalone documen
 })
 
 
-test('editor commands preserve unfinished JSON and stay available after an explicit discard', () => {
+test('preview navigation keeps the same form draft until discard', () => {
   const state = useCoreEditorStore.getState
-  for (const fragment of [false, true]) {
-    state().reset()
-    state().initFromCore(savedCore)
-    state().setActiveSection('advanced')
-    if (fragment) state().setRawSectionPending(true)
-    else state().setMonacoJson('{')
-    const before = state().monacoJson
-    assert.equal(selectRawEditPending(state()), true)
-    state().syncMonacoFromDraft()
-    state().setActiveSection('routing')
-    assert.equal(state().activeSection, 'advanced')
-    assert.equal(state().monacoJson, before)
-    assert.equal(selectRawEditPending(state()), true)
-    state().discardDraft()
-    assert.equal(selectRawEditPending(state()), false)
-    state().setActiveSection('routing')
-    assert.equal(state().activeSection, 'routing')
-  }
+  state().initFromCore(savedCore)
+  state().setCoreName('Edited')
+  state().setActiveSection('advanced')
+  state().setActiveSection('routing')
+  assert.equal(state().coreName, 'Edited')
+  assert.equal(currentActualChanges(), true)
+  state().discardDraft()
+  assert.equal(state().coreName, savedCore.name)
+  assert.equal(currentActualChanges(), false)
   state().reset()
 })

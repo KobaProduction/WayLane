@@ -1,3 +1,4 @@
+import type { RealityPresetSlot } from '../../model/blaze/blaze-route-query'
 import { RenameObjectDialog } from './rename-object-dialog'
 import { EndpointDialog } from './endpoint-dialog'
 import { endpointLabels, type EndpointSelection } from '../../model/blaze/endpoint-selection'
@@ -12,7 +13,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { CoreEditorDataTable } from '../shared/core-editor-data-table'
 import { $fetch } from '@/shared/api/http'
 import {
-  nativeInboundRows, nativeInboundSnapshotFromProtectedDocument,
+  nativeInboundRows,
   type NativeInboundRow,
 } from '../../lib/blaze-inbound-projection'
 import { BlazeCoreLocalProxyDialog } from './local-proxy-editor'
@@ -45,15 +46,12 @@ type InboundProps = {
   disableImmediateWrites: boolean
   disableStaging: boolean
   draftSnapshot: NativeInboundSnapshot | null
-  protectedDocument: unknown
+  targetDocument?: unknown
+  onBindRealityPreset: (name: string, index: number, slot: RealityPresetSlot) => void
   onStageInbound: (change: BlazeInboundChange) => Promise<boolean>
   onBulkRemove: (kind: 'listener' | 'group', names: string[]) => void
   onStageEndpoint: (change: BlazeEntryChange) => Promise<boolean>
   onStageEntryRemove: (change: BlazeNativeEntryChange) => Promise<boolean>
-  protectedSnapshot: { revision: number; text: string; document: string } | null
-  protectedDraft: string
-  onProtectedSnapshot: (revision: number, text: string, document: string) => void
-  onProtectedDraftChange: (text: string) => void
   onDirtyChange: (dirty: boolean) => void
   onBindPreset: (entryName: string, fieldPath: '/protocol/password' | '/protocol/private_key') => void
   onBindTlsPreset: (entryName: string) => void
@@ -247,12 +245,11 @@ function InboundTable(actions: TableProps) {
     </>
 }
 
-type NativeDialogsProps = Pick<InboundProps, 'configId' | 'protectedSnapshot' | 'protectedDraft' |
-  'onProtectedSnapshot' | 'onProtectedDraftChange' | 'onStageInbound' | 'onDirtyChange' | 'onBindWgPeerPreset'> & {
+type NativeDialogsProps = Pick<InboundProps, 'configId' | 'targetDocument' | 'onBindRealityPreset' | 'onStageEndpoint' | 'onStageInbound' | 'onDirtyChange' | 'onBindWgPeerPreset'> & {
   editing: ActiveDialog; snapshot: NativeInboundSnapshot | null; close: () => void; canStage: boolean; directEdit: boolean;
 }
 
-function NativeInboundDialogs({ configId, protectedSnapshot, protectedDraft, onProtectedSnapshot, onProtectedDraftChange,
+function NativeInboundDialogs({ configId, targetDocument, onBindRealityPreset, onStageEndpoint,
   onStageInbound, onDirtyChange, onBindWgPeerPreset, editing, snapshot, close, canStage, directEdit }: NativeDialogsProps) {
   return <>
     {editing.kind === 'hysteria' && <HysteriaDialog item={editing.item}
@@ -282,8 +279,11 @@ function NativeInboundDialogs({ configId, protectedSnapshot, protectedDraft, onP
     {editing.kind === 'reality-targets' && snapshot && <BlazeCoreRealityTargetsDialog
       key={`reality-targets:${editing.item.name}`}
       configId={configId} revision={snapshot.revision} item={editing.item}
-      protectedSnapshot={protectedSnapshot} protectedDraft={protectedDraft}
-      onProtectedSnapshot={onProtectedSnapshot} onProtectedDraftChange={onProtectedDraftChange}
+      targetDocument={targetDocument} onStage={onStageEndpoint}
+      onBindPreset={(index, slot) => {
+        close()
+        onBindRealityPreset(editing.item.name, index, slot)
+      }}
       onClose={close} onDirtyChange={onDirtyChange} />}
   </>
 }
@@ -291,22 +291,16 @@ function NativeInboundDialogs({ configId, protectedSnapshot, protectedDraft, onP
 /** Single shared inbound list with protected native protocol adapters. */
 export function BlazeCoreInboundsSection({
   configId, sourceRevision, nativeSummary, canEdit, disableImmediateWrites, disableStaging,
-  draftSnapshot, protectedDocument, protectedSnapshot, protectedDraft,
-  onProtectedSnapshot, onProtectedDraftChange, onStageInbound, onStageEndpoint, onStageEntryRemove, onBulkRemove,
+  draftSnapshot, targetDocument, onBindRealityPreset, onStageInbound, onStageEndpoint, onStageEntryRemove, onBulkRemove,
   onDirtyChange, onBindPreset, onBindTlsPreset, onBindWgPeerPreset,
 }: InboundProps) {
   const { t } = useTranslation()
   const tr = (key: string, values?: Record<string, number | string>) => t(`coreEditor.blaze.${key}`, values)
-const directEdit = canEdit && !disableImmediateWrites
-const canStage = canEdit && !disableStaging
+  const directEdit = canEdit && !disableImmediateWrites
+  const canStage = canEdit && !disableStaging
   const url = `/api/core-configurations/blazecore/${configId}`
   const { loadedSnapshot, loading, error, load } = useNativeInboundSnapshot(url, canEdit, sourceRevision)
-  const snapshot = useMemo(() => {
-    const source = draftSnapshot ?? loadedSnapshot
-    return source && protectedDocument
-      ? nativeInboundSnapshotFromProtectedDocument(protectedDocument, source)
-      : source
-  }, [draftSnapshot, loadedSnapshot, protectedDocument])
+  const snapshot = draftSnapshot ?? loadedSnapshot
   const [renaming, setRenaming] = useState<string>()
   const [endpoint, setEndpoint] = useState<EndpointSelection | null>(null)
   const [editing, setEditing] = useState<ActiveDialog | null>(null)
@@ -338,8 +332,7 @@ const canStage = canEdit && !disableStaging
       onBindPreset={onBindPreset} onBindTlsPreset={onBindTlsPreset} />}
     {canEdit && editing && <NativeInboundDialogs configId={configId} editing={editing} snapshot={snapshot}
       canStage={canStage} directEdit={directEdit} close={() => setEditing(null)}
-      protectedSnapshot={protectedSnapshot} protectedDraft={protectedDraft}
-      onProtectedSnapshot={onProtectedSnapshot} onProtectedDraftChange={onProtectedDraftChange}
+      targetDocument={targetDocument} onStageEndpoint={onStageEndpoint} onBindRealityPreset={onBindRealityPreset}
       onStageInbound={onStageInbound} onDirtyChange={onDirtyChange} onBindWgPeerPreset={onBindWgPeerPreset} />}
     <NativeEntryRemoveDialog dependencies={snapshot?.dependencies} target={removeEntry}
       onClose={() => setRemoveEntry(null)}

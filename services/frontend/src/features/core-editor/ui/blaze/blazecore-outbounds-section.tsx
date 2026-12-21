@@ -29,7 +29,6 @@ import { BlazeCoreEgressHopDialog, type NativeHopSelection } from './blazecore-e
 import type { NativeGroup, NativeRoutingGraph } from '../../model/blaze/runtime-snapshots'
 import { $fetch } from '@/shared/api/http'
 import type { BlazeAntiDpiChange, BlazeEgressChange, BlazeGroupChange, BlazeNativeEntryChange } from '../../lib/blaze-document-draft'
-import type { NativeTemplateType } from '@/entities/core-config'
 
 type EgressCapabilities = {
   protocols: NativeEgressProtocol[]
@@ -64,7 +63,6 @@ type OutboundProps = {
   onStageEgress: (change: BlazeEgressChange) => Promise<boolean>
   stagedGroupPolicies: Record<string, BlazeGroupChange>
   onStageGroupPolicy: (change: BlazeGroupChange, savedPolicy: { strategy: string; default: string | null }) => Promise<boolean>
-  onCreateTemplate: (template: NativeTemplateType) => void
   onNavigateRouting: () => void
   onNavigatePresets: (groupName: string, pathName: string, hopIndex: number,
                       field: 'wg.private_key' | 'reality.public_key') => void
@@ -323,7 +321,7 @@ type OutboundCommands = ReturnType<typeof outboundCommands>
 type Section = { state: OutboundState; commands: OutboundCommands }
 
 function OutboundCreateMenu({ state, commands }: Section) {
-  const { capabilities, onCreateTemplate, setEndpoint, tr } = state
+  const { capabilities, setEndpoint, tr } = state
   const { beginCreate } = commands
   return <DropdownMenu>
           <DropdownMenuTrigger asChild><Button type="button" size="sm"><Plus className="me-2 size-4" aria-hidden />{tr('outboundAdd')}</Button></DropdownMenuTrigger>
@@ -334,10 +332,6 @@ function OutboundCreateMenu({ state, commands }: Section) {
               onSelect={() => beginCreate('wireguard', true)}>AmneziaWG</DropdownMenuItem>
             <DropdownMenuItem disabled={!capabilities?.protocols.includes('reality')}
               onSelect={() => beginCreate('reality')}>REALITY / VLESS</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => onCreateTemplate('round-robin')}>{tr('egressAdvancedRoundRobin')}</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => onCreateTemplate('selector')}>{tr('egressAdvancedSelector')}</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => onCreateTemplate('url-test')}>{tr('egressAdvancedUrlTest')}</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => onCreateTemplate('multi-hop')}>{tr('egressAdvancedJson')}</DropdownMenuItem>
             {(Object.keys(endpointLabels) as EndpointSelection['kind'][]).map(kind =>
               <DropdownMenuItem key={kind} onSelect={() => setEndpoint({ kind })}>{endpointLabels[kind]}</DropdownMenuItem>)}
           </DropdownMenuContent>

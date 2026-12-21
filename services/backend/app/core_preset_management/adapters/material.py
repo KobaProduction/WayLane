@@ -1,4 +1,4 @@
-"""Validate managed Xray presets and hydrate only the node-facing payload."""
+"""Validate managed Xray presets and hydrate transient configurations."""
 
 import json
 from copy import deepcopy
@@ -21,6 +21,7 @@ from app.core_runtime.adapters.keypair import get_x25519_public_key
 from app.core_runtime.domain.credentials import validate_mldsa65_seed, validate_mldsa65_verify
 from app.db.core_presets import core_preset_bindings, core_presets
 from app.tls_material.adapters.vault import decrypt_private_key, encrypt_private_key
+from app.tls_material.adapters.xray import hydrate_certificates, validate_references
 from app.tls_material.domain import TlsPresetError
 
 
@@ -147,7 +148,7 @@ async def _hydrate_binding(db: AsyncSession, config: dict, binding) -> None:
 
 
 async def hydrate_core_preset_config(db: AsyncSession, raw_config: str, core_id: int) -> str:
-    """Materialize server secrets only inside the private authenticated Node frame."""
+    """Materialize server secrets for the Node or the owner’s transient preview."""
     rows = (await db.execute(
         select(core_preset_bindings.c.inbound_tag, core_preset_bindings.c.kind, core_presets.c.id,
                core_presets.c.public_data, core_presets.c.encrypted_secret)
@@ -160,3 +161,13 @@ async def hydrate_core_preset_config(db: AsyncSession, raw_config: str, core_id:
     for binding in rows:
         await _hydrate_binding(db, config, binding)
     return json.dumps(config)
+
+
+async def render_editor_config(db: AsyncSession, config: dict, core_id: int | None) -> dict:
+    document = deepcopy(config)
+    if core_id is not None:
+        projected = await project_bound_core_config(db, core_id, document)
+        document = json.loads(await hydrate_core_preset_config(db, json.dumps(projected), core_id))
+    await validate_references(db, document)
+    await hydrate_certificates(db, document)
+    return document

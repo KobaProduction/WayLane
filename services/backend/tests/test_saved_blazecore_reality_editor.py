@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.blazecore_native_gate.adapters.document import BlazeNativeEditorInput, validate_document_entries
 from app.composable_presets.domain import CompositionError
 from app.core_configs_catalog.adapters import editor as application, repository
+from app.core_configs_catalog.adapters.json_source import apply_source, referenced_source
 from app.core_configs_catalog.adapters.preset_overlays import assert_preserved_binding_targets
 from app.core_configs_catalog.adapters.scoped_grants import scoped_request
 from app.core_configs_catalog.domain.reality import (
@@ -71,6 +72,41 @@ def test_scoped_reality_replaces_only_the_static_credential():
     target["protocol"]["user_id"] = fields["vless_user_id"]
     with pytest.raises(ValueError):
         validate_document_entries([changed], {})
+
+
+def test_owner_source_shows_reality_reference_and_preserves_inline_credentials_underneath():
+    fields = reality_fields()
+    original = [native_reality_entry(**fields)]
+    preset = {"kind": "shared.reality", "block_id": str(uuid4()), "name": "Edge",
+              "insertion_mode": "merge", "target_pointer": "/inbounds/reality-inbound/protocol/reality_targets/0"}
+    source = referenced_source(original, [preset])
+    target = source["inbounds"]["reality-inbound"]["protocol"]["reality_targets"][fields["sni"]]
+    assert target["private_key"] == target["short_ids"] == {"$preset": "Edge", "id": preset["block_id"]}
+    assert target["protocol"]["user_id"] == fields["vless_user_id"]
+    assert fields["private_key"] not in str(source)
+    assert apply_source(original, source, [preset]) == original
+
+
+@pytest.mark.parametrize(("mode", "path"), [
+    ("append", None),
+    ("merge", "/inbounds/reality-inbound/protocol"),
+    ("concat", "/inbounds/reality-inbound/protocol/reality_targets/0/short_ids"),
+    ("replace", "/inbounds/reality-inbound/protocol/reality_targets/0/private_key"),
+])
+def test_source_checks_binding_shape_and_position(mode, path):
+    original = [native_reality_entry(**reality_fields())]
+    binding = {"kind": "fragment", "name": "Example", "block_id": str(uuid4()),
+               "insertion_mode": mode, "target_pointer": path}
+    source = referenced_source(original, [binding])
+    assert apply_source(original, source, [binding]) == original
+    with pytest.raises(ValueError, match="references"):
+        apply_source(original, source, [])
+    with pytest.raises(ValueError, match="references"):
+        apply_source(original, referenced_source(original, []), [binding])
+    with pytest.raises(ValueError, match="references"):
+        apply_source(original, source, [{**binding, "block_id": str(uuid4())}])
+    with pytest.raises(ValueError, match="references"):
+        apply_source(original, {**source, "bogus": {"$preset": "Example", "id": binding["block_id"]}}, [binding])
 
 
 def test_managed_reality_keeps_preset_identity_and_material():

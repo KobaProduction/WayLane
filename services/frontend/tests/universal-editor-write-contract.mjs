@@ -12,6 +12,7 @@ const messages = JSON.parse(await readFile(new URL('../public/statics/locales/en
 const text = key => messages[key] ?? key.split('.').reduce((value, part) => value?.[part], messages) ?? key
 const button = (scope, key) => scope.getByRole('button', { name: text(key), exact: true })
 const name = scope => scope.getByRole('textbox', { name: text('coreConfigModal.namePlaceholder'), exact: true })
+const jsonSwitch = (scope, checked) => scope.getByRole('switch', { name: text('coreEditor.presentation.json'), exact: true, checked })
 const mode = (scope, key) => scope.getByLabel(text('coreEditor.presentation.' + key), { exact: true })
 const WORKSPACE = '[data-core-engine]'
 const owner = { id: 1, username: 'Editor write fixture owner', status: 'active', role: { id: 1, name: 'Owner', is_owner: true, permissions: {} } }
@@ -88,6 +89,9 @@ const server = await openFixtureServer({
 
 async function routeEditorWrite(route, modeName, state, record) {
   const { pathname: path, method, body } = record
+  if (path === xrayPath + '/editor-document/preview' && method === 'POST') {
+    return route.fulfill({ json: { revision: body.expected_revision, document: body.config } })
+  }
   if (modeName.startsWith('xray-') && path === xrayPath && method === 'PUT') {
     state.writes.push(record)
     if (modeName === 'xray-conflict') {
@@ -152,8 +156,8 @@ async function routeEditorRead(route, url, user, state) {
     [blazeSaved + '/rules']: ruleSetSnapshot(),
     [blazeNew + '/protected-json']: { revision: 1, document: emptyNative, entries: [] },
     [blazeSaved + '/protected-json']: { revision: 2, document: blazeNative, entries: [] },
-    [blazeNew + '/preset-bindings']: { revision: 1, targets: [], bindings: [] },
-    [blazeSaved + '/preset-bindings']: { revision: 2, targets: [], bindings: [] },
+    [blazeNew + '/preset-bindings']: { revision: 1, targets: [], candidates: [], bindings: [] },
+    [blazeSaved + '/preset-bindings']: { revision: 2, targets: [], candidates: [], bindings: [] },
   }
   if (Object.hasOwn(exact, path)) return route.fulfill({ json: exact[path] })
   if (path.startsWith(blazeRoot + '/') || path.startsWith(archivedPath + '/')) {
@@ -200,7 +204,7 @@ async function restoreXray(fixture) {
   await name(editor).waitFor()
   assert.equal(await name(editor).inputValue(), baseXray.name)
   const history = button(editor, 'coreEditor.presentation.history')
-  assert.match(await history.innerText(), /v9/)
+  assert.equal(await editor.getAttribute('data-core-document-revision'), '9')
   await history.click()
   const modal = page.getByRole('dialog')
   await modal.getByRole('button', { name: /^v3 ·/ }).click()
@@ -208,11 +212,12 @@ async function restoreXray(fixture) {
   await modal.waitFor({ state: 'hidden' })
   assert.ok(state.reads.includes(archivedPath + '/' + archiveRevision + '/draft'))
   assert.deepEqual(state.writes, [], 'History only stages a local draft')
-  await mode(editor, 'form').click()
+  await jsonSwitch(editor, false).waitFor()
   assert.equal(await name(editor).inputValue(), archived.name)
-  await mode(editor, 'json').click()
+  await jsonSwitch(editor, false).click()
+  await mode(editor, 'preview').click()
   await editor.locator('.ace_editor').waitFor()
-  await mode(editor, 'form').click()
+  await jsonSwitch(editor, true).click()
   assert.equal(await name(editor).inputValue(), archived.name)
   assert.equal(await editor.locator('#restart-nodes').count(), 0)
 }
@@ -436,7 +441,7 @@ async function testXraySave(browser, origin) {
   await page.getByText(text('coreConfigModal.editSuccess').replace('{{name}}', archived.name), { exact: true }).waitFor()
   assert.equal(state.writes.length, 1)
   checkSavedXrayWrite(state)
-  assert.match(await button(editor, 'coreEditor.presentation.history').innerText(), /v10/)
+  assert.equal(await editor.getAttribute('data-core-document-revision'), '10')
   await testXrayTarget(fixture)
   clean(fixture)
   await page.close()
@@ -562,6 +567,197 @@ async function testBlazePolicyOrder(browser, origin) {
   await page.close()
 }
 
+async function editJson(fixture, document) {
+  const { page, editor } = fixture
+  const area = editor.locator('.ace_editor textarea.ace_text-input')
+  await area.focus()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.insertText(JSON.stringify(document, null, 2))
+  await button(editor, 'save').and(page.locator(':enabled')).waitFor()
+}
+
+async function testXrayJsonDiagnostics(browser, origin) {
+  const x = await makePage(browser, origin, 'xray-json')
+  await x.go(catalog + '/17')
+  await jsonSwitch(x.editor, false).click()
+  const invalid = structuredClone(archived.config)
+  invalid.inbounds[0].port = 99999
+  await editJson(x, invalid)
+  await jsonSwitch(x.editor, true).click()
+  await jsonSwitch(x.editor, false).click()
+  const diagnostics = x.editor.getByTestId('core-validation-overview')
+  await diagnostics.locator('summary').click()
+  const jump = button(diagnostics, 'coreEditor.diagnostics.openSection').first()
+  await jump.waitFor()
+  assert.equal(await jump.isEnabled(), true)
+  await editJson(x, archived.config)
+  assert.equal(await jump.isDisabled(), true)
+  assert.equal(await x.page.getByRole('alertdialog').count(), 0)
+  await jsonSwitch(x.editor, true).click()
+  await diagnostics.waitFor({ state: 'hidden' })
+  await jsonSwitch(x.editor, false).click()
+  await x.editor.locator('.ace_editor').getByText(/24051/).first().waitFor()
+  assert.equal(x.state.writes.length, 0)
+  clean(x)
+  await x.page.close()
+}
+
+async function testJsonModes(browser, origin) {
+  const x = await makePage(browser, origin, 'xray-json')
+  await x.go(catalog + '/17')
+  await jsonSwitch(x.editor, false).click()
+  await editJson(x, archived.config)
+  await jsonSwitch(x.editor, true).click()
+  await x.editor.getByText('archive-local-socks', { exact: false }).first().waitFor()
+  await jsonSwitch(x.editor, false).click()
+  await mode(x.editor, 'preview').click()
+  await x.editor.locator('.ace_editor').getByText(/archive-local-socks/).first().waitFor()
+  assert.equal(x.state.writes.length, 0)
+  clean(x)
+  await x.page.close()
+
+  const b = await makePage(browser, origin, 'blaze-json')
+  await b.page.route('**/editor-document/json', route => {
+    const revision = route.request().postDataJSON().expected_revision
+    return route.fulfill({ json: { revision, document: revision === 2 ? blazeNative : changed } })
+  })
+  const changed = structuredClone(blazeNative)
+  changed.inbounds[localChange.name].listen = '127.0.0.1:31003'
+  const submissions = []
+  await b.page.route('**/api/core-configurations/blazecore/*/editor-document/preview', route => {
+    submissions.push(route.request().postDataJSON())
+    return route.fulfill({ json: { revision: 2, document: changed, native_summary: modernMeta.native_summary } })
+  })
+  await b.page.route('**/api/core-configurations/blazecore/*/editor-document', route => {
+    assert.equal(route.request().method(), 'PUT')
+    submissions.push(route.request().postDataJSON())
+    return route.fulfill({ json: { ...modernMeta, revision: 3 } })
+  })
+  await b.go(catalog + '/' + modernId)
+  await jsonSwitch(b.editor, false).click()
+  await editJson(b, changed)
+  await button(b.editor, 'save').click()
+  await b.editor.and(b.page.locator('[data-core-document-revision="3"]')).waitFor()
+  assert.equal(submissions.length, 2)
+  assert.deepEqual(submissions[0], submissions[1])
+  assert.equal(submissions[1].expected_revision, 2)
+  assert.equal(submissions[1].json_steps[0].native, true)
+  assert.deepEqual(submissions[1].json_steps[0].document, changed)
+  clean(b)
+  await b.page.close()
+}
+
+async function testBlazeProtectedJson(browser, origin) {
+  const fixture = await makePage(browser, origin, 'blaze-protected', nodeReader)
+  const { page, editor } = fixture
+  const fields = {
+    vision: false, private_key: { $waylane_protected: 'key-slot' },
+    protocol: { type: 'vless', user_id: { $waylane_protected: 'user-slot' } },
+  }
+  const document = { version: 1, inbounds: { edge: { protocol: { type: 'tls', reality_targets: [{ target_index: 0, fields }] } } } }
+  const display = structuredClone(document)
+  const visible = display.inbounds.edge.protocol.reality_targets[0].fields
+  visible.private_key = '••••••'
+  visible.protocol.user_id = '••••••'
+  visible.vision = true
+  const edits = []
+  await page.route('**/protected-json', route => route.fulfill({ json: { revision: 2, document } }))
+  await page.route('**/editor-document/preview', route => {
+    const step = route.request().postDataJSON().json_steps.at(-1)
+    edits.push(step)
+    return route.fulfill({ json: { revision: 2, document: step.document, native_summary: modernMeta.native_summary } })
+  })
+  let staleDocument = false
+  await page.route('**/editor-document/preview?render=true', route => route.fulfill({
+    status: 409, json: { detail: staleDocument ? { code: 'document_revision_conflict' } : 'Preset version changed' },
+  }))
+  await fixture.go(catalog + '/' + modernId)
+  await jsonSwitch(editor, false).click()
+  await editJson(fixture, display)
+  await mode(editor, 'preview').click()
+  await editor.getByText(text('coreEditor.presentation.previewError'), { exact: true }).waitFor()
+  const conflict = page.getByTestId('blaze-revision-conflict')
+  assert.equal(await conflict.count(), 0)
+  assert.equal(edits.length, 1)
+  assert.equal(!!edits[0].native, false)
+  const staged = edits[0].document.inbounds.edge.protocol.reality_targets[0]
+  assert.deepEqual(staged, { target_index: 0, fields: { ...fields, vision: true } })
+  await mode(editor, 'source').click()
+  visible.vision = false
+  await editJson(fixture, display)
+  staleDocument = true
+  await mode(editor, 'preview').click()
+  await conflict.waitFor()
+  assert.equal(edits.length, 2)
+  assert.equal(await button(editor, 'save').and(page.locator(':enabled')).count(), 0)
+  clean(fixture)
+  await page.close()
+}
+
+async function testBlazeJsonConflict(browser, origin) {
+  const a = await makePage(browser, origin, 'blaze-policy')
+  const b = await makePage(browser, origin, 'blaze-policy')
+  let published = modernMeta
+  const path = catalog + '/' + modernId
+  await a.page.route('**' + blazeSaved, route => route.fulfill({ json: published }))
+  await b.page.route('**' + blazeSaved + '/editor-document', route => {
+    const body = route.request().postDataJSON()
+    assert.equal(body.expected_revision, 2)
+    published = { ...modernMeta, name: body.name, revision: 3 }
+    return route.fulfill({ json: published })
+  })
+  let paused = false
+  let release
+  const blocked = new Promise(resolve => { release = resolve })
+  await a.page.route('**/editor-document/json', async route => {
+    const body = route.request().postDataJSON()
+    const revision = published.revision
+    if (paused) await blocked
+    if (body.expected_revision !== revision) return route.fulfill({ status: 409, json: { detail: { code: 'document_revision_conflict' } } })
+    return route.fulfill({ json: { revision, document: body.json_steps?.at(-1).document ?? blazeNative } })
+  })
+  await Promise.all([a.go(path), b.go(path)])
+  await jsonSwitch(a.editor, false).click()
+  const changed = structuredClone(blazeNative)
+  changed.inbounds[localChange.name].listen = '127.0.0.1:31003'
+  await editJson(a, changed)
+  await jsonSwitch(a.editor, true).click()
+  await jsonSwitch(a.editor, false).waitFor()
+  assert.equal(a.state.previews[0].body.json_steps[0].native, true)
+  paused = true
+  const request = a.page.waitForRequest('**/editor-document/json')
+  await jsonSwitch(a.editor, false).click()
+  await request
+  await jsonSwitch(a.editor, true).click()
+  await jsonSwitch(a.editor, false).waitFor()
+  paused = false
+  await name(b.editor).fill('Concurrent revision')
+  await button(b.editor, 'save').click()
+  await b.page.locator('[data-core-document-revision="3"]').waitFor()
+  await jsonSwitch(a.editor, false).click()
+  const warning = a.page.getByTestId('blaze-revision-conflict')
+  await warning.waitFor()
+  release()
+  assert.equal(await a.editor.getAttribute('data-core-document-revision'), '2')
+  assert.equal(await button(a.editor, 'save').and(a.page.locator(':enabled')).count(), 0)
+  const reload = 'coreEditor.blaze.reloadConflict'
+  await button(warning, reload).click()
+  const confirm = a.page.getByRole('alertdialog')
+  await button(confirm, 'cancel').click()
+  await confirm.waitFor({ state: 'hidden' })
+  assert.equal(await name(a.editor).inputValue(), modernMeta.name)
+  await button(warning, reload).click()
+  await button(confirm, reload).click()
+  await a.page.locator('[data-core-document-revision="3"]').waitFor()
+  await warning.waitFor({ state: 'hidden' })
+  assert.equal(await name(a.editor).inputValue(), 'Concurrent revision')
+  await a.editor.locator('.ace_editor').getByText(/24052/).first().waitFor()
+  assert.equal(await button(a.editor, 'save').and(a.page.locator(':enabled')).count(), 0)
+  clean(a)
+  clean(b)
+  await Promise.all([a.page.close(), b.page.close()])
+}
+
 let browser
 try {
   await server.listen()
@@ -572,6 +768,10 @@ try {
   })
   let executed = 0
   for (const [label, scenario] of [
+    ['Xray diagnostics retain JSON', testXrayJsonDiagnostics],
+    ['Editable JSON source and separate preview', testJsonModes],
+    ['Protected Blaze JSON preview recovery', testBlazeProtectedJson],
+    ['Blaze two-tab JSON conflict', testBlazeJsonConflict],
     ['Blaze reload grace and protected certificate inventory', (browser, origin) =>
       testBlazeRuntimeControls(browser, origin, { makePage, clean, modernMeta, blazeSaved, catalog, button, text, blazeNative })],
     ['Xray historical local draft and 409 retention', testXrayConflict],

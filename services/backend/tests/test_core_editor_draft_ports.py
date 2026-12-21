@@ -22,7 +22,10 @@ class Reader:
     def entries(self, row):
         return row.snapshot.get("entries", [])
 
-    async def updated(self, original, draft):
+    async def source(self, original, draft):
+        return original
+
+    def transform(self, original, draft):
         self.projections.append(draft.config_id)
         return [*original, *(draft.inbound_changes or [])]
 

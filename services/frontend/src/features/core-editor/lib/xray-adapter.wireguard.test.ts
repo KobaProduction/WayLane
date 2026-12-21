@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { createDefaultInboundForProtocol } from '@waylane/xray-config-kit'
 import type { Inbound, Profile, RawPatch } from '@waylane/xray-config-kit'
 import { importRawToProfile, profileToPersistedConfig, validateProfileForPersist } from './xray-adapter'
+import { parseJsonSource, previewText } from './configuration-preview'
 import { normalizeSettingsFromEditor } from './outbound-editor-json'
 import { wireguardOutboundSettingsIssues } from './wireguard-outbound-settings'
 
@@ -200,4 +201,17 @@ test('deleting the first of two WireGuard outbound peers does not leak its field
   const { profile } = importRawToProfile({ inbounds: [VLESS], outbounds: [DIRECT, warp] })
   const settings = { secretKey: SK, address: ['172.16.0.2/32'], peers: [PEER2] }
   assert.deepEqual(byTag(profileToPersistedConfig(editOutboundSettings(profile, 'WARP', settings)).outbounds, 'WARP').settings, settings)
+})
+
+test('masked JSON deletion preserves the remaining WireGuard peer through Xray serialization', () => {
+  const second = { ...PEER2, preSharedKey: PEER.publicKey }
+  const warp = { ...WARP, settings: { ...WARP.settings, peers: [{ ...PEER, preSharedKey: SK }, second] } }
+  const source = { inbounds: [VLESS], outbounds: [DIRECT, warp] }
+  const edited = JSON.parse(previewText(source))
+  edited.outbounds[1].settings.peers.shift()
+  const restored = parseJsonSource(JSON.stringify(edited), source)
+  assert.ok(restored)
+  const { profile } = importRawToProfile(restored)
+  const saved = byTag(profileToPersistedConfig(profile).outbounds, 'WARP')
+  assert.deepEqual(saved.settings, { ...warp.settings, peers: [second] })
 })

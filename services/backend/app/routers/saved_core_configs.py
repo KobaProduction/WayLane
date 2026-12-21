@@ -24,19 +24,21 @@ from app.core_configs_catalog.domain import (
     MANAGED_TAG_PATTERN,
     RESERVED_TAG_PREFIXES,
     SavedConfigurationError,
+    SavedRevisionConflict,
     new_managed_tag,
 )
 from app.core_editor_draft import adapters as draft_editor
-from app.core_editor_draft.domain import Draft, DraftIntegrityConflict
+from app.core_editor_draft.domain import Draft, DraftConflict, DraftIntegrityConflict
 from app.db.base import get_db
 from app.models.admin import AdminDetails
 from app.routers import core_catalog_fields_http as native_fields
-from app.routers.authentication import require_permission
+from app.routers.authentication import require_owner, require_permission
 from app.routers.saved_core_preset_workspace_http import (
     PresetBindingAttachFields,
     PresetBindingAttachInput,
     router as preset_workspace_router,
 )
+from app.utils.responses import document_revision_conflict, prevent_credential_caching
 
 router = APIRouter(prefix="/api/core-configurations/blazecore", tags=["Core configurations"])
 
@@ -816,6 +818,13 @@ class EditorRenameObject(BaseModel):
     new_name: str = Field(min_length=1, max_length=128)
 
 
+class EditorRealityTargets(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    operation: Literal["reality_targets_update"]
+    name: str = Field(min_length=1, max_length=128)
+    targets: list[dict] = Field(min_length=1, max_length=256, repr=False)
+
+
 class EditorReloadGrace(BaseModel):
     model_config = ConfigDict(extra="forbid")
     operation: Literal["reload_grace"]
@@ -835,26 +844,37 @@ class EditorRestore(BaseModel):
 
 
 EditorEntryChange = Annotated[
-    EditorNativeEntryRemove | EditorNativeEntriesAppend | EditorNativeEntryReplace | EditorPath | EditorEndpoint | EditorReloadGrace | EditorImport | EditorRestore | EditorPolicy | EditorRenameObject,
+    EditorNativeEntryRemove | EditorNativeEntriesAppend | EditorNativeEntryReplace | EditorPath | EditorEndpoint | EditorRealityTargets | EditorReloadGrace | EditorImport | EditorRestore | EditorPolicy | EditorRenameObject,
     Field(discriminator="operation"),
 ]
 
 
-class EditorDocumentInput(BaseModel):
-    """One revision-fenced editor save; omitted areas are unchanged."""
-    model_config = ConfigDict(extra="forbid")
-    expected_revision: int = Field(strict=True, ge=1)
-    name: str | None = Field(default=None, min_length=1, max_length=128)
-    protected_document: dict | None = None
+class EditorChanges(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     inbound_changes: list[EditorInboundChange] = Field(default_factory=list, max_length=64)
     egress_changes: list[EditorEgressChange] = Field(default_factory=list, max_length=64)
     anti_dpi_changes: list[EditorAntiDpiChange] = Field(default_factory=list, max_length=64)
-    preset_binding_changes: list[EditorPresetBindingChange] = Field(default_factory=list, max_length=32)
     entry_changes: list[EditorEntryChange] = Field(default_factory=list, max_length=32)
     routing_links: list[EditorRoutingLinkInput] = Field(default_factory=list, max_length=32)
     group_policies: list[EditorGroupPolicyInput] = Field(default_factory=list, max_length=32)
     dns_changes: list[EditorDnsChange] = Field(default_factory=list, max_length=32)
     rule_changes: list[EditorRuleChange] = Field(default_factory=list, max_length=32)
+
+
+class EditorJsonStep(EditorChanges):
+    """Apply the form changes that produced the source before merging the edited JSON."""
+    document: dict = Field(repr=False)
+    native: bool = Field(default=False, strict=True)
+    binding_count: int | None = Field(default=None, ge=0, le=32, strict=True)
+
+
+class EditorDocumentInput(EditorChanges):
+    """One revision-fenced editor save; omitted areas are unchanged."""
+    expected_revision: int = Field(strict=True, ge=1)
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    protected_document: dict | None = Field(default=None, repr=False)
+    preset_binding_changes: list[EditorPresetBindingChange] = Field(default_factory=list, max_length=32)
+    json_steps: list[EditorJsonStep] = Field(default_factory=list, max_length=32, repr=False)
 
 
 class CopyInput(BaseModel):
@@ -1608,6 +1628,7 @@ async def create_blazecore_editor_document(
 ):
     if not body.name or not body.name.strip() or body.expected_revision != 1:
         raise HTTPException(422, "A new document requires a name and initial revision")
+    _check_source_access(body, editor)
     return await _save_editor_document("new", body, db)
 
 
@@ -1617,21 +1638,39 @@ async def save_blazecore_editor_document(
     db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_permission("cores", "update")),
 ):
+    _check_source_access(body, _)
     return await _save_editor_document(str(config_id), body, db)
 
 
+def _check_source_access(body: EditorDocumentInput, actor: AdminDetails) -> None:
+    if any(step.native for step in body.json_steps) and not actor.is_owner:
+        raise HTTPException(403, "Editing the complete JSON source requires owner access")
+
+
+def _form_changes(body: EditorChanges) -> dict:
+    return {
+        "inbound_changes": [item.model_dump(mode="python") for item in body.inbound_changes],
+        "egress_changes": [_editor_egress_change_payload(item) for item in body.egress_changes],
+        "anti_dpi_changes": [item.model_dump(mode="python") for item in body.anti_dpi_changes],
+        "entry_changes": [item.model_dump() for item in body.entry_changes],
+        "routing_links": [item.model_dump() for item in body.routing_links],
+        "group_policies": [item.model_dump() for item in body.group_policies],
+        "dns_changes": [item.model_dump() for item in body.dns_changes],
+        "rule_changes": [item.model_dump() for item in body.rule_changes],
+    }
+
+
 def _editor_draft(config_id: str, body: EditorDocumentInput, *, name: str | None = None) -> Draft:
+    steps = tuple(
+        Draft(config_id, body.expected_revision, protected_document=None if step.native else step.document,
+              source_document=step.document if step.native else None, binding_count=step.binding_count,
+              **_form_changes(step))
+        for step in body.json_steps
+    )
     return Draft(
         config_id, body.expected_revision, name=name, protected_document=body.protected_document,
-        inbound_changes=[item.model_dump(mode="python") for item in body.inbound_changes],
-        egress_changes=[_editor_egress_change_payload(item) for item in body.egress_changes],
-        anti_dpi_changes=[item.model_dump(mode="python") for item in body.anti_dpi_changes],
         preset_binding_changes=[item.model_dump(mode="python") for item in body.preset_binding_changes],
-        entry_changes=[item.model_dump() for item in body.entry_changes],
-        routing_links=[item.model_dump() for item in body.routing_links],
-        group_policies=[item.model_dump() for item in body.group_policies],
-        dns_changes=[item.model_dump() for item in body.dns_changes],
-        rule_changes=[item.model_dump() for item in body.rule_changes],
+        json_steps=steps, **_form_changes(body),
     )
 
 
@@ -1649,6 +1688,8 @@ async def _save_editor_document(config_id: str, body: EditorDocumentInput, db: A
         return {**result, "editor_format": "json-v1"}
     except DraftIntegrityConflict as exc:
         raise HTTPException(409, str(exc)) from None
+    except SavedRevisionConflict as exc:
+        raise document_revision_conflict() from exc
     except application.SavedConfigurationError as exc:
         raise HTTPException(409, str(exc)) from exc
     except NativeJsonEditError as exc:
@@ -1657,16 +1698,33 @@ async def _save_editor_document(config_id: str, body: EditorDocumentInput, db: A
         raise HTTPException(422, str(exc)) from exc
 
 
+@router.post("/{config_id}/editor-document/json", dependencies=[Depends(prevent_credential_caching)])
+async def owner_editor_json(
+    config_id: UUID | Literal["new"], body: EditorDocumentInput, render: bool = False,
+    db: AsyncSession = Depends(get_db), _: AdminDetails = Depends(require_owner),
+):
+    try:
+        return await draft_editor.owner_json(db, _editor_draft(str(config_id), body), render=render)
+    except (DraftConflict, SavedRevisionConflict) as exc:
+        raise document_revision_conflict() from exc
+    except (application.SavedConfigurationError, ValueError, KeyError, IndexError, TypeError) as exc:
+        raise HTTPException(422, "Unable to assemble the configuration") from exc
+
+
 @router.post("/{config_id}/editor-document/preview")
 async def preview_blazecore_editor_document(
     config_id: UUID | Literal["new"], body: EditorDocumentInput,
     db: AsyncSession = Depends(get_db),
     _: AdminDetails = Depends(require_permission("cores", "update")),
+    *, render: bool = False,
 ):
     from app.core_configs_catalog.adapters.native_json_view import NativeJsonEditError
 
+    _check_source_access(body, _)
     try:
-        return await draft_editor.preview_draft(db, _editor_draft(str(config_id), body))
+        return await draft_editor.preview_draft(db, _editor_draft(str(config_id), body), render=render)
+    except SavedRevisionConflict as exc:
+        raise document_revision_conflict() from exc
     except application.SavedConfigurationError as exc:
         raise HTTPException(409, str(exc)) from exc
     except NativeJsonEditError as exc:

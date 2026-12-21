@@ -134,8 +134,8 @@ class SqlPresetBindings:
 
     async def validate_draft(
         self, saved: SavedDocument[dict], entries: NativeEntries, prospective: list[AttachedBinding[dict]],
-    ) -> None:
-        await compilation.compose_entries(
+    ) -> NativeEntries:
+        return await compilation.compose_entries(
             self.db, saved.recorded, [binding.private for binding in prospective],
             source_entries=entries, document_v1=True,
         )
@@ -190,16 +190,25 @@ async def list_saved_bindings(db: AsyncSession, config_id: str) -> BindingWorksp
     return await application.list_saved_bindings(SqlPresetBindings(db), config_id)
 
 
+async def draft_references(db: AsyncSession, saved: dict, entries: NativeEntries, changes: list[dict]) -> list[dict]:
+    return await application.draft_references(
+        SqlPresetBindings(db), saved["id"], SavedDocument(saved["revision"], saved), entries, changes,
+    )
+
+
 async def preview_document_binding_changes(
-    db: AsyncSession, saved: dict, source_entries: NativeEntries, changes: list[dict],
+    db: AsyncSession, saved: dict, source_entries: NativeEntries, changes: list[dict], *, render: bool = False,
 ) -> dict:
     plan = await application.plan_draft_bindings(
-        SqlPresetBindings(db), saved["id"], SavedDocument(saved["revision"], saved), source_entries, changes,
+        SqlPresetBindings(db), saved["id"], SavedDocument(saved["revision"], saved), source_entries, changes, render=render,
     )
-    return {
+    result: dict = {
         "workspace": plan.workspace, "preview": plan.preview, "normalized": plan.normalized,
         "retained": [binding.private for binding in plan.retained],
     }
+    if plan.compiled is not None:
+        result["compiled_entries"] = plan.compiled
+    return result
 
 
 def _public_value_shape(ciphertext: str) -> str:

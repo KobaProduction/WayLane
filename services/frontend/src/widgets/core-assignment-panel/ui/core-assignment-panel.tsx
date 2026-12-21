@@ -109,6 +109,15 @@ function AssignmentRowControls({ model, props, tr, item }: AssignmentPanelPart &
   </>
 }
 
+function assignmentStatus(status: string) {
+  switch (status) {
+    case 'applied': return 'nodeApplied'
+    case 'pending': return 'waitingForNode'
+    case 'failed': return 'runtimeRejected'
+    default: return 'statusUnknown'
+  }
+}
+
 function AssignmentRow({ model, props, tr, item }: AssignmentPanelPart & { item: BlazeAssignment }) {
   const { blocked, targetIsCurrent, targets, selectedNodes, setSelectedNodes, eligible } = model
   const { node_uuid: nodeId, display_name: displayName } = item
@@ -124,7 +133,7 @@ function AssignmentRow({ model, props, tr, item }: AssignmentPanelPart & { item:
       {!targetIsCurrent(item) && reasons.length === 0 && <span className="text-muted-foreground">{tr(targetStatus)}</span>}
       <span className="text-muted-foreground">BlazeCore</span>
       <Link className="break-words font-medium text-primary hover:underline" to={`/nodes/registry/${nodeId}`}>{displayName}</Link>
-      <span className="text-xs text-muted-foreground">{tr('pageAssignmentRevision', { version: item.source_config_revision, applied: item.applied_revision, profile: item.profile_revision, status: item.status })}</span>
+      <span className="text-xs text-muted-foreground">{tr('pageAssignmentRevision', { version: item.source_config_revision, applied: item.applied_revision, profile: item.profile_revision, status: tr(assignmentStatus(item.status)) })}</span>
       {item.last_error && reasons.length === 0 && <span className="text-sm text-destructive">{tr(assignmentError(item.last_error))}</span>}
       <AssignmentRowControls model={model} props={props} tr={tr} item={item} />
     </div>

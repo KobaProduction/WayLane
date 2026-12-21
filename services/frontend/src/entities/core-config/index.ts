@@ -1,5 +1,5 @@
+export { RealityPrivateKeyField, RealityShortIdField } from './ui/reality-fields'
 export { DEFAULT_XRAY_CORE_CONFIG_JSON, DEFAULT_XRAY_CORE_CONFIG } from './model/default-xray-core-config'
-export { NATIVE_TEMPLATE_TYPES, appendNativeTemplate, type NativeTemplateType, nativeTemplateEntries } from './model/native-editor-templates'
 export { XrayInboundTagPicker, type XrayInboundTagPickerProps, type XrayInboundTagSelectorsProps, XrayInboundTagSelectors } from './ui/xray-inbound-tag-selectors'
 export { XrayStreamFinalmaskFields, type XrayStreamFinalmaskFieldsProps, type XrayStreamFinalmaskAccordionProps, XrayStreamFinalmaskInboundAccordion } from './ui/xray-stream-finalmask-editor'
 export { configurationTypeLabel, availableConfigurationSelection, filterConfigurations, configurationCatalogState } from './model/configuration-catalog'

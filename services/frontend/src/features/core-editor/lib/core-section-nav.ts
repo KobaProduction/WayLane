@@ -18,7 +18,7 @@ const sections = [
   { id: 'bindings', labelKey: 'coreEditor.section.bindings', defaultLabel: 'Bindings', icon: Link2 },
   { id: 'presets', labelKey: 'coreEditor.section.presets', defaultLabel: 'Presets', icon: Layers },
   { id: 'api', labelKey: 'coreEditor.section.api', defaultLabel: 'API', icon: Webhook },
-  { id: 'advanced', labelKey: 'coreEditor.section.advanced', defaultLabel: 'Advanced', icon: Braces },
+  { id: 'advanced', labelKey: 'coreEditor.presentation.json', defaultLabel: 'JSON', icon: Braces },
   { id: 'assignments', labelKey: 'coreEditor.blaze.assignments', defaultLabel: 'Assignments', icon: Server },
 ] as const satisfies readonly XraySectionNavItem[]
 

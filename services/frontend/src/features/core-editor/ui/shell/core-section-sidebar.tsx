@@ -6,33 +6,24 @@ import { groupValidationIssues, type ValidationSection } from '../../lib/validat
 import type { EditorNavigation } from '../../model/editor-commands'
 import type { CoreEditorSectionDefinition } from '../../lib/core-editor-adapters'
 import { CORE_EDITOR_ADAPTERS } from '../../lib/core-editor-adapters'
-import { CoreEditorViewSwitch } from './core-editor-view-switch'
 import { useTranslation } from 'react-i18next'
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { type KeyboardEvent, type ReactNode } from 'react'
 import type { LucideIcon } from 'lucide-react'
 
 type SectionTabsProps = EditorNavigation & {
   sections: readonly CoreEditorSectionDefinition[]
-  fragments: boolean
 }
 
-export function CoreSectionTabs({ active, select, blocked, sections, fragments }: SectionTabsProps) {
+export function CoreSectionTabs({ active, select, blocked, sections }: SectionTabsProps) {
   const { t } = useTranslation()
   const validation = usePersistValidationItems()
   const groups = groupValidationIssues(filterValidationListBlockingErrors(validation))
-  const lastVisual = useRef<EditorNavigation['active']>('inbounds')
-  useEffect(() => {
-    if (active !== 'advanced') lastVisual.current = active
-  }, [active])
-  const visual = sections.find(item => item.id === lastVisual.current)?.id ?? 'inbounds'
   const items = sections.filter(item => item.id !== 'advanced').map(item => {
     const count = groups.get(item.id as ValidationSection)?.length ?? 0
     return { ...item, label: t(item.labelKey, { defaultValue: item.defaultLabel }), count,
       countLabel: t('coreEditor.diagnostics.errorCount', { count }), disabled: blocked && active !== item.id }
   })
-  return <CoreEditorSectionTabs items={items} active={active} onSelect={select} label={t('coreEditor.section.label')}
-    modeSwitch={<CoreEditorViewSwitch mode={active === 'advanced' ? 'json' : 'visual'} disabled={blocked}
-      fragments={fragments} onChange={next => select(next === 'json' ? 'advanced' : visual)} />} />
+  return <CoreEditorSectionTabs items={items} active={active} onSelect={select} label={t('coreEditor.section.label')} />
 }
 
 function nextEnabledTabIndex(key: string, current: number, length: number, rtl: boolean): number {
@@ -44,13 +35,12 @@ function nextEnabledTabIndex(key: string, current: number, length: number, rtl: 
 }
 
 /** Shared accessible tab strip for the PasarGuard editor and engine-specific workspaces. */
-function CoreEditorSectionTabs({ items, active, onSelect, label, className, modeSwitch }: {
+function CoreEditorSectionTabs({ items, active, onSelect, label, className }: {
   items: ReadonlyArray<{ id: EditorNavigation['active']; label: ReactNode; icon: LucideIcon; count?: number; countLabel?: string; disabled?: boolean }>
   active: string
   onSelect: EditorNavigation['select']
   label: string
   className?: string
-  modeSwitch?: ReactNode
 }) {
   const handleTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.altKey || event.ctrlKey || event.metaKey ||
@@ -67,12 +57,12 @@ function CoreEditorSectionTabs({ items, active, onSelect, label, className, mode
   }
 
   return <div className={cn('flex w-full items-center border-b px-4', className)}>
-    <div className="scrollbar-none flex min-w-0 flex-1 overflow-x-auto" role="tablist" aria-label={label} onKeyDown={handleTabKeyDown}>
+    <div className="flex min-w-0 flex-1 flex-wrap" role="tablist" aria-label={label} onKeyDown={handleTabKeyDown}>
       {items.map(item => {
         const Icon = item.icon
         const selected = item.id === active
         return <Button key={item.id} type="button" variant="ghost" role="tab" aria-selected={selected}
-          tabIndex={selected || (active === 'advanced' && item === items[0]) ? 0 : -1} disabled={item.disabled} onClick={() => onSelect(item.id)}
+          tabIndex={selected ? 0 : -1} disabled={item.disabled} onClick={() => onSelect(item.id)}
           className={cn('relative h-auto shrink-0 rounded-none px-3 py-2 text-sm transition-colors disabled:opacity-50',
             selected ? 'border-primary text-foreground border-b-2' : 'text-muted-foreground hover:text-foreground')}>
           <span className="flex items-center gap-1.5 whitespace-nowrap">
@@ -83,7 +73,6 @@ function CoreEditorSectionTabs({ items, active, onSelect, label, className, mode
         </Button>
       })}
     </div>
-    {modeSwitch && <div className="shrink-0 border-s ps-2 sm:ps-3">{modeSwitch}</div>}
   </div>
 }
 

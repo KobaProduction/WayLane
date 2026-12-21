@@ -1,5 +1,4 @@
 import { XrayInboundTagSelectors } from '@/entities/core-config'
-import { XrayAdvancedSection } from './xray-advanced-section'
 import { XrayApiSection } from './xray-api-section'
 import { XrayBalancersSection } from './xray-balancers-section'
 import { XrayDnsSection } from './xray-dns-section'
@@ -28,14 +27,13 @@ const sections = {
   dns: XrayDnsSection,
   bindings: NumericBindings,
   api: XrayApiSection,
-  advanced: XrayAdvancedSection,
 }
 
 export function NumericSection({ active, onPresetPendingChange }: {
   active: XrayCoreSection
   onPresetPendingChange: (pending: boolean) => void
 }) {
-  if (active === 'assignments') return null
+  if (active === 'assignments' || active === 'advanced') return null
   if (active === 'presets') return <XrayPresetBindingsSection onPendingChange={onPresetPendingChange} />
   const Section = sections[active]
   return <Section />

@@ -62,34 +62,39 @@ function omitManagedRealityPlaceholder(config: Record<string, unknown>): Record<
   return changed ? { ...config, inbounds } : config
 }
 
-/** Validate only *confirmed* managed projections with a synthetic key; never alter the saved public projection. */
-function managedInboundValidation(inbound: unknown, bindings: readonly ManagedCorePresetBinding[]): unknown {
+/** Resolve references only for verified bindings. Validation supplies a synthetic key, preview reserves a masked field. */
+function managedInbound(inbound: unknown, bindings: readonly ManagedCorePresetBinding[], key: string | null): unknown {
   const item = asRecord(inbound)
   if (!item || typeof item.tag !== 'string') return inbound
+  let projected = item
   const stream = asRecord(item.streamSettings)
   const reality = asRecord(stream?.realitySettings)
   if (stream?.security === 'reality' && reality && hasManagedBinding(bindings, 'reality', item.tag, reality.waylanePresetId)) {
     const { waylanePresetId: _reference, ...values } = reality
-    return { ...item, streamSettings: { ...stream, realitySettings: { ...values, privateKey: VALIDATION_ONLY_REALITY_KEY } } }
+    projected = { ...item, streamSettings: { ...stream, realitySettings: { ...values, privateKey: key } } }
   }
   const settings = asRecord(item.settings)
   if (item.protocol === 'vless' && settings && hasManagedBinding(bindings, 'vless', item.tag, settings.waylanePresetId)) {
     const { waylanePresetId: _reference, ...values } = settings
-    return { ...item, settings: values }
+    projected = { ...projected, settings: values }
   }
-  return inbound
+  return projected
 }
 
-function managedValidationConfig(config: Record<string, unknown>, bindings: readonly ManagedCorePresetBinding[]): Record<string, unknown> {
+function managedProjection(config: Record<string, unknown>, bindings: readonly ManagedCorePresetBinding[], key: string | null): Record<string, unknown> {
   if (bindings.length === 0) return config
   const originalInbounds = Array.isArray(config.inbounds) ? config.inbounds : undefined
-  const inbounds = originalInbounds?.map(inbound => managedInboundValidation(inbound, bindings))
+  const inbounds = originalInbounds?.map(inbound => managedInbound(inbound, bindings, key))
   const routing = asRecord(config.routing)
   if (routing && hasManagedBinding(bindings, 'routing', '__routing__', routing.waylanePresetId)) {
     const { waylanePresetId: _reference, ...values } = routing
     return { ...config, ...(inbounds ? { inbounds } : {}), routing: values }
   }
   return inbounds?.some((inbound, index) => !Object.is(inbound, originalInbounds?.[index])) ? { ...config, inbounds } : config
+}
+
+export function xrayPreviewDocument(source: Record<string, unknown>, bindings: readonly ManagedCorePresetBinding[]) {
+  return managedProjection(source, bindings, null)
 }
 
 /** xray-config-kit validates the form's private-key model before compiling JSON. */
@@ -596,7 +601,7 @@ export function profileToPersistedConfig(profile: Profile): Record<string, unkno
 
 export function validateProfileForSave(profile: Profile, bindings: readonly ManagedCorePresetBinding[] = []) {
   const config = profileToPersistedConfig(profile)
-  return validateCoreConfig('xray', managedValidationConfig(config, bindings))
+  return validateCoreConfig('xray', managedProjection(config, bindings, VALIDATION_ONLY_REALITY_KEY))
 }
 
 /**
@@ -606,7 +611,7 @@ export function validateProfileForSave(profile: Profile, bindings: readonly Mana
 export function validateProfileForPersist(profile: Profile, bindings: readonly ManagedCorePresetBinding[] = []): XrayPersistValidationResult {
   const config = profileToPersistedConfig(profile)
   const strictBlockers = getXrayStrictCompileBlockers(profile, bindings, config)
-  const r = validateCoreConfig('xray', managedValidationConfig(config, bindings))
+  const r = validateCoreConfig('xray', managedProjection(config, bindings, VALIDATION_ONLY_REALITY_KEY))
   const coreKitIssues = r.ok ? [] : filterCoreKitIssuesHidingInboundClients([...r.issues])
 
   const blockingStrict = strictBlockers.filter(i => i.severity !== 'warning' && i.severity !== 'info')

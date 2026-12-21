@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 from copy import deepcopy
+from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
@@ -33,6 +34,7 @@ from app.routers.saved_core_configs import (
     create_blazecore_editor_document,
     get_blazecore_config,
     get_saved_protected_native_json,
+    owner_editor_json,
     preview_blazecore_editor_document,
     save_blazecore_editor_document,
 )
@@ -139,6 +141,44 @@ def test_editor_document_presets_stage_attach_detach_with_native_changes(tmp_pat
                 )
                 preview = await preview_blazecore_editor_document(UUID(identifier), body, db, None)
                 assert preview["revision"] == 1
+                rendered = await preview_blazecore_editor_document(UUID(identifier), body, db, None, render=True)
+                assert set(rendered) == {"revision", "document"}
+                assert "local-socks" in rendered["document"]["inbounds"]
+                assert secret not in str(rendered) and "stored-placeholder" not in str(rendered)
+                source = await owner_editor_json(UUID(identifier), body, db=db)
+                protocol = source["document"]["inbounds"]["local-socks"]["protocol"]
+                assert protocol["password"] == {"$preset": block["name"], "id": block["id"], "version": 1}
+                assert secret not in str(source) and "stored-placeholder" not in str(source)
+                protocol["username"] = "changed"
+                native = EditorDocumentInput(
+                    expected_revision=1, preset_binding_changes=[attached],
+                    json_steps=[{"document": source["document"], "native": True, "binding_count": 1, "inbound_changes": [initial]}],
+                )
+                result = await owner_editor_json(UUID(identifier), native, render=True, db=db)
+                effective = result["document"]["inbounds"]["local-socks"]["protocol"]
+                assert effective["password"] == secret and effective["username"] == "changed"
+                assert "$preset" not in str(result)
+                forged = native.model_copy(deep=True)
+                forged.json_steps[0].document["inbounds"]["local-socks"]["protocol"]["password"]["id"] = "other"
+                with pytest.raises(HTTPException) as invalid:
+                    await owner_editor_json(UUID(identifier), forged, db=db)
+                assert invalid.value.status_code == 422
+                detached = EditorDocumentInput(
+                    expected_revision=1, json_steps=native.json_steps,
+                    preset_binding_changes=[attached, {"operation": "preset_binding_detach", "block_id": block["id"]}],
+                )
+                original = await owner_editor_json(UUID(identifier), detached, db=db)
+                assert original["document"]["inbounds"]["local-socks"]["protocol"]["password"] == "stored-placeholder"
+                original["document"]["inbounds"]["local-socks"]["protocol"]["username"] = "after-detach"
+                second = native.json_steps[0].model_copy(update={
+                    "binding_count": 2, "document": original["document"], "inbound_changes": [],
+                })
+                detached.json_steps.append(second)
+                assert await owner_editor_json(UUID(identifier), detached, db=db) == original
+                second.binding_count = 0
+                with pytest.raises(HTTPException) as out_of_order:
+                    await owner_editor_json(UUID(identifier), detached, db=db)
+                assert out_of_order.value.status_code == 422
                 assert preview["preset_preview"]["block_id"] == block["id"]
                 assert preview["preset_preview"]["target_pointer"] == "/inbounds/local-socks/protocol/password"
                 assert preview["preset_bindings"]["bindings"][0]["block_id"] == block["id"]
@@ -162,8 +202,23 @@ def test_editor_document_presets_stage_attach_detach_with_native_changes(tmp_pat
                 await db.execute(text("DROP TRIGGER reject_binding"))
                 await db.commit()
 
-                changed = await save_blazecore_editor_document(UUID(identifier), body, db, None)
+                owner = SimpleNamespace(is_owner=True)
+                changed = await save_blazecore_editor_document(UUID(identifier), native, db, owner)
                 assert changed["revision"] == 2
+                current = EditorDocumentInput(expected_revision=2)
+                reloaded = await owner_editor_json(UUID(identifier), current, db=db)
+                assert reloaded["document"] == source["document"]
+                with pytest.raises(HTTPException) as concurrent:
+                    await save_blazecore_editor_document(UUID(identifier), native, db, owner)
+                assert concurrent.value.status_code == 409
+                assert concurrent.value.detail == {"code": "document_revision_conflict"}
+                with pytest.raises(HTTPException) as stale_preview:
+                    await preview_blazecore_editor_document(UUID(identifier), body, db, None, render=True)
+                assert stale_preview.value.status_code == 409
+                assert stale_preview.value.detail == concurrent.value.detail
+                with pytest.raises(HTTPException) as stale_source:
+                    await owner_editor_json(UUID(identifier), body, db=db)
+                assert stale_source.value.detail == concurrent.value.detail
                 row = await repository.saved_row(db, identifier)
                 assert secret not in row["encrypted_native_config"]
                 assert "stored-placeholder" not in row["encrypted_native_config"]
@@ -182,8 +237,9 @@ def test_editor_document_presets_stage_attach_detach_with_native_changes(tmp_pat
                     {**attached, "expected_block_revision": block["revision"] + 1},
                 ])
                 with pytest.raises(HTTPException) as rejected:
-                    await preview_blazecore_editor_document(UUID(identifier), bad, db, None)
+                    await preview_blazecore_editor_document(UUID(identifier), bad, db, None, render=True)
                 assert rejected.value.status_code == 409
+                assert rejected.value.detail != concurrent.value.detail
                 assert (await repository.saved_row(db, identifier))["revision"] == 2
 
                 # A detached block can be rebound to a newly staged listener in one Save.
@@ -400,6 +456,30 @@ def test_editor_document_previews_and_saves_all_typed_inbound_adapters_once(tmp_
                 assert len(preview["inbounds"]["xhttp"]) == 2
                 assert len(preview["inbounds"]["wireguard"]) == 2
                 assert len(preview["inbounds"]["reality"]) == 2
+                targets = preview["document"]["inbounds"]["reality-new"]["protocol"]["reality_targets"]
+                targets[0]["fields"]["short_ids"] = ["abcd"]
+                target_change = {"operation": "reality_targets_update", "name": "reality-new", "targets": targets}
+                body = EditorDocumentInput(expected_revision=3, inbound_changes=changes, entry_changes=[target_change])
+                rendered = await preview_blazecore_editor_document(UUID(identifier), body, db, None, render=True)
+                assert "abcd" not in str(rendered) and reality_key(8) not in str(rendered)
+                source = await owner_editor_json(UUID(identifier), body, db=db)
+                resolved = await owner_editor_json(UUID(identifier), body, render=True, db=db)
+                assert reality_key(8) in str(source) and "new-password" in str(source)
+                assert resolved == source
+                assert rendered["revision"] == 3 and "wg-new" in rendered["document"]["inbounds"]
+                edited = deepcopy(preview["document"])
+                edited["inbounds"]["xhttp-in"]["protocol"]["path"] = "/from-json"
+                layered = EditorDocumentInput(
+                    expected_revision=3,
+                    json_steps=[{"document": edited, "inbound_changes": changes}],
+                    inbound_changes=[{"operation": "local_proxy_update", "name": "office-socks", "port": 31201}],
+                )
+                mixed = await preview_blazecore_editor_document(UUID(identifier), layered, db, None)
+                assert mixed["document"]["inbounds"]["xhttp-in"]["protocol"]["path"] == "/from-json"
+                assert any(proxy["address"] == "127.0.0.1:31201" for proxy in mixed["inbounds"]["proxies"])
+                assert reality_key(8) not in str(mixed)
+                assert "new-password" not in str(mixed)
+                assert (await repository.saved_row(db, identifier))["revision"] == 3
                 assert next(item for item in preview["inbounds"]["proxies"] if item["name"] == "office-socks")["address"] == "127.0.0.1:31101"
                 assert next(item for item in preview["inbounds"]["xhttp"] if item["name"] == "xhttp-in")["path"] == "/next"
                 assert next(item for item in preview["inbounds"]["wireguard"] if item["name"] == "wg-in")["mtu"] == 1420

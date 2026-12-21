@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'react'
 import { useSearchParams } from 'react-router'
 import { CORE_EDITOR_ADAPTERS } from '../lib/core-editor-adapters'
-import { selectRawEditPending, useCoreEditorStore } from './core-editor-store'
+import { useCoreEditorStore } from './core-editor-store'
 import type { XrayCoreSection } from './core-editor-sections'
 
 type ActiveEditorTab = XrayCoreSection
@@ -39,11 +39,10 @@ export function useEditorTabUrl(canReadAssignments: boolean) {
   const requested = search.get('tab') || 'inbounds'
   const hydrated = useCoreEditorStore(s => s.hydrated)
   const activeSection = useCoreEditorStore(s => s.activeSection)
-  const rawPending = useCoreEditorStore(selectRawEditPending)
   const last = useRef<TrackedEditorTab | null>(null)
   useLayoutEffect(() => {
-    if (!hydrated || rawPending) return
+    if (!hydrated) return
     syncEditorTab(last, requested, activeSection, canReadAssignments, setSearch)
-  }, [activeSection, canReadAssignments, hydrated, rawPending, requested, setSearch])
+  }, [activeSection, canReadAssignments, hydrated, requested, setSearch])
   return activeSection
 }

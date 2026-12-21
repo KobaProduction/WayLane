@@ -7,7 +7,6 @@ export type EditorNavigation = {
   active: CoreEditorSectionDefinition['id']
   select: (id: CoreEditorSectionDefinition['id']) => void
   blocked: boolean
-  syncJson?: () => void
 }
 
 type Commands = EditorNavigation & {

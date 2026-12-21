@@ -12,7 +12,7 @@ import { useAdmin } from '@/entities/administrator'
 import { hasPermission } from '@/entities/administrator'
 import { coreServerFingerprint } from '../../lib/core-editor-session'
 import { selectCoreEditorHasActualChanges } from '../../lib/core-editor-change-state'
-import { selectRawEditPending, useCoreEditorStore } from '../../model/core-editor-store'
+import { useCoreEditorStore } from '../../model/core-editor-store'
 import { compatibleCorePresetInbounds, findTargetBinding, portableRoutingBlocker } from '@/entities/core-preset'
 import { numericCoreRevision } from '@/entities/core-config'
 import type { CorePresetKind, CorePresetTarget, CorePresetBinding } from '@/entities/core-preset'
@@ -33,9 +33,8 @@ function usePresetPermissions() {
   const canUpdate = hasPermission(admin, 'cores', 'update')
   const coreId = useCoreEditorStore(s => s.coreId)
   const draftDirty = useCoreEditorStore(selectCoreEditorHasActualChanges)
-  const rawPending = useCoreEditorStore(selectRawEditPending)
   const serverBaseline = useCoreEditorStore(s => s.serverHydratedFingerprint)
-  return { canUpdate, coreId, serverBaseline, mustSaveFirst: draftDirty || rawPending || !serverBaseline }
+  return { canUpdate, coreId, serverBaseline, mustSaveFirst: draftDirty || !serverBaseline }
 }
 
 async function readBindingView(coreId: number): Promise<BindingView> {

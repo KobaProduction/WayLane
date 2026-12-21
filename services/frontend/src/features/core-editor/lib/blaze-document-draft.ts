@@ -75,8 +75,7 @@ export type BlazeEntryChange = BlazeNativeEntryChange | PathChange
   | { operation: 'restore_document'; revision: number }
   | { operation: 'endpoint_edit'; direction: 'inbound' | 'outbound'; create: boolean; name: string; protocol: string
       address?: string; username?: string; password?: string; uuid?: string; sni?: string; cipher?: string; path?: string; wrapper_password?: string; udp_enabled?: boolean; certificate?: string; private_key?: string }
-  | { operation: 'native_entries_append'; entries: Record<string, unknown>[] }
-  | { operation: 'native_entry_replace'; kind: 'listener' | 'group'; name: string; entry: Record<string, unknown> }
+  | { operation: 'reality_targets_update'; name: string; targets: unknown[] }
 
 export type BlazePresetBindingChange =
   | { operation: 'preset_binding_attach'; block_id: string; expected_block_revision: number;
@@ -135,7 +134,9 @@ export type BlazeAntiDpiChange =
       transport: 'https' | 'http3'; fallback?: string }
   | { operation: 'anti_dpi_automatic_remove'; inbound: string }
 
+type BlazeJsonStep = ReturnType<typeof formChanges> & { native?: boolean; binding_count?: number; document: Record<string, unknown> }
 export type BlazeDocumentChanges = {
+  jsonSteps?: BlazeJsonStep[]
   inbounds: BlazeInboundChange[]
   egress: BlazeEgressChange[]
   antiDpi: BlazeAntiDpiChange[]
@@ -178,6 +179,10 @@ export function stageBlazePresetBinding(
 export function stageBlazeEntry(
   current: BlazeDocumentChanges, next: BlazeEntryChange,
 ): BlazeDocumentChanges {
+  if (next.operation === 'native_entry_remove' && next.kind === 'listener') {
+    const entries = current.entries.filter(item => item.operation !== 'reality_targets_update' || item.name !== next.name)
+    return { ...current, entries: [...entries, next] }
+  }
   const entries = next.operation === 'reload_grace' ? current.entries.filter(item => item.operation !== 'reload_grace') : current.entries
   return { ...current, entries: [...entries, next] }
 }
@@ -187,7 +192,7 @@ export function stageBlazeRoute(
 ): BlazeDocumentChanges {
   const expected = next.mode === 'direct' ? 'direct' : `group:${next.group_name}`
   const routing = { ...current.routing }
-  if (expected === savedChoice) delete routing[next.name]
+  if (!current.jsonSteps?.length && expected === savedChoice) delete routing[next.name]
   else Object.defineProperty(routing, next.name, { value: next, enumerable: true, configurable: true, writable: true })
   return { ...current, routing }
 }
@@ -197,7 +202,7 @@ export function stageBlazeGroup(
   saved: { strategy: string; default: string | null },
 ): BlazeDocumentChanges {
   const groups = { ...current.groups }
-  if (next.strategy === saved.strategy && next.strategy !== 'url-test' &&
+  if (!current.jsonSteps?.length && next.strategy === saved.strategy && next.strategy !== 'url-test' &&
       (next.strategy !== 'selector' || next.default === saved.default)) delete groups[next.name]
   else Object.defineProperty(groups, next.name, { value: next, enumerable: true, configurable: true, writable: true })
   return { ...current, groups }
@@ -212,27 +217,47 @@ export function stageBlazeDns(current: BlazeDocumentChanges, next: BlazeDnsChang
 }
 
 export function hasBlazeDocumentChanges(value: BlazeDocumentChanges): boolean {
-  return value.inbounds.length !== 0 || value.egress.length !== 0 || value.antiDpi.length !== 0 || value.presetBindings.length !== 0 || value.entries.length !== 0 ||
+  return !!value.jsonSteps?.length || value.inbounds.length !== 0 || value.egress.length !== 0 || value.antiDpi.length !== 0 || value.presetBindings.length !== 0 || value.entries.length !== 0 ||
     Object.keys(value.routing).length !== 0 || Object.keys(value.groups).length !== 0 ||
     Object.keys(value.dns).length !== 0 || value.ruleChanges.length !== 0
 }
 
-export function blazeEditorDocumentPayload(
-  revision: number, name: string | null, changes: BlazeDocumentChanges,
-  protectedEntries: Record<string, unknown> | null,
-) {
+function formChanges(changes: BlazeDocumentChanges) {
   return {
-    expected_revision: revision,
-    ...(name === null ? {} : { name }),
-    ...(protectedEntries === null ? {} : { protected_document: protectedEntries }),
     inbound_changes: changes.inbounds,
     egress_changes: changes.egress,
     anti_dpi_changes: changes.antiDpi,
-    preset_binding_changes: changes.presetBindings,
     entry_changes: changes.entries,
     routing_links: Object.values(changes.routing),
     group_policies: Object.values(changes.groups),
     dns_changes: Object.values(changes.dns),
     rule_changes: changes.ruleChanges,
+  }
+}
+
+export function stageBlazeJson(changes: BlazeDocumentChanges, document: Record<string, unknown>, creating: boolean, native = false): BlazeDocumentChanges {
+  if (creating && !hasBlazeDocumentChanges(changes)) {
+    return stageBlazeEntry(changes, { operation: 'import_document', document })
+  }
+  const sources: BlazeEntryChange[] = changes.entries.filter(item =>
+    item.operation === 'import_document' || item.operation === 'restore_document' || item.operation === 'rename_object')
+  const step = {
+    ...formChanges(changes), document,
+    ...(native ? { native, binding_count: changes.presetBindings.length } : {}),
+    entry_changes: changes.entries.filter(item => !sources.includes(item)),
+  }
+  return {
+    ...EMPTY_BLAZE_DOCUMENT_CHANGES, entries: sources, presetBindings: changes.presetBindings,
+    jsonSteps: [...(changes.jsonSteps ?? []), step],
+  }
+}
+
+export function blazeEditorDocumentPayload(revision: number, name: string | null, changes: BlazeDocumentChanges) {
+  return {
+    expected_revision: revision,
+    ...(name === null ? {} : { name }),
+    ...formChanges(changes),
+    preset_binding_changes: changes.presetBindings,
+    ...(changes.jsonSteps?.length ? { json_steps: changes.jsonSteps } : {}),
   }
 }

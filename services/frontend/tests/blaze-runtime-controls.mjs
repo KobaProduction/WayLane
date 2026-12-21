@@ -31,8 +31,22 @@ export async function testBlazeRuntimeControls(browser, origin, ctx) {
     return route.fulfill({ json: metadata() })
   })
   try {
-    await go(catalog + '/' + modernMeta.id + '?tab=advanced')
+    await page.route('**/api/core-configurations/blazecore/*/preset-bindings', route =>
+      route.fulfill({ json: { revision, bindings: [], candidates: [], targets: [{
+        index: 0, name: 'edge', kind: 'listener', slots: [{
+          field: 'reality.material', shape: 'object', pointer: '/0/reality/0', path_name: null,
+          hop_index: null, target_kind: 'reality', target_index: 0,
+        }],
+      }] } }))
+    await go(catalog + '/' + modernMeta.id + '?tab=presets&presetTarget=edge&presetKind=listener&presetSlot=reality.material&presetIndex=0')
+    await editor.getByText(/REALITY #1/).waitFor()
+    assert.equal(await editor.getByText(/REALITY #2/).count(), 0)
+    assert.equal(await editor.getByText(text('coreEditor.blaze.tlsPairHeading'), { exact: true }).count(), 0)
+    assert.ok(!state.reads.some(path => path.includes('/tls-presets/metadata')))
     await editor.getByText('synthetic-public-name', { exact: true }).waitFor()
+    await go(catalog + '/' + modernMeta.id + '?tab=assignments')
+    await button(editor, 'coreEditor.blaze.graceEdit').waitFor()
+    assert.equal(await editor.getByText('synthetic-public-name', { exact: true }).count(), 0)
     const edit = () => button(editor, 'coreEditor.blaze.graceEdit').click()
     const dialog = page.getByRole('dialog', { name: text('coreEditor.blaze.graceTitle') })
     await edit()
@@ -44,7 +58,7 @@ export async function testBlazeRuntimeControls(browser, origin, ctx) {
     await button(discard, 'cancel').click()
     assert.equal(await input.inputValue(), '8')
     await button(dialog, 'cancel').click()
-    await discard.getByRole('button', { name: /^discard$/i }).click()
+    await button(discard, 'discard').click()
     await dialog.waitFor({ state: 'hidden' })
     assert.equal(state.previews.length, 0)
     assert.equal(state.writes.length, 0)

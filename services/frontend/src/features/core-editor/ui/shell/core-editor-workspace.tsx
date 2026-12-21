@@ -1,16 +1,18 @@
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/shared/ui/alert-dialog'
+import { jsonSession, useJsonMode, type JsonBinding } from '../../model/use-json-mode'
+import { JsonModePanel } from '../shared/json-mode-panel'
 import { EditorHistory } from './editor-history'
-import { HostVisibilityCheckbox } from './configuration-options'
+import { HostVisibilityCheckbox, useHostVisibility } from './configuration-options'
 import { StickySaveBar } from './sticky-save-bar'
 import { CoreDocumentHeader } from './core-document-header'
 import { EditorSectionHeader } from './editor-section-header'
 import { CoreSectionTabs } from './core-section-sidebar'
-import { CoreKeyTools } from './core-key-tools'
+import { CoreEditorViewSwitch } from './core-editor-view-switch'
 import { PersistValidationContext } from '../shared/persist-validation-context'
 import { CoreValidationOverview, type ValidationListItem } from '../shared/validation-summary'
 import { usePublishEditorCommands, type EditorNavigation } from '../../model/editor-commands'
 import { SectionActions } from './section-actions'
-import { useCallback, useState, useEffect, type ComponentProps, type ReactNode } from 'react'
+import { useCallback, useState, useEffect, useLayoutEffect, useRef, type ComponentProps, type ReactNode } from 'react'
 import { useBeforeUnload, useBlocker } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import type { CoreEditorSession } from '../../lib/core-editor-session'
@@ -22,6 +24,7 @@ export interface CoreEditorWorkspaceProps {
   navigation: EditorNavigation
   session: CoreEditorSession
   main: ReactNode
+  json?: JsonBinding
   assignments?: ReactNode
   validation?: readonly ValidationListItem[]
 }
@@ -37,25 +40,53 @@ function AssignmentPanel({ active, children }: { active: boolean; children: Reac
   return active || visited ? <div hidden={!active}>{children}</div> : null
 }
 
-export function CoreEditorWorkspace({
-  nameField, navigation, main, session, assignments, validation = [],
-}: CoreEditorWorkspaceProps) {
-  const { t } = useTranslation()
-  const [actionSlot, setActionSlot] = useState<HTMLDivElement | null>(null)
-  const adapter = getCoreEditorAdapter(session.engine)
-  const { capabilities } = adapter
-  const sections = adapter.sections.filter(item => item.id !== 'assignments' || !!assignments)
+function usePreviousSection(active: EditorNavigation['active'], sections: readonly { id: EditorNavigation['active'] }[]) {
+  const previous = useRef<EditorNavigation['active']>('inbounds')
+  useEffect(() => {
+    if (active !== 'advanced') previous.current = active
+  }, [active])
+  return sections.find(item => item.id === previous.current)?.id ?? 'inbounds'
+}
+
+function useWorkspaceNavigation(navigation: EditorNavigation, original: CoreEditorSession, json: JsonBinding | undefined, hasAssignments: boolean) {
+  const adapter = getCoreEditorAdapter(original.engine)
+  const sections = adapter.sections.filter(item => item.id !== 'assignments' || hasAssignments)
   const section = sections.find(item => item.id === navigation.active) ?? sections[0]
-  usePublishEditorCommands(navigation, sections, session)
+  const jsonActive = navigation.active === 'advanced'
+  const returnTab = usePreviousSection(navigation.active, sections)
+  const mode = useJsonMode(jsonActive ? json : undefined, original, () => navigation.select(returnTab))
+  const session = jsonSession(original, mode, json)
   const navigationDirty = session.navigationDirty ?? session.dirty
   const saving = session.saving || session.isSaving?.() === true
-  const blocker = useBlocker(({ currentLocation, nextLocation }) =>
-    shouldBlockCoreEditorTransition(currentLocation, nextLocation, {
+  const sectionNavigation = { ...navigation, blocked: navigation.blocked || mode.dirty || mode.busy }
+  usePublishEditorCommands(sectionNavigation, sections, session)
+  return { section, sections, jsonActive, mode, session, navigationDirty, saving, sectionNavigation }
+}
+
+function useDocumentBlocker(session: CoreEditorSession, navigationDirty: boolean) {
+  // A validated JSON edit can navigate in the same commit, before the router replaces its blocker.
+  const current = useRef({ session, navigationDirty })
+  useLayoutEffect(() => { current.current = { session, navigationDirty } }, [session, navigationDirty])
+  return useBlocker(({ currentLocation, nextLocation }) => {
+    const { session, navigationDirty } = current.current
+    return shouldBlockCoreEditorTransition(currentLocation, nextLocation, {
       navigationDirty,
       saving: session.saving || session.isSaving?.() === true,
       blockInDocumentNavigation: session.blockInDocumentNavigation,
-    }),
-  )
+    })
+  })
+}
+
+export function CoreEditorWorkspace({
+  nameField, navigation, main, session: original, assignments, validation = [], json,
+}: CoreEditorWorkspaceProps) {
+  const { t } = useTranslation()
+  const [actionSlot, setActionSlot] = useState<HTMLDivElement | null>(null)
+  const visibility = useHostVisibility()
+  const hasAssignments = Boolean(assignments || visibility)
+  const { section, sections, jsonActive, mode, session, navigationDirty, saving, sectionNavigation } =
+    useWorkspaceNavigation(navigation, original, json, hasAssignments)
+  const blocker = useDocumentBlocker(session, navigationDirty)
 
   useBeforeUnload(useCallback(event => {
     if (navigationDirty || session.saving || session.isSaving?.() === true) {
@@ -82,21 +113,25 @@ export function CoreEditorWorkspace({
       data-core-document-name={session.name}>
       <div className="flex flex-wrap items-center gap-2 px-4 pt-3 pb-2 md:pt-6 md:pb-0">
         <div className="min-w-0 flex-[1_1_17rem]"><CoreDocumentHeader {...nameField} name={session.name} back={session.onCancel} /></div>
-        <HostVisibilityCheckbox />
-        <CoreKeyTools />
         <EditorHistory session={session} />
+        <CoreEditorViewSwitch json={jsonActive} disabled={navigation.blocked || mode.busy}
+          onChange={next => next ? navigation.select('advanced') : void mode.apply('form')} />
       </div>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex flex-wrap items-center gap-x-3">
+        <div className={jsonActive ? 'hidden' : 'flex flex-wrap items-center gap-x-3'}>
           <div className="min-w-0 flex-[1_1_10rem]"><EditorSectionHeader section={section} engine={session.engine} /></div>
           <div className="me-4 ms-auto empty:hidden" ref={setActionSlot} />
         </div>
-        <CoreSectionTabs {...navigation} sections={sections} fragments={capabilities.advancedMode === 'guarded-document-and-fragments'} />
+        {!jsonActive && <CoreSectionTabs {...sectionNavigation} sections={sections} />}
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-4">
           <SectionActions.Provider value={actionSlot}>
-            {validation.length > 0 && <CoreValidationOverview items={validation} />}
+            {validation.length > 0 && <CoreValidationOverview items={validation} navigation={sectionNavigation} />}
             {main}
-            {assignments && <AssignmentPanel active={section.id === 'assignments'}>{assignments}</AssignmentPanel>}
+            {jsonActive && json && <JsonModePanel binding={json} mode={mode} />}
+            {hasAssignments && <AssignmentPanel active={section.id === 'assignments'}>
+              <HostVisibilityCheckbox />
+              {assignments}
+            </AssignmentPanel>}
           </SectionActions.Provider>
         </div>
       </div>

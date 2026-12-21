@@ -21,6 +21,7 @@ from app.core_runtime.adapters.xray import XRayConfig
 from app.db import Base
 from app.db.models import CoreConfig, CoreType
 from app.routers import core_presets as api
+from app.routers.core import XrayEditorPreview, preview_xray_document
 from app.routers.core_presets import BindingInput, PresetInput
 from app.tls_material.adapters.vault import decrypt_private_key
 
@@ -167,6 +168,14 @@ async def test_presets_binding_projection_rotation_and_hydration(tmp_path, monke
             assert parsed.inbounds_by_tag["encrypted-in"]["encryption"] == vless["data"]["encryption"]
 
             hydrated = json.loads(await hydrate_core_preset_config(db, json.dumps(stored), core_id))
+            revision = (await db.get(CoreConfig, core_id)).revision
+            body = XrayEditorPreview(config=stored, expected_revision=revision)
+            assert await preview_xray_document(core_id, body, db=db) == {"revision": revision, "document": hydrated}
+            assert json.dumps(stored) == serialized
+            with pytest.raises(HTTPException) as stale:
+                await preview_xray_document(core_id, body.model_copy(update={"expected_revision": revision + 1}), db=db)
+            assert stale.value.status_code == 409
+            assert stale.value.detail == {"code": "document_revision_conflict"}
             assert hydrated["inbounds"][0]["streamSettings"]["realitySettings"]["privateKey"]
             assert "waylanePresetId" not in json.dumps(hydrated)
             assert hydrated["inbounds"][1]["settings"]["decryption"].endswith("abc123")

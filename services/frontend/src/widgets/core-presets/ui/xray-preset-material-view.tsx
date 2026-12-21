@@ -1,5 +1,5 @@
 import type { CorePresetKind } from '@/entities/core-preset'
-import { generateRealityKeyPair, generateRealityShortId } from '@/entities/core-config'
+import { RealityPrivateKeyField, RealityShortIdField } from '@/entities/core-config'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Textarea } from '@/shared/ui/textarea'
@@ -19,25 +19,15 @@ type MaterialFieldsProps = Pick<PresetDraftState, 'fields' | 'setFields'> & {
 function RealityPresetFields({ fields, setFields, busy, canManage, tx }: MaterialFieldsProps) {
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" type="button" disabled={busy || !canManage} onClick={() => {
-          const pair = generateRealityKeyPair()
-          setFields(current => ({...current,private_key:pair.privateKey,public_key:pair.publicKey}))
-        }}>{tx('generateKey')}</Button>
-        <Button size="sm" variant="outline" type="button" disabled={busy || !canManage} onClick={() => {
-          const shortId = generateRealityShortId()
-          setFields(current => ({...current,short_ids:[current.short_ids?.trim(),shortId].filter(Boolean).join(', ')}))
-        }}>{tx('generateShortId')}</Button>
-      </div>
-      <label className="block space-y-2 text-sm"><span>{tx('privateKey')}</span>
-        <Input type="password" autoComplete="new-password" aria-label={tx('privateKeyInput')} value={fields.private_key ?? ''} disabled={busy || !canManage} onChange={e => setFields(v => ({...v,private_key:e.target.value}))}/>
-      </label>
+      <RealityPrivateKeyField label={tx('privateKey')} inputLabel={tx('privateKeyInput')} generateLabel={tx('generateKey')}
+        disabled={busy || !canManage} value={fields.private_key ?? ''}
+        onChange={(private_key, public_key) => setFields(current => ({ ...current, private_key, public_key }))} />
       <label className="block space-y-2 text-sm"><span>{tx('publicKey')}</span>
         <Input className="font-mono text-xs" aria-label={tx('publicKeyInput')} value={fields.public_key ?? ''} disabled={busy || !canManage} onChange={e => setFields(v => ({...v,public_key:e.target.value}))}/>
       </label>
-      <label className="block space-y-2 text-sm"><span>{tx('shortIds')}</span>
-        <Input aria-label={tx('shortIdsInput')} value={fields.short_ids ?? ''} disabled={busy || !canManage} onChange={e => setFields(v => ({...v,short_ids:e.target.value}))}/>
-      </label>
+      <RealityShortIdField multiple label={tx('shortIds')} inputLabel={tx('shortIdsInput')} generateLabel={tx('generateShortId')}
+        disabled={busy || !canManage} value={fields.short_ids ?? ''}
+        onChange={short_ids => setFields(current => ({ ...current, short_ids }))} />
       <details className="space-y-3 rounded-md border p-3">
         <summary className="cursor-pointer text-sm font-medium">{tx('mldsaExtra')}</summary>
         <label className="mt-3 block space-y-2 text-sm"><span>{tx('mldsaSeed')}</span>

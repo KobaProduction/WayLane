@@ -20,7 +20,6 @@ export interface PersistedSnapshot {
   excludeInboundTags: string[]
   xrayProfile: Profile | null
   activeSection: XrayCoreSection
-  monacoJson: string
   xrayImportWarnings: string[]
   /** Fingerprint of the editable server document used to hydrate this draft. */
   serverHydratedFingerprint: string | null
@@ -33,7 +32,6 @@ function captureSnapshot(s: CoreEditorStoreState): PersistedSnapshot {
     excludeInboundTags: [...s.excludeInboundTags],
     xrayProfile: s.xrayProfile ? cloneProfile(s.xrayProfile) : null,
     activeSection: s.activeSection,
-    monacoJson: s.monacoJson,
     xrayImportWarnings: [...s.xrayImportWarnings],
     serverHydratedFingerprint: s.serverHydratedFingerprint,
   }
@@ -54,7 +52,6 @@ function applyPersistedSnapshot(snapshot: PersistedSnapshot): Partial<CoreEditor
     fallbacksInboundTags: [...snapshot.fallbacksInboundTags],
     excludeInboundTags: [...snapshot.excludeInboundTags],
     activeSection: normalizePersistedActiveSection(snapshot),
-    monacoJson: snapshot.monacoJson,
     xrayImportWarnings: [...snapshot.xrayImportWarnings],
     serverHydratedFingerprint: snapshot.serverHydratedFingerprint ?? null,
   }
@@ -71,9 +68,6 @@ export interface CoreEditorStoreState {
   xrayBaseline: Profile | null
   activeSection: XrayCoreSection
   dirty: boolean
-  monacoJson: string
-  monacoDirty: boolean
-  rawSectionPending: boolean
   xrayImportWarnings: string[]
   /** Fingerprint of the last editable server document used for this draft. */
   serverHydratedFingerprint: string | null
@@ -90,10 +84,6 @@ export interface CoreEditorStoreState {
   updateXrayProfile: (updater: (p: Profile) => Profile) => void
   markClean: () => void
   discardDraft: () => void
-  setMonacoJson: (json: string, opts?: { dirty?: boolean }) => void
-  setRawSectionPending: (pending: boolean) => void
-  syncMonacoFromDraft: () => void
-  applyMonacoJson: () => { ok: true } | { ok: false; error: string }
 }
 
 const DEFAULT_SECTION: XrayCoreSection = 'inbounds'
@@ -105,7 +95,7 @@ type CoreNavigation = Pick<CoreEditorStoreState, 'activeSection'>
 type DraftFields = Pick<CoreEditorStoreState, 'xrayProfile' | 'xrayBaseline'>
 
 function cleanDocumentFlags() {
-  return { dirty: false, monacoDirty: false, rawSectionPending: false }
+  return { dirty: false }
 }
 
 function emptyDraftFields(): DraftFields {
@@ -121,7 +111,7 @@ function emptyCoreEditorFields() {
     ...emptyDraftFields(),
     ...cleanDocumentFlags(),
     hydrated: false, isNew: false, coreId: null, coreName: '',
-    activeSection: DEFAULT_SECTION, monacoJson: '{}',
+    activeSection: DEFAULT_SECTION,
     fallbacksInboundTags: [], excludeInboundTags: [], xrayImportWarnings: [],
     serverHydratedFingerprint: null, persistedSnapshot: null,
   }
@@ -129,10 +119,6 @@ function emptyCoreEditorFields() {
 
 function navigationForHydration(core: CoreResponse, previous: CoreEditorStoreState | null): CoreNavigation {
   return { activeSection: previous?.coreId === core.id ? previous.activeSection : DEFAULT_SECTION }
-}
-
-function serializeXrayDraft(profile: Profile): string {
-  return JSON.stringify(xrayAdapter.serializeDocument(profile), null, 2)
 }
 
 type DocumentIssue = { path: string; message: string }
@@ -147,7 +133,6 @@ function hydrateXrayConfig(core: CoreResponse, fallbacks: string[], excludes: st
   return {
     ...xrayDraftFields(profile),
     fallbacksInboundTags: fallbacks, excludeInboundTags: excludes,
-    monacoJson: serializeXrayDraft(profile),
     xrayImportWarnings: parsed.ok ? parsed.warnings : issueLines(parsed.issues),
   }
 }
@@ -171,12 +156,10 @@ function createCoreDocumentFields(): Partial<CoreEditorStoreState> {
     fallbacksInboundTags: [],
     excludeInboundTags: [],
     activeSection: DEFAULT_SECTION,
-    monacoDirty: false,
-    rawSectionPending: false,
     xrayImportWarnings: [],
   }
   const profile = xrayAdapter.createEmpty()
-  return { ...common, ...xrayDraftFields(profile), monacoJson: serializeXrayDraft(profile) }
+  return { ...common, ...xrayDraftFields(profile) }
 }
 
 function persistEditorSnapshot(set: SetEditor, get: GetEditor): void {
@@ -207,7 +190,6 @@ function markEditorClean(set: SetEditor, get: GetEditor): void {
   if (xrayProfile) {
     set({ xrayBaseline: cloneProfile(xrayProfile), ...cleanDocumentFlags() })
   }
-  get().syncMonacoFromDraft()
   persistEditorSnapshot(set, get)
 }
 
@@ -228,16 +210,10 @@ function lifecycleActions(set: SetEditor, get: GetEditor) {
   }
 }
 
-export function selectRawEditPending(state: CoreEditorStoreState) {
-  return state.monacoDirty || state.rawSectionPending
-}
-
-function metadataActions(set: SetEditor, get: GetEditor) {
+function metadataActions(set: SetEditor) {
   return {
     setCoreName: (coreName: string) => set({ coreName, dirty: true }),
-    setActiveSection: (activeSection: CoreEditorStoreState['activeSection']) => {
-      if (!selectRawEditPending(get())) set({ activeSection })
-    },
+    setActiveSection: (activeSection: XrayCoreSection) => set({ activeSection }),
     setFallbacksInboundTags: (fallbacksInboundTags: string[]) => set({ fallbacksInboundTags, dirty: true }),
     setExcludeInboundTags: (excludeInboundTags: string[]) => set({ excludeInboundTags, dirty: true }),
   }
@@ -246,7 +222,6 @@ function metadataActions(set: SetEditor, get: GetEditor) {
 function xrayModelActions(set: SetEditor, get: GetEditor) {
   const setXrayProfile: CoreEditorStoreState['setXrayProfile'] = xrayProfile => {
     set({ xrayProfile, dirty: true })
-    get().syncMonacoFromDraft()
   }
   const updateXrayProfile: CoreEditorStoreState['updateXrayProfile'] = updater => {
     const current = get().xrayProfile
@@ -255,59 +230,9 @@ function xrayModelActions(set: SetEditor, get: GetEditor) {
   return { setXrayProfile, updateXrayProfile }
 }
 
-function syncEditorJson(set: SetEditor, get: GetEditor): void {
-  if (selectRawEditPending(get())) return
-  const { xrayProfile } = get()
-  try {
-    if (xrayProfile) set({ monacoJson: serializeXrayDraft(xrayProfile), monacoDirty: false })
-  } catch {
-    /* keep previous monacoJson */
-  }
-}
-
-type ApplyEditorJson = ReturnType<CoreEditorStoreState['applyMonacoJson']>
-
-function invalidRawDocument(issues: readonly DocumentIssue[]): ApplyEditorJson {
-  return { ok: false, error: issueLines(issues).join('; ') }
-}
-
-function applyXrayEditorJson(set: SetEditor, parsed: unknown): ApplyEditorJson {
-  const result = xrayAdapter.parseDocument(parsed)
-  if (!result.ok) return invalidRawDocument(result.issues)
-  if (result.errors.length > 0) return invalidRawDocument(result.errors)
-  set({
-    xrayProfile: cloneProfile(result.model),
-    dirty: true,
-    monacoDirty: false,
-    rawSectionPending: false,
-    xrayImportWarnings: result.warnings,
-  })
-  return { ok: true }
-}
-
-function applyEditorJson(set: SetEditor, get: GetEditor): ApplyEditorJson {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(get().monacoJson)
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : 'Invalid JSON' }
-  }
-  return applyXrayEditorJson(set, parsed)
-}
-
-function rawEditorActions(set: SetEditor, get: GetEditor): Pick<CoreEditorStoreState, 'setRawSectionPending' | 'setMonacoJson' | 'syncMonacoFromDraft' | 'applyMonacoJson'> {
-  return {
-    setRawSectionPending: rawSectionPending => set({ rawSectionPending }),
-    setMonacoJson: (monacoJson, options) => set({ monacoJson, monacoDirty: options?.dirty ?? true }),
-    syncMonacoFromDraft: () => syncEditorJson(set, get),
-    applyMonacoJson: () => applyEditorJson(set, get),
-  }
-}
-
 export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
   ...emptyCoreEditorFields(),
   ...lifecycleActions(set, get),
-  ...metadataActions(set, get),
+  ...metadataActions(set),
   ...xrayModelActions(set, get),
-  ...rawEditorActions(set, get),
 }))

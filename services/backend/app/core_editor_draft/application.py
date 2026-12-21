@@ -34,13 +34,43 @@ def reload_grace_draft(config_id: str, expected_revision: int, seconds: int | No
     return Draft(config_id, expected_revision, entry_changes=[{"operation": "reload_grace", "seconds": seconds}])
 
 
+def _step_bindings(step: Draft, available: int, previous: int) -> int:
+    if step.renames_objects or any(item["operation"] in {"restore_document", "import_document"}
+                                   for item in step.entry_changes or []):
+        raise ValueError("Select the source and rename objects before editing JSON")
+    if step.source_document is None:
+        return previous
+    count = available if step.binding_count is None else step.binding_count
+    if not previous <= count <= available:
+        raise ValueError("Invalid preset binding sequence")
+    return count
+
+
+async def _updated[Snapshot](
+    reader: DraftReader[Snapshot], document: DraftRevision[Snapshot], original: list, draft: Draft,
+) -> list:
+    entries = await reader.source(original, draft)
+    changes = draft.preset_binding_changes or []
+    previous = 0
+    references = None
+    for step in draft.json_steps:
+        count = _step_bindings(step, len(changes), previous)
+        entries = reader.transform(entries, step)
+        if step.source_document is not None:
+            if references is None or count != previous:
+                references = await reader.references(document, entries, changes[:count])
+            entries = reader.apply_source(entries, step.source_document, references)
+        previous = count
+    return reader.transform(entries, draft)
+
+
 async def prepare_preview[Snapshot](reader: DraftReader[Snapshot], draft: Draft) -> PreparedPreview[Snapshot]:
     document = check_revision(await reader.load(draft.config_id), draft, "previewing")
     before = document
     if draft.renames_objects:
         document = await reader.renamed(document, draft.entry_changes)
     original = reader.entries(document)
-    updated = await reader.updated(original, draft)
+    updated = await _updated(reader, document, original, draft)
     bindings = await reader.bindings(document, updated, draft.preset_binding_changes or [])
     base = reader.entries(before) if before is not document else original
     return PreparedPreview(document, base, updated, bindings)
@@ -59,7 +89,7 @@ async def save[Snapshot](
     created = await writer.create(writer.name(draft.name or "")) if draft.creating else None
     config_id = created["id"] if created is not None else draft.config_id
     document, original = await _load_save_entries(reader, draft, config_id)
-    updated = await reader.updated(original, draft)
+    updated = await _updated(reader, document, original, draft)
     name = writer.name(draft.name) if draft.name is not None else None
     bindings_changed = bool(draft.preset_binding_changes) or document.has_renamed_bindings
     if updated != original or bindings_changed:

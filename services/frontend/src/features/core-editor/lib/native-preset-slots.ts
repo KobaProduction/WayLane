@@ -28,6 +28,7 @@ export type NativePresetIntent = {
   field?: string | null
   pathName?: string | null
   hopIndex?: number | null
+  targetIndex?: number
   peerIndex?: number | null
   legacyFieldPath?: string | null
 }
@@ -42,7 +43,8 @@ export function matchNativePresetSlot(target: NativePresetTarget, intent: Native
   }
   return target.slots?.find(slot => slot.field === intent.field &&
     slot.path_name === (intent.pathName ?? null) && slot.hop_index === (intent.hopIndex ?? null) &&
-    slot.peer_index === (intent.peerIndex ?? undefined))
+    slot.peer_index === (intent.peerIndex ?? undefined) &&
+    (intent.targetIndex === undefined || slot.target_index === intent.targetIndex))
 }
 
 export function slotSupportsPlacement(slot: NativePresetSlot, mode: 'replace' | 'merge' | 'concat'): boolean {
@@ -50,33 +52,16 @@ export function slotSupportsPlacement(slot: NativePresetSlot, mode: 'replace' | 
     (mode === 'concat' && slot.shape === 'array')
 }
 
-type PresetOutlineBinding = { target_pointer: string | null; insertion_mode: string; name: string }
-
-function describeProtectedSlot(slot: NativePresetSlot, bindings: readonly PresetOutlineBinding[]) {
-  return {
-    pointer: slot.pointer,
-    field: slot.field,
-    type: slot.shape,
-    ...(slot.peer_index !== undefined ? { peer_index: slot.peer_index } : {}),
-    value: '[protected]',
-    preset: bindings.find(bound => bound.target_pointer === slot.pointer)?.name ?? null,
-  }
+export function presetSlotModes(slot?: NativePresetSlot) {
+  if (slot?.field === 'tls.certificate_pair' || slot?.field === 'reality.material') return ['merge'] as const
+  if (!slot || slot.portable_only) return ['replace'] as const
+  return (['replace', 'merge', 'concat'] as const).filter(mode => slotSupportsPlacement(slot, mode))
 }
 
-/** A structural JSON inventory, not a native configuration or editable secret.
- * The rendering intentionally has no original field values, endpoints or keys. */
-export function protectedNativeJsonOutline(
-  targets: readonly NativePresetTarget[], revision: number, bindings: readonly PresetOutlineBinding[],
-) {
-  return {
-    document: 'WayLane native structure (redacted, read-only)',
-    revision,
-    entries: targets.map(entry => ({
-      index: entry.index,
-      kind: entry.kind,
-      name: entry.name,
-      protected_fields: (entry.slots ?? []).map(slot => describeProtectedSlot(slot, bindings)),
-    })),
-    note: 'This structural inventory omits native fields and cannot be applied to a Node.',
-  }
+export function presetSlotLabel(slot: NativePresetSlot, tr: (key: string, values?: Record<string, number>) => string) {
+  const parts = [tr('presetField_' + slot.field.replace(/\./g, '_'))]
+  if (slot.path_name) parts.push(slot.path_name, tr('egressHop', { number: (slot.hop_index ?? 0) + 1 }))
+  if (slot.peer_index != null) parts.push(tr('wgPeerNumber', { number: slot.peer_index + 1 }))
+  if (slot.target_kind) parts.push(slot.target_kind.toUpperCase() + ' #' + ((slot.target_index ?? 0) + 1))
+  return parts.join(' · ')
 }

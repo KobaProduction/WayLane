@@ -16,7 +16,7 @@ interface PageHeaderProps {
   onButtonClick?: () => void
   buttonIcon?: LucideIcon
   buttonTooltip?: string
-  tutorialUrl?: string
+  tutorialUrl?: string | false
   className?: string
 }
 
@@ -34,7 +34,7 @@ export default function PageHeader({ title, description, buttonText, onButtonCli
       <div className="relative z-10 flex min-w-0 flex-1 flex-col gap-y-1">
         <div className="flex min-w-0 items-center gap-2.5">
           <h1 className="truncate text-xl sm:text-2xl font-semibold tracking-tight">{t(title)}</h1>
-          <TutorialLink href={docsUrl} />
+          {tutorialUrl !== false && <TutorialLink href={docsUrl} />}
         </div>
         {description && <span className="text-muted-foreground text-sm leading-relaxed whitespace-normal">{t(description)}</span>}
       </div>

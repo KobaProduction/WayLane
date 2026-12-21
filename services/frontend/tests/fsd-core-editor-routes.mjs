@@ -182,6 +182,7 @@ try {
   }
 
   const button = (scope, key) => scope.getByRole('button', { name: label(key), exact: true })
+  const jsonSwitch = (scope, checked) => scope.getByRole('switch', { name: label('coreEditor.presentation.json'), exact: true, checked })
   const view = (scope, key) => scope.getByLabel(label('coreEditor.presentation.' + key), { exact: true })
   const title = (scope, value) => scope.getByRole('heading', { name: label(value), exact: true })
   const workspace = (page, engine, id) => page.locator(
@@ -201,13 +202,10 @@ try {
   async function checkSharedTools(page, editor) {
     assert.equal(await page.locator('[data-core-engine]').count(), 1)
     assert.equal(await editor.getByRole('tab', { name: label('coreEditor.section.advanced'), exact: true }).count(), 0)
-    await button(editor, 'coreEditor.keyTools').click()
-    await page.getByRole('menuitem', { name: label('coreConfigModal.generateShortId'), exact: true }).click()
-    const result = page.getByRole('dialog')
-    await result.locator('code').waitFor()
-    assert.match(await result.locator('code').innerText(), /^[0-9a-f]{16}$/)
-    await button(result, 'close').click()
-    await result.waitFor({ state: 'hidden' })
+    assert.equal(await button(editor, 'coreEditor.keyTools').count(), 0)
+    await jsonSwitch(editor, false).waitFor()
+    assert.equal(await view(editor, 'preview').count(), 0)
+    assert.equal(await editor.getByRole('switch', { name: label('vpnLibrary.showInHosts') }).count(), 0)
     assert.equal(await button(editor, 'save').and(editor.locator(':enabled')).count(), 0)
   }
 
@@ -359,9 +357,15 @@ try {
   await goto(page, catalog + '/17?engine=blazecore')
   await x.waitFor()
   assert.equal(await nameInput(x).inputValue(), 'Unsaved Xray name')
-  await view(x, 'json').click()
+  await jsonSwitch(x, false).press('Space')
+  await view(x, 'source').waitFor()
+  await page.route('**/api/core/17/editor-document/preview', async route => {
+    const { expected_revision: revision, config } = route.request().postDataJSON()
+    await route.fulfill({ json: { revision, document: config } })
+  })
+  await view(x, 'preview').click()
   await x.locator('.ace_editor').waitFor()
-  await view(x, 'form').click()
+  await jsonSwitch(x, true).click()
   assert.equal(await nameInput(x).inputValue(), 'Unsaved Xray name')
   await button(x, 'back').click()
   const leave = page.getByRole('alertdialog')
@@ -402,65 +406,7 @@ try {
   assert.ok(reads.has('/api/core/19'))
   clean(owner)
 
-  async function checkXrayRawShape(tabName, invalidValue, errorKey) {
-    const subject = await fixture(admin)
-    const { page: rawPage, writes } = subject
-    await goto(rawPage, catalog + '/17')
-    const editor = workspace(rawPage, 'xray', 17)
-    await nameInput(editor).waitFor()
-    await view(editor, 'json').click()
-    const ace = editor.locator('.ace_editor')
-    await ace.waitFor()
-    const allTab = label('coreEditor.advanced.tabs.all')
-    const rawTabs = editor.getByRole('tablist').filter({ has: rawPage.getByRole('tab', { name: allTab, exact: true }) })
-    await rawTabs.getByRole('tab', { name: tabName, exact: true }).click()
-    await ace.locator('textarea.ace_text-input').focus()
-    await rawPage.keyboard.press('ControlOrMeta+a')
-    await rawPage.keyboard.insertText(invalidValue)
-    await editor.getByRole('alert').filter({ hasText: label(errorKey) }).waitFor()
-    assert.equal((await ace.locator('.ace_line').allTextContents()).join('').trim(), invalidValue)
-    assert.equal(await button(editor, 'save').isDisabled(), true)
-    assert.equal(await view(editor, 'form').isDisabled(), true, 'An invalid raw draft must not vanish on a mode switch')
-    await rawTabs.getByRole('tab', { name: tabName, exact: true, selected: true }).waitFor()
-    assert.deepEqual(writes, [])
-    clean(subject)
-    await rawPage.close()
-  }
-
-  stage = 'Xray filtered JSON arrays and complete JSON object reject wrong shapes with no write'
-  await checkXrayRawShape(label('coreEditor.section.inbounds'), '{}', 'coreEditor.session.rawArrayRequired')
-  await checkXrayRawShape(label('coreEditor.advanced.tabs.all'), '[]', 'coreEditor.session.rawObjectRequired')
-
-  stage = 'Xray local file import is validated, draft-only, and cannot overwrite a draft'
-  const freshXray = await fixture(admin)
-  await goto(freshXray.page, catalog + '/new?engine=xray')
-  const xrayImportWorkspace = workspace(freshXray.page, 'xray')
-  await nameInput(xrayImportWorkspace).waitFor()
-  await view(xrayImportWorkspace, 'json').click()
-  const file = xrayImportWorkspace.locator('input[type="file"]')
-  const selectLocalFixture = content => file.setInputFiles({
-    name: 'synthetic-editor-import.json', mimeType: 'application/json', buffer: Buffer.from(content),
-  })
-  const importDraft = button(xrayImportWorkspace, 'coreEditor.xrayFile.importDraft')
-  await importDraft.waitFor()
-  await selectLocalFixture('[]')
-  await xrayImportWorkspace.getByRole('alert').filter({ hasText: label('coreEditor.xrayFile.rejected') }).waitFor()
-  assert.equal(await importDraft.isEnabled(), true)
-  assert.deepEqual(freshXray.writes, [])
-  const importedTag = 'fixture-local-draft-only'
-  const importedConfig = {
-    inbounds: [{ tag: importedTag, listen: '127.0.0.1', port: 24051, protocol: 'socks', settings: { auth: 'noauth' } }],
-    outbounds: [{ tag: 'import-direct', protocol: 'freedom' }],
-  }
-  await selectLocalFixture(JSON.stringify(importedConfig))
-  await xrayImportWorkspace.getByText(importedTag, { exact: false }).first().waitFor()
-  await xrayImportWorkspace.locator('button[aria-describedby="xray-import-draft-hint"]:disabled').waitFor({ state: 'attached' })
-  await view(xrayImportWorkspace, 'form').click()
-  await xrayImportWorkspace.getByText(importedTag, { exact: true }).first().waitFor()
-  clean(freshXray)
-  await freshXray.page.close()
-
-  stage = 'Blaze legacy URL and protected JSON remain native'
+  stage = 'Blaze JSON source retains invalid text and keeps compiled preview read-only'
   await goto(page, legacyCatalog + '?engine=blazecore&config=' + blazeId + '&tab=outbounds')
   await page.waitForURL(appUrl(catalog + '/' + blazeId + '?engine=blazecore&tab=outbounds'))
   const b = workspace(page, 'blazecore', blazeId)
@@ -477,41 +423,53 @@ try {
   await b.waitFor()
   assert.ok(!reads.has('/api/core/' + blazeId))
   assert.equal(await b.locator('#restart-nodes').count(), 0)
-  const protectedPath = blazeApi + '/protected-json'
-  const waitsFor = path => page.waitForResponse(response => new URL(response.url()).pathname === path && response.ok())
-  await Promise.all([waitsFor(protectedPath), view(b, 'jsonFragments').click()])
-  const editor = b.locator('.ace_editor')
-  await editor.waitFor()
-  await captureVisual(page, 'tablet-blaze-protected-json')
-  const protectedReads = owner.readCounts.get(protectedPath)
-  const jsonAction = key => page.getByRole('menuitem', { name: label('coreEditor.blaze.' + key), exact: true })
-  await button(b, 'coreEditor.blaze.jsonActions').click()
-  await jsonAction('nativeInspectMode').waitFor()
-  await captureVisual(page, 'tablet-blaze-json-actions-menu')
-  await Promise.all([waitsFor(blazeApi + '/preset-bindings'), jsonAction('nativeInspectMode').click()])
-  assert.equal(owner.readCounts.get(protectedPath), protectedReads)
-  assert.equal(await button(b, 'coreEditor.blaze.nativeSave').count(), 0)
+  await page.route('**/editor-document/json', route => route.fulfill({ json: {
+    revision: 7, document: { version: 1, inbounds: { fixture: { protocol: {
+      password: { $preset: 'ProxyTest', id: 'template-id' }, private_key: 'inline-key',
+    } } } },
+  } }))
+  await page.route('**/editor-document/json?render=true', route => {
+    assert.equal(route.request().method(), 'POST')
+    assert.equal(route.request().postDataJSON().expected_revision, 7)
+    return route.fulfill({ json: { revision: 7, document: { version: 1, inbounds: {
+      fixture: { protocol: { password: 'resolved-key', private_key: 'inline-key' } },
+    } } } })
+  })
   await nameInput(b).fill('Unsaved rename')
-  await button(b, 'coreEditor.blaze.jsonActions').click()
-  await jsonAction('nativeAppendMode').click()
+  await jsonSwitch(b, false).click()
+  const editor = b.locator('.ace_editor')
+  await editor.getByText('ProxyTest', { exact: false }).first().waitFor()
+  assert.match(await editor.innerText(), /inline-key/)
+  assert.doesNotMatch(await editor.innerText(), /resolved-key|••••/)
   await editor.locator('textarea.ace_text-input').focus()
-  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.press('Control+a')
   await page.keyboard.insertText('{')
-  await b.getByRole('alert').filter({ hasText: label('coreEditor.blaze.nativeInvalidJson') }).waitFor()
-  assert.equal(await button(b, 'coreEditor.blaze.nativeSave').isDisabled(), true)
-  await b.locator('button[aria-label=' + JSON.stringify(label('coreEditor.presentation.form')) + ']:disabled').waitFor({ state: 'attached' })
-  const discardDocument = button(b, 'coreEditor.discard')
-  assert.equal(await discardDocument.isDisabled(), true)
-  await button(b, 'coreEditor.blaze.nativeDiscard').click()
-  await discardDocument.click()
+  await view(b, 'preview').click()
+  await b.getByText(label('coreEditor.blaze.jsonInvalid'), { exact: true }).waitFor()
+  assert.match(await editor.innerText(), /\{/)
+  await button(b, 'coreEditor.discard').click()
+  await view(b, 'preview').click()
+  await editor.waitFor()
+  await editor.getByText('fixture', { exact: false }).first().waitFor()
+  assert.match(await editor.innerText(), /resolved-key/)
+  assert.doesNotMatch(await editor.innerText(), /ProxyTest|waylane_protected|••••/)
+  const before = await editor.innerText()
+  await editor.locator('textarea.ace_text-input').focus()
+  await page.keyboard.insertText('should-not-change')
+  assert.equal(await editor.innerText(), before)
+  await captureVisual(page, 'tablet-blaze-preview')
+  await jsonSwitch(b, true).click()
+  assert.equal(await nameInput(b).inputValue(), 'Unsaved rename')
+  await button(b, 'coreEditor.discard').click()
   assert.equal(await nameInput(b).inputValue(), blaze.name)
-  await view(b, 'form').click()
   await expectVisual(b)
 
   stage = 'owner sees eligible Blaze assignment actions without sending a mutation'
   await goto(page, catalog + '/' + blazeId + '?engine=blazecore&tab=assignments')
   await b.getByRole('link', { name: assignments[0].display_name, exact: true }).waitFor()
   await b.getByRole('combobox', { name: label('documentNodes.choose'), exact: true }).waitFor()
+  await b.getByRole('switch', { name: label('vpnLibrary.showInHosts') }).waitFor()
+  await b.getByText(label('vpnLibrary.showInHostsHint')).waitFor()
   await captureVisual(page, 'tablet-blaze-node-assignments')
   clean(owner)
   await page.close()
@@ -603,7 +561,7 @@ try {
     /^\/api\/core\/\d+$/.test(path) || /^\/api\/core-configurations\/blazecore\/[0-9a-f]{8}-/i.test(path)), [])
   assert.ok(!newOwner.reads.has(newApi + '/assignments'))
   clean(newOwner)
-  console.log('WayLane Universal Editor routes, Xray and BlazeCore revision-checked saves, drafts, protected JSON, and assignment permissions passed with synthetic APIs.')
+  console.log('WayLane Universal Editor routes, Xray and BlazeCore revision-checked saves, drafts, read-only preview, and assignment permissions passed with synthetic APIs.')
 } catch (error) {
   throw new Error('Universal Editor parity failed: ' + stage, { cause: error })
 } finally {

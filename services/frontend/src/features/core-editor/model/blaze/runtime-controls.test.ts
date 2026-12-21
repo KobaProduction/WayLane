@@ -29,6 +29,6 @@ test('restaging set then reset retains only the final fenced intent without remo
   const other = { operation: 'native_entry_remove', kind: 'listener', name: 'fixture' } as const
   const mixed = stageBlazeEntry(first, other)
   const final = stageBlazeEntry(mixed, { operation: 'reload_grace', seconds: null })
-  assert.deepEqual(blazeEditorDocumentPayload(5, null, final, null).entry_changes, [other, { operation: 'reload_grace', seconds: null }])
+  assert.deepEqual(blazeEditorDocumentPayload(5, null, final).entry_changes, [other, { operation: 'reload_grace', seconds: null }])
   assert.deepEqual(mixed.entries, [{ operation: 'reload_grace', seconds: 0 }, other])
 })

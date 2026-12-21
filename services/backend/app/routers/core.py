@@ -2,7 +2,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, StrictBool
+from pydantic import BaseModel, Field, StrictBool
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
@@ -19,6 +19,7 @@ from app.core_editor_history import application as history_service
 from app.core_editor_history.adapters import SQLRestoreTarget, SQLVersionHistory
 from app.core_editor_history.domain import HistoryDocument, RestoreConflict, RevisionUnavailable
 from app.core_mutation.adapters.command import CoreOperation
+from app.core_preset_management.adapters.material import render_editor_config
 from app.db import AsyncSession, get_db
 from app.db.crud.core import get_unsupported_core_metadata
 from app.host_rendering.adapters.inbounds import configuration_host_counts
@@ -39,7 +40,7 @@ from app.operator_context.adapters import OperatorType
 from app.utils import responses
 from app.xray_assignment_receipts.adapters import read_receipt, receipt_key
 
-from .authentication import require_permission
+from .authentication import require_owner, require_permission
 from .dependencies import get_core_list_query, get_core_simple_list_query
 from .node_xray_resources import queue_assigned_editor_cores
 
@@ -85,6 +86,27 @@ async def get_core_config(
 ) -> dict:
     """Get a core configuration by its ID."""
     return await core_operator.get_validated_core_config(db, core_id)
+
+
+class XrayEditorPreview(BaseModel):
+    config: dict = Field(repr=False)
+    expected_revision: int | None = Field(default=None, ge=1, strict=True)
+
+
+@router.post("/{core_id}/editor-document/preview", dependencies=[Depends(responses.prevent_credential_caching)])
+async def preview_xray_document(
+    core_id: int | Literal["new"], body: XrayEditorPreview, _: AdminDetails = Depends(require_owner),
+    db: AsyncSession = Depends(get_db),
+):
+    if core_id != "new":
+        core = await core_operator.get_validated_core_config(db, core_id)
+        if core.revision != body.expected_revision:
+            raise responses.document_revision_conflict()
+    try:
+        document = await render_editor_config(db, body.config, None if core_id == "new" else core_id)
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise HTTPException(422, "Unable to assemble the configuration") from exc
+    return {"revision": body.expected_revision, "document": document}
 
 
 @router.put("/{core_id}", response_model=CoreResponse, dependencies=[Depends(responses.prevent_credential_caching)])

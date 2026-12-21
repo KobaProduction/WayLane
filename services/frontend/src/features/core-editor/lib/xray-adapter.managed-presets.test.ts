@@ -5,6 +5,7 @@ import {
   getXrayStrictCompileBlockers,
   importRawToProfile,
   profileToPersistedConfig,
+  xrayPreviewDocument,
   validateProfileForPersist,
   type ManagedCorePresetBinding,
 } from './xray-adapter'
@@ -36,6 +37,18 @@ const realitySource = () => ({
 const realityBinding: ManagedCorePresetBinding = {
   kind: 'reality', inbound_tag: 'wl-reality-google-44389', preset_id: REALITY_PRESET,
 }
+
+test('JSON preview expands only confirmed references and never inserts a validation key', () => {
+  const source = realitySource()
+  assert.equal(xrayPreviewDocument(source, []), source)
+  const preview = xrayPreviewDocument(source, [realityBinding])
+  assert.doesNotMatch(JSON.stringify(preview), /waylanePresetId/)
+  const settings = (preview.inbounds as typeof source.inbounds)[0].streamSettings.realitySettings
+  assert.deepEqual({ ...settings, waylanePresetId: REALITY_PRESET }, {
+    ...source.inbounds[0].streamSettings.realitySettings, privateKey: null,
+  })
+  assert.equal(source.inbounds[0].streamSettings.realitySettings.waylanePresetId, REALITY_PRESET)
+})
 
 function issueCodes(profile: ReturnType<typeof importRawToProfile>['profile'], bindings: ManagedCorePresetBinding[] = []) {
   const result = validateProfileForPersist(profile, bindings)

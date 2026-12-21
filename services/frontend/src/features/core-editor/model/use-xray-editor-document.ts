@@ -10,7 +10,7 @@ import { classifyCoreRefetch, coreServerFingerprint, loadedNumericCoreRevision }
 import { isSupportedCoreEditorKind } from '../lib/core-kind'
 import { useXrayPersistValidation } from './use-xray-persist-validation-items'
 import { useEditorUndo } from './use-editor-undo'
-import { selectRawEditPending, useCoreEditorStore } from './core-editor-store'
+import { useCoreEditorStore } from './core-editor-store'
 import { importXrayHistoryDraft, loadedXrayRevision } from './xray-editor-history'
 import { coreConfigurationDocumentUrl, coreConfigurationListUrl, numericCoreWriteFence } from '@/entities/core-config'
 
@@ -49,10 +49,9 @@ function useDocumentStoreState() {
   const coreName = useCoreEditorStore(s => s.coreName)
   const hasActualChanges = useCoreEditorStore(selectCoreEditorHasActualChanges)
   const serverBaseline = useCoreEditorStore(s => s.serverHydratedFingerprint)
-  const rawPending = useCoreEditorStore(selectRawEditPending)
   const xrayProfile = useCoreEditorStore(s => s.xrayProfile)
   const xrayImportWarnings = useCoreEditorStore(s => s.xrayImportWarnings)
-  return { hydrated, coreName, hasActualChanges, serverBaseline, rawPending, xrayProfile, xrayImportWarnings }
+  return { hydrated, coreName, hasActualChanges, serverBaseline, xrayProfile, xrayImportWarnings }
 }
 
 function useDocumentStoreActions() {
@@ -124,7 +123,7 @@ function usePreSaveIssues(state: DocumentState, items: PersistValidation['items'
 }
 
 function useDocumentEditHistory(state: DocumentState, saving: boolean) {
-  const { coreName, xrayProfile, rawPending, hydrated } = state
+  const { coreName, xrayProfile, hydrated } = state
   const excludeInboundTags = useCoreEditorStore(s => s.excludeInboundTags)
   const fallbacksInboundTags = useCoreEditorStore(s => s.fallbacksInboundTags)
   const baseline = useCoreEditorStore(s => s.persistedSnapshot)
@@ -132,8 +131,7 @@ function useDocumentEditHistory(state: DocumentState, saving: boolean) {
     [coreName, xrayProfile, excludeInboundTags, fallbacksInboundTags])
   return useEditorUndo(undoDraft, baseline, snapshot => {
     useCoreEditorStore.setState({ ...snapshot, dirty: true })
-    useCoreEditorStore.getState().syncMonacoFromDraft()
-  }, saving || rawPending || !hydrated)
+  }, saving || !hydrated)
 }
 
 async function currentServerMatches(query: CoreQuery, state: EditorStore, t: EditorTranslation): Promise<boolean> {
@@ -252,10 +250,6 @@ async function persistEditedDocument(ctx: SaveContext, state: EditorStore, name:
   acceptSavedCore(ctx, name, result)
 }
 
-function canUseSaveSnapshot(state: EditorStore): boolean {
-  return !state.monacoDirty && !state.rawSectionPending && state.hydrated
-}
-
 function beginDocumentNameValidation(ctx: SaveContext, name: string): boolean {
   ctx.progress.setNameSubmitAttempted(!name)
   if (!name) toast.error(ctx.t('coreConfigModal.nameRequired', { defaultValue: 'Core name is required' }))
@@ -266,7 +260,7 @@ async function submitDocument(ctx: SaveContext): Promise<void> {
   const { progress, saveBlocked } = ctx
   if (progress.savingRef.current || saveBlocked) return
   const state = useCoreEditorStore.getState()
-  if (!canUseSaveSnapshot(state)) return
+  if (!state.hydrated) return
   if (!ctx.query.isNew && (ctx.revision === null ||
     loadedNumericCoreRevision(ctx.query.coreData, state.serverHydratedFingerprint) !== ctx.revision)) return
   const name = state.coreName.trim()
@@ -302,8 +296,6 @@ function stageXrayVersion(ctx: SaveContext, archivedRevision: number, draft: unk
   const archived = importXrayHistoryDraft(draft)
   if (!archived) throw new Error(ctx.t('coreEditor.validationErrors'))
   useCoreEditorStore.setState(archived)
-  // Never hydrate or mark clean: undo, diff and CAS retain the loaded live baseline.
-  useCoreEditorStore.getState().syncMonacoFromDraft()
 }
 
 function useDocumentEditorCommands(ctx: SaveContext, navigate: ReturnType<typeof useNavigate>) {
@@ -325,10 +317,10 @@ function useDocumentEditorCommands(ctx: SaveContext, navigate: ReturnType<typeof
 }
 
 function isDocumentSaveBlocked(
-  query: CoreQuery, state: DocumentState, status: ReadStatus,
+  query: CoreQuery, status: ReadStatus,
   readiness: PersistValidation['readiness'], issueCount: number,
 ): boolean {
-  return state.rawPending || status.readFailed || status.remoteConflict || status.unsupportedType || status.revisionUnavailable ||
+  return status.readFailed || status.remoteConflict || status.unsupportedType || status.revisionUnavailable ||
     (!query.isNew && query.isFetching) || readiness !== 'ready' || issueCount > 0
 }
 
@@ -343,12 +335,12 @@ export function useXrayEditorDocument(coreIdParam?: string) {
   useDocumentServerHydration(query, status, store.initFromCore, store.hasActualChanges, progress.saving, progress.savingRef)
   const validation = useXrayPersistValidation()
   const preSaveIssues = usePreSaveIssues(store, validation.items)
-  const saveBlocked = isDocumentSaveBlocked(query, store, status, validation.readiness, preSaveIssues.length)
+  const saveBlocked = isDocumentSaveBlocked(query, status, validation.readiness, preSaveIssues.length)
   const setCreatedId = useCreatedDocumentNavigation(progress.saving, store.hasActualChanges, navigate)
   const history = useDocumentEditHistory(store, progress.saving)
   const commands = useDocumentEditorCommands({ query, store, progress, validation, saveBlocked, revision: status.revision, t, setCreatedId }, navigate)
   return {
     ...query, ...store, ...status, ...commands, ...history, preSaveIssues, saveBlocked,
-    validationReadiness: validation.readiness, refetchBindings: validation.refetchBindings,
+    bindings: validation.bindings, validationReadiness: validation.readiness, refetchBindings: validation.refetchBindings,
   }
 }

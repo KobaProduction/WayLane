@@ -41,7 +41,7 @@ function blazeResponse(route, serverState, pathname) {
     const body = request.postDataJSON()
     serverState.attempts.push(body)
     if (serverState.document.revision !== body.expected_revision) {
-      return route.fulfill({ status: 409, json: { detail: 'Saved configuration changed; reload editor before saving' } })
+      return route.fulfill({ status: 409, json: { detail: { code: 'document_revision_conflict' } } })
     }
     serverState.document = { ...serverState.document, revision: body.expected_revision + 1, name: body.name }
     return route.fulfill({ json: serverState.document })

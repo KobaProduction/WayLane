@@ -22,6 +22,10 @@ class SavedConfigurationError(ValueError):
     """An expected snapshot or revision precondition failed."""
 
 
+class SavedRevisionConflict(SavedConfigurationError):
+    """The stored configuration revision changed since the draft was loaded."""
+
+
 def configuration_name(value: str) -> str:
     name = value.strip()
     if not name or len(name) > 128 or any(ord(char) < 32 for char in name):

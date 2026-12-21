@@ -10,7 +10,6 @@ const descriptions: SectionLabels = {
   routing: 'coreEditor.blaze.routingHint',
   dns: 'coreEditor.blaze.nativeDnsDescription',
   presets: 'coreEditor.blaze.presetsHint',
-  advanced: 'coreEditor.blaze.advancedHint',
 }
 
 export function EditorSectionHeader({ section, engine }: {
@@ -20,6 +19,6 @@ export function EditorSectionHeader({ section, engine }: {
   const { id, labelKey } = section
   const description = id === 'assignments' ? 'coreEditor.blaze.assignmentsHint'
     : engine === 'blazecore' ? descriptions[id] : 'coreEditor.sectionDesc.' + id
-  return <PageHeader title={labelKey} description={description}
+  return <PageHeader tutorialUrl={false} title={labelKey} description={description}
     className="flex-wrap gap-x-3 gap-y-2 py-2 sm:gap-3 sm:py-3" />
 }

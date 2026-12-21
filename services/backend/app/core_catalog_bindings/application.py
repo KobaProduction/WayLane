@@ -197,22 +197,34 @@ def _normalized_draft_attachment(block_id: str, pinned: int | None, placement: P
     }
 
 
+async def draft_references[Recorded, Binding, Material](
+    ports: PresetDraftPlanning[Recorded, Binding, Material],
+    config_id: str, saved: SavedDocument[Recorded], entries: NativeEntries, changes: list[dict],
+) -> list[dict]:
+    """Resolve staged references without compiling a preview or loading the entire preset catalog."""
+    attached = await ports.draft_attached(config_id, saved)
+    prospective, *_ = await _apply_draft_changes(ports, config_id, saved.revision, entries, attached, changes)
+    return [ports.binding_listing(item).public() for item in prospective]
+
+
 async def plan_draft_bindings[Recorded, Binding, Material](
     ports: PresetDraftPlanning[Recorded, Binding, Material],
     config_id: str,
     saved: SavedDocument[Recorded],
     entries: NativeEntries,
-    changes: list[dict],
+    changes: list[dict], *, render: bool = False,
 ) -> DraftBindingPlan[Binding]:
     attached = await ports.draft_attached(config_id, saved)
     prospective, normalized, detached, last_attach = await _apply_draft_changes(
         ports, config_id, saved.revision, entries, attached, changes
     )
-    if changes:
-        await ports.validate_draft(saved, entries, prospective)
+    compiled = entries
+    if changes or (render and prospective):
+        compiled = await ports.validate_draft(saved, entries, prospective)
     workspace = _workspace(ports, config_id, saved.revision, entries, prospective, await ports.candidates())
     return DraftBindingPlan(
-        workspace, last_attach, normalized, [row for row in attached if row.block_id not in detached]
+        workspace, last_attach, normalized, [row for row in attached if row.block_id not in detached],
+        compiled if render else None,
     )
 
 

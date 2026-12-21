@@ -60,7 +60,7 @@ export function EditorHistory({ session }: { session: CoreEditorSession }) {
     {target && <>
       <Button type="button" variant="outline" size="sm" onClick={() => void show()} disabled={blocked}
         aria-label={t('coreEditor.presentation.history')} title={t('coreEditor.presentation.history')}>
-        <History /> v{target.revision}
+        <History /><span className="hidden sm:inline">{t('coreEditor.presentation.history')}</span>
       </Button>
       <Dialog open={open} onOpenChange={value => { if (!busy) setOpen(value) }}>
         <DialogContent>

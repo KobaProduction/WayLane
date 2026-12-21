@@ -8,10 +8,12 @@ from app.core_catalog_bindings import adapters as preset_bindings
 from app.core_catalog_fields.domain.codec import source_record
 from app.core_configs_catalog.adapters import repository
 from app.core_configs_catalog.adapters.document import encode_source, modern_entries
+from app.core_configs_catalog.adapters.json_source import apply_source, referenced_source
 from app.core_configs_catalog.adapters.native_json_view import apply_document_v1, protected_document_v1
 from app.core_configs_catalog.adapters.rename import renamed_row
 from app.core_configs_catalog.domain import (
     SavedConfigurationError,
+    SavedRevisionConflict,
     anti_dpi,
     configuration_name,
     dependency_index,
@@ -38,7 +40,9 @@ from app.core_editor_history.domain import RevisionUnavailable
 from app.db.base import begin_immediate_if_sqlite
 from app.tls_material.adapters.pems import validate_certificate_pair
 
-_DRAFT_CODECS = NativeDraftCodecs(validate_certificate_pair, source_record, apply_document_v1, edit_reload_grace)
+_DRAFT_CODECS = NativeDraftCodecs(
+    validate_certificate_pair, source_record, apply_document_v1, edit_reload_grace, protected_document_v1,
+)
 
 
 def transform_native_draft(original: list[dict], draft: Draft) -> list[dict]:
@@ -51,8 +55,12 @@ def _draft_revision(row: dict) -> DraftRevision[dict]:
 
 
 class CatalogDraftReader:
-    def __init__(self, db: AsyncSession):
+    transform = staticmethod(transform_native_draft)
+    apply_source = staticmethod(apply_source)
+
+    def __init__(self, db: AsyncSession, *, render: bool = False):
         self.db = db
+        self.render = render
 
     async def load(self, config_id: str) -> DraftRevision[dict] | None:
         row = await repository.saved_row(self.db, config_id)
@@ -65,16 +73,23 @@ class CatalogDraftReader:
     def entries(self, document: DraftRevision[dict]) -> list:
         return modern_entries(document.snapshot["encrypted_native_config"])
 
-    async def updated(self, original: list[dict], draft: Draft) -> list[dict]:
+    async def source(self, original: list[dict], draft: Draft) -> list[dict]:
         try:
-            base = await select_blaze_draft_source(SQLVersionHistory(self.db), draft.config_id, original, draft.entry_changes)
+            return await select_blaze_draft_source(SQLVersionHistory(self.db), draft.config_id, original, draft.entry_changes)
         except RevisionUnavailable as exc:
             raise SavedConfigurationError(str(exc)) from exc
-        return transform_native_draft(base, draft)
+
+    async def references(self, document: DraftRevision[dict], entries: list, changes: list) -> list[dict]:
+        try:
+            return await preset_bindings.draft_references(self.db, document.snapshot, entries, changes)
+        except preset_bindings.BindingConflict as exc:
+            raise SavedConfigurationError(str(exc)) from exc
 
     async def bindings(self, document: DraftRevision[dict], updated, changes):
         try:
-            return await preset_bindings.preview_document_binding_changes(self.db, document.snapshot, updated, changes)
+            return await preset_bindings.preview_document_binding_changes(
+                self.db, document.snapshot, updated, changes, render=self.render,
+            )
         except preset_bindings.BindingConflict as exc:
             raise SavedConfigurationError(str(exc)) from exc
 
@@ -84,12 +99,17 @@ class CatalogDraftReader:
         )
 
     async def presentation(self, document: DraftRevision[dict], original, updated, bindings, draft):
-        row = document.snapshot
-        revision = draft.revision
         summary = await self.validate_preview(document, updated, bindings)
-        presets = bindings["workspace"]["bindings"]
-        publications = row["encrypted_xhttp_publications"]
-        dependencies = dependency_index(updated, presets, decode_xhttp_publications(publications))
+        if self.render:
+            protected = protected_document_v1(bindings["compiled_entries"], draft.config_id, draft.revision)
+            return {"revision": draft.revision, "document": protected}
+        return self._form(document.snapshot, draft, original, updated, bindings, summary)
+
+    @staticmethod
+    def _form(row: dict, draft: Draft, original: list, updated: list, bindings: dict, summary: dict) -> dict:
+        revision = draft.revision
+        publications = decode_xhttp_publications(row["encrypted_xhttp_publications"])
+        dependencies = dependency_index(updated, bindings["workspace"]["bindings"], publications)
         return {
             "id": row["id"], "name": row["name"], "revision": revision, "native_summary": summary,
             "preset_bindings": bindings["workspace"], "preset_preview": bindings["preview"],
@@ -184,12 +204,25 @@ async def preview_saved_editor_document(
     ))
 
 
-async def preview_draft(db: AsyncSession, draft: Draft) -> dict:
+async def owner_json(db: AsyncSession, draft: Draft, *, render: bool) -> dict:
+    """Return plaintext only through the dedicated, non-cacheable owner route."""
+    reader = CatalogDraftReader(db, render=render)
+    prepared = await application.prepare_preview(reader, draft)
+    bindings = prepared.bindings
+    if render:
+        await reader.validate_preview(prepared.document, prepared.updated, bindings)
+        document = source_record(bindings["compiled_entries"])["document"]
+    else:
+        document = referenced_source(prepared.updated, bindings["workspace"]["bindings"])
+    return {"revision": draft.revision, "document": document}
+
+
+async def preview_draft(db: AsyncSession, draft: Draft, *, render: bool = False) -> dict:
     """Preview an assembled draft with the existing read-only revision ports."""
     try:
-        return await application.preview(CatalogDraftReader(db), draft)
+        return await application.preview(CatalogDraftReader(db, render=render), draft)
     except DraftConflict as exc:
-        raise SavedConfigurationError(str(exc)) from exc
+        raise SavedRevisionConflict(str(exc)) from exc
 
 
 async def update_saved_editor_document(
@@ -225,7 +258,7 @@ async def save_draft(db: AsyncSession, draft: Draft) -> DraftWriteReceipt:
     try:
         return await application.save(CatalogDraftReader(db), CatalogDraftWriter(db), draft)
     except DraftConflict as exc:
-        raise SavedConfigurationError(str(exc)) from exc
+        raise SavedRevisionConflict(str(exc)) from exc
 
 
 async def save_panel_draft(db: AsyncSession, draft: Draft) -> DraftWriteReceipt:

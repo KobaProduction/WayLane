@@ -46,6 +46,7 @@ class NativeDraftCodecs:
     source_record: Callable[[NativeEntries], dict]
     apply_protected_document: Callable[[NativeEntries, dict, str, int], NativeEntries]
     edit_reload_grace: ReloadGraceEdit | None = None
+    project_document: Callable[[NativeEntries, str, int], dict] | None = None
 
 
 class DraftChanges(Protocol):
@@ -303,6 +304,22 @@ def _apply_editor_entry_removals(entries: list[dict], changes: list[dict]) -> li
     return entries
 
 
+def _apply_target_changes(entries: NativeEntries, draft: DraftChanges, codecs: NativeDraftCodecs) -> NativeEntries:
+    changes = [item for item in draft.entry_changes or [] if item["operation"] == "reality_targets_update"]
+    if not changes:
+        return entries
+    if not codecs.project_document:
+        raise ValueError("REALITY target projection is unavailable")
+    for change in changes:
+        view = codecs.project_document(entries, draft.config_id, draft.revision)
+        protocol = view["inbounds"].get(change["name"], {}).get("protocol", {})
+        if protocol.get("type") != "tls" or "reality_targets" not in protocol:
+            raise ValueError("Missing REALITY target")
+        protocol["reality_targets"] = change["targets"]
+        entries = codecs.apply_protected_document(entries, view, draft.config_id, draft.revision)
+    return entries
+
+
 def apply_draft_changes(original: NativeEntries, draft: DraftChanges, codecs: NativeDraftCodecs) -> NativeEntries:
     updated = _apply_editor_inbound_changes(original, draft.inbound_changes or [], codecs.validate_certificate)
     updated = _apply_editor_entry_updates(updated, draft.entry_changes or [], codecs)
@@ -314,6 +331,7 @@ def apply_draft_changes(original: NativeEntries, draft: DraftChanges, codecs: Na
         updated = remove_native_egress_path(updated, group_name=change["group_name"], path_name=change["path_name"])
     updated = _apply_editor_route_changes(updated, draft.routing_links or [], draft.rule_changes or [])
     updated = _apply_editor_entry_removals(updated, draft.entry_changes or [])
+    updated = _apply_target_changes(updated, draft, codecs)
     if draft.protected_document is not None:
         updated = codecs.apply_protected_document(updated, draft.protected_document, draft.config_id, draft.revision)
     return updated

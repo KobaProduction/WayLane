@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next'
 import { ChevronDown, AlertCircle } from 'lucide-react'
 import { Button } from '@/shared/ui/button'
 import { groupValidationIssues } from '../../lib/validation-location'
-import { selectRawEditPending, useCoreEditorStore } from '../../model/core-editor-store'
+import type { EditorNavigation } from '../../model/editor-commands'
+import { useCoreEditorStore } from '../../model/core-editor-store'
 
 import {
   filterValidationListBlockingErrors, formatXrayProfilePath, type ValidationListItem,
@@ -64,11 +65,9 @@ export function ValidationSummary({ items, className, compact = false, label }: 
 }
 
 /** One compact overview, with section-local destinations and every issue retained. */
-export function CoreValidationOverview({ items }: { items: readonly ValidationListItem[] }) {
+export function CoreValidationOverview({ items, navigation }: { items: readonly ValidationListItem[]; navigation: EditorNavigation }) {
   const { t } = useTranslation()
-  const activeSection = useCoreEditorStore(s => s.activeSection)
-  const setActiveSection = useCoreEditorStore(s => s.setActiveSection)
-  const rawPending = useCoreEditorStore(selectRawEditPending)
+  const { active, blocked, select } = navigation
   if (items.length === 0) return null
   const errors = filterValidationListBlockingErrors(items)
   const groups = groupValidationIssues(items)
@@ -84,7 +83,8 @@ export function CoreValidationOverview({ items }: { items: readonly ValidationLi
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-medium text-sm">{t(section === 'other' ? 'coreEditor.diagnostics.other' : 'coreEditor.section.' + section)}</span>
           <ValidationCounts items={group} />
-          {section !== 'other' && section !== activeSection && <Button type="button" size="sm" variant="ghost" className="ms-auto h-7" disabled={rawPending} onClick={() => setActiveSection(section)}>
+          {section !== 'other' && section !== active && <Button type="button" size="sm" variant="ghost" className="ms-auto h-7"
+            disabled={blocked} onClick={() => select(section)}>
             {t('coreEditor.diagnostics.openSection')}
           </Button>}
         </div>

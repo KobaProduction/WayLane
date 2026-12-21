@@ -1,7 +1,7 @@
 import { createContext, useContext, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { hasPermission, useAdmin } from '@/entities/administrator'
-import { Checkbox } from '@/shared/ui/checkbox'
+import { Switch } from '@/shared/ui/switch'
 import { Button } from '@/shared/ui/button'
 import type { CoreDocumentIdentity } from '../../model/core-document-identity'
 import { useConfigurationVisibility } from '../../model/use-configuration-visibility'
@@ -10,14 +10,21 @@ import { ArchivedDocument } from './archived-document'
 type Visibility = { enabled: boolean; pending: boolean; change: (enabled: boolean) => void }
 const VisibilityContext = createContext<Visibility | null>(null)
 
+export function useHostVisibility() {
+  return useContext(VisibilityContext)
+}
+
 export function HostVisibilityCheckbox() {
   const { t } = useTranslation()
-  const visibility = useContext(VisibilityContext)
+  const visibility = useHostVisibility()
   if (!visibility) return null
-  return <label className="flex cursor-pointer items-center gap-2 text-sm">
-    <Checkbox checked={visibility.enabled} disabled={visibility.pending}
-      onCheckedChange={value => visibility.change(value === true)} />
-    {t('vpnLibrary.showInHosts')}
+  return <label className="my-4 flex cursor-pointer items-start justify-between gap-4 rounded-md border p-4">
+    <span className="grid gap-1">
+      <span className="text-sm font-medium">{t('vpnLibrary.showInHosts')}</span>
+      <span className="text-muted-foreground max-w-2xl text-sm">{t('vpnLibrary.showInHostsHint')}</span>
+    </span>
+    <Switch aria-label={t('vpnLibrary.showInHosts')} checked={visibility.enabled} disabled={visibility.pending}
+      onCheckedChange={visibility.change} />
   </label>
 }
 

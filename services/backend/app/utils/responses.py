@@ -1,7 +1,11 @@
 """Documented Error responses for API routes"""
 
-from fastapi import Response
+from fastapi import HTTPException as FastAPIHTTPException, Response
 from pydantic import BaseModel
+
+
+def document_revision_conflict() -> FastAPIHTTPException:
+    return FastAPIHTTPException(409, {"code": "document_revision_conflict"})
 
 
 async def prevent_credential_caching(response: Response) -> None:

@@ -1,6 +1,9 @@
+import { useMemo } from 'react'
+import { xrayPreviewDocument } from '../../lib/xray-adapter'
+import { ConfigurationPreview, ResolvedPreview } from '../shared/configuration-preview'
 import { useTranslation } from 'react-i18next'
 import { getCoreEditorAdapter } from '../../lib/core-editor-adapters'
-import { hasPermission, useAdmin } from '@/entities/administrator'
+import { hasPermission, isOwner, useAdmin } from '@/entities/administrator'
 import { Alert, AlertDescription, AlertTitle } from '@/shared/ui/alert'
 import { Button } from '@/shared/ui/button'
 import { useXrayEditorDocument } from '../../model/use-xray-editor-document'
@@ -13,6 +16,20 @@ import { NumericSection } from './numeric-sections'
 
 type EditorDocument = ReturnType<typeof useXrayEditorDocument>
 
+function stageJson(document: Record<string, unknown>) {
+  const result = getCoreEditorAdapter('xray').parseDocument(document)
+  if (!result.ok || result.errors.length) return false
+  useCoreEditorStore.setState({ xrayProfile: result.model, xrayImportWarnings: result.warnings, dirty: true })
+  return true
+}
+
+function XrayPreview({ source, document, owner }: { source: Record<string, unknown>; document: EditorDocument; owner: boolean }) {
+  const { revision, numericId, isNew, bindings } = document
+  const body = useMemo(() => ({ config: source, expected_revision: revision }), [revision, source])
+  if (!owner) return <ConfigurationPreview document={xrayPreviewDocument(source, bindings)} />
+  return <ResolvedPreview plaintext url={`/api/core/${isNew ? 'new' : numericId}/editor-document/preview`} revision={revision} body={body} />
+}
+
 function useXrayAdapterState(documentId: string) {
   const { t } = useTranslation()
   const { admin } = useAdmin()
@@ -22,8 +39,13 @@ function useXrayAdapterState(documentId: string) {
     hasPermission(admin, 'nodes', 'read') && hasPermission(admin, 'cores', 'read')
   const canApplyAssignments = canReadAssignments && hasPermission(admin, 'nodes', 'update_core')
   const canOpenHistory = hasPermission(admin, 'cores', 'read') && hasPermission(admin, 'cores', 'update')
-  const activeSection = useEditorTabUrl(canReadAssignments)
-  return { t, document, canReadAssignments, canApplyAssignments, canOpenHistory, activeSection }
+  const activeSection = useEditorTabUrl(canReadAssignments || (validId && canOpenHistory))
+  const profile = document.xrayProfile
+  const source = useMemo(() => activeSection === 'advanced' && profile
+    ? getCoreEditorAdapter('xray').serializeDocument(profile) : undefined, [activeSection, profile])
+  const owner = isOwner(admin)
+  const json = source ? { source, plaintext: owner, stage: stageJson, preview: <XrayPreview source={source} document={document} owner={owner} /> } : undefined
+  return { t, document, canReadAssignments, canApplyAssignments, canOpenHistory, activeSection, json }
 }
 
 type XrayAdapterProps = { model: ReturnType<typeof useXrayAdapterState> }
@@ -86,7 +108,7 @@ function XrayEditorUnavailable({ model, stage }: XrayAdapterProps & { stage: Exc
 
 function XrayDocumentStatus({ model }: XrayAdapterProps) {
   const { t, document } = model
-  const { readFailed, remoteConflict, unsupportedType, isFetching, refetch, rawPending, revisionUnavailable } = document
+  const { readFailed, remoteConflict, unsupportedType, isFetching, refetch, revisionUnavailable } = document
   const failure = unsupportedType ? 'coreEditor.session.unsupportedType' : remoteConflict ? 'coreEditor.session.serverChanged' : 'coreEditor.session.readFailed'
   const missingRevision = revisionUnavailable && !readFailed && !unsupportedType
   return (
@@ -103,7 +125,6 @@ function XrayDocumentStatus({ model }: XrayAdapterProps) {
         <span>{t('coreEditor.session.revisionUnavailable', { defaultValue: 'The current Core revision is unavailable. Refresh before saving or applying.' })}</span>
         <Button variant="outline" size="sm" disabled={isFetching} onClick={() => void refetch()}>{t('nodes.infrastructure.refresh')}</Button>
       </AlertDescription></Alert>}
-      {rawPending && <Alert><AlertDescription>{t('coreEditor.session.rawPending')}</AlertDescription></Alert>}
     </>
   )
 }
@@ -152,7 +173,7 @@ function xrayWorkspaceIdentity(d: EditorDocument) {
     name: d.coreName,
     dirty: d.hasActualChanges,
     navigationDirty: d.hasActualChanges,
-    blockInDocumentNavigation: d.rawPending,
+    blockInDocumentNavigation: false,
     canSave: d.canSaveCore,
   }
 }
@@ -178,12 +199,12 @@ export default function NumericDocument({ documentId, children }: DocumentSource
   if (stage !== 'ready') return <XrayEditorUnavailable model={model} stage={stage} />
   return children({
     session: xrayWorkspaceSession(document, canOpenHistory),
+    json: model.json,
     nameField: numericNameField(model),
     navigation: {
       active: activeSection,
       select: id => useCoreEditorStore.getState().setActiveSection(id),
-      syncJson: () => useCoreEditorStore.getState().syncMonacoFromDraft(),
-      blocked: document.rawPending || document.saving,
+      blocked: document.saving,
     },
     validation: document.preSaveIssues,
     main: <XrayWorkspaceMain model={model} />,

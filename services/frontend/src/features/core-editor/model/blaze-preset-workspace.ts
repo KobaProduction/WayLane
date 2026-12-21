@@ -1,6 +1,6 @@
 
-import { nativePresetTargetShortcuts, nativePresetExpectedShape, nativePresetShapeCompatible, type NativePresetPlacement } from '../lib/blaze-native-preset-targets'
-import { slotSupportsPlacement, type NativePresetTarget, type NativePresetValueShape } from '../lib/native-preset-slots'
+import { nativePresetShapeCompatible, type NativePresetPlacement } from '../lib/blaze-native-preset-targets'
+import { presetSlotModes, type NativePresetTarget, type NativePresetValueShape } from '../lib/native-preset-slots'
 import { validNativePresetPointer } from '@/entities/core-preset'
 import type { BlazePresetBindingChange } from '../lib/blaze-document-draft'
 
@@ -89,14 +89,15 @@ export function presetPlacementFields(workspace: NativePresetWorkspace | null, p
   const trimmedPointer = targetPointer.trim()
   const selectedTarget = targetForPointer(workspace?.targets ?? [], targetPointer)
   const selectedEntryIndex = selectedTarget ? String(selectedTarget.index) : ''
-  const availableSlots = (selectedTarget?.slots ?? []).filter(slot => slotSupportsPlacement(slot, placement === 'append' ? 'replace' : placement))
+  const availableSlots = selectedTarget?.slots ?? []
   const matchedSlot = availableSlots.find(slot => slot.pointer === trimmedPointer)
-  const shortcuts = nativePresetTargetShortcuts(selectedTarget, placement)
-  const expectedShape = matchedSlot?.shape ?? nativePresetExpectedShape(placement, trimmedPointer, shortcuts)
-  const compatibleCandidates = (workspace?.candidates ?? []).filter(candidate => candidateMatchesSlot(candidate, placement, matchedSlot, expectedShape))
+  const modes = presetSlotModes(matchedSlot)
+  const expectedShape = isOverlay ? matchedSlot?.shape ?? null : null
+  const compatibleCandidates = (workspace?.candidates ?? []).filter(candidate =>
+    (!isOverlay || modes.some(mode => mode === placement)) && candidateMatchesSlot(candidate, placement, matchedSlot, expectedShape))
   const boundPointer = isOverlay ? workspace?.bindings.find(binding => binding.target_pointer === trimmedPointer) : undefined
   return {
-    isOverlay, selectedTarget, selectedEntryIndex, availableSlots, matchedSlot, shortcuts,
+    isOverlay, selectedTarget, selectedEntryIndex, availableSlots, matchedSlot, modes,
     compatibleCandidates, boundPointer, pointerReady: !isOverlay || validNativePresetPointer(trimmedPointer),
   }
 }

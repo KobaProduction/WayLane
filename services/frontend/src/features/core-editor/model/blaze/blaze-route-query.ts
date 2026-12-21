@@ -1,12 +1,15 @@
 import type { NativeWireGuardPeerPresetField } from '../../lib/native-preset-slots'
 
+export type RealityPresetSlot = 'reality.private_key' | 'reality.short_ids' | 'reality.material'
+
 export type BlazePresetIntent =
+  | { kind: 'listener-reality'; target: string; index: number; slot: RealityPresetSlot }
   | { kind: 'inbound-secret'; target: string; field: '/protocol/password' | '/protocol/private_key' }
   | { kind: 'listener-peer'; target: string; peer: number; slot: NativeWireGuardPeerPresetField }
   | { kind: 'listener-tls'; target: string }
   | { kind: 'egress-hop'; target: string; path: string; hop: number; slot: 'wg.private_key' | 'reality.public_key' }
 
-const sectionKeys = ['template', 'presetTarget', 'presetField', 'presetKind', 'presetPath', 'presetHop', 'presetSlot', 'presetPeer']
+const sectionKeys = ['template', 'presetTarget', 'presetField', 'presetKind', 'presetPath', 'presetHop', 'presetSlot', 'presetPeer', 'presetIndex']
 
 export function blazeSectionQuery(previous: URLSearchParams, next: string) {
   const query = new URLSearchParams(previous)
@@ -20,6 +23,8 @@ function presetParameters(intent: BlazePresetIntent): Record<string, string> {
   switch (intent.kind) {
     case 'inbound-secret':
       return { presetField: intent.field }
+    case 'listener-reality':
+      return { presetKind: 'listener', presetSlot: intent.slot, presetIndex: String(intent.index) }
     case 'listener-peer':
       return { presetKind: 'listener', presetSlot: intent.slot, presetPeer: String(intent.peer) }
     case 'listener-tls':

@@ -1,9 +1,8 @@
 import { getErrorStatus } from '@/shared/lib/error-utils'
 
-export function isBlazeRevisionMismatch(error: unknown): boolean {
-  const detail = (error as { data?: { detail?: unknown } } | null)?.data?.detail
-  return getErrorStatus(error) === 409 && typeof detail === 'string' &&
-    detail.startsWith('Saved configuration changed; reload editor before ')
+export function isDocumentRevisionMismatch(error: unknown): boolean {
+  const detail = (error as { data?: { detail?: { code?: string } } } | null)?.data?.detail
+  return getErrorStatus(error) === 409 && detail?.code === 'document_revision_conflict'
 }
 
 export function canReplaceBlazeDraft(

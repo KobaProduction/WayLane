@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { nativePresetExpectedShape, nativePresetShapeCompatible, nativePresetTargetShortcuts } from './blaze-native-preset-targets'
+import { nativePresetShapeCompatible } from './blaze-native-preset-targets'
 
 const readBlaze = (file: string) => readFileSync(`src/features/core-editor/ui/blaze/${file}`, 'utf8')
 
@@ -38,12 +38,9 @@ test('Typed Inbound forms stage into the one document draft and share the guarde
   const reality = readBlaze('reality-editor.tsx')
   assert.ok(state.includes("url + '/editor-document/preview'"))
   assert.ok(state.includes('stageBlazeInbound(changes, change)'))
-  assert.ok(state.includes('protectedJsonDirty ? protectedEntries : null'))
-  assert.match(state, /function editProtectedDraft\(text: string\) \{[\s\S]*?setProtectedDraft\(text\)/)
-  assert.ok(page.includes('onProtectedDraftChange={editProtectedDraft}'))
-  assert.ok(state.includes('checked?.entries === protectedEntries'))
+  assert.ok(page.includes('targetDocument={visualPreview?.document}'))
   assert.ok(page.includes('onStageInbound={stageInbound}'))
-  assert.ok(page.includes('draftSnapshot={verified?.inbounds ?? visualPreview?.inbounds ?? null}'))
+  assert.ok(page.includes('draftSnapshot={visualPreview?.inbounds ?? null}'))
   assert.ok(state.includes("previewDocumentChanges(stageBlazeEntry(changes, change), 'nativeEntryRemoveBlocked')"))
   assert.ok(state.includes('const stageEntryRemove = useCallback'))
   assert.ok(localProxy.includes("operation: 'local_proxy_create'"))
@@ -69,11 +66,11 @@ test('Typed Inbound forms stage into the one document draft and share the guarde
 
 test('Native protected preset picker follows compact PasarGuard selectors', () => {
   const presets = readBlaze('blazecore-presets-section.tsx')
-  assert.ok(presets.includes('aria-pressed={placement === mode}'))
-  assert.ok(presets.includes("(['append', 'replace', 'merge', 'concat'] as const)"))
+  assert.ok(presets.includes('presetSlotLabel(slot, tr)'))
+  assert.ok(presets.includes('modes.length < 2'))
   assert.ok(presets.includes('compatibleCandidates.map(candidate => <SelectItem'))
   const bindingModel = readFileSync('src/features/core-editor/model/blaze-preset-workspace.ts', 'utf8')
-  assert.ok(bindingModel.includes('nativePresetTargetShortcuts(selectedTarget, placement)'))
+  assert.ok(bindingModel.includes('matchedSlot?.shape'))
   assert.ok(bindingModel.includes('target_pointer: targetPointer.trim()'))
   assert.ok(!bindingModel.includes('encrypted_document'))
   assert.ok(!presets.includes('<CoreEditorDataTable'))
@@ -91,31 +88,7 @@ test('Native routing prioritizes the PasarGuard rule table and exposes topology 
   assert.ok(page.includes("onNavigateOutbounds={() => selectTab('outbounds')}"))
 })
 
-test('JSON Pointer shortcuts suggest only schema paths, never secret values', () => {
-  const listener = { index: 0, name: 'local-inbound', kind: 'listener' }
-  const pem = { index: 4, name: 'identity', kind: 'pem' }
-  const egress = { index: 3, name: 'exit', kind: 'egress' }
-  assert.deepEqual(nativePresetTargetShortcuts(listener, 'replace'), [
-    { pointer: '/0/protocol/password', labelKey: 'presetShortcutPassword', expectedShape: 'string' },
-  ])
-  assert.deepEqual(nativePresetTargetShortcuts(listener, 'merge'), [
-    { pointer: '/0/protocol', labelKey: 'presetShortcutProtocol', expectedShape: 'object' },
-  ])
-  assert.deepEqual(nativePresetTargetShortcuts(listener, 'concat'), [
-    { pointer: '/0/rules', labelKey: 'presetShortcutRules', expectedShape: 'array' },
-  ])
-  assert.deepEqual(nativePresetTargetShortcuts(pem, 'replace'), [
-    { pointer: '/4/data', labelKey: 'presetShortcutPem', expectedShape: 'string' },
-  ])
-  assert.deepEqual(nativePresetTargetShortcuts(egress, 'concat'), [
-    { pointer: '/3/client_chains', labelKey: 'presetShortcutPaths', expectedShape: 'array' },
-  ])
-  assert.deepEqual(nativePresetTargetShortcuts(egress, 'append'), [])
-  assert.deepEqual(nativePresetTargetShortcuts(undefined, 'replace'), [])
-  assert.equal(nativePresetExpectedShape('replace', '/4/data', nativePresetTargetShortcuts(pem, 'replace')), 'string')
-  assert.equal(nativePresetExpectedShape('merge', '/0/protocol', []), 'object')
-  assert.equal(nativePresetExpectedShape('concat', '/0/rules', []), 'array')
-  assert.equal(nativePresetExpectedShape('replace', '/0/unknown', []), null)
+test('preset field shapes filter incompatible values and allow pending type resolution', () => {
   assert.equal(nativePresetShapeCompatible('string', 'array'), false)
   assert.equal(nativePresetShapeCompatible('array', 'array'), true)
   assert.equal(nativePresetShapeCompatible('unknown', 'array'), true)
@@ -123,10 +96,8 @@ test('JSON Pointer shortcuts suggest only schema paths, never secret values', ()
 
 test('New group and preset actions are translated in all supported locales', () => {
   const required = ['outboundDetailsTitle', 'presetChooseBlock', 'presetNoCompatible',
-    'presetShortcutTitle', 'presetShortcutPem', 'presetShortcutPassword',
-    'presetShortcutProtocol', 'presetShortcutRules', 'presetShortcutPaths', 'presetShortcutWarning',
-    'routeShowTopology', 'routeHideTopology', 'routeManageOutbounds',
-    'presetValueShape_string', 'presetValueShape_object', 'presetValueShape_array', 'presetValueShape_unknown']
+    'presetField_reality_material', 'presetField_reality_private_key', 'presetField_reality_short_ids',
+    'routeShowTopology', 'routeHideTopology', 'routeManageOutbounds', 'presetChooseField', 'presetPlacement']
   for (const language of ['en', 'ru', 'fa', 'zh']) {
     const translations = JSON.parse(readFileSync(`public/statics/locales/${language}.json`, 'utf8')).coreEditor.blaze
     for (const key of required) assert.ok(translations[key]?.trim(), `${language}: ${key}`)

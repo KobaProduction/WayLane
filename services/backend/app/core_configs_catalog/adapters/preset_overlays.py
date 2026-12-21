@@ -16,6 +16,7 @@ from app.core_configs_catalog.domain.owner_pointer import (
     entry_pointer,
     indexed_target_key,
     native_pointer_node,
+    pointer_position,
     pointer_tokens as parse_pointer,
     resolve_tokens,
 )
@@ -128,26 +129,6 @@ def check_overlay(mode: str, pointer: str | None) -> None:
     pointer_tokens(pointer)
 
 
-def _overlay_array_position(parent: list, token: str) -> int:
-    if not token.isascii() or not token.isdecimal() or str(int(token)) != token or int(token) >= len(parent):
-        raise CompositionError("Native preset JSON Pointer array index is out of range")
-    return int(token)
-
-
-def _overlay_slot(parent: Any, token: str, previous: str | None, *, final: bool) -> int | str:
-    if isinstance(parent, list):
-        return _overlay_array_position(parent, token)
-    if isinstance(parent, dict):
-        key = _indexed_target_key(parent, token, parent_key=previous)
-        if key not in parent:
-            label = "overlay target" if final else "JSON Pointer parent"
-            raise CompositionError(f"Native preset {label} is unavailable")
-        return key
-    if final:
-        raise CompositionError("Native preset JSON Pointer parent is not a container")
-    raise CompositionError("Native preset JSON Pointer crosses a scalar")
-
-
 def _merge_overlay_value(current: Any, mode: str, material: Any) -> Any:
     if mode == "replace":
         return deepcopy(material)
@@ -167,12 +148,10 @@ def apply_overlay(source: list[dict], *, pointer: str, mode: str, material: Any)
     check_overlay(mode, pointer)
     tokens = _resolve_tokens(source, pointer)
     result = deepcopy(source)
-    parent: Any = result
-    previous: str | None = None
-    for token in tokens[:-1]:
-        parent = parent[_overlay_slot(parent, token, previous, final=False)]
-        previous = token
-    slot = _overlay_slot(parent, tokens[-1], previous, final=True)
+    try:
+        parent, slot = pointer_position(result, tokens)
+    except NativePointerError as exc:
+        raise CompositionError(str(exc)) from None
     # Never invent a field after a saved document changed.
     parent[slot] = _merge_overlay_value(parent[slot], mode, material)
     return result

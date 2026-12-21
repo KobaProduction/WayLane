@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   EMPTY_BLAZE_DOCUMENT_CHANGES, blazeEditorDocumentPayload, hasBlazeDocumentChanges,
   stageBlazeAntiDpi, stageBlazeEgress, stageBlazeEntry, stageBlazeGroup, stageBlazeInbound,
-  stageBlazePresetBinding, stageBlazeRoute,
+  stageBlazePresetBinding, stageBlazeRoute, stageBlazeJson,
 } from './blaze-document-draft'
 
 test('native routing and policy changes share one document draft and collapse when reverted', () => {
@@ -13,7 +13,7 @@ test('native routing and policy changes share one document draft and collapse wh
     { name: 'egress', strategy: 'selector', default: 'first' },
     { strategy: 'round-robin', default: null })
   assert.equal(hasBlazeDocumentChanges(grouped), true)
-  assert.deepEqual(blazeEditorDocumentPayload(5, 'Native core', grouped, null), {
+  assert.deepEqual(blazeEditorDocumentPayload(5, 'Native core', grouped), {
     expected_revision: 5, name: 'Native core', inbound_changes: [], egress_changes: [], anti_dpi_changes: [], preset_binding_changes: [], entry_changes: [],
     routing_links: [{ name: 'vpn', mode: 'group', group_name: 'egress' }],
     group_policies: [{ name: 'egress', strategy: 'selector', default: 'first' }], dns_changes: [], rule_changes: [],
@@ -35,7 +35,7 @@ test('native names that resemble object internals cannot corrupt the staged oper
     { strategy: 'round-robin', default: null })
   assert.equal(Object.keys(grouped.routing).length, 1)
   assert.equal(Object.keys(grouped.groups).length, 1)
-  assert.equal(blazeEditorDocumentPayload(2, null, grouped, null).routing_links[0].name, '__proto__')
+  assert.equal(blazeEditorDocumentPayload(2, null, grouped).routing_links[0].name, '__proto__')
   assert.equal(Object.prototype.hasOwnProperty.call(Object.prototype, 'name'), false)
 })
 
@@ -51,7 +51,7 @@ test('typed inbound adapters stage into the same revision-fenced document payloa
   const staged = stageBlazeInbound(EMPTY_BLAZE_DOCUMENT_CHANGES, localProxy)
   const combined = stageBlazeInbound(staged, xhttp)
   assert.equal(hasBlazeDocumentChanges(combined), true)
-  assert.deepEqual(blazeEditorDocumentPayload(8, null, combined, null), {
+  assert.deepEqual(blazeEditorDocumentPayload(8, null, combined), {
     expected_revision: 8, inbound_changes: [localProxy, xhttp], egress_changes: [], anti_dpi_changes: [], preset_binding_changes: [], entry_changes: [],
     routing_links: [], group_policies: [], dns_changes: [], rule_changes: [],
   })
@@ -69,7 +69,7 @@ test('WireGuard peer changes and native entry removal share the same ordered doc
   const removedPeer = stageBlazeInbound(peers, peerRemove)
   const combined = stageBlazeEntry(removedPeer, removeGroup)
   assert.equal(hasBlazeDocumentChanges(combined), true)
-  assert.deepEqual(blazeEditorDocumentPayload(11, null, combined, null), {
+  assert.deepEqual(blazeEditorDocumentPayload(11, null, combined), {
     expected_revision: 11, inbound_changes: [peerCreate, peerRemove],
     egress_changes: [], anti_dpi_changes: [], preset_binding_changes: [], entry_changes: [removeGroup], routing_links: [], group_policies: [], dns_changes: [], rule_changes: [],
   })
@@ -98,7 +98,7 @@ test('egress groups, paths and ordered hop edits join the same document Draft', 
   const staged = stageBlazeEgress(EMPTY_BLAZE_DOCUMENT_CHANGES, create)
   const combined = stageBlazeEgress(stageBlazeEgress(stageBlazeEgress(staged, insert), patch), remove)
   assert.equal(hasBlazeDocumentChanges(combined), true)
-  assert.deepEqual(blazeEditorDocumentPayload(12, null, combined, null), {
+  assert.deepEqual(blazeEditorDocumentPayload(12, null, combined), {
     expected_revision: 12, inbound_changes: [],
     egress_changes: [create, insert, patch, remove], anti_dpi_changes: [], preset_binding_changes: [], entry_changes: [],
     routing_links: [], group_policies: [], dns_changes: [], rule_changes: [],
@@ -123,7 +123,7 @@ test('Anti-DPI profile, Direct binding and automatic rules stage in the shared d
   const staged = stageBlazeAntiDpi(EMPTY_BLAZE_DOCUMENT_CHANGES, createProfile)
   const combined = stageBlazeAntiDpi(stageBlazeAntiDpi(staged, direct), automatic)
   assert.equal(hasBlazeDocumentChanges(combined), true)
-  assert.deepEqual(blazeEditorDocumentPayload(13, null, combined, null), {
+  assert.deepEqual(blazeEditorDocumentPayload(13, null, combined), {
     expected_revision: 13, inbound_changes: [], egress_changes: [],
     anti_dpi_changes: [createProfile, direct, automatic], preset_binding_changes: [], entry_changes: [],
     routing_links: [], group_policies: [], dns_changes: [], rule_changes: [],
@@ -141,15 +141,44 @@ test('preset Attach/Detach remain typed changes until the one document Save', ()
   const staged = stageBlazePresetBinding(EMPTY_BLAZE_DOCUMENT_CHANGES, detach)
   const combined = stageBlazePresetBinding(staged, attach)
   assert.equal(hasBlazeDocumentChanges(combined), true)
-  assert.deepEqual(blazeEditorDocumentPayload(5, null, combined, null).preset_binding_changes, [detach, attach])
+  assert.deepEqual(blazeEditorDocumentPayload(5, null, combined).preset_binding_changes, [detach, attach])
   assert.equal(EMPTY_BLAZE_DOCUMENT_CHANGES.presetBindings.length, 0)
 })
 
-test('protected JSON and route changes are sent through one versioned Save', () => {
-  const native = { version: 1, inbounds: { listener: { protocol: { password: 'write-only replacement' } } } }
-  const payload = blazeEditorDocumentPayload(3, null, EMPTY_BLAZE_DOCUMENT_CHANGES, native)
-  assert.deepEqual(payload, {
-    expected_revision: 3, protected_document: native, inbound_changes: [], egress_changes: [], anti_dpi_changes: [], preset_binding_changes: [], entry_changes: [], routing_links: [], group_policies: [], dns_changes: [], rule_changes: [],
-  })
-  assert.equal('name' in payload, false)
+test('REALITY changes share the draft and are removed with their listener', () => {
+  const change = { operation: 'reality_targets_update' as const, name: 'edge', targets: [{ target_index: 0 }] }
+  const draft = stageBlazeEntry(EMPTY_BLAZE_DOCUMENT_CHANGES, change)
+  assert.deepEqual(blazeEditorDocumentPayload(3, null, draft).entry_changes, [change])
+  const removal = { operation: 'native_entry_remove' as const, kind: 'listener' as const, name: 'edge' }
+  assert.deepEqual(stageBlazeEntry(draft, removal).entries, [removal])
+})
+
+test('JSON edits are replayed between form edits with one revision and one set of preset changes', () => {
+  const inbound = { operation: 'local_proxy_update' as const, name: 'edge', port: 31201 }
+  const before = stageBlazeInbound(EMPTY_BLAZE_DOCUMENT_CHANGES, inbound)
+  const binding = { operation: 'preset_binding_detach' as const, block_id: 'edge-preset' }
+  const edited = { version: 1, inbounds: { edge: { listen: '127.0.0.1:31202' } } }
+  const json = stageBlazeJson(stageBlazePresetBinding(before, binding), edited, false)
+  const after = { ...inbound, port: 31203 }
+  const payload = blazeEditorDocumentPayload(5, null, stageBlazeInbound(json, after))
+  assert.deepEqual(payload.json_steps?.[0].inbound_changes, [inbound])
+  assert.deepEqual(payload.json_steps?.[0].document, edited)
+  assert.deepEqual(payload.preset_binding_changes, [binding])
+  assert.deepEqual(payload.inbound_changes, [after])
+  assert.equal(hasBlazeDocumentChanges(json), true)
+  const fresh = stageBlazeJson(EMPTY_BLAZE_DOCUMENT_CHANGES, edited, true)
+  assert.deepEqual(fresh.entries, [{ operation: 'import_document', document: edited }])
+})
+
+test('reverting routes and group policies after a JSON step overrides earlier form commands', () => {
+  const direct = { name: 'vpn', mode: 'direct' as const, group_name: null }
+  const initial = { name: 'office', strategy: 'round-robin' as const, default: null }
+  const routed = stageBlazeRoute(EMPTY_BLAZE_DOCUMENT_CHANGES, { name: 'vpn', mode: 'group', group_name: 'office' }, 'direct')
+  const grouped = stageBlazeGroup(routed, { name: 'office', strategy: 'selector', default: 'first' }, initial)
+  const staged = stageBlazeJson(grouped, { version: 1 }, false, true)
+  const restored = stageBlazeGroup(stageBlazeRoute(staged, direct, 'direct'), initial, initial)
+  const payload = blazeEditorDocumentPayload(2, null, restored)
+  assert.equal(payload.json_steps?.[0].binding_count, 0)
+  assert.deepEqual(payload.routing_links, [direct])
+  assert.deepEqual(payload.group_policies, [initial])
 })

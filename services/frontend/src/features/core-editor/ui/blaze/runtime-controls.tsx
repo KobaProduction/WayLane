@@ -26,15 +26,15 @@ function useControls(url: string, revision: number, preview: unknown) {
   return { controls: preview == null ? base : readRuntimeControls(preview, revision), retry: () => setAttempt(n => n + 1) }
 }
 
-function CertificateNames({ controls }: { controls: RuntimeControls }) {
+export function BlazeCertificateNames(props: Pick<Props, 'url' | 'revision' | 'preview'>) {
   const { t } = useTranslation()
+  const { controls } = useControls(props.url, props.revision, props.preview)
+  if (!controls || (!controls.other_certificates && !controls.certificate_names.length)) return null
   const { certificate_names: names, other_certificates: other } = controls
   return <section className="space-y-2" aria-label={t('coreEditor.blaze.certNamesTitle')}>
     <h4 className="font-medium">{t('coreEditor.blaze.certNamesTitle')}</h4>
-    <p className="text-sm text-muted-foreground">{t('coreEditor.blaze.certNamesHint')}</p>
     {names.length > 0 && <ul className="list-inside list-disc break-all">{names.map(name => <li key={name}>{name}</li>)}</ul>}
     {other > 0 && <p>{t('coreEditor.blaze.certNamesHidden', { count: other })}</p>}
-    {!other && !names.length && <p>{t('coreEditor.blaze.certNamesEmpty')}</p>}
   </section>
 }
 
@@ -91,7 +91,6 @@ export function BlazeRuntimeControls(props: Props) {
     {controls && <>
       {controls.reload_grace.mode === 'unsupported' ? <p>{t('coreEditor.blaze.graceUnavailable')}</p>
         : <GraceEditor {...props} grace={controls.reload_grace} />}
-      <CertificateNames controls={controls} />
     </>}
   </section>
 }

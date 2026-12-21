@@ -14,7 +14,7 @@ const sourceFiles = [
   'src/features/core-editor/ui/blaze/blazecore-routing-topology.tsx',
   'src/features/core-editor/ui/blaze/blazecore-egress-paths.tsx',
   'src/features/core-editor/ui/blaze/blazecore-presets-section.tsx',
-  'src/features/core-editor/ui/blaze/blazecore-native-templates-section.tsx',
+  'src/features/core-editor/ui/blaze/blaze-preview.tsx',
   'src/features/core-editor/ui/blaze/wireguard-editor.tsx',
   'src/features/core-editor/ui/blaze/reality-editor.tsx',
   'src/features/core-editor/ui/blaze/reality-target-editor.tsx',

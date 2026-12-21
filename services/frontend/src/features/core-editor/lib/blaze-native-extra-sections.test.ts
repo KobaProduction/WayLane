@@ -17,10 +17,10 @@ test('native DNS and complex matching rules share Preview/Save without changing 
   const second = stageBlazeRule(first, rule)
   const updated = stageBlazeDns(second, { operation: 'listener_dns_remove', name: 'other-socks' })
   assert.equal(hasBlazeDocumentChanges(updated), true)
-  assert.deepEqual(blazeEditorDocumentPayload(2, null, updated, null).dns_changes,
+  assert.deepEqual(blazeEditorDocumentPayload(2, null, updated).dns_changes,
     [dns, { operation: 'listener_dns_remove', name: 'other-socks' }])
-  assert.deepEqual(blazeEditorDocumentPayload(2, null, updated, null).rule_changes, [rule])
-  assert.deepEqual(blazeEditorDocumentPayload(2, null, updated, null).inbound_changes, [])
+  assert.deepEqual(blazeEditorDocumentPayload(2, null, updated).rule_changes, [rule])
+  assert.deepEqual(blazeEditorDocumentPayload(2, null, updated).inbound_changes, [])
   assert.equal(EMPTY_BLAZE_DOCUMENT_CHANGES.dns['local-socks'], undefined)
   assert.equal(EMPTY_BLAZE_DOCUMENT_CHANGES.ruleChanges.length, 0)
 })
@@ -32,7 +32,7 @@ test('URL-test groups use the same staged policy with explicit write-only probes
   const staged = stageBlazeGroup(EMPTY_BLAZE_DOCUMENT_CHANGES, urlTest,
     { strategy: 'round-robin', default: null })
   assert.equal(hasBlazeDocumentChanges(staged), true)
-  assert.deepEqual(blazeEditorDocumentPayload(5, null, staged, null).group_policies, [urlTest])
+  assert.deepEqual(blazeEditorDocumentPayload(5, null, staged).group_policies, [urlTest])
   const removed = stageBlazeGroup(staged, { name: 'vpn-egress', strategy: 'round-robin',
     default: null }, { strategy: 'round-robin', default: null })
   assert.equal(hasBlazeDocumentChanges(removed), false)
@@ -50,7 +50,7 @@ test('native matching rules stage edits, safe retargets, ordering and fallback i
   const steps = [edit, route, move, fallback]
   const staged = steps.reduce((draft, change) => stageBlazeRule(draft, change),
     EMPTY_BLAZE_DOCUMENT_CHANGES)
-  const payload = blazeEditorDocumentPayload(4, null, staged, null)
+  const payload = blazeEditorDocumentPayload(4, null, staged)
   assert.deepEqual(payload.rule_changes, steps)
   assert.equal(payload.expected_revision, 4)
   assert.equal(hasBlazeDocumentChanges(staged), true)
@@ -62,7 +62,7 @@ test('URL-test partial policy updates retain existing protected probe URL', () =
     default: null, timeout: 9000 }
   const staged = stageBlazeGroup(EMPTY_BLAZE_DOCUMENT_CHANGES, partial,
     { strategy: 'url-test', default: null })
-  assert.deepEqual(blazeEditorDocumentPayload(7, null, staged, null).group_policies, [partial])
+  assert.deepEqual(blazeEditorDocumentPayload(7, null, staged).group_policies, [partial])
   assert.equal('url' in partial, false)
 })
 
@@ -76,7 +76,7 @@ test('DNS uses native BlazeCore adapter without replacing Xray DNS sections or d
   const outbounds = readFileSync('src/features/core-editor/ui/blaze/blazecore-outbounds-section.tsx', 'utf8')
   assert.ok(route.includes('onStageDns={stageDns}'))
   assert.ok(route.includes('onStageRule={stageRule}'))
-  assert.ok(route.includes('draftRules={verified?.routing_rules ?? visualPreview?.routing_rules ?? null}'))
+  assert.ok(route.includes('draftRules={visualPreview?.routing_rules ?? null}'))
   assert.ok(dnsUi.includes('<CoreEditorFormDialog'))
   assert.ok(dnsUi.includes('onStageDns(change)'))
   assert.ok(ruleUi.includes('onStageRule(change)'))
@@ -85,8 +85,6 @@ test('DNS uses native BlazeCore adapter without replacing Xray DNS sections or d
   assert.ok(routing.includes('<BlazeCoreNativeRulesSection'))
   assert.ok(outbounds.includes("value=\"url-test\""))
   assert.ok(outbounds.includes('nativeProbeWriteOnly'))
-  assert.ok(outbounds.includes("onCreateTemplate('url-test')"))
-  assert.ok(outbounds.includes("onCreateTemplate('round-robin')"))
   const state = readFileSync('src/features/core-editor/model/blaze/use-blaze-editor-state.ts', 'utf8')
   assert.ok(state.includes("item.operation === 'wireguard_create'"))
   assert.ok(routing.includes('!savedRoute && !draftGraph'))
@@ -100,7 +98,7 @@ test('native DNS, URL-test and safe routing UI have all supported locale strings
     'nativeDnsReadOnly', 'nativeProbeWriteOnly', 'nativeProbeUrl', 'nativeProbeInterval',
     'nativeProbeTimeout', 'nativeProbeTolerance', 'nativeProbeLazy',
     'nativeProbeKeep', 'nativeProbeEnabled', 'nativeProbeDisabled',
-    'egressAdvancedRoundRobin', 'egressAdvancedUrlTest', 'nativeRulesTitle',
+    'nativeRulesTitle',
     'nativeRulesReadOnly', 'nativeRuleMatches', 'nativeRuleOrderHint',
     'nativeRuleEdit', 'nativeRuleMoveUp', 'nativeRuleMoveDown', 'nativeRuleNoResolve',
     'nativeRuleRetargetHint', 'nativeRuleFallback', 'nativeRuleFallbackHint', 'nativeRuleKind_ip_cidr',

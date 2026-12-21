@@ -1,3 +1,4 @@
+import { isProjectedTarget } from '../../lib/blaze-json-targets'
 import {
   realityDestination, realityPrivateKey, realityShortId, realityUserUuid,
 } from './native-reality-fields'
@@ -45,7 +46,7 @@ function isGuardedRealityDocument(document: unknown): document is GuardedReality
   return record(document) && document.version === 1 && record(document.inbounds)
 }
 
-function findGuardedTargets(document: GuardedRealityDocument, listenerName: string): unknown[] | null {
+export function findGuardedTargets(document: GuardedRealityDocument, listenerName: string): unknown[] | null {
   if (!Object.prototype.hasOwnProperty.call(document.inbounds, listenerName)) return null
   const inbound = document.inbounds[listenerName]
   if (!record(inbound) || !record(inbound.protocol) || inbound.protocol.type !== 'tls') return null
@@ -54,7 +55,7 @@ function findGuardedTargets(document: GuardedRealityDocument, listenerName: stri
 }
 
 function protectedTarget(target: unknown, index: number, allowStaged = true) {
-  if (!record(target) || target.target_index !== index || !record(target.fields)) return null
+  if (!isProjectedTarget(target, index)) return null
   const fields = target.fields
   const inner = fields.protocol
   if (!record(inner) || inner.type !== 'vless') return null

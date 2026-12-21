@@ -17,7 +17,6 @@ test('Unified editor keeps JSON forms for Xray and BlazeCore without conflating 
     assert.equal(typeof getCoreEditorAdapter(engine).validateDocument, 'function')
   }
   assert.equal(getCoreEditorAdapter('blazecore').nativeConfigFormat, 'json')
-  assert.equal(getCoreEditorAdapter('blazecore').capabilities.advancedMode, 'guarded-document-and-fragments')
 })
 
 test('saved document identity wins over a stale engine query', () => {
@@ -48,8 +47,11 @@ test('Xray and BlazeCore enter one route and share one editor workspace', () => 
     assert.doesNotMatch(binding, /<(CoreEditorWorkspace|CoreDocumentHeader|CoreSectionTabs|PageHeader)\b/)
   }
   assert.ok(workspace.includes('<CoreDocumentHeader'))
-  assert.ok(workspace.includes('<CoreKeyTools'))
-  assert.ok(workspace.includes('usePublishEditorCommands(navigation, sections, session)'))
+  assert.ok(!workspace.includes('<CoreKeyTools'))
+  assert.match(workspace, /blocked:\s*navigation\.blocked\s*\|\|\s*mode\.dirty\s*\|\|\s*mode\.busy/)
+  assert.match(workspace, /usePublishEditorCommands\(sectionNavigation,/)
+  assert.match(workspace, /<CoreSectionTabs\s+\{\.\.\.sectionNavigation\}/)
+  assert.match(workspace, /<CoreValidationOverview\b[^>]*navigation=\{sectionNavigation\}/)
   assert.ok(!pasarguard.includes('showRestart'))
   assert.ok(workspace.includes('<SectionActions.Provider value={actionSlot}>'))
   assert.ok(!pasarguard.includes('headerAddPulse'))
@@ -61,15 +63,14 @@ test('Xray and BlazeCore enter one route and share one editor workspace', () => 
   assert.ok(workspace.includes('session.isSaving?.()'))
   assert.ok(source('model/use-xray-editor-document.ts').includes('isSaving: () => savingRef.current'))
   assert.ok(workspace.includes('<StickySaveBar'))
-  assert.ok(tabs.includes('<CoreEditorViewSwitch'))
+  assert.ok(workspace.includes('<CoreEditorViewSwitch'))
   assert.ok(workspace.includes('<CoreSectionTabs'))
-  assert.ok(workspace.includes('fragments={capabilities.advancedMode'))
   assert.ok(tabs.includes("filter(item => item.id !== 'advanced')"))
   assert.ok(!pasarguard.includes('CoreEditorLayout'))
   assert.ok(!blaze.includes('CoreEditorFrame'))
   for (const language of ['en', 'ru', 'fa', 'zh']) {
     const labels = JSON.parse(readFileSync(`public/statics/locales/${language}.json`, 'utf8')).coreEditor.presentation
-    for (const key of ['label', 'form', 'json', 'jsonFragments']) assert.ok(labels[key])
+    for (const key of ['json', 'source', 'preview', 'previewHint', 'previewError']) assert.ok(labels[key])
   }
 })
 
@@ -77,7 +78,7 @@ test('shared tabs use roving focus and arrow/Home/End activation for LTR and RTL
   const tabs = source('ui/shell/core-section-sidebar.tsx')
   assert.ok(tabs.includes('role="tablist"'))
   assert.ok(tabs.includes('onKeyDown={handleTabKeyDown}'))
-  assert.ok(tabs.includes("tabIndex={selected || (active === 'advanced' && item === items[0]) ? 0 : -1}"))
+  assert.ok(tabs.includes("tabIndex={selected ? 0 : -1}"))
   assert.ok(tabs.includes("'[role=\"tab\"]:not(:disabled)'"))
   for (const key of ['ArrowRight', 'ArrowLeft', 'Home', 'End']) assert.ok(tabs.includes(key))
   assert.ok(tabs.includes("getComputedStyle(event.currentTarget).direction === 'rtl'"))
