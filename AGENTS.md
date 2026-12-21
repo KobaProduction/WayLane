@@ -27,7 +27,7 @@ project lists `typescript` and `python` under `language_servers`, then
 start the shared server from the repository root in a dedicated terminal.
 
 ```powershell
-serena start-mcp-server --project . --language-backend LSP --agent-interface tools --transport streamable-http --host 127.0.0.1 --port 8769 --enable-web-dashboard false --enable-gui-log-window false --open-web-dashboard false
+serena start-mcp-server --project . --language-backend LSP --agent-interface tools --transport streamable-http --host 127.0.0.1 --port 8774 --enable-web-dashboard false --enable-gui-log-window false --open-web-dashboard false
 ```
 
 Reuse the running endpoint for subsequent operations. Do not start a
