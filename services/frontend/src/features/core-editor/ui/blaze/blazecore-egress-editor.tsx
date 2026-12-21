@@ -4,26 +4,26 @@ import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
+import { TunnelProtocolSelect } from './tunnel-protocol'
 import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
 import { BlazeCoreEgressHopFields } from './blazecore-egress-hop-fields'
 import { newEgressHopFormValues, updateNewEgressHop } from './native-egress-hop-patch'
 import {
-  egressHopPayload, newEgressHop, validNativeEgressDraft,
+  egressHopPayload, newEgressHop, switchEgressProtocol, validNativeEgressDraft,
   type EgressHopDraft, type NativeEgressProtocol,
 } from './native-egress-fields'
 import type { BlazeEgressChange } from '../../lib/blaze-document-draft'
 
-function EgressDraftHop({ hop, index, count, isInsert, saving, supportedProtocols, moveHop, updateHop, removeHop, tr }: {
-  hop: EgressHopDraft; index: number; count: number; isInsert: boolean; saving: boolean; supportedProtocols: NativeEgressProtocol[];
+function EgressDraftHop({ hop, index, count, single, saving, supportedProtocols, moveHop, updateHop, removeHop, tr }: {
+  hop: EgressHopDraft; index: number; count: number; single: boolean; saving: boolean; supportedProtocols: NativeEgressProtocol[];
   moveHop: (index: number, direction: -1 | 1) => void; updateHop: (id: string, updater: (hop: EgressHopDraft) => EgressHopDraft) => void;
   removeHop: (id: string) => void; tr: (key: string, values?: Record<string, string | number>) => string;
 }) {
   return <section className="min-w-0 space-y-3 rounded-md border p-3"
           aria-label={tr('egressHop', { number: index + 1 })}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          {!single && <div className="flex flex-wrap items-center justify-between gap-2">
             <h4 className="text-sm font-medium">{tr('egressHop', { number: index + 1 })}</h4>
-            {!isInsert && <div className="flex flex-wrap items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1">
               <Button type="button" variant="ghost" size="icon" aria-label={tr('egressMoveUp')}
                 disabled={saving || index === 0} onClick={() => moveHop(index, -1)}>
                 <ArrowUp className="size-4" aria-hidden />
@@ -37,33 +37,49 @@ function EgressDraftHop({ hop, index, count, isInsert, saving, supportedProtocol
                 onClick={() => removeHop(hop.id)}>
                 <Trash2 className="size-4" aria-hidden />
               </Button>
-            </div>}
-          </div>
-          <label className="block space-y-1.5 text-sm"><span>{tr('egressHopProtocol')}</span>
-            <Select value={hop.protocol} disabled={saving}
-              onValueChange={value => updateHop(hop.id, () => newEgressHop(value as NativeEgressProtocol))}>
-              <SelectTrigger aria-label={`${tr('egressHopProtocol')} ${index + 1}`}><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {supportedProtocols.includes('wireguard') && <SelectItem value="wireguard">WireGuard / AmneziaWG</SelectItem>}
-                {supportedProtocols.includes('reality') && <SelectItem value="reality">REALITY / VLESS</SelectItem>}
-              </SelectContent>
-            </Select>
-          </label>
+            </div>
+          </div>}
+          <TunnelProtocolSelect protocol={hop.protocol} awg={hop.awg} supported={supportedProtocols} disabled={saving}
+            onChange={(awg, protocol) => updateHop(hop.id, current => switchEgressProtocol(current, protocol, awg))} />
           <BlazeCoreEgressHopFields mode="create" protocol={hop.protocol} index={index} disabled={saving}
             value={newEgressHopFormValues(hop)}
             onChange={changes => updateHop(hop.id, current => updateNewEgressHop(current, changes))} />
         </section>
 }
 
+function EgressNameFields({ draft, saving, isPath, onChange }: {
+  draft: { name: string; pathName: string }
+  saving: boolean
+  isPath: boolean
+  onChange: (name: string, pathName: string) => void
+}) {
+  const { t } = useTranslation()
+  const tr = (key: string) => t('coreEditor.blaze.' + key)
+  return <div className={isPath ? 'grid min-w-0 gap-3 sm:grid-cols-2' : 'min-w-0'}>
+    <label className="block min-w-0 space-y-1.5 text-sm"><span>{tr('outboundName')}</span>
+      <Input aria-label={tr('outboundName')} value={draft.name} disabled={saving || isPath}
+        onChange={event => {
+          const name = event.target.value
+          onChange(name, name)
+        }} maxLength={128}
+        placeholder="vpn-egress" />
+    </label>
+    {isPath && <label className="block min-w-0 space-y-1.5 text-sm"><span>{tr('egressPathName')}</span>
+      <Input aria-label={tr('egressPathName')} value={draft.pathName} disabled={saving}
+        onChange={event => onChange(draft.name, event.target.value)} maxLength={128}
+        placeholder="edge-primary" />
+    </label>}
+  </div>
+}
+
 /** A typed native engine adapter within the shared form dialog.
  * No existing client-chain credential can be loaded by this form. */
 export function BlazeCoreEgressEditor({ groupName, pathName, insertPosition,
-  initialProtocol, initialAmnezia, supportedProtocols, onClose, onStage, onDirtyChange }: {
+  initialProtocol, supportedProtocols, onClose, onStage, onDirtyChange }: {
   groupName?: string
   pathName?: string
   insertPosition?: number
   initialProtocol: NativeEgressProtocol
-  initialAmnezia?: boolean
   supportedProtocols: NativeEgressProtocol[]
   onClose: () => void
   onStage: (change: BlazeEgressChange) => Promise<boolean>
@@ -73,7 +89,7 @@ export function BlazeCoreEgressEditor({ groupName, pathName, insertPosition,
   const tr = (key: string, values?: Record<string, string | number>) => t(`coreEditor.blaze.${key}`, values)
   const [baseline] = useState(() => ({
     name: groupName ?? '', pathName: pathName ?? '',
-    hops: [newEgressHop(initialProtocol, initialAmnezia)],
+    hops: [newEgressHop(initialProtocol)],
   }))
   const [draft, setDraft] = useState(baseline)
   const [saving, setSaving] = useState(false)
@@ -118,41 +134,29 @@ export function BlazeCoreEgressEditor({ groupName, pathName, insertPosition,
 
   return <CoreEditorFormDialog isDialogOpen onOpenChange={open => { if (!open && !saving) onClose() }}
     title={tr(isInsert ? 'egressInsertHopTitle' : isPath ? 'egressAddPathTitle' : 'egressCreateTitle')}
-    description={tr('egressDescription')} showDescription size="lg" inlinePersistValidation={false}
+    description={tr('egressDescription')} showDescription={isPath} size="lg" inlinePersistValidation={false}
     initialData={baseline} getCurrentData={() => draft}
     footerExtra={<Button type="button" disabled={!canSave} onClick={() => void save()}>
-      {saving ? tr('groupSaving') : tr('egressSave')}
+      {saving ? tr('groupSaving') : tr('draftStage')}
     </Button>}>
     <div className="space-y-4">
       {isInsert ? <p className="text-sm text-muted-foreground">
         {groupName} · {pathName} · {tr('egressHop', { number: insertPosition! + 1 })}
-      </p> : <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-        <label className="block min-w-0 space-y-1.5 text-sm"><span>{tr('egressGroupName')}</span>
-          <Input aria-label={tr('egressGroupName')} value={draft.name} disabled={saving || isPath}
-            onChange={event => setDraft(old => ({ ...old, name: event.target.value }))} maxLength={128}
-            placeholder="vpn-egress" />
-        </label>
-        <label className="block min-w-0 space-y-1.5 text-sm"><span>{tr('egressPathName')}</span>
-          <Input aria-label={tr('egressPathName')} value={draft.pathName} disabled={saving}
-            onChange={event => setDraft(old => ({ ...old, pathName: event.target.value }))} maxLength={128}
-            placeholder="edge-primary" />
-        </label>
-      </div>}
-      <p className="text-xs text-muted-foreground">{tr('egressWarning')}</p>
+      </p> : <EgressNameFields draft={draft} saving={saving} isPath={isPath}
+        onChange={(name, pathName) => setDraft(old => ({ ...old, name, pathName }))} />}
       <div className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        {isPath && <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold">{tr('egressHopCount', { count: draft.hops.length })}</h3>
           {!isInsert && <Button type="button" variant="outline" size="sm" disabled={saving || draft.hops.length >= 3 || supportedProtocols.length === 0}
             onClick={() => setDraft(old => ({ ...old, hops: [...old.hops, newEgressHop(supportedProtocols[0])] }))}>
             <Plus className="me-2 size-4" aria-hidden />{tr('egressAddHop')}
           </Button>}
-        </div>
+        </div>}
         {draft.hops.map((hop, index) => <EgressDraftHop key={hop.id} hop={hop} index={index} count={draft.hops.length}
-          isInsert={isInsert} saving={saving} supportedProtocols={supportedProtocols} moveHop={moveHop} updateHop={updateHop}
+          single={isInsert || !isPath} saving={saving} supportedProtocols={supportedProtocols} moveHop={moveHop} updateHop={updateHop}
           removeHop={id => setDraft(old => ({ ...old, hops: old.hops.filter(item => item.id !== id) }))} tr={tr} />)}
       </div>
-      <p className="text-xs text-muted-foreground">{tr('egressNotApplied')}</p>
-      {!canSave && <p role="status" className="text-xs text-muted-foreground">{tr('egressValidation')}</p>}
+      {isPath && !canSave && <p role="status" className="text-xs text-muted-foreground">{tr('egressValidation')}</p>}
     </div>
   </CoreEditorFormDialog>
 }

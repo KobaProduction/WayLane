@@ -2,11 +2,9 @@ import { SectionAddButton } from '../shared/section-add-button'
 
 import { AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/shared/ui/alert-dialog'
 import { Button } from '@/shared/ui/button'
-import { CoreEditorDataTable } from '../shared/core-editor-data-table'
+import { PathTable } from '../shared/path-table'
 import { RoutingTopologyOverview } from './routing-topology-overview'
 import useDirDetection from '@/shared/lib/use-dir-detection'
-import type { ColumnDef } from '@tanstack/react-table'
-import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/shared/lib/utils'
 import { Eye } from 'lucide-react'
@@ -15,73 +13,11 @@ import { useXrayBalancerEditor, type XrayBalancerEditor } from '../../model/use-
 import { XrayBalancerDialog } from './xray-balancer-dialog'
 import { XrayObservationDialog } from './xray-observation-dialog'
 
-function balancerSelectorSummary(b: RoutingBalancer): string {
-  const s = b.selector ?? []
-  if (s.length === 0) return ''
-  if (s.length <= 2) return s.join(', ')
-  return `${s.slice(0, 2).join(', ')} (+${s.length - 2})`
-}
-
-function balancerSearchHaystack(b: RoutingBalancer): string {
-  const parts: string[] = [b.tag, b.fallbackTag ?? '', b.strategy?.type ?? '', ...(b.selector ?? [])]
-  const st = b.strategy
-  if (st?.settings !== undefined && st.settings !== null) {
-    try {
-      parts.push(JSON.stringify(st.settings))
-    } catch {
-      parts.push(String(st.settings))
-    }
-  }
-  try {
-    parts.push(JSON.stringify(b))
-  } catch {
-    parts.push(String(b))
-  }
-  return parts.join(' ')
-}
-
-type Text = ReturnType<typeof useTranslation>['t']
-type BalancerColumn = ColumnDef<RoutingBalancer, unknown>
 type BalancerPart = { editor: XrayBalancerEditor }
 
-function SelectorCell({ balancer }: { balancer: RoutingBalancer }) {
-  const full = (balancer.selector ?? []).join(', ')
-  const summary = balancerSelectorSummary(balancer)
-  return <span className="line-clamp-2 max-w-72 min-w-0 text-xs" title={full || undefined}>{summary || '—'}</span>
-}
-
-function tagColumns(t: Text): BalancerColumn[] {
-  return [
-    { id: 'index', header: '#', cell: ({ row }) => row.index + 1 },
-    {
-      accessorKey: 'tag',
-      header: () => t('coreEditor.col.tag', { defaultValue: 'Tag' }),
-      cell: ({ row }) => <span className="text-xs">{row.original.tag}</span>,
-    },
-    {
-      id: 'selector',
-      header: () => t('coreEditor.balancer.selector', { defaultValue: 'Selector (outbounds)' }),
-      cell: ({ row }) => <SelectorCell balancer={row.original} />,
-    },
-  ]
-}
-
-function targetColumns(t: Text): BalancerColumn[] {
-  return [
-    {
-      id: 'fallback',
-      header: () => t('coreEditor.balancer.fallback', { defaultValue: 'Fallback' }),
-      cell: ({ row }) => {
-        const fb = row.original.fallbackTag
-        return <span className="text-xs">{fb != null && String(fb) !== '' ? String(fb) : '—'}</span>
-      },
-    },
-    {
-      id: 'strategy',
-      header: () => t('coreEditor.balancer.strategy', { defaultValue: 'Strategy' }),
-      cell: ({ row }) => <span className="text-xs">{row.original.strategy?.type ?? '—'}</span>,
-    },
-  ]
+function describeBalancer(balancer: RoutingBalancer) {
+  return { name: balancer.tag, members: balancer.selector ?? [], strategy: balancer.strategy?.type,
+    fallback: balancer.fallbackTag }
 }
 
 function ObservationButton({ editor }: BalancerPart) {
@@ -105,18 +41,15 @@ function ObservationButton({ editor }: BalancerPart) {
 
 function BalancerTable({ editor }: BalancerPart) {
   const { t } = useTranslation()
-  const columns = useMemo(() => [...tagColumns(t), ...targetColumns(t)], [t])
   const { balancers } = editor
   return (
-    <CoreEditorDataTable
-      columns={columns}
+    <PathTable section="balancers" describe={describeBalancer}
       data={balancers}
       validationCollection="routing/balancers"
       toolbarActions={<div className="flex items-center gap-2">
         <ObservationButton editor={editor} />
-        <SectionAddButton label="coreEditor.balancer.add" onClick={editor.add} />
+        <SectionAddButton label="coreEditor.blaze.add_groups" onClick={editor.add} />
       </div>}
-      getSearchableText={balancerSearchHaystack}
       searchPlaceholder={t('coreEditor.balancer.searchPlaceholder', {
         defaultValue: 'Search by tag, selector outbounds, strategy…',
       })}

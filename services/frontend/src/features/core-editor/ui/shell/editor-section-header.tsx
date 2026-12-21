@@ -1,24 +1,15 @@
 import PageHeader from '@/shared/ui/page-header'
 import type { CoreEditorSectionDefinition } from '../../lib/core-editor-adapters'
-import type { CoreEditorSession } from '../../lib/core-editor-session'
 
-type SectionLabels = Partial<Record<CoreEditorSectionDefinition['id'], string>>
-
-const descriptions: SectionLabels = {
+const descriptions: Partial<Record<CoreEditorSectionDefinition['id'], string>> = {
   inbounds: 'coreEditor.blaze.inboundsHint',
   outbounds: 'coreEditor.blaze.outboundsHint',
   routing: 'coreEditor.blaze.routingHint',
-  dns: 'coreEditor.blaze.nativeDnsDescription',
-  presets: 'coreEditor.blaze.presetsHint',
+  assignments: 'coreEditor.blaze.assignmentsHint',
 }
 
-export function EditorSectionHeader({ section, engine }: {
-  section: CoreEditorSectionDefinition
-  engine: CoreEditorSession['engine']
-}) {
+export function EditorSectionHeader({ section }: { section: CoreEditorSectionDefinition }) {
   const { id, labelKey } = section
-  const description = id === 'assignments' ? 'coreEditor.blaze.assignmentsHint'
-    : engine === 'blazecore' ? descriptions[id] : 'coreEditor.sectionDesc.' + id
-  return <PageHeader tutorialUrl={false} title={labelKey} description={description}
+  return <PageHeader tutorialUrl={false} title={labelKey} description={descriptions[id] ?? 'coreEditor.sectionDesc.' + id}
     className="flex-wrap gap-x-3 gap-y-2 py-2 sm:gap-3 sm:py-3" />
 }

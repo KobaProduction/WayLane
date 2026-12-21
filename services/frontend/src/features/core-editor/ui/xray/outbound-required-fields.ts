@@ -56,11 +56,11 @@ export function collectOutboundRequiredIssues(ob: Outbound, t: OutboundText): Ou
   return issues
 }
 
-export function applyOutboundValidationIssuesToForm(issues: OutboundRequiredIssue[], form: UseFormReturn<Record<string, string>>, t: OutboundText, forceToast: boolean) {
+export function applyOutboundValidationIssuesToForm(issues: OutboundRequiredIssue[], form: UseFormReturn<Record<string, string>>, t: OutboundText) {
   form.clearErrors(K_TAG)
   const tagIssue = issues.find(issue => issue.field === 'tag')
   if (tagIssue) form.setError(K_TAG, { type: 'validate', message: tagIssue.message })
-  const reported = forceToast ? issues : issues.filter(issue => issue.field !== 'tag')
+  const reported = issues.filter(issue => issue.field !== 'tag')
   if (reported.length === 0) return
   toast.error(t('coreEditor.outbound.validation.requiredFieldsTitle', { defaultValue: 'Required fields missing' }), {
     description: reported.map(issue => issue.message).join('\n'),

@@ -1,12 +1,14 @@
 import { XrayInboundTagSelectors } from '@/entities/core-config'
 import { XrayApiSection } from './xray-api-section'
 import { XrayBalancersSection } from './xray-balancers-section'
+import { XrayChainsSection } from './xray-chains-section'
 import { XrayDnsSection } from './xray-dns-section'
 import { XrayInboundsSection } from './xray-inbounds-section'
 import { XrayPresetBindingsSection } from './xray-preset-bindings-section'
 import { XrayOutboundsSection } from './xray-outbounds-section'
 import { XrayRoutingSection } from './xray-routing-section'
-import { useCoreEditorStore, type XrayCoreSection } from '../../model/core-editor-store'
+import type { EditorPanels } from '../shell/core-editor-workspace'
+import { useCoreEditorStore } from '../../model/core-editor-store'
 
 function NumericBindings() {
   const fallbacks = useCoreEditorStore(s => s.fallbacksInboundTags)
@@ -19,22 +21,16 @@ function NumericBindings() {
     onFallbackChange={setFallbacks} onExcludedChange={setExcludes} />
 }
 
-const sections = {
-  inbounds: XrayInboundsSection,
-  outbounds: XrayOutboundsSection,
-  routing: XrayRoutingSection,
-  balancers: XrayBalancersSection,
-  dns: XrayDnsSection,
-  bindings: NumericBindings,
-  api: XrayApiSection,
-}
-
-export function NumericSection({ active, onPresetPendingChange }: {
-  active: XrayCoreSection
-  onPresetPendingChange: (pending: boolean) => void
-}) {
-  if (active === 'assignments' || active === 'advanced') return null
-  if (active === 'presets') return <XrayPresetBindingsSection onPendingChange={onPresetPendingChange} />
-  const Section = sections[active]
-  return <Section />
+export function numericPanels(onPresetPendingChange: (pending: boolean) => void): EditorPanels {
+  return {
+    inbounds: <XrayInboundsSection />,
+    outbounds: <XrayOutboundsSection />,
+    chains: <XrayChainsSection />,
+    routing: <XrayRoutingSection />,
+    balancers: <XrayBalancersSection />,
+    dns: <XrayDnsSection />,
+    bindings: <NumericBindings />,
+    presets: <XrayPresetBindingsSection onPendingChange={onPresetPendingChange} />,
+    api: <XrayApiSection />,
+  }
 }

@@ -15,7 +15,7 @@ export type NativeGroup = {
   members: string[]
   editable_policy: boolean
   probe_configured?: boolean
-  paths: Array<{ member: string; hops: string[][] }>
+  paths: Array<{ member: string; hops: string[][]; amnezia?: Record<number, NativeAwg> }>
 }
 export type NativeInboundRoute = {
   policy?: string

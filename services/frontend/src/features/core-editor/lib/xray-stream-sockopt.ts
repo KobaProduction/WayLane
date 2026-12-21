@@ -31,6 +31,17 @@ export function pruneSockoptObject(raw: SockoptJson | undefined): SockoptJson | 
   return Object.keys(out).length ? out : undefined
 }
 
+// The chains editor owns dialerProxy, even when the remaining socket options are disabled.
+export function editableSocketOptions(value: SockoptJson | undefined) {
+  const options = { ...value }
+  delete options.dialerProxy
+  return pruneSockoptObject(options)
+}
+
+export function updateSocketOptions(current: SockoptJson | undefined, changes: SockoptJson | undefined) {
+  return pruneSockoptObject({ ...changes, dialerProxy: current?.dialerProxy })
+}
+
 export function replaceInboundSockopt(inbound: Inbound, next: Record<string, unknown> | undefined): Inbound {
   const row = { ...(inbound as Record<string, unknown>) }
   const advanced = { ...(row.streamAdvanced as Record<string, unknown> | undefined) }

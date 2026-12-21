@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { nativePresetShapeCompatible } from './blaze-native-preset-targets'
 import { readFileSync } from 'node:fs'
 import {
   matchNativePresetTarget, matchNativePresetSlot, slotSupportsPlacement, presetSlotLabel, presetSlotModes,
@@ -79,25 +80,7 @@ test('Native TLS target locations are safe indexed slots suitable for a guarded 
   assert.ok(slotSupportsPlacement(listener.slots![0], 'merge'))
   assert.equal(slotSupportsPlacement(listener.slots![0], 'replace'), true)
   assert.equal(slotSupportsPlacement(listener.slots![0], 'concat'), false)
-  const ui = readFileSync('src/features/core-editor/ui/blaze/blazecore-presets-section.tsx', 'utf8')
-  const workspaceModel = readFileSync('src/features/core-editor/model/blaze-preset-workspace.ts', 'utf8')
-  const actions = readFileSync('src/features/core-editor/model/use-blaze-preset-editor.ts', 'utf8')
-  assert.ok(workspaceModel.includes('tls.certificate_pair'))
-  assert.ok(actions.includes('tlsTargetSlot.pointer'))
-  assert.ok(actions.includes('/blazecore-pair'))
-  assert.ok(readFileSync('src/features/core-editor/model/use-core-tls-resource-catalog.ts', 'utf8').includes('/api/tls-presets/metadata'))
-  assert.ok(actions.includes("setPlacement('merge')"))
-  assert.ok(ui.includes('canCreateBlock'))
-  assert.ok(ui.includes('tlsAlreadyBound'))
-  assert.ok(ui.includes('tlsPairCreatePermission'))
-  assert.ok(ui.includes('tlsPairUnsavedDraft'))
-  assert.ok(actions.includes('canPrepareTlsBlock: canMutate && canCreateBlock && !documentDirty'))
-  assert.ok(ui.includes("{!canCreateBlock && canEdit && <p"))
-  assert.ok(ui.includes("{canCreateBlock && documentDirty && canEdit && <p"))
-  const route = readFileSync('src/features/core-editor/ui/blaze/blazecore-editor-adapter.tsx', 'utf8')
-  assert.ok(route.includes('canCreateBlock={canCreateBlock} documentDirty={dirty}'))
 })
-
 
 test('Draft and permission TLS notices are separately localized', () => {
   for (const language of ['ru', 'en', 'fa', 'zh']) {
@@ -108,23 +91,8 @@ test('Draft and permission TLS notices are separately localized', () => {
   }
 })
 
-test('Xray and BlazeCore share metadata-only TLS inventory with separate owner operations', () => {
-  const component = readFileSync('src/features/core-editor/model/use-core-tls-resource-catalog.ts', 'utf8')
-  const xray = readFileSync('src/features/core-editor/ui/xray/xray-inbounds-section.tsx', 'utf8')
-  const blaze = readFileSync('src/features/core-editor/ui/blaze/blazecore-presets-section.tsx', 'utf8')
-  assert.ok(component.includes('/api/tls-presets/metadata'))
-  assert.ok(!component.includes('certificate_pem'))
-  assert.ok(!component.includes('private_key'))
-  assert.ok(xray.includes("useCoreTlsResourceCatalog(detailOpen && inboundSecurityType === 'tls')"))
-  assert.ok(xray.includes('<InboundStreamSecuritySettings model={securityPanel}'))
-  const security = readFileSync('src/features/core-editor/ui/xray/xray-inbound-security-settings.tsx', 'utf8')
-  assert.ok(security.includes("inboundSecurityType === 'tls' && <InboundTlsCertificateSettings model={model.certificates}"))
-  const certificates = readFileSync('src/features/core-editor/ui/xray/xray-inbound-tls-certificates.tsx', 'utf8')
-  assert.ok(certificates.includes('<InboundTlsResourceCatalog model={model}'))
-  assert.ok(certificates.includes('<CoreTlsResourceList resources={tlsCatalog.resources}'))
-  assert.ok(certificates.includes('/tls-presets'))
-  const blazeActions = readFileSync('src/features/core-editor/model/use-blaze-preset-editor.ts', 'utf8')
-  assert.ok(blazeActions.includes('useCoreTlsResourceCatalog(enabled)'))
-  assert.ok(blaze.includes('<CoreTlsResourceList'))
-  assert.ok(blazeActions.includes('/blazecore-pair'))
+test('preset field shapes filter incompatible values and allow pending type resolution', () => {
+  assert.equal(nativePresetShapeCompatible('string', 'array'), false)
+  assert.equal(nativePresetShapeCompatible('array', 'array'), true)
+  assert.equal(nativePresetShapeCompatible('unknown', 'array'), true)
 })

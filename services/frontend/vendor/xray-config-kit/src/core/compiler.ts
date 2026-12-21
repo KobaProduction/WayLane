@@ -201,6 +201,7 @@ const knownSourceFieldsByParent = new Map<string, ReadonlySet<string>>([
   ["warp", new Set(["privateKey", "publicKey", "address"])],
   ["sniffing", new Set(["enabled", "destOverride", "domainsExcluded", "ipsExcluded", "metadataOnly", "routeOnly"])],
   ["proxySettings", new Set(["tag", "transportLayer"])],
+  ["sockopt", new Set(["dialerProxy"])],
   ["mux", new Set(["enabled", "concurrency", "xudpConcurrency", "xudpProxyUDP443"])],
   ["routing", new Set(["domainStrategy", "rules", "balancers"])],
   ["rules", new Set(["type", "ruleTag", "inboundTag", "outboundTag", "balancerTag", "domain", "domains", "ip", "port", "sourceIP", "source", "sourcePort", "user", "vlessRoute", "protocol", "network", "attrs", "localIP", "localPort", "process", "webhook"])],

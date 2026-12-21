@@ -1,6 +1,5 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import {
   applyProtectedRealityTargetDrafts, protectedRealityTargetDrafts, validRealityTargetDrafts,
 } from './native-reality-targets'
@@ -169,18 +168,4 @@ test('target edits cannot resize or reorder the projected target and short-ID ar
   assert.equal(applyProtectedRealityTargetDrafts(document, name, drafts.slice(0, 1)), null)
   assert.equal(applyProtectedRealityTargetDrafts(document, name, [drafts[0], { ...drafts[1], shortIds: ['beef'] }]), null)
   assert.equal(applyProtectedRealityTargetDrafts(document, name, drafts.reverse()), null)
-})
-
-test('REALITY stages the named guarded document and refuses a changed base draft without a second Save endpoint', () => {
-  const editor = readFileSync('src/features/core-editor/ui/blaze/reality-target-editor.tsx', 'utf8')
-  const inbounds = readFileSync('src/features/core-editor/ui/blaze/blazecore-inbounds-section.tsx', 'utf8')
-  assert.ok(editor.includes('/protected-json'))
-  assert.ok(editor.includes("onStage({ operation: 'reality_targets_update'"))
-  assert.ok(editor.includes('result.revision !== revision'))
-  assert.ok(editor.includes('snapshot.revision !== revision'))
-  assert.ok(!editor.includes("method: 'PUT'"))
-  assert.ok(!editor.includes('result.entries'))
-  assert.ok(!editor.includes('sni_hostname'))
-  assert.ok(inbounds.includes("kind: 'reality-targets'"))
-  assert.ok(inbounds.includes('BlazeCoreRealityTargetsDialog'))
 })

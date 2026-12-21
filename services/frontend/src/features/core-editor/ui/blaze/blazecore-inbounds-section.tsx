@@ -1,39 +1,38 @@
 import type { RealityPresetSlot } from '../../model/blaze/blaze-route-query'
 import { RenameObjectDialog } from './rename-object-dialog'
 import { EndpointDialog } from './endpoint-dialog'
-import { endpointLabels, type EndpointSelection } from '../../model/blaze/endpoint-selection'
-import type { BlazeEntryChange } from '../../lib/blaze-document-draft'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
-import type { ColumnDef } from '@tanstack/react-table'
-import { Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { endpointLabels, streamProtocols, type EndpointSelection } from '../../model/blaze/endpoint-selection'
+import type { BlazeEntryChange, EntryRemoval } from '../../lib/blaze-document-draft'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { RefreshCw, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu'
-import { CoreEditorDataTable } from '../shared/core-editor-data-table'
+import { EndpointTable } from '../shared/endpoint-table'
+import { streamOptions, type ProtocolAction } from '../../model/endpoint-catalog'
+import { fetchInboundSnapshot } from '../../model/blaze/inbound-snapshot'
 import { $fetch } from '@/shared/api/http'
 import {
   nativeInboundRows,
   type NativeInboundRow,
 } from '../../lib/blaze-inbound-projection'
 import { BlazeCoreLocalProxyDialog } from './local-proxy-editor'
-import type { HysteriaListener, NativeInboundSnapshot, ProxyEntry, RealityListener, WireGuardListener, XhttpListener } from '../../model/blaze/runtime-snapshots'
+import type { HysteriaListener, NativeInboundSnapshot, ProxyEntry, RealityListener, WireGuardListener } from '../../model/blaze/runtime-snapshots'
 import { HysteriaDialog } from './hysteria-dialog'
-import { BlazeCoreRealityDialog } from './reality-editor'
+import { StreamInboundDialog } from './stream-inbound-dialog'
+import { streamProtocol, isStreamEndpoint, streamSecurity, type StreamSelection } from '../../model/blaze/inbound-protocol'
 import { BlazeCoreRealityTargetsDialog } from './reality-target-editor'
 import { BlazeCoreWireGuardDialog } from './wireguard-editor'
 import type { NativeWireGuardPeerPresetField } from '../../lib/native-preset-slots'
 import type { BlazeInboundChange, BlazeNativeEntryChange } from '../../lib/blaze-document-draft'
-import { BlazeCoreXhttpDialog } from './xhttp-editor'
 import { dependenciesFor, NativeEntryRemoveDialog, type NativeEntryToRemove } from './native-entry-remove-dialog'
 
 
 type ActiveDialog =
   | { kind: 'hysteria'; item: HysteriaListener | 'new' }
-  | { kind: 'local'; item: ProxyEntry | 'new'; newKind?: ProxyEntry['kind'] }
-  | { kind: 'xhttp'; item: XhttpListener | 'new' }
-  | { kind: 'wg'; item: WireGuardListener | 'new'; newAmnezia?: boolean }
-  | { kind: 'reality'; item: RealityListener | 'new' }
+  | { kind: 'local'; item: ProxyEntry | 'new' }
+  | { kind: 'stream'; selection: StreamSelection }
+  | { kind: 'wg'; item: WireGuardListener | 'new' }
   | { kind: 'reality-targets'; item: RealityListener }
 
 
@@ -49,7 +48,7 @@ type InboundProps = {
   targetDocument?: unknown
   onBindRealityPreset: (name: string, index: number, slot: RealityPresetSlot) => void
   onStageInbound: (change: BlazeInboundChange) => Promise<boolean>
-  onBulkRemove: (kind: 'listener' | 'group', names: string[]) => void
+  onBulkRemove: (removals: EntryRemoval[]) => void
   onStageEndpoint: (change: BlazeEntryChange) => Promise<boolean>
   onStageEntryRemove: (change: BlazeNativeEntryChange) => Promise<boolean>
   onDirtyChange: (dirty: boolean) => void
@@ -59,41 +58,15 @@ type InboundProps = {
 }
 type Translate = (key: string, values?: Record<string, number | string>) => string
 
-function emptyInboundSnapshot(revision: number): NativeInboundSnapshot {
-  return { revision, proxies: [], xhttp: [], wireguard: [], wireguard_peers: [], reality: [], tls: [] }
-}
-
-type InboundRead = {
-  url: string; canEdit: boolean; sourceRevision: number; readSequence: RefObject<number>;
-  setLoading: (next: boolean) => void; setError: (next: boolean) => void;
-  setLoadedSnapshot: (next: NativeInboundSnapshot | null) => void;
-}
-
-async function fetchInboundSnapshot({ url, canEdit, sourceRevision, readSequence, setLoading, setError, setLoadedSnapshot }: InboundRead) {
-  const request = ++readSequence.current
-  setLoading(true)
-  setError(false)
-  if (!canEdit) {
-    // cores.read may see safe summary names, but typed editor projections require
-    // cores.update. Never issue privileged private metadata queries for read-only roles.
-    setLoadedSnapshot(emptyInboundSnapshot(sourceRevision))
-    setLoading(false)
-    return
-  }
-  try {
-    const next = await $fetch<NativeInboundSnapshot>(`${url}/inbounds`, { retry: 0 })
-    if (request === readSequence.current) setLoadedSnapshot(next)
-  } catch {
-    if (request === readSequence.current) { setError(true); setLoadedSnapshot(null) }
-  } finally { if (request === readSequence.current) setLoading(false) }
-}
-
 function useNativeInboundSnapshot(url: string, canEdit: boolean, sourceRevision: number) {
   const [loadedSnapshot, setLoadedSnapshot] = useState<NativeInboundSnapshot | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
   const readSequence = useRef(0)
-  const load = useCallback(() => fetchInboundSnapshot({ url, canEdit, sourceRevision, readSequence, setLoading, setError, setLoadedSnapshot }), [url, canEdit, sourceRevision])
+  const load = useCallback(() => fetchInboundSnapshot({
+    read: () => $fetch<NativeInboundSnapshot>(`${url}/inbounds`, { retry: 0 }),
+    canEdit, sourceRevision, readSequence, setLoading, setError, setLoadedSnapshot,
+  }), [url, canEdit, sourceRevision])
   useEffect(() => {
     void load()
     return () => { readSequence.current++ }
@@ -104,6 +77,10 @@ function useNativeInboundSnapshot(url: string, canEdit: boolean, sourceRevision:
 
 function projectEndpointRow(row: NativeInboundRow, item: Required<EndpointSelection> | undefined): NativeInboundRow {
   if (!item) return row
+  if (isStreamEndpoint(item.kind)) {
+    const protocol = streamProtocols[streamProtocol(item.kind)]
+    return { ...row, protocol, address: item.address, detail: streamSecurity(item.kind) === 'tls' ? 'TCP · TLS' : 'TCP', editable: true }
+  }
   const detail = item.kind.startsWith('tls-') ? 'TLS' : item.kind === 'tuic' ? 'QUIC' : 'TCP'
   return { ...row, protocol: endpointLabels[item.kind], address: item.address, detail, editable: true }
 }
@@ -118,14 +95,14 @@ function tunnelDialog(row: NativeInboundRow, snapshot: NativeInboundSnapshot): A
   const match = (entry: { name: string }) => entry.name === row.name
   if (row.kind === 'reality') {
     const item = snapshot.reality.find(match)
-    return item && { kind: 'reality', item }
+    return item && { kind: 'stream', selection: { kind: 'reality', item } }
   }
   if (row.kind === 'wg') {
     const item = snapshot.wireguard.find(match)
     return item && { kind: 'wg', item }
   }
   const item = snapshot.xhttp.find(match)
-  return item && { kind: 'xhttp', item }
+  return item && { kind: 'stream', selection: { kind: 'xhttp', item } }
 }
 
 function protocolDialog(row: NativeInboundRow, snapshot: NativeInboundSnapshot): ActiveDialog | undefined {
@@ -186,28 +163,22 @@ function inboundRowActions(row: NativeInboundRow, state: RowActions): InboundAct
   return [...primary ? [primary] : [], ...removalActions(row, state)]
 }
 
-function InboundCreateMenu({ tr, setEditing, setEndpoint }: {
-  tr: Translate; setEditing: (value: ActiveDialog) => void; setEndpoint: (value: EndpointSelection) => void;
-}) {
-  return <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button type="button" size="sm"><Plus className="me-2 size-4" aria-hidden />{tr('inboundAdd')}</Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="max-h-[min(70vh,32rem)] overflow-y-auto">
-            <DropdownMenuLabel>Xray · BlazeCore</DropdownMenuLabel>
-            <DropdownMenuItem onSelect={() => setEditing({ kind: 'xhttp', item: 'new' })}>VLESS / XHTTP (packet-up)</DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuLabel>BlazeCore</DropdownMenuLabel>
-            <DropdownMenuItem onSelect={() => setEditing({ kind: 'local', item: 'new', newKind: 'mixed' })}>Mixed (HTTP + SOCKS5)</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => setEditing({ kind: 'local', item: 'new', newKind: 'socks' })}>SOCKS5</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => setEditing({ kind: 'wg', item: 'new', newAmnezia: false })}>WireGuard</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => setEditing({ kind: 'wg', item: 'new', newAmnezia: true })}>AmneziaWG</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => setEditing({ kind: 'reality', item: 'new' })}>REALITY / VLESS</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => setEditing({ kind: 'hysteria', item: 'new' })}>Hysteria2</DropdownMenuItem>
-            {(Object.keys(endpointLabels) as EndpointSelection['kind'][]).filter(kind => !['socks', 'hysteria2'].includes(kind) && (!kind.includes('-') || kind.startsWith('tls-'))).map(kind =>
-              <DropdownMenuItem key={kind} onSelect={() => setEndpoint({ kind })}>{endpointLabels[kind]}</DropdownMenuItem>)}
-          </DropdownMenuContent>
-        </DropdownMenu>
+const otherInbounds = ['http', 'shadowsocks', 'snell', 'tuic', 'tls-anytls', 'tls-naiveproxy'] as const satisfies readonly EndpointSelection['kind'][]
+
+function inboundActions({ setEditing, setEndpoint }: TableProps): ProtocolAction[] {
+  return [
+    ...streamOptions.map(({ value: kind }) => ({
+      value: kind, create: () => setEditing({ kind: 'stream', selection: { kind, item: 'new' } }),
+    })),
+    { value: 'mixed', label: 'Mixed / SOCKS5', create: () => setEditing({ kind: 'local', item: 'new' }) },
+    { value: 'wireguard', label: 'WireGuard / AmneziaWG', create: () => setEditing({ kind: 'wg', item: 'new' }) },
+    { value: 'hysteria2', create: () => setEditing({ kind: 'hysteria', item: 'new' }) },
+    ...otherInbounds.map(kind => ({ value: kind, create: () => setEndpoint({ kind }) })),
+  ]
+}
+
+function describeInbound({ name, protocol, address, detail }: NativeInboundRow) {
+  return { name, protocols: [protocol], address, detail }
 }
 
 type TableProps = RowActions & {
@@ -217,24 +188,17 @@ type TableProps = RowActions & {
 }
 
 function InboundTable(actions: TableProps) {
-  const { tr, rows, canStage, sourceRevision, snapshot, nativeSummary, onBulkRemove, setEditing, setEndpoint, openRow } = actions
-  const columns = useMemo((): ColumnDef<NativeInboundRow, unknown>[] => [
-  { accessorKey: 'name', header: tr('outboundName'), cell: ({ row }) => <span className="break-all font-medium">{row.original.name}</span> },
-  { accessorKey: 'protocol', header: tr('routeProtocol'), cell: ({ row }) => <span className="text-xs">{row.original.protocol}</span> },
-  { accessorKey: 'address', header: tr('inboundAddress'), cell: ({ row }) => <span className="break-all font-mono text-xs">{row.original.address}</span> },
-  { accessorKey: 'detail', header: tr('inboundSettings'), cell: ({ row }) => <span className="break-words text-xs text-muted-foreground">{row.original.detail}</span> },
-], [tr])
-
+  const { tr, rows, canStage, sourceRevision, snapshot, nativeSummary, onBulkRemove, openRow } = actions
   return <>
-      <CoreEditorDataTable columns={columns} data={rows}
-        getRowId={entry => entry.name} getSearchableText={entry => `${entry.name} ${entry.protocol} ${entry.address} ${entry.detail}`}
+      <EndpointTable direction="inbound" data={rows} describe={describeInbound}
+        protocols={canStage ? inboundActions(actions) : undefined} getRowId={entry => entry.name}
         onRowClick={openRow} canEditRow={row => canStage && row.editable} enableSelection={canStage && snapshot.revision === sourceRevision}
         removalBlockers={index => dependenciesFor(snapshot.dependencies, rows[index].name)
           .map(ref => rows[index].name + ' → ' + tr(`dependency_${ref.kind}`) + ' · ' + ref.name)}
-        onBulkRemove={indices => onBulkRemove('listener', indices.map(index => rows[index].name))}
+        onBulkRemove={indices => onBulkRemove(indices.map(index => ({
+          operation: 'native_entry_remove', kind: 'listener', name: rows[index].name,
+        })))}
         getRowActions={row => inboundRowActions(row, actions)}
-        emptyLabel={tr('inboundEmpty')} searchPlaceholder={tr('inboundSearch')}
-        toolbarActions={canStage ? <InboundCreateMenu tr={tr} setEditing={setEditing} setEndpoint={setEndpoint} /> : undefined}
       />
       {(nativeSummary?.listener_count ?? rows.length) > rows.length && <p role="status" className="text-xs text-muted-foreground">
         {tr('inboundPartial', { count: nativeSummary?.listener_count ?? 0 })}
@@ -255,16 +219,14 @@ function NativeInboundDialogs({ configId, targetDocument, onBindRealityPreset, o
     {editing.kind === 'hysteria' && <HysteriaDialog item={editing.item}
       onClose={close} onStage={onStageInbound} onDirtyChange={onDirtyChange} />}
     {editing.kind === 'local' && snapshot && <BlazeCoreLocalProxyDialog
-      key={`local:${editing.item === 'new' ? editing.newKind : editing.item.name}`}
-      item={editing.item} kind={editing.newKind}
-      onClose={close} onStage={onStageInbound} onDirtyChange={onDirtyChange} />}
-    {editing.kind === 'xhttp' && snapshot && <BlazeCoreXhttpDialog
-      key={`xhttp:${editing.item === 'new' ? 'new' : editing.item.name}`}
+      key={`local:${editing.item === 'new' ? 'new' : editing.item.name}`}
       item={editing.item}
       onClose={close} onStage={onStageInbound} onDirtyChange={onDirtyChange} />}
+    {editing.kind === 'stream' && <StreamInboundDialog selection={editing.selection}
+      onClose={close} onStage={onStageInbound} onDirtyChange={onDirtyChange} />}
     {editing.kind === 'wg' && snapshot && <BlazeCoreWireGuardDialog
-      key={`wg:${editing.item === 'new' ? String(editing.newAmnezia) : editing.item.name}`}
-      revision={snapshot.revision} item={editing.item} newAmnezia={editing.newAmnezia}
+      key={`wg:${editing.item === 'new' ? 'new' : editing.item.name}`}
+      revision={snapshot.revision} item={editing.item}
       peerInventory={editing.item === 'new' ? null : snapshot.wireguard_peers.find(value => value.name === (editing.item as WireGuardListener).name) ?? null}
       onClose={close} onStage={onStageInbound}
       allowPeerOperations={canStage} allowPresetBinding={directEdit} onDirtyChange={onDirtyChange}
@@ -272,10 +234,6 @@ function NativeInboundDialogs({ configId, targetDocument, onBindRealityPreset, o
         close()
         onBindWgPeerPreset(name, peerIndex, field)
       }} />}
-    {editing.kind === 'reality' && snapshot && <BlazeCoreRealityDialog
-      key={`reality:${editing.item === 'new' ? 'new' : editing.item.name}`}
-      item={editing.item}
-      onClose={close} onStage={onStageInbound} onDirtyChange={onDirtyChange} />}
     {editing.kind === 'reality-targets' && snapshot && <BlazeCoreRealityTargetsDialog
       key={`reality-targets:${editing.item.name}`}
       configId={configId} revision={snapshot.revision} item={editing.item}
@@ -309,8 +267,12 @@ export function BlazeCoreInboundsSection({
   const rows = useMemo(() => snapshot ? inboundRows(snapshot, nativeSummary?.names ?? [], tr) : [], [snapshot, nativeSummary, t])
   function openRow(row: NativeInboundRow) {
     if (!snapshot) return
-    if (!canStage) { setInspect(row); return }
+    if (!canStage || snapshot.revision !== sourceRevision) { setInspect(row); return }
     const item = snapshot.endpoints?.find(value => value.name === row.name)
+    if (item && isStreamEndpoint(item.kind)) {
+      setEditing({ kind: 'stream', selection: { kind: item.kind, item } })
+      return
+    }
     if (item) { setEndpoint(item); return }
     if (row.kind === 'other' || row.kind === 'tls') { setInspect(row); return }
     const editor = protocolDialog(row, snapshot)
@@ -325,7 +287,7 @@ export function BlazeCoreInboundsSection({
       {tr('inboundLoadError')} <Button type="button" variant="outline" size="sm" onClick={() => void load()}><RefreshCw className="size-4" />{tr('inboundReload')}</Button>
     </div>}
     {loading && <p role="status" className="text-sm text-muted-foreground">{tr('inboundLoading')}</p>}
-    {snapshot && !loading && <InboundTable tr={tr} canStage={canStage} editable={directEdit} snapshot={snapshot}
+    {snapshot && !loading && <InboundTable tr={tr} canStage={canStage && snapshot.revision === sourceRevision} editable={directEdit} snapshot={snapshot}
       currentRevision={snapshot.revision === sourceRevision} modalOpen={!!editing} rows={rows}
       sourceRevision={sourceRevision} nativeSummary={nativeSummary} onBulkRemove={onBulkRemove} openRow={openRow}
       setEditing={setEditing} setEndpoint={setEndpoint} setInspect={setInspect} setRemoveEntry={setRemoveEntry} setRenaming={setRenaming}

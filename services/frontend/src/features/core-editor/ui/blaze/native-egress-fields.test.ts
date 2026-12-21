@@ -1,13 +1,29 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  egressHopPayload, newEgressHop, validEgressEndpoint,
+  egressHopPayload, newEgressHop, switchEgressProtocol, validEgressEndpoint,
   validEgressHop, validNativeEgressDraft,
 } from './native-egress-fields'
 
 const wgKey = (byte: number) => Buffer.alloc(32, byte).toString('base64')
 const realityKey = (byte: number) => Buffer.alloc(32, byte).toString('base64url')
 const userId = '550e8400-e29b-41d4-a716-446655440000'
+
+test('Switching WireGuard variants keeps addresses, secret fields, custom obfuscation and chain position', () => {
+  const wg = newEgressHop('wireguard')
+  wg.endpoint = 'test.example.org:49000'
+  wg.privateKey = wgKey(3)
+  wg.peerPublicKey = wgKey(5)
+  wg.preSharedKey = wgKey(7)
+  wg.amnezia.h2 = '237'
+  const awg = switchEgressProtocol(wg, 'wireguard', true)
+  assert.deepEqual(awg, { ...wg, awg: true })
+  assert.deepEqual(switchEgressProtocol(awg, 'wireguard', false), wg)
+  const payload = egressHopPayload(awg)
+  assert.ok(payload.protocol === 'wireguard')
+  assert.equal(payload.amnezia?.h2, 237)
+  assert.equal(egressHopPayload(switchEgressProtocol(awg, 'reality', false)).protocol, 'reality')
+})
 
 test('Native egress authoring supports ordered WG → REALITY/VLESS hops without copying private keys into lists', () => {
   const wg = newEgressHop('wireguard', true)

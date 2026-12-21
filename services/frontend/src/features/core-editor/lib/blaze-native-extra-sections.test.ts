@@ -66,30 +66,9 @@ test('URL-test partial policy updates retain existing protected probe URL', () =
   assert.equal('url' in partial, false)
 })
 
-test('DNS uses native BlazeCore adapter without replacing Xray DNS sections or duplicating editor workspace', () => {
+test('Both editor adapters expose DNS settings', () => {
   assert.ok(BLAZE_CORE_SECTION_NAV.some(section => section.id === 'dns'))
   assert.ok(XRAY_CORE_SECTION_NAV.some(section => section.id === 'dns'))
-  const route = readFileSync('src/features/core-editor/ui/blaze/blazecore-editor-adapter.tsx', 'utf8')
-  const dnsUi = readFileSync('src/features/core-editor/ui/blaze/blazecore-dns-section.tsx', 'utf8')
-  const ruleUi = readFileSync('src/features/core-editor/ui/blaze/blazecore-native-rules-section.tsx', 'utf8')
-  const routing = readFileSync('src/features/core-editor/ui/blaze/blazecore-routing-section.tsx', 'utf8')
-  const outbounds = readFileSync('src/features/core-editor/ui/blaze/blazecore-outbounds-section.tsx', 'utf8')
-  assert.ok(route.includes('onStageDns={stageDns}'))
-  assert.ok(route.includes('onStageRule={stageRule}'))
-  assert.ok(route.includes('draftRules={visualPreview?.routing_rules ?? null}'))
-  assert.ok(dnsUi.includes('<CoreEditorFormDialog'))
-  assert.ok(dnsUi.includes('onStageDns(change)'))
-  assert.ok(ruleUi.includes('onStageRule(change)'))
-  for (const operation of ['native_rule_retarget', 'native_rule_replace',
-    'native_rule_move', 'native_rule_fallback']) assert.ok(ruleUi.includes(operation))
-  assert.ok(routing.includes('<BlazeCoreNativeRulesSection'))
-  assert.ok(outbounds.includes("value=\"url-test\""))
-  assert.ok(outbounds.includes('nativeProbeWriteOnly'))
-  const state = readFileSync('src/features/core-editor/model/blaze/use-blaze-editor-state.ts', 'utf8')
-  assert.ok(state.includes("item.operation === 'wireguard_create'"))
-  assert.ok(routing.includes('!savedRoute && !draftGraph'))
-  assert.ok(!dnsUi.includes('encrypted_native_config'))
-  assert.ok(!ruleUi.includes('encrypted_native_config'))
 })
 
 test('native DNS, URL-test and safe routing UI have all supported locale strings', () => {

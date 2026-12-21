@@ -232,33 +232,6 @@ export function pruneDnsOutboundSettings(settings: Record<string, unknown>): Rec
   return out
 }
 
-function displayOutboundSettings(outbound: Outbound): Record<string, unknown> {
-  const flat = flattenOutboundSettings(outbound)
-  if (outbound.protocol === 'hysteria') return normalizeHysteriaOutboundSettings(flat)
-  if (outbound.protocol === 'dns') return pruneDnsOutboundSettings(flat)
-  return flat
-}
-
-function displayOutboundEnvelope(body: Record<string, unknown>, outbound: Record<string, unknown>): void {
-  const stream = normalizeOutboundStreamSettings(outbound.streamSettings)
-  if (stream !== undefined) body.streamSettings = stream
-  if (outbound.sendThrough) body.sendThrough = outbound.sendThrough
-  for (const key of ['mux', 'proxySettings'] as const) {
-    const value = normalizeOutboundStreamSettings(outbound[key])
-    if (value !== undefined) body[key] = value
-  }
-}
-
-/** JSON body shown in the outbound editor (flattened proxy settings when applicable). */
-export function outboundEditorBodyFromOutbound(ob: Outbound): Record<string, unknown> {
-  if (ob.protocol === 'unmanaged') {
-    return { protocol: 'unmanaged', tag: ob.tag, raw: (ob as { raw: unknown }).raw }
-  }
-  const body: Record<string, unknown> = { protocol: ob.protocol, tag: ob.tag, settings: displayOutboundSettings(ob) }
-  displayOutboundEnvelope(body, ob as Record<string, unknown>)
-  return body
-}
-
 function normalizeEditorVless(settings: Record<string, unknown>): Record<string, unknown> {
   const next = { ...settings }
   const reverse = normalizeVlessReverseSetting(next.reverse)
@@ -308,34 +281,4 @@ export function normalizeSettingsFromEditor(protocol: string, settings: Record<s
     case 'wireguard': return migrateWireguardOutboundLegacySettings({ ...settings })
     default: return { ...settings }
   }
-}
-
-function readEditorEnvelope(outbound: Record<string, unknown>, body: Record<string, unknown>) {
-  const raw = body.sendThrough !== undefined ? body.sendThrough : outbound.sendThrough
-  const sendThrough = raw != null && String(raw).trim() !== '' ? String(raw) : undefined
-  return {
-    sendThrough,
-    mux: normalizeOutboundStreamSettings(body.mux !== undefined ? body.mux : outbound.mux),
-    proxySettings: normalizeOutboundStreamSettings(body.proxySettings !== undefined ? body.proxySettings : outbound.proxySettings),
-  }
-}
-
-function setEditorEnvelope(outbound: Record<string, unknown>, envelope: Record<string, unknown>): void {
-  for (const [key, value] of Object.entries(envelope)) {
-    if (value === undefined) delete outbound[key]
-    else outbound[key] = value
-  }
-}
-
-/** Merge the edited envelope; keep existing unknown keys and distinguish omitted from cleared stream settings. */
-export function mergeEditorBodyIntoOutbound(ob: Outbound, body: Record<string, unknown>): Outbound {
-  if (ob.protocol === 'unmanaged') return ob
-  const protocol = (body.protocol as Outbound['protocol']) ?? ob.protocol
-  const tag = body.tag != null ? String(body.tag) : ob.tag
-  const stream = Object.prototype.hasOwnProperty.call(body, 'streamSettings') ? body.streamSettings : (ob as Record<string, unknown>).streamSettings
-  const streamSettings = normalizeOutboundStreamSettings(stream)
-  const settings = normalizeSettingsFromEditor(protocol, isJsonRecord(body.settings) ? body.settings : {})
-  const next: Record<string, unknown> = { ...(ob as Record<string, unknown>), protocol, tag, settings }
-  setEditorEnvelope(next, { ...readEditorEnvelope(ob as Record<string, unknown>, body), streamSettings })
-  return next as Outbound
 }

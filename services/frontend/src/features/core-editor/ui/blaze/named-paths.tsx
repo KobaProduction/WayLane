@@ -1,5 +1,9 @@
 import { useId, useState } from 'react'
-import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react'
+import { PathTable } from '../shared/path-table'
+import { SectionAddButton } from '../shared/section-add-button'
+import type { CoreEditorRowAction } from '../shared/core-editor-row-actions-menu'
+import { describePath, pathRemoval, pathRemovalBlockers, pathRowId, type RoutePath } from '../../lib/route-paths'
+import { ArrowDown, ArrowUp, Trash2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
@@ -7,11 +11,11 @@ import { Checkbox } from '@/shared/ui/checkbox'
 import { Label } from '@/shared/ui/label'
 import { CoreEditorSelect, coreEditorOptions } from '../shared/core-editor-select'
 import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
-import type { BlazeEntryChange, PathChange } from '../../lib/blaze-document-draft'
-import type { NamedPath, NativeRoutingGraph } from '../../model/blaze/runtime-snapshots'
+import type { BlazeEntryChange, EntryRemoval, PathChange } from '../../lib/blaze-document-draft'
+import type { NamedPath, NativeGroup, NativeRoutingGraph } from '../../model/blaze/runtime-snapshots'
 
 const strategies = ['round-robin', 'selector', 'url-test'] as const
-const sections = ['chains', 'groups', 'probes'] as const
+const sections = { chains: ['chains'], balancers: ['groups', 'probes'] } as const
 
 function initialPath(section: PathChange['section'], item: NamedPath | undefined, remove: boolean): PathChange {
   const operation = remove ? 'path_remove' : 'path_set'
@@ -138,7 +142,7 @@ function NamedPathDialog({ initial, graph, onStage, close }: DraftFormProps) {
   }
   return <CoreEditorFormDialog isDialogOpen onOpenChange={v => { if (!v && !busy) close() }}
     title={remove ? tr('nativeEntryRemove') : tr('path_' + draft.section)}
-    size="md" description={draft.name || tr('namedPaths')} showDescription
+    size="md" description={draft.name} showDescription={!!draft.name}
     initialData={initial} getCurrentData={() => draft} inlinePersistValidation={false}
     footerExtra={<Button type="button" variant={remove ? 'destructive' : 'default'} disabled={busy || !valid}
       onClick={() => void submit()}>{remove ? t('delete') : tr('draftStage')}</Button>}>
@@ -154,7 +158,17 @@ function NamedPathDialog({ initial, graph, onStage, close }: DraftFormProps) {
   </CoreEditorFormDialog>
 }
 
-export function NamedPaths({ graph, editable, onStage, onDirty }: {
+type InlinePaths = {
+  rows: NativeGroup[]
+  open: (group: NativeGroup) => void
+  actions: (group: NativeGroup) => CoreEditorRowAction[]
+  blockers: (group: NativeGroup) => string[]
+}
+
+export function NamedPaths({ tab, graph, editable, onStage, onDirty, inline, onBulkRemove }: {
+  tab: keyof typeof sections
+  inline: InlinePaths
+  onBulkRemove: (removals: EntryRemoval[]) => void
   graph: NativeRoutingGraph
   editable: boolean
   onStage: (change: BlazeEntryChange) => Promise<boolean>
@@ -164,31 +178,38 @@ export function NamedPaths({ graph, editable, onStage, onDirty }: {
   const tr = (key: string) => t('coreEditor.blaze.' + key)
 
   const [initial, setInitial] = useState<PathChange | null>(null)
-  const paths = graph.paths ?? []
+  const visible = sections[tab]
+  const paths = (graph.paths ?? []).filter(path => visible.some(section => section === path.section))
   function open(section: PathChange['section'], item?: NamedPath, remove = false) {
     setInitial(initialPath(section, item, remove))
     onDirty(true)
   }
   function close() { setInitial(null); onDirty(false) }
-  return <section className="space-y-2 border-t pt-4 text-sm">
-    <div className="flex flex-wrap items-center gap-2">
-      <h3 className="me-auto font-medium">{tr('namedPaths')}</h3>
-      {editable && sections.map(section => <Button key={section} size="sm" variant="outline" type="button" onClick={() => open(section)}>
-        <Plus className="size-4" />{tr('path_' + section)}
-      </Button>)}
-    </div>
-    {paths.map(path => <div key={path.section + '/' + path.name} className="flex flex-wrap items-center gap-2 rounded-md border p-3">
-      <div className="me-auto min-w-0 break-all"><strong>{path.name}</strong> · {path.strategy ?? tr('path_' + path.section)}
-        {path.members && <div dir="ltr">{path.members.join(path.section === 'chains' ? ' → ' : ' · ')}</div>}
-        {path.probe && <div>{tr('path_probes')} · {path.probe}</div>}
-        {!!path.used_by.length && <div className="text-xs text-muted-foreground">{tr('usedBy')} {path.used_by.join(', ')}</div>}
-      </div>
-      {editable && path.editable && <>
-        <Button size="sm" variant="outline" onClick={() => open(path.section, path)}>{t('edit')}</Button>
-        <Button size="sm" variant="ghost" disabled={path.used_by.length > 0} onClick={() => open(path.section, path, true)}>{t('delete')}</Button>
-      </>}
-    </div>)}
-
+  const rows: RoutePath[] = [...paths, ...inline.rows]
+  const disabledReason = tr('routeWhyDisabled')
+  const blockers = (row: RoutePath) => pathRemovalBlockers(row, inline.blockers, disabledReason)
+  function actions(row: RoutePath) {
+    if (!('section' in row)) return inline.actions(row)
+    if (!editable || !row.editable) return []
+    return [{ key: 'remove', label: t('delete'), icon: <Trash2 className="size-4" />, disabled: !!row.used_by.length,
+      onSelect: () => open(row.section, row, true) }]
+  }
+  return <section className="space-y-3 text-sm">
+    <PathTable section={tab} data={rows} describe={row => describePath(row, tr('path_probes'))}
+      getRowId={pathRowId} enableSelection={editable && rows.some(row => !blockers(row).length)}
+      removalBlockers={index => blockers(rows[index])}
+      onBulkRemove={indices => onBulkRemove(indices.map(index => pathRemoval(rows[index])))}
+      toolbarActions={editable && <div className="flex flex-wrap gap-2">
+        {visible.map(section => <SectionAddButton key={section} label={'coreEditor.blaze.add_' + section}
+          variant={section === 'probes' ? 'outline' : 'default'} onClick={() => open(section)} />)}
+      </div>}
+      emptyLabel={tr(tab === 'chains' ? 'chainsEmpty' : 'balancersEmpty')}
+      canEditRow={row => editable && 'section' in row && row.editable}
+      onRowClick={row => {
+        if (!('section' in row)) inline.open(row)
+        else if (editable && row.editable) open(row.section, row)
+      }}
+      getRowActions={actions} />
     {initial && <NamedPathDialog initial={initial} graph={graph} onStage={onStage} close={close} />}
   </section>
 }

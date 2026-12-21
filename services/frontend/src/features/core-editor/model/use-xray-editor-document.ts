@@ -12,7 +12,8 @@ import { useXrayPersistValidation } from './use-xray-persist-validation-items'
 import { useEditorUndo } from './use-editor-undo'
 import { useCoreEditorStore } from './core-editor-store'
 import { importXrayHistoryDraft, loadedXrayRevision } from './xray-editor-history'
-import { coreConfigurationDocumentUrl, coreConfigurationListUrl, numericCoreWriteFence } from '@/entities/core-config'
+import { coreConfigurationDocumentUrl, coreConfigurationListUrl } from '@/entities/core-config'
+import { xrayWriteRequest } from './xray-write-request'
 
 const xrayModelAdapter = getCoreEditorAdapter('xray')
 
@@ -157,14 +158,6 @@ function validateSaveDocument(state: EditorStore, validation: PersistValidation,
   return null
 }
 
-function savedDocumentPayload(state: EditorStore, name: string, config: Record<string, unknown>) {
-  return {
-    name, type: 'xray' as const, config,
-    exclude_inbound_tags: state.excludeInboundTags,
-    fallbacks_inbound_tags: state.fallbacksInboundTags,
-  }
-}
-
 function saveFailureMessage(error: unknown): string {
   const err = error as { data?: { detail?: unknown }; response?: { _data?: { detail?: unknown }; data?: { detail?: unknown } }; message?: string }
   const detail = err?.data?.detail ?? err?.response?._data?.detail ?? err?.response?.data?.detail
@@ -240,13 +233,12 @@ async function persistEditedDocument(ctx: SaveContext, state: EditorStore, name:
   if (!ctx.query.isNew && !(await currentServerMatches(ctx.query, state, ctx.t))) return
   const config = validateSaveDocument(state, ctx.validation, ctx.t)
   if (!config) return
-  const fence = numericCoreWriteFence(ctx.query.isNew, ctx.revision)
-  if (fence === null) return
-  const data = { ...savedDocumentPayload(state, name, config), ...fence }
+  const request = xrayWriteRequest(ctx.query.isNew ? null : ctx.query.numericId, ctx.revision, state, name, config)
+  if (!request) return
   const { createMutation, modifyMutation } = ctx.progress
-  const result = ctx.query.isNew
-    ? await createMutation.mutateAsync({ data })
-    : await modifyMutation.mutateAsync({ coreId: ctx.query.numericId, data, params: { restart_nodes: false } })
+  const result = request.coreId === undefined
+    ? await createMutation.mutateAsync({ data: request.data })
+    : await modifyMutation.mutateAsync({ coreId: request.coreId, data: request.data, params: request.params })
   acceptSavedCore(ctx, name, result)
 }
 

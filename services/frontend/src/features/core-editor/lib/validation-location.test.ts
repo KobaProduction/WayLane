@@ -21,5 +21,8 @@ test('every issue retains its own section or an explicit other group', () => {
   assert.equal([...groups.values()].flat().length,rows.length)
   assert.equal(validationSection('/inbounds/1/settings/secretKey'),'inbounds')
   assert.equal(validationSection('/outbounds/1/settings/peers'),'outbounds')
+  assert.equal(validationSection('/outbounds/1/proxySettings/tag'), 'chains')
+  assert.equal(validationSection('/outbounds/1/streamSettings/sockopt/dialerProxy'), 'chains')
+  assert.equal(validationSection('/outbounds/1/streamSettings/sockopt/mark'), 'outbounds')
   assert.equal(validationSection('/listenPort'),'other')
 })

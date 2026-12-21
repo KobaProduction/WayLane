@@ -27,6 +27,7 @@ from .egress import (
     reorder_native_egress_hop,
 )
 from .endpoints import edit_endpoint
+from .inbound_transport import switch_inbound
 from .paths import edit_path
 from .policies import edit_policy
 from .quic import edit_hysteria
@@ -83,7 +84,11 @@ def _apply_editor_inbound_changes(
     for change in changes:
         operation = change["operation"]
         fields = {key: value for key, value in change.items() if key != "operation"}
-        if operation in ("hysteria2_create", "hysteria2_update"):
+        if operation == "inbound_switch":
+            entries = switch_inbound(entries, change, validate_certificate)
+        elif operation == "endpoint_edit" and change["direction"] == "inbound":
+            entries = edit_endpoint(entries, change, validate_certificate=validate_certificate)
+        elif operation in ("hysteria2_create", "hysteria2_update"):
             entries = edit_hysteria(entries, change, validate_certificate=validate_certificate)
         elif operation in (
             "wireguard_create", "wireguard_update", "wireguard_peer_create", "wireguard_peer_update",

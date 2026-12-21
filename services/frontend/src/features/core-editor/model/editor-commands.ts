@@ -9,6 +9,11 @@ export type EditorNavigation = {
   blocked: boolean
 }
 
+export function guardSectionNavigation(navigation: EditorNavigation, mode: { dirty: boolean; busy: boolean }): EditorNavigation {
+  if (!navigation.blocked && !mode.dirty && !mode.busy) return navigation
+  return { ...navigation, blocked: true, select: () => {} }
+}
+
 type Commands = EditorNavigation & {
   sections: readonly CoreEditorSectionDefinition[]
   discard?: () => void

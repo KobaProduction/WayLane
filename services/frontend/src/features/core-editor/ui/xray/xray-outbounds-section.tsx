@@ -1,51 +1,25 @@
-import { SectionAddButton } from '../shared/section-add-button'
+import { EndpointTable } from '../shared/endpoint-table'
+import { describeOutbound, outboundUsage, outboundOptions } from '../../lib/numeric-endpoints'
 
 import { AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/shared/ui/alert-dialog'
 import { Button } from '@/shared/ui/button'
-import { CoreEditorDataTable } from '../shared/core-editor-data-table'
 import { OutboundLatencyTestDialog } from './outbound-latency-test-dialog'
-import type { ColumnDef } from '@tanstack/react-table'
-import type { Outbound } from '@waylane/xray-config-kit'
 import { useMemo } from 'react'
 import useDirDetection from '@/shared/lib/use-dir-detection'
 import { Gauge } from 'lucide-react'
 import { OutboundDetailDialog } from './outbound-detail-dialog'
 import { useXrayOutboundsEditor, type XrayOutboundsEditor } from './use-xray-outbounds-editor'
 
-function outboundSearchHaystack(ob: Outbound): string {
-  return [ob.tag, ob.protocol, 'sendThrough' in ob ? String(ob.sendThrough ?? '') : ''].join(' ')
-}
-
 type Part = { model: XrayOutboundsEditor }
 
 function OutboundsTable({ model }: Part) {
   const { t, outbounds, hasOutbounds, setLatencyTestScope } = model
-  const columns = useMemo<ColumnDef<Outbound, unknown>[]>(
-    () => [
-      {
-        id: 'index',
-        header: '#',
-        cell: ({ row }) => row.index + 1,
-      },
-      {
-        accessorKey: 'tag',
-        header: () => t('coreEditor.col.tag', { defaultValue: 'Tag' }),
-        cell: ({ row }) => <span className="text-xs">{row.original.tag}</span>,
-      },
-      {
-        accessorKey: 'protocol',
-        header: () => t('coreEditor.col.protocol', { defaultValue: 'Protocol' }),
-        cell: ({ row }) => row.original.protocol,
-      },
-    ],
-    [t],
-  )
+  const usage = useMemo(() => outboundUsage(model.profile), [model.profile])
   return (
-      <CoreEditorDataTable
-        columns={columns}
-        data={outbounds}
-        validationCollection="outbounds"
-        toolbarActions={<div className="flex items-center gap-2">
+    <EndpointTable direction="outbound" data={outbounds} describe={row => describeOutbound(row, usage)}
+      protocols={outboundOptions.map(option => ({ ...option, create: () => model.add(option.value) }))}
+      validationCollection="outbounds"
+      toolbarActions={
           <Button
             type="button"
             variant="outline"
@@ -58,15 +32,14 @@ function OutboundsTable({ model }: Part) {
             <Gauge className="h-4 w-4" />
             <span className="hidden sm:inline">{t('coreEditor.outbound.latency.menu')}</span>
           </Button>
-          <SectionAddButton label="coreEditor.outbound.add" onClick={model.add} />
-        </div>}
-        getSearchableText={outboundSearchHaystack}
-        getRowId={(_row: Outbound, i: number) => String(i)}
+      }
+      getRowId={(_row, i) => String(i)}
         minRowCount={1}
         minRowCountMessage={t('coreEditor.outbound.keepAtLeastOne', {
           defaultValue: 'At least one outbound is required.',
         })}
       onRowClick={(_row, index) => model.beginEdit(index)}
+      removalBlockers={model.blockers}
       onRemoveRow={model.removeAt}
       onBulkRemove={model.removeMany}
       enableReorder
@@ -74,7 +47,7 @@ function OutboundsTable({ model }: Part) {
         getRowActions={row => [
           {
             key: 'latency-test',
-            label: 'Проверить состояние на Node',
+            label: t('coreEditor.outbound.latency.menu'),
             icon: <Gauge className="size-4 shrink-0" />,
             disabled: !String(row.tag ?? '').trim(),
             onSelect: () => setLatencyTestScope({ mode: 'single', outboundTag: String(row.tag ?? '') }),

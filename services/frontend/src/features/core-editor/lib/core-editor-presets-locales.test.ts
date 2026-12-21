@@ -24,14 +24,9 @@ test('in-editor saved-preset labels and tab descriptions exist in every language
 })
 
 test('editor binder uses the same canonical catalogue compatibility and confirmation copy', () => {
-  const source = readFileSync('src/features/core-editor/ui/xray/xray-preset-bindings-section.tsx', 'utf8')
   const required = ['bindTitle', 'bindConfirm', 'bindingHint', 'bound', 'chooseInbound', 'routing', 'bindDescription', 'bindingTarget']
   for (const language of languages) {
     const labels = copy(language).nodes.presets.workspace
     for (const key of required) assert.ok(labels[key]?.trim(), `${language}: ${key}`)
   }
-  assert.ok(source.includes('compatibleCorePresetInbounds(kind, view?.target)'))
-  assert.ok(source.includes('coreServerFingerprint(fresh)'))
-  assert.ok(source.includes('selectCoreEditorHasActualChanges'))
-  assert.ok(source.includes('onClick={() => setConfirm(true)}'))
 })

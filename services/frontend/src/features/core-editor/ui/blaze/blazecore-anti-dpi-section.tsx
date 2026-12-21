@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useQuery } from '@tanstack/react-query'
+import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
 import { toast } from 'sonner'
 import { Button } from '@/shared/ui/button'
 import { Checkbox } from '@/shared/ui/checkbox'
@@ -36,12 +38,17 @@ function useAntiDpiProfileDraft() {
     handleProfileFieldValidity, handleProfileDraftChange }
 }
 
-function useDirectProfileDraft() {
-  const [manualName, setManualName] = useState('')
-  const [manualEditing, setManualEditing] = useState<string | null>(null)
-  const [manualDraft, setManualDraft] = useState(emptyManualBindingDraft)
+function useDirectProfileDraft(overview: NativeAntiDpiOverview, manualEditing?: string) {
+  const [manualName, setManualName] = useState(manualEditing ?? '')
+  const [initial] = useState(() => {
+    if (!manualEditing) return emptyManualBindingDraft()
+    const item = overview.manual.find(entry => entry.name === manualEditing)
+    return item?.editable && item.binding ? parseManualBinding(item.binding, overview.profiles) : null
+  })
+  const [manualDraft, setManualDraft] = useState(initial ?? emptyManualBindingDraft())
   const manualBinding = useMemo(() => buildManualBinding(manualDraft), [manualDraft])
-  return { manualName, setManualName, manualEditing, setManualEditing, manualDraft, setManualDraft, manualBinding }
+  const modified = initial !== null && (manualName !== (manualEditing ?? '') || JSON.stringify(manualDraft) !== JSON.stringify(initial))
+  return { manualName, setManualName, manualEditing, manualDraft, setManualDraft, manualBinding, modified, supported: !!initial }
 }
 
 function useAutoProfileDraft() {
@@ -59,40 +66,14 @@ function useAutoProfileDraft() {
     autoFallback, setAutoFallback, resetAuto }
 }
 
-type OverviewRequest = {
-  canEdit: boolean; endpoint: string; seq: RefObject<number>;
-  setLoading: (state: boolean) => void; setError: (state: boolean) => void; setSavedOverview: (data: NativeAntiDpiOverview | null) => void;
-}
-
-async function fetchAntiDpiOverview({ canEdit, endpoint, seq, setLoading, setError, setSavedOverview }: OverviewRequest) {
-  if (!canEdit) return
-  const request = ++seq.current
-  setLoading(true)
-  setError(false)
-  try {
-    const next = await $fetch<NativeAntiDpiOverview>(endpoint, { retry: 0 })
-    if (request === seq.current) setSavedOverview(next)
-  } catch {
-    if (request === seq.current) { setError(true); setSavedOverview(null) }
-  } finally { if (request === seq.current) setLoading(false) }
-}
-
-function useAntiDpiOverview(canEdit: boolean, configId: string, revision: number) {
-  const endpoint = `/api/core-configurations/blazecore/${configId}/anti-dpi`
-  const seq = useRef(0)
-  const [savedOverview, setSavedOverview] = useState<NativeAntiDpiOverview | null>(null)
-  const [loading, setLoading] = useState(canEdit)
-  const [error, setError] = useState(false)
-  const refresh = useCallback(() => fetchAntiDpiOverview({ canEdit, endpoint, seq, setLoading, setError, setSavedOverview }), [canEdit, endpoint])
-  useEffect(() => { void refresh(); return () => { seq.current += 1 } }, [refresh, revision])
-  return { savedOverview, loading, error, refresh }
-}
-
 type NativeAntiDpiProps = {
+  mode: 'profiles' | 'manual' | 'automatic'
+  onClose: () => void
+  name?: string
   configId: string
   revision: number
   canEdit: boolean
-  inbounds: readonly NativeInboundRoute[]
+  inbounds?: readonly NativeInboundRoute[]
   draftOverview: NativeAntiDpiOverview | null
   onStage: (change: BlazeAntiDpiChange) => Promise<boolean>
   onDirtyChange: (dirty: boolean) => void
@@ -164,8 +145,8 @@ function readProfileOptions(profileOptions: string) {
   } catch { return null }
 }
 
-function AntiDpiProfileEditor({ draft, overview, tr, pending, canWrite, dirty, setDeleteTarget, mutate }: ControlFlags & {
-  draft: ProfileData; dirty: boolean; setDeleteTarget: (target: PendingDelete) => void; mutate: Stage;
+function AntiDpiProfileEditor({ standalone, draft, overview, tr, pending, canWrite, dirty, setDeleteTarget, mutate }: ControlFlags & {
+  standalone: boolean; draft: ProfileData; dirty: boolean; setDeleteTarget: (target: PendingDelete) => void; mutate: Stage;
 }) {
   const { editProfile, profileName, profileStrategy, profileOptions, profileTouched, profileFieldErrors, profileEditorGeneration,
     setProfileName, setProfileTouched, setProfileOptions, handleProfileDraftChange, handleProfileFieldValidity } = draft
@@ -184,7 +165,7 @@ function AntiDpiProfileEditor({ draft, overview, tr, pending, canWrite, dirty, s
       : { operation: 'anti_dpi_profile_create', name: profileName.trim(), strategy: profileStrategy, options: parsedOptions })
     if (success) resetProfile()
   }
-  return <details className="min-w-0 space-y-3 rounded-md border p-3">
+  return <details open={standalone || overview.profiles.length === 0 || profileTouched || !!editProfile} className="min-w-0 space-y-3 rounded-md border p-3">
         <summary className="cursor-pointer text-sm font-semibold">{tr('antiDpiProfiles')}</summary>
         <div className="space-y-2 pt-2">
           {overview.profiles.length === 0 && <p className="text-xs text-muted-foreground">{tr('antiDpiNoProfiles')}</p>}
@@ -309,62 +290,34 @@ function AntiDpiTransportRules({ transport, overview, manualDraft, setManualDraf
             </div>
 }
 
-function AntiDpiManualEditor({ draft, overview, tr, pending, canWrite, dirty, mutate }: ControlFlags & {
-  draft: ManualData; dirty: boolean; mutate: Stage;
+function AntiDpiManualEditor({ draft, overview, tr, canWrite, mutate }: ControlFlags & {
+  draft: ManualData; mutate: Stage;
 }) {
-  const { manualName, setManualName, manualEditing, setManualEditing, manualDraft, setManualDraft, manualBinding } = draft
-  function resetManual() {
-    setManualName('')
-    setManualEditing(null)
-    setManualDraft(emptyManualBindingDraft())
-  }
-  function selectManual(item: NativeAntiDpiOverview['manual'][number]) {
-    if (!item.editable || !item.binding || !overview) return
-    const parsed = parseManualBinding(item.binding, overview.profiles)
-    if (!parsed) return
-    setManualEditing(item.name)
-    setManualName(item.name)
-    setManualDraft(parsed)
-  }
+  const { manualName, setManualName, manualEditing, manualDraft, setManualDraft, manualBinding } = draft
+  if (!draft.supported) return <p className="text-sm">{tr('antiDpiManualReadOnly')}</p>
   async function saveManual() {
-    if (!manualBinding || (!manualEditing && !manualName.trim())) return
-    if (await mutate(manualEditing
+    if (!manualBinding || !manualName.trim() || !draft.modified) return
+    await mutate(manualEditing
       ? { operation: 'anti_dpi_direct_update', name: manualEditing, binding: manualBinding }
-      : { operation: 'anti_dpi_direct_create', name: manualName.trim(), binding: manualBinding })) resetManual()
+      : { operation: 'anti_dpi_direct_create', name: manualName.trim(), binding: manualBinding })
   }
-  return <details className="min-w-0 space-y-3 rounded-md border p-3">
-        <summary className="cursor-pointer text-sm font-semibold">{tr('antiDpiManual')}</summary>
-        <div className="space-y-3 pt-2">
-          <p className="text-xs text-muted-foreground">{tr('antiDpiManualHint')}</p>
-          {overview.manual.map(item => <div key={item.name}
-            className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm">
-            <div className="min-w-0 space-y-1">
-              <span className="block break-all font-medium">{item.name}</span>
-              <span className="block break-words text-xs text-muted-foreground">{item.profile}</span>
-              {!item.editable && <span className="block text-xs text-muted-foreground">{tr('antiDpiManualReadOnly')}</span>}
-            </div>
-            {item.editable && <Button type="button" size="sm" variant="outline" disabled={!canWrite || dirty}
-              onClick={() => selectManual(item)}>{tr('antiDpiEditDirect')}</Button>}
-          </div>)}
-          <label className="block max-w-lg space-y-1 text-sm"><span>{tr('antiDpiDirectName')}</span>
-            <Input value={manualName} placeholder="direct-tls-split" disabled={!canWrite || !!manualEditing}
-              onChange={event => setManualName(event.target.value)} />
-          </label>
-          <div className="grid min-w-0 gap-3 md:grid-cols-2">
-            {(['tcp', 'udp'] as const).map(transport => <AntiDpiTransportRules key={transport} transport={transport} overview={overview}
-              manualDraft={manualDraft} setManualDraft={setManualDraft} canWrite={canWrite} tr={tr} />)}
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" size="sm" disabled={!canWrite || !manualBinding ||
-              (!manualEditing && !manualName.trim())}
-              onClick={() => void saveManual()}>
-              {tr(manualEditing ? 'antiDpiUpdateDirect' : 'antiDpiCreateDirect')}
-            </Button>
-            <Button type="button" size="sm" variant="outline" disabled={pending}
-              onClick={resetManual}>{tr('nativeDiscard')}</Button>
-          </div>
-        </div>
-      </details>
+  return <div className="space-y-3">
+    <label className="block max-w-lg space-y-1 text-sm"><span>{tr('antiDpiDirectName')}</span>
+      <Input value={manualName} placeholder="anti-dpi-01" disabled={!canWrite || !!manualEditing}
+        onChange={event => setManualName(event.target.value)} />
+    </label>
+    <div className="grid min-w-0 gap-3 md:grid-cols-2">
+      {(['tcp', 'udp'] as const).map(transport => <AntiDpiTransportRules key={transport} transport={transport} overview={overview}
+        manualDraft={manualDraft} setManualDraft={setManualDraft} canWrite={canWrite} tr={tr} />)}
+    </div>
+    <div className="flex flex-wrap gap-2">
+      <Button type="button" size="sm" disabled={!canWrite || !draft.modified || !manualBinding ||
+        (!manualEditing && !manualName.trim())}
+        onClick={() => void saveManual()}>
+        {tr(manualEditing ? 'antiDpiUpdateDirect' : 'antiDpiCreateDirect')}
+      </Button>
+    </div>
+  </div>
 }
 
 type AutomaticData = ReturnType<typeof useAutoProfileDraft>
@@ -389,97 +342,108 @@ function AntiDpiAutomaticEditor({ draft, overview, tr, pending, canWrite, inboun
     })
     if (success) resetAuto()
   }
-  return <details className="min-w-0 space-y-3 rounded-md border p-3">
-        <summary className="cursor-pointer text-sm font-semibold">{tr('antiDpiAutomatic')}</summary>
-        <div className="space-y-3 pt-2">
-          <p className="text-xs text-muted-foreground">{tr('antiDpiAutomaticHint')}</p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block space-y-1 text-sm"><span>{tr('antiDpiInbound')}</span>
-              <Select value={autoInbound} disabled={!canWrite || visibleInbounds.length === 0}
-                onValueChange={value => { setAutoInbound(value); resetAuto() }}>
-                <SelectTrigger aria-label={tr('antiDpiInbound')}><SelectValue placeholder={tr('antiDpiChoose')} /></SelectTrigger>
-                <SelectContent>{visibleInbounds.map(item => <SelectItem key={item.name} value={item.name}>
-                  {item.name}
-                </SelectItem>)}</SelectContent>
-              </Select>
-            </label>
-            <label className="block space-y-1 text-sm"><span>{tr('antiDpiTransport')}</span>
-              <Select value={autoTransport} disabled={!canWrite}
-                onValueChange={value => { setAutoTransport(value as 'https' | 'http3'); setAutoProfiles([]); setAutoFallback('') }}>
-                <SelectTrigger aria-label={tr('antiDpiTransport')}><SelectValue /></SelectTrigger>
-                <SelectContent><SelectItem value="https">TLS / TCP</SelectItem><SelectItem value="http3">HTTP/3 / QUIC</SelectItem></SelectContent>
-              </Select>
-            </label>
-            <label className="block space-y-1 text-sm sm:col-span-2"><span>{tr('antiDpiProbeTarget')}</span>
-              <Input dir="ltr" placeholder="https://owned.example/health" value={autoTarget}
-                disabled={!canWrite} onChange={event => setAutoTarget(event.target.value)} /></label>
-          </div>
-          <div className="space-y-2">
-            <p className="text-sm font-medium">{tr('antiDpiAutoCandidates')}</p>
-            {autoCandidates.length === 0 && <p className="text-xs text-muted-foreground">{tr('antiDpiNoAutoCandidates')}</p>}
-            {autoCandidates.map(profile => <label key={profile.name} className="flex min-w-0 cursor-pointer items-center gap-2 text-sm">
-              <Checkbox checked={autoProfiles.includes(profile.name)} disabled={!canWrite ||
-                !autoProfiles.includes(profile.name) && autoProfiles.length >= 4}
-                onCheckedChange={checked => setAutoProfiles(current => checked
-                  ? [...current, profile.name] : current.filter(item => item !== profile.name))} />
-              <span className="break-all">{profile.name} · {tr(`antiDpiStrategy_${profile.strategy}`)}</span>
-            </label>)}
-          </div>
-          <label className="block max-w-lg space-y-1 text-sm"><span>{tr('antiDpiFallback')}</span>
-            <Select value={autoFallback || '__none'} disabled={!canWrite} onValueChange={value => setAutoFallback(value === '__none' ? '' : value)}>
-              <SelectTrigger aria-label={tr('antiDpiFallback')}><SelectValue /></SelectTrigger>
-              <SelectContent><SelectItem value="__none">{tr('antiDpiNoFallback')}</SelectItem>
-                {autoCandidates.map(profile => <SelectItem key={profile.name} value={profile.name}>{profile.name}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" size="sm" disabled={!canWrite || !autoInbound || !autoTarget.trim() ||
-              !autoProfiles.length || autoProfiles.length > 4}
-              onClick={() => void saveAutomatic()}>{tr('antiDpiSaveAutomatic')}</Button>
-            <Button type="button" size="sm" variant="outline" disabled={pending}
-              onClick={resetAuto}>{tr('nativeDiscard')}</Button>
-          </div>
-        </div>
-      </details>
+  return <div className="space-y-3">
+    <p className="text-xs text-muted-foreground">{tr('antiDpiAutomaticHint')}</p>
+    <div className="grid gap-3 sm:grid-cols-2">
+      <label className="block space-y-1 text-sm"><span>{tr('antiDpiInbound')}</span>
+        <Select value={autoInbound} disabled={!canWrite || visibleInbounds.length === 0}
+          onValueChange={value => { setAutoInbound(value); resetAuto() }}>
+          <SelectTrigger aria-label={tr('antiDpiInbound')}><SelectValue placeholder={tr('antiDpiChoose')} /></SelectTrigger>
+          <SelectContent>{visibleInbounds.map(item => <SelectItem key={item.name} value={item.name}>
+            {item.name}
+          </SelectItem>)}</SelectContent>
+        </Select>
+      </label>
+      <label className="block space-y-1 text-sm"><span>{tr('antiDpiTransport')}</span>
+        <Select value={autoTransport} disabled={!canWrite}
+          onValueChange={value => { setAutoTransport(value as 'https' | 'http3'); setAutoProfiles([]); setAutoFallback('') }}>
+          <SelectTrigger aria-label={tr('antiDpiTransport')}><SelectValue /></SelectTrigger>
+          <SelectContent><SelectItem value="https">TLS / TCP</SelectItem><SelectItem value="http3">HTTP/3 / QUIC</SelectItem></SelectContent>
+        </Select>
+      </label>
+      <label className="block space-y-1 text-sm sm:col-span-2"><span>{tr('antiDpiProbeTarget')}</span>
+        <Input dir="ltr" placeholder="https://owned.example/health" value={autoTarget}
+          disabled={!canWrite} onChange={event => setAutoTarget(event.target.value)} /></label>
+    </div>
+    <div className="space-y-2">
+      <p className="text-sm font-medium">{tr('antiDpiAutoCandidates')}</p>
+      {autoCandidates.length === 0 && <p className="text-xs text-muted-foreground">{tr('antiDpiNoAutoCandidates')}</p>}
+      {autoCandidates.map(profile => <label key={profile.name} className="flex min-w-0 cursor-pointer items-center gap-2 text-sm">
+        <Checkbox checked={autoProfiles.includes(profile.name)} disabled={!canWrite ||
+          !autoProfiles.includes(profile.name) && autoProfiles.length >= 4}
+          onCheckedChange={checked => setAutoProfiles(current => checked
+            ? [...current, profile.name] : current.filter(item => item !== profile.name))} />
+        <span className="break-all">{profile.name} · {tr(`antiDpiStrategy_${profile.strategy}`)}</span>
+      </label>)}
+    </div>
+    <label className="block max-w-lg space-y-1 text-sm"><span>{tr('antiDpiFallback')}</span>
+      <Select value={autoFallback || '__none'} disabled={!canWrite} onValueChange={value => setAutoFallback(value === '__none' ? '' : value)}>
+        <SelectTrigger aria-label={tr('antiDpiFallback')}><SelectValue /></SelectTrigger>
+        <SelectContent><SelectItem value="__none">{tr('antiDpiNoFallback')}</SelectItem>
+          {autoCandidates.map(profile => <SelectItem key={profile.name} value={profile.name}>{profile.name}</SelectItem>)}
+        </SelectContent>
+      </Select>
+    </label>
+    <div className="flex flex-wrap gap-2">
+      <Button type="button" size="sm" disabled={!canWrite || !autoInbound || !autoTarget.trim() ||
+        !autoProfiles.length || autoProfiles.length > 4}
+        onClick={() => void saveAutomatic()}>{tr('antiDpiSaveAutomatic')}</Button>
+      <Button type="button" size="sm" variant="outline" disabled={pending}
+        onClick={resetAuto}>{tr('nativeDiscard')}</Button>
+    </div>
+  </div>
 }
 
-function antiDpiIsDirty(profile: ProfileData, manual: ManualData, automatic: AutomaticData) {
-  return profile.profileTouched || !!manual.manualName || manual.manualEditing !== null || manual.manualBinding !== null ||
-    !!automatic.autoTarget || automatic.autoProfiles.length > 0
+const dialogTitle = { profiles: 'antiDpiCatalog', manual: 'antiDpiTitle', automatic: 'routeAntiDpiAuto' }
+
+export function BlazeCoreAntiDpiSection(props: NativeAntiDpiProps) {
+  const { t } = useTranslation()
+  const { configId, revision, draftOverview, canEdit } = props
+  const endpoint = `/api/core-configurations/blazecore/${configId}/anti-dpi`
+  const query = useQuery({
+    queryKey: [endpoint, revision], enabled: canEdit && !draftOverview, retry: false,
+    queryFn: () => $fetch<NativeAntiDpiOverview>(endpoint, { retry: 0 }),
+  })
+  if (!canEdit) return null
+  const overview = draftOverview ?? query.data
+  if (overview?.revision === revision) return <AntiDpiDialog {...props} overview={overview} />
+  return <CoreEditorFormDialog isDialogOpen title={t('coreEditor.blaze.' + dialogTitle[props.mode])}
+    onOpenChange={open => { if (!open) props.onClose() }}>
+    {query.isFetching ? <p role="status">{t('coreEditor.blaze.outboundLoading')}</p> : <>
+      <p role="alert">{t(overview ? 'coreEditor.blaze.outboundStale' : 'coreEditor.blaze.antiDpiLoadError')}</p>
+      {!draftOverview && <Button onClick={() => void query.refetch()}>{t('coreEditor.blaze.outboundReload')}</Button>}
+    </>}
+  </CoreEditorFormDialog>
 }
 
-function antiDpiCanWrite(flags: { canEdit: boolean; pending: boolean; loading: boolean; error: boolean; draftOverview: NativeAntiDpiOverview | null;
-  overview: NativeAntiDpiOverview | null; revision: number }) {
-  const { canEdit, pending, loading, error, draftOverview, overview, revision } = flags
-  return canEdit && !pending && (!loading || !!draftOverview) && (!error || !!draftOverview) && overview?.revision === revision
-}
-
-
-/** Native metadata only; actual binary support is confirmed only at explicit Node apply. */
-export function BlazeCoreAntiDpiSection({ configId, revision, canEdit, inbounds, draftOverview,
-  onStage, onDirtyChange }: NativeAntiDpiProps) {
+function AntiDpiDialog({ mode, name, onClose, overview, inbounds = [], onStage, onDirtyChange }:
+  NativeAntiDpiProps & { overview: NativeAntiDpiOverview }) {
   const { t } = useTranslation()
   const tr = useCallback((key: string, values?: Record<string, number | string>) =>
     t(`coreEditor.blaze.${key}`, values), [t])
-  const { savedOverview, loading, error, refresh } = useAntiDpiOverview(canEdit, configId, revision)
-  const overview = draftOverview ?? savedOverview
   const [pending, setPending] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<PendingDelete | null>(null)
   const profile = useAntiDpiProfileDraft()
-  const manual = useDirectProfileDraft()
+  const manual = useDirectProfileDraft(overview, name)
   const automatic = useAutoProfileDraft()
-  const dirty = antiDpiIsDirty(profile, manual, automatic)
+  const dirty = profile.profileTouched || manual.modified || !!automatic.autoTarget || automatic.autoProfiles.length > 0
   useEffect(() => { onDirtyChange(dirty); return () => onDirtyChange(false) }, [dirty, onDirtyChange])
-  const canWrite = antiDpiCanWrite({ canEdit, pending, loading, error, draftOverview, overview, revision })
+  const canWrite = !pending
 
   async function mutate(change: BlazeAntiDpiChange) {
     if (!canWrite) return false
     setPending(true)
     try {
       const accepted = await onStage(change)
-      if (accepted) toast.success(tr('draftStaged'))
-      return accepted
+      if (!accepted) return false
+      toast.success(tr('draftStaged'))
+      if (mode === 'manual' && needsProfile && change.operation === 'anti_dpi_profile_create') {
+        const transport = overview.strategies.find(item => item.id === change.strategy)?.transport
+        if (transport) manual.setManualDraft(current => ({ ...current, [transport]: change.name }))
+      }
+      if (change.operation === 'anti_dpi_direct_create' || change.operation === 'anti_dpi_direct_update'
+        || change.operation === 'anti_dpi_automatic_set') onClose()
+      return true
     } finally { setPending(false) }
   }
   async function confirmDelete() {
@@ -494,25 +458,17 @@ export function BlazeCoreAntiDpiSection({ configId, revision, canEdit, inbounds,
     }
   }
 
-  const flags = { pending, canWrite, tr }
-  if (!canEdit) return null
-  return <section className="min-w-0 space-y-3 border-t pt-4" aria-label={tr('antiDpiTitle')}>
-    <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-      <div className="space-y-1">
-        <h3 className="text-base font-semibold">{tr('antiDpiTitle')}</h3>
-      </div>
-      <Button type="button" size="sm" variant="outline" disabled={pending || loading || dirty}
-        onClick={() => void refresh()}>{tr('outboundReload')}</Button>
-    </div>
-    {loading && !draftOverview && <p role="status" className="text-xs text-muted-foreground">{tr('outboundLoading')}</p>}
-    {error && !draftOverview && <p role="alert" className="text-sm text-destructive">{tr('antiDpiLoadError')}</p>}
-    {overview?.revision !== revision && overview && <p role="alert" className="text-xs text-destructive">{tr('outboundStale')}</p>}
-    {overview && (!loading || !!draftOverview) && (!error || !!draftOverview) && <>
-      <AntiDpiAutomaticOverview {...flags} overview={overview} dirty={dirty} setDeleteTarget={setDeleteTarget} />
-      <AntiDpiProfileEditor {...flags} overview={overview} draft={profile} dirty={dirty} setDeleteTarget={setDeleteTarget} mutate={mutate} />
-      <AntiDpiManualEditor {...flags} overview={overview} draft={manual} dirty={dirty} mutate={mutate} />
-      <AntiDpiAutomaticEditor {...flags} overview={overview} draft={automatic} inbounds={inbounds} mutate={mutate} />
-      <p className="text-xs text-muted-foreground">{tr('antiDpiApplyWarning')}</p>
+  const flags = { pending, canWrite, tr, overview }
+  const needsProfile = overview.profiles.length === 0 && !name
+  const profiles = <AntiDpiProfileEditor standalone={mode === 'profiles'} {...flags} draft={profile} dirty={dirty} setDeleteTarget={setDeleteTarget} mutate={mutate} />
+  return <CoreEditorFormDialog isDialogOpen title={tr(dialogTitle[mode])} description={name ?? tr(dialogTitle[mode])}
+    initialData={false} getCurrentData={() => dirty} inlinePersistValidation={false}
+    onOpenChange={open => { if (!open && !pending) onClose() }}>
+    {mode === 'automatic' && <AntiDpiAutomaticOverview {...flags} dirty={dirty} setDeleteTarget={setDeleteTarget} />}
+    {mode === 'profiles' || needsProfile ? profiles : <>
+      {mode === 'manual' && <AntiDpiManualEditor {...flags} canWrite={!pending && !profile.profileTouched} draft={manual} mutate={mutate} />}
+      {mode === 'automatic' && <AntiDpiAutomaticEditor {...flags} canWrite={!pending && !profile.profileTouched} draft={automatic} inbounds={inbounds} mutate={mutate} />}
+      {profiles}
     </>}
     <AlertDialog open={deleteTarget !== null} onOpenChange={open => { if (!open && !pending) setDeleteTarget(null) }}>
       <AlertDialogContent><AlertDialogHeader>
@@ -525,5 +481,5 @@ export function BlazeCoreAntiDpiSection({ configId, revision, canEdit, inbounds,
         }}>{tr('nativeEntryRemove')}</AlertDialogAction>
       </AlertDialogFooter></AlertDialogContent>
     </AlertDialog>
-  </section>
+  </CoreEditorFormDialog>
 }

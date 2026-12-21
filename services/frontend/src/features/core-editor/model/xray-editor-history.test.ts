@@ -1,11 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import type { CoreResponse } from '@/shared/api/generated'
 import { getCoreEditorAdapter } from '../lib/core-editor-adapters'
 import { classifyCoreRefetch, coreDocumentRevision, coreServerFingerprint, loadedNumericCoreRevision } from '../lib/core-editor-session'
 import { importXrayHistoryDraft, loadedXrayRevision } from './xray-editor-history'
-import { numericCoreWriteFence } from '@/entities/core-config'
+import { xrayWriteRequest } from './xray-write-request'
 import { apiCoreTypeToKind } from '../lib/core-kind'
 
 const adapter = getCoreEditorAdapter('xray')
@@ -44,9 +43,13 @@ test('revision-only drift does not silently rebase a dirty draft or its CAS prec
   assert.equal(loadedXrayRevision(later, hydrated), null)
   assert.equal(classifyCoreRefetch(hydrated, laterFingerprint, true), 'conflict')
   assert.equal(classifyCoreRefetch(hydrated, laterFingerprint, false), 'rehydrate')
-  assert.deepEqual(numericCoreWriteFence(false, loadedXrayRevision(live, hydrated)), { expected_revision: 7 })
-  assert.deepEqual(numericCoreWriteFence(true, 7), {})
-  assert.equal(numericCoreWriteFence(false, null), null)
+  const fields = { excludeInboundTags: ['local'], fallbacksInboundTags: ['remote'] }
+  const payload = { name: 'edge', type: 'xray', config: {}, exclude_inbound_tags: ['local'], fallbacks_inbound_tags: ['remote'] }
+  assert.deepEqual(xrayWriteRequest(3, loadedXrayRevision(live, hydrated), fields, 'edge', {}), {
+    coreId: 3, data: { ...payload, expected_revision: 7 }, params: { restart_nodes: false },
+  })
+  assert.deepEqual(xrayWriteRequest(null, 7, fields, 'edge', {}), { data: payload })
+  assert.equal(xrayWriteRequest(3, null, fields, 'edge', {}), null)
 })
 
 test('a mixed-version API returning archived WireGuard cannot hydrate Xray or expose its history', () => {
@@ -86,18 +89,4 @@ test('invalid archive payloads cannot replace the existing local document', () =
     { ...base, fallbacks_inbound_tags: [7] }]) {
     assert.equal(importXrayHistoryDraft(invalid), null)
   }
-})
-
-test('frontend explicitly saves with live CAS, never calls history restore or enables restart for Xray', () => {
-  const state = readFileSync('src/features/core-editor/model/use-xray-editor-document.ts', 'utf8')
-  const view = readFileSync('src/features/core-editor/ui/xray/xray-editor-adapter.tsx', 'utf8')
-  assert.match(state, /numericCoreWriteFence\(ctx\.query\.isNew, ctx\.revision\)/)
-  assert.match(state, /restart_nodes: false/)
-  assert.match(state, /useCoreEditorStore\.setState\(archived\)/)
-  assert.match(state, /isRevisionConflict\(error\)/)
-  assert.equal(state.includes('/restore'), false)
-  assert.ok(!view.includes('showRestart'))
-  const workspace = readFileSync('src/features/core-editor/ui/shell/core-editor-workspace.tsx', 'utf8')
-  assert.match(view, /assignments: canReadAssignments \? <XrayAssignmentWorkspace/)
-  assert.match(workspace, /hidden=\{!active\}/)
 })

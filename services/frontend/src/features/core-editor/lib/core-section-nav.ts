@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
-import { ArrowDownToLine, ArrowUpFromLine, Braces, Globe, Link2, Layers, Scale, Server, Waypoints, Webhook } from 'lucide-react'
+import { ArrowDownToLine, ArrowUpFromLine, Braces, Globe, Link2, ListOrdered, Layers, Scale, Server, Waypoints, Webhook } from 'lucide-react'
 import type { XrayCoreSection } from '../model/core-editor-sections'
 
 export type XraySectionNavItem = {
@@ -12,6 +12,7 @@ export type XraySectionNavItem = {
 const sections = [
   { id: 'inbounds', labelKey: 'coreEditor.section.inbounds', defaultLabel: 'Inbounds', icon: ArrowDownToLine },
   { id: 'outbounds', labelKey: 'coreEditor.section.outbounds', defaultLabel: 'Outbounds', icon: ArrowUpFromLine },
+  { id: 'chains', labelKey: 'coreEditor.section.chains', defaultLabel: 'Chains', icon: ListOrdered },
   { id: 'routing', labelKey: 'coreEditor.section.routing', defaultLabel: 'Routing', icon: Waypoints },
   { id: 'balancers', labelKey: 'coreEditor.section.balancers', defaultLabel: 'Balancers', icon: Scale },
   { id: 'dns', labelKey: 'coreEditor.section.dns', defaultLabel: 'DNS', icon: Globe },
@@ -24,6 +25,6 @@ const sections = [
 
 export const XRAY_CORE_SECTION_NAV = sections
 export const BLAZE_CORE_SECTION_NAV = sections.filter(item =>
-  item.id !== 'bindings' && item.id !== 'balancers' && item.id !== 'api')
+  item.id !== 'bindings' && item.id !== 'api')
 
 export type BlazeCoreSection = typeof BLAZE_CORE_SECTION_NAV[number]['id']

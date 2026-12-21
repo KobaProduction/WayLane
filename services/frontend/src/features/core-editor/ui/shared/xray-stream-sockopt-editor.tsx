@@ -8,7 +8,7 @@ import { cn } from '@/shared/lib/utils'
 import { Plus, SlidersHorizontal, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
-import { pruneHappyEyeballs, pruneSockoptObject, type SockoptJson } from '../../lib/xray-stream-sockopt'
+import { editableSocketOptions, updateSocketOptions, pruneHappyEyeballs, pruneSockoptObject, type SockoptJson } from '../../lib/xray-stream-sockopt'
 
 const DOMAIN_STRATEGIES = ['AsIs', 'UseIP', 'UseIPv6v4', 'UseIPv6', 'UseIPv4v6', 'UseIPv4', 'ForceIP', 'ForceIPv6v4', 'ForceIPv6', 'ForceIPv4v6', 'ForceIPv4'] as const
 
@@ -48,8 +48,6 @@ export interface XrayStreamSockoptFieldsProps {
   value: SockoptJson | undefined
   onChange: (next: SockoptJson | undefined) => void
   t: (key: string, opts?: Record<string, unknown>) => string
-  /** Outbound tags for `dialerProxy` (excluding current outbound tag when applicable). */
-  dialerProxyTags?: readonly string[]
   /** When false, only the enable row is shown until the user turns options on. */
   showEnableRow?: boolean
   /** Optional class on the outer wrapper (plain layout). */
@@ -121,55 +119,11 @@ function SockoptRouting({ cur, patch, t }: SockoptControls) {
   </>
 }
 
-function SockoptProxyControls({ variant, dialerProxyTags, cur, patch, t }: SockoptControls & {
-  variant: XrayStreamSockoptFieldsProps['variant']; dialerProxyTags: readonly string[]
-}) {
-  return <>
-    {variant === 'inbound' ? (
-      <div className="flex items-center justify-between rounded-lg border px-3 py-2.5 sm:col-span-2">
-        <div>
-          <p className="text-sm font-medium">{t('coreEditor.sockopt.acceptProxyProtocol')}</p>
-        </div>
-        <Switch checked={cur.acceptProxyProtocol === true} onCheckedChange={checked => patch({ acceptProxyProtocol: checked ? true : undefined })} />
-      </div>
-    ) : null}
-
-    {variant === 'outbound' ? (
-      <div className="flex flex-col gap-2 sm:col-span-2">
-        <Label>{t('coreEditor.sockopt.dialerProxy')}</Label>
-        {dialerProxyTags.length > 0 ? (
-          <Select
-            dir="ltr"
-            value={typeof cur.dialerProxy === 'string' && cur.dialerProxy ? cur.dialerProxy : '__none'}
-            onValueChange={v => patch({ dialerProxy: v === '__none' ? undefined : v })}
-          >
-            <SelectTrigger className="h-10 w-full min-w-0" dir="ltr">
-              <SelectValue placeholder={t('coreEditor.sockopt.dialerProxyPlaceholder')} />
-            </SelectTrigger>
-            <SelectContent dir="ltr">
-              <SelectItem value="__none">{t('coreEditor.sockopt.dialerProxyNone')}</SelectItem>
-              {dialerProxyTags.map(tag => (
-                <SelectItem key={tag} value={tag}>
-                  {tag}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        ) : (
-          <Input
-            dir="ltr"
-            className="h-10 font-mono text-xs"
-            placeholder={t('coreEditor.sockopt.dialerProxyPlaceholder')}
-            value={stringValue(cur.dialerProxy)}
-            onChange={e => {
-              const v = e.target.value.trim()
-              patch({ dialerProxy: v === '' ? undefined : v })
-            }}
-          />
-        )}
-      </div>
-    ) : null}
-  </>
+function AcceptProxyProtocol({ cur, patch, t }: SockoptControls) {
+  return <div className="flex items-center justify-between rounded-lg border px-3 py-2.5 sm:col-span-2">
+    <p className="text-sm font-medium">{t('coreEditor.sockopt.acceptProxyProtocol')}</p>
+    <Switch checked={cur.acceptProxyProtocol === true} onCheckedChange={checked => patch({ acceptProxyProtocol: checked || undefined })} />
+  </div>
 }
 
 function useTcpFastOpenDraft(value: unknown) {
@@ -518,18 +472,15 @@ function SockoptCustomFields({ cur, patch, t }: SockoptControls) {
 }
 
 /** Form controls for Xray SockoptObject on inbound and outbound editors. */
-export function XrayStreamSockoptFields({ variant, value, onChange, t, dialerProxyTags = [], showEnableRow = true, className }: XrayStreamSockoptFieldsProps) {
+export function XrayStreamSockoptFields({ variant, value, onChange, t, showEnableRow = true, className }: XrayStreamSockoptFieldsProps) {
   const cur = useMemo(() => ({ ...(value ?? {}) }) as SockoptJson, [value])
   const tfo = useTcpFastOpenDraft(value?.tcpFastOpen)
   const patch = useCallback((partial: SockoptJson) => onChange(pruneSockoptObject({ ...value, ...partial })), [value, onChange])
-  const configured = pruneSockoptObject(value) != null
+  const configured = editableSocketOptions(value) != null
   const controls = { cur, patch, t }
   const toggle = (checked: boolean) => {
-    if (checked) onChange({ domainStrategy: 'AsIs' })
-    else {
-      tfo.setDraft('')
-      onChange(undefined)
-    }
+    if (!checked) tfo.setDraft('')
+    onChange(updateSocketOptions(value, checked ? { domainStrategy: 'AsIs' } : undefined))
   }
   return (
     <div className={cn('flex flex-col gap-4', className)}>
@@ -539,7 +490,7 @@ export function XrayStreamSockoptFields({ variant, value, onChange, t, dialerPro
       </div>}
       {configured && <div className="grid gap-4 sm:grid-cols-2">
         <SockoptRouting {...controls} />
-        <SockoptProxyControls {...controls} variant={variant} dialerProxyTags={dialerProxyTags} />
+        {variant === 'inbound' && <AcceptProxyProtocol {...controls} />}
         <SockoptTransport {...controls} tfoNumber={tfo.draft} setTfoNumber={tfo.setDraft} />
         <SockoptTcpTimers {...controls} />
         <SockoptHappyEyeballs {...controls} />
@@ -554,7 +505,6 @@ export interface XrayStreamSockoptInboundAccordionProps {
   value: SockoptJson | undefined
   onChange: (next: SockoptJson | undefined) => void
   t: (key: string, opts?: Record<string, unknown>) => string
-  dialerProxyTags?: readonly string[]
 }
 
 export function XrayStreamSockoptInboundAccordion({ accordionItemClassName, value, onChange, t }: XrayStreamSockoptInboundAccordionProps) {

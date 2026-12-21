@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { createDefaultOutbound, generateXrayOutboundFromUri, getOutboundFieldVisibility, getOutboundFormCapabilities, type Outbound } from '@waylane/xray-config-kit'
+import { generateXrayOutboundFromUri, getOutboundFieldVisibility, getOutboundFormCapabilities, type Outbound } from '@waylane/xray-config-kit'
 import { useCoreEditorStore } from '../../model/core-editor-store'
 import { useXrayPersistModifyGuard } from '../../model/use-xray-persist-modify-guard'
 import { profileDuplicateTagMessage, profileTagHasDuplicateUsage } from '../../lib/profile-tag-uniqueness'
@@ -12,25 +12,24 @@ import { remapIndexAfterArrayMove } from '../../lib/remap-index-after-move'
 import { outboundStreamTransportName } from '../../lib/outbound-stream-dynamic'
 import { outboundStreamAccordionBlockingIssues, streamFieldIssuesForOutbound, streamIssueSetKey } from '../../lib/stream-form-fields'
 import {
-  flattenOutboundSettings, mergeEditorBodyIntoOutbound, normalizeOutboundShareUriForImport, normalizeSettingsFromEditor,
-  outboundEditorBodyFromOutbound, stripEmptyStreamSettingsFromRecord, stripSparseOutboundEnvelope,
+  flattenOutboundSettings, normalizeOutboundShareUriForImport, normalizeSettingsFromEditor,
+  stripEmptyStreamSettingsFromRecord, stripSparseOutboundEnvelope,
 } from '../../lib/outbound-editor-json'
 import { guardStreamFormsCommit } from './stream-form-validity'
+import { newOutbound, type OutboundProtocolOption } from '../../lib/numeric-endpoints'
 import { K_TAG, OUTBOUND_NO_GENERIC_STREAM_UI, buildOutboundDetailFormValues, cloneOutbound,
   getOutboundStreamSettingsRecord, orderedSettingKeys, sanitizeOutboundForState, switchOutboundProtocol } from './outbound-section-values'
-import { collectOutboundRequiredIssues, applyOutboundValidationIssuesToForm, type OutboundText } from './outbound-required-fields'
-import { replaceOutbound, removeOutbound, updateOutbounds } from './outbound-profile-list'
+import { collectOutboundRequiredIssues, applyOutboundValidationIssuesToForm } from './outbound-required-fields'
+import { removalBlockers, renameBlockers } from '../../lib/xray-outbound-references'
+import { replaceOutbound, removeOutbounds, updateOutbounds } from './outbound-profile-list'
 
 type DialogMode = 'add' | 'edit'
-export type OutboundDialogTab = 'form' | 'json'
 type LatencyTestScope = { mode: 'single'; outboundTag: string } | { mode: 'all' }
 
 function useOutboundNavigation() {
-  const [outboundDialogTab, setOutboundDialogTab] = useState<OutboundDialogTab>('form')
-  const [outboundJsonText, setOutboundJsonText] = useState('')
   const [uriDraft, setUriDraft] = useState('')
   const [latencyTestScope, setLatencyTestScope] = useState<LatencyTestScope | null>(null)
-  return { outboundDialogTab, setOutboundDialogTab, outboundJsonText, setOutboundJsonText, uriDraft, setUriDraft, latencyTestScope, setLatencyTestScope }
+  return { uriDraft, setUriDraft, latencyTestScope, setLatencyTestScope }
 }
 
 function useOutboundPanelState() {
@@ -83,7 +82,7 @@ function outboundVisibility(ob: Outbound | undefined, visibility: ReturnType<typ
   const showOutboundStreamSettingsAccordion = streamVisible && genericStream
   const showStandaloneOutboundSockoptAccordion = streamVisible && !genericStream
   const showOutboundFinalmaskAccordion = streamVisible
-  const showOutboundStackedAccordions = managed && (streamVisible || 'mux' in ob || 'proxySettings' in ob)
+  const showOutboundStackedAccordions = managed && (streamVisible || 'mux' in ob)
   return { showOutboundStreamSettingsAccordion, showStandaloneOutboundSockoptAccordion, showOutboundFinalmaskAccordion, showOutboundStackedAccordions }
 }
 
@@ -123,19 +122,13 @@ function shouldFinishDraft(state: PanelState) {
   return false
 }
 
-function resetOutboundNavigation(state: PanelState) {
-  state.setOutboundDialogTab('form')
-  state.setOutboundJsonText('')
-  state.setUriDraft('')
-}
-
-function beginAddOutbound(catalog: Catalog, state: PanelState) {
+function beginAddOutbound(catalog: Catalog, state: PanelState, protocol: OutboundProtocolOption) {
   if (!catalog.profile || shouldFinishDraft(state)) return
-  const created = stripSparseOutboundEnvelope(createDefaultOutbound({ protocol: 'vless', tag: '' }) as Record<string, unknown>) as Outbound
+  const created = newOutbound(protocol)
   state.initialDraftRef.current = created
   state.setDraftOutbound(created)
   state.setDialogMode('add')
-  resetOutboundNavigation(state)
+  state.setUriDraft('')
   state.setDetailOpen(true)
 }
 
@@ -146,12 +139,12 @@ function beginEditOutbound(catalog: Catalog, state: PanelState, index: number) {
   state.setDialogMode('edit')
   state.setEditOriginalOutbound(cloneOutbound(cloned))
   state.setSelected(index)
-  resetOutboundNavigation(state)
+  state.setUriDraft('')
   state.setDetailOpen(true)
 }
 
 function closeOutboundDetail(state: PanelState, invalid: StreamFields) {
-  resetOutboundNavigation(state)
+  state.setUriDraft('')
   state.setDetailOpen(false)
   state.setDialogMode('edit')
   state.setDraftOutbound(null)
@@ -161,7 +154,7 @@ function closeOutboundDetail(state: PanelState, invalid: StreamFields) {
 
 function changeDetailOpen(state: PanelState, invalid: StreamFields, open: boolean) {
   if (!open) return closeOutboundDetail(state, invalid)
-  resetOutboundNavigation(state)
+  state.setUriDraft('')
   state.setDetailOpen(true)
 }
 
@@ -186,27 +179,6 @@ function isTagDuplicate({ state, catalog }: OutboundContext, candidate: string) 
 
 function setDuplicateTagError({ state, t }: OutboundContext, candidate: string) {
   state.form.setError(K_TAG, { type: 'validate', message: profileDuplicateTagMessage(t, candidate) })
-}
-
-function decodeOutboundJson(outbound: Outbound, json: string, t: OutboundText) {
-  try {
-    return mergeEditorBodyIntoOutbound(outbound, JSON.parse(json) as Record<string, unknown>)
-  } catch {
-    toast.error(t('coreEditor.outbound.jsonInvalid', { defaultValue: 'Fix JSON errors before leaving the JSON tab.' }))
-    return null
-  }
-}
-
-function selectOutboundTab(context: OutboundContext, next: OutboundDialogTab) {
-  const { state, detail, t } = context
-  const { ob } = detail
-  if (next === 'form' && state.outboundDialogTab === 'json' && ob && ob.protocol !== 'unmanaged') {
-    const parsed = decodeOutboundJson(ob, state.outboundJsonText, t)
-    if (!parsed) return
-    patchOutbound(context, parsed)
-  }
-  if (next === 'json' && ob) state.setOutboundJsonText(JSON.stringify(outboundEditorBodyFromOutbound(ob), null, 2))
-  state.setOutboundDialogTab(next)
 }
 
 function refreshOutboundSettings({ state, detail }: OutboundContext, row: Outbound) {
@@ -236,7 +208,6 @@ function importOutboundUri(context: OutboundContext) {
   try {
     const normalized = normalizedUriOutbound(ob, raw)
     patchOutbound(context, normalized)
-    state.setOutboundJsonText(JSON.stringify(outboundEditorBodyFromOutbound(normalized), null, 2))
     refreshOutboundSettings(context, normalized)
     state.setUriDraft('')
     toast.success(t('success', { defaultValue: 'Success' }))
@@ -253,70 +224,64 @@ function normalizeOutboundCommit(row: Outbound, tag: string) {
   } as Record<string, unknown>) as Outbound
 }
 
-function reportDuplicateTag(context: OutboundContext, tag: string, jsonMode: boolean) {
-  if (!isTagDuplicate(context, tag)) return false
-  if (jsonMode) toast.error(profileDuplicateTagMessage(context.t, tag))
-  else setDuplicateTagError(context, tag)
-  return true
-}
-
 function validateOutboundCommit(context: OutboundContext, row: Outbound) {
   const { t, state, invalid } = context
-  const jsonMode = state.outboundDialogTab === 'json'
   const issues = collectOutboundRequiredIssues(row, t)
   if (issues.length > 0) {
-    applyOutboundValidationIssuesToForm(issues, state.form, t, jsonMode)
+    applyOutboundValidationIssuesToForm(issues, state.form, t)
     return false
   }
   if (!guardStreamFormsCommit(t, invalid.hasInvalidStreamInputs, () => streamFieldIssuesForOutbound(row))) return false
-  return !reportDuplicateTag(context, String(row.tag ?? '').trim(), jsonMode)
+  const tag = String(row.tag ?? '').trim()
+  if (state.dialogMode === 'edit' && context.catalog.profile) {
+    const blocked = renameBlockers(context.catalog.profile, state.selected, tag)
+    if (blocked.length) {
+      state.form.setError(K_TAG, { type: 'validate', message: t('coreEditor.blaze.unlinkFirst') + ' · ' + blocked.join(', ') })
+      return false
+    }
+  }
+  if (!isTagDuplicate(context, tag)) return true
+  setDuplicateTagError(context, tag)
+  return false
 }
 
-function commitAddOutbound(context: OutboundContext, assertAllowed: () => boolean) {
-  const { state, catalog, invalid, t } = context
-  const { draftOutbound, outboundDialogTab, outboundJsonText, form } = state
+function commitOutbound(context: OutboundContext, assertAllowed: () => boolean) {
+  const { state, catalog, invalid } = context
+  const { draftOutbound, dialogMode, form, selected } = state
   if (!draftOutbound || draftOutbound.protocol === 'unmanaged') return
-  const jsonMode = outboundDialogTab === 'json'
-  const row = jsonMode ? decodeOutboundJson(draftOutbound, outboundJsonText, t) : draftOutbound
-  if (!row || !assertAllowed()) return
-  const tag = jsonMode ? String(row.tag ?? '').trim() : (form.getValues(K_TAG) ?? '').trim()
-  const normalized = normalizeOutboundCommit(row, tag)
+  const adding = dialogMode === 'add'
+  if (adding && !assertAllowed()) return
+  const normalized = normalizeOutboundCommit(draftOutbound, (form.getValues(K_TAG) ?? '').trim())
   if (!validateOutboundCommit(context, normalized)) return
-  catalog.updateXrayProfile(profile => updateOutbounds(profile, current => [...current, normalized]))
-  state.setSelected(catalog.outbounds.length)
+  catalog.updateXrayProfile(profile => adding
+    ? updateOutbounds(profile, current => [...current, normalized])
+    : replaceOutbound(profile, selected, normalized))
+  if (adding) state.setSelected(catalog.outbounds.length)
   closeOutboundDetail(state, invalid)
 }
 
-function editCommitCandidate({ state, t }: OutboundContext, ob: Outbound) {
-  if (state.outboundDialogTab !== 'json') return normalizeOutboundCommit(ob, (state.form.getValues(K_TAG) ?? '').trim())
-  const parsed = decodeOutboundJson(ob, state.outboundJsonText, t)
-  if (!parsed) return null
-  const normalized = stripEmptyStreamSettingsFromRecord(parsed as Record<string, unknown>) as Outbound
-  const tag = String(normalized.tag ?? '').trim()
-  return normalized.tag === tag ? normalized : { ...normalized, tag } as Outbound
-}
-
-function commitEditOutbound(context: OutboundContext) {
-  const { state, detail: { ob }, catalog, invalid } = context
-  if (state.dialogMode !== 'edit' || !ob) return
-  const normalized = editCommitCandidate(context, ob)
-  if (!normalized || !validateOutboundCommit(context, normalized)) return
-  catalog.updateXrayProfile(profile => replaceOutbound(profile, state.selected, normalized))
-  closeOutboundDetail(state, invalid)
-}
-
-function outboundTableActions({ state, catalog }: OutboundContext) {
+function outboundRemovalActions({ state, catalog, t }: OutboundContext) {
+  const blockers = (index: number, selected: ReadonlySet<number>) =>
+    catalog.profile ? removalBlockers(catalog.profile, index, selected) : []
+  function removeMany(indices: number[]) {
+    catalog.updateXrayProfile(profile => removeOutbounds(profile, indices))
+    state.setSelected(0)
+  }
   return {
-    beginEdit: (index: number) => beginEditOutbound(catalog, state, index),
+    blockers, removeMany,
     removeAt: (index: number) => {
-      catalog.updateXrayProfile(profile => removeOutbound(profile, index))
-      state.setSelected(0)
+      const reasons = blockers(index, new Set([index]))
+      if (reasons.length) return toast.error(t('coreEditor.blaze.unlinkFirst'), { description: reasons.join(' · ') })
+      removeMany([index])
     },
-    removeMany: (indices: number[]) => {
-      const rm = new Set(indices)
-      catalog.updateXrayProfile(profile => updateOutbounds(profile, current => current.filter((_, idx) => !rm.has(idx))))
-      state.setSelected(0)
-    },
+  }
+}
+
+function outboundTableActions(context: OutboundContext) {
+  const { state, catalog } = context
+  return {
+    ...outboundRemovalActions(context),
+    beginEdit: (index: number) => beginEditOutbound(catalog, state, index),
     reorder: (from: number, to: number) => {
       catalog.updateXrayProfile(profile => ({ ...profile, outbounds: arrayMove(profile.outbounds ?? [], from, to) }))
       state.setSelected(selected => remapIndexAfterArrayMove(selected, from, to))
@@ -332,11 +297,9 @@ function useOutboundActions(context: OutboundContext) {
     isTagDuplicate: (candidate: string) => isTagDuplicate(context, candidate),
     setDuplicateTagError: (candidate: string) => setDuplicateTagError(context, candidate),
     changeProtocol: (value: string) => applyProtocol(context, value),
-    changeTab: (value: string) => selectOutboundTab(context, value as OutboundDialogTab),
     handleDetailOpenChange: (open: boolean) => changeDetailOpen(state, invalid, open),
     handleUriImport: () => importOutboundUri(context),
-    commitAddOutbound: () => commitAddOutbound(context, assertNoPersistBlockingErrors),
-    commitEditOutbound: () => commitEditOutbound(context),
+    commitOutbound: () => commitOutbound(context, assertNoPersistBlockingErrors),
   }
 }
 
@@ -348,7 +311,7 @@ export function useXrayOutboundsEditor() {
   const detail = useOutboundDetail(catalog, state)
   useOutboundDefaults(catalog, state, detail)
   const actions = useOutboundActions({ state, catalog, detail, invalid, t })
-  return { ...state, ...catalog, ...detail, ...invalid, ...actions, t, add: () => beginAddOutbound(catalog, state) }
+  return { ...state, ...catalog, ...detail, ...invalid, ...actions, t, add: (protocol: OutboundProtocolOption) => beginAddOutbound(catalog, state, protocol) }
 }
 
 export type XrayOutboundsEditor = ReturnType<typeof useXrayOutboundsEditor>

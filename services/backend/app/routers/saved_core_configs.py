@@ -732,16 +732,6 @@ class EditorWireguardPeerRemove(BaseModel):
     index: int = Field(strict=True, ge=0, le=31)
 
 
-EditorInboundChange = Annotated[
-    EditorQuicListener | EditorLocalProxyCreate | EditorLocalProxyUpdate |
-    EditorXhttpCreate | EditorXhttpUpdate |
-    EditorWireguardCreate | EditorWireguardUpdate |
-    EditorRealityCreate | EditorRealityUpdate |
-    EditorWireguardPeerCreate | EditorWireguardPeerUpdate | EditorWireguardPeerRemove,
-    Field(discriminator="operation"),
-]
-
-
 class EditorNativeEntryRemove(BaseModel):
     model_config = ConfigDict(extra="forbid")
     operation: Literal["native_entry_remove"]
@@ -798,6 +788,29 @@ class EditorEndpoint(BaseModel):
     sni: str | None = Field(default=None, max_length=253)
     certificate: str | None = Field(default=None, max_length=65536)
     private_key: str | None = Field(default=None, max_length=16384)
+
+
+class EditorInboundEndpoint(EditorEndpoint):
+    direction: Literal["inbound"]
+
+
+class EditorInboundSwitch(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    operation: Literal["inbound_switch"]
+    confirm_access_replacement: bool = Field(default=False, strict=True)
+    name: str = Field(min_length=1, max_length=128)
+    previous: Literal["vless", "vmess", "trojan", "tls-vless", "tls-vmess", "tls-trojan", "reality", "xhttp"]
+    target: Annotated[EditorInboundEndpoint | EditorXhttpCreate | EditorRealityCreate, Field(discriminator="operation")]
+
+
+EditorInboundChange = Annotated[
+    EditorInboundEndpoint | EditorInboundSwitch | EditorQuicListener | EditorLocalProxyCreate | EditorLocalProxyUpdate |
+    EditorXhttpCreate | EditorXhttpUpdate |
+    EditorWireguardCreate | EditorWireguardUpdate |
+    EditorRealityCreate | EditorRealityUpdate |
+    EditorWireguardPeerCreate | EditorWireguardPeerUpdate | EditorWireguardPeerRemove,
+    Field(discriminator="operation"),
+]
 
 
 class EditorPolicy(BaseModel):

@@ -1,6 +1,7 @@
 import { ArrowRight, Network, ShieldAlert } from 'lucide-react'
 import { Badge } from '@/shared/ui/badge'
 import { useTranslation } from 'react-i18next'
+import { routeTargetLabel } from './routing-links'
 import type { NativeRoutingGraph } from '../../model/blaze/runtime-snapshots'
 
 type Inbound = NativeRoutingGraph['inbounds'][number]
@@ -11,7 +12,7 @@ const MODE_LABELS = {
   unassigned: 'topologyUnassigned', custom: 'topologyComplex', 'anti-dpi-auto': 'routeAntiDpiAuto',
 }
 
-function routeTargetLabel(mode: string, target: Group | undefined, tr: Translate) {
+function routeTargetName(mode: string, target: Group | undefined, tr: Translate) {
   if (target) return target.name
   if (mode === 'direct') return 'DIRECT'
   return tr(MODE_LABELS[mode as keyof typeof MODE_LABELS] ?? 'topologyMissingGroup')
@@ -76,9 +77,10 @@ function TopologyRoute({ item, groups, tr }: { item: Inbound; groups: Group[]; t
       </div>
       <ArrowRight className="size-4 shrink-0 text-muted-foreground" aria-label={tr('topologyTo')} />
       <div className="min-w-0 flex-1 space-y-1">
-        <span className="block break-all font-medium">{routeTargetLabel(item.mode, target, tr)}</span>
+        <span className="block break-all font-medium">{routeTargetName(item.mode, target, tr)}</span>
         {target ? <span className="block break-words text-xs text-muted-foreground">
-          {target.protocols.join(' / ') || target.strategy} · {tr('egressPathCount', { count: target.paths?.length ?? 0 })}
+          {routeTargetLabel(target, tr)}
+          {!!target.paths.length && <> · {tr('egressPathCount', { count: target.paths.length })}</>}
         </span> : <span className="block text-xs text-muted-foreground">{item.mode}</span>}
       </div>
     </div>

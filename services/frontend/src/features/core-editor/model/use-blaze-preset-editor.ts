@@ -8,7 +8,7 @@ import type { NativePresetPlacement } from '../lib/blaze-native-preset-targets'
 import { presetSlotModes, matchNativePresetSlot, matchNativePresetTarget, type NativePresetIntent } from '../lib/native-preset-slots'
 import type { BlazePresetBindingChange } from '../lib/blaze-document-draft'
 import {
-  presetAttachInput, presetPlacementFields, presetTlsTargets, previewMatchesBinding,
+  presetAttachInput, presetPlacementFields, presetTlsTargets, stagePreviewedBinding, type BindingReceipt,
   type NativePresetWorkspace, type NativePresetAttachPreview,
 } from './blaze-preset-workspace'
 
@@ -38,7 +38,7 @@ function usePresetState() {
   const [placement, setPlacement] = useState<NativePresetPlacement>('append')
   const [targetPointer, setTargetPointer] = useState('')
   const [unavailableField, setUnavailableField] = useState(false)
-  const [preview, setPreview] = useState<NativePresetAttachPreview | null>(null)
+  const [preview, setPreview] = useState<BindingReceipt | null>(null)
   const [detachId, setDetachId] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   const [previewLoading, setPreviewLoading] = useState(false)
@@ -193,7 +193,7 @@ async function prepareBinding({ selection, state, props }: Commands) {
   state.setPreview(null)
   try {
     const result = await props.onPreviewBinding(presetAttachInput(selected, state.pin, state.placement, state.targetPointer))
-    if (result) state.setPreview(result)
+    if (result) state.setPreview({ ...result, pin: state.pin })
   } finally { state.setPreviewLoading(false) }
 }
 
@@ -201,10 +201,9 @@ async function attachBinding({ selection, state, props, tr }: Commands) {
   const { selected, canPrepare } = selection
   if (!state.preview || !selected || !canPrepare) return
   const input = presetAttachInput(selected, state.pin, state.placement, state.targetPointer)
-  if (!previewMatchesBinding(state.preview, props.revision, input)) return
   state.setPending(true)
   try {
-    if (await props.onStageBinding(input)) {
+    if (await stagePreviewedBinding(props, state.preview, input, props.onStageBinding)) {
       toast.success(tr('draftStaged'))
       state.setPreview(null)
       state.setSelectedId('')

@@ -1,4 +1,5 @@
-import { SectionAddButton } from '../shared/section-add-button'
+import { describeInbound, inboundProtocolOptions, newInbound } from '../../lib/numeric-endpoints'
+import { EndpointIdentity } from '../shared/endpoint-identity'
 import { StringArrayPopoverInput } from '@/shared/ui/string-array-popover-input'
 import { AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/shared/ui/alert-dialog'
 import { Button } from '@/shared/ui/button'
@@ -9,8 +10,8 @@ import { PasswordInput } from '@/shared/ui/password-input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Separator } from '@/shared/ui/separator'
 import { Switch } from '@/shared/ui/switch'
-import { CoreEditorDataTable } from '../shared/core-editor-data-table'
-import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
+import { EndpointTable } from '../shared/endpoint-table'
+import { EndpointForm } from '../shared/endpoint-form'
 import { useCoreTlsResourceCatalog } from '../../model/use-core-tls-resource-catalog'
 import { TcpHeaderObfuscationForm } from '../shared/tcp-header-obfuscation-form'
 import { VlessAdvancedGenerationModal } from '../shared/vless-advanced-generation-modal'
@@ -138,12 +139,12 @@ import {
 } from '../../lib/xray-inbound-xhttp'
 import { arrayMove } from '@dnd-kit/sortable'
 import type { Fallback, Inbound, InboundPort, Profile, Security, ShadowsocksMethod, Transport, XrayGeneratedFormField } from '@waylane/xray-config-kit'
-import { createDefaultInbound, getInboundFieldVisibility, getInboundFormCapabilities } from '@waylane/xray-config-kit'
-import type { ColumnDef } from '@tanstack/react-table'
-import type { TFunction } from 'i18next'
-import { Cable, Copy, Dices, Pencil, Plus, Shield, Trash2 } from 'lucide-react'
+import { getInboundFieldVisibility, getInboundFormCapabilities } from '@waylane/xray-config-kit'
+import { Copy, Dices, Plus, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ControllerFieldState, ControllerRenderProps } from 'react-hook-form'
+import { StreamSelectors } from '../shared/stream-selectors'
+import { securityOptions, transportOptions } from '../../lib/stream-options'
+import { useController, type ControllerFieldState, type ControllerRenderProps } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -269,16 +270,6 @@ function isTcpHttpObfuscationEnabled(raw: unknown): boolean {
   }
 }
 
-function formatInboundPort(ib: Inbound): string {
-  if (!('port' in ib) || ib.port === undefined) return '—'
-  return typeof ib.port === 'object' ? JSON.stringify(ib.port) : String(ib.port)
-}
-
-function inboundSearchHaystack(ib: Inbound): string {
-  const proto = ib.protocol === 'dokodemo-door' ? `${ib.protocol} tunnel` : ib.protocol === 'tunnel' ? `${ib.protocol} dokodemo-door` : ib.protocol
-  return [ib.tag, proto, formatInboundPort(ib)].join(' ')
-}
-
 /** Tunnel inbound (formerly `dokodemo-door`). */
 function userPassAccountsForUi(inbound: Inbound): Array<{ user: string; pass: string }> {
   if (!hasUserPassAccountsProtocol(inbound.protocol)) return []
@@ -309,23 +300,9 @@ function generateMixedAccountCredentials(): { user: string; pass: string } {
   }
 }
 
-const INBOUND_PROTOCOL_PREFERRED_ORDER: readonly string[] = ['vless', 'vmess', 'trojan', 'shadowsocks', 'hysteria', 'masque', 'mixed', 'tunnel', 'socks', 'http', 'tun']
-
-function sortInboundProtocolsForUi(protocols: readonly string[]): string[] {
-  const preferredSet = new Set(INBOUND_PROTOCOL_PREFERRED_ORDER)
-  const preferred = INBOUND_PROTOCOL_PREFERRED_ORDER.filter(p => protocols.includes(p))
-  const others = protocols.filter(p => !preferredSet.has(p))
-  return [...preferred, ...others]
-}
-
 function stringListFromUnknown(value: unknown): string[] {
   if (!Array.isArray(value)) return []
   return value.map(item => String(item).trim()).filter(Boolean)
-}
-
-function formatInboundProtocolForUi(protocol: string, tt: TFunction): string {
-  if (protocol === 'dokodemo-door') return tt('coreEditor.inbound.protocolDokodemoDoor', { defaultValue: 'dokodemo-door (legacy)' })
-  return protocol
 }
 
 function cloneInbound(inbound: Inbound): Inbound {
@@ -495,34 +472,11 @@ function isMldsa65PairReadyForCheck(seed: string, verify: string): boolean {
   return !!seed && !!verify && validateMldsa65Seed(seed).ok && validateMldsa65Verify(verify).ok
 }
 
-function buildInboundTableColumns(t: TFunction): ColumnDef<Inbound, unknown>[] {
-  const index: ColumnDef<Inbound, unknown> = { id: 'index', header: '#', cell: ({ row }) => row.index + 1 }
-  const tag: ColumnDef<Inbound, unknown> = {
-    accessorKey: 'tag',
-    header: () => t('coreEditor.col.tag', { defaultValue: 'Tag' }),
-    cell: ({ row }) => <span className="text-xs">{row.original.tag}</span>,
-  }
-  const protocol: ColumnDef<Inbound, unknown> = {
-    accessorKey: 'protocol',
-    header: () => t('coreEditor.col.protocol', { defaultValue: 'Protocol' }),
-    cell: ({ row }) => formatInboundProtocolForUi(row.original.protocol, t),
-  }
-  const port: ColumnDef<Inbound, unknown> = {
-    id: 'port',
-    header: () => t('coreEditor.col.port', { defaultValue: 'Port' }),
-    cell: ({ row }) => formatInboundPort(row.original),
-  }
-  return [index, tag, protocol, port]
-}
+type NewInboundProtocol = Parameters<typeof newInbound>[0]
 
-async function prepareNewInboundDraft(profile: Profile): Promise<{ created: Inbound; encryptionGenerated: boolean }> {
-  const created = createDefaultInbound({
-    protocol: 'vless',
-    transport: 'tcp',
-    security: 'none',
-    port: randomInboundPort(profile),
-    clientDefaults: 'empty',
-  })
+async function prepareNewInboundDraft(profile: Profile, protocol: NewInboundProtocol): Promise<{ created: Inbound; encryptionGenerated: boolean }> {
+  const created = newInbound(protocol, randomInboundPort(profile))
+  if (created.protocol !== 'vless') return { created, encryptionGenerated: false }
   try {
     // Default options use native (lightweight) encryption.
     const { x25519 } = await generateVlessEncryption(createDefaultVlessOptions())
@@ -544,9 +498,9 @@ type NewInboundDraftTarget = {
   setDetailOpen: (open: boolean) => void
 }
 
-async function openPreparedInboundDraft(profile: Profile, target: NewInboundDraftTarget, inFlight: { current: boolean }): Promise<void> {
+async function openPreparedInboundDraft(profile: Profile, protocol: NewInboundProtocol, target: NewInboundDraftTarget, inFlight: { current: boolean }): Promise<void> {
   try {
-    const { created, encryptionGenerated } = await prepareNewInboundDraft(profile)
+    const { created, encryptionGenerated } = await prepareNewInboundDraft(profile, protocol)
     target.initialDraftRef.current = created
     target.setDraftInbound(created)
     target.setDialogMode('add')
@@ -692,14 +646,7 @@ function useInboundProtocolChoices(input: UseInboundProtocolChoicesInput) {
   const { inbound } = input
   const visibility = useMemo(() => (inbound ? getInboundFieldVisibility(inbound) : null), [inbound])
   const caps = useMemo(() => getInboundFormCapabilities(), [])
-  const protocolSelectOptions = useMemo(() => {
-    const visibleProtocols = caps.protocolOrder.filter(p => caps.protocols[p] && p !== 'dokodemo-door')
-    // Keep legacy value selectable when editing an existing legacy inbound.
-    if (inbound?.protocol === 'dokodemo-door' && !visibleProtocols.includes('dokodemo-door')) {
-      visibleProtocols.push('dokodemo-door')
-    }
-    return sortInboundProtocolsForUi(visibleProtocols)
-  }, [caps, inbound?.protocol])
+  const protocolSelectOptions = useMemo(() => inboundProtocolOptions(caps), [caps])
   const tunnelCommittedPortMapRows = useMemo(() => {
     if (!inbound || !isTunnelInboundProtocol(inbound.protocol)) return []
     return readTunnelPortMapRowsFromInbound(inbound)
@@ -792,21 +739,12 @@ function useGeneratedInboundTag(input: UseGeneratedInboundTagInput) {
   }
 }
 
-type UseInboundTableInput =
-  Pick<ReturnType<typeof useInboundWorkspace>, 't'>
-
-function useInboundTable(input: UseInboundTableInput) {
-  const { t } = input
-  const columns = useMemo(() => buildInboundTableColumns(t), [t])
-  return { columns }
-}
-
 type UseInboundDraftCreationInput =
   Pick<ReturnType<typeof useInboundNavigationState>, 'beginAddInboundInFlightRef' | 'detailOpen' | 'dialogMode' | 'draftInbound' | 'initialCapturedRef' | 'initialDraftRef' | 'setBlockAddWhileDraftOpen' | 'setDetailOpen' | 'setDialogMode' | 'setDraftInbound' | 'setIsPortAutoGenerated' | 'setIsTagAutoGenerated'> &
   Pick<ReturnType<typeof useInboundWorkspace>, 'profile'> &
   Pick<ReturnType<typeof useInboundCredentialUiState>, 'setVlessDecryptionJustGenerated'>
 
-function startInboundDraft(input: UseInboundDraftCreationInput): void {
+function startInboundDraft(input: UseInboundDraftCreationInput, protocol: NewInboundProtocol): void {
   const { detailOpen, dialogMode, draftInbound, profile, setBlockAddWhileDraftOpen, beginAddInboundInFlightRef } = input
   if (!profile) return
   if (detailOpen && dialogMode === 'add' && draftInbound !== null) {
@@ -815,7 +753,7 @@ function startInboundDraft(input: UseInboundDraftCreationInput): void {
   }
   if (beginAddInboundInFlightRef.current) return
   beginAddInboundInFlightRef.current = true
-  void openPreparedInboundDraft(profile, input, beginAddInboundInFlightRef)
+  void openPreparedInboundDraft(profile, protocol, input, beginAddInboundInFlightRef)
 }
 
 type UseStoredInboundSecurityInput =
@@ -1000,11 +938,7 @@ function useTransportPanelLayout(input: UseTransportPanelLayoutInput) {
     () => Boolean(inbound?.protocol !== 'hysteria' && visibility?.stream && inboundTransportType && transportSettingsFieldOrder.length > 0 && !inboundTransportHasDedicatedForm(inboundTransportType)),
     [inbound, visibility, inboundTransportType, transportSettingsFieldOrder],
   )
-  const showTransportSection = useMemo(
-    () => Boolean(showTransportTypeSelect || showTransportSettings || inboundTransportHasDedicatedForm(inboundTransportType)),
-    [showTransportTypeSelect, showTransportSettings, inboundTransportType],
-  )
-  return { showTransportTypeSelect, showTransportSettings, showTransportSection }
+  return { showTransportTypeSelect, showTransportSettings }
 }
 
 type UseInboundFallbackPanelInput =
@@ -1736,10 +1670,9 @@ function useInboundFormController(context: ReturnType<typeof useInboundDraftFoun
   const selectedProfileReferences = useXrayInboundFormHydration(context)
   useClearUnselectedTunnelRows({ ...context, ...selectedProfileReferences })
   const generatedInboundTag = useGeneratedInboundTag(context)
-  const inboundTable = useInboundTable(context)
   return {
     ...context, ...realityFormRevalidation, ...inboundFormReseeding, ...selectedProfileReferences,
-    ...generatedInboundTag, ...inboundTable, beginAddInbound: () => startInboundDraft(context),
+    ...generatedInboundTag, beginAddInbound: (protocol: NewInboundProtocol) => startInboundDraft(context, protocol),
   }
 }
 
@@ -1836,47 +1769,6 @@ export function XrayInboundsSection() {
   )
 }
 
-function InboundTagControl({ model, field, fieldState }: InboundViewProps & { field: ControllerRenderProps<InboundDialogFormValues, 'tag'>; fieldState: ControllerFieldState }) {
-  const { form, isTagDuplicate, patchInbound, setDuplicateTagError, setIsTagAutoGenerated, t } = model
-  return (
-<FormItem>
-  <FormLabel>{t('coreEditor.field.tag', { defaultValue: 'Tag' })}</FormLabel>
-  <FormControl>
-    <Input
-      {...field}
-      className="h-10"
-      isError={!!fieldState.error}
-      onChange={e => {
-        const v = e.target.value
-        field.onChange(v)
-        setIsTagAutoGenerated(false)
-        if (isTagDuplicate(v)) {
-          setDuplicateTagError(v)
-          return
-        }
-        form.clearErrors('tag')
-        patchInbound({ tag: v })
-      }}
-    />
-  </FormControl>
-  <FormMessage />
-</FormItem>
-)
-}
-
-function InboundTagField({ model }: InboundViewProps) {
-  const { form } = model
-  return (
-    <FormField
-      control={form.control}
-      name="tag"
-      render={({ field, fieldState }) => (
-          <InboundTagControl model={model} field={field} fieldState={fieldState} />
-        )}
-    />
-  )
-}
-
 function syncProtocolResetFields(form: InboundForm, next: Inbound): void {
   form.setValue('protocol', next.protocol)
   form.setValue('tag', next.tag ?? '')
@@ -1900,45 +1792,24 @@ function replaceInboundProtocol(model: InboundEditorView, inbound: Inbound, valu
   syncInboundDetailedForms(model, next)
 }
 
-type InboundProtocolControlProps = InboundViewProps & {
-  value: string
-  invalid: boolean
-  onChange: (value: string) => void
-}
-
-function InboundProtocolControl({ model, value, invalid, onChange }: InboundProtocolControlProps) {
-  const { t, protocolSelectOptions } = model
-  return (
-    <FormItem>
-      <FormLabel>{t('coreEditor.field.protocol', { defaultValue: 'Protocol' })}</FormLabel>
-      <Select dir="ltr" value={value} onValueChange={onChange}>
-        <FormControl className={cn(invalid && 'border-destructive')}>
-          <SelectTrigger className="h-10 py-2" dir="ltr">
-            <SelectValue />
-          </SelectTrigger>
-        </FormControl>
-        <SelectContent dir="ltr">
-          {protocolSelectOptions.map(protocol => (
-            <SelectItem key={protocol} value={protocol}>{formatInboundProtocolForUi(protocol, t)}</SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <FormMessage />
-    </FormItem>
-  )
-}
-
-function InboundProtocolField({ model }: InboundViewProps) {
-  const { form, inbound } = model
-  if (!inbound) return null
-  return (
-    <FormField control={form.control} name="protocol" render={({ field, fieldState }) => (
-      <InboundProtocolControl model={model} value={field.value} invalid={!!fieldState.error} onChange={value => {
-        field.onChange(value)
-        replaceInboundProtocol(model, inbound, value)
-      }} />
-    )} />
-  )
+function InboundIdentity({ model }: InboundViewProps) {
+  const { form, inbound, protocolSelectOptions, t } = model
+  const tag = useController({ control: form.control, name: 'tag' })
+  const protocol = useController({ control: form.control, name: 'protocol' })
+  const value = protocol.field.value
+  const options = value === 'dokodemo-door'
+    ? [...protocolSelectOptions, { value, label: t('coreEditor.inbound.protocolDokodemoDoor') }] : protocolSelectOptions
+  function rename(name: string) {
+    tag.field.onChange(name)
+    model.setIsTagAutoGenerated(false)
+    if (model.isTagDuplicate(name)) return model.setDuplicateTagError(name)
+    form.clearErrors('tag')
+    model.patchInbound({ tag: name })
+  }
+  return <EndpointIdentity name={{ ...tag.field, onChange: rename, error: tag.fieldState.error?.message }}
+    protocol={{ value, options, error: protocol.fieldState.error?.message, onValueChange: next => {
+      if (inbound) replaceInboundProtocol(model, inbound, next)
+    } }} />
 }
 
 function InboundListenField({ model }: InboundViewProps) {
@@ -2258,33 +2129,8 @@ function ShadowsocksInboundSettings({ model }: InboundViewProps) {
   )
 }
 
-function InboundTransportHeading({ model }: InboundViewProps) {
-  const {
-    showTransportSection, t,
-  } = model
-  return (
-    <>
-      {showTransportSection ? <Separator className="my-2 sm:col-span-2" /> : null}
-      {showTransportSection ? (
-        <div className="mb-1 flex items-center gap-2 sm:col-span-2">
-          <Cable className="text-muted-foreground h-3.5 w-3.5 shrink-0" aria-hidden />
-          <h3 className="text-sm font-semibold">{t('coreEditor.inbound.transportSection', { defaultValue: 'Transport' })}</h3>
-        </div>
-      ) : null}
-    </>
-  )
-}
-
 type InboundEditorView = InboundViewProps['model']
 type StreamChoice = 'transport' | 'security'
-type StreamChoiceProps = {
-  label: string
-  value: string
-  onChange: (value: string) => void
-  options: readonly string[]
-  field: StreamChoice
-  issues?: readonly StreamFieldIssue[]
-}
 
 function syncChangedInboundProtocolFields(form: InboundForm, next: Inbound): void {
   if (next.protocol === 'vless') syncVlessFieldsFromInboundForm(form, next)
@@ -2315,45 +2161,35 @@ function setInboundStreamChoice(model: InboundEditorView, next: Inbound, changed
   syncInboundDetailedForms(model, next)
 }
 
-function InboundStreamChoiceControl({ label, value, options, onChange, field, issues }: StreamChoiceProps) {
-  return (
-    <FormItem className="w-full min-w-0 sm:col-span-2">
-      <FormLabel>{label}</FormLabel>
-      <Select value={value} onValueChange={onChange}>
-        <FormControl>
-          <SelectTrigger className="h-10 w-full py-2">
-            <SelectValue />
-          </SelectTrigger>
-        </FormControl>
-        <SelectContent>
-          {options.map(option => <SelectItem key={option} value={option}>{option}</SelectItem>)}
-        </SelectContent>
-      </Select>
-      <FormMessage />
-      {issues && <FieldMessages issues={issues} field={field} />}
-    </FormItem>
-  )
+function InboundStreamChoices({ model }: InboundViewProps) {
+  const { form, inbound, showTransportTypeSelect, streamFieldIssues, t, transportSelectOptions, securitySelectOptions } = model
+  const network = useController({ control: form.control, name: 'transport' })
+  const protection = useController({ control: form.control, name: 'security' })
+  if (!inbound) return null
+  const current = network.field.value
+  return <StreamSelectors transport={showTransportTypeSelect ? {
+    value: transportSelectOptions.includes(current as Transport['type']) ? current : (transportSelectOptions[0] ?? 'tcp'),
+    options: transportOptions(transportSelectOptions),
+    onValueChange: value => {
+      const next = rebuildInboundTransport(inbound, value as Transport['type'])
+      if (next) setInboundStreamChoice(model, next, 'transport')
+    },
+    invalid: network.fieldState.invalid,
+    message: <><StreamChoiceError message={network.fieldState.error?.message} />
+      <FieldMessages issues={streamFieldIssues} field="transport" /></>,
+  } : undefined} security={{
+    value: protection.field.value, options: securityOptions(securitySelectOptions, t('coreEditor.blaze.noSecurity')),
+    onValueChange: value => {
+      const next = rebuildInboundSecurity(inbound, value as EditableInboundSecurity)
+      if (next) setInboundStreamChoice(model, next, 'security')
+    },
+    invalid: protection.fieldState.invalid,
+    message: <StreamChoiceError message={protection.fieldState.error?.message} />,
+  }} />
 }
 
-function InboundTransportTypeField({ model }: InboundViewProps) {
-  const { form, inbound, showTransportTypeSelect, streamFieldIssues, t, transportSelectOptions } = model
-  if (!inbound || !showTransportTypeSelect) return null
-  return (
-    <FormField control={form.control} name="transport" render={({ field }) => (
-      <InboundStreamChoiceControl
-        label={t('coreEditor.field.transport', { defaultValue: 'Transport' })}
-        value={transportSelectOptions.includes(field.value as Transport['type']) ? field.value : (transportSelectOptions[0] ?? 'tcp')}
-        options={transportSelectOptions}
-        field="transport"
-        issues={streamFieldIssues}
-        onChange={value => {
-          field.onChange(value)
-          const next = rebuildInboundTransport(inbound, value as Transport['type'])
-          if (next) setInboundStreamChoice(model, next, 'transport')
-        }}
-      />
-    )} />
-  )
+function StreamChoiceError({ message }: { message?: string }) {
+  return message ? <p role="alert" className="text-sm text-destructive">{message}</p> : null
 }
 
 function StreamProtocolTransportFields({ model }: InboundViewProps) {
@@ -2541,41 +2377,6 @@ function InboundStreamTransportSettings({ model }: InboundViewProps) {
   )
 }
 
-function InboundSecurityHeading({ model }: InboundViewProps) {
-  const {
-    showTransportSection, t,
-  } = model
-  return (
-    <>
-      {showTransportSection ? <Separator className="my-2 sm:col-span-2" /> : null}
-      <div className="mb-1 flex items-center gap-2 sm:col-span-2">
-        <Shield className="text-muted-foreground h-3.5 w-3.5 shrink-0" aria-hidden />
-        <h3 className="text-sm font-semibold">{t('coreEditor.inbound.securitySection', { defaultValue: 'Security' })}</h3>
-      </div>
-    </>
-  )
-}
-
-function InboundSecurityTypeField({ model }: InboundViewProps) {
-  const { form, inbound, securitySelectOptions, t } = model
-  if (!inbound) return null
-  return (
-    <FormField control={form.control} name="security" render={({ field }) => (
-      <InboundStreamChoiceControl
-        label={t('coreEditor.field.securityType', { defaultValue: 'Security type' })}
-        value={field.value}
-        options={securitySelectOptions}
-        field="security"
-        onChange={value => {
-          field.onChange(value)
-          const next = rebuildInboundSecurity(inbound, value as EditableInboundSecurity)
-          if (next) setInboundStreamChoice(model, next, 'security')
-        }}
-      />
-    )} />
-  )
-}
-
 function VlessInboundFlowControl({ model, field }: InboundViewProps & { field: ControllerRenderProps<InboundDialogFormValues, 'vlessFlow'> }) {
   const { patchInbound, streamFieldIssues, t, transportForVlessInboundFlow, vlessInboundFlowsOk } = model
   const flow = field.value ?? ''
@@ -2685,56 +2486,22 @@ function inboundSecurityPanelModel(model: InboundEditorView): InboundSecurityPan
 }
 
 function StreamInboundFields({ model }: InboundViewProps) {
-  const {
-    form, inbound, renderInboundFinalmask, renderInboundSockopt, sniffingFields,
-    t, patchHysteriaServerSettings, hysteriaMasqueradeType,
-  } = model
+  const { form, inbound, t, patchHysteriaServerSettings, hysteriaMasqueradeType } = model
   const hysteriaSettings = { form, t, patchHysteriaServerSettings, hysteriaMasqueradeType, generatePassword }
   const securityPanel = inboundSecurityPanelModel(model)
-  return (
-    inbound && inbound.protocol !== 'unmanaged' && inbound.protocol !== 'wireguard' && 'transport' in inbound && 'security' in inbound && (
-      <Form {...form}>
-        <form className="flex flex-col gap-4 pb-6" onSubmit={e => e.preventDefault()}>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <InboundTagField model={model} />
-
-            <InboundProtocolField model={model} />
-
-            <InboundListenField model={model} />
-
-            <StreamInboundPortField model={model} />
-
-            <VlessInboundEncryptionFields model={model} />
-
-            <ShadowsocksInboundSettings model={model} />
-
-            <InboundTransportHeading model={model} />
-
-            <InboundTransportTypeField model={model} />
-
-            <StreamProtocolTransportFields model={model} />
-
-            {inbound.protocol === 'hysteria' && <HysteriaInboundSettings model={hysteriaSettings} />}
-
-            <InboundStreamTransportSettings model={model} />
-
-            <InboundSecurityHeading model={model} />
-
-            <InboundSecurityTypeField model={model} />
-
-            <VlessInboundFlowField model={model} />
-
-            <InboundStreamSecuritySettings model={securityPanel} />
-            <StreamInboundFallbacks model={model} />
-            <InboundTlsFlags model={securityPanel} />
-            {renderInboundSockopt()}
-            {renderInboundFinalmask()}
-            {inbound.protocol !== 'hysteria' ? sniffingFields : null}
-          </div>
-        </form>
-      </Form>
-    )
-  )
+  return <>
+    <StreamInboundPortField model={model} />
+    <InboundStreamChoices model={model} />
+    <VlessInboundEncryptionFields model={model} />
+    <ShadowsocksInboundSettings model={model} />
+    <StreamProtocolTransportFields model={model} />
+    {inbound?.protocol === 'hysteria' && <HysteriaInboundSettings model={hysteriaSettings} />}
+    <InboundStreamTransportSettings model={model} />
+    <VlessInboundFlowField model={model} />
+    <InboundStreamSecuritySettings model={securityPanel} />
+    <StreamInboundFallbacks model={model} />
+    <InboundTlsFlags model={securityPanel} />
+  </>
 }
 
 function TunnelInboundPortField({ model }: InboundViewProps) {
@@ -2973,31 +2740,12 @@ function TunnelInboundNetworkFields({ model }: InboundViewProps) {
 }
 
 function TunnelInboundFields({ model }: InboundViewProps) {
-  const { form, inbound, renderInboundFinalmask, renderInboundSockopt, sniffingFields } = model
-  return (
-    inbound && inbound.protocol !== 'unmanaged' && !('transport' in inbound) && isTunnelInboundProtocol(inbound.protocol) && (
-      <Form {...form}>
-        <form className="space-y-4" onSubmit={e => e.preventDefault()}>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <InboundTagField model={model} />
-            <InboundProtocolField model={model} />
-            <InboundListenField model={model} />
-            <TunnelInboundPortField model={model} />
-
-            <TunnelInboundRewriteFields model={model} />
-
-            <TunnelInboundPortMapFields model={model} />
-
-            <TunnelInboundNetworkFields model={model} />
-
-            {renderInboundSockopt()}
-            {renderInboundFinalmask()}
-            {sniffingFields}
-          </div>
-        </form>
-      </Form>
-    )
-  )
+  return <>
+    <TunnelInboundPortField model={model} />
+    <TunnelInboundRewriteFields model={model} />
+    <TunnelInboundPortMapFields model={model} />
+    <TunnelInboundNetworkFields model={model} />
+  </>
 }
 
 function SpecialInboundPortField({ model }: InboundViewProps) {
@@ -3299,50 +3047,46 @@ function MixedInboundFields({ model }: InboundViewProps) {
   )
 }
 
-function SpecialInboundFields({ model }: InboundViewProps) {
+function InboundProtocolFields({ model }: InboundViewProps) {
+  const { inbound } = model
+  if (!inbound || inbound.protocol === 'unmanaged') return null
+  if (isTunnelInboundProtocol(inbound.protocol)) return <TunnelInboundFields model={model} />
+  if (inbound.protocol !== 'wireguard' && 'transport' in inbound && 'security' in inbound) return <StreamInboundFields model={model} />
+  return <>
+    <SpecialInboundPortField model={model} />
+    <TunInboundFields model={model} />
+    <WireGuardInboundSettings model={model} />
+    <HttpInboundFields model={model} />
+    <MixedInboundFields model={model} />
+  </>
+}
+
+function InboundFields({ model }: InboundViewProps) {
   const { form, inbound, renderInboundFinalmask, renderInboundSockopt, sniffingFields } = model
-  return (
-    inbound && inbound.protocol !== 'unmanaged' && (!('transport' in inbound) || inbound.protocol === 'wireguard') && !isTunnelInboundProtocol(inbound.protocol) && (
-      <Form {...form}>
-        <form className="space-y-4" onSubmit={e => e.preventDefault()}>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <InboundTagField model={model} />
-            <InboundProtocolField model={model} />
-            <InboundListenField model={model} />
-            <SpecialInboundPortField model={model} />
-
-            <TunInboundFields model={model} />
-
-            <WireGuardInboundSettings model={model} />
-
-            <HttpInboundFields model={model} />
-
-            <MixedInboundFields model={model} />
-
-            {renderInboundSockopt()}
-            {renderInboundFinalmask()}
-            {sniffingFields}
-          </div>
-        </form>
-      </Form>
-    )
-  )
+  if (!inbound || inbound.protocol === 'unmanaged') return null
+  return <Form {...form}>
+    <form className="grid gap-3 sm:grid-cols-2" onSubmit={event => event.preventDefault()}>
+      <InboundIdentity model={model} />
+      <InboundListenField model={model} />
+      <InboundProtocolFields model={model} />
+      {renderInboundSockopt()}
+      {renderInboundFinalmask()}
+      {inbound.protocol !== 'hysteria' && sniffingFields}
+    </form>
+  </Form>
 }
 
 function InboundList({ model }: InboundViewProps) {
   const {
-    columns, detailOpen, dialogMode, draftInbound,
+    detailOpen, dialogMode, draftInbound,
     profile, setBlockAddWhileDraftOpen, setDetailOpen, setDialogMode,
     setDraftInbound, setEditOriginalInbound, setSelected, t,
     updateXrayProfile,
   } = model
   return (
-    <CoreEditorDataTable
-      columns={columns}
-      data={profile.inbounds}
+    <EndpointTable direction="inbound" data={profile.inbounds} describe={describeInbound}
+      protocols={model.protocolSelectOptions.map(option => ({ ...option, create: () => model.beginAddInbound(option.value) }))}
       validationCollection="inbounds"
-      toolbarActions={<SectionAddButton label="coreEditor.inbound.add" onClick={model.beginAddInbound} />}
-      getSearchableText={inboundSearchHaystack}
       getRowId={(_row: Inbound, i: number) => String(i)}
       minRowCount={1}
       minRowCountMessage={t('coreEditor.inbound.keepAtLeastOne', {
@@ -3404,7 +3148,7 @@ function InboundDetail({ model }: InboundViewProps) {
     t,
   } = model
   return (
-    <CoreEditorFormDialog
+    <EndpointForm direction="inbound" creating={dialogMode === 'add'}
       isDialogOpen={detailOpen}
       onOpenChange={handleDetailOpenChange}
       initialData={
@@ -3428,39 +3172,14 @@ function InboundDetail({ model }: InboundViewProps) {
         }
         return copy
       }}
-      discardTitle={
-        dialogMode === 'add' ? t('coreEditor.inbound.discardDraftTitle', { defaultValue: 'Discard new inbound?' }) : t('coreEditor.inbound.discardEditTitle', { defaultValue: 'Discard changes?' })
-      }
-      discardDescription={
-        dialogMode === 'add'
-          ? t('coreEditor.inbound.discardDraftDescription', { defaultValue: 'This inbound is not in the list yet. Close without adding it will discard your changes.' })
-          : t('coreEditor.inbound.discardEditDescription', { defaultValue: 'Your modifications to this inbound will be lost if you close now.' })
-      }
-      discardActionLabel={t('coreEditor.inbound.discardDraftAction', { defaultValue: 'Discard' })}
-      inlinePersistValidation={!(detailOpen && dialogMode === 'add')}
       persistValidationPathPrefix={detailOpen && dialogMode === 'edit' ? `/inbounds/${selected + 1}` : undefined}
-      leadingIcon={dialogMode === 'add' ? <Plus className="h-5 w-5 shrink-0" /> : <Pencil className="h-5 w-5 shrink-0" />}
-      title={dialogMode === 'add' ? t('coreEditor.inbound.dialogTitleAdd', { defaultValue: 'Add inbound' }) : t('coreEditor.inbound.dialogTitleEdit', { defaultValue: 'Edit inbound' })}
-      size="md"
-      footerExtra={
-        dialogMode === 'add' && draftInbound ? (
-          <Button type="button" className="sm:min-w-[88px]" onClick={commitAddInbound}>
-            {t('coreEditor.inbound.addToList', { defaultValue: 'Add to list' })}
-          </Button>
-        ) : dialogMode === 'edit' ? (
-          <Button type="button" className="sm:min-w-[88px]" onClick={commitEditInbound}>
-            {t('modify')}
-          </Button>
-        ) : undefined
-      }
+      onSubmit={dialogMode === 'add' && draftInbound ? commitAddInbound : dialogMode === 'edit' ? commitEditInbound : undefined}
     >
       {inbound?.protocol === 'unmanaged' && (
-        <p className="text-muted-foreground text-sm">{t('coreEditor.inbound.unmanagedHint', { defaultValue: 'This inbound is managed as raw JSON in Advanced.' })}</p>
+        <p className="text-muted-foreground text-sm">{t('coreEditor.inbound.unmanagedHint')}</p>
       )}
-      <StreamInboundFields model={model} />
-      <TunnelInboundFields model={model} />
-      <SpecialInboundFields model={model} />
-    </CoreEditorFormDialog>
+      <InboundFields model={model} />
+    </EndpointForm>
   )
 }
 

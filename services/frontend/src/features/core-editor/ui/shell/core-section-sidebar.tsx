@@ -26,7 +26,7 @@ export function CoreSectionTabs({ active, select, blocked, sections }: SectionTa
   return <CoreEditorSectionTabs items={items} active={active} onSelect={select} label={t('coreEditor.section.label')} />
 }
 
-function nextEnabledTabIndex(key: string, current: number, length: number, rtl: boolean): number {
+export function nextEnabledTabIndex(key: string, current: number, length: number, rtl: boolean): number {
   if (key === 'Home') return 0
   if (key === 'End') return length - 1
   const right = key === 'ArrowRight'

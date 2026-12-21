@@ -1,14 +1,12 @@
 import { SectionAddButton } from '../shared/section-add-button'
 
 import { AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/shared/ui/alert-dialog'
-import { CoreEditorDataTable } from '../shared/core-editor-data-table'
+import { RouteTable } from '../shared/route-table'
 import { RoutingTopologyOverview } from './routing-topology-overview'
 import { routingRuleAsRecord, useXrayRoutingEditor, type XrayRoutingEditor } from '../../model/use-xray-routing-editor'
 import { XrayRoutingRuleDialog } from './xray-routing-rule-dialog'
 import type { RoutingRule } from '@waylane/xray-config-kit'
-import type { ColumnDef } from '@tanstack/react-table'
 import useDirDetection from '@/shared/lib/use-dir-detection'
-import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 function routingRuleDomainSummary(r: RoutingRule): string {
@@ -62,63 +60,19 @@ function routingRuleSearchHaystack(rule: RoutingRule) {
   return parts.join(' ')
 }
 
-type Text = ReturnType<typeof useTranslation>['t']
-type RuleColumn = ColumnDef<RoutingRule, unknown>
-
-function targetColumns(t: Text): RuleColumn[] {
-  return [
-    { id: 'index', header: '#', cell: ({ row }) => row.index + 1 },
-    inboundColumn(t),
-    {
-      id: 'outbound',
-      header: () => t('coreEditor.routing.outbound', { defaultValue: 'Outbound' }),
-      cell: ({ row }) => <span className="text-xs">{row.original.outboundTag ?? '—'}</span>,
-    },
-    {
-      id: 'balancer',
-      header: () => t('coreEditor.routing.balancer', { defaultValue: 'Balancer' }),
-      cell: ({ row }) => <span className="text-xs">{row.original.balancerTag ?? '—'}</span>,
-    },
-  ]
-}
-
-function inboundColumn(t: Text): RuleColumn {
+function describeRule(rule: RoutingRule) {
+  const { inboundTag, protocol } = routingRuleAsRecord(rule)
   return {
-    id: 'inbound',
-    header: () => t('coreEditor.routing.inbound', { defaultValue: 'Inbound' }),
-    cell: ({ row }) => {
-      const tag = routingRuleAsRecord(row.original).inboundTag
-      return <span className="text-xs">{tag != null && String(tag) !== '' ? String(tag) : '—'}</span>
-    },
+    source: String(inboundTag ?? ''), protocol: String(protocol ?? '').toUpperCase(),
+    destination: rule.outboundTag ?? '', balancer: rule.balancerTag,
+    domain: routingRuleDomainSummary(rule), port: routingRulePortLabel(rule),
   }
-}
-
-function DomainCell({ rule }: { rule: RoutingRule }) {
-  const summary = routingRuleDomainSummary(rule)
-  return <span className="line-clamp-2 max-w-56 min-w-0 text-xs" title={summary || undefined}>{summary || '—'}</span>
-}
-
-function matchColumns(t: Text): RuleColumn[] {
-  return [
-    {
-      id: 'domain',
-      header: () => t('coreEditor.routing.domain', { defaultValue: 'Domain / rule' }),
-      cell: ({ row }) => <DomainCell rule={row.original} />,
-    },
-    {
-      id: 'port',
-      header: () => t('coreEditor.routing.port', { defaultValue: 'Port' }),
-      cell: ({ row }) => <span className="text-xs">{routingRulePortLabel(row.original) || '—'}</span>,
-    },
-  ]
 }
 
 function RoutingRulesTable({ editor }: { editor: XrayRoutingEditor }) {
   const { t } = useTranslation()
-  const columns = useMemo(() => [...targetColumns(t), ...matchColumns(t)], [t])
   return (
-    <CoreEditorDataTable
-      columns={columns}
+    <RouteTable conditions describe={describeRule}
       data={editor.rules}
       validationCollection="routing/rules"
       toolbarActions={<SectionAddButton label="coreEditor.routing.addRule" onClick={editor.beginAddRule} />}

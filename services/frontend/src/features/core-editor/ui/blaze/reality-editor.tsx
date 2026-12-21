@@ -1,19 +1,11 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from 'react'
+import type { Dispatch, SetStateAction } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 import { Checkbox } from '@/shared/ui/checkbox'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
-import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
 import { RealityPrivateKeyField, RealityShortIdField } from '@/entities/core-config'
-import type { BlazeInboundChange } from '../../lib/blaze-document-draft'
-import {
-  initialNativeRealityDraft, nativeRealityRequest, validNativeRealityDraft,
-} from './native-reality-fields'
-
+import type { NativeRealityDraft as RealityDraft } from '../../model/blaze/native-reality-fields'
 import type { RealityListener } from '../../model/blaze/runtime-snapshots'
-
-type RealityDraft = ReturnType<typeof initialNativeRealityDraft>
 
 function NewRealityCredentials({ draft, setDraft, saving, tr }: {
   draft: RealityDraft
@@ -57,70 +49,22 @@ function NewRealityCredentials({ draft, setDraft, saving, tr }: {
       </>
 }
 
-/** Native REALITY/VLESS uses the editor’s existing X25519/short-ID generators.
- * Existing private keys and destinations are never returned or overwritten. */
-export function BlazeCoreRealityDialog({ item, onClose, onStage, onDirtyChange }: {
-  item: RealityListener | 'new'
-  onClose: () => void
-  onStage: (change: BlazeInboundChange) => Promise<boolean>
-  onDirtyChange: (dirty: boolean) => void
+export function RealityFields({ item, draft, setDraft, saving }: {
+  item?: RealityListener
+  draft: RealityDraft
+  setDraft: Dispatch<SetStateAction<RealityDraft>>
+  saving: boolean
 }) {
   const { t } = useTranslation()
-  const tr = (key: string) => t(`coreEditor.blaze.${key}`)
-  const [baseline] = useState(() => initialNativeRealityDraft(item))
-  const [draft, setDraft] = useState(baseline)
-  const [saving, setSaving] = useState(false)
-  const isNew = item === 'new'
-  const dirty = JSON.stringify(draft) !== JSON.stringify(baseline)
-  useEffect(() => { onDirtyChange(dirty) }, [dirty, onDirtyChange])
-  useEffect(() => () => { onDirtyChange(false) }, [onDirtyChange])
-  const canSave = !saving && validNativeRealityDraft(draft, isNew) && (isNew || dirty)
-
-  async function save() {
-    if (!canSave) return
-    setSaving(true)
-    try {
-      const change: BlazeInboundChange = isNew
-        ? { operation: 'reality_create', ...nativeRealityRequest(draft, true) }
-        : { operation: 'reality_update', name: item.name, ...nativeRealityRequest(draft, false) }
-      if (await onStage(change)) {
-        toast.success(tr('draftStaged'))
-        onClose()
-      }
-    } finally { setSaving(false) }
-  }
-
-  return <CoreEditorFormDialog isDialogOpen onOpenChange={open => { if (!open && !saving) onClose() }}
-    title={tr(isNew ? 'realityNewTitle' : 'realityEditTitle')}
-    description={tr('realityDescription')} showDescription size="lg" inlinePersistValidation={false}
-    initialData={baseline} getCurrentData={() => draft}
-    footerExtra={<Button type="button" disabled={!canSave} onClick={() => void save()}>
-      {tr('draftStage')}
-    </Button>}>
-    <div className="space-y-4">
-      <label className="block space-y-1.5 text-sm"><span>{tr('wgName')}</span>
-        <Input aria-label={tr('wgName')} value={draft.name} disabled={!isNew || saving} maxLength={128}
-          onChange={event => setDraft(value => ({ ...value, name: event.target.value }))} placeholder="edge-reality" />
-      </label>
-      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_120px]">
-        <label className="block space-y-1.5 text-sm"><span>{tr('realityBind')}</span>
-          <Input aria-label={tr('realityBind')} dir="ltr" value={draft.bindHost} disabled={saving}
-            onChange={event => setDraft(value => ({ ...value, bindHost: event.target.value }))} />
-        </label>
-        <label className="block space-y-1.5 text-sm"><span>{tr('realityPort')}</span>
-          <Input aria-label={tr('realityPort')} inputMode="numeric" value={draft.port} disabled={saving}
-            onChange={event => setDraft(value => ({ ...value, port: event.target.value }))} />
-        </label>
-      </div>
-      {(isNew || item.target_count === 1) && <label className="flex items-center gap-2 text-sm">
-        <Checkbox checked={draft.managed} disabled={saving || (!isNew && baseline.managed)}
-          onCheckedChange={value => setDraft(old => ({ ...old, managed: value === true }))} />
-        {tr('realityManaged')}
-      </label>}
-      {!isNew && draft.managed && !baseline.managed && <p role="status" className="text-sm text-destructive">{tr('realityReplaceUuid')}</p>}
-      {isNew ? <NewRealityCredentials draft={draft} setDraft={setDraft} saving={saving} tr={tr} /> : <p className="rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground">{tr('realityProtected')}</p>}
-      {!validNativeRealityDraft(draft, isNew) && <p role="status" className="text-xs text-muted-foreground">{tr('realityValidation')}</p>}
-      <p className="text-xs text-muted-foreground">{tr('wgNotApplied')}</p>
-    </div>
-  </CoreEditorFormDialog>
+  const tr = (key: string) => t('coreEditor.blaze.' + key)
+  return <>
+    {(!item || item.target_count === 1) && <label className="flex items-center gap-2 text-sm">
+      <Checkbox checked={draft.managed} disabled={saving || !!item?.managed_users}
+        onCheckedChange={value => setDraft(old => ({ ...old, managed: value === true }))} />
+      {tr('realityManaged')}
+    </label>}
+    {item && draft.managed && !item.managed_users && <p role="status" className="text-sm text-destructive">{tr('realityReplaceUuid')}</p>}
+    {item ? <p className="text-xs text-muted-foreground">{tr('realityProtected')}</p>
+      : <NewRealityCredentials draft={draft} setDraft={setDraft} saving={saving} tr={tr} />}
+  </>
 }

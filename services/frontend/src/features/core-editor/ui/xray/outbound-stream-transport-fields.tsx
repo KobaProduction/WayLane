@@ -179,7 +179,7 @@ export function OutboundTransportFields(parts: StreamParts) {
 }
 
 export function StreamSocketOptions({ props, model }: StreamParts) {
-  const { t, dialerProxyTagOptions } = props
+  const { t } = props
   const { sockoptValue, patchStreamSettings } = model
   return <>
           <Separator className="sm:col-span-2" />
@@ -197,7 +197,6 @@ export function StreamSocketOptions({ props, model }: StreamParts) {
                 })
               }
               t={t}
-              dialerProxyTags={dialerProxyTagOptions}
             />
           </div>
   </>

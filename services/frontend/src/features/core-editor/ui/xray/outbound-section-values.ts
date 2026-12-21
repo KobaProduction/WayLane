@@ -8,10 +8,12 @@ import { outboundSettingToString } from '../../lib/xray-parity-value'
 import { createDefaultOutbound, type getOutboundFormCapabilities, type Outbound, type StreamSettings } from '@waylane/xray-config-kit'
 import { outboundMuxForProtocolSwitch, outboundStreamSettingsForProtocolSwitch } from '../../lib/outbound-stream-dynamic'
 
-export const proxyProtocols = ['vless', 'vmess', 'trojan', 'shadowsocks', 'socks', 'http', 'wireguard', 'hysteria', 'masque', 'loopback'] as const
+import { switchableProtocol, type SwitchableProtocol } from '../../lib/numeric-endpoints'
+
 
 export const K_TAG = 'tag'
 export const K_SEND = 'sendThrough'
+
 export const K_PROTO = 'protocolUi'
 export const ST_PREFIX = 'st_'
 
@@ -258,14 +260,6 @@ export function patchOutboundWithSettingsMerge(ob: Outbound, patchOutbound: (nex
   patchOutbound({ ...(ob as object), settings: normalizeSettingsFromEditor(ob.protocol, merged) } as Outbound)
 }
 
-type SwitchableProtocol = 'freedom' | 'blackhole' | 'dns' | (typeof proxyProtocols)[number]
-
-function switchableProtocol(value: string): SwitchableProtocol {
-  if (value === 'direct') return 'freedom'
-  if (value === 'block') return 'blackhole'
-  return value as SwitchableProtocol
-}
-
 function envelopeForProtocol(ob: Outbound, protocol: SwitchableProtocol) {
   const storedStream = getOutboundStreamSettingsRecord(ob) ?? undefined
   if (OUTBOUND_NO_GENERIC_STREAM_UI.has(protocol)) return { streamSettings: simpleOutboundStreamSettingsForProtocolSwitch(ob) }
@@ -284,15 +278,6 @@ export function switchOutboundProtocol(ob: Outbound, value: string): Outbound {
     ...envelopeForProtocol(ob, protocol),
   })
   return stripSparseOutboundEnvelope(created as Record<string, unknown>) as Outbound
-}
-
-const networkLabels: Readonly<Record<string, string>> = {
-  tcp: 'TCP', kcp: 'mKCP', ws: 'WebSocket (ws)', h2: 'HTTP/2 (h2)', grpc: 'gRPC',
-  xhttp: 'XHTTP', splithttp: 'SplitHTTP', xdrive: 'XDrive', masque: 'MASQUE', raw: 'RAW (TCP)',
-}
-
-export function outboundStreamNetworkSelectLabel(net: string) {
-  return Object.prototype.hasOwnProperty.call(networkLabels, net) ? networkLabels[net] : net
 }
 
 /** Radix Select requires `value` to match an item; omit/blank/unknown stream `security` must map to `none`. */

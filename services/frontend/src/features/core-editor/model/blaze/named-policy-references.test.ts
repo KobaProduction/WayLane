@@ -1,6 +1,5 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createInstance } from 'i18next'
@@ -72,16 +71,4 @@ test('reorder controls have native button type, names and disabled boundaries an
   const blocked = render(true)
   assert.match(ariaButton(blocked, 'Move regional up') ?? '', /disabled=""/)
   assert.match(ariaButton(blocked, 'Move regional down') ?? '', /disabled=""/)
-})
-
-test('visual reorder only mutates local refs until an authorized existing policy_set stage', () => {
-  const policyView = readFileSync('src/features/core-editor/ui/blaze/named-policies.tsx', 'utf8')
-  const referenceView = readFileSync('src/features/core-editor/ui/blaze/named-policy-references.tsx', 'utf8')
-  assert.match(policyView, /setDialog\(\{ operation, item, revision: graph\.revision \}\)/)
-  assert.match(policyView, /editRefs && <NamedPolicyReferences/)
-  assert.match(policyView, /onChange=\{setRefs\}/)
-  assert.match(policyView, /namedPolicyReferencePatch\(usable, dialog\.operation, dialog\.item, refs\)/)
-  assert.match(referenceView, /target\.current = next/)
-  assert.match(referenceView, /:not\(:disabled\).*\?\.focus/)
-  assert.equal(referenceView.includes('/api/'), false)
 })

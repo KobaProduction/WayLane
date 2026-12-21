@@ -1,5 +1,5 @@
 /** Native REALITY/VLESS typed fields; unexported protected material is never rehydrated. */
-import type { RealityListener } from '../../model/blaze/runtime-snapshots'
+import type { RealityListener } from './runtime-snapshots'
 
 export type NativeRealityDraft = {
   name: string

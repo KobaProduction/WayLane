@@ -153,6 +153,20 @@ test('REALITY changes share the draft and are removed with their listener', () =
   assert.deepEqual(stageBlazeEntry(draft, removal).entries, [removal])
 })
 
+test('Switching REALITY to XHTTP discards only obsolete target edits from the preview request', () => {
+  const update = { operation: 'reality_targets_update' as const, name: 'edge', targets: [{ target_index: 0 }] }
+  const other = { ...update, name: 'second' }
+  const draft = stageBlazeEntry(stageBlazeEntry(EMPTY_BLAZE_DOCUMENT_CHANGES, update), other)
+  const change = {
+    operation: 'inbound_switch' as const, name: 'edge', previous: 'reality' as const,
+    target: { operation: 'xhttp_create' as const, name: 'edge', bind_host: '127.0.0.1', port: 18443, path: '/up' },
+  }
+  const payload = blazeEditorDocumentPayload(3, null, stageBlazeInbound(draft, change))
+  assert.deepEqual(payload.entry_changes, [other])
+  assert.deepEqual(payload.inbound_changes, [change])
+  assert.deepEqual(draft.entries, [update, other])
+})
+
 test('JSON edits are replayed between form edits with one revision and one set of preset changes', () => {
   const inbound = { operation: 'local_proxy_update' as const, name: 'edge', port: 31201 }
   const before = stageBlazeInbound(EMPTY_BLAZE_DOCUMENT_CHANGES, inbound)

@@ -20,7 +20,7 @@ export type NativeWgDraft = {
   amnezia: Record<NativeAwgField, string>
 }
 
-const obfs = (values?: NativeAwg | null): Record<NativeAwgField, string> => ({
+export const initialObfuscation = (values?: NativeAwg | null): Record<NativeAwgField, string> => ({
   s1: String(values?.s1 ?? NATIVE_AWG_31.s1), s2: String(values?.s2 ?? NATIVE_AWG_31.s2),
   h1: String(values?.h1 ?? NATIVE_AWG_31.h1), h2: String(values?.h2 ?? NATIVE_AWG_31.h2),
   h3: String(values?.h3 ?? NATIVE_AWG_31.h3), h4: String(values?.h4 ?? NATIVE_AWG_31.h4),
@@ -30,12 +30,12 @@ export function initialNativeWgDraft(item: WireGuardListener | 'new', awg = fals
   if (item === 'new') return {
     name: '', bindHost: '0.0.0.0', port: '51820', mtu: '1408', tunnelAddress: '10.77.0.1/24',
     privateKey: '', peerPublicKey: '', peerAllowedIp: '10.77.0.2/32', peerPresharedKey: '', awg,
-    amnezia: obfs(),
+    amnezia: initialObfuscation(),
   }
   return {
     name: item.name, bindHost: item.bind_host, port: String(item.port), mtu: String(item.mtu),
     tunnelAddress: '', privateKey: '', peerPublicKey: '', peerAllowedIp: '', peerPresharedKey: '',
-    awg: !!item.amnezia, amnezia: obfs(item.amnezia),
+    awg: !!item.amnezia, amnezia: initialObfuscation(item.amnezia),
   }
 }
 

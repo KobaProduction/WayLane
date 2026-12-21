@@ -29,8 +29,8 @@ function proxyRow(entry: ProxyEntry, text: InboundLabels): NativeInboundRow {
 function xhttpRow(entry: XhttpListener, text: InboundLabels): NativeInboundRow {
   const encryption = entry.has_private_decryption ? text('inboundEncrypted', 'Защищённое шифрование') : text('inboundNoDecryption', 'Decryption: none')
   return {
-    name: entry.name, protocol: 'VLESS / XHTTP', address: `${entry.bind_host}:${entry.port}`,
-    detail: `${entry.path} · ${encryption}`, kind: 'xhttp', editable: true,
+    name: entry.name, protocol: 'VLESS', address: `${entry.bind_host}:${entry.port}`,
+    detail: `XHTTP · ${entry.path} · ${encryption}`, kind: 'xhttp', editable: true,
   }
 }
 
@@ -44,8 +44,8 @@ function targetCountLabel(text: InboundLabels, count: number) {
 
 function realityRow(entry: RealityListener, text: InboundLabels): NativeInboundRow {
   return {
-    name: entry.name, protocol: 'REALITY / VLESS', address: `${entry.bind_host}:${entry.port}`,
-    detail: `${targetCountLabel(text, entry.target_count)} · ${privateKeyLabel(text, entry.has_private_key)}`,
+    name: entry.name, protocol: 'VLESS', address: `${entry.bind_host}:${entry.port}`,
+    detail: `TCP · REALITY · ${targetCountLabel(text, entry.target_count)} · ${privateKeyLabel(text, entry.has_private_key)}`,
     kind: 'reality', editable: true,
   }
 }

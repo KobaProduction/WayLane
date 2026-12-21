@@ -80,9 +80,18 @@ def test_egress_graph_keeps_real_order_of_wireguard_and_reality_hops():
     }]
     for secret in (wg["private_key"], wg["peer_public_key"], reality["public_key"], reality["user_id"]):
         assert secret not in str(overview)
+
+
+def test_egress_projection_exposes_only_validated_amnezia_settings():
     awg = create_native_egress_group([], name="obfuscated", path_name="awg-edge",
                                      hops=[wg_hop(awg=True)])
-    assert awg[0]["client_chains"][0]["chain"][0]["protocol"]["amnezia"]["version"] == "3.1"
+    protocol = awg[0]["client_chains"][0]["chain"][0]["protocol"]
+    assert protocol["amnezia"]["version"] == "3.1"
+    path = public_native_routes(awg)["groups"][0]["paths"][0]
+    assert path["amnezia"] == {"0": protocol["amnezia"]}
+    assert protocol["private_key"] not in str(path)
+    protocol["amnezia"]["unexpected"] = protocol["private_key"]
+    assert "amnezia" not in public_native_routes(awg)["groups"][0]["paths"][0]
 
 
 def test_egress_append_remove_preserves_other_paths_and_selector_default():
@@ -435,6 +444,7 @@ def test_egress_hop_reorder_and_remove_keep_path_identity_and_secret_values():
     assert hops[1]["protocol"]["private_key"] == third["private_key"]
     assert public_native_routes(ordered)["groups"][0]["paths"] == [{
         "member": "edge", "hops": [["reality", "vless"], ["wireguard"], ["wireguard"]],
+        "amnezia": {"2": first["amnezia"]},
     }]
     assert original[0]["client_chains"][0]["chain"][0]["protocol"]["type"] == "wireguard"
     shortened = remove_native_egress_hop(ordered, group_name="vpn-egress", path_name="edge", hop_index=0)

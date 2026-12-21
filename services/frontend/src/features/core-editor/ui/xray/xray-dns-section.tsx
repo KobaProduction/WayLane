@@ -3,7 +3,7 @@ import { AlertDialog, AlertDialogAction,AlertDialogContent, AlertDialogDescripti
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Label } from '@/shared/ui/label'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
+import { CoreEditorSelect } from '../shared/core-editor-select'
 import { Switch } from '@/shared/ui/switch'
 import { CoreEditorDataTable } from '../shared/core-editor-data-table'
 import { DnsHostDialog, DnsServerDialog } from './xray-dns-dialogs'
@@ -115,29 +115,10 @@ function DnsGlobalOptions({ editor }: DnsPart) {
       </CardHeader>
       <CardContent className="grid gap-5 sm:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-2 sm:col-span-2">
-          <Label className="text-xs font-medium">{t('coreEditor.dns.queryStrategy', { defaultValue: 'Query Strategy' })}</Label>
-          <Select
-            value={queryStrategyValue}
-            onValueChange={v => {
-              if (v === '__inherit') {
-                patchDns({ queryStrategy: undefined })
-                return
-              }
-              patchDns({ queryStrategy: v as QueryStrategy })
-            }}
-          >
-            <SelectTrigger className="h-10" dir="ltr">
-              <SelectValue placeholder={t('coreEditor.dns.queryStrategyPlaceholder', { defaultValue: 'Default (UseIP)' })} />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__inherit">{t('coreEditor.dns.queryStrategyDefault', { defaultValue: 'Default (UseIP)' })}</SelectItem>
-              {QUERY_STRATEGY_OPTIONS.map(opt => (
-                <SelectItem key={opt} value={opt}>
-                  {opt}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <CoreEditorSelect label={t('coreEditor.dns.queryStrategy')} value={queryStrategyValue}
+            options={[{ value: '__inherit' as const, label: t('coreEditor.dns.queryStrategyDefault') },
+              ...QUERY_STRATEGY_OPTIONS.map(value => ({ value, label: value }))]}
+            onValueChange={value => patchDns({ queryStrategy: value === '__inherit' ? undefined : value })} />
           <p className="text-muted-foreground text-xs">
             {t('coreEditor.dns.queryStrategyHint', {
               defaultValue: 'Overall strategy to resolve domain names.',

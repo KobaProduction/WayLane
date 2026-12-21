@@ -8,7 +8,8 @@ export function validationSection(path: string): ValidationSection {
   const root = path.split('/')[1]
   switch (root) {
     case 'inbounds': return 'inbounds'
-    case 'outbounds': return 'outbounds'
+    case 'outbounds': return /^\/outbounds\/\d+\/(?:proxySettings|streamSettings\/sockopt\/dialerProxy)(?:\/|$)/.test(path) ? 'chains' : 'outbounds'
+    case 'chains': return 'chains'
     case 'routing': return path === '/routing/balancers' || path.startsWith('/routing/balancers/') ? 'balancers' : 'routing'
     case 'dns': return 'dns'
     case 'api': return 'api'

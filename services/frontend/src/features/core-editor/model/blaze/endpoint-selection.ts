@@ -1,9 +1,16 @@
+import { endpointProtocols, streamProtocols, type StreamProtocol } from '../endpoint-catalog'
+export { streamProtocols, type StreamProtocol }
+
+export function securityChoices(protocol: StreamProtocol, none: string, reality = true) {
+  const values = [{ value: protocol, label: none }, { value: `tls-${protocol}` as const, label: 'TLS' }]
+  return protocol === 'vless' && reality ? [...values, { value: 'reality' as const, label: 'REALITY' }] : values
+}
+
 export const endpointLabels = {
-  'tls-anytls': 'AnyTLS / TLS', 'tls-naiveproxy': 'NaiveProxy / TLS', snell: 'Snell',
-  'ws-vless': 'VLESS / WebSocket', 'ws-vmess': 'VMess / WebSocket', 'ws-trojan': 'Trojan / WebSocket',
-  'xhttp-vless': 'VLESS / XHTTP', 'shadowtls-vless': 'VLESS / ShadowTLS', 'shadowtls-trojan': 'Trojan / ShadowTLS',
-  'tls-vless': 'VLESS / TLS', 'tls-vmess': 'VMess / TLS', 'tls-trojan': 'Trojan / TLS',
-  tuic: 'TUIC', shadowsocks: 'Shadowsocks', http: 'HTTP', vmess: 'VMess', vless: 'VLESS',
-  trojan: 'Trojan', socks: 'SOCKS5', hysteria2: 'Hysteria2',
+  ...endpointProtocols,
+  'ws-vless': streamProtocols.vless + ' / WebSocket', 'ws-vmess': streamProtocols.vmess + ' / WebSocket',
+  'ws-trojan': streamProtocols.trojan + ' / WebSocket', 'xhttp-vless': streamProtocols.vless + ' / XHTTP',
+  'shadowtls-vless': streamProtocols.vless + ' / ShadowTLS', 'shadowtls-trojan': streamProtocols.trojan + ' / ShadowTLS',
+  'tls-vless': streamProtocols.vless + ' / TLS', 'tls-vmess': streamProtocols.vmess + ' / TLS', 'tls-trojan': streamProtocols.trojan + ' / TLS',
 }
 export type EndpointSelection = { kind: keyof typeof endpointLabels; name?: string; address?: string }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  presetAttachInput, presetPlacementFields, presetTlsTargets, previewMatchesBinding,
+  presetAttachInput, presetPlacementFields, presetTlsTargets, stagePreviewedBinding,
   type NativePresetAttachPreview, type NativePresetWorkspace, type PresetCandidate,
 } from './blaze-preset-workspace'
 
@@ -32,17 +32,25 @@ test('library blocks are filtered by canonical slot, placement, engine and shape
   assert.equal(presetTlsTargets(workspace, '').tlsTargetSlot?.pointer, '/0/tls')
 })
 
-test('attach input and receipt match the exact revision and target, with no appendix pointer', () => {
+test('only an authorized matching preview can stage the attachment', async () => {
   const input = presetAttachInput(tlsPair, true, 'merge', '  /0/tls ')
   const preview: NativePresetAttachPreview = {
     config_id: 'sample-config', core_revision: 12, block_id: tlsPair.id, block_revision: tlsPair.revision,
     block_name: 'Certificate pair', kind: 'tls-pair', added_entries: [], insertion_mode: 'merge',
     target_pointer: '/0/tls', runtime_state: 'not_queued', requires_manual_node_apply: true,
   }
-  assert.equal(previewMatchesBinding(preview, 12, input), true)
-  assert.equal(previewMatchesBinding(preview, 13, input), false)
-  assert.equal(previewMatchesBinding({ ...preview, target_pointer: '/0/other' }, 12, input), false)
-  assert.equal(previewMatchesBinding({ ...preview, block_revision: 99 }, 12, input), false)
+  const receipt = { ...preview, pin: true }
+  const doc = { configId: 'sample-config', revision: 12, canEdit: true }
+  const calls: unknown[] = []
+  const stage = async (value: unknown) => { calls.push(value); return true }
+  for (const invalid of [null, { ...receipt, core_revision: 13 }, { ...receipt, target_pointer: '/0/other' },
+    { ...receipt, block_revision: 99 }, { ...receipt, config_id: 'other' }, { ...receipt, pin: false }]) {
+    assert.equal(await stagePreviewedBinding(doc, invalid, input, stage), false)
+  }
+  assert.equal(await stagePreviewedBinding({ ...doc, canEdit: false }, receipt, input, stage), false)
+  assert.deepEqual(calls, [])
+  assert.equal(await stagePreviewedBinding(doc, receipt, input, stage), true)
+  assert.deepEqual(calls, [input])
   assert.deepEqual(presetAttachInput(candidate, false, 'append', '/0/tls'), {
     operation: 'preset_binding_attach', block_id: candidate.id, expected_block_revision: 3, pin: false, insertion_mode: 'append',
   })

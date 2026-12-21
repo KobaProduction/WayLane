@@ -269,6 +269,23 @@ def _edit_protocol(entry: dict, change: dict, wrapper: str, base: str, outbound:
     _update_credentials(protocol, change, base, outbound)
 
 
+def rewrap_tcp_endpoint(original: dict, target: dict, validate_certificate: Callable[[str, str], object]) -> list[dict]:
+    """Preserve the original protocol options and credentials when changing TLS only."""
+    listener = deepcopy(original)
+    inner = listener["protocol"]
+    if inner["type"] == "tls":
+        listener["protocol"] = inner["default_target"]["protocol"]
+    tls = target["protocol"].startswith("tls-")
+    result = [listener]
+    if tls:
+        _add_certificate_pair(result, listener, target, tls=True, validate_certificate=validate_certificate)
+    elif target.get("certificate") or target.get("private_key"):
+        raise ValueError("Unexpected certificate for unencrypted endpoint")
+    wrapper, _, base = target["protocol"].rpartition("-")
+    _edit_protocol(listener, target, wrapper, base, False, tls=tls)
+    return result
+
+
 def edit_endpoint(entries: list[dict], change: dict, *, validate_certificate: Callable[[str, str], object]) -> list[dict]:
     result = deepcopy(entries)
     outbound = change["direction"] == "outbound"

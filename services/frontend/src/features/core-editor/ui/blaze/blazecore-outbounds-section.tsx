@@ -1,12 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
 import { useRoutingGraph } from '../../model/use-routing-graph'
+import { canInsertInto, groupControls, egressLabels, egressRows, singleTunnel, isProfiledDirect, type EgressSection } from '../../lib/egress-sections'
 import { NamedPaths } from './named-paths'
 import { RenameObjectDialog } from './rename-object-dialog'
 import { EndpointDialog } from './endpoint-dialog'
-import { endpointLabels, type EndpointSelection } from '../../model/blaze/endpoint-selection'
-import type { BlazeEntryChange } from '../../lib/blaze-document-draft'
+import { outboundProtocols } from '../../model/blaze/outbound-protocol'
+import type { EndpointSelection } from '../../model/blaze/endpoint-selection'
+import type { BlazeEntryChange, EntryRemoval } from '../../lib/blaze-document-draft'
 import { useEffect, useMemo, useState } from 'react'
-import type { ColumnDef } from '@tanstack/react-table'
 import { Eye, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { useTranslation } from 'react-i18next'
@@ -16,9 +17,8 @@ import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/shared/ui/alert-dialog'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
-import { Badge } from '@/shared/ui/badge'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu'
-import { CoreEditorDataTable } from '../shared/core-editor-data-table'
+import { EndpointTable } from '../shared/endpoint-table'
+import type { ProtocolAction } from '../../model/endpoint-catalog'
 import { BlazeCoreEgressPaths } from './blazecore-egress-paths'
 import { BlazeCoreAntiDpiSection } from './blazecore-anti-dpi-section'
 import type { NativeAntiDpiOverview } from '../../model/blaze/runtime-snapshots'
@@ -41,7 +41,6 @@ type CreateState = {
   pathName?: string
   insertPosition?: number
   protocol: NativeEgressProtocol
-  awg?: boolean
 }
 type PathToRemove = { groupName: string; pathName: string }
 type HopTopologyAction =
@@ -49,6 +48,7 @@ type HopTopologyAction =
   | { kind: 'remove'; groupName: string; pathName: string; hopIndex: number }
 
 type OutboundProps = {
+  tab: EgressSection
   configId: string
   sourceRevision: number
   canEdit: boolean
@@ -57,7 +57,7 @@ type OutboundProps = {
   draftGraph: NativeRoutingGraph | null
   draftAntiDpi: NativeAntiDpiOverview | null
   onStageAntiDpi: (change: BlazeAntiDpiChange) => Promise<boolean>
-  onBulkRemove: (kind: 'listener' | 'group', names: string[]) => void
+  onBulkRemove: (removals: EntryRemoval[]) => void
   onStageEndpoint: (change: BlazeEntryChange) => Promise<boolean>
   onStageEntryRemove: (change: BlazeNativeEntryChange) => Promise<boolean>
   onStageEgress: (change: BlazeEgressChange) => Promise<boolean>
@@ -68,8 +68,6 @@ type OutboundProps = {
                       field: 'wg.private_key' | 'reality.public_key') => void
   onDirtyChange: (dirty: boolean) => void
 }
-type Translate = (key: string, values?: Record<string, number | string>) => string
-
 function useNativeOutboundGraph({ configId, sourceRevision, draftGraph, stagedGroupPolicies }: OutboundProps) {
   const { savedGraph, loading, error, refresh: refreshGraph } = useRoutingGraph(configId, sourceRevision)
   const endpoint = `/api/core-configurations/blazecore/${configId}/egress-capabilities`
@@ -96,6 +94,7 @@ function useOutboundModals() {
   const [hopAction, setHopAction] = useState<HopTopologyAction | null>(null)
   const [hopEdit, setHopEdit] = useState<NativeHopSelection | null>(null)
   const [hopDirty, setHopDirty] = useState(false)
+  const [direct, setDirect] = useState<{ name?: string } | null>(null)
   const [antiDpiDirty, setAntiDpiDirty] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   const [renaming, setRenaming] = useState<string>()
@@ -103,7 +102,7 @@ function useOutboundModals() {
   const [pending, setPending] = useState(false)
   const [confirm, setConfirm] = useState(false)
   return { creating, setCreating, formDirty, setFormDirty, removePath, setRemovePath, removeGroup, setRemoveGroup,
-    hopAction, setHopAction, hopEdit, setHopEdit, hopDirty, setHopDirty, antiDpiDirty, setAntiDpiDirty,
+    hopAction, setHopAction, hopEdit, setHopEdit, hopDirty, setHopDirty, direct, setDirect, antiDpiDirty, setAntiDpiDirty,
     selected, setSelected, renaming, setRenaming, endpoint, setEndpoint, pending, setPending, confirm, setConfirm }
 }
 
@@ -151,20 +150,11 @@ function outboundPolicyIsValid({ strategy, editing, defaultMember }: OutboundPol
     validProbe
 }
 
-function useOutboundTableProjection(state: ReturnType<typeof useNativeOutboundGraph>, tr: Translate, t: unknown) {
+function useOutboundUsage(state: ReturnType<typeof useNativeOutboundGraph>) {
   const { graph } = state
   const usage = useMemo(() => new Map((graph?.groups ?? []).map(group => [group.name,
     graph?.inbounds.filter(item => item.group_name === group.name).length ?? 0])), [graph])
-  const columns = useMemo((): ColumnDef<NativeGroup, unknown>[] => [
-    { accessorKey: 'name', header: tr('outboundName'), cell: ({ row }) => <span className="break-all font-medium">{row.original.name}</span> },
-    { accessorKey: 'strategy', header: tr('outboundStrategy'), cell: ({ row }) => <span className="break-words text-xs">{row.original.strategy}</span> },
-    { id: 'protocols', header: tr('outboundProtocols'), cell: ({ row }) => <div className="flex min-w-0 flex-wrap gap-1">
-      {row.original.protocols.length ? row.original.protocols.map(p => <Badge key={p} variant="outline">{p.toUpperCase()}</Badge>)
-        : <span className="text-xs text-muted-foreground">{tr('outboundNativeChain')}</span>}
-    </div> },
-    { id: 'used', header: tr('outboundUsed'), cell: ({ row }) => String(usage.get(row.original.name) ?? 0) },
-  ], [usage, t])
-  return { usage, columns }
+  return usage
 }
 
 function useOutboundSummary(graph: NativeRoutingGraph | null, modal: ReturnType<typeof useOutboundModals>, policy: OutboundPolicy, onDirtyChange: OutboundProps['onDirtyChange']) {
@@ -187,11 +177,11 @@ function useOutboundState(props: OutboundProps) {
   const modal = useOutboundModals()
   const policy = useOutboundPolicy()
   const summary = useOutboundSummary(graphState.graph, modal, policy, onDirtyChange)
-  const table = useOutboundTableProjection(graphState, tr, t)
+  const usage = useOutboundUsage(graphState)
   const probe = outboundProbe(policy)
   const validPolicy = outboundPolicyIsValid(policy, probe.validProbe)
   const canSave = canStage && !modal.pending && !!policy.editing && graphState.graph?.revision === props.sourceRevision && summary.policyDirty && validPolicy
-  return { ...props, ...graphState, ...modal, ...policy, ...summary, ...table, ...probe, canSave, tr, cancelLabel: t('cancel'), directEdit, canStage }
+  return { ...props, ...graphState, ...modal, ...policy, ...summary, usage, ...probe, canSave, tr, cancelLabel: t('cancel'), directEdit, canStage }
 }
 
 type OutboundState = ReturnType<typeof useOutboundState>
@@ -210,42 +200,43 @@ function openPolicyEditor(state: OutboundState, item: NativeGroup) {
   setEditing(item)
 }
 
-function outboundInsert(state: OutboundState, pathName: string, position: number, protocol: NativeEgressProtocol, awg: boolean) {
+function outboundInsert(state: OutboundState, pathName: string, position: number) {
   const { selectedGroup, canStage, capabilities, pending, creating, editing, removePath, hopAction, hopEdit,
   graph, sourceRevision, setCreating } = state
-  if (!selectedGroup || !canStage || !capabilities || pending || creating || editing || removePath || hopAction || hopEdit ||
-    graph?.revision !== sourceRevision || !selectedGroup.editable_policy ||
-    !capabilities.protocols.includes(protocol)) return
+  const protocol = capabilities?.protocols[0]
+  if (!selectedGroup || !canStage || !capabilities || !protocol || pending || creating || editing || removePath || hopAction || hopEdit ||
+    graph?.revision !== sourceRevision || !selectedGroup.editable_policy) return
   const path = selectedGroup.paths.find(item => item.member === pathName)
-  if (!path || path.hops.length >= capabilities.max_hops || position < 0 || position > path.hops.length) return
-  setCreating({ groupName: selectedGroup.name, pathName, insertPosition: position, protocol, awg })
+  if (!path || !canInsertInto(path, capabilities.max_hops) || position < 0 || position > path.hops.length) return
+  setCreating({ groupName: selectedGroup.name, pathName, insertPosition: position, protocol })
 }
 
 function outboundOpenActions(state: OutboundState) {
   const { canStage, capabilities, editing, pending, setCreating, selectedGroup, creating, removePath,
     hopEdit, graph, sourceRevision, setHopEdit } = state
-  function beginCreate(protocol: NativeEgressProtocol, awg = false, groupName?: string) {
+  function beginCreate(protocol: NativeEgressProtocol, groupName?: string) {
     if (!canStage || !capabilities?.protocols.includes(protocol) || editing || pending) return
-    setCreating({ protocol, awg, groupName })
+    setCreating({ protocol, groupName })
   }
-  const beginInsert = (pathName: string, position: number, protocol: NativeEgressProtocol, awg = false) =>
-    outboundInsert(state, pathName, position, protocol, awg)
+  const beginInsert = (pathName: string, position: number) => outboundInsert(state, pathName, position)
   function editHop(pathName: string, hopIndex: number, protocol: NativeEgressProtocol) {
     if (!selectedGroup || !canStage || pending || creating || editing || removePath ||
       hopEdit || graph?.revision !== sourceRevision || !selectedGroup.editable_policy) return
-    setHopEdit({ groupName: selectedGroup.name, pathName, hopIndex, protocol })
+    const path = selectedGroup.paths.find(item => item.member === pathName)
+    if (path?.hops[hopIndex]?.[0] !== protocol) return
+    setHopEdit({ groupName: selectedGroup.name, pathName, hopIndex, protocol, amnezia: path.amnezia?.[hopIndex] })
   }
   return { beginCreate, beginInsert, editHop }
 }
 
 function outboundOrderingActions(state: OutboundState) {
-  const { selectedGroup, directEdit, pending, graph, sourceRevision, hopEdit, setHopAction } = state
+  const { selectedGroup, canStage, pending, graph, sourceRevision, hopEdit, setHopAction } = state
   function reorderHop(pathName: string, fromIndex: number, toIndex: number) {
-    if (!selectedGroup || !directEdit || pending || graph?.revision !== sourceRevision || hopEdit) return
+    if (!selectedGroup?.editable_policy || !canStage || pending || graph?.revision !== sourceRevision || hopEdit) return
     setHopAction({ kind: 'move', groupName: selectedGroup.name, pathName, fromIndex, toIndex })
   }
   function removeHop(pathName: string, hopIndex: number) {
-    if (!selectedGroup || !directEdit || pending || graph?.revision !== sourceRevision || hopEdit) return
+    if (!selectedGroup?.editable_policy || !canStage || pending || graph?.revision !== sourceRevision || hopEdit) return
     setHopAction({ kind: 'remove', groupName: selectedGroup.name, pathName, hopIndex })
   }
   return { reorderHop, removeHop }
@@ -320,54 +311,66 @@ function outboundCommands(state: OutboundState) {
 type OutboundCommands = ReturnType<typeof outboundCommands>
 type Section = { state: OutboundState; commands: OutboundCommands }
 
-function OutboundCreateMenu({ state, commands }: Section) {
-  const { capabilities, setEndpoint, tr } = state
-  const { beginCreate } = commands
-  return <DropdownMenu>
-          <DropdownMenuTrigger asChild><Button type="button" size="sm"><Plus className="me-2 size-4" aria-hidden />{tr('outboundAdd')}</Button></DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="max-h-[min(70vh,32rem)] overflow-y-auto">
-            <DropdownMenuItem disabled={!capabilities?.protocols.includes('wireguard')}
-              onSelect={() => beginCreate('wireguard')}>WireGuard</DropdownMenuItem>
-            <DropdownMenuItem disabled={!capabilities?.protocols.includes('wireguard')}
-              onSelect={() => beginCreate('wireguard', true)}>AmneziaWG</DropdownMenuItem>
-            <DropdownMenuItem disabled={!capabilities?.protocols.includes('reality')}
-              onSelect={() => beginCreate('reality')}>REALITY / VLESS</DropdownMenuItem>
-            {(Object.keys(endpointLabels) as EndpointSelection['kind'][]).map(kind =>
-              <DropdownMenuItem key={kind} onSelect={() => setEndpoint({ kind })}>{endpointLabels[kind]}</DropdownMenuItem>)}
-          </DropdownMenuContent>
-        </DropdownMenu>
+function outboundActions({ state, commands }: Section): ProtocolAction[] {
+  const { capabilities, setEndpoint, setDirect, tr } = state
+  return [
+    ...outboundProtocols.map(kind => ({ value: kind, create: () => setEndpoint({ kind }) })),
+    { value: 'wireguard', label: 'WireGuard / AmneziaWG', disabled: !capabilities?.protocols.includes('wireguard'),
+      create: () => commands.beginCreate('wireguard') },
+    { value: 'anti-dpi', label: tr('antiDpiTitle'), create: () => setDirect({}) },
+  ]
 }
 
-function OutboundGroupTable({ state, commands }: Section) {
-  const { graph, columns, canStage, directEdit, sourceRevision, onBulkRemove, setEndpoint, tr, setRenaming,
+function describeGroup(group: NativeGroup, { usage, tr }: OutboundState) {
+  const direct = isProfiledDirect(group)
+  const protocols = direct ? [tr('antiDpiTitle')] : egressLabels(group)
+  return {
+    name: group.name, protocols: protocols.length ? protocols : [tr('outboundNativeChain')],
+    usage: usage.get(group.name) ?? 0, searchAliases: direct ? undefined : group.strategy,
+  }
+}
+
+function OutboundGroupTable({ state, commands, rows }: Section & { rows: NativeGroup[] }) {
+  const { graph, canStage, directEdit, sourceRevision, onBulkRemove, setEndpoint, tr, setRenaming,
     pending, usage, setSelected, setRemoveGroup, canEdit, capabilities } = state
   const { openGroup } = commands
   if (!graph) return null
+  const editable = canStage && !pending && graph.revision === sourceRevision
+  function blockers(group: NativeGroup) {
+    const refs = dependenciesFor(graph?.dependencies, group.name)
+    if (!refs.length && usage.get(group.name)) return [group.name + ' · ' + tr('nativeGroupRemoveLinked')]
+    return refs.map(ref => group.name + ' → ' + tr(`dependency_${ref.kind}`) + ' · ' + ref.name)
+  }
+  const actions = (group: NativeGroup) => [
+    ...(directEdit && editable ? [{ key: 'rename', label: tr('renameObject'), onSelect: () => setRenaming(group.name) }] : []),
+    { key: 'details', label: tr('outboundDetailsTitle'),
+      icon: <Eye className="size-4 shrink-0" aria-hidden />, onSelect: () => openGroup(group) },
+    ...(editable && (usage.get(group.name) ?? 0) === 0
+      ? [{ key: 'remove-group', label: tr('nativeEntryRemove'),
+          icon: <Trash2 className="size-4 shrink-0" aria-hidden />,
+          onSelect: () => { setSelected(null); setRemoveGroup(group.name) } }]
+      : []),
+  ]
+  if (state.tab !== 'outbounds') return <NamedPaths tab={state.tab} graph={graph}
+    editable={editable} inline={{ rows, open: openGroup, actions, blockers }} onBulkRemove={onBulkRemove}
+    onStage={state.onStageEndpoint} onDirty={state.onDirtyChange} />
   return <>
-    <CoreEditorDataTable columns={columns} data={graph.groups} enableSelection={canStage && graph.revision === sourceRevision}
-        removalBlockers={index => dependenciesFor(graph.dependencies, graph.groups[index].name)
-          .map(ref => graph.groups[index].name + ' → ' + tr(`dependency_${ref.kind}`) + ' · ' + ref.name)}
-        onBulkRemove={indices => onBulkRemove('group', indices.map(index => graph.groups[index].name))}
-        getRowId={group => group.name} getSearchableText={group => `${group.name} ${group.strategy} ${group.protocols.join(' ')}`}
-        onRowClick={group => {
-          if (canStage && group.endpoint) setEndpoint({ kind: group.endpoint, name: group.name })
-          else openGroup(group)
-        }} canEditRow={group => canStage && !!group.endpoint}
-        getRowActions={group => [
-          ...(directEdit && canStage ? [{ key: 'rename', label: tr('renameObject'), onSelect: () => setRenaming(group.name) }] : []),
-          { key: 'details', label: tr('outboundDetailsTitle'),
-            icon: <Eye className="size-4 shrink-0" aria-hidden />,
-            onSelect: () => openGroup(group) },
-          ...(canStage && !pending && graph?.revision === sourceRevision && (usage.get(group.name) ?? 0) === 0
-            ? [{ key: 'remove-group', label: tr('nativeEntryRemove'),
-                icon: <Trash2 className="size-4 shrink-0" aria-hidden />,
-                onSelect: () => { setSelected(null); setRemoveGroup(group.name) } }]
-            : []),
-        ]}
-        emptyLabel={tr('outboundEmpty')}
-        searchPlaceholder={tr('outboundSearch')}
-        toolbarActions={canStage ? <OutboundCreateMenu state={state} commands={commands} /> : undefined}
-      />
+    <EndpointTable direction="outbound" data={rows} describe={group => describeGroup(group, state)}
+      protocols={editable ? outboundActions({ state, commands }) : undefined}
+      enableSelection={editable} removalBlockers={index => blockers(rows[index])}
+      onBulkRemove={indices => onBulkRemove(indices.map(index => ({
+        operation: 'native_entry_remove', kind: 'group', name: rows[index].name,
+      })))}
+      getRowId={group => group.name}
+      onRowClick={group => {
+        const tunnel = singleTunnel(group)
+        if (editable && tunnel) state.setHopEdit(tunnel)
+        else if (editable && isProfiledDirect(group)) state.setDirect({ name: group.name })
+        else if (editable && group.endpoint) setEndpoint({ kind: group.endpoint, name: group.name })
+        else openGroup(group)
+      }} canEditRow={group => editable && (!!group.endpoint || !!singleTunnel(group) || isProfiledDirect(group))}
+      getRowActions={actions}
+    />
       {!capabilities && canEdit && <p role="status" className="text-xs text-muted-foreground">{tr('egressCapabilitiesUnavailable')}</p>}
       {graph.revision !== sourceRevision && <p role="status" className="text-xs text-muted-foreground">{tr('outboundStale')}</p>}
   </>
@@ -378,10 +381,10 @@ function OutboundPathTopology({ state, commands }: Section) {
   const { beginInsert, editHop, reorderHop, removeHop } = commands
   if (!selectedGroup) return null
   const current = graph?.revision === sourceRevision
-  const canEditTopology = canStage && !pending && current && selectedGroup.editable_policy
+  const { edit: canEditTopology, extend } = groupControls(selectedGroup, canStage && !pending && current, capabilities)
   return <BlazeCoreEgressPaths group={selectedGroup}
             supportedProtocols={capabilities?.protocols} maxHops={capabilities?.max_hops ?? 3}
-            onInsertHop={canEditTopology && !!capabilities ? beginInsert : undefined}
+            onInsertHop={extend ? beginInsert : undefined}
             onEditHop={canEditTopology
               ? editHop : undefined}
             onBindPreset={canStage && !pending && !dirty && current
@@ -391,47 +394,58 @@ function OutboundPathTopology({ state, commands }: Section) {
               ? reorderHop : undefined}
             onRemoveHop={canEditTopology
               ? removeHop : undefined}
-            onRemovePath={canEditTopology
+            onRemovePath={canEditTopology && selectedGroup.paths.length > 1
               ? pathName => setRemovePath({ groupName: selectedGroup.name, pathName }) : undefined} />
 }
 
-function OutboundGroupDetails({ state, commands }: Section) {
-  const { selectedGroup, editing, creating, hopEdit, hopAction, removePath, removeGroup, setSelected, tr, usage, canStage, pending,
-    graph, sourceRevision, setRemoveGroup, capabilities, onNavigateRouting } = state
+function OutboundGroupActions({ state, commands }: Section) {
+  const { selectedGroup, setSelected, tr, usage, canStage, pending, graph, sourceRevision, setRemoveGroup, capabilities } = state
   const { editGroupPolicy, beginCreate } = commands
-  return <Dialog open={!!selectedGroup && !editing && !creating && !hopEdit && !hopAction && !removePath && !removeGroup}
-      onOpenChange={open => { if (!open && !editing && !creating && !hopEdit && !hopAction && !removePath) setSelected(null) }}>
+  if (!selectedGroup) return null
+  const { edit, extend, addPath } = groupControls(selectedGroup, canStage, capabilities)
+  const inUse = (usage.get(selectedGroup.name) ?? 0) > 0
+  const disabled = pending || graph?.revision !== sourceRevision
+  return <>
+    <div className="flex flex-wrap gap-2">
+      {edit && <Button variant="outline" size="sm" type="button"
+        disabled={disabled}
+        onClick={() => editGroupPolicy(selectedGroup)}>{tr('egressEditPolicy')}</Button>}
+      {canStage && <Button type="button" size="sm" variant="outline"
+        disabled={disabled || inUse}
+        onClick={() => { setSelected(null); setRemoveGroup(selectedGroup.name) }}>
+        <Trash2 className="me-1.5 size-4" aria-hidden />{tr('nativeEntryRemove')}
+      </Button>}
+      {extend && capabilities && <Button
+        type="button" size="sm" variant="outline"
+        disabled={disabled || !addPath}
+        onClick={() => beginCreate(capabilities.protocols[0], selectedGroup.name)}>
+        <Plus className="me-2 size-4" aria-hidden />{tr('egressAddPath')}
+      </Button>}
+    </div>
+    {inUse && <p className="text-xs text-muted-foreground">
+      {tr('nativeGroupRemoveLinked')}
+    </p>}
+  </>
+}
+
+function OutboundGroupDetails({ state, commands }: Section) {
+  const { selectedGroup, editing, creating, hopEdit, hopAction, removePath, removeGroup, setSelected, tr, usage, onNavigateRouting } = state
+  const detailBlocked = !!(editing || creating || hopEdit || hopAction || removePath || removeGroup)
+  return <Dialog open={!!selectedGroup && !detailBlocked}
+      onOpenChange={open => { if (!open && !detailBlocked) setSelected(null) }}>
       <DialogContent className="flex max-h-[90dvh] w-[calc(100vw-2rem)] max-w-4xl flex-col gap-4 overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="break-all">{selectedGroup?.name ?? tr('outboundDetailsTitle')}</DialogTitle>
           <DialogDescription className="flex flex-wrap items-center gap-2">
-            <span>{selectedGroup?.strategy}</span>
-            <span aria-hidden>·</span>
-            <span>{selectedGroup?.protocols.join(' → ') || tr('outboundNativeChain')}</span>
+            {state.tab === 'balancers' && <span>{selectedGroup?.strategy} · </span>}
+            <span>{selectedGroup && isProfiledDirect(selectedGroup) ? tr('antiDpiTitle')
+              : (selectedGroup && egressLabels(selectedGroup).join(' · ')) || tr('outboundNativeChain')}</span>
             <span aria-hidden>·</span>
             <span>{tr('outboundUsedBy', { count: usage.get(selectedGroup?.name ?? '') ?? 0 })}</span>
           </DialogDescription>
         </DialogHeader>
         {selectedGroup && <>
-          <div className="flex flex-wrap gap-2">
-            {canStage && selectedGroup.editable_policy && <Button variant="outline" size="sm" type="button"
-              disabled={pending || graph?.revision !== sourceRevision}
-              onClick={() => editGroupPolicy(selectedGroup)}>{tr('egressEditPolicy')}</Button>}
-            {canStage && <Button type="button" size="sm" variant="outline"
-              disabled={pending || graph?.revision !== sourceRevision || (usage.get(selectedGroup.name) ?? 0) > 0}
-              onClick={() => { setSelected(null); setRemoveGroup(selectedGroup.name) }}>
-              <Trash2 className="me-1.5 size-4" aria-hidden />{tr('nativeEntryRemove')}
-            </Button>}
-            {canStage && selectedGroup.editable_policy && !!capabilities?.protocols.length && <Button
-              type="button" size="sm" variant="outline"
-              disabled={pending || graph?.revision !== sourceRevision || selectedGroup.paths.length >= capabilities.max_group_paths}
-              onClick={() => beginCreate(capabilities.protocols[0], false, selectedGroup.name)}>
-              <Plus className="me-2 size-4" aria-hidden />{tr('egressAddPath')}
-            </Button>}
-          </div>
-          {(usage.get(selectedGroup.name) ?? 0) > 0 && <p className="text-xs text-muted-foreground">
-            {tr('nativeGroupRemoveLinked')}
-          </p>}
+          <OutboundGroupActions state={state} commands={commands} />
           <OutboundPathTopology state={state} commands={commands} />
         </>}
         <DialogFooter className="flex flex-wrap gap-2">
@@ -450,11 +464,11 @@ function OutboundEntryEditors({ state }: { state: OutboundState }) {
   const { creating, capabilities, setCreating, onStageEgress, setFormDirty, hopEdit, sourceRevision, setHopEdit, setHopDirty } = state
   return <>
     {creating && capabilities && <BlazeCoreEgressEditor
-      key={`${creating.groupName ?? 'new'}:${creating.pathName ?? 'path'}:${creating.insertPosition ?? -1}:${creating.protocol}:${creating.awg ?? false}`}
+      key={`${creating.groupName ?? 'new'}:${creating.pathName ?? 'path'}:${creating.insertPosition ?? -1}:${creating.protocol}`}
       groupName={creating.groupName}
       pathName={creating.pathName} insertPosition={creating.insertPosition}
-      initialProtocol={creating.protocol} initialAmnezia={creating.awg}
-      supportedProtocols={capabilities.protocols}
+      initialProtocol={creating.protocol}
+      supportedProtocols={creating.groupName ? capabilities.protocols : [creating.protocol]}
       onClose={() => setCreating(null)} onStage={onStageEgress} onDirtyChange={setFormDirty} />}
     {hopEdit && <BlazeCoreEgressHopDialog
       key={`${hopEdit.groupName}:${hopEdit.pathName}:${hopEdit.hopIndex}:${sourceRevision}`}
@@ -574,25 +588,25 @@ function OutboundConfirmations({ state, commands }: Section) {
   </>
 }
 
-/** Native client groups occupy the same Outbounds workspace as Xray. */
+/** Imported inline paths keep their native hop editor in their owning tab. */
 export function BlazeCoreOutboundsSection(props: OutboundProps) {
   const state = useOutboundState(props)
   const commands = outboundCommands(state)
-  const { loading, error, refresh, renaming, setRenaming, endpoint, onStageEndpoint, setEndpoint, onDirtyChange, tr, graph,
-    sourceRevision, canStage, pending, configId, draftAntiDpi, onStageAntiDpi, setAntiDpiDirty } = state
-  return <section className="min-w-0 space-y-3" aria-label={tr('outboundTitle')}>
+  const { loading, error, refresh, renaming, setRenaming, endpoint, onStageEndpoint, setEndpoint, tr, graph,
+    sourceRevision, configId, draftAntiDpi, onStageAntiDpi, setAntiDpiDirty } = state
+  const rows = useMemo(() => graph ? egressRows(graph, props.tab) : [], [graph, props.tab])
+  return <section className="min-w-0 space-y-3">
     {loading && <p role="status" className="text-sm text-muted-foreground">{tr('outboundLoading')}</p>}
     {renaming && <RenameObjectDialog name={renaming} kind="group" onStage={onStageEndpoint}
       onClose={() => setRenaming(undefined)} />}
     {endpoint && <EndpointDialog direction="outbound" item={endpoint} onStage={onStageEndpoint}
-      onClose={() => setEndpoint(null)} onDirtyChange={onDirtyChange} />}
+      onStageReality={state.capabilities?.protocols.includes('reality') ? state.onStageEgress : undefined}
+      onClose={() => setEndpoint(null)} onDirtyChange={state.setFormDirty} />}
     {error && <p role="alert" className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">{tr('outboundLoadError')} <Button type="button" variant="outline" size="sm" onClick={() => void refresh()}><RefreshCw className="size-4" />{tr('outboundReload')}</Button></p>}
-    {!loading && <OutboundGroupTable state={state} commands={commands} />}
-    {graph && graph.revision === sourceRevision && <NamedPaths graph={graph} editable={canStage && !pending}
-      onStage={onStageEndpoint} onDirty={onDirtyChange} />}
-    <BlazeCoreAntiDpiSection configId={configId} revision={sourceRevision} canEdit={canStage}
-      inbounds={graph?.revision === sourceRevision ? graph.inbounds : []}
-      draftOverview={draftAntiDpi} onStage={onStageAntiDpi} onDirtyChange={setAntiDpiDirty} />
+    {!loading && <OutboundGroupTable state={state} commands={commands} rows={rows} />}
+    {state.direct && <BlazeCoreAntiDpiSection mode="manual" name={state.direct.name} onClose={() => state.setDirect(null)}
+      configId={configId} revision={sourceRevision} canEdit={props.canEdit}
+      draftOverview={draftAntiDpi} onStage={onStageAntiDpi} onDirtyChange={setAntiDpiDirty} />}
     <OutboundGroupDetails state={state} commands={commands} />
     <OutboundEntryEditors state={state} />
     <OutboundPolicyDialog state={state} />

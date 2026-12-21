@@ -278,6 +278,17 @@ def _native_protocol_layers(protocol: Any, depth: int = 0) -> list[str]:
     return layers + _native_protocol_layers(protocol.get("protocol"), depth + 1)
 
 
+def _public_egress_path(route: list[dict], member: str) -> dict:
+    from .wireguard import public_hop_amnezia
+
+    amnezia = public_hop_amnezia(route)
+    return {
+        "member": member,
+        "hops": [_native_protocol_layers(item.get("protocol")) for item in route],
+        **({"amnezia": amnezia} if amnezia else {}),
+    }
+
+
 def _native_public_group_paths(entry: dict) -> list[dict]:
     """Project actual ordered candidate chains, not an alphabetic set of protocols."""
     candidates = entry.get("client_chains")
@@ -294,10 +305,7 @@ def _native_public_group_paths(entry: dict) -> list[dict]:
         member = candidate.get("name") or first.get("name")
         if not isinstance(member, str) or not member:
             member = f"Path {index + 1}"
-        result.append({
-            "member": member,
-            "hops": [_native_protocol_layers(item.get("protocol")) for item in route],
-        })
+        result.append(_public_egress_path(route, member))
     return result
 
 

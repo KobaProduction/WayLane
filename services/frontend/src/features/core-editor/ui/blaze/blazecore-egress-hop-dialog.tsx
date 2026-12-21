@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Button } from '@/shared/ui/button'
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/shared/ui/alert-dialog'
 import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
 import { emptyEgressHopPatch, nativeEgressHopChanges } from './native-egress-hop-patch'
 import { BlazeCoreEgressHopFields } from './blazecore-egress-hop-fields'
+import type { NativeAwg } from '../../model/blaze/runtime-snapshots'
 import type { NativeEgressProtocol } from './native-egress-fields'
 import type { BlazeEgressChange, BlazeEgressHopPatch } from '../../lib/blaze-document-draft'
 
@@ -14,6 +14,7 @@ export type NativeHopSelection = {
   pathName: string
   hopIndex: number
   protocol: NativeEgressProtocol
+  amnezia?: NativeAwg
 }
 
 /** Existing shared form dialog, patching selected fields without a secret read. */
@@ -25,12 +26,12 @@ export function BlazeCoreEgressHopDialog({ target, onClose, onStage, onDirtyChan
 }) {
   const { t } = useTranslation()
   const tr = (key: string) => t(`coreEditor.blaze.${key}`)
-  const [draft, setDraft] = useState(emptyEgressHopPatch)
+  const [initial] = useState(() => emptyEgressHopPatch(target.amnezia))
+  const [draft, setDraft] = useState(initial)
   const [pending, setPending] = useState(false)
-  const [confirm, setConfirm] = useState(false)
-  const changes = nativeEgressHopChanges(target.protocol, draft)
-  const dirty = Object.entries(draft).some(([key, value]) => key === 'amnezia'
-    ? false : key === 'amneziaMode' ? value !== 'keep' : Boolean(value))
+  const changes = nativeEgressHopChanges(target.protocol, draft, target.amnezia)
+  const active = draft.awg ? draft : { ...draft, amnezia: initial.amnezia }
+  const dirty = JSON.stringify(active) !== JSON.stringify(initial)
   useEffect(() => { onDirtyChange(dirty) }, [dirty, onDirtyChange])
   useEffect(() => () => { onDirtyChange(false) }, [onDirtyChange])
 
@@ -40,7 +41,6 @@ export function BlazeCoreEgressHopDialog({ target, onClose, onStage, onDirtyChan
     onClose()
   }
   async function save() {
-    setConfirm(false)
     if (pending || !changes) return
     setPending(true)
     try {
@@ -56,30 +56,17 @@ export function BlazeCoreEgressHopDialog({ target, onClose, onStage, onDirtyChan
       }
     } finally { setPending(false) }
   }
-  return <>
-    <CoreEditorFormDialog isDialogOpen onOpenChange={open => { if (!open) close() }}
+  return <CoreEditorFormDialog isDialogOpen onOpenChange={open => { if (!open) close() }}
       title={tr('egressHopEditTitle')} description={tr('egressHopWriteOnly')} showDescription
-      initialData={emptyEgressHopPatch()} getCurrentData={() => draft} inlinePersistValidation={false}
+      initialData={initial} getCurrentData={() => active} inlinePersistValidation={false}
       size="lg" footerExtra={<Button type="button" size="sm" disabled={!changes || pending}
-        onClick={() => setConfirm(true)}>{tr('egressSave')}</Button>}>
+        onClick={() => void save()}>{tr('draftStage')}</Button>}>
       <div className="space-y-4">
-        <p className="text-xs text-muted-foreground">{target.pathName} · {target.protocol.toUpperCase()} · {tr('egressHop')} {target.hopIndex + 1}</p>
+        <p className="text-xs text-muted-foreground">{target.pathName} · {t('coreEditor.blaze.egressHop', { number: target.hopIndex + 1 })}</p>
         <BlazeCoreEgressHopFields mode="patch" protocol={target.protocol} index={target.hopIndex}
           disabled={pending} value={draft}
           onChange={changes => setDraft(current => ({ ...current, ...changes }))} />
-        <p className="text-xs text-muted-foreground">{tr('egressNotApplied')}</p>
         {dirty && !changes && <p role="alert" className="text-xs text-destructive">{tr('egressHopInvalid')}</p>}
       </div>
     </CoreEditorFormDialog>
-    <AlertDialog open={confirm} onOpenChange={setConfirm}>
-      <AlertDialogContent><AlertDialogHeader>
-        <AlertDialogTitle>{tr('egressHopEditTitle')}</AlertDialogTitle>
-        <AlertDialogDescription>{tr('egressHopChangeWarning')}</AlertDialogDescription>
-      </AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={pending}>{t('cancel')}</AlertDialogCancel>
-        <AlertDialogAction disabled={!changes || pending} onClick={event => { event.preventDefault(); void save() }}>
-          {tr('egressSave')}
-        </AlertDialogAction>
-      </AlertDialogFooter></AlertDialogContent>
-    </AlertDialog>
-  </>
 }

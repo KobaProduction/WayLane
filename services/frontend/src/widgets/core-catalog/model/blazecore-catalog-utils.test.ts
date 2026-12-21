@@ -48,15 +48,17 @@ test('read-only catalog shows safe metadata without navigating into update-prote
   }
 
   const editor = coreOperator({ read: true, update: true })
+  const openLabel = translation.coreConfigurations.openEditor
+  assert.ok(openLabel?.trim())
   const modern = render(editor, 'json-v1')
   assert.match(modern, /<button[^>]*>Safe record<\/button>/)
-  assert.match(modern, /<button[^>]*>Open editor<\/button>/)
+  assert.ok(modern.includes('>' + openLabel + '</button>'))
   assert.doesNotMatch(modern, /<details\b/)
 
   const legacy = render(editor, 'unsupported')
   assert.match(legacy, /<details[\s\S]*safe-listener/)
   assert.doesNotMatch(legacy, /<button[^>]*>Safe record<\/button>/)
-  assert.doesNotMatch(legacy, /Open editor/)
+  assert.ok(!legacy.includes(openLabel))
 })
 
 test('canonical shared Core editor dispatch accepts only native UUID document IDs', () => {

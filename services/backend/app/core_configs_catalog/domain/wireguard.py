@@ -83,6 +83,22 @@ def _amnezia(value: dict | None) -> dict | None:
     return dict(value)
 
 
+def public_hop_amnezia(route: list[dict]) -> dict[str, dict]:
+    """Only expose validated obfuscation parameters, indexed in the order of the chain."""
+    settings = {}
+    for index, hop in enumerate(route):
+        protocol = hop.get("protocol")
+        if not isinstance(protocol, dict) or protocol.get("type") != "wireguard":
+            continue
+        try:
+            values = _amnezia(protocol.get("amnezia"))
+        except ValueError:
+            continue
+        if values is not None:
+            settings[str(index)] = values
+    return settings
+
+
 def new_wg_listener(*, name: str, bind_host: str, port: int,
                     private_key: str, address: str, peer_public_key: str,
                     peer_allowed_ip: str, mtu: int, amnezia: dict | None,

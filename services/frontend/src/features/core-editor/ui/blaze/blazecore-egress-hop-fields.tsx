@@ -2,11 +2,10 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { PasswordInput } from '@/shared/ui/password-input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
+import { AmneziaFields, TunnelProtocolSelect } from './tunnel-protocol'
 import { Switch } from '@/shared/ui/switch'
 import { WireGuardPresharedKeyInput } from '../shared/wireguard-psk-input'
 import { generateWireGuardKeyPair, getWireGuardPublicKey } from '@/entities/core-config'
-import { NATIVE_AWG_NUMBER_FIELDS } from './native-wireguard-fields'
 import type { NativeEgressProtocol } from './native-egress-fields'
 import type { NativeEgressHopPatchDraft } from './native-egress-hop-patch'
 
@@ -19,35 +18,6 @@ type HopFieldProps = {
   onChange: (changes: Partial<NativeEgressHopPatchDraft>) => void
 }
 type ProtocolFieldsProps = Omit<HopFieldProps, 'protocol'> & { tr: (key: string) => string }
-
-function EgressAmneziaFields({ value, mode, disabled, index, onChange, tr }: ProtocolFieldsProps) {
-  const replaceAwg = value.amneziaMode === 'replace'
-  return <div className="space-y-3 border-t pt-3 sm:col-span-2">
-        {mode === 'create' ? <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-sm font-medium">AmneziaWG 3.1</span>
-          <Switch checked={replaceAwg} aria-label="AmneziaWG 3.1" disabled={disabled}
-            onCheckedChange={checked => onChange({ amneziaMode: checked ? 'replace' : 'keep' })} />
-        </div> : <label className="block space-y-2 text-sm"><span>{tr('egressAmneziaMode')}</span>
-          <Select value={value.amneziaMode} disabled={disabled}
-            onValueChange={selected => onChange({ amneziaMode: selected as NativeEgressHopPatchDraft['amneziaMode'] })}>
-            <SelectTrigger aria-label={tr('egressAmneziaMode')}><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="keep">{tr('egressAmneziaKeep')}</SelectItem>
-              <SelectItem value="replace">{tr('egressAmneziaReplace')}</SelectItem>
-              <SelectItem value="clear">{tr('egressAmneziaClear')}</SelectItem>
-            </SelectContent>
-          </Select>
-        </label>}
-        {replaceAwg && <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-          {NATIVE_AWG_NUMBER_FIELDS.map(field => <label key={field} className="block space-y-1.5 text-sm">
-            <span>{field.toUpperCase()}</span>
-            <Input dir="ltr" inputMode="numeric" disabled={disabled}
-              aria-label={`AmneziaWG ${field.toUpperCase()} ${index + 1}`} value={value.amnezia[field]}
-              onChange={event => onChange({ amnezia: { ...value.amnezia, [field]: event.target.value } })} />
-          </label>)}
-        </div>}
-      </div>
-}
 
 function EgressWireGuardFields(props: ProtocolFieldsProps) {
   const { value, mode, disabled, index, onChange, tr } = props
@@ -101,7 +71,7 @@ function EgressWireGuardFields(props: ProtocolFieldsProps) {
             placeholder="25" value={value.keepalive} onChange={event => onChange({ keepalive: event.target.value })} />
         </label>
       </div>
-      <EgressAmneziaFields {...props} />
+
   </>
 }
 
@@ -129,11 +99,16 @@ export function BlazeCoreEgressHopFields({ protocol, ...props }: HopFieldProps) 
   const { t } = useTranslation()
   const tr = (key: string) => t('coreEditor.blaze.' + key)
   return <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+    {props.mode === 'patch' && protocol === 'wireguard' && <div className="sm:col-span-2">
+      <TunnelProtocolSelect awg={value.awg} disabled={disabled} onChange={awg => onChange({ awg })} />
+    </div>}
     <label className="block min-w-0 space-y-1.5 text-sm sm:col-span-2"><span>{tr('egressEndpoint')}</span>
       <Input dir="ltr" aria-label={`${tr('egressEndpoint')} ${index + 1}`} disabled={disabled}
         placeholder={protocol === 'wireguard' ? 'vpn.example.org:51820' : 'edge.example.org:443'}
         value={value.endpoint} onChange={event => onChange({ endpoint: event.target.value })} />
     </label>
+    {protocol === 'wireguard' && value.awg && <AmneziaFields values={value.amnezia}
+      disabled={disabled} onChange={amnezia => onChange({ amnezia })} />}
     {protocol === 'wireguard' ? <EgressWireGuardFields {...props} tr={tr} /> : <EgressRealityFields {...props} tr={tr} />}
   </div>
 }

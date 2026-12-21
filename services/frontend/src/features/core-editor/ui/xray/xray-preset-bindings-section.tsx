@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/shared/ui/alert-dialog'
 import { Button } from '@/shared/ui/button'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
+import { CoreEditorSelect } from '../shared/core-editor-select'
+import { PresetSelect } from '../shared/preset-select'
 import { getCoreConfig, getGetCoreConfigQueryKey, getListCoreBindingsQueryKey } from '@/shared/api/generated'
 import { $fetch } from '@/shared/api/http'
 import { queryClient } from '@/shared/lib/query-client'
@@ -184,18 +185,12 @@ function BindingSelection({ model }: { model: BindContext }) {
   if (!view || loading) return null
   return <>
       <div className="grid max-w-3xl gap-3 sm:grid-cols-2">
-        <label className="space-y-2 text-sm"><span>{t('coreEditor.presets.choosePreset')}</span>
-          <Select value={presetId} onValueChange={setPresetId} disabled={pending || !presets.length}>
-            <SelectTrigger aria-label={t('coreEditor.presets.choosePreset')}><SelectValue placeholder={t('coreEditor.presets.choosePreset')} /></SelectTrigger>
-            <SelectContent>{presets.map(item => <SelectItem key={item.id} value={item.id}>{item.name} · v{item.revision}</SelectItem>)}</SelectContent>
-          </Select>
-        </label>
-        <label className="space-y-2 text-sm"><span>{kind === 'routing' ? tx('routing') : tx('inboundLabel')}</span>
-          <Select value={targetTag} onValueChange={setTargetTag} disabled={pending || !compatible.length}>
-            <SelectTrigger aria-label={kind === 'routing' ? tx('routing') : tx('inboundLabel')}><SelectValue placeholder={tx('chooseInbound')} /></SelectTrigger>
-            <SelectContent>{compatible.map(item => <SelectItem key={item.tag} value={item.tag}>{item.tag === '__routing__' ? tx('routing') : item.tag}</SelectItem>)}</SelectContent>
-          </Select>
-        </label>
+        <PresetSelect presets={presets} value={presetId} onValueChange={setPresetId} disabled={pending} />
+        <CoreEditorSelect label={kind === 'routing' ? tx('routing') : tx('inboundLabel')} value={targetTag}
+          placeholder={kind === 'routing' ? tx('routing') : tx('chooseInbound')} onValueChange={setTargetTag}
+          disabled={pending || !compatible.length} options={compatible.map(item => ({
+            value: item.tag, label: item.tag === '__routing__' ? tx('routing') : item.tag,
+          }))} />
       </div>
       {!presets.length && <p role="status" className="text-sm text-muted-foreground">{t('coreEditor.presets.noPresets')}</p>}
       {!compatible.length && <p role="status" className="text-sm text-muted-foreground">{t('coreEditor.presets.noTargets')}</p>}

@@ -11,23 +11,22 @@ import type { ProxyEntry } from '../../model/blaze/runtime-snapshots'
 
 type Draft = { name: string; kind: ProxyEntry['kind']; port: string; username: string; password: string }
 
-function initialProxyDraft(item: ProxyEntry | 'new', kind: ProxyEntry['kind']): Draft {
+function initialProxyDraft(item: ProxyEntry | 'new'): Draft {
   return item === 'new'
-    ? { name: '', kind, port: '', username: '', password: '' }
+    ? { name: '', kind: 'mixed', port: '', username: '', password: '' }
     : { name: item.name, kind: item.kind, port: item.address.split(':').slice(-1)[0] ?? '', username: '', password: '' }
 }
 
 /** Auth fields are write-only. The enclosing shared editor owns loading, table and revision. */
-export function BlazeCoreLocalProxyDialog({ item, kind = 'mixed', onClose, onStage, onDirtyChange }: {
+export function BlazeCoreLocalProxyDialog({ item, onClose, onStage, onDirtyChange }: {
   item: ProxyEntry | 'new'
-  kind?: ProxyEntry['kind']
   onClose: () => void
   onStage: (change: BlazeInboundChange) => Promise<boolean>
   onDirtyChange: (dirty: boolean) => void
 }) {
   const { t } = useTranslation()
   const tr = (key: string) => t('coreEditor.blaze.' + key)
-  const [initialDraft] = useState(() => initialProxyDraft(item, kind))
+  const [initialDraft] = useState(() => initialProxyDraft(item))
   const [draft, setDraft] = useState<Draft>(initialDraft)
   const [saving, setSaving] = useState(false)
   const dirty = JSON.stringify(draft) !== JSON.stringify(initialDraft)

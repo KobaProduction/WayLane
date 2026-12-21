@@ -86,7 +86,7 @@ export interface CoreEditorDataTableProps<TData> {
   /** Indices of rows to remove after bulk confirmation (typically many at once). */
   onBulkRemove?: (indices: number[]) => void
   /** Explain references which must be unlinked before a native row may be removed. */
-  removalBlockers?: (index: number) => string[]
+  removalBlockers?: (index: number, selected: ReadonlySet<number>) => string[]
   /** When set, row remove and bulk remove cannot drop the list below this count. */
   minRowCount?: number
   /** Toast (and guard) when remove would violate {@link minRowCount}. */
@@ -283,7 +283,8 @@ function useEditorBulkSelection<TData>(props: CoreEditorDataTableProps<TData>, p
   useEffect(() => { setPicked([]) }, [searchQuery])
   const keys = new Set(picked.map(String))
   const indices = projection.originalIndices.filter(index => keys.has(projection.resolveKey(props.data[index], index)))
-  const dependencies = props.removalBlockers ? indices.flatMap(props.removalBlockers) : []
+  const selected = new Set(indices)
+  const dependencies = indices.flatMap(index => props.removalBlockers?.(index, selected) ?? [])
   return { picked, setPicked, open, setOpen, enabled, keys, indices, dependencies }
 }
 

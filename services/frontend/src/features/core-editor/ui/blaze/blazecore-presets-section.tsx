@@ -3,7 +3,8 @@ import { RefreshCw, ShieldCheck } from 'lucide-react'
 import { Button } from '@/shared/ui/button'
 import { Badge } from '@/shared/ui/badge'
 import { Switch } from '@/shared/ui/switch'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
+import { CoreEditorSelect } from '../shared/core-editor-select'
+import { PresetSelect } from '../shared/preset-select'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -88,17 +89,11 @@ function PresetTargetPicker({ model, workspace }: WorkspacePart) {
     setSelectedId('')
     setPreview(null)
   }
-  return <label className="grid min-w-0 gap-2 text-sm">
-    <span>{tr('presetPointerEntry')}</span>
-    <Select value={isOverlay ? selectedEntryIndex : 'append'} disabled={!canMutate} onValueChange={choose}>
-      <SelectTrigger aria-label={tr('presetPointerEntry')}><SelectValue placeholder={tr('presetPointerChoose')} /></SelectTrigger>
-      <SelectContent>
-        <SelectItem value="append">{tr('presetPlacementAppend')}</SelectItem>
-        {workspace.targets.filter(target => target.slots?.length).map(target =>
-          <SelectItem key={target.index} value={String(target.index)}>{target.name}</SelectItem>)}
-      </SelectContent>
-    </Select>
-  </label>
+  return <CoreEditorSelect label={tr('presetPointerEntry')} placeholder={tr('presetPointerChoose')}
+    value={isOverlay ? selectedEntryIndex : 'append'} disabled={!canMutate} onValueChange={choose}
+    options={[{ value: 'append', label: tr('presetPlacementAppend') },
+      ...workspace.targets.filter(target => target.slots?.length)
+        .map(target => ({ value: String(target.index), label: target.name }))]} />
 }
 
 function PresetSlotPicker({ model }: Part) {
@@ -111,48 +106,26 @@ function PresetSlotPicker({ model }: Part) {
     setSelectedId('')
     setPreview(null)
   }
-  return <label className="grid min-w-0 gap-2 text-sm">
-    <span>{tr('presetChooseField')}</span>
-    <Select value={matchedSlot?.pointer ?? ''} disabled={!canMutate || !availableSlots.length} onValueChange={choose}>
-      <SelectTrigger aria-label={tr('presetChooseField')}><SelectValue placeholder={tr('presetChooseField')} /></SelectTrigger>
-      <SelectContent>{availableSlots.map(slot => <SelectItem key={slot.pointer} value={slot.pointer}>
-        {presetSlotLabel(slot, tr)}
-      </SelectItem>)}</SelectContent>
-    </Select>
-  </label>
+  return <CoreEditorSelect label={tr('presetChooseField')} placeholder={tr('presetChooseField')}
+    value={matchedSlot?.pointer} disabled={!canMutate || !availableSlots.length} onValueChange={choose}
+    options={availableSlots.map(slot => ({ value: slot.pointer, label: presetSlotLabel(slot, tr) }))} />
 }
 
 function PresetPlacementPicker({ model }: Part) {
   const { tr, canMutate, modes, placement, setPlacement, setSelectedId, setPreview } = model
   if (modes.length < 2) return null
-  return <label className="grid min-w-0 gap-2 text-sm">
-    <span>{tr('presetPlacement')}</span>
-    <Select value={placement} disabled={!canMutate} onValueChange={value => {
-      const mode = modes.find(item => item === value)
-      if (mode) { setPlacement(mode); setSelectedId(''); setPreview(null) }
-    }}>
-      <SelectTrigger aria-label={tr('presetPlacement')}><SelectValue /></SelectTrigger>
-      <SelectContent>{modes.map(mode => <SelectItem key={mode} value={mode}>
-        {tr('presetPlacement' + mode[0].toUpperCase() + mode.slice(1))}
-      </SelectItem>)}</SelectContent>
-    </Select>
-  </label>
+  return <CoreEditorSelect label={tr('presetPlacement')} value={placement} disabled={!canMutate}
+    options={modes.map(mode => ({ value: mode, label: tr('presetPlacement' + mode[0].toUpperCase() + mode.slice(1)) }))}
+    onValueChange={mode => { setPlacement(mode); setSelectedId(''); setPreview(null) }} />
 }
 
 function PresetCandidatePicker({ model }: Part) {
   const { tr, selectedId, canMutate, compatibleCandidates, setSelectedId, setPreview } = model
-  if (!compatibleCandidates.length) return <p role="status" className="self-end py-2 text-sm text-muted-foreground">
-    {tr('presetNoCompatible')}
-  </p>
-  return <label className="grid min-w-0 gap-2 text-sm">
-    <span>{tr('presetChooseBlock')}</span>
-    <Select value={selectedId} disabled={!canMutate} onValueChange={value => { setSelectedId(value); setPreview(null) }}>
-      <SelectTrigger aria-label={tr('presetChooseBlock')}><SelectValue placeholder={tr('presetChooseBlock')} /></SelectTrigger>
-      <SelectContent>{compatibleCandidates.map(candidate => <SelectItem key={candidate.id} value={candidate.id}>
-        {candidate.name} · v{candidate.revision}
-      </SelectItem>)}</SelectContent>
-    </Select>
-  </label>
+  return <div className="min-w-0">
+    <PresetSelect presets={compatibleCandidates} value={selectedId} disabled={!canMutate}
+      onValueChange={value => { setSelectedId(value); setPreview(null) }} />
+    {!compatibleCandidates.length && <p role="status" className="mt-1 text-xs text-muted-foreground">{tr('presetNoCompatible')}</p>}
+  </div>
 }
 
 function SelectedPresetDetails({ model }: Part) {
@@ -222,18 +195,9 @@ function TlsPairPicker({ model, props }: Part & { props: NativePresetEditorProps
         {tlsError && <p role="alert" className="text-xs text-destructive">{t('coreEditor.tlsResources.failed')}</p>}
         {!tlsLoading && !tlsError && certificates.length === 0 &&
           <p role="status" className="text-xs text-muted-foreground">{t('coreEditor.tlsResources.empty')}</p>}
-        <label className="block max-w-xl space-y-2 text-sm">
-          <span>{tr('tlsPairChooseTarget')}</span>
-          <Select value={tlsTargetSlot?.pointer ?? ''} disabled={!canMutate}
-            onValueChange={setTlsTargetPointer}>
-            <SelectTrigger aria-label={tr('tlsPairChooseTarget')}>
-              <SelectValue placeholder={tr('tlsPairChooseTarget')} />
-            </SelectTrigger>
-            <SelectContent>{tlsSlots.map(slot => <SelectItem key={slot.pointer} value={slot.pointer}>
-              {slot.label}
-            </SelectItem>)}</SelectContent>
-          </Select>
-        </label>
+        <CoreEditorSelect className="max-w-xl" label={tr('tlsPairChooseTarget')} placeholder={tr('tlsPairChooseTarget')}
+          value={tlsTargetSlot?.pointer} disabled={!canMutate || !tlsSlots.length} onValueChange={setTlsTargetPointer}
+          options={tlsSlots.map(slot => ({ value: slot.pointer, label: slot.label }))} />
         <CoreTlsResourceList resources={certificates} busy={tlsPreparing} disabled={!canPrepareTlsBlock ||
           !tlsTargetSlot || tlsAlreadyBound || tlsLoading || tlsError}
           actionLabel={tr('tlsPairPrepare')} actionPendingLabel={tr('tlsPairPreparing')}

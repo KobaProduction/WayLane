@@ -10,13 +10,14 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import type { NativeWireGuardPeerPresetField } from '../../lib/native-preset-slots'
 import type { BlazeInboundChange } from '../../lib/blaze-document-draft'
 import { PasswordInput } from '@/shared/ui/password-input'
+import { AmneziaFields, TunnelProtocolSelect } from './tunnel-protocol'
 import { Switch } from '@/shared/ui/switch'
 import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
 import { WireGuardPresharedKeyInput } from '../shared/wireguard-psk-input'
 import { generateWireGuardKeyPair, getWireGuardPublicKey } from '@/entities/core-config'
 import {
   initialNativeWgDraft, nativeWgDraftValid, nativeWgObfuscation, nativeWgRequest,
-  nativeWireGuardCidr, nativeWireGuardKey, NATIVE_AWG_NUMBER_FIELDS,
+  nativeWireGuardCidr, nativeWireGuardKey,
 } from './native-wireguard-fields'
 
 import type { NativeWireGuardPeer, NativeWireGuardPeerInventory, WireGuardListener } from '../../model/blaze/runtime-snapshots'
@@ -35,7 +36,6 @@ type PeerDraft = {
 type WireGuardDialogProps = {
   revision: number
   item: WireGuardListener | 'new'
-  newAmnezia?: boolean
   peerInventory: NativeWireGuardPeerInventory | null
   onClose: () => void
   onStage: (change: BlazeInboundChange) => Promise<boolean>
@@ -126,24 +126,6 @@ function WireGuardWriteOnlyFields({ draft, saving, tr, setDraft, currentKey, gen
           </div>
         </div>
         </>
-}
-
-function WireGuardAmneziaFields({ draft, saving, tr, setDraft }: ControlProps) {
-  return <div className="space-y-3 rounded-md border p-3">
-        <div className="flex items-center justify-between gap-3">
-          <div className="space-y-1"><h3 className="text-sm font-semibold">AmneziaWG 3.1</h3>
-            <p className="text-xs text-muted-foreground">{tr('wgAmneziaHint')}</p></div>
-          <Switch aria-label="AmneziaWG 3.1" checked={draft.awg} disabled={saving}
-            onCheckedChange={checked => setDraft(value => ({ ...value, awg: checked }))} />
-        </div>
-        {draft.awg && <div className="grid gap-3 grid-cols-2 sm:grid-cols-3">
-          {NATIVE_AWG_NUMBER_FIELDS.map(field => <label key={field} className="block space-y-1.5 text-sm">
-            <span>{field.toUpperCase()}</span>
-            <Input aria-label={field.toUpperCase()} inputMode="numeric" disabled={saving} value={draft.amnezia[field]}
-              onChange={event => setDraft(value => ({ ...value, amnezia: { ...value.amnezia, [field]: event.target.value } }))} />
-          </label>)}
-        </div>}
-      </div>
 }
 
 type PeerRowProps = {
@@ -276,17 +258,18 @@ function NativePeerRemove({ removingPeer, setRemovingPeer, saving, canEditPeers,
 }
 
 /** shared editor form for native WG/AWG; existing keys and peers are write-only. */
-export function BlazeCoreWireGuardDialog({ revision, item, newAmnezia, peerInventory, onClose,
+export function BlazeCoreWireGuardDialog({ revision, item, peerInventory, onClose,
   onStage, allowPeerOperations, allowPresetBinding, onDirtyChange, onBindPeerPreset }: WireGuardDialogProps) {
   const { t } = useTranslation()
   const tr = (key: string, values?: Record<string, number | string>) => t(`coreEditor.blaze.${key}`, values)
-  const [baseline] = useState(() => initialNativeWgDraft(item, newAmnezia))
+  const [baseline] = useState(() => initialNativeWgDraft(item))
   const [draft, setDraft] = useState(baseline)
   const [saving, setSaving] = useState(false)
   const [peerDraft, setPeerDraft] = useState<PeerDraft | null>(null)
   const [removingPeer, setRemovingPeer] = useState<NativeWireGuardPeer | null>(null)
   const isNew = item === 'new'
-  const formDirty = JSON.stringify(draft) !== JSON.stringify(baseline)
+  const active = draft.awg ? draft : { ...draft, amnezia: baseline.amnezia }
+  const formDirty = JSON.stringify(active) !== JSON.stringify(baseline)
   const peerDirty = !!peerDraft && (peerDraft.allowedIp !== peerDraft.originalAllowedIp ||
     !!peerDraft.publicKey || !!peerDraft.presharedKey || peerDraft.clearPresharedKey)
   const dirty = formDirty || peerDirty
@@ -344,15 +327,19 @@ export function BlazeCoreWireGuardDialog({ revision, item, newAmnezia, peerInven
 
   const controls = { draft, saving, tr, setDraft }
   return <CoreEditorFormDialog isDialogOpen onOpenChange={open => { if (!open && !saving) onClose() }}
-    title={tr(isNew ? 'wgNewTitle' : 'wgEditTitle')}
-    description={tr('wgDescription')} showDescription size="lg" inlinePersistValidation={false}
+    title={tr(isNew ? 'wgNewTitle' : 'wgEditTitle', { protocol: draft.awg ? 'AmneziaWG 3.1' : 'WireGuard' })}
+    size="lg" inlinePersistValidation={false}
     initialData={{ ...baseline, peerChanges: null }}
-    getCurrentData={() => ({ ...draft, peerChanges: peerDirty ? peerDraft : null })}
+    getCurrentData={() => ({ ...active, peerChanges: peerDirty ? peerDraft : null })}
     footerExtra={<Button type="button" disabled={!canSave} onClick={() => void save()}>
       {tr('draftStage')}
     </Button>}>
     <div className="space-y-4">
+      <TunnelProtocolSelect awg={draft.awg} disabled={saving}
+        onChange={awg => setDraft(value => ({ ...value, awg }))} />
       <WireGuardListenerFields {...controls} isNew={isNew} />
+      {draft.awg && <AmneziaFields disabled={saving} values={draft.amnezia}
+        onChange={amnezia => setDraft(value => ({ ...value, amnezia }))} />}
       {isNew ? <WireGuardWriteOnlyFields {...controls} currentKey={currentKey} generateKeys={generateKeys} />
         : <p className="rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground">
           {tr('wgProtectedHint')} · {tr('wgPeerCount', { count: item.peer_count })}
@@ -361,7 +348,6 @@ export function BlazeCoreWireGuardDialog({ revision, item, newAmnezia, peerInven
         beginPeer={beginPeer} setRemovingPeer={setRemovingPeer} tr={tr} allowPresetBinding={allowPresetBinding} canEditPeers={canEditPeers}
         saving={saving} peerDraft={peerDraft} canSavePeer={canSavePeer} savePeer={savePeer} setPeerDraft={setPeerDraft}
         cancelLabel={t('cancel')} onBindPeerPreset={onBindPeerPreset} />}
-      <WireGuardAmneziaFields {...controls} />
       {!valid && <p role="status" className="text-xs text-muted-foreground">{tr('wgValidationHint')}</p>}
       <p className="text-xs text-muted-foreground">{tr('wgNotApplied')}</p>
     </div>

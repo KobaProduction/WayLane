@@ -1,11 +1,11 @@
 /** Native egress draft models and validators, reusing protected shared primitives. */
 import {
-  NATIVE_AWG_31, NATIVE_AWG_NUMBER_FIELDS, nativeWgObfuscation,
+  initialObfuscation, nativeWgObfuscation,
   nativeWireGuardCidr, nativeWireGuardKey,
   type NativeAwgField,
 } from './native-wireguard-fields'
-import { realityPrivateKey } from './native-reality-fields'
-import type { BlazeEgressHopPayload } from '../../lib/blaze-document-draft'
+import { realityPrivateKey } from '../../model/blaze/native-reality-fields'
+import type { BlazeEgressChange, BlazeEgressHopPayload } from '../../lib/blaze-document-draft'
 
 export type NativeEgressProtocol = 'wireguard' | 'reality'
 export type EgressHopDraft = {
@@ -27,19 +27,20 @@ export type EgressHopDraft = {
 }
 export type NativeEgressDraft = { name: string; pathName: string; hops: EgressHopDraft[] }
 
-const obfuscation = (): Record<NativeAwgField, string> => Object.fromEntries(
-  NATIVE_AWG_NUMBER_FIELDS.map(key => [key, String(NATIVE_AWG_31[key])]),
-) as Record<NativeAwgField, string>
-
 export function newEgressHop(protocol: NativeEgressProtocol, awg = false): EgressHopDraft {
   return {
     id: crypto.randomUUID(), protocol,
     endpoint: protocol === 'wireguard' ? 'vpn.example.org:51820' : 'edge.example.org:443',
     privateKey: '', peerPublicKey: '', preSharedKey: '', address: '10.77.0.2/32',
     allowedIp: '0.0.0.0/0', mtu: '1408', keepalive: '25', awg,
-    amnezia: obfuscation(), realityPublicKey: '', realitySni: 'edge.example.org',
+    amnezia: initialObfuscation(), realityPublicKey: '', realitySni: 'edge.example.org',
     realityUserId: '',
   }
+}
+
+export function switchEgressProtocol(hop: EgressHopDraft, protocol: NativeEgressProtocol, awg: boolean): EgressHopDraft {
+  if (hop.protocol === protocol) return { ...hop, awg: protocol === 'wireguard' && awg }
+  return { ...newEgressHop(protocol, awg), id: hop.id }
 }
 
 const validLabel = (label: string): boolean => label.length > 0 && label.length <= 128
@@ -66,6 +67,22 @@ const integer = (value: string, min: number, max: number): boolean => /^\d+$/.te
   && Number.isSafeInteger(Number(value)) && Number(value) >= min && Number(value) <= max
 const uuid4 = (value: string): boolean => /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value)
 
+type RealityPayload = Extract<BlazeEgressHopPayload, { protocol: 'reality' }>
+
+function realityPayload(hop: EgressHopDraft): RealityPayload {
+  return { protocol: 'reality', endpoint: hop.endpoint,
+    public_key: hop.realityPublicKey, sni: hop.realitySni, user_id: hop.realityUserId }
+}
+
+function validReality(hop: RealityPayload) {
+  return realityPrivateKey(hop.public_key) && dns(hop.sni) && uuid4(hop.user_id)
+}
+
+export function realityOutbound(name: string, hop: RealityPayload): BlazeEgressChange | null {
+  if (!validLabel(name) || !validEgressEndpoint(hop.endpoint) || !validReality(hop)) return null
+  return { operation: 'egress_group_create', name, path_name: name, hops: [hop] }
+}
+
 export function validEgressHop(hop: EgressHopDraft): boolean {
   if (!validEgressEndpoint(hop.endpoint)) return false
   if (hop.protocol === 'wireguard') {
@@ -75,8 +92,7 @@ export function validEgressHop(hop: EgressHopDraft): boolean {
       && integer(hop.mtu, 576, 9000) && integer(hop.keepalive, 0, 600)
       && nativeWgObfuscation(hop) !== undefined
   }
-  return hop.protocol === 'reality' && realityPrivateKey(hop.realityPublicKey)
-    && dns(hop.realitySni) && uuid4(hop.realityUserId)
+  return hop.protocol === 'reality' && validReality(realityPayload(hop))
 }
 
 export function validNativeEgressDraft(draft: NativeEgressDraft, existingGroup: boolean): boolean {
@@ -95,6 +111,5 @@ export function egressHopPayload(hop: EgressHopDraft): BlazeEgressHopPayload {
       amnezia: nativeWgObfuscation(hop) ?? null,
     }
   }
-  return { protocol: 'reality' as const, endpoint: hop.endpoint,
-    public_key: hop.realityPublicKey, sni: hop.realitySni, user_id: hop.realityUserId }
+  return realityPayload(hop)
 }

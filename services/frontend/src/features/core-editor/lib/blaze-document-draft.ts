@@ -22,7 +22,13 @@ export type BlazeDnsChange =
   | { operation: 'listener_dns_set'; name: string; servers: string[] }
   | { operation: 'listener_dns_remove'; name: string }
 
-export type BlazeInboundChange =
+type InboundEndpoint = Extract<BlazeEntryChange, { operation: 'endpoint_edit' }> & { direction: 'inbound' }
+type TransportTarget = Extract<NativeInboundChange, { operation: 'reality_create' | 'xhttp_create' }> | InboundEndpoint
+
+export type BlazeInboundChange = NativeInboundChange | InboundEndpoint
+  | { operation: 'inbound_switch'; previous: string; name: string; target: TransportTarget; confirm_access_replacement?: true }
+
+type NativeInboundChange =
   | { operation: 'hysteria2_create' | 'hysteria2_update'; name: string; address: string; udp_enabled: boolean;
       password?: string; certificate?: string; private_key?: string }
   | { operation: 'local_proxy_create'; name: string; kind: 'mixed' | 'socks'; port: number; username: string; password: string }
@@ -64,6 +70,10 @@ export type PathChange = {
   timeout?: number
   tolerance?: number
   lazy?: boolean
+}
+
+export type EntryRemoval = BlazeNativeEntryChange | {
+  operation: 'path_remove'; section: PathChange['section']; name: string; create: false
 }
 
 export type BlazeEntryChange = BlazeNativeEntryChange | PathChange
@@ -152,10 +162,16 @@ export const EMPTY_BLAZE_DOCUMENT_CHANGES: BlazeDocumentChanges = {
   inbounds: [], egress: [], antiDpi: [], presetBindings: [], entries: [], routing: {}, groups: {}, dns: {}, ruleChanges: [],
 }
 
+function withoutRealityUpdates(entries: BlazeEntryChange[], name: string) {
+  return entries.filter(item => item.operation !== 'reality_targets_update' || item.name !== name)
+}
+
 export function stageBlazeInbound(
   current: BlazeDocumentChanges, next: BlazeInboundChange,
 ): BlazeDocumentChanges {
-  return { ...current, inbounds: [...current.inbounds, next] }
+  const entries = next.operation === 'inbound_switch' && next.previous === 'reality'
+    ? withoutRealityUpdates(current.entries, next.name) : current.entries
+  return { ...current, entries, inbounds: [...current.inbounds, next] }
 }
 
 export function stageBlazeEgress(
@@ -180,7 +196,7 @@ export function stageBlazeEntry(
   current: BlazeDocumentChanges, next: BlazeEntryChange,
 ): BlazeDocumentChanges {
   if (next.operation === 'native_entry_remove' && next.kind === 'listener') {
-    const entries = current.entries.filter(item => item.operation !== 'reality_targets_update' || item.name !== next.name)
+    const entries = withoutRealityUpdates(current.entries, next.name)
     return { ...current, entries: [...entries, next] }
   }
   const entries = next.operation === 'reload_grace' ? current.entries.filter(item => item.operation !== 'reload_grace') : current.entries

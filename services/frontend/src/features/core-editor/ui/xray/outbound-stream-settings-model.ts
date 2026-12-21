@@ -17,7 +17,6 @@ export interface OutboundStreamSettingsAccordionProps {
   form: UseFormReturn<Record<string, string>>
   patchOutbound: (next: Outbound) => void
   t: OutboundText
-  dialerProxyTagOptions: readonly string[]
   /** Kit issues the MASQUE and XDrive forms own (`streamFieldIssuesForOutbound`, `[]` for other outbounds). */
   streamIssues: readonly StreamFieldIssue[]
   /** Inputs of the XDrive box holding text that does not parse (`[]` once it unmounts). */

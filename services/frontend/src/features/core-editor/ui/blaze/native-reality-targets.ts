@@ -1,7 +1,7 @@
 import { isProjectedTarget } from '../../lib/blaze-json-targets'
 import {
   realityDestination, realityPrivateKey, realityShortId, realityUserUuid,
-} from './native-reality-fields'
+} from '../../model/blaze/native-reality-fields'
 
 type JsonRecord = Record<string, unknown>
 type GuardedRealityDocument = JsonRecord & { version: 1; inbounds: JsonRecord }

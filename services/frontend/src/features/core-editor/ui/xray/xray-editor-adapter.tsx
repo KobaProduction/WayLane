@@ -12,7 +12,7 @@ import { useCoreEditorStore } from '../../model/core-editor-store'
 import type { CoreEditorWorkspaceProps, DocumentSourceProps } from '../shell/core-editor-workspace'
 import { CoreEditorLoadingSkeleton } from './core-editor-loading-skeleton'
 import { XrayAssignments } from './xray-assignments'
-import { NumericSection } from './numeric-sections'
+import { numericPanels } from './numeric-sections'
 
 type EditorDocument = ReturnType<typeof useXrayEditorDocument>
 
@@ -155,16 +155,6 @@ function XrayAssignmentWorkspace({ model }: XrayAdapterProps) {
       blocked={document.saveBlocked || document.hasActualChanges || document.saving || document.revision === null} />
 }
 
-function XrayWorkspaceMain({ model }: XrayAdapterProps) {
-  return (
-    <div className="space-y-3">
-      <XrayDocumentStatus model={model} />
-      <XrayBindingStatus model={model} />
-      <NumericSection active={model.activeSection} onPresetPendingChange={model.document.handlePresetPendingChange} />
-    </div>
-  )
-}
-
 function xrayWorkspaceIdentity(d: EditorDocument) {
   return {
     engine: 'xray' as const,
@@ -207,7 +197,8 @@ export default function NumericDocument({ documentId, children }: DocumentSource
       blocked: document.saving,
     },
     validation: document.preSaveIssues,
-    main: <XrayWorkspaceMain model={model} />,
+    panels: numericPanels(document.handlePresetPendingChange),
+    feedback: <><XrayDocumentStatus model={model} /><XrayBindingStatus model={model} /></>,
     assignments: canReadAssignments ? <XrayAssignmentWorkspace model={model} /> : null,
   })
 }

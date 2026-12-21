@@ -1,17 +1,17 @@
-
+import { removalBlockers, renameBlockers, renameOutboundReferences } from '../../lib/xray-outbound-references'
 import type { JsonObject, Outbound, Profile } from '@waylane/xray-config-kit'
 
 export function replaceOutbound(profile: Profile, index: number, ob: Outbound): Profile {
-  return updateOutbounds(profile, outbounds => {
-    const list = [...outbounds]
-    list[index] = ob
-    return list
-  })
+  const before = profile.outbounds?.[index]?.tag
+  if (renameBlockers(profile, index, ob.tag ?? '').length) return profile
+  const replaced = updateOutbounds(profile, current => current.map((item, i) => i === index ? ob : item))
+  return before && ob.tag && before !== ob.tag ? renameOutboundReferences(replaced, before, ob.tag) : replaced
 }
 
-
-export function removeOutbound(profile: Profile, index: number): Profile {
-  return updateOutbounds(profile, outbounds => outbounds.filter((_: Outbound, i: number) => i !== index))
+export function removeOutbounds(profile: Profile, indices: number[]): Profile {
+  const removing = new Set(indices)
+  if (indices.some(index => removalBlockers(profile, index, removing).length)) return profile
+  return updateOutbounds(profile, current => current.filter((_, i) => !removing.has(i)))
 }
 
 function isJsonObject(value: unknown): value is JsonObject {

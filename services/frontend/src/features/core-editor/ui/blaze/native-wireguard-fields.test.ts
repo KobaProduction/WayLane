@@ -49,6 +49,8 @@ test('Native AWG 3.1 obfuscation parameters are explicit, bounded and distinct',
   draft.peerPublicKey = synthetic(2)
   assert.ok(nativeWgDraftValid(draft, true))
   assert.deepEqual(nativeWgObfuscation(draft), NATIVE_AWG_31)
+  assert.deepEqual(nativeWgRequest(draft, true).amnezia, NATIVE_AWG_31)
+  assert.equal(nativeWgRequest(initialNativeWgDraft('new'), true).amnezia, null)
   draft.amnezia.h4 = draft.amnezia.h1
   assert.equal(nativeWgDraftValid(draft, true), false)
   draft.amnezia.h4 = '4294967296'

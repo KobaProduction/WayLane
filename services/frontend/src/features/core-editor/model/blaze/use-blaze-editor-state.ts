@@ -13,7 +13,7 @@ import { EMPTY_BLAZE_DOCUMENT_CHANGES, blazeEditorDocumentPayload, hasBlazeDocum
   stageBlazeAntiDpi, stageBlazeDns, stageBlazeRule, stageBlazeEgress, stageBlazeEntry, stageBlazeGroup, stageBlazeInbound,
   stageBlazePresetBinding, stageBlazeRoute, stageBlazeJson,
   type BlazeAntiDpiChange, type BlazeDnsChange, type BlazeRuleChange, type BlazeDocumentChanges, type BlazeEgressChange, type BlazeEntryChange,
-  type BlazeGroupChange, type BlazeInboundChange, type BlazeNativeEntryChange,
+  type BlazeGroupChange, type BlazeInboundChange, type BlazeNativeEntryChange, type EntryRemoval,
   type BlazePresetBindingChange, type BlazeRouteChange } from '../../lib/blaze-document-draft'
 import { useEditorUndo } from '../use-editor-undo'
 import { blazePresetQuery, blazeSectionQuery, type BlazePresetIntent } from './blaze-route-query'
@@ -335,6 +335,7 @@ function useBlazeNetworkStages(changes: BlazeDocumentChanges, previewDocumentCha
     // reverting a staged link clears its pending operation.
     const created = changes.inbounds.find(item => item.name === change.name && (
       item.operation === 'local_proxy_create' || item.operation === 'xhttp_create' ||
+      (item.operation === 'endpoint_edit' && item.create) ||
       item.operation === 'reality_create' || item.operation === 'wireguard_create'
     ))
     const baseline = created ? created.operation === 'wireguard_create' ? '' : 'direct' : savedChoice
@@ -347,10 +348,9 @@ function useBlazeNetworkStages(changes: BlazeDocumentChanges, previewDocumentCha
 
 function useBlazeEntryStages(state: BlazeDomain, previewDocumentChanges: PreviewChanges) {
   const { changes, canEdit, previewing, editorDirty, savingDocument } = state
-  const stageBulkRemove = (kind: 'listener' | 'group', names: string[]) => {
-    if (!names.length || !canEdit || previewing || editorDirty || savingDocument) return
-    const next = names.reduce((draft, name) =>
-      stageBlazeEntry(draft, { operation: 'native_entry_remove', kind, name }), changes)
+  const stageBulkRemove = (removals: EntryRemoval[]) => {
+    if (!removals.length || !canEdit || previewing || editorDirty || savingDocument) return
+    const next = removals.reduce(stageBlazeEntry, changes)
     void previewDocumentChanges(next, 'nativeEntryRemoveBlocked')
   }
   const stageEntryRemove = useCallback((change: BlazeNativeEntryChange) =>

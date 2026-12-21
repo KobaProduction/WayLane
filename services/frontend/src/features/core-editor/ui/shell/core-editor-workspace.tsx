@@ -10,7 +10,7 @@ import { CoreSectionTabs } from './core-section-sidebar'
 import { CoreEditorViewSwitch } from './core-editor-view-switch'
 import { PersistValidationContext } from '../shared/persist-validation-context'
 import { CoreValidationOverview, type ValidationListItem } from '../shared/validation-summary'
-import { usePublishEditorCommands, type EditorNavigation } from '../../model/editor-commands'
+import { guardSectionNavigation, usePublishEditorCommands, type EditorNavigation } from '../../model/editor-commands'
 import { SectionActions } from './section-actions'
 import { useCallback, useState, useEffect, useLayoutEffect, useRef, type ComponentProps, type ReactNode } from 'react'
 import { useBeforeUnload, useBlocker } from 'react-router'
@@ -19,11 +19,17 @@ import type { CoreEditorSession } from '../../lib/core-editor-session'
 import { getCoreEditorAdapter } from '../../lib/core-editor-adapters'
 import { shouldBlockCoreEditorTransition } from '../../model/core-document-identity'
 
+type PanelId = Exclude<EditorNavigation['active'], 'advanced'>
+type OptionalPanel = 'api' | 'bindings' | 'assignments'
+export type EditorPanels = Record<Exclude<PanelId, OptionalPanel>, ReactNode> & Partial<Record<OptionalPanel, ReactNode>>
+
 export interface CoreEditorWorkspaceProps {
   nameField: Omit<ComponentProps<typeof CoreDocumentHeader>, 'name' | 'back'>
   navigation: EditorNavigation
   session: CoreEditorSession
-  main: ReactNode
+  panels: EditorPanels | null
+  feedback?: ReactNode
+  busy?: boolean
   json?: JsonBinding
   assignments?: ReactNode
   validation?: readonly ValidationListItem[]
@@ -58,7 +64,7 @@ function useWorkspaceNavigation(navigation: EditorNavigation, original: CoreEdit
   const session = jsonSession(original, mode, json)
   const navigationDirty = session.navigationDirty ?? session.dirty
   const saving = session.saving || session.isSaving?.() === true
-  const sectionNavigation = { ...navigation, blocked: navigation.blocked || mode.dirty || mode.busy }
+  const sectionNavigation = guardSectionNavigation(navigation, mode)
   usePublishEditorCommands(sectionNavigation, sections, session)
   return { section, sections, jsonActive, mode, session, navigationDirty, saving, sectionNavigation }
 }
@@ -77,8 +83,13 @@ function useDocumentBlocker(session: CoreEditorSession, navigationDirty: boolean
   })
 }
 
+function ActivePanel({ id, panels, busy }: Pick<CoreEditorWorkspaceProps, 'panels' | 'busy'> & { id: EditorNavigation['active'] }) {
+  if (!panels || id === 'advanced') return null
+  return <div key={id} className="space-y-4" inert={busy || undefined} aria-busy={busy}>{panels[id]}</div>
+}
+
 export function CoreEditorWorkspace({
-  nameField, navigation, main, session: original, assignments, validation = [], json,
+  nameField, navigation, panels, feedback, busy, session: original, assignments, validation = [], json,
 }: CoreEditorWorkspaceProps) {
   const { t } = useTranslation()
   const [actionSlot, setActionSlot] = useState<HTMLDivElement | null>(null)
@@ -119,14 +130,15 @@ export function CoreEditorWorkspace({
       </div>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div className={jsonActive ? 'hidden' : 'flex flex-wrap items-center gap-x-3'}>
-          <div className="min-w-0 flex-[1_1_10rem]"><EditorSectionHeader section={section} engine={session.engine} /></div>
+          <div className="min-w-0 flex-[1_1_10rem]"><EditorSectionHeader section={section} /></div>
           <div className="me-4 ms-auto empty:hidden" ref={setActionSlot} />
         </div>
         {!jsonActive && <CoreSectionTabs {...sectionNavigation} sections={sections} />}
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-4">
           <SectionActions.Provider value={actionSlot}>
             {validation.length > 0 && <CoreValidationOverview items={validation} navigation={sectionNavigation} />}
-            {main}
+            {feedback}
+            <ActivePanel id={section.id} panels={panels} busy={busy} />
             {jsonActive && json && <JsonModePanel binding={json} mode={mode} />}
             {hasAssignments && <AssignmentPanel active={section.id === 'assignments'}>
               <HostVisibilityCheckbox />

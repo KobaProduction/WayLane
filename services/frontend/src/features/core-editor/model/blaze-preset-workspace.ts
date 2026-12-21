@@ -58,10 +58,17 @@ export function presetAttachInput(candidate: PresetCandidate, pin: boolean, inse
   }
 }
 
-export function previewMatchesBinding(preview: NativePresetAttachPreview, revision: number, input: AttachPreset) {
-  return preview.core_revision === revision && preview.block_id === input.block_id &&
-    preview.block_revision === input.expected_block_revision &&
-    preview.insertion_mode === input.insertion_mode && preview.target_pointer === (input.target_pointer ?? null)
+export type BindingReceipt = NativePresetAttachPreview & { pin: boolean }
+
+export async function stagePreviewedBinding(
+  document: { configId: string; revision: number; canEdit: boolean },
+  preview: BindingReceipt | null, input: AttachPreset, stage: (change: AttachPreset) => Promise<boolean>,
+) {
+  if (!document.canEdit || !preview || preview.config_id !== document.configId || preview.core_revision !== document.revision) return false
+  if (preview.block_id !== input.block_id || preview.block_revision !== input.expected_block_revision ||
+      preview.insertion_mode !== input.insertion_mode || preview.target_pointer !== (input.target_pointer ?? null) ||
+      preview.pin !== input.pin) return false
+  return stage(input)
 }
 
 function targetForPointer(targets: NativePresetTarget[], pointer: string) {

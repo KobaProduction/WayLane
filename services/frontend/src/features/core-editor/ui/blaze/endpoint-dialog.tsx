@@ -1,88 +1,23 @@
-import { useEffect, useState, type ReactNode } from 'react'
-import { useTranslation } from 'react-i18next'
-import { Button } from '@/shared/ui/button'
-import { Input } from '@/shared/ui/input'
-import { Textarea } from '@/shared/ui/textarea'
-import { CoreEditorSelect, coreEditorOptions } from '../shared/core-editor-select'
-import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
-import type { BlazeEntryChange } from '../../lib/blaze-document-draft'
-
+import { useEffect, useState } from 'react'
+import { useStreamProtocol } from './use-stream-protocol'
+import { EndpointIdentity } from '../shared/endpoint-identity'
+import { EndpointForm } from '../shared/endpoint-form'
+import { isStreamProtocol, outboundSelection } from '../../model/blaze/outbound-protocol'
+import { OutboundSelectors, type OutboundOptions } from './outbound-selectors'
+import { realityOutbound } from './native-egress-fields'
+import type { BlazeEntryChange, BlazeEgressChange } from '../../lib/blaze-document-draft'
 import { endpointLabels, type EndpointSelection } from '../../model/blaze/endpoint-selection'
+import { EndpointFields } from './endpoint-fields'
+import { endpointChange, initialEndpoint, invalidEndpointAddress, transportOptions, validNewEndpoint,
+  type ChangeField, type Direction, type Transport } from '../../model/blaze/endpoint-draft'
 
-type Direction = 'inbound' | 'outbound'
 type EndpointProps = {
   direction: Direction
   item: EndpointSelection
   onStage: (change: BlazeEntryChange) => Promise<boolean>
+  onStageReality?: (change: BlazeEgressChange) => Promise<boolean>
   onClose: () => void
   onDirtyChange: (value: boolean) => void
-}
-
-const CIPHERS: Record<string, string[]> = {
-  vmess: ['any', 'aes-128-gcm', 'chacha20-poly1305'],
-  shadowsocks: ['aes-128-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305'],
-}
-
-function transportOptions(item: EndpointSelection, direction: Direction) {
-  const create = item.name === undefined
-  const outbound = direction === 'outbound'
-  const tls = item.kind.startsWith('tls-')
-  const base = item.kind.split('-').pop()!
-  const shadow = item.kind.startsWith('shadowtls-')
-  const webPath = item.kind.startsWith('ws-') || item.kind.startsWith('xhttp-')
-  const named = base === 'naiveproxy' || (base === 'anytls' && !outbound)
-  const udp = ['shadowsocks', 'snell', 'vmess', 'vless', 'socks', 'anytls'].includes(base)
-  const ciphers = CIPHERS[base] ?? []
-  const quic = base === 'tuic' || base === 'hysteria2'
-  const pair = create && !outbound && (tls || quic)
-  const id = ['tuic', 'vmess', 'vless'].includes(base)
-  const user = ['http', 'socks'].includes(base)
-  const password = !id || base === 'tuic'
-  return { create, outbound, tls, shadow, webPath, named, udp, ciphers, quic, pair, id, user, password }
-}
-
-function initialEndpoint(item: EndpointSelection, outbound: boolean) {
-  return {
-    name: item.name ?? '', address: item.address ?? (outbound ? '' : '127.0.0.1:18443'),
-    cipher: '', udp: '', path: '', wrapper_password: '', username: '', password: '', uuid: '', sni: '', certificate: '', private_key: '',
-  }
-}
-
-type EndpointDraft = ReturnType<typeof initialEndpoint>
-type Transport = ReturnType<typeof transportOptions>
-type ChangeField = (field: keyof EndpointDraft, value: string) => void
-type Field = (field: keyof EndpointDraft, label: string, secret?: boolean) => ReactNode
-
-function minimumEndpointPort(outbound: boolean) {
-  return outbound ? 1 : 1024
-}
-
-function invalidEndpointAddress(address: string, outbound: boolean) {
-  if (!address) return false
-  const port = Number(address.split(':').pop())
-  return !address.includes(':') || !Number.isInteger(port) || port < minimumEndpointPort(outbound) || port > 65535
-}
-
-function validEndpointCredentials(draft: EndpointDraft, mode: Transport) {
-  if (mode.named && !draft.username || mode.id && !draft.uuid) return false
-  if (mode.password && !mode.user && !draft.password) return false
-  return !mode.user || !!draft.username === !!draft.password
-}
-
-function validNewEndpoint(draft: EndpointDraft, mode: Transport) {
-  if (!draft.address || mode.webPath && !draft.path.startsWith('/') || mode.shadow && !draft.wrapper_password) return false
-  if (mode.tls && mode.outbound && !draft.sni) return false
-  if (mode.pair && (!draft.certificate.trim() || !draft.private_key.trim())) return false
-  return validEndpointCredentials(draft, mode)
-}
-
-function endpointChange(draft: EndpointDraft, props: EndpointProps, create: boolean): BlazeEntryChange {
-  const { udp, ...rest } = draft
-  const fields = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== ''))
-  return {
-    ...fields, ...(udp ? { udp_enabled: udp === 'on' } : {}),
-    operation: 'endpoint_edit', direction: props.direction, create, name: draft.name.trim(), protocol: props.item.kind,
-  }
 }
 
 function transportDescription(mode: Transport) {
@@ -91,84 +26,54 @@ function transportDescription(mode: Transport) {
   return mode.tls ? 'TCP · TLS' : 'TCP'
 }
 
-type EndpointFieldsProps = { mode: Transport; draft: EndpointDraft; field: Field; change: ChangeField; invalid: boolean; pending: boolean }
-
-function EndpointTransportFields({ mode, draft, field, change, invalid, pending }: EndpointFieldsProps) {
-  const { t } = useTranslation()
-  const { create, tls, shadow, quic, outbound, webPath, ciphers, udp } = mode
-  return <>
-      {field('name', t('coreEditor.blaze.outboundName'))}
-      {field('address', t('coreEditor.blaze.endpointAddress'))}
-      {invalid && <span role="alert" className="text-destructive">{minimumEndpointPort(outbound)}–65535</span>}
-      {(tls || shadow || quic) && outbound && field('sni', 'SNI')}
-      {shadow && field('wrapper_password', 'ShadowTLS · ' + t('coreEditor.presentation.password'), true)}
-      {webPath && field('path', t('coreEditor.blaze.transportPath'))}
-      {!!ciphers.length && <CoreEditorSelect label={t('coreEditor.blaze.cipherLabel')} value={draft.cipher} disabled={pending}
-        options={[{ value: '', label: create ? 'aes-128-gcm' : t('coreEditor.presentation.keep') },
-          ...coreEditorOptions(ciphers.filter(value => !create || value !== 'aes-128-gcm'))]}
-        onValueChange={value => change('cipher', value)} />}
-      {udp && <CoreEditorSelect label="UDP" value={draft.udp} disabled={pending}
-        options={[{ value: '', label: create ? t('coreEditor.blaze.dnsDefault') : t('coreEditor.presentation.keep') },
-          { value: 'on', label: t('coreEditor.blaze.nativeRuleAllow') }, { value: 'off', label: t('coreEditor.blaze.nativeRuleBlock') }]}
-        onValueChange={value => change('udp', value)} />}
-  </>
-}
-
-function EndpointCredentialFields({ mode, draft, field, change }: EndpointFieldsProps) {
-  const { t } = useTranslation()
-  const { id, user, named, password, pair } = mode
-  return <>
-      {id && field('uuid', 'UUID', true)}
-      {(user || named) && field('username', t('coreEditor.blaze.endpointUser'))}
-      {password && field('password', t('coreEditor.presentation.password'), true)}
-      {pair && (['certificate', 'private_key'] as const).map(field => <label key={field} className="block">
-        {t('coreEditor.presentation.' + field)} · PEM
-        <Textarea className="min-h-20 font-mono text-xs"
-          dir="ltr" autoComplete="off" spellCheck={false} value={draft[field]}
-          onChange={event => change(field, event.target.value)} />
-      </label>)}
-  </>
-}
-
 export function EndpointDialog(props: EndpointProps) {
-  const { t } = useTranslation()
   const { item, onStage, onClose, onDirtyChange } = props
-  const mode = transportOptions(item, props.direction)
-  const [initial] = useState(() => initialEndpoint(item, mode.outbound))
+  const outbound = props.direction === 'outbound'
+  const [initial] = useState(() => initialEndpoint(item, outbound))
   const [draft, setDraft] = useState(initial)
+  const [defaults] = useState<OutboundOptions>({ transport: item.kind, security: item.kind, publicKey: '' })
+  const [options, setOptions] = useState(defaults)
+  const stream = outbound && item.name === undefined && isStreamProtocol(item.kind) ? item.kind : null
+  const protocol = useStreamProtocol(stream, { draft, options }, (kind, previous) => {
+    setDraft({ ...(previous?.draft ?? initial), name: draft.name, address: draft.address })
+    setOptions(previous?.options ?? { transport: kind, security: kind, publicKey: '' })
+  })
+  const { selected, reality } = outboundSelection(item, protocol?.value, options)
+  const mode = transportOptions(selected, props.direction)
   const [pending, setPending] = useState(false)
-  const dirty = JSON.stringify(draft) !== JSON.stringify(initial)
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initial) || JSON.stringify(options) !== JSON.stringify(defaults)
   useEffect(() => { onDirtyChange(dirty) }, [dirty, onDirtyChange])
   useEffect(() => () => { onDirtyChange(false) }, [onDirtyChange])
 
   const invalid = invalidEndpointAddress(draft.address, mode.outbound)
-  const ready = !pending && dirty && !invalid && !!draft.name.trim() && (!mode.create || validNewEndpoint(draft, mode))
+  const group = reality && props.onStageReality ? realityOutbound(draft.name.trim(), {
+    protocol: 'reality', endpoint: draft.address, public_key: options.publicKey, sni: draft.sni, user_id: draft.uuid,
+  }) : null
+  const valid = reality ? !!group : !mode.create || validNewEndpoint(draft, mode)
+  const ready = !pending && dirty && !invalid && !!draft.name.trim() && valid
   const change: ChangeField = (key, value) => setDraft(previous => ({ ...previous, [key]: value }))
 
   async function submit() {
     if (!ready) return
     setPending(true)
     try {
-      if (await onStage(endpointChange(draft, props, mode.create))) onClose()
+      const accepted = group ? await props.onStageReality?.(group)
+        : await onStage(endpointChange(draft, { item: selected, direction: props.direction }, mode.create))
+      if (accepted) onClose()
     } finally { setPending(false) }
   }
 
-  const field: Field = (key, label, secret = false) => (
-    <label className="block space-y-1"><span>{label}</span>
-      <Input dir="ltr" autoComplete={secret ? 'new-password' : 'off'} type={secret ? 'password' : 'text'}
-        disabled={key === 'name' && !mode.create} value={draft[key]} aria-invalid={key === 'address' && invalid}
-        placeholder={!mode.create && !initial[key] ? t('coreEditor.presentation.keep') : ''}
-        onChange={event => change(key, event.target.value)} />
-    </label>
-  )
-  const fields = { mode, draft, field, change, invalid, pending }
-  return <CoreEditorFormDialog isDialogOpen onOpenChange={open => { if (!open && !pending) onClose() }}
-    title={endpointLabels[item.kind]} description={transportDescription(mode)} showDescription
-    initialData={initial} getCurrentData={() => draft} inlinePersistValidation={false} size="md"
-    footerExtra={<Button type="button" disabled={!ready} onClick={() => void submit()}>{t('coreEditor.blaze.draftStage')}</Button>}>
+  return <EndpointForm direction={props.direction} creating={mode.create} isDialogOpen onOpenChange={open => { if (!open && !pending) onClose() }}
+    protocol={protocol ? undefined : endpointLabels[item.kind]} description={transportDescription(mode)} showDescription={!protocol}
+    initialData={{ ...initial, options: defaults }} getCurrentData={() => ({ ...draft, options })}
+    disabled={!ready} onSubmit={submit}>
     <fieldset disabled={pending} className="space-y-3 text-sm">
-      <EndpointTransportFields {...fields} />
-      <EndpointCredentialFields {...fields} />
+      <EndpointIdentity protocol={protocol} disabled={pending}
+        name={{ value: draft.name, disabled: !mode.create, onChange: name => change('name', name) }} />
+      <EndpointFields {...{ mode, draft, change, invalid, initial, pending, reality }} includeAddress>
+        {protocol && <OutboundSelectors protocol={protocol.value} options={options} onChange={setOptions}
+          pending={pending} allowReality={!!props.onStageReality} />}
+      </EndpointFields>
     </fieldset>
-  </CoreEditorFormDialog>
+  </EndpointForm>
 }

@@ -1,7 +1,8 @@
 /** Write-only native egress edits. Empty form fields preserve encrypted values. */
-import { NATIVE_AWG_31, nativeWgObfuscation, nativeWireGuardCidr, nativeWireGuardKey, type NativeAwgField } from './native-wireguard-fields'
+import type { NativeAwg } from '../../model/blaze/runtime-snapshots'
+import { initialObfuscation, NATIVE_AWG_NUMBER_FIELDS, nativeWgObfuscation, nativeWireGuardCidr, nativeWireGuardKey, type NativeAwgField } from './native-wireguard-fields'
 import { validEgressEndpoint, type EgressHopDraft, type NativeEgressProtocol } from './native-egress-fields'
-import { realityPrivateKey } from './native-reality-fields'
+import { realityPrivateKey } from '../../model/blaze/native-reality-fields'
 
 export type NativeEgressHopPatchDraft = {
   endpoint: string
@@ -13,21 +14,17 @@ export type NativeEgressHopPatchDraft = {
   allowedIp: string
   mtu: string
   keepalive: string
-  amneziaMode: 'keep' | 'replace' | 'clear'
+  awg: boolean
   amnezia: Record<NativeAwgField, string>
   realityPublicKey: string
   realitySni: string
   realityUserId: string
 }
 
-export const emptyEgressHopPatch = (): NativeEgressHopPatchDraft => ({
+export const emptyEgressHopPatch = (settings?: NativeAwg): NativeEgressHopPatchDraft => ({
   endpoint: '', privateKey: '', peerPublicKey: '', preSharedKey: '',
   clearPreSharedKey: false, tunnelAddress: '', allowedIp: '', mtu: '', keepalive: '',
-  amneziaMode: 'keep', amnezia: {
-    s1: String(NATIVE_AWG_31.s1), s2: String(NATIVE_AWG_31.s2),
-    h1: String(NATIVE_AWG_31.h1), h2: String(NATIVE_AWG_31.h2),
-    h3: String(NATIVE_AWG_31.h3), h4: String(NATIVE_AWG_31.h4),
-  },
+  awg: !!settings, amnezia: initialObfuscation(settings),
   realityPublicKey: '', realitySni: '', realityUserId: '',
 })
 
@@ -50,12 +47,13 @@ function collectOptionalFields(changes: Changes, fields: Field[]): boolean {
   return true
 }
 
-function applyAmneziaPatch(changes: Changes, draft: NativeEgressHopPatchDraft) {
-  if (draft.amneziaMode === 'clear') changes.clear_amnezia = true
-  if (draft.amneziaMode !== 'replace') return true
-  const amnezia = nativeWgObfuscation({ awg: true, amnezia: draft.amnezia })
-  if (!amnezia) return false
-  changes.amnezia = amnezia
+function applyAmneziaPatch(changes: Changes, draft: NativeEgressHopPatchDraft, original?: NativeAwg) {
+  const values = nativeWgObfuscation(draft)
+  if (values === undefined) return false
+  if (values && (!original || NATIVE_AWG_NUMBER_FIELDS.some(key => values[key] !== original[key]))) {
+    changes.amnezia = values
+  }
+  if (!values && original) changes.clear_amnezia = true
   return true
 }
 
@@ -66,7 +64,7 @@ function applyPeerKeyClear(changes: Changes, clear: boolean) {
   return true
 }
 
-function applyWireGuardPatch(changes: Changes, draft: NativeEgressHopPatchDraft) {
+function applyWireGuardPatch(changes: Changes, draft: NativeEgressHopPatchDraft, original?: NativeAwg) {
   const valid = collectOptionalFields(changes, [
     ['private_key', draft.privateKey, nativeWireGuardKey],
     ['peer_public_key', draft.peerPublicKey, nativeWireGuardKey],
@@ -76,7 +74,7 @@ function applyWireGuardPatch(changes: Changes, draft: NativeEgressHopPatchDraft)
     ['mtu', draft.mtu, value => integer(value, 576, 9000), Number],
     ['keepalive', draft.keepalive, value => integer(value, 0, 600), Number],
   ])
-  return valid && applyPeerKeyClear(changes, draft.clearPreSharedKey) && applyAmneziaPatch(changes, draft)
+  return valid && applyPeerKeyClear(changes, draft.clearPreSharedKey) && applyAmneziaPatch(changes, draft, original)
 }
 
 function applyRealityPatch(changes: Changes, draft: NativeEgressHopPatchDraft) {
@@ -88,10 +86,10 @@ function applyRealityPatch(changes: Changes, draft: NativeEgressHopPatchDraft) {
 }
 
 /** No nulls, incomplete credentials or default parameters are sent. */
-export function nativeEgressHopChanges(protocol: NativeEgressProtocol, draft: NativeEgressHopPatchDraft): Changes | null {
+export function nativeEgressHopChanges(protocol: NativeEgressProtocol, draft: NativeEgressHopPatchDraft, original?: NativeAwg): Changes | null {
   const changes: Changes = {}
   if (!collectOptionalFields(changes, [['endpoint', draft.endpoint, validEgressEndpoint]])) return null
-  const valid = protocol === 'wireguard' ? applyWireGuardPatch(changes, draft) : applyRealityPatch(changes, draft)
+  const valid = protocol === 'wireguard' ? applyWireGuardPatch(changes, draft, original) : applyRealityPatch(changes, draft)
   return valid && Object.keys(changes).length ? changes : null
 }
 
@@ -108,7 +106,7 @@ export function newEgressHopFormValues(hop: EgressHopDraft): NativeEgressHopPatc
     allowedIp: hop.allowedIp,
     mtu: hop.mtu,
     keepalive: hop.keepalive,
-    amneziaMode: hop.awg ? 'replace' : 'keep',
+    awg: hop.awg,
     amnezia: hop.amnezia,
     realityPublicKey: hop.realityPublicKey,
     realitySni: hop.realitySni,
@@ -131,7 +129,7 @@ export function updateNewEgressHop(
     allowedIp: changes.allowedIp ?? hop.allowedIp,
     mtu: changes.mtu ?? hop.mtu,
     keepalive: changes.keepalive ?? hop.keepalive,
-    awg: changes.amneziaMode ? changes.amneziaMode === 'replace' : hop.awg,
+    awg: changes.awg ?? hop.awg,
     amnezia: changes.amnezia ?? hop.amnezia,
     realityPublicKey: changes.realityPublicKey ?? hop.realityPublicKey,
     realitySni: changes.realitySni ?? hop.realitySni,

@@ -13,14 +13,14 @@ export function coreEditorOptions<const Value extends string>(values: readonly V
 type Props<Value extends string> = {
   label: string; value?: Value; options: readonly CoreEditorOption<Value>[]
   onValueChange: (value: Value) => void; disabled?: boolean
-  className?: string; hideLabel?: boolean; placeholder?: string
+  className?: string; invalid?: boolean; hideLabel?: boolean; placeholder?: string
 }
 
 // Radix reserves the blank string for placeholder; an explicit blank domain choice is still a real item.
 const optionValue = (value: string) => 'option:' + value
 
 export function CoreEditorSelect<Value extends string>({
-  label, value, options, onValueChange, disabled, className, hideLabel, placeholder = '—',
+  label, value, options, onValueChange, disabled, className, invalid, hideLabel, placeholder = '—',
 }: Props<Value>) {
   const id = useId()
   const dir = useDirDetection()
@@ -32,7 +32,7 @@ export function CoreEditorSelect<Value extends string>({
   return <div className={cn('min-w-0 space-y-1.5', className)}>
     <Label id={id + '-label'} htmlFor={id} className={hideLabel ? 'sr-only' : undefined}>{label}</Label>
     <Select dir={dir} value={selected ? optionValue(selected.value) : ''} onValueChange={choose} disabled={disabled}>
-      <SelectTrigger id={id} aria-labelledby={id + '-label'}><SelectValue placeholder={placeholder} /></SelectTrigger>
+      <SelectTrigger aria-invalid={invalid} className={cn(invalid && 'border-destructive')} id={id} aria-labelledby={id + '-label'}><SelectValue placeholder={placeholder} /></SelectTrigger>
       <SelectContent>{options.map(option => <SelectItem key={option.value} value={optionValue(option.value)} disabled={option.disabled}>
         {option.label}
       </SelectItem>)}</SelectContent>

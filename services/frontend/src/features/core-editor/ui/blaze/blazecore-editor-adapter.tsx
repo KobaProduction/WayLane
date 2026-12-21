@@ -4,7 +4,8 @@ import { Button } from '@/shared/ui/button'
 import { coreConfigurationListUrl } from '@/entities/core-config'
 import { useBlazeEditorState, type BlazeCoreEditorAdapterProps } from '../../model/blaze/use-blaze-editor-state'
 import { useBlazeJson } from './blaze-preview'
-import type { CoreEditorWorkspaceProps, DocumentSourceProps } from '../shell/core-editor-workspace'
+import type { CoreEditorWorkspaceProps, DocumentSourceProps, EditorPanels } from '../shell/core-editor-workspace'
+import { BlazeCoreAntiDpiSection } from './blazecore-anti-dpi-section'
 import { BlazeCorePresetsSection } from './blazecore-presets-section'
 import { BlazeCoreOutboundsSection } from './blazecore-outbounds-section'
 import { BlazeCertificateNames, BlazeRuntimeControls } from './runtime-controls'
@@ -67,9 +68,9 @@ function BlazeDraftFeedback({ state }: { state: BlazeEditorState }) {
 }
 
 function BlazeInboundEditor({ state }: { state: BlazeEditorState }) {
-  const { saved, tab, canEdit, dirty, previewing, visualPreview, stageInbound, stageEntryChange, stageEntryRemove, stageBulkRemove, setEditorDirty,
+  const { saved, canEdit, dirty, previewing, visualPreview, stageInbound, stageEntryChange, stageEntryRemove, stageBulkRemove, setEditorDirty,
     openPreset } = state
-  if (!saved || tab !== 'inbounds') return null
+  if (!saved) return null
   return <BlazeCoreInboundsSection key={saved.id} configId={saved.id}
       sourceRevision={saved.revision} nativeSummary={visualPreview?.native_summary ?? saved.native_summary} canEdit={canEdit}
       disableImmediateWrites={dirty || previewing} disableStaging={previewing}
@@ -82,29 +83,47 @@ function BlazeInboundEditor({ state }: { state: BlazeEditorState }) {
       onBindWgPeerPreset={(target, peer, slot) => openPreset({ kind: 'listener-peer', target, peer, slot })} />
 }
 
-function BlazePrimarySections({ state }: { state: BlazeEditorState }) {
-  const { saved, tab, canEdit, dirty, previewing, visualPreview,
-    stageEntryChange, stageEntryRemove, stageBulkRemove, setEditorDirty, openPreset, selectTab,
-    changes, stageGroup, stageEgress, stageAntiDpi, stageDns, savingDocument, stageRoute, stageRule } = state
-  return <>
-    <BlazeInboundEditor state={state} />
-    {saved && tab === 'outbounds' && <BlazeCoreOutboundsSection
+function SharedEgress({ state, tab }: { state: BlazeEditorState; tab: 'outbounds' | 'chains' | 'balancers' }) {
+  const { saved, canEdit, dirty, previewing, visualPreview, stageEntryChange, stageEntryRemove, stageBulkRemove,
+    setEditorDirty, openPreset, selectTab, changes, stageGroup, stageEgress, stageAntiDpi } = state
+  if (!saved) return null
+  return <BlazeCoreOutboundsSection tab={tab}
       configId={saved.id} sourceRevision={saved.revision} canEdit={canEdit}
       onNavigateRouting={() => selectTab('routing')}
       onNavigatePresets={(target, path, hop, slot) => openPreset({ kind: 'egress-hop', target, path, hop, slot })}
       disableImmediateWrites={dirty || previewing} disableStaging={previewing}
       draftGraph={visualPreview?.routing_graph ?? null} draftAntiDpi={visualPreview?.anti_dpi ?? null} stagedGroupPolicies={changes.groups}
       onStageGroupPolicy={stageGroup} onStageEndpoint={stageEntryChange} onStageEntryRemove={stageEntryRemove} onBulkRemove={stageBulkRemove}
-      onStageEgress={stageEgress} onStageAntiDpi={stageAntiDpi} onDirtyChange={setEditorDirty} />}
-    {saved && tab === 'dns' && <BlazeCoreDnsSection
+      onStageEgress={stageEgress} onStageAntiDpi={stageAntiDpi} onDirtyChange={setEditorDirty} />
+}
+
+function SharedRouting({ state }: { state: BlazeEditorState }) {
+  const { saved, canEdit, previewing, visualPreview, stageEntryChange, setEditorDirty, selectTab, changes,
+    stageAntiDpi, savingDocument, stageRoute, stageRule } = state
+  if (!saved) return null
+  return <BlazeCoreRoutingSection key={saved.id}
+    configId={saved.id} revision={saved.revision} canEdit={canEdit} saving={savingDocument || previewing}
+    draftAntiDpi={visualPreview?.anti_dpi ?? null} onStageAntiDpi={stageAntiDpi}
+    draftGraph={visualPreview?.routing_graph ?? null} draftRules={visualPreview?.routing_rules ?? null} onNavigateOutbounds={() => selectTab('outbounds')}
+    stagedRoutes={changes.routing} onStagePolicy={stageEntryChange} onStageRoute={stageRoute} onStageRule={stageRule}
+    onDirtyChange={setEditorDirty} />
+}
+
+function sharedPanels(state: BlazeEditorState): EditorPanels | null {
+  const { saved, canEdit, visualPreview, setEditorDirty, stageDns } = state
+  if (!saved || state.loadError) return null
+  return {
+    inbounds: <BlazeInboundEditor state={state} />,
+    outbounds: <SharedEgress state={state} tab="outbounds" />,
+    chains: <SharedEgress state={state} tab="chains" />,
+    balancers: <SharedEgress state={state} tab="balancers" />,
+    dns: <BlazeCoreDnsSection
       configId={saved.id} revision={saved.revision} canEdit={canEdit}
-      draftSnapshot={visualPreview?.dns ?? null} onStageDns={stageDns} onDirtyChange={setEditorDirty} />}
-    {saved && tab === 'routing' && <BlazeCoreRoutingSection key={saved.id}
-      configId={saved.id} revision={saved.revision} canEdit={canEdit} saving={savingDocument}
-      draftGraph={visualPreview?.routing_graph ?? null} draftRules={visualPreview?.routing_rules ?? null} onNavigateOutbounds={() => selectTab('outbounds')}
-      stagedRoutes={changes.routing} onStagePolicy={stageEntryChange} onStageRoute={stageRoute} onStageRule={stageRule}
-      onDirtyChange={setEditorDirty} />}
-  </>
+      draftSnapshot={visualPreview?.dns ?? null} onStageDns={stageDns} onDirtyChange={setEditorDirty} />,
+    routing: <SharedRouting state={state} />,
+    presets: <SharedPresets state={state} />,
+    assignments: <RuntimeOptions state={state} />,
+  }
 }
 
 function boundedQueryIndex(params: URLSearchParams, key: string, limit: number): number | undefined {
@@ -138,11 +157,25 @@ function readPresetIntent(params: URLSearchParams): ComponentProps<typeof BlazeC
   return pathName && hopIndex !== undefined ? { name, kind, field, pathName, hopIndex } : null
 }
 
-function BlazePresetSections({ state }: { state: BlazeEditorState }) {
-  const { saved, tab, params, canEdit, canCreateBlock, dirty, visualPreview, stagePresetBinding,
-    previewPresetBinding, setEditorDirty, previewing, stageEntryChange, url, savingDocument } = state
+function AntiDpiProfiles({ state }: { state: BlazeEditorState }) {
+  const [open, setOpen] = useState(false)
+  const { saved, canEdit, tr, previewing, editorDirty, visualPreview, stageAntiDpi, setEditorDirty } = state
+  if (!saved || !canEdit) return null
   return <>
-    {saved && tab === 'presets' && <BlazeCorePresetsSection
+    <Button size="sm" variant="outline" disabled={previewing || editorDirty}
+      onClick={() => setOpen(true)}>{tr('antiDpiCatalog')}</Button>
+    {open && <BlazeCoreAntiDpiSection mode="profiles" configId={saved.id} revision={saved.revision}
+      canEdit={canEdit} onClose={() => setOpen(false)} draftOverview={visualPreview?.anti_dpi ?? null}
+      onStage={stageAntiDpi} onDirtyChange={setEditorDirty} />}
+  </>
+}
+
+function SharedPresets({ state }: { state: BlazeEditorState }) {
+  const { saved, params, canEdit, canCreateBlock, dirty, visualPreview, stagePresetBinding,
+    previewPresetBinding, setEditorDirty, url } = state
+  return <>
+    <AntiDpiProfiles state={state} />
+    {saved && <BlazeCorePresetsSection
       configId={saved.id} revision={saved.revision} canEdit={canEdit} canCreateBlock={canCreateBlock} documentDirty={dirty}
       draftWorkspace={visualPreview?.preset_bindings ?? null} onStageBinding={stagePresetBinding}
       onPreviewBinding={previewPresetBinding}
@@ -151,23 +184,18 @@ function BlazePresetSections({ state }: { state: BlazeEditorState }) {
       initialFieldPath={['/protocol/password', '/protocol/private_key'].includes(params.get('presetField') ?? '')
         ? params.get('presetField') : null}
       onPendingChange={setEditorDirty} />}
-    {saved && canEdit && !state.creating && tab === 'presets' && <BlazeCertificateNames
+    {saved && canEdit && !state.creating && <BlazeCertificateNames
       url={url} revision={saved.revision} preview={visualPreview} />}
-    {saved && canEdit && (tab === 'assignments' || state.creating && tab === 'presets') && <BlazeRuntimeControls key={saved.id + ':' + saved.revision}
-      url={url} revision={saved.revision} preview={visualPreview} blockOpen={state.editorDirty} disabled={previewing || savingDocument}
-      onPending={setEditorDirty} stage={stageEntryChange} />}
+    {state.creating && <RuntimeOptions state={state} />}
   </>
 }
 
-function BlazeEditorBody({ state }: { state: BlazeEditorState }) {
-  const { loadError, savingDocument, previewing } = state
-  return <div className="space-y-4" inert={savingDocument || previewing || undefined} aria-busy={savingDocument || previewing}>
-    <BlazeDraftFeedback state={state} />
-    {!loadError && <>
-      <BlazePrimarySections state={state} />
-      <BlazePresetSections state={state} />
-    </>}
-  </div>
+function RuntimeOptions({ state }: { state: BlazeEditorState }) {
+  const { saved, canEdit, url, visualPreview, previewing, savingDocument, setEditorDirty, stageEntryChange } = state
+  if (!saved || !canEdit) return null
+  return <BlazeRuntimeControls key={saved.id + ':' + saved.revision}
+    url={url} revision={saved.revision} preview={visualPreview} blockOpen={state.editorDirty} disabled={previewing || savingDocument}
+    onPending={setEditorDirty} stage={stageEntryChange} />
 }
 
 function canSaveSharedDocument(state: BlazeEditorState) {
@@ -215,7 +243,9 @@ export default function SharedDocument({ documentId, renderAssignments, children
       select: state.selectTab,
       blocked: state.editorDirty || session.saving || state.previewing || state.loading || !!state.loadError,
     },
-    main: <><BlazeRevisionWarning state={state} /><BlazeEditorBody state={draft} /></>,
+    panels: sharedPanels(draft),
+    busy: state.previewing,
+    feedback: <><BlazeRevisionWarning state={state} /><BlazeDraftFeedback state={draft} /></>,
     assignments: sharedAssignments(draft),
   })
 }
