@@ -43,17 +43,11 @@ async def _blaze(db, node, selection):
     if not saved or saved["revision"] != selection["revision"] or not reader.is_modern(saved):
         raise Conflict("configuration_changed")
     profile = await profile_for(db, node)
-    if reader.protected_legacy(profile):
+    if reader.protected_legacy(profile) or (profile and profile["ports"]):
         raise Conflict("legacy_profile")
-    if profile and (profile["source_config_id"], profile["source_config_revision"]) != (
-        selection["id"],
-        selection["revision"],
-    ):
-        if profile["ports"]:
-            raise Conflict("legacy_profile")
-        profile = None
     entries = await reader.entries(saved)
-    return await reader.candidate(profile, entries, profile["revision"] if profile else 0)
+    # A new Core generation starts with its bootstrap document.
+    return await reader.candidate(None, entries, 0)
 
 
 def fingerprint(config):

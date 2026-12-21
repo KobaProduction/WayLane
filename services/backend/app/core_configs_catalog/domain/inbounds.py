@@ -22,6 +22,7 @@ class InboundInventory(TypedDict):
     endpoints: list[dict]
     proxies: list[dict]
     xhttp: list[dict]
+    udp_listeners: list[dict]
     wireguard: list[dict]
     wireguard_peers: list[WireguardPeerInventory]
     reality: list[dict]
@@ -41,6 +42,17 @@ def wireguard_peer_inventory(entries: list[dict], name: str, revision: int) -> W
     return {"revision": revision, **inventory}
 
 
+def _udp_listeners(entries: list[dict]) -> list[dict]:
+    listeners = []
+    for entry in entries:
+        if entry.get("transport") not in {"udp", "quic"}:
+            continue
+        port = str(entry.get("address", "")).rpartition(":")[2]
+        if port.isdecimal() and len(port) <= 5:
+            listeners.append({"name": entry["name"], "port": int(port)})
+    return listeners
+
+
 def inbound_inventory(entries: list[dict], revision: int) -> InboundInventory:
     """Render from one decoded source; each protocol owns its safe projection."""
     wireguard = public_wg_listeners(entries)
@@ -50,6 +62,7 @@ def inbound_inventory(entries: list[dict], revision: int) -> InboundInventory:
         "revision": revision,
         "proxies": public_local_proxies(entries),
         "xhttp": public_managed_xhttp(entries),
+        "udp_listeners": _udp_listeners(entries),
         "wireguard": wireguard,
         "wireguard_peers": [
             wireguard_peer_inventory(entries, listener["name"], revision) for listener in wireguard

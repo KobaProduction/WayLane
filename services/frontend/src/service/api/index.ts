@@ -2723,17 +2723,9 @@ export interface EditorWireguardCreate {
      */
   name: string;
   operation: 'wireguard_create';
-  /**
-     * @minLength 3
-     * @maxLength 64
-     */
-  peer_allowed_ip: string;
+  peer_allowed_ip?: string | null;
   peer_pre_shared_key?: string | null;
-  /**
-     * @minLength 44
-     * @maxLength 44
-     */
-  peer_public_key: string;
+  peer_public_key?: string | null;
   /**
      * @minimum 1024
      * @maximum 65535
@@ -3399,6 +3391,8 @@ export interface HWIDSettings {
   max_limit?: number | null;
   min_limit?: number | null;
   require_hwid_for_manual_sub?: boolean;
+  /** @minimum 1 */
+  wireguard_device_limit?: number;
 }
 
 export type HeaderPlacement = typeof HeaderPlacement[keyof typeof HeaderPlacement];
@@ -4984,6 +4978,8 @@ export interface SubscriptionDevice {
   hwid: string;
   last_used_at: string;
   os_version: string | null;
+  wireguard_addresses?: string[];
+  wireguard_public_key?: string | null;
 }
 
 export interface SubscriptionDeviceList {
@@ -5251,17 +5247,9 @@ export interface WireguardCreateInput {
      * @maxLength 128
      */
   name: string;
-  /**
-     * @minLength 3
-     * @maxLength 64
-     */
-  peer_allowed_ip: string;
+  peer_allowed_ip?: string | null;
   peer_pre_shared_key?: string | null;
-  /**
-     * @minLength 44
-     * @maxLength 44
-     */
-  peer_public_key: string;
+  peer_public_key?: string | null;
   /**
      * @minimum 1024
      * @maximum 65535

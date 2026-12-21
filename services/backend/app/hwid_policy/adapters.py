@@ -36,6 +36,7 @@ def resolve_effective_hwid_settings(
     if policy is None:
         return None
     return HWIDSettings(
+        wireguard_device_limit=global_hwid.wireguard_device_limit,
         enabled=policy.enabled, forced=policy.forced, require_hwid_for_manual_sub=policy.require_hwid_for_manual_sub,
         fallback_limit=policy.limits.fallback, min_limit=policy.limits.minimum, max_limit=policy.limits.maximum,
     )

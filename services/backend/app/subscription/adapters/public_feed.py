@@ -10,7 +10,9 @@ from fastapi import Response
 from fastapi.responses import HTMLResponse
 
 from app.db import AsyncSession
+from app.db.crud.device_tunnels import TunnelRequest
 from app.db.crud.subscription import get_subscription_usages
+from app.db.crud.wireguard import DevicePoolExhausted
 from app.db.models import Subscription
 from app.hwid_policy.adapters import resolve_effective_hwid_settings
 from app.models.settings import (
@@ -27,6 +29,7 @@ from app.models.subscription_models import SubscriptionAccessResponse, Subscript
 from app.operator_context.adapters import BaseOperation, OperatorType
 from app.settings import hwid_settings, subscription_settings
 from app.subscription.adapters.device_admission import SqlDeviceRegistry
+from app.subscription.adapters.device_profiles import select_tunnel, tunnel_request
 from app.subscription.adapters.legacy import FeedLookup
 from app.subscription.adapters.management import SubscriptionManagementOperation
 from app.subscription.adapters.native_delivery import SqlNativeDelivery
@@ -45,7 +48,7 @@ from app.subscription.application.render_config import render_config
 from app.subscription.domain.browser_view import allows_browser_links, redact_import_urls, safe_browser_link
 from app.subscription.domain.delivery_headers import format_headers, place_headers
 from app.subscription.domain.delivery_policy import blocked_client, choose_head_delivery, first_client_rule
-from app.subscription.domain.device import device_limit, requires_device
+from app.subscription.domain.device import device_limit, requires_device, tunnel_device_limit
 from app.subscription.domain.device_admission import DeviceAdmissionDenied, DeviceRejection, PresentedDevice
 from app.subscription.domain.render_formats import render_format, render_is_base64
 from app.subscription.response_policy import (
@@ -311,6 +314,7 @@ class SubscriptionOperation(BaseOperation):
         x_ver_os: str | None,
         x_device_model: str | None,
         is_manual_sub: bool = False,
+        tunnel: TunnelRequest | None = None,
     ):
         global_hwid_conf: HWIDSettings = await hwid_settings()
         effective_hwid_conf = resolve_effective_hwid_settings(global_hwid_conf, role_hwid_settings)
@@ -321,18 +325,29 @@ class SubscriptionOperation(BaseOperation):
         # `forced` also requires the header without a numeric cap; explicit
         # subscription limit 0 remains the opt-out.
         if effective_hwid_conf is None or not effective_hwid_conf.enabled or user_hwid_limit == 0:
+            if tunnel and not tunnel.optional:
+                raise Denial("hwid_required", "WireGuard requires device identification")
             return
 
         limit = self.resolve_subscription_hwid_limit(user_hwid_limit, effective_hwid_conf)
-        registry = SqlDeviceRegistry(db, subscription_uuid)
+        if tunnel:
+            tunnel.limit = tunnel_device_limit(global_hwid_conf.wireguard_device_limit, limit)
+        required = bool(tunnel and not tunnel.optional) or self.is_hwid_enabled(
+            global_hwid_conf, effective_hwid_conf, user_hwid_limit, is_manual_sub=is_manual_sub,
+        )
+        await self._register_device(SqlDeviceRegistry(db, subscription_uuid, tunnel),
+                                    PresentedDevice(x_hwid, x_device_os, x_ver_os, x_device_model), limit, required)
+
+    @staticmethod
+    async def _register_device(registry: SqlDeviceRegistry, presented: PresentedDevice, limit: int | None, required: bool):
         try:
             await admit_device(
-                registry, PresentedDevice(x_hwid, x_device_os, x_ver_os, x_device_model), limit=limit,
-                require_hwid=lambda: self.is_hwid_enabled(
-                    global_hwid_conf, effective_hwid_conf, user_hwid_limit, is_manual_sub=is_manual_sub,
-                ),
+                registry, presented, limit=limit, refresh_registration=registry.tunnel is not None,
+                require_hwid=lambda: required,
                 clock=lambda: dt.now(UTC),
             )
+        except DevicePoolExhausted:
+            raise Denial("service_unavailable", "WireGuard address pool unavailable", 503) from None
         except DeviceAdmissionDenied as exc:
             raise Denial(exc.reason.value, _DEVICE_DENIAL_DETAILS[exc.reason]) from None
 
@@ -349,17 +364,24 @@ class SubscriptionOperation(BaseOperation):
         x_device_model: str | None,
         *,
         manual: bool = False,
+        target: ConfigFormat = ConfigFormat.links,
+        profile: SubscriptionWithInbounds | None = None,
     ) -> None:
         """Enforce the per-subscription HWID policy before serving configuration.
 
         Commercial authorization is performed by get_validated_sub beforehand.
         """
+        tunnel = await tunnel_request(db, profile, db_user, target) if profile is not None else None
+        if target == ConfigFormat.wireguard and tunnel is None:
+            raise Denial("service_unavailable", "No WireGuard host available", 503)
         await self.validate_and_register_hwid(
             db, db_user.uuid, db_user.hwid_limit,
             db_user.admin.role.hwid if db_user.admin and db_user.admin.role else None,
             x_hwid, x_device_os, x_ver_os, x_device_model,
-            is_manual_sub=manual,
+            is_manual_sub=manual, tunnel=tunnel,
         )
+        if profile is not None:
+            select_tunnel(profile, tunnel)
 
     async def allow_browser_links(
         self,
@@ -392,12 +414,13 @@ class SubscriptionOperation(BaseOperation):
         x_device_os: str | None,
         x_ver_os: str | None,
         x_device_model: str | None,
+        profile: SubscriptionWithInbounds | None = None,
     ) -> bool:
         return await authorize_manual_links(
             partial(self.allow_browser_links, db, sub_settings, is_hwid_enabled, x_hwid),
             partial(
                 self.admit_subscription_device, db, db_user, token, user_agent, ip,
-                x_hwid, x_device_os, x_ver_os, x_device_model, manual=True,
+                x_hwid, x_device_os, x_ver_os, x_device_model, manual=True, profile=profile,
             ),
         )
 
@@ -453,6 +476,7 @@ class SubscriptionOperation(BaseOperation):
         admitted = await self._authorize_manual_browser_links(
             db, settings, account, request.token, request.agent, request.ip or "", requires_hwid,
             device.hwid, device.os, device.version, device.model,
+            profile=user,
         )
         links = await manual_links(admitted, partial(self.fetch_config, db, user, ConfigFormat.links))
         variables = await self.get_format_variables(user)
@@ -496,7 +520,7 @@ class SubscriptionOperation(BaseOperation):
             db, account.uuid, request.agent, ip=request.ip, hwid=device.hwid,
             admit=partial(
                 self.admit_subscription_device, db, account, request.token, request.agent, request.ip or "",
-                device.hwid, device.os, device.version, device.model,
+                device.hwid, device.os, device.version, device.model, profile=user, target=rule.target,
             ),
             render=partial(self.fetch_config, db, user, rule.target),
             headers=partial(
@@ -617,6 +641,7 @@ class SubscriptionOperation(BaseOperation):
         admitted = await self._authorize_manual_browser_links(
             db, sub_settings, db_user, token, user_agent, ip, is_hwid_enabled,
             x_hwid, x_device_os, x_ver_os, x_device_model,
+            profile=user,
         )
         links = await manual_links(admitted, partial(self.fetch_config, db, user, ConfigFormat.links))
         format_variables = await self.get_format_variables(user)

@@ -594,6 +594,7 @@
   "subscriptionDeviceEvents": {"title":"Subscription webhooks","description":"Device event log","ui":{"readOnly":"Read-only: this role cannot edit settings or manually deliver events.","loadingSettings":"Loading settings…","unsaved":"Unsaved changes","clean":"No unsaved changes","reload":"Reload","saving":"Saving…","saveChanges":"Save changes","conflictDesc":"Subscription settings changed in another tab or session. Your draft stays on screen. Confirm discarding it before loading the saved version.","loadServer":"Load server version","sections":"Webhook settings sections","eventsTab":"Event delivery","webhookHeading":"Webhook settings","webhookDescription":"Configure external commercial access checks and signed device events.","commercialAccessTitle":"Commercial access fallback","commercialAccessDescription":"Called only when WayLane's local entitlement denies access. A signed 204 allows this request; 403 keeps the denial. Timeout or invalid response returns 503. Local status, expiry, traffic quota and HWID checks still apply.","commercialAccessEnabled":"Check denied local entitlement with external webhook","commercialAccessURL":"Commercial access webhook URL","commercialAccessTimeout":"Request timeout (seconds)","commercialAccessPrivateNetwork":"Allow private/internal network destination (trusted internal services only)","deviceWebhookTitle":"Device event delivery","sendDeviceEvents":"Send device events","webhookURL":"Device event receiver URL","deviceWebhookPrivateNetwork":"Allow private/internal network destination (trusted internal services only)","webhookSecurity":"The shared HMAC signing secret remains a protected Backend secret. Configure webhook destinations here. Private/internal destinations are blocked by default; enable access only for trusted service hosts.","webhookSaveNote":"Save changes above. A successful save does not prove the receiver accepted events.","discardTitle":"Discard unsaved changes?","discardDescription":"Reload will replace your draft with Backend settings. Saved settings will not change.","keepEditing":"Keep editing","discardLoad":"Discard changes and reload","delivery":{"pending":"Queued","sending":"Processing","failed":"Failed / retrying","delivered":"Delivered","exhausted":"Retries exhausted","cancelled":"Cancelled"},"eventState":{"pending":"Queued","sending":"Processing (last reported)","failed":"Failed — awaiting retry","delivered":"Delivered","exhausted":"Attempts exhausted","cancelled":"Cancelled","unknown":"Unknown state"},"eventKind":{"device":{"limit_reached":"Device limit reached","added":"Device added","updated":"Device updated","removed":"Device removed","reset":"Device list reset"}},"eventsTitle":"Device event delivery","eventsDescription":"Counts cover all events. The journal shows only the latest 100. Viewing does not trigger delivery.","refreshing":"Refreshing…","refresh":"Refresh data","staleData":"Last successful data is shown and may be stale.","loadingEvents":"Loading events and totals…","countsLabel":"Delivery states","noData":"no data","summaryTimestamp":"Totals","eventsTimestamp":"Recent events","retryTitle":"Manual retry","retryDescription":"Attempts up to 50 queued or failed events per run. Exhausted events must be requeued individually.","retry":"Retry delivery","retryDialogTitle":"Retry event delivery now?","retryDialogBefore":"Queued or retrying","retryDialogAfter":"Backend will attempt up to 50 deliveries to the configured webhook. The receiver may get a duplicate with the same event ID.","cancel":"Cancel","startRetry":"Start attempt","webhookDisabled":"Webhook delivery is disabled in saved settings. Save and enable it before retrying.","latestEvents":"Recent events","upToHundred":"(up to 100)","filterLabel":"Event status filter","allShown":"All loaded events","noneEvents":"No recent events yet.","noneFiltered":"No loaded events match this status.","listLabel":"Recent device events","attempts":"Attempts","created":"Created","deliveredAt":"Delivery confirmed","nextAttempt":"Next scheduled attempt","autoStopped":"Automatic retries stopped.","lastError":"Last delivery error","returnQueue":"Requeue","returnDialogTitle":"Requeue this event?","returnDialogDesc":"This resets the event's attempt count. It does not confirm delivery and may cause duplicate processing.","returnEvent":"Requeue event","resultChecked":"Events selected","resultDelivered":"Delivered","resultFailed":"Undelivered","retrySuccess":"Manual retry completed. See results below.","retryFailed":"Delivery retry failed","requeueSuccess":"Event requeued. Delivery is not yet confirmed.","requeueFailed":"Could not requeue event","unknownError":"Request failed","validation":{"title":"Title must contain 1–256 characters.","linesCount":"Use 1–8 information lines.","lineLength":"Each information line must contain 1–256 nonblank characters.","webhookLabel":"Webhook URL","deviceCheckLabel":"Device check URL","urlMax":"maximum 2048 characters.","urlFormat":"requires HTTP(S) without credentials or fragment.","httpRequiresPrivate":"HTTP is allowed only for explicitly approved internal/private destinations.","privateNetworkRequired":"Private/internal destinations require explicit permission.","loopbackProhibited":"Loopback destinations are not allowed.","urlInvalid":"invalid URL.","webhookRequired":"Webhook URL is required when delivery is enabled.","commercialWebhookRequired":"Commercial access webhook URL is required when enabled.","timeoutRange":"Timeout must be between 1 and 10 seconds.","missingScenario":"Missing scenario"},"page":{"settingsLink":"General subscription settings","noAccess":"You do not have permission to view subscription webhooks."},"permissionDenied":"You do not have permission for this action.","backendUnavailable":"Service is temporarily unavailable. Your draft remains in this tab."}},
   "subscriptionManageDevices": "Devices",
   "subscriptionNoDevices": "No devices registered",
+  "subscriptionDevicePublicKey": "Public key",
   "subscriptionUnknownDevice": "Unknown device",
   "subscriptionDeleteDevice": "Remove device",
   "subscriptionResetDevices": "Reset all devices",
@@ -1392,6 +1393,10 @@
       "limits": {
         "title": "Device limits",
         "description": "Set the default device count and optional bounds for user HWID limits."
+      },
+      "wireguardLimit": {
+        "title": "WireGuard and AmneziaWG device limit",
+        "description": "Both protocols share a limit of 4 devices per subscription by default. Address allocation requires an HWID. A lower overall device limit takes precedence."
       },
       "fallbackLimit": {
         "title": "Fallback limit",
@@ -3886,8 +3891,13 @@
     "wgPrivateKey": "Private key",
     "wgGenerateKey": "Generate keys",
     "wgPublicKey": "Public key",
+    "wgPoolHint": "Devices receive addresses from this subnet. Server and manually configured peer addresses are excluded.",
+    "wgPortConflict": "UDP port already used by “{{name}}”.",
+    "wgRouteConflict": "This route overlaps another peer on “{{name}}”.",
+    "wgPeerConflict": "The peer and server must have different IP addresses.",
+    "wgPoolConflict": "This subnet overlaps with “{{name}}”. Choose a different subnet.",
     "wgTunnelAddress": "Interface address (CIDR)",
-    "wgPeerTitle": "Initial WireGuard peer",
+    "wgPeerTitle": "Add a static peer",
     "wgPeerPublicKey": "Peer public key",
     "wgPeerAllowedIp": "Peer allowed subnet (CIDR)",
     "wgProtectedHint": "Previously saved private keys, peer keys and routing rules remain protected and unchanged.",
@@ -4055,7 +4065,7 @@
     "inboundOtherProtocol": "Other Native inbound",
     "inboundOtherDetail": "Read-only in this view.",
     "wgPeersTitle": "Interface peers",
-    "wgPeersDescription": "Peer allowed subnets. Private keys and PSKs remain protected.",
+    "wgPeersDescription": "Only static peers are listed here. Subscriber devices connect automatically.",
     "wgPeerAdd": "Add peer",
     "wgPeersLoading": "Loading peers…",
     "wgPeersLoadError": "Could not load peers.",

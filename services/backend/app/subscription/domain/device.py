@@ -18,6 +18,11 @@ def device_limit(explicit: int | None, effective: DevicePolicy | None) -> int | 
     return effective.fallback_limit
 
 
+def tunnel_device_limit(maximum: int, effective_limit: int | None) -> int:
+    """A positive HWID ceiling may narrow the per-subscription tunnel budget."""
+    return min(maximum, effective_limit) if effective_limit and effective_limit > 0 else maximum
+
+
 def requires_device(
     explicit: int | None, effective: DevicePolicy | None, *, manual: bool = False, require_manual: bool = True,
 ) -> bool:

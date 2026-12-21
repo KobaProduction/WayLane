@@ -5,8 +5,10 @@ from uuid import UUID
 
 from fastapi import HTTPException
 
+from app.core_wireguard_deployment.adapters.device_keys import device_keys
 from app.db import AsyncSession
 from app.db.crud.hwid import delete_subscription_hwid, get_subscription_hwids, reset_subscription_hwids
+from app.db.crud.wireguard_leases import device_bindings
 from app.db.models import Subscription
 from app.models.admin import AdminDetails
 from app.models.subscription_models import SubscriptionHWIDListResponse, SubscriptionHWIDResponse
@@ -38,6 +40,12 @@ class SqlAdminDevices:
     async def listed(self, uuid: UUID) -> SubscriptionHWIDListResponse:
         rows = await get_subscription_hwids(self.db, uuid)
         views = [SubscriptionHWIDResponse.model_validate(row) for row in rows]
+        indexed = {view.id: view for view in views}
+        for binding in await device_bindings(self.db, uuid):
+            if view := indexed.get(binding.device_id):
+                view.wireguard_addresses.append(binding.address)
+                if view.wireguard_public_key is None:
+                    _, view.wireguard_public_key = device_keys(binding.key_seed, binding.access_nonce)
         return SubscriptionHWIDListResponse(hwids=views, count=len(views))
 
     async def delete(self, uuid: UUID, hwid: str) -> bool:

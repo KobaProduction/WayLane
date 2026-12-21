@@ -17,6 +17,7 @@ from app.db import AsyncSession, get_db
 from app.db.base import begin_immediate_if_sqlite
 from app.db.crud.admin import directory_username
 from app.db.crud.subscription import subscription_hwid_count_subquery
+from app.db.crud.wireguard import ensure_wireguard_subnet_pools
 from app.db.models import Admin, Subscription, SubscriptionStatus
 from app.hwid_policy.adapters import resolve_effective_hwid_settings
 from app.models.admin import AdminDetails, AdminSimple
@@ -177,6 +178,8 @@ class SubscriptionPolicyChange(BaseModel):
 
 
 class SubscriptionDevice(BaseModel):
+    wireguard_addresses: list[str] = Field(default_factory=list)
+    wireguard_public_key: str | None = None
     hwid: str
     device_os: str | None
     os_version: str | None
@@ -595,6 +598,8 @@ async def edit_standalone_subscription(
     admin: AdminDetails = Depends(require_permission("subscriptions", "update")),
 ):
     await begin_immediate_if_sqlite(db)
+    if body.group_ids is not None:
+        await ensure_wireguard_subnet_pools(db, subscription_uuid)
     row = await _find_subscription(db, subscription_uuid, admin, action="update", lock=True, require_read_scope=True)
     if not can_edit_standalone(admin, row):
         raise HTTPException(403, "This subscription is not editable by the panel operator")

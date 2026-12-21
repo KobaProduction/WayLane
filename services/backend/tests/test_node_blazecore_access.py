@@ -68,6 +68,35 @@ def access_payload(epoch, revision="0", subjects=None):
             "subjects": [] if subjects is None else subjects}
 
 
+@pytest.mark.asyncio
+async def test_scope_revocation_retries_until_ack_even_if_last_count_was_zero():
+    session = control.AgentBinarySession(str(uuid4()), "synthetic")
+    data = access_payload(uuid4())
+    data["scopes"] = {"private": {"active": 0, "revision": "1"}}
+    stale = BlazeAccessReport.model_validate(data)
+    grant = {"subscription_uuid": str(uuid4()), "credential_uuid": str(uuid4()), "expires_at": "190"}
+    await session._send_scope(1, stale, "private", [grant], "2")
+    first = session.outgoing.get_nowait()
+    assert MessageToDict(first.payload)["grants"] == [grant]
+
+    await session._send_scope(1, stale, "private", [], "2")
+    withdrawal = session.outgoing.get_nowait()
+    assert withdrawal.operation == "replace"
+    assert MessageToDict(withdrawal.payload)["grants"] == []
+    previous = session._scope_attempts["private"]
+    session._scope_attempts["private"] = replace(previous, sent_at=previous.sent_at - 6)
+    await session._send_scope(1, stale, "private", [], "2")
+    retry = MessageToDict(session.outgoing.get_nowait().payload)
+    assert retry["grants"] == [] and retry["sync_id"] != previous.sync_id
+
+    data["scopes"]["private"].update(revision="2", applied_sync_id=retry["sync_id"])
+    applied = BlazeAccessReport.model_validate(data)
+    sent = session._scope_attempts["private"]
+    session._scope_attempts["private"] = replace(sent, sent_at=sent.sent_at - 31)
+    await session._send_scope(1, applied, "private", [], "2")
+    assert session.outgoing.empty()
+
+
 def test_blaze_access_exact_wire_numbers():
     epoch, subject = uuid4(), uuid4()
     valid = access_payload(epoch, "18446744073709551615", [

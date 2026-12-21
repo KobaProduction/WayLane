@@ -37,7 +37,7 @@ type NativeInboundChange =
   | { operation: 'xhttp_update'; name: string; bind_host: string; port: number; path: string }
   | { operation: 'wireguard_create'; name: string; bind_host: string; port: number; mtu: number; amnezia: {
       version: '3.1'; s1: number; s2: number; h1: number; h2: number; h3: number; h4: number,
-    } | null; private_key: string; address: string; peer_public_key: string; peer_allowed_ip: string;
+    } | null; private_key: string; address: string; peer_public_key?: string; peer_allowed_ip?: string;
       peer_pre_shared_key?: string }
   | { operation: 'wireguard_update'; name: string; bind_host: string; port: number; mtu: number; amnezia: {
       version: '3.1'; s1: number; s2: number; h1: number; h2: number; h3: number; h4: number,

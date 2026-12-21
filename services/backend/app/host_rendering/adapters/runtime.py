@@ -91,7 +91,8 @@ class HostManager:
     # v3: the inbound finalmask no longer carries server-only "filter" layers ("state_v2" is taken by PR #1020).
     # v4: a disabled, deleted or unserved xHTTP download host is no longer embedded in its parent.
     # v5: only include host inbounds from assigned or explicitly selected, unarchived sources.
-    STATE_CACHE_KEY = "state_v5"
+    # v6: native WireGuard listeners expose the tunnel subnet and public server metadata.
+    STATE_CACHE_KEY = "state_v6"
     KV_BUCKET_NAME = "host_manager_state"
 
     def __init__(self):

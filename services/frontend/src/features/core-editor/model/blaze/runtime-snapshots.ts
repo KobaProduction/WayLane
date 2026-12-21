@@ -49,6 +49,7 @@ export type NativeInboundSnapshot = {
   revision: number
   proxies: ProxyEntry[]
   xhttp: XhttpListener[]
+  udp_listeners?: UdpListener[]
   wireguard: WireGuardListener[]
   wireguard_peers: NativeWireGuardPeerInventory[]
   reality: RealityListener[]
@@ -118,8 +119,12 @@ export type XhttpListener = {
 
 export type NativeAwg = { version: '3.1'; s1: number; s2: number; h1: number; h2: number; h3: number; h4: number }
 
+export type UdpListener = { name: string; port: number }
+
 export type WireGuardListener = {
   name: string
+  addresses?: string[]
+  routes?: string[]
   bind_host: string
   port: number
   mtu: number
@@ -139,6 +144,7 @@ export type NativeWireGuardPeerInventory = {
   revision: number
   name: string
   peer_count: number
+  can_remove_last?: boolean
   editable: boolean
   peers: NativeWireGuardPeer[]
 }

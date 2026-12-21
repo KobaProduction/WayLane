@@ -73,21 +73,20 @@ class SingBoxConfiguration(BaseSubscription):
     def _outbound_tags(self, types: tuple[str, ...]) -> list[str]:
         return [outbound["tag"] for outbound in self.config["outbounds"] if outbound["type"] in types]
 
+    def supports(self, inbound: SubscriptionInboundData) -> bool:
+        if inbound.protocol not in self.protocol_handlers or inbound.network in ("kcp", "splithttp", "xhttp"):
+            return False
+        return inbound.network != "quic" or getattr(inbound.transport_config, "header_type", "none") == "none"
+
     def add(self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict):
         """Add outbound using registry pattern"""
-        # Not supported by sing-box
-        if inbound.network in ("kcp", "splithttp", "xhttp"):
-            return
-        if inbound.network == "quic" and getattr(inbound.transport_config, "header_type", "none") != "none":
+        if not self.supports(inbound):
             return
 
         remark = self._remark_validation(remark)
         self.proxy_remarks.append(remark)
 
-        # Get protocol handler from registry
-        handler = self.protocol_handlers.get(inbound.protocol)
-        if not handler:
-            return
+        handler = self.protocol_handlers[inbound.protocol]
 
         # Build outbound or WireGuard endpoint (sing-box 1.11+)
         built = handler(remark=remark, address=address, inbound=inbound, settings=settings)

@@ -12,7 +12,6 @@ import logging
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED, OperationalError as SQLiteOperationalError
 
@@ -40,6 +39,7 @@ from app.blazecore_control.domain.release import (
     blaze_pilot_config,
     valid_blaze_image,
 )
+from app.blazecore_grants.application import RENEW_SECONDS, BlazeSyncAttempt, BlazeSyncKey
 from app.blazecore_native_gate.adapters.document import BLAZE_DOCUMENT_CAPABILITY, BLAZE_NATIVE_CAPABILITY
 from app.blazecore_profile.adapters import document_profile_payload, mark_profile_error, profile_payload
 from app.blazecore_profile.domain import BLAZE_PROFILE_CAPABILITY, BLAZE_SWAP_CAPABILITY
@@ -53,7 +53,6 @@ from app.blazecore_replacement.domain import (
 )
 from app.blazecore_usage.adapters import (
     BLAZE_ACCESS_CAPABILITY,
-    RENEW_SECONDS,
     BlazeAccessReport,
     BlazeAccountingError,
     build_blaze_grants,
@@ -69,9 +68,18 @@ from app.core_configs_catalog.adapters.scoped_grants import (
     scoped_grants,
     scoped_request,
 )
+from app.core_configs_catalog.adapters.tunnel_grants import tunnel_grants
+from app.core_configs_catalog.adapters.wireguard_inventory import (
+    PEER_CAPABILITIES,
+    native_interfaces,
+    previous_interfaces,
+)
 from app.core_runtime.adapters import connections, node_commands as core_commands, switching
+from app.core_wireguard_deployment.adapters import SqlWireGuardSubnetInventory
+from app.core_wireguard_deployment.domain import PEER_CAPABILITY, PEER_REPORT_TTL
 from app.db.base import SessionLocal
 from app.db.core_occupancy import power_in_flight, switching as switch_pending
+from app.db.crud.wireguard import reconcile_wireguard_subnets
 from app.db.models import (
     node_agent_blazecore_desired,
     node_agent_blazecore_profiles,
@@ -200,15 +208,6 @@ async def check_agent(node_uuid: str, secret: str) -> None:
             raise HTTPException(403, "Node not approved")
 
 
-@dataclass(frozen=True, slots=True)
-class BlazeSyncAttempt:
-    key: tuple[int, str, str]
-    revision: str
-    sent_at: float
-    sync_id: str | None
-    expiries: tuple[int, ...] = ()
-
-
 def _xray_pin_payload(xray) -> dict[str, str]:
     pin = xray.get("release_install_image")
     return {"image_pin": pin} if pin else {}
@@ -217,11 +216,23 @@ def _xray_pin_payload(xray) -> dict[str, str]:
 SERVER_CAPABILITIES = [
     PRIVATE_TLS_CAPABILITY,
     connections.CAPABILITY,
-    BLAZE_ACCESS_CAPABILITY, BLAZE_PROFILE_CAPABILITY, OFFICIAL_IMAGE_CAPABILITY, TAGGED_CAPABILITY,
+    BLAZE_ACCESS_CAPABILITY, BLAZE_PROFILE_CAPABILITY, OFFICIAL_IMAGE_CAPABILITY, TAGGED_CAPABILITY, PEER_CAPABILITY,
     core_commands.CAPABILITY, core_commands.PROGRESS, core_commands.POWER, core_commands.PREPARE,
     core_commands.PREPARE_CONFIG, PULL_CAPABILITY, AGENT_PULL_CAPABILITY, BLAZE_NATIVE_CAPABILITY,
     BLAZE_DOCUMENT_CAPABILITY, BLAZE_SWAP_CAPABILITY, XRAY_INSTALL_CAPABILITY, XRAY_INSTALL_OBSERVE,
 ]
+
+
+def lease_frames(operation: str, payload: dict):
+    if operation != "peers":
+        yield payload
+        return
+    # One atomic snapshot, including the empty (revoke all) case. Even 512
+    # full IPv6 route lists fit both the protobuf and Node JSON frame bounds.
+    peers = payload["peers"]
+    parts = max(1, (len(peers) + 511) // 512)
+    for index in range(parts):
+        yield {**payload, "part": index + 1, "parts": parts, "peers": peers[index * 512:(index + 1) * 512]}
 
 
 class AgentBinarySession:
@@ -269,6 +280,7 @@ class AgentBinarySession:
         self._retry_blaze_settlement = False
         self._blaze_sync: BlazeSyncAttempt | None = None
         self._scope_attempts: dict[str, BlazeSyncAttempt] = {}
+        self._peer_attempt: BlazeSyncAttempt | None = None
         self._blaze_retired_epochs: set[str] = set()
         self._blaze_profile_sent: tuple[int, int, str] | None = None
         self._plan_sent: str | None = None
@@ -327,12 +339,8 @@ class AgentBinarySession:
         if message.kind != "hello":
             raise ValueError("hello required before control traffic")
         await check_agent(self.node_uuid, self._secret)
+        await self._open_session()
         self._started = True
-        # A new authenticated session after a reconnect command confirms
-        # that the Node itself re-established control without a restart.
-        from app.node_lifecycle.adapters import complete_node_reconnect
-        async with SessionLocal() as db:
-            await complete_node_reconnect(db, self.node_uuid)
         await self.outgoing.put(
             new_message(
                 "hello_ack", self.node_uuid, payload={
@@ -341,6 +349,19 @@ class AgentBinarySession:
                 }
             )
         )
+
+    async def _open_session(self) -> None:
+        # Fence presence updates from a superseded WSS reader.
+        from app.node_lifecycle.adapters import complete_node_reconnect
+
+        self._session_id = str(uuid.uuid4())
+        node = node_agent_registrations
+        async with SessionLocal() as db:
+            await complete_node_reconnect(db, self.node_uuid)
+            await db.execute(update(node).where(node.c.node_uuid == self.node_uuid).values(
+                peer_observation={"session": self._session_id},
+            ))
+            await db.commit()
 
     async def _receive_telemetry(self, message: pb.Envelope) -> None:
         payload = MessageToDict(message.payload, preserving_proto_field_name=True)
@@ -420,15 +441,28 @@ class AgentBinarySession:
         table = node_agent_blazecore_profiles
         scope = (table.c.node_uuid == self.node_uuid, table.c.generation == generation,
                  table.c.revision == receipt.revision)
-        ciphertext = await db.scalar(select(table.c.encrypted_native_config).where(*scope))
+        row = (await db.execute(select(table.c.encrypted_native_config, table.c.applied_revision).where(*scope))).first()
+        if row is None:
+            return
+        ciphertext = row.encrypted_native_config
         if is_document_source(ciphertext) and not await self._finish_checked_profile_receipt(db, generation, receipt):
             return
         applied = ({"applied_revision": receipt.revision, "epoch": str(receipt.epoch),
                     "native_generation": receipt.native_generation} if receipt.status == "applied" else {})
+        rebuild = applied and await self._lock_changed_pools(db, row)
         await db.execute(update(table).where(*scope).values(
             status=receipt.status, last_error=receipt.error_code, reported_at=datetime.now(UTC), **applied,
         ))
+        if rebuild:
+            await reconcile_wireguard_subnets(db)
         await db.commit()
+
+    async def _lock_changed_pools(self, db, row) -> bool:
+        current = native_interfaces(row.encrypted_native_config) if row.encrypted_native_config else ()
+        if not current and not await previous_interfaces(db, self.node_uuid, row.applied_revision):
+            return False
+        await SqlWireGuardSubnetInventory(db).lock()
+        return True
 
     async def _finish_checked_profile_receipt(self, db, generation, receipt) -> bool:
         from app.core_configs_catalog.adapters.apply_plan import finish, pending
@@ -462,6 +496,8 @@ class AgentBinarySession:
                 MessageToDict(message.payload, preserving_proto_field_name=True))
         except ValidationError as exc:
             raise ValueError("invalid BlazeCore access snapshot") from exc
+        if (report.peer_sync_id or report.peer_document_revision) and PEER_CAPABILITY not in self._session_capabilities:
+            raise ValueError("Tunnel access was not negotiated")
         if report.scopes is not None and TAGGED_CAPABILITY not in self._session_capabilities:
             raise ValueError("Inbound access was not negotiated")
         prior = self._blaze_report
@@ -477,7 +513,7 @@ class AgentBinarySession:
     async def _record_current_blaze_access(self, generation: int, report: BlazeAccessReport) -> bool:
         try:
             async with SessionLocal() as db:
-                return await record_blaze_report(db, self.node_uuid, generation, report)
+                return await record_blaze_report(db, self.node_uuid, generation, report, session=self._session_id)
         except (SQLAlchemyError, BlazeAccountingError) as exc:
             # A failed optional diagnostic/accounting write must stop lease renewal,
             # not terminate otherwise healthy control.
@@ -648,7 +684,7 @@ class AgentBinarySession:
         if not capabilities <= self._session_capabilities:
             return None
         report = self._blaze_report
-        return report if report is not None and time.monotonic() - report[2] <= 35 else None
+        return report if report is not None and time.monotonic() - report[2] <= PEER_REPORT_TTL else None
 
     async def _push_blaze_profile(self) -> None:
         needed = {BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY, BLAZE_PROFILE_CAPABILITY}
@@ -803,6 +839,47 @@ class AgentBinarySession:
         payload.update(operation_id=plan["operation_id"], expected_mode=mode,
                        expected_epoch=receipt["epoch"], expected_runtime=receipt["native_generation"])
 
+    async def _push_tunnel_peers(self) -> None:
+        current = self._available_blaze_report(PEER_CAPABILITIES)
+        if current is None or self.outgoing.full():
+            return
+        generation, report, _ = current
+        async with SessionLocal() as db:
+            if await lock_running_blaze(db, self.node_uuid, generation, editing=True) is None:
+                return
+            profile = await self._blaze_profile(db, generation, lock=True)
+            revision = await self._tunnel_revision(db, profile, report)
+            if revision is None:
+                return
+            grants = await tunnel_grants(db, profile, datetime.now(UTC))
+            await db.commit()
+        if self._blaze_report is current and grants is not None:
+            await self._send_tunnel_peers(generation, report, revision, grants)
+
+    async def _tunnel_revision(self, db, profile, report):
+        if not profile or not profile["source_config_id"] or profile["ports"] or profile["status"] != "applied":
+            return None
+        if profile["revision"] != profile["applied_revision"] or profile["epoch"] != str(report.epoch):
+            return None
+        revision = str(profile["revision"])
+        if profile["native_generation"] != report.runtime_generation:
+            if report.peer_profile_revision != revision or int(profile["native_generation"] or 0) >= int(report.runtime_generation):
+                return None
+            table = node_agent_blazecore_profiles
+            await db.execute(update(table).where(
+                table.c.node_uuid == self.node_uuid, table.c.generation == profile["generation"],
+                table.c.revision == profile["revision"], table.c.epoch == str(report.epoch),
+            ).values(native_generation=report.runtime_generation))
+        return revision
+
+    async def _send_tunnel_peers(self, generation, report, revision, grants):
+        identities = [(g["inbound"], g["public_key"], g["allowed_ips"]) for g in grants]
+        key = self._sync_key(generation, report, revision, identities)
+        payload = {"profile_revision": revision, "peers": grants}
+        self._peer_attempt = await self._send_leases(
+            key, report, "peers", payload, self._peer_attempt, report.peer_sync_id,
+        )
+
     async def _push_blaze_access(self) -> None:
         current = self._available_blaze_report({BLAZE_CAPABILITY, BLAZE_MANAGEMENT_CAPABILITY, BLAZE_ACCESS_CAPABILITY})
         if current is None:
@@ -843,22 +920,32 @@ class AgentBinarySession:
 
     async def _send_scope(self, generation, report, tag, grants, revision):
         scope = report.scopes[tag]
-        if not grants and not scope.active:
+        previous = self._scope_attempts.get(tag)
+        # A zero count can predate our last delivery. Only a matching receipt confirms withdrawal.
+        if not grants and not scope.active and previous is None:
             return
         key = self._grant_key(generation, report, (tag, revision, report.runtime_generation), grants)
-        previous = self._scope_attempts.get(tag)
+        receipt = scope.applied_sync_id if scope.active == len(grants) else None
+        payload = {"profile_revision": revision, "inbound": tag, "revision": scope.revision, "grants": grants}
+        self._scope_attempts[tag] = await self._send_leases(
+            key, report, "replace", payload, previous, receipt,
+        )
+
+    async def _send_leases(self, key: BlazeSyncKey, report: BlazeAccessReport, operation: str,
+                           payload: dict, previous: BlazeSyncAttempt | None, receipt: uuid.UUID | None) -> BlazeSyncAttempt:
+        grants = payload["peers"] if operation == "peers" else payload["grants"]
         expiries = tuple(int(g["expires_at"]) for g in grants)
-        if previous and previous.key == key and not any(a < b for a, b in zip(expiries, previous.expiries)):
-            matched = str(scope.applied_sync_id) == previous.sync_id and scope.active == len(grants)
-            if time.monotonic() - previous.sent_at < (RENEW_SECONDS if matched else 5):
-                return
+        if previous and not previous.needs_refresh(key, expiries, str(receipt) if receipt else None, time.monotonic()):
+            return previous
         sync_id = str(uuid.uuid4())
-        payload = {"epoch": str(report.epoch), "revision": scope.revision, "grants": grants,
-                   "inbound": tag, "runtime_generation": report.runtime_generation,
-                   "profile_revision": revision, "sync_id": sync_id}
-        await self.outgoing.put(new_message("blazecore_sync", self.node_uuid, core_id=BLAZE_CORE_ID,
-                                            generation=generation, operation="replace", payload=payload))
-        self._scope_attempts[tag] = BlazeSyncAttempt(key, scope.revision, time.monotonic(), sync_id, expiries)
+        payload.update(epoch=key.epoch, runtime_generation=report.runtime_generation, sync_id=sync_id)
+        for fragment in lease_frames(operation, payload):
+            await self.outgoing.put(new_message(
+                "blazecore_sync", self.node_uuid, core_id=BLAZE_CORE_ID,
+                generation=key.generation, operation=operation, payload=fragment,
+            ))
+        revision = payload.get("revision", report.runtime_generation)
+        return BlazeSyncAttempt(key, revision, time.monotonic(), sync_id, expiries)
 
     async def _blaze_profile_allows_grants(self, db, profile, report, now) -> bool:
         if profile is None:
@@ -883,10 +970,15 @@ class AgentBinarySession:
                     and expiry is not None and expiry > now)
 
     @staticmethod
-    def _grant_key(generation, report, profile_revision, grants) -> tuple[int, str, str]:
-        selected = [(g["subscription_uuid"], g["credential_uuid"], g.get("credentials", [])) for g in grants]
-        digest = hashlib.sha256(json.dumps([profile_revision, selected], separators=(",", ":")).encode())
-        return generation, str(report.epoch), digest.hexdigest()
+    def _sync_key(generation, report, revision, identities) -> BlazeSyncKey:
+        # Only the digest survives delivery. A session must not retain credentials.
+        payload = json.dumps([revision, identities], separators=(",", ":")).encode()
+        return BlazeSyncKey(generation, str(report.epoch), hashlib.sha256(payload).hexdigest())
+
+    @classmethod
+    def _grant_key(cls, generation, report, profile_revision, grants) -> BlazeSyncKey:
+        identities = [(g["subscription_uuid"], g["credential_uuid"], g.get("credentials", [])) for g in grants]
+        return cls._sync_key(generation, report, profile_revision, identities)
 
     def _blaze_grants_due(self, key, report, grants, active) -> bool:
         previous = self._blaze_sync
@@ -1046,6 +1138,7 @@ class AgentBinarySession:
     async def _push_blaze_reconciliation(self):
         try:
             await self._push_blaze_profile()
+            await self._push_tunnel_peers()
             await self._push_blaze_access()
         except SQLAlchemyError as exc:
             self._blaze_report = None
@@ -1449,3 +1542,16 @@ class AgentBinarySession:
     async def close(self) -> None:
         self.stopped.set()
         self._receipt_ready.set()
+        if not self._started:
+            return
+        self._started = False
+        node = node_agent_registrations
+        try:
+            async with SessionLocal() as db:
+                await db.execute(update(node).where(
+                    node.c.node_uuid == self.node_uuid,
+                    node.c.peer_observation["session"].as_string() == self._session_id,
+                ).values(peer_observation=None))
+                await db.commit()
+        except SQLAlchemyError as exc:
+            logger.warning("Peer observation will expire by timeout (%s)", type(exc).__name__)

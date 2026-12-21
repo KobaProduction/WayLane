@@ -128,8 +128,8 @@ class WireguardCreateInput(WireguardUpdateInput):
     name: str = Field(min_length=1, max_length=128)
     private_key: str = Field(min_length=44, max_length=44)
     address: str = Field(min_length=3, max_length=64)
-    peer_public_key: str = Field(min_length=44, max_length=44)
-    peer_allowed_ip: str = Field(min_length=3, max_length=64)
+    peer_public_key: str | None = Field(default=None, min_length=44, max_length=44)
+    peer_allowed_ip: str | None = Field(default=None, min_length=3, max_length=64)
     peer_pre_shared_key: str | None = Field(default=None, min_length=44, max_length=44)
 
 
@@ -668,8 +668,8 @@ class EditorWireguardCreate(BaseModel):
     amnezia: AmneziaWGInput | None = None
     private_key: str = Field(min_length=44, max_length=44)
     address: str = Field(min_length=3, max_length=64)
-    peer_public_key: str = Field(min_length=44, max_length=44)
-    peer_allowed_ip: str = Field(min_length=3, max_length=64)
+    peer_public_key: str | None = Field(default=None, min_length=44, max_length=44)
+    peer_allowed_ip: str | None = Field(default=None, min_length=3, max_length=64)
     peer_pre_shared_key: str | None = Field(default=None, min_length=44, max_length=44)
 
 

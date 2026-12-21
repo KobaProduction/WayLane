@@ -38,7 +38,7 @@ def sample() -> dict:
 
 def test_peer_create_update_remove_keeps_original_secrets_and_mask_policy():
     entry = sample()
-    entry["rules"][0]["client_chain"] = "reality-egress"
+    entry["rules"] = [{"masks": ["10.77.0.2/32"], "action": "allow", "client_chain": "reality-egress"}]
     entry["protocol"]["peers"][0]["pre_shared_key"] = "synthetic-private-psk"
     original = deepcopy(entry)
     second_key = key()
@@ -150,7 +150,7 @@ def test_peer_catalog_persists_encrypted_revisioned_drafts_without_node_changes(
                 entries = read_modern_entries(row["encrypted_native_config"])
                 assert len(entries[0]["protocol"]["peers"]) == 1
                 assert entries[0]["protocol"]["peers"][0]["public_key"] == peer2
-                assert entries[0]["rules"] == [{"masks": ["10.77.0.9/32"], "action": "allow"}]
+                assert entries[0]["rules"] == sample()["rules"]
                 assert (await repository.list_assignments(db, document_id)) == []
         finally:
             await engine.dispose()
@@ -240,7 +240,7 @@ def test_peer_psk_persists_encrypted_and_is_absent_from_public_inventory(tmp_pat
                 row = await repository.saved_row(db, identifier)
                 entries = read_modern_entries(row["encrypted_native_config"])
                 assert "pre_shared_key" not in entries[0]["protocol"]["peers"][1]
-                assert entries[0]["rules"][0]["masks"] == ["10.77.0.2/32", "10.77.0.3/32"]
+                assert entries[0]["rules"] == sample()["rules"]
                 assert (await repository.list_assignments(db, identifier)) == []
         finally:
             await engine.dispose()

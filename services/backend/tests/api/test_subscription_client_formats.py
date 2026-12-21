@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import UUID, uuid4
 
+import pytest
+from cryptography.fernet import Fernet
 from fastapi import status
 from sqlalchemy import select
 
@@ -24,7 +26,7 @@ from tests.api.helpers import (
     unique_name,
 )
 from tests.api.sample_data import XRAY_CONFIG
-from tests.wireguard_fixtures import xray_wireguard
+from tests.api.wireguard_runtime import install_native, remove_native
 
 
 def setup_groups(access_token: str, count: int = 1):
@@ -282,19 +284,37 @@ def test_subscription_body_start_placement_moves_headers_into_body(
         cleanup_groups(access_token, core, groups)
 
 
-def test_wireguard_subscription_outputs_are_consistent(access_token, core_sync_headers):
+@pytest.fixture
+def native_provider(monkeypatch):
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+    nodes = []
+
+    def install(name, private_key):
+        nodes.append(asyncio.run(install_native(name, 51820, "10.30.0.1/24", private_key=private_key)))
+
+    try:
+        yield install
+    finally:
+        asyncio.run(remove_native(nodes))
+
+
+def _assert_device_key(access_token, subscription, private):
+    assert private and private != subscription.proxy_settings["wireguard"]["private_key"]
+    url = f"/api/subscriptions/{subscription.uuid}/devices"
+    response = client.get(url, headers=auth_headers(access_token))
+    assert response.status_code == 200
+    device, = response.json()["devices"]
+    assert get_wireguard_public_key(private) == device["wireguard_public_key"]
+
+
+def test_wireguard_subscription_outputs_are_consistent(access_token, core_sync_headers, native_provider):
     interface_private_key, _ = generate_wireguard_keypair()
     interface_public_key = get_wireguard_public_key(interface_private_key)
     interface_name = unique_name("wg_subscription")
     host_remark = "WG {SUBSCRIPTION_UUID}"
     endpoint = "198.51.100.10"
 
-    core = create_core(
-        access_token,
-        name=unique_name("wireguard_subscription_core"),
-        config=xray_wireguard(interface_name, interface_private_key, ["10.30.0.1/24"], port=51820),
-        fallbacks=[],
-    )
+    native_provider(interface_name, interface_private_key)
 
     host_response = client.post(
         "/api/host",
@@ -329,7 +349,8 @@ def test_wireguard_subscription_outputs_are_consistent(access_token, core_sync_h
 
         parsed = urlsplit(link)
         query = parse_qs(parsed.query)
-        assert unquote(parsed.username or "") == subscription.proxy_settings["wireguard"]["private_key"]
+        key = unquote(parsed.username or "")
+        _assert_device_key(access_token, subscription, key)
         assert parsed.hostname == endpoint
         assert parsed.port == 51820
         assert query["publickey"] == [interface_public_key]
@@ -345,7 +366,7 @@ def test_wireguard_subscription_outputs_are_consistent(access_token, core_sync_h
         assert len(config_bodies) == 1
 
         body = config_bodies[0]
-        assert f"PrivateKey = {subscription.proxy_settings['wireguard']['private_key']}" in body
+        assert f"PrivateKey = {key}" in body
         assert f"Address = {dynamic_address}" in body
         assert f"PublicKey = {interface_public_key}" in body
         assert "AllowedIPs = 0.0.0.0/0, ::/0" in body
@@ -355,21 +376,15 @@ def test_wireguard_subscription_outputs_are_consistent(access_token, core_sync_h
         _delete_renderable_subscription(access_token, subscription)
         delete_group(access_token, group["id"])
         client.delete(f"/api/host/{host_id}", headers=auth_headers(access_token))
-        delete_core(access_token, core["id"])
 
 
-def test_xray_subscription_includes_wireguard_outbound(access_token, core_sync_headers):
+def test_xray_subscription_includes_wireguard_outbound(access_token, core_sync_headers, native_provider):
     interface_private_key, _ = generate_wireguard_keypair()
     interface_public_key = get_wireguard_public_key(interface_private_key)
     interface_name = unique_name("wg_xray_subscription")
     endpoint = "198.51.100.11"
 
-    core = create_core(
-        access_token,
-        name=unique_name("wireguard_xray_core"),
-        config=xray_wireguard(interface_name, interface_private_key, ["10.30.0.1/24"], port=51820),
-        fallbacks=[],
-    )
+    native_provider(interface_name, interface_private_key)
 
     host_response = client.post(
         "/api/host",
@@ -410,7 +425,7 @@ def test_xray_subscription_includes_wireguard_outbound(access_token, core_sync_h
         outbound = wireguard_outbounds[0]
         assert outbound["tag"] == "proxy"
         settings = outbound["settings"]
-        assert settings["secretKey"] == subscription.proxy_settings["wireguard"]["private_key"]
+        _assert_device_key(access_token, subscription, settings["secretKey"])
         assert settings["address"]
         assert settings["address"][0] == subscription.proxy_settings["wireguard"]["peer_ips"][0]
         assert settings["address"][0].startswith("10.")
@@ -428,20 +443,14 @@ def test_xray_subscription_includes_wireguard_outbound(access_token, core_sync_h
         _delete_renderable_subscription(access_token, subscription)
         delete_group(access_token, group["id"])
         client.delete(f"/api/host/{host_id}", headers=auth_headers(access_token))
-        delete_core(access_token, core["id"])
 
 
-def test_singbox_subscription_includes_wireguard_endpoint(access_token, core_sync_headers):
+def test_singbox_subscription_includes_wireguard_endpoint(access_token, core_sync_headers, native_provider):
     interface_private_key, interface_public_key = generate_wireguard_keypair()
     interface_name = unique_name("wg_singbox_subscription")
     endpoint = "198.51.100.12"
 
-    core = create_core(
-        access_token,
-        name=unique_name("wireguard_singbox_core"),
-        config=xray_wireguard(interface_name, interface_private_key, ["10.30.0.1/24"], port=51820),
-        fallbacks=[],
-    )
+    native_provider(interface_name, interface_private_key)
 
     host_response = client.post(
         "/api/host",
@@ -484,7 +493,7 @@ def test_singbox_subscription_includes_wireguard_endpoint(access_token, core_syn
         assert wireguard_ep["address"][0] == subscription.proxy_settings["wireguard"]["peer_ips"][0]
         assert wireguard_ep["address"][0].startswith("10.")
         assert wireguard_ep["address"][0].endswith("/32")
-        assert wireguard_ep["private_key"] == subscription.proxy_settings["wireguard"]["private_key"]
+        _assert_device_key(access_token, subscription, wireguard_ep["private_key"])
 
         peers = wireguard_ep["peers"]
         assert len(peers) == 1
@@ -510,7 +519,6 @@ def test_singbox_subscription_includes_wireguard_endpoint(access_token, core_syn
         _delete_renderable_subscription(access_token, subscription)
         delete_group(access_token, group["id"])
         client.delete(f"/api/host/{host_id}", headers=auth_headers(access_token))
-        delete_core(access_token, core["id"])
 
 
 # Tests for /api/users/simple endpoint

@@ -560,17 +560,14 @@ class ClashConfiguration(BaseSubscription):
                 return 0
         return port
 
+    def supports(self, inbound: SubscriptionInboundData) -> bool:
+        return inbound.protocol in self.protocol_handlers and inbound.network not in ("kcp", "splithttp", "xhttp")
+
     def add(self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict):
-        # not supported by clash
-        if inbound.network in ("kcp", "splithttp", "xhttp"):
+        if not self.supports(inbound):
             return
-
         proxy_remark = self._remark_validation(remark)
-
-        # Use registry to build node
-        handler = self.protocol_handlers.get(inbound.protocol)
-        if not handler:
-            return
+        handler = self.protocol_handlers[inbound.protocol]
 
         node = handler(proxy_remark, address, inbound, settings)
         if node:
@@ -728,29 +725,9 @@ class ClashMetaConfiguration(ClashConfiguration):
 
         return reserved
 
-    def add(self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict):
-        # not supported by clash-meta
-        if inbound.network == "kcp":
-            return
-        if inbound.network in ("splithttp", "xhttp") and inbound.protocol != "vless":
-            return
-
-        # QUIC with header not supported
-        if (
-            inbound.network == "quic"
-            and hasattr(inbound.transport_config, "header_type")
-            and inbound.transport_config.header_type != "none"
-        ):
-            return
-
-        proxy_remark = self._remark_validation(remark)
-
-        # Use registry to build node
-        handler = self.protocol_handlers.get(inbound.protocol)
-        if not handler:
-            return
-
-        node = handler(proxy_remark, address, inbound, settings)
-        if node:
-            self.data["proxies"].append(node)
-            self.proxy_remarks.append(proxy_remark)
+    def supports(self, inbound: SubscriptionInboundData) -> bool:
+        if inbound.protocol not in self.protocol_handlers or inbound.network == "kcp":
+            return False
+        if inbound.network in ("splithttp", "xhttp"):
+            return inbound.protocol == "vless"
+        return inbound.network != "quic" or getattr(inbound.transport_config, "header_type", "none") == "none"

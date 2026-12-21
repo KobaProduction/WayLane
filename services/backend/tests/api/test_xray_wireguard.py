@@ -1,8 +1,5 @@
 import asyncio
-import io
-import zipfile
 from copy import deepcopy
-from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 import pytest
@@ -23,10 +20,27 @@ from tests.api.helpers import (
 from tests.wireguard_fixtures import xray_wireguard
 
 
+def test_explicit_wireguard_without_host_denies_before_device_events(
+    access_token, active_subscription_factory, monkeypatch,
+):
+    from unittest.mock import AsyncMock
+
+    from app.subscription.adapters import public_feed
+
+    subscription = active_subscription_factory(group_ids=[])
+    admission = AsyncMock()
+    monkeypatch.setattr(public_feed, "admit_device", admission)
+    response = client.get(subscription["url"], headers={"X-HWID": "missing-host", "User-Agent": "TestClient/wireguard"})
+    assert response.status_code == 503
+    admission.assert_not_awaited()
+    devices = client.get(f"/api/subscriptions/{subscription['uuid']}/devices", headers=auth_headers(access_token))
+    assert devices.json()["devices"] == []
+
+
 def test_xray_wireguard_lifecycle_preserves_other_native_allocations(access_token, active_subscription_factory):
     """Native WireGuard IP allocation stays stable when another Xray/WG core changes."""
     headers = auth_headers(access_token)
-    secret, public = generate_wireguard_keypair()
+    secret, _ = generate_wireguard_keypair()
     prior_tag, xray_tag = unique_name("prior_wg"), unique_name("xray_wg")
     prior = create_core(access_token, config=xray_wireguard(prior_tag, secret, ["10.91.0.1/24"]))
     prior_group = create_group(access_token, inbound_tags=[prior_tag])
@@ -59,21 +73,11 @@ def test_xray_wireguard_lifecycle_preserves_other_native_allocations(access_toke
         assert detail["protocol"] == "wireguard"
         assert detail["network"] == "udp"
 
-        response = client.get(subscription['url'], headers={"X-HWID": "format-test-device", "User-Agent": "TestClient/links"})
-        assert response.status_code == 200
-        link = urlsplit(response.text.strip())
-        assert link.port == 51821
-        query = parse_qs(link.query)
-        assert query["publickey"] == [public]
-        assert query["address"] == ["10.92.0.2/32,fd92::2/128"]
-        assert query["mtu"] == ["1380"]
-        response = client.get(subscription['url'], headers={"X-HWID": "format-test-device", "User-Agent": "TestClient/wireguard"})
-        assert response.status_code == 200
-        with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
-            body = archive.read(archive.namelist()[0]).decode()
-        assert "Address = 10.92.0.2/32, fd92::2/128" in body
-        assert f"PublicKey = {public}" in body
-        assert "Endpoint = 198.51.100.20:51821" in body
+        for driver in ("links", "wireguard"):
+            response = client.get(subscription['url'], headers={"X-HWID": "format-test-device", "User-Agent": f"TestClient/{driver}"})
+            assert response.status_code == 503
+        devices = client.get(f"/api/subscriptions/{subscription['uuid']}/devices", headers=headers)
+        assert devices.json()["devices"] == []
 
         # Moving the Xray subnet must not mutate other native WireGuard allocation.
         config = deepcopy(xray["config"])

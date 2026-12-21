@@ -232,7 +232,7 @@ async def assert_preview_protected(db, node, config, switch):
     from app.db.core_occupancy import switch_owner, switching as occupied
     from app.routers.saved_core_configs import PrepareApply, prepare_assignment
 
-    request = PrepareApply(node_uuid=node, expected_generation=1, expected_profile_revision=0,
+    request = PrepareApply(node_uuid=node, expected_generation=switch["request"]["target"], expected_profile_revision=0,
                            expected_config_revision=config["revision"])
     with pytest.raises(HTTPException) as rejected:
         await prepare_assignment(UUID(config["id"]), request, db=db)
@@ -256,7 +256,7 @@ async def apply_saved_target(db, node, config):
     assert switch["status"] == "checking"
     assert "private-credential" not in str(switch["request"])
     await assert_preview_protected(db, node, config, switch)
-    await apply_plan.receive(db, node, 1, {
+    await apply_plan.receive(db, node, switch["request"]["target"], {
         "operation_id": switch["request"]["plan"], "mode": "swap", "epoch": str(uuid4()),
         "native_generation": "7", "disruptive": False, "sections": ["inbounds"],
         "objects": [{"section": "inbounds", "name": "local-qa", "operation": "added"}],
@@ -265,11 +265,28 @@ async def apply_saved_target(db, node, config):
     assert (await switching.current(db, node))["status"] == "configuring"
     profile = await runtime._row(db, runtime.profiles, node)
     assert profile["source_config_id"] == config["id"]
+    await apply_plan.finish(db, node, profile["generation"], profile["revision"], "applied")
     await db.execute(update(runtime.profiles).where(runtime.profiles.c.node_uuid == node).values(
         status="applied", applied_revision=profile["revision"], reported_at=datetime.now(UTC)))
     await db.commit()
     await switching.advance(db, node)
     assert (await switching.current(db, node))["status"] == "ok"
+
+
+async def upgrade_with_saved_document(db, node, config):
+    current = await runtime._row(db, runtime.profiles, node)
+    source = {"engine": "blazecore", "generation": 1, "status": "running", "profile_revision": current["revision"],
+              "config_id": config["id"], "source_config_revision": config["revision"]}
+    image = {"version": "0.40", "image": "ghcr.io/kobaproduction/blazecore@sha256:" + "c" * 64}
+    review = {"choice": {"id": "gh:18"}, "source_sha": "d" * 40}
+    await switching.start(db, node, "blazecore", 1, {**image, "review": review}, source, config)
+    await stage_receipt(db, node, image)
+    await switching.advance(db, node)
+    await report(db, node, runtime.blaze, "stopped")
+    await report(db, node, runtime.blaze, "running")
+    await apply_saved_target(db, node, config)
+    applied = await runtime._row(db, runtime.profiles, node)
+    assert applied["generation"] == 3 and applied["source_config_revision"] == config["revision"]
 
 
 async def exercise_switch(db, scenario):
@@ -279,7 +296,7 @@ async def exercise_switch(db, scenario):
     image = {"version": "0.33", "image": "ghcr.io/kobaproduction/blazecore@sha256:" + "a" * 64}
     review = {"choice": {"id": "gh:17"}, "source_sha": "b" * 40}
     source = {"engine": "xray", "generation": 1, "status": "running"}
-    config = await saved_blaze_target(db, node) if scenario == "saved" else None
+    config = await saved_blaze_target(db, node) if scenario in ("saved", "version") else None
     result = await switching.start(db, node, "blazecore", 0, {**image, "review": review}, source, config)
     assert result["status"] == "staging" and "request" not in result
     with pytest.raises(runtime.Conflict):
@@ -299,7 +316,10 @@ async def exercise_switch(db, scenario):
     assert (await switching.current(db, node))["status"] == "installing"
     await report(db, node, runtime.blaze, "error" if scenario == "rollback" else "running")
     if config:
-        return await apply_saved_target(db, node, config)
+        await apply_saved_target(db, node, config)
+        if scenario == "version":
+            await upgrade_with_saved_document(db, node, config)
+        return
     if scenario == "rollback":
         await report(db, node, runtime.blaze, "stopped")
         await report(db, node, runtime.xray, "running")
@@ -310,7 +330,7 @@ async def exercise_switch(db, scenario):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("scenario", ["reject", "expire", "saved", "success", "rollback", "retry", "profile", "xray", "reset", "stale_profile"])
+@pytest.mark.parametrize("scenario", ["reject", "expire", "saved", "version", "success", "rollback", "retry", "profile", "xray", "reset", "stale_profile"])
 async def test_switch_without_browser(tmp_path, scenario, monkeypatch):
     from cryptography.fernet import Fernet
 
@@ -415,7 +435,7 @@ async def switch_from_blaze(db, scenario):
 
 @pytest.mark.postgres
 @pytest.mark.asyncio
-@pytest.mark.parametrize("scenario", ["profile", "xray", "reset", "rollback", "saved"])
+@pytest.mark.parametrize("scenario", ["profile", "xray", "reset", "rollback", "saved", "version"])
 async def test_switch_postgres(postgres_engine, scenario, monkeypatch):
     from cryptography.fernet import Fernet
 
@@ -423,6 +443,6 @@ async def test_switch_postgres(postgres_engine, scenario, monkeypatch):
     async with postgres_engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     async with async_sessionmaker(postgres_engine, expire_on_commit=False)() as db:
-        if scenario in ("rollback", "saved"):
+        if scenario in ("rollback", "saved", "version"):
             return await exercise_switch(db, scenario)
         await switch_from_blaze(db, scenario)

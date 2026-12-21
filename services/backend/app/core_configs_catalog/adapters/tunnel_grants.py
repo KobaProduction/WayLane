@@ -1,0 +1,126 @@
+"""Resolve short-lived tunnel peers exclusively from the applied listener inventory."""
+
+import logging
+from dataclasses import dataclass
+from datetime import datetime
+from ipaddress import ip_network
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.blazecore_grants.domain import lease_expiry
+from app.blazecore_native_gate.domain.validation import MAX_PEER_ROUTES
+from app.core_configs_catalog.adapters.wireguard_inventory import native_interfaces
+from app.core_wireguard_deployment.adapters.device_keys import device_keys
+from app.core_wireguard_deployment.domain import (
+    MAX_PEERS,
+    WireGuardNetwork,
+    interface_networks,
+    peer_host_offset,
+    reserved_offsets,
+)
+from app.db.crud.settings import read_blazecore_traffic_accounting
+from app.db.inbound_admission import admitted_subscription_pairs
+from app.db.models import (
+    Admin,
+    AdminRole,
+    ProxyInbound,
+    Subscription,
+    SubscriptionHWID,
+    blazecore_saved_configs as saved,
+    wireguard_device_leases as leases,
+)
+from app.hwid_policy.adapters import resolve_effective_hwid_settings
+from app.settings import hwid_settings
+from app.subscription.domain.device import device_limit, tunnel_device_limit
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class _ListenerPool:
+    network: WireGuardNetwork
+    reserved: frozenset[int]
+    routes: tuple[WireGuardNetwork, ...]
+
+
+def _inventory(blob: str) -> dict[tuple[str, str], _ListenerPool]:
+    result = {}
+    for entry in native_interfaces(blob):
+        if len(entry["address"]) > MAX_PEER_ROUTES:
+            logger.error("WireGuard listener exceeds the route limit (%d)", MAX_PEER_ROUTES)
+            continue
+        routes = tuple(ip_network(value, strict=False) for value in entry["static"])
+        for network in interface_networks(entry["address"]):
+            reserved = frozenset(reserved_offsets(entry["address"], network))
+            result[entry["interface_name"], str(network)] = _ListenerPool(network, reserved, routes)
+    return result
+
+
+def _bindings(tags, now):
+    device = SubscriptionHWID
+    rank = func.dense_rank().over(partition_by=device.subscription_uuid, order_by=device.id)
+    owned = select(leases, device.subscription_uuid, rank.label("slot")).join(
+        device, device.id == leases.c.device_id,
+    ).subquery()
+    pairs = admitted_subscription_pairs(now).where(ProxyInbound.tag.in_(tags)).distinct().subquery()
+    return (
+        select(pairs.c.inbound_tag, owned, Subscription.access_nonce, Subscription._expire.label("deadline"),
+               Subscription.hwid_limit, AdminRole.hwid.label("role_policy"))
+        .select_from(pairs).join(Subscription, Subscription.uuid == pairs.c.subscription_uuid)
+        .join(owned, owned.c.subscription_uuid == Subscription.uuid)
+        .outerjoin(Admin, Admin.id == Subscription.admin_id).outerjoin(AdminRole, AdminRole.id == Admin.role_id)
+        .order_by(owned.c.device_id, pairs.c.inbound_tag, owned.c.network)
+    )
+
+
+def _authorized(row, policy, zone: _ListenerPool | None) -> bool:
+    if not zone or row.hwid_limit == 0:
+        return False
+    effective = resolve_effective_hwid_settings(policy, row.role_policy)
+    limit = tunnel_device_limit(policy.wireguard_device_limit, device_limit(row.hwid_limit, effective))
+    if not effective or not effective.enabled or row.slot > limit:
+        return False
+    return peer_host_offset(zone.network, zone.reserved, row.address, zone.routes) is not None
+
+
+def _grant(row, expiry: int) -> dict:
+    _, public = device_keys(row.key_seed, row.access_nonce)
+    return {"inbound": row.inbound_tag, "public_key": public, "allowed_ips": [],
+            "expires_at": expiry}
+
+
+async def tunnel_grants(db: AsyncSession, profile, now: datetime) -> list[dict] | None:
+    """None means no tunnel listener. An empty list authoritatively withdraws all dynamic peers."""
+    zones = _inventory(profile["encrypted_native_config"])
+    if not zones:
+        return None
+    active = select(saved.c.id).where(saved.c.id == profile["source_config_id"], saved.c.archived_at.is_(None))
+    if not await db.scalar(active) or (await read_blazecore_traffic_accounting(db)).enabled:
+        return []
+    policy = await hwid_settings()
+    tags = {tag for tag, _ in zones}
+    rows = await db.stream(_bindings(tags, now))
+    try:
+        return await _project_stream(rows, zones, policy, now)
+    finally:
+        await rows.close()
+
+
+async def _project_stream(rows, zones, policy, now):
+    grants = {}
+    async for row in rows:
+        expiry = lease_expiry(now, row.deadline)
+        zone = zones.get((row.inbound_tag, row.network))
+        if expiry is None or not _authorized(row, policy, zone):
+            continue
+        key = row.inbound_tag, row.device_id
+        if key not in grants:
+            if len(grants) >= MAX_PEERS:
+                # A profile merge can unite formerly independent budgets. Keep
+                # established devices in stable order, never emit a mass revoke.
+                logger.error("WireGuard peer capacity exceeded after profile change (%d)", MAX_PEERS)
+                break
+            grants[key] = _grant(row, expiry)
+        grants[key]["allowed_ips"].append(row.address)
+    return list(grants.values())

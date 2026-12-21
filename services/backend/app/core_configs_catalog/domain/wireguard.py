@@ -24,6 +24,7 @@ class PublicWireguardPeers(TypedDict):
     name: str
     editable: bool
     peer_count: int
+    can_remove_last: NotRequired[bool]
     peers: list[PublicWireguardPeer]
 
 
@@ -99,11 +100,35 @@ def public_hop_amnezia(route: list[dict]) -> dict[str, dict]:
     return settings
 
 
+def default_tunnel_rules() -> list[dict]:
+    """Restrict local destinations independently of each peer's source addresses."""
+    local = [
+        "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
+        "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/4", "::/128", "::1/128",
+        "fc00::/7", "fe80::/10", "ff00::/8",
+    ]
+    return [
+        {"conditions": {"ip_cidr": local}, "action": "block"},
+        {"conditions": {"any_destination": True}, "action": "allow"},
+    ]
+
+
+def _initial_peers(public_key: str | None, allowed_ip: str | None, psk: str | None) -> list[dict]:
+    if public_key is None and allowed_ip is None and psk is None:
+        return []
+    if not public_key or not allowed_ip:
+        raise ValueError("A manual WireGuard peer requires a public key and allowed IP")
+    peer = {"public_key": _key(public_key), "allowed_ips": [_cidr(allowed_ip)]}
+    if psk is not None:
+        peer["pre_shared_key"] = _key(psk)
+    return [peer]
+
+
 def new_wg_listener(*, name: str, bind_host: str, port: int,
-                    private_key: str, address: str, peer_public_key: str,
-                    peer_allowed_ip: str, mtu: int, amnezia: dict | None,
+                    private_key: str, address: str, peer_public_key: str | None = None,
+                    peer_allowed_ip: str | None = None, mtu: int, amnezia: dict | None,
                     peer_pre_shared_key: str | None = None) -> dict:
-    """Make a single explicit WG peer listener, matching existing BlazeCore templates."""
+    """Create a subscriber listener with an optional static peer."""
     _operator_listener_name(name)
     bind_address = _bind(bind_host, port)
     if not 576 <= mtu <= 9000:
@@ -113,16 +138,13 @@ def new_wg_listener(*, name: str, bind_host: str, port: int,
         "address": bind_address,
         "transport": "udp",
         "protocol": {
-            "type": "wireguard", "traffic": "raw_ip",
+            "type": "wireguard",
             "private_key": _key(private_key), "addresses": [_cidr(address, is_interface=True)],
             "mtu": mtu,
-            "peers": [{"public_key": _key(peer_public_key),
-                       "allowed_ips": [_cidr(peer_allowed_ip)],
-                       **({"pre_shared_key": _key(peer_pre_shared_key)}
-                          if peer_pre_shared_key is not None else {})}],
+            "peers": _initial_peers(peer_public_key, peer_allowed_ip, peer_pre_shared_key),
             **({"amnezia": _amnezia(amnezia)} if amnezia is not None else {}),
         },
-        "rules": [{"masks": [_cidr(peer_allowed_ip)], "action": "allow"}],
+        "rules": default_tunnel_rules(),
     }
 
 
@@ -135,7 +157,7 @@ def editable_wg_listener(entry: dict) -> bool:
         return False
     if entry.get("transport", "udp") != "udp" or "peer_client_chain" in protocol:
         return False
-    if not isinstance(protocol.get("peers"), list) or not protocol["peers"]:
+    if not isinstance(protocol.get("peers"), list):
         return False
     try:
         host, port = entry["address"].rsplit(":", 1)
@@ -158,6 +180,8 @@ def public_wg_listeners(entries: list[dict]) -> list[dict]:
         result.append({
             "name": entry["name"], "bind_host": bind_host, "port": int(port),
             "mtu": protocol.get("mtu", 1408),
+            "addresses": list(protocol.get("addresses") or []),
+            "routes": [ip for peer in protocol["peers"] for ip in peer.get("allowed_ips", [])],
             "peer_count": len(protocol["peers"]),
             "has_private_key": bool(protocol.get("private_key")),
             "amnezia": deepcopy(protocol.get("amnezia")),
@@ -187,16 +211,16 @@ def update_wg_listener(entries: list[dict], *, name: str, bind_host: str,
     return changed
 
 
-def _owned_peer_networks(peers: list, masks: list) -> list | None:
+def _owned_peer_networks(peers: list) -> list | None:
     networks = []
     try:
-        for index, peer in enumerate(peers):
+        for peer in peers:
             if not isinstance(peer, dict) or not isinstance(peer.get("allowed_ips"), list):
                 return None
-            if len(peer["allowed_ips"]) != 1 or peer["allowed_ips"][0] != masks[index]:
+            if len(peer["allowed_ips"]) != 1:
                 return None
             _key(peer["public_key"])
-            networks.append(ip_network(_cidr(masks[index])))
+            networks.append(ip_network(_cidr(peer["allowed_ips"][0])))
     except (ValueError, KeyError, TypeError):
         return None
     return networks
@@ -212,19 +236,31 @@ def _owned_masks(rules, peer_count: int) -> list | None:
     return masks if isinstance(masks, list) and len(masks) == peer_count else None
 
 
+def _independent_policy(entry: dict) -> bool:
+    rules = entry.get("rules")
+    if "routing" in entry:
+        return True
+    return bool(isinstance(rules, list) and rules and all(isinstance(rule, dict) and "conditions" in rule for rule in rules)
+                and all(rule["conditions"] != {"any_destination": True} for rule in rules[:-1]))
+
+
+def _sync_owned_masks(listener: dict) -> None:
+    if not _independent_policy(listener):
+        listener["rules"][0]["masks"] = [peer["allowed_ips"][0] for peer in listener["protocol"]["peers"]]
+
+
 def editable_wg_peers(entry: dict) -> bool:
-    """Only a single owned masks/allow rule permits peer-list modifications."""
+    """Peer edits preserve destination policies. Legacy coupled masks must exactly match."""
     if not editable_wg_listener(entry):
         return False
     peers = entry["protocol"]["peers"]
     rules = entry.get("rules")
-    if not isinstance(peers, list) or not 1 <= len(peers) <= 32:
+    if not isinstance(peers, list) or len(peers) > 32:
         return False
-    masks = _owned_masks(rules, len(peers))
-    if masks is None:
-        return False
-    networks = _owned_peer_networks(peers, masks)
+    networks = _owned_peer_networks(peers)
     if networks is None:
+        return False
+    if not _independent_policy(entry) and _owned_masks(rules, len(peers)) != [str(net) for net in networks]:
         return False
     return all(not network.overlaps(other) for idx, network in enumerate(networks)
                for other in networks[idx + 1:])
@@ -247,6 +283,7 @@ def public_wg_peers(entries: list[dict], name: str) -> PublicWireguardPeers:
     peer_items = listener["protocol"]["peers"]
     return {
         "name": name, "editable": editable, "peer_count": len(peer_items),
+        **({"can_remove_last": True} if _independent_policy(listener) else {}),
         "peers": [{"index": index, "allowed_ip": peer["allowed_ips"][0],
                    "has_pre_shared_key": bool(peer.get("pre_shared_key"))}
                   for index, peer in enumerate(peer_items)
@@ -307,27 +344,25 @@ def change_wg_peer(entries: list[dict], *, name: str, index: int | None,
     cidr = _cidr(allowed_ip)
     if ip_network(cidr).version != 4:
         raise ValueError("Native visual WireGuard peers require IPv4 CIDR")
-    rule_masks = listener["rules"][0]["masks"]
     if clear_pre_shared_key and pre_shared_key is not None:
         raise ValueError("Cannot replace and clear the same WireGuard preshared key")
     if index is None:
         peers.append(_new_wg_peer(peers, cidr, public_key, pre_shared_key, clear_pre_shared_key))
-        rule_masks.append(cidr)
     else:
         _update_wg_peer(peers, index, cidr, public_key, pre_shared_key, clear_pre_shared_key)
-        rule_masks[index] = cidr
+    _sync_owned_masks(listener)
     return result
 
 
 def remove_wg_peer(entries: list[dict], *, name: str, index: int) -> list[dict]:
-    """Delete only a selected peer and its owned mask; never drop the final peer."""
+    """A listener with independent routing can run without any static peers."""
     result = deepcopy(entries)
     listener = _wg_peer_target(result, name)
     peers = listener["protocol"]["peers"]
     if type(index) is not int or not 0 <= index < len(peers):
         raise ValueError("WireGuard peer position no longer exists")
-    if len(peers) == 1:
-        raise ValueError("WireGuard listener requires at least one peer")
+    if len(peers) == 1 and not _independent_policy(listener):
+        raise ValueError("Legacy peer masks require at least one peer")
     peers.pop(index)
-    listener["rules"][0]["masks"].pop(index)
+    _sync_owned_masks(listener)
     return result

@@ -226,7 +226,7 @@ function NativeInboundDialogs({ configId, targetDocument, onBindRealityPreset, o
       onClose={close} onStage={onStageInbound} onDirtyChange={onDirtyChange} />}
     {editing.kind === 'wg' && snapshot && <BlazeCoreWireGuardDialog
       key={`wg:${editing.item === 'new' ? 'new' : editing.item.name}`}
-      revision={snapshot.revision} item={editing.item}
+      revision={snapshot.revision} item={editing.item} listeners={snapshot.wireguard} udpListeners={snapshot.udp_listeners}
       peerInventory={editing.item === 'new' ? null : snapshot.wireguard_peers.find(value => value.name === (editing.item as WireGuardListener).name) ?? null}
       onClose={close} onStage={onStageInbound}
       allowPeerOperations={canStage} allowPresetBinding={directEdit} onDirtyChange={onDirtyChange}

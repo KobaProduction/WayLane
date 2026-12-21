@@ -385,9 +385,39 @@ async def _emit_balancer(
     )
 
 
+def supports_host(conf: ConfigBuilder, host: SubscriptionInboundData) -> bool:
+    builder = type(conf)
+    if host.network in XRAY_ONLY_NETWORKS and builder is not XrayConfiguration:
+        return False
+    if builder is WireGuardConfiguration:
+        return host.protocol == "wireguard"
+    if host.protocol == "wireguard" and host.wireguard_amnezia is not None:
+        return False
+    return not isinstance(conf, (ClashConfiguration, SingBoxConfiguration)) or conf.supports(host)
+
+
+def supports_endpoints(builder) -> bool:
+    return builder in (StandardLinks, XrayConfiguration, SingBoxConfiguration, ClashConfiguration, ClashMetaConfiguration)
+
+
+async def tunnel_targets(user, driver: str, read_hosts: HostReader, read_endpoints: EndpointReader):
+    conf = _BUILDERS[driver]()
+    tags, mixed = set(), False
+    proxies = user.proxy_settings.dict()
+    for _, host in await _renderable_host_entries(user, False, read_hosts):
+        if host.inbound_tag not in user.inbounds or not supports_host(conf, host):
+            continue
+        if host.protocol == "wireguard":
+            tags.add(host.inbound_tag)
+        elif _host_user_settings(host, proxies) is not None:
+            mixed = True
+    if tags and not mixed and supports_endpoints(type(conf)):
+        mixed = any(supports_host(conf, host) for host, _ in await read_endpoints(user.uuid))
+    return tags, mixed
+
+
 async def _add_host_to_config(conf: ConfigBuilder, host: SubscriptionInboundData, context: HostRender) -> None:
-    xray = isinstance(conf, XrayConfiguration)
-    if not xray and host.network in XRAY_ONLY_NETWORKS:
+    if not supports_host(conf, host):
         return
     resolved = await process_host(host, context.variables, context.user.inbounds, context.proxy, context.custom)
     if not resolved:
@@ -416,12 +446,11 @@ async def _prepare_host_download(conf: ConfigBuilder, inbound: SubscriptionInbou
 
 async def _add_confirmed_endpoints(conf: ConfigBuilder, user_id: UUID, read: EndpointReader | None) -> None:
     # BlazeCore endpoints arrive after the ordinary host catalog and share its native format builders.
-    if read is None or not isinstance(conf, (
-        StandardLinks, XrayConfiguration, SingBoxConfiguration, ClashConfiguration, ClashMetaConfiguration,
-    )):
+    if read is None or not supports_endpoints(type(conf)):
         return
     for inbound, settings in await read(user_id):
-        conf.add(remark=inbound.remark, address=inbound.address, inbound=inbound, settings=settings)
+        if supports_host(conf, inbound):
+            conf.add(remark=inbound.remark, address=inbound.address, inbound=inbound, settings=settings)
 
 
 def encode_title(text: str) -> str:

@@ -344,6 +344,8 @@ class SubscriptionUpdateChart(StatList):
 
 
 class SubscriptionHWIDResponse(BaseModel):
+    wireguard_addresses: list[str] = Field(default_factory=list)
+    wireguard_public_key: str | None = None
     id: int
     hwid: str
     device_os: str | None = None

@@ -36,6 +36,11 @@ type blazeProfile struct {
 }
 
 type blazeProfileJournal struct {
+	PeerBaseHash        string   `json:"peer_base_hash,omitempty"`
+	PeerSyncID          string   `json:"peer_sync_id,omitempty"`
+	PeerActive          bool     `json:"peer_active,omitempty"`
+	PeerHot             bool     `json:"peer_hot,omitempty"`
+	PeerPending         bool     `json:"peer_pending,omitempty"`
 	Revision            int      `json:"revision"`
 	Hash                string   `json:"hash"`
 	Status              string   `json:"status"`
@@ -538,6 +543,9 @@ func (d *blazeCoreDriver) applyDocumentProfile(ctx context.Context, message *con
 	if err != nil {
 		return blazeProfileFailure(p.Revision, "profile_unavailable")
 	}
+	if j.PeerPending {
+		return blazeProfileFailure(p.Revision, "profile_uncertain")
+	}
 	if j.ErrorCode == "profile_recovery_required" {
 		return blazeProfileFailure(p.Revision, "profile_recovery_required")
 	}
@@ -552,6 +560,7 @@ func (d *blazeCoreDriver) applyDocumentProfile(ctx context.Context, message *con
 			return blazeProfileFailure(p.Revision, "profile_uncertain")
 		}
 		j.NativeGeneration = j.ConfirmedGeneration
+		j.PeerActive, j.PeerBaseHash = j.PeerHot && j.PeerActive, ""
 		j.Status = "applied"
 		j.ErrorCode = ""
 		previous = candidate
@@ -630,7 +639,13 @@ func (d *blazeCoreDriver) applyDocumentProfile(ctx context.Context, message *con
 	if writeBlazePrivate(staged, candidate) != nil {
 		return blazeProfileFailure(p.Revision, "profile_unavailable")
 	}
-	defer os.Remove(staged)
+	defer func() {
+		// If observation fails after a swap, expiry still needs the candidate
+		// to distinguish retained dynamic keys from newly configured keys.
+		if !(j.PeerHot && j.PeerActive && (j.Status == "pending" || j.ErrorCode == "profile_uncertain")) {
+			os.Remove(staged)
+		}
+	}()
 	if engine.CheckProfile(ctx, state.AppliedGeneration, state.Image) != nil {
 		return blazeProfileFailure(p.Revision, "profile_preflight")
 	}
@@ -645,8 +660,7 @@ func (d *blazeCoreDriver) applyDocumentProfile(ctx context.Context, message *con
 	if confirmErr != nil || confirmed.Epoch != current.Epoch || *confirmed.Generation != *current.Generation {
 		return blazeProfileFailure(p.Revision, "stale_profile")
 	}
-	j = blazeProfileJournal{Revision: p.Revision, Hash: hash, Status: "pending", Epoch: current.Epoch,
-		NativeGeneration: *current.Generation, NativeConfig: true, DocumentV1: true}
+	j = pendingDocument(j, p.Revision, hash, current)
 	for _, protocol := range []string{"vless", "vmess", "trojan"} {
 		if _, ok := p.Ports[protocol]; ok {
 			j.Protocols = append(j.Protocols, protocol)
@@ -673,6 +687,7 @@ func (d *blazeCoreDriver) applyDocumentProfile(ctx context.Context, message *con
 		j.Status = "applied"
 		j.Epoch = observed.Epoch
 		j.NativeGeneration = applied
+		j.PeerActive, j.PeerBaseHash = j.PeerHot && j.PeerActive, ""
 		if saveBlazeProfileJournal(base, j) != nil {
 			return blazeProfileFailure(p.Revision, "profile_uncertain")
 		}

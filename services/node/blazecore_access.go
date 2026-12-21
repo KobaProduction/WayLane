@@ -296,6 +296,7 @@ func (d *blazeCoreDriver) ReadAccess(ctx context.Context) (uint64, map[string]an
 	if r := d.accessReceipt; r.ID != "" && r.Epoch == snapshot.Epoch && r.Revision == snapshot.Revision && r.Generation == uint64(state.AppliedGeneration) {
 		payload["applied_sync_id"] = r.ID
 	}
+	d.reportPeerSync(state, runtime, payload)
 	if err = d.reportScopes(ctx, state, m, runtime, payload); err != nil {
 		return 0, nil, err
 	}

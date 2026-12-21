@@ -20,6 +20,23 @@ class WireGuardPoolUsage:
     free_ips: list[str]
 
 
+MAX_PEERS = 4096
+PEER_REPORT_TTL = 35
+PEER_CAPABILITY = "blazecore.wireguard-peers.v2"
+
+
+def static_peer_routes(peers, field: str) -> list[str]:
+    if not isinstance(peers, list):
+        raise TypeError("Invalid WireGuard peer list")
+    routes = []
+    for peer in peers:
+        values = peer.get(field, []) if isinstance(peer, dict) else None
+        if not isinstance(values, list) or not all(isinstance(address, str) for address in values):
+            raise ValueError("Invalid WireGuard peer routes")
+        routes.extend(values)
+    return routes
+
+
 def usable_pool_offset(network: WireGuardNetwork, reserved: frozenset[int], offset: int) -> bool:
     return 0 < offset < network.num_addresses - 1 and offset not in reserved
 
@@ -65,6 +82,18 @@ def _overlap(network: WireGuardNetwork, others: Sequence[WireGuardNetwork]) -> W
     return next((other for other in others if network != other and network.overlaps(other)), None)
 
 
+def overlapping_pools(networks: Iterable[WireGuardNetwork]) -> set[str]:
+    """CIDR ranges are disjoint or nested. Track the widest active range per family."""
+    invalid = set()
+    outer = None
+    for network in sorted(set(networks), key=lambda n: (n.version, int(n.network_address), n.prefixlen)):
+        if outer is None or outer.version != network.version or not network.overlaps(outer):
+            outer = network
+        else:
+            invalid.update((str(outer), str(network)))
+    return invalid
+
+
 def validate_local_layout(interfaces: InterfaceLayout) -> tuple[WireGuardNetwork, ...]:
     if interfaces and not any(interfaces):
         raise WireGuardSubnetRejected("WireGuard core needs an IPv4 or IPv6 interface address")
@@ -105,6 +134,31 @@ def parse_peer_network(entry: str) -> WireGuardNetwork | None:
         return ip_network(str(entry).strip(), strict=False)
     except ValueError:
         return None
+
+
+def reserved_offsets(addresses: Iterable[str], subnet: WireGuardNetwork) -> set[int]:
+    offsets: set[int] = set()
+    base = int(subnet.network_address)
+    for cidr in addresses:
+        try:
+            iface = ip_interface(str(cidr).strip())
+        except ValueError:
+            continue
+        if iface.version == subnet.version and iface.ip in subnet:
+            offsets.add(int(iface.ip) - base)
+    return offsets
+
+
+def peer_host_offset(network: WireGuardNetwork, reserved: frozenset[int], address: str,
+                     routes: tuple[WireGuardNetwork, ...] = ()) -> int | None:
+    peer = parse_peer_network(address)
+    if peer is None or peer.num_addresses != 1 or peer.network_address not in network:
+        return None
+    host = peer.network_address
+    offset = int(host) - int(network.network_address)
+    if not usable_pool_offset(network, reserved, offset) or any(host in route for route in routes):
+        return None
+    return offset
 
 
 def pick_peer_ip_for_inbound(inbound_addresses: Iterable[str], peer_ips: Iterable[str]) -> list[str]:

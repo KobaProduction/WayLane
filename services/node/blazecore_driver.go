@@ -54,6 +54,7 @@ type blazeEngine interface {
 }
 
 type blazeCoreDriver struct {
+	peers          *livePeerSet
 	engine         blazeEngine
 	stateDir       string
 	mu             sync.Mutex

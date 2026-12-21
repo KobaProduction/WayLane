@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import shutil
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import sha256
@@ -293,10 +294,28 @@ def _proof_failure(release: Release, reason: str, *, temporary: bool = False) ->
     return False
 
 
+@asynccontextmanager
+async def _proof_workspace(prefix: str):
+    directory = TemporaryDirectory(prefix=prefix)
+    try:
+        yield Path(directory.name)
+    finally:
+        # Windows can briefly retain a handle on gh's state after the CLI
+        # exits. Retry only cleanup, never the download or verification.
+        for delay in (0.05, 0.15, 0.5):
+            try:
+                directory.cleanup()
+                break
+            except PermissionError:
+                await asyncio.sleep(delay)
+        else:
+            directory.cleanup()
+
+
 async def _measure_image(binary: str, source: str, manifest: _Manifest, bundles: bytes) -> bytes | None:
-    with TemporaryDirectory(prefix="waylane-blaze-proof-") as directory:
-        payload = Path(directory) / "index.json"
-        proof = Path(directory) / "provenance.jsonl"
+    async with _proof_workspace("waylane-blaze-proof-") as directory:
+        payload = directory / "index.json"
+        proof = directory / "provenance.jsonl"
         payload.write_bytes(manifest.raw)
         proof.write_bytes(bundles)
         return await _verify_process(binary, source, payload, proof)
@@ -324,7 +343,7 @@ class GitHubAttestation:
         except httpx.HTTPStatusError as exc:
             code = exc.response.status_code
             return _proof_failure(release, f"GitHub HTTP {code}", temporary=code in {408, 429} or code >= 500)
-        except (httpx.TransportError, TimeoutError) as exc:
+        except (httpx.TransportError, TimeoutError, PermissionError) as exc:
             return _proof_failure(release, type(exc).__name__, temporary=True)
         except (httpx.HTTPError, OSError, ValueError) as exc:
             return _proof_failure(release, type(exc).__name__)
@@ -710,11 +729,14 @@ class GitHubArchiveSource:
         if not binary or not Path(binary).is_absolute():
             raise ArchiveSelectionConflict("archive_attestation_unverified")
         try:
-            async with asyncio.timeout(25), self._client() as client:
-                with TemporaryDirectory(prefix="waylane-blaze-archive-") as directory:
-                    file = Path(directory) / ARCHIVE_NAME
-                    await _download_archive(client, file, candidate)
-                    await _verify_archive_bundle(client, binary, candidate, file, source)
+            async with (
+                asyncio.timeout(25),
+                self._client() as client,
+                _proof_workspace("waylane-blaze-archive-") as directory,
+            ):
+                file = directory / ARCHIVE_NAME
+                await _download_archive(client, file, candidate)
+                await _verify_archive_bundle(client, binary, candidate, file, source)
         except (httpx.HTTPError, OSError, TimeoutError) as error:
             raise ArchiveSelectionConflict("archive_unavailable") from error
         return _archive_artifact(candidate, source)

@@ -16,7 +16,7 @@ from app.core_runtime.adapters.keypair import generate_wireguard_keypair
 from app.core_wireguard_deployment.adapters import SqlWireGuardSubnetInventory
 from app.db.base import Base
 from app.db.crud.wireguard import reconcile_wireguard_subnets, sync_users_allocations
-from app.db.models import CoreConfig, CoreType, Subscription, WireGuardSubnet
+from app.db.models import CoreConfig, CoreType, Subscription, SubscriptionHWID, WireGuardSubnet
 from app.models.core import CoreCreate
 from app.routers import core as routes
 from tests.test_tls_preset_postgres import wait_for_lock
@@ -142,6 +142,98 @@ async def test_retired_distinct_subnet_and_peer_state_survive_native_reconciliat
         await db.refresh(user)
         assert user.proxy_settings["wireguard"]["peer_ips"] == ["198.19.0.2/32"]
         assert pool.next_offset == 8 and pool.free_offsets == [3]
+
+
+@pytest.mark.asyncio
+async def test_rebuild_keeps_live_device_slots_and_drops_replaced_subnets(sessions, monkeypatch):
+    from app.db.crud import wireguard, wireguard_leases
+
+    async with sessions() as db:
+        core = CoreConfig(name="mobile", config=_wireguard("mobile", SHARED).config)
+        user = Subscription(proxy_settings={})
+        db.add_all([core, user])
+        await db.flush()
+        tags = {user.uuid: {"mobile"}}
+        monkeypatch.setattr(wireguard, "get_subscriptions_accessible_tags_by_inbound_tags", AsyncMock(return_value=tags))
+        await sync_users_allocations(db, [user], tags_by_subscription=tags)
+        for hwid in ("one", "two"):
+            device = SubscriptionHWID(subscription_uuid=user.uuid, hwid=hwid)
+            db.add(device)
+            await db.flush()
+            pools = await wireguard.DevicePools.lock(db, {"mobile"})
+            rows = await wireguard_leases.owned_leases(db, [user.uuid])
+            targets = pools.targets(user.proxy_settings, {"mobile"})
+            await wireguard_leases.claim(db, device.id, rows, targets, pools)
+        await db.commit()
+        await reconcile_wireguard_subnets(db)
+        bindings = await wireguard_leases.owned_leases(db, [user.uuid])
+        assert [row.address for row in bindings] == ["10.121.0.2/32", "10.121.0.3/32"]
+        core.config = _wireguard("mobile", UNRELATED).config
+        await db.flush()
+        await reconcile_wireguard_subnets(db)
+        assert not await wireguard_leases.owned_leases(db, [user.uuid])
+        await db.refresh(user)
+        assert user.proxy_settings["wireguard"]["peer_ips"] == ["10.122.0.2/32"]
+
+
+@pytest.mark.asyncio
+async def test_group_removal_returns_device_only_address_to_the_pool(sessions):
+    from app.db.crud import wireguard, wireguard_leases
+
+    async with sessions() as db:
+        core = CoreConfig(name="mobile", config=_wireguard("mobile", SHARED).config)
+        user = Subscription(proxy_settings={})
+        db.add_all([core, user])
+        await db.flush()
+        device = SubscriptionHWID(subscription_uuid=user.uuid, hwid="test")
+        db.add(device)
+        await db.flush()
+        pools = await wireguard.DevicePools.lock(db, {"mobile"})
+        targets = pools.targets({}, {"mobile"})
+        _, first = await wireguard_leases.claim(db, device.id, [], targets, pools)
+        await db.commit()
+        await sync_users_allocations(db, [user], tags_by_subscription={user.uuid: set()})
+        await db.commit()
+        assert await wireguard_leases.owned_leases(db, [user.uuid]) == []
+        pools = await wireguard.DevicePools.lock(db, {"mobile"})
+        assert [pools.take(key) for key in targets] == first == ["10.121.0.2/32"]
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
+async def test_group_patch_waits_for_pool_before_locking_subscription(postgres_engine, postgres_sessions, monkeypatch):
+    from app.db.crud.hwid import _lock_subscription
+    from app.db.crud.wireguard import DevicePools
+    from app.routers import subscriptions
+
+    await _tables(postgres_engine)
+    async with postgres_sessions() as seed:
+        owner = Subscription(proxy_settings={})
+        seed.add_all([owner, CoreConfig(name="mobile", config=_wireguard("mobile", SHARED).config)])
+        await seed.commit()
+    async with postgres_sessions() as feed, postgres_sessions() as edit, postgres_sessions() as observer:
+        await DevicePools.lock(feed, {"mobile"})
+        feed_pid = await feed.scalar(text("select pg_backend_pid()"))
+        edit_pid = await edit.scalar(text("select pg_backend_pid()"))
+
+        async def locked(db, uuid, *args, **kwargs):
+            assert kwargs["lock"]
+            await _lock_subscription(db, uuid)
+            raise HTTPException(409, "stale version")
+
+        monkeypatch.setattr(subscriptions, "_find_subscription", locked)
+        patch = asyncio.create_task(subscriptions.edit_standalone_subscription(
+            owner.uuid, SimpleNamespace(group_ids=[]), db=edit, admin=ACTOR,
+        ))
+        try:
+            await _observe_while_command_is_pending(patch, wait_for_lock(observer, edit_pid, feed_pid))
+            await asyncio.wait_for(_lock_subscription(feed, owner.uuid), timeout=3)
+            await feed.commit()
+            with pytest.raises(HTTPException, match="stale version"):
+                await asyncio.wait_for(patch, timeout=5)
+        finally:
+            patch.cancel()
+            await asyncio.gather(patch, return_exceptions=True)
 
 
 @pytest.mark.asyncio
@@ -295,13 +387,18 @@ async def test_mysql_adapter_reads_current_inventory_after_locking_protected_own
             self.queries.append(str(query.compile(dialect=mysql.dialect())))
             return 1
 
+        async def execute(self, query):
+            self.queries.append(str(query.compile(dialect=mysql.dialect())))
+            return []
+
         async def scalars(self, query):
             self.queries.append(str(query.compile(dialect=mysql.dialect())))
             return SimpleNamespace(all=list)
 
     trace = Trace()
     assert [row async for row in SqlWireGuardSubnetInventory(trace).deployed(exclude_core_id=2)] == []
-    anchor, inventory = trace.queries
+    anchor, native, inventory = trace.queries
+    assert native.endswith("LOCK IN SHARE MODE")
     assert "SELECT core_configs.id" in anchor and anchor.endswith("FOR UPDATE")
     assert "core_configs.id !=" in inventory and "ORDER BY core_configs.id" in inventory
     assert inventory.endswith("LOCK IN SHARE MODE")

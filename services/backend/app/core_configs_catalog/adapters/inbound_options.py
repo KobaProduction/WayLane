@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core_configs_catalog.adapters.preset_bindings import compose_entries, document_bindings
 from app.core_configs_catalog.adapters.scoped_grants import managed_tags, scoped_vless_listener
+from app.core_configs_catalog.adapters.wireguard_inventory import deployed_interfaces
 from app.db.crud.core import active_numeric_cores
 from app.db.models import (
     CoreConfig,
@@ -112,6 +113,7 @@ async def _saved_group_tags(db: AsyncSession) -> set[str]:
 
 async def shared_inbound_names(db: AsyncSession) -> set[str]:
     names = await _saved_group_tags(db)
+    names.update(entry["interface_name"] for entry in await deployed_interfaces(db))
     names.update(await db.scalars(_managed_nodes()))
     attached = profiles.outerjoin(saved, profiles.c.source_config_id == saved.c.id)
     deployed = select(profiles.c.encrypted_native_config).select_from(attached).where(saved.c.archived_at.is_(None))

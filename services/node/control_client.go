@@ -165,7 +165,7 @@ func controlTelemetryPayload(state string) (map[string]any, error) {
 		cancel()
 	}
 	if blazeDriverSupported() {
-		capabilities = append(capabilities, blazeCapability, blazeManagementCapability, blazeAccessCapability, blazeProfileCapability, blazeReleaseSelectionCapability, blazeNativeCapability, blazeDocumentCapability, blazeSwapCapability, blazeTaggedCapability)
+		capabilities = append(capabilities, blazeCapability, blazeManagementCapability, blazeAccessCapability, blazeProfileCapability, blazeReleaseSelectionCapability, blazeNativeCapability, blazeDocumentCapability, blazeSwapCapability, blazeTaggedCapability, blazePeerCapability)
 	}
 	check, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
@@ -199,6 +199,10 @@ func controlTelemetryPayload(state string) (map[string]any, error) {
 	return result, err
 }
 func runControlStream(ctx context.Context, stream binaryStream, ident identity, state, socket string) error {
+	return runControlStreamDrivers(ctx, stream, ident, state, controlDrivers(state, socket))
+}
+
+func controlDrivers(state, socket string) map[string]coreDriver {
 	drivers := map[string]coreDriver{
 		"xray/default": &xrayCoreDriver{socket: socket, stateDir: state},
 	}
@@ -207,7 +211,7 @@ func runControlStream(ctx context.Context, stream binaryStream, ident identity, 
 	if blazeDriverSupported() {
 		drivers[blazeCoreID] = &blazeCoreDriver{engine: newBlazeRuntime(state, socket), stateDir: state}
 	}
-	return runControlStreamDrivers(ctx, stream, ident, state, drivers)
+	return drivers
 }
 
 // Only registered core drivers may receive desired-state updates; each
@@ -319,6 +323,8 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 	var blazeDocumentNegotiated atomic.Bool
 	var blazeOfficialNegotiated bool
 	var blazeTaggedNegotiated atomic.Bool
+	var peersNegotiated atomic.Bool
+	var peerParts peerAssembly
 	sendBlazeAccess := func() error {
 		if !blazeAccessNegotiated.Load() {
 			return nil
@@ -332,6 +338,11 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 		generation, payload, err := driver.ReadAccess(check)
 		if err != nil || payload == nil {
 			return nil
+		}
+		if !peersNegotiated.Load() {
+			delete(payload, "peer_document_revision")
+			delete(payload, "peer_sync_id")
+			delete(payload, "peer_profile_revision")
 		}
 		if !blazeTaggedNegotiated.Load() {
 			delete(payload, "scopes")
@@ -414,6 +425,7 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 			progressEnabled = false
 			powerEnabled = false
 			blazeTaggedNegotiated.Store(false)
+			peersNegotiated.Store(false)
 			if reply.Payload != nil {
 				for _, capability := range reply.Payload.GetFields()["server_capabilities"].GetListValue().GetValues() {
 					if capability.GetStringValue() == connectionCapability {
@@ -427,6 +439,9 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 					}
 					if capability.GetStringValue() == coreRuntimeCapability {
 						runtimeNegotiated.Store(true)
+					}
+					if capability.GetStringValue() == blazePeerCapability {
+						peersNegotiated.Store(true)
 					}
 					if capability.GetStringValue() == blazeTaggedCapability {
 						blazeTaggedNegotiated.Store(true)
@@ -577,7 +592,22 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 			work, cancel := context.WithTimeout(ctx, 15*time.Second)
 			// A stale, invalid or interrupted sync is never acknowledged as
 			// applied. Send a fresh snapshot so Panel can reconcile.
-			_ = driver.ReconcileAccess(work, reply)
+			if reply.Operation == "peers" {
+				if !peersNegotiated.Load() || !blazeDocumentNegotiated.Load() {
+					cancel()
+					return errors.New("BlazeCore tunnel peers were not negotiated")
+				}
+				wire, err := peerParts.accept(reply, time.Now())
+				if err == nil && wire == nil {
+					cancel()
+					continue
+				}
+				if err == nil {
+					_ = driver.reconcilePeers(work, reply.Generation, wire)
+				}
+			} else {
+				_ = driver.ReconcileAccess(work, reply)
+			}
 			cancel()
 			if err := sendBlazeAccess(); err != nil {
 				return err
@@ -667,6 +697,10 @@ func runControlStreamDrivers(ctx context.Context, stream binaryStream, ident ide
 // protocol. There is no transport switch, gRPC dial, or HTTP control fallback.
 func runBinaryControl(ctx context.Context, origin string, ident identity, state, socket string) error {
 	go observePublicAddresses(ctx)
+	drivers := controlDrivers(state, socket)
+	if blaze, ok := drivers[blazeCoreID].(*blazeCoreDriver); ok {
+		go blaze.watchPeerLeases(ctx)
+	}
 	// Reconcile only an already durable local cutover, once per Node process
 	// before data/control reports. No remote command or new install is needed.
 	recovery := &xrayCoreDriver{stateDir: state, socket: socket}
@@ -679,7 +713,7 @@ func runBinaryControl(ctx context.Context, origin string, ident identity, state,
 		}
 		stream, err := wsControlConnect(ctx, origin, ident)
 		if err == nil {
-			err = runControlStream(ctx, stream, ident, state, socket)
+			err = runControlStreamDrivers(ctx, stream, ident, state, drivers)
 		}
 		if ctx.Err() != nil {
 			return nil

@@ -6,11 +6,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.admin_access.domain.grants import PermissionScope
 from app.hwid_policy.domain import HWIDMode
-from app.models.settings import HWIDSettings
+from app.models.settings import DevicePolicySettings
 from app.models.validators import ListValidator
 
 
-class RoleHWIDSettings(HWIDSettings):
+class RoleHWIDSettings(DevicePolicySettings):
     mode: HWIDMode = Field(default=HWIDMode.USE_GLOBAL)
 
 

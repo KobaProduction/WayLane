@@ -2,7 +2,16 @@ from ipaddress import ip_network
 
 import pytest
 
-from app.core_wireguard_deployment.domain import WireGuardPoolUsage, project_pool_usage
+from app.core_wireguard_deployment.domain import WireGuardPoolUsage, peer_host_offset, project_pool_usage
+
+
+def test_device_host_must_match_pool_family_and_exclude_reserved_and_routed_addresses():
+    network = ip_network("::/120")
+    reserved = frozenset({1})
+    routes = (ip_network("::80/126"),)
+    assert peer_host_offset(network, reserved, "::2/128", routes) == 2
+    for invalid in ("0.0.0.2/32", "::1/128", "::81/128", "::2/120", "::ff/128", "::100/128"):
+        assert peer_host_offset(network, reserved, invalid, routes) is None
 
 
 def test_ipv4_wireguard_preview_sorts_recycled_first_and_preserves_cap():

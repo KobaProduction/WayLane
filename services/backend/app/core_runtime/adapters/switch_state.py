@@ -123,12 +123,10 @@ async def _install_blaze(db, node, generation, artifact, config, exists):
     release = OfficialRelease(review["choice"]["id"], "v" + artifact["version"], review["source_sha"])
     command = DesiredChange(node, generation, "deploy", artifact["image"], True, release)
     await state.write_desired(command, generation + 1, exists=exists)
-    profile = await profile_for(db, node)
-    if (
-        config
-        and profile
-        and (profile["source_config_id"], profile["source_config_revision"]) != (config["id"], config["revision"])
-    ):
+    # The explicitly selected document passed preflight. Reapply it through
+    # the checked assignment plan even when the previous generation used
+    # the same revision. The old profile stays in the rollback snapshot.
+    if config:
         await db.execute(delete(runtime.profiles).where(runtime.profiles.c.node_uuid == node))
     await state.retain_configuration(node, generation + 1)
     await invalidate_blaze_billing(db, node)

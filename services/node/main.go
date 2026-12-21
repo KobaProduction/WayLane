@@ -39,10 +39,13 @@ func newIdentity() (identity, error) {
 	if _, err := rand.Read(raw); err != nil {
 		return identity{}, err
 	}
+	return identity{UUID: uuidV4(raw[:16]), Secret: base64.RawURLEncoding.EncodeToString(raw[16:48])}, nil
+}
+
+func uuidV4(raw []byte) string {
 	raw[6] = (raw[6] & 0x0f) | 0x40
 	raw[8] = (raw[8] & 0x3f) | 0x80
-	uuid := fmt.Sprintf("%x-%x-%x-%x-%x", raw[0:4], raw[4:6], raw[6:8], raw[8:10], raw[10:16])
-	return identity{UUID: uuid, Secret: base64.RawURLEncoding.EncodeToString(raw[16:48])}, nil
+	return fmt.Sprintf("%x-%x-%x-%x-%x", raw[0:4], raw[4:6], raw[6:8], raw[8:10], raw[10:16])
 }
 
 func writeIdentity(dir string, value identity) error {

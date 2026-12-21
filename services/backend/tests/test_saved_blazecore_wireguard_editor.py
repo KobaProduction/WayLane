@@ -47,22 +47,74 @@ def sample(*, awg=False):
     )
 
 
+def test_subscription_only_listener_can_add_and_remove_its_last_manual_peer():
+    from app.core_configs_catalog.domain.wireguard import change_wg_peer, public_wg_peers, remove_wg_peer
+
+    fields = {"name": "subscriber", "bind_host": "0.0.0.0", "port": 51821, "private_key": keys()[0],
+              "address": "10.77.0.1/24", "mtu": 1408, "amnezia": None}
+    entry = new_wg_listener(**fields)
+    assert entry["protocol"]["peers"] == []
+    BlazeNativeEditorInput(expected_generation=1, expected_revision=0, entries=[entry])
+    assert public_wg_peers([entry], "subscriber")["editable"]
+    updated = change_wg_peer([entry], name="subscriber", index=None, public_key=keys()[1], allowed_ip="10.77.0.2/32")
+    assert public_wg_peers(updated, "subscriber")["can_remove_last"]
+    assert remove_wg_peer(updated, name="subscriber", index=0) == [entry]
+    with pytest.raises(ValueError, match="manual WireGuard peer"):
+        new_wg_listener(**fields, peer_allowed_ip="10.77.0.2/32")
+
+
 def test_wg_draft_uses_current_native_listener_shape_and_no_server_secret_in_projection():
     entry = sample(awg=True)
     assert entry["transport"] == "udp"
     assert entry["protocol"]["type"] == "wireguard"
-    assert entry["rules"] == [{"masks": ["10.77.0.2/32"], "action": "allow"}]
+    assert "traffic" not in entry["protocol"]
+    assert entry["rules"][0]["action"] == "block"
+    assert "10.0.0.0/8" in entry["rules"][0]["conditions"]["ip_cidr"]
+    assert entry["rules"][-1] == {"conditions": {"any_destination": True}, "action": "allow"}
     assert BlazeNativeEditorInput(expected_generation=1, expected_revision=0, entries=[entry]).entries == [entry]
     projection = public_wg_listeners([entry])
     assert projection == [{
         "name": "wg-native", "bind_host": "0.0.0.0", "port": 51821,
-        "mtu": 1408, "peer_count": 1, "has_private_key": True,
-        "amnezia": entry["protocol"]["amnezia"],
+        "mtu": 1408, "peer_count": 1, "has_private_key": True, "addresses": ["10.77.0.1/24"],
+        "routes": ["10.77.0.2/32"], "amnezia": entry["protocol"]["amnezia"],
     }]
     for key in (entry["protocol"]["private_key"], entry["protocol"]["peers"][0]["public_key"]):
         assert key not in json.dumps(projection)
     assert editable_wg_listener(entry)
     assert public_wg_listeners([{**entry, "protocol": {**entry["protocol"], "peer_client_chain": "egress"}}]) == []
+
+
+def test_wireguard_tunnel_route_budget_and_static_pool_conflict():
+    entry = sample(awg=True)
+    protocol = entry["protocol"]
+    protocol["addresses"] = [f"10.{i}.0.1/16" for i in range(16)]
+    BlazeNativeEditorInput(expected_generation=1, expected_revision=0, entries=[entry])
+    protocol["addresses"].append("10.16.0.1/16")
+    with pytest.raises(ValueError, match="at most 16"):
+        BlazeNativeEditorInput(expected_generation=1, expected_revision=0, entries=[entry])
+    protocol["addresses"].pop()
+    protocol["peers"][0]["allowed_ips"] = ["10.0.2.0/24"]
+    with pytest.raises(ValueError, match="automatic device pool"):
+        BlazeNativeEditorInput(expected_generation=1, expected_revision=0, entries=[entry])
+
+
+def test_wireguard_and_amnezia_listeners_cannot_overlap():
+    first, second = sample(awg=True), sample(awg=True)
+    second.update(name="isolated-awg", address="0.0.0.0:51822")
+    for address in ("10.77.0.4/24", "10.77.0.129/25", "10.77.0.1/16"):
+        second["protocol"]["addresses"] = [address]
+        with pytest.raises(ValueError, match="overlap"):
+            BlazeNativeEditorInput(expected_generation=1, expected_revision=0, entries=[first, second])
+    second["protocol"]["addresses"] = ["10.78.0.1/16"]
+    for ip in ("10.77.0.2/32", "10.77.0.3/32", "10.78.0.1/32"):
+        second["protocol"]["peers"][0]["allowed_ips"] = [ip]
+        with pytest.raises(ValueError, match="overlap|conflict"):
+            BlazeNativeEditorInput(expected_generation=1, expected_revision=0, entries=[first, second])
+    second["protocol"]["peers"][0]["allowed_ips"] = ["10.78.0.2/32"]
+    BlazeNativeEditorInput(expected_generation=1, expected_revision=0, entries=[first, second])
+    second["address"] = first["address"]
+    with pytest.raises(ValueError, match="conflicting"):
+        BlazeNativeEditorInput(expected_generation=1, expected_revision=0, entries=[first, second])
 
 
 def test_wg_patch_preserves_all_existing_secret_and_peer_route_data():

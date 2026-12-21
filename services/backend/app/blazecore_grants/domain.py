@@ -52,14 +52,14 @@ def blaze_credentials(subject: UUID, settings: dict, protocols: set[str]) -> dic
     return grant
 
 
-def _expires_at(now: datetime, expire: datetime | None) -> str | None:
+def lease_expiry(now: datetime, expire: datetime | None) -> int | None:
     end = now + timedelta(seconds=LEASE_SECONDS)
     if expire is not None:
         if expire.tzinfo is None:
             expire = expire.replace(tzinfo=UTC)
         end = min(end, expire)
     seconds = int(end.timestamp())
-    return str(seconds) if seconds > int(now.timestamp()) else None
+    return seconds if seconds > int(now.timestamp()) else None
 
 
 @dataclass(frozen=True)
@@ -105,12 +105,12 @@ def checked_grant_projection(rows: list[GrantCandidate], now: datetime, protocol
         if key in seen:
             return GrantProjection([], "credential_collision")
         seen.add(key)
-        expiry = _expires_at(now, candidate.expire)
+        expiry = lease_expiry(now, candidate.expire)
         if expiry is None:
             continue
         if not extra.accept(grant.get("credentials", [])):
             return GrantProjection([], "extra_credential_limits")
-        grants.append({**grant, "expires_at": expiry})
+        grants.append({**grant, "expires_at": str(expiry)})
     return GrantProjection(grants)
 
 

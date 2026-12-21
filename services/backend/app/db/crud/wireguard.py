@@ -4,32 +4,37 @@ import json
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_interface
+from itertools import islice
 from uuid import UUID
 
-from sqlalchemy import and_, delete, false, insert, or_, select
+from sqlalchemy import and_, delete, insert, or_, select
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core_configs_catalog.adapters.wireguard_inventory import deployed_interfaces
 from app.core_runtime.adapters.keypair import generate_wireguard_keypair, get_wireguard_public_key
 from app.core_runtime.domain.wireguard import xray_wireguard_allocatable_addresses
 from app.core_wireguard_deployment.domain import (
     interface_networks,
+    overlapping_pools,
     parse_peer_network,
+    peer_host_offset,
     pick_peer_ip_for_inbound,
     project_pool_usage,
+    reserved_offsets,
+    static_peer_routes,
     usable_pool_capacity,
     usable_pool_offset,
 )
+from app.db.crud import wireguard_leases as leases
+from app.db.crud.wireguard_device_pools import shared_pool_entries, unmanaged_offsets
+from app.db.inbound_admission import accessible_tags_stmt
 from app.db.models import (
     CoreConfig,
     CoreType,
-    Group,
-    ProxyInbound,
     Subscription,
     WireGuardSubnet,
-    inbounds_groups_association,
-    subscriptions_groups_association,
 )
 from app.observability.adapters.logging import get_logger
 from app.subscription.adapters.config_cache import clear_sub_config_cache
@@ -81,7 +86,8 @@ def _managed_xray_wg_interface(inbound: dict) -> dict | None:
         return None
     try:
         addresses = xray_wireguard_allocatable_addresses(inbound.get("tag"), settings.get("address"))
-    except ValueError:
+        static = static_peer_routes(settings.get("peers", []), "allowedIPs")
+    except (TypeError, ValueError):
         # The core parser rejects this inbound, so it is never served.
         return None
     if not addresses:
@@ -89,6 +95,7 @@ def _managed_xray_wg_interface(inbound: dict) -> dict | None:
     return {
         "interface_name": inbound.get("tag"), "address": addresses,
         "server_addresses": [str(ip_interface(address)) for address in settings["address"]],
+        "static": static,
     }
 
 
@@ -136,16 +143,12 @@ class RetiredWireGuard:
         return {str(network) for network in interface_networks(self.addresses)}
 
     def exclude_server_offsets(self, namespaces: dict[str, WgNamespace]) -> dict[str, WgNamespace]:
-        return {key: replace(ns, reserved=ns.reserved | _reserved_offsets(self.addresses, ns.subnet))
+        return {key: replace(ns, reserved=ns.reserved | reserved_offsets(self.addresses, ns.subnet))
                 for key, ns in namespaces.items()}
 
 
 def wg_namespaces(cores: Iterable[CoreConfig]) -> dict[str, WgNamespace]:
-    by_key: dict[str, list[tuple[dict, IpNetwork]]] = {}
-    for core in cores:
-        for cfg in wg_core_interfaces(core):
-            for subnet in wg_core_subnets(cfg):
-                by_key.setdefault(str(subnet), []).append((cfg, subnet))
+    by_key = shared_pool_entries(cfg for core in cores for cfg in wg_core_interfaces(core))
 
     return _collapse_overlapping_namespaces({key: _create_namespace(key, rows) for key, rows in by_key.items()})
 
@@ -158,22 +161,9 @@ def _create_namespace(key: str, entries: list[tuple[dict, IpNetwork]]) -> WgName
         tag = str(cfg.get("interface_name") or "").strip()
         if tag:
             tags.add(tag)
-        # Reserve each server's interface addresses in the shared native pool.
-        reserved.update(_reserved_offsets(cfg.get("server_addresses") or cfg.get("address") or [], subnet))
+        reserved.update(unmanaged_offsets(cfg, subnet))
+        reserved.update(reserved_offsets(cfg.get("server_addresses") or cfg.get("address") or [], subnet))
     return WgNamespace(key, subnet, frozenset(tags), frozenset(reserved))
-
-
-def _reserved_offsets(addresses, subnet: IpNetwork) -> set[int]:
-    offsets: set[int] = set()
-    base = int(subnet.network_address)
-    for cidr in addresses:
-        try:
-            iface = ip_interface(str(cidr).strip())
-        except ValueError:
-            continue
-        if iface.version == subnet.version and iface.ip in subnet:
-            offsets.add(int(iface.ip) - base)
-    return offsets
 
 
 def _collapse_overlapping_namespaces(namespaces: dict[str, WgNamespace]) -> dict[str, WgNamespace]:
@@ -342,7 +332,7 @@ def _peer_sort_key(entry: str) -> tuple[int, int]:
 async def get_wg_cores(db: AsyncSession) -> list[CoreConfig]:
     """Xray Cores with managed WireGuard interfaces, not retired standalone engines."""
     active = or_(CoreConfig.type == CoreType.xray, CoreConfig.type.is_(None))
-    result = await db.execute(select(CoreConfig).where(active))
+    result = await db.execute(select(CoreConfig).where(active, CoreConfig.archived_at.is_(None)))
     return [core for core in result.scalars().all() if wg_core_interfaces(core)]
 
 
@@ -355,35 +345,28 @@ def retired_wg_addresses(config: dict | str) -> list[str]:
     return [address for address in addresses if isinstance(address, str)] if isinstance(addresses, list) else []
 
 
-async def _pool_layout(db: AsyncSession) -> tuple[dict[str, WgNamespace], RetiredWireGuard]:
+async def _pool_layout(db: AsyncSession, inventory: list[dict] | None = None) -> tuple[dict[str, WgNamespace], RetiredWireGuard]:
     configurations = await db.scalars(select(CoreConfig.config).where(CoreConfig.type == CoreType.wg))
     retired = RetiredWireGuard(tuple(address for config in configurations for address in retired_wg_addresses(config)))
-    namespaces = wg_namespaces(await get_wg_cores(db))
+    namespaces = await device_namespaces(db, inventory)
     return retired.exclude_server_offsets(namespaces), retired
 
 
-def _accessible_tags_stmt(*, tags: Iterable[str] | None = None, subscription_uuids: Iterable[UUID] | None = None):
-    """Join subscription UUIDs to enabled groups and inbound tags."""
-    stmt = (
-        select(subscriptions_groups_association.c.subscription_uuid, ProxyInbound.tag)
-        .join(
-            Group,
-            and_(Group.id == subscriptions_groups_association.c.groups_id, Group.is_disabled.is_(False)),
-        )
-        .join(inbounds_groups_association, inbounds_groups_association.c.group_id == Group.id)
-        .join(ProxyInbound, ProxyInbound.id == inbounds_groups_association.c.inbound_id)
-    )
-    if tags is not None:
-        tag_list = list(tags)
-        if not tag_list:
-            return stmt.where(false())
-        stmt = stmt.where(ProxyInbound.tag.in_(tag_list))
-    if subscription_uuids is not None:
-        id_list = list(subscription_uuids)
-        if not id_list:
-            return stmt.where(false())
-        stmt = stmt.where(subscriptions_groups_association.c.subscription_uuid.in_(id_list))
-    return stmt
+async def device_namespaces(db: AsyncSession, inventory: list[dict] | None = None) -> dict[str, WgNamespace]:
+    cores = await get_wg_cores(db)
+    interfaces = [cfg for core in cores for cfg in wg_core_interfaces(core)]
+    interfaces.extend(inventory if inventory is not None else await deployed_interfaces(db))
+    by_key = shared_pool_entries(interfaces)
+    invalid = overlapping_pools(rows[0][1] for rows in by_key.values())
+    result = {}
+    for key, entries in by_key.items():
+        if key in invalid:
+            continue
+        try:
+            result[key] = _create_namespace(key, entries)
+        except (ValueError, TypeError):
+            logger.warning("Skipping unsafe WireGuard client range %s", key)
+    return result
 
 
 async def get_subscriptions_accessible_tags(db: AsyncSession, subscription_uuids: list[UUID]) -> dict[UUID, set[str]]:
@@ -393,7 +376,7 @@ async def get_subscriptions_accessible_tags(db: AsyncSession, subscription_uuids
     tags_by_subscription: dict[UUID, set[str]] = {}
     # asyncpg caps a statement at 32767 bind parameters, so a big group can't go into one IN (...).
     for start in range(0, len(subscription_uuids), 10_000):
-        stmt = _accessible_tags_stmt(subscription_uuids=subscription_uuids[start : start + 10_000])
+        stmt = accessible_tags_stmt(subscription_uuids=subscription_uuids[start : start + 10_000])
         for subscription_uuid, tag in (await db.execute(stmt)).all():
             tags_by_subscription.setdefault(subscription_uuid, set()).add(tag)
     return tags_by_subscription
@@ -405,7 +388,7 @@ async def get_subscriptions_accessible_tags_by_inbound_tags(db: AsyncSession, ta
     if not tag_list:
         return {}
     tags_by_subscription: dict[UUID, set[str]] = {}
-    for subscription_uuid, tag in (await db.execute(_accessible_tags_stmt(tags=tag_list))).all():
+    for subscription_uuid, tag in (await db.execute(accessible_tags_stmt(tags=tag_list))).all():
         tags_by_subscription.setdefault(subscription_uuid, set()).add(tag)
     return tags_by_subscription
 
@@ -465,7 +448,7 @@ async def _load_subscription_proxy_settings(db: AsyncSession, subscription_uuids
     return rows
 
 
-async def ensure_wireguard_subnet_pools(db: AsyncSession) -> None:
+async def ensure_wireguard_subnet_pools(db: AsyncSession, owner: UUID | None = None) -> None:
     """Upsert pool rows for current WG namespaces. O(subnets), not O(users).
 
     Used on core create so we do not run a full user reconcile; allocations happen when
@@ -473,10 +456,9 @@ async def ensure_wireguard_subnet_pools(db: AsyncSession) -> None:
     The rows stay locked until commit: a transaction that locks user rows before it allocates
     calls this first, to keep the pool -> users lock order of every other writer.
     """
-    namespaces = wg_namespaces(await get_wg_cores(db))
-    if not namespaces:
-        return
-    await _lock_subnet_rows(db, namespaces)
+    namespaces, _ = await _pool_layout(db)
+    previous = await leases.owned_networks(db, [owner]) if owner else set()
+    await _lock_subnet_rows(db, set(namespaces) | previous)
     await db.flush()
 
 
@@ -535,7 +517,7 @@ async def sync_users_allocations(
         user.uuid: {ns.key for ns in namespaces.values() if ns.tags & tags_by_subscription.get(user.uuid, set())} for user in users
     }
     shared, occupied = await _wireguard_key_conflicts(db, users, targets_by_user)
-    rows = await _lock_subnet_rows(db, _touched_pool_keys(users, namespaces, targets_by_user))
+    rows = await _lock_and_prune_leases(db, users, namespaces, targets_by_user)
     changed = [
         user for user in users
         if _sync_one_user(user, namespaces, rows, targets_by_user[user.uuid], shared, occupied, retired)
@@ -545,6 +527,14 @@ async def sync_users_allocations(
     if changed:
         clear_sub_config_cache()
     return changed
+
+
+async def _lock_and_prune_leases(db, users, namespaces, targets):
+    touched = _touched_pool_keys(users, namespaces, targets)
+    touched.update(await leases.owned_networks(db, list(targets)))
+    rows = await _lock_subnet_rows(db, touched)
+    await prune_device_leases(db, targets, rows)
+    return rows
 
 
 async def _wireguard_key_conflicts(db: AsyncSession, users, targets_by_user) -> tuple[set[str], set[str]]:
@@ -622,7 +612,7 @@ async def sync_user_allocations(
 
 
 async def _release_proxy_settings(db: AsyncSession, settings_list: Iterable[dict | None]) -> None:
-    namespaces = wg_namespaces(await get_wg_cores(db))
+    namespaces, _ = await _pool_layout(db)
     releases: dict[str, list[int]] = {}
     for proxy_settings in settings_list:
         for entry in _user_peer_ips(proxy_settings):
@@ -641,6 +631,7 @@ async def release_users_allocations(db: AsyncSession, users: list[Subscription])
     """Give the users' peer IPs back to the pool (called right before user deletion)."""
     if not users:
         return
+    await release_device_leases(db, [user.uuid for user in users])
     await _release_proxy_settings(db, [user.proxy_settings for user in users])
 
 
@@ -651,7 +642,100 @@ async def release_allocations_by_subscription_uuids(db: AsyncSession, subscripti
     settings_list = (
         (await db.execute(select(Subscription.proxy_settings).where(Subscription.uuid.in_(subscription_uuids)))).scalars().all()
     )
+    await release_device_leases(db, subscription_uuids)
     await _release_proxy_settings(db, settings_list)
+
+
+class DevicePoolExhausted(Exception):
+    """No usable address in one of the requested device pools."""
+
+
+@dataclass
+class DevicePools:
+    namespaces: dict[str, WgNamespace]
+    rows: dict[str, WireGuardSubnet]
+
+    @classmethod
+    async def lock(cls, db: AsyncSession, tags: set[str], inventory: list[dict] | None = None) -> DevicePools:
+        if not tags:
+            return cls({}, {})
+        namespaces, _ = await _pool_layout(db, inventory)
+        selected = {k: ns for k, ns in namespaces.items() if ns.tags & tags}
+        return cls(selected, await _lock_subnet_rows(db, selected))
+
+    def accepts(self, key: str, address: str) -> bool:
+        ns = self.namespaces[key]
+        return peer_host_offset(ns.subnet, ns.reserved, address) is not None
+
+    def take(self, key: str) -> str:
+        ns = self.namespaces[key]
+        try:
+            return render_peer_ip(ns.subnet, _take_offset(ns, self.rows[key]))
+        except ValueError as exc:
+            raise DevicePoolExhausted from exc
+
+    def targets(self, settings: dict, tags: set[str]) -> dict[str, str | None]:
+        primary = _user_peer_ips(settings)
+        result = {}
+        for key, ns in self.namespaces.items():
+            if ns.tags & tags:
+                addresses = pick_peer_ip_for_inbound([key], primary)
+                result[key] = next((ip for ip in addresses if self.accepts(key, ip)), None)
+        return result
+
+
+async def _recycle_devices(db, retired, pools):
+    for key, offsets in (await leases.remove_leases(db, retired)).items():
+        if key in pools:
+            _give_back(pools[key], offsets)
+    await db.flush()
+
+
+async def prune_device_leases(db, targets, pools):
+    for start in range(0, len(targets), RECONCILE_USER_CHUNK):
+        batch = list(targets)[start:start + RECONCILE_USER_CHUNK]
+        rows = await leases.owned_leases(db, batch)
+        revoked = [r for r in rows if r.network not in targets[r.subscription_uuid]]
+        await _recycle_devices(db, revoked, pools)
+
+
+async def lock_device_pools(db: AsyncSession, uuid: UUID) -> None:
+    """Serialize a reset with first allocation, even before there is a lease to find."""
+    tags = (await get_subscriptions_accessible_tags(db, [uuid])).get(uuid, set())
+    previous = {row.network for row in await leases.owned_leases(db, [uuid])}
+    if tags:
+        namespaces, _ = await _pool_layout(db)
+        previous.update(key for key, ns in namespaces.items() if ns.tags & tags)
+    await _lock_subnet_rows(db, previous)
+
+
+async def release_device_leases(db: AsyncSession, uuids: list[UUID], hwid: str | None = None) -> None:
+    for start in range(0, len(uuids), RECONCILE_USER_CHUNK):
+        batch = uuids[start:start + RECONCILE_USER_CHUNK]
+        rows = await leases.owned_leases(db, batch, hwid)
+        if rows:
+            pools = await _lock_subnet_rows(db, {r.network for r in rows})
+            await _recycle_devices(db, await leases.owned_leases(db, batch, hwid), pools)
+
+
+def _keep_device(row, ns, used, desired, eligible) -> bool:
+    if ns is None or not ns.tags.intersection(eligible.get(row.subscription_uuid, ())):
+        return False
+    offset = peer_host_offset(ns.subnet, ns.reserved, row.address)
+    if offset is None:
+        return False
+    if row.reserved:
+        return row.address in desired.get(row.subscription_uuid, ())
+    if offset in used[ns.key]:
+        return False
+    used[ns.key].add(offset)
+    return True
+
+
+async def preserve_device_leases(db, namespaces, used, desired, eligible):
+    rows = await db.execute(leases.lease_query())
+    revoked = [r for r in rows if not _keep_device(r, namespaces.get(r.network), used, desired, eligible)]
+    await leases.remove_leases(db, revoked)
 
 
 # --- full rebuild (core lifecycle & repair) ---------------------------------
@@ -673,6 +757,7 @@ async def reconcile_wireguard_subnets(db: AsyncSession) -> list[UUID]:
     peer_ip_ids = await _subscription_uuids_with_peer_ips(db)
     user_rows = await _load_subscription_proxy_settings(db, sorted(set(eligible) | set(peer_ip_ids)))
     used, desired, needed = _scan_rebuild_users(user_rows, namespaces, eligible, retired)
+    await preserve_device_leases(db, namespaces, used, desired, eligible)
     granted = _grant_missing_offsets(needed, used, namespaces)
     changed_ids = _merge_rebuild_allocations(desired, granted, namespaces, user_rows)
     await _apply_rebuilt_users(db, changed_ids, desired)
@@ -773,9 +858,8 @@ async def _replace_rebuilt_pools(db: AsyncSession, used, namespaces, archive_key
     for key, offsets in used.items():
         ns, row = namespaces[key], rows[key]
         row.next_offset = max(offsets) + 1 if offsets else 1
-        row.free_offsets = _trim_free(
-            [offset for offset in range(1, row.next_offset) if offset not in offsets and offset_valid(ns, offset)]
-        )
+        free = (offset for offset in range(1, row.next_offset) if offset not in offsets and offset_valid(ns, offset))
+        row.free_offsets = list(islice(free, FREE_OFFSETS_CAP))
 
 
 # --- visibility -------------------------------------------------------------
@@ -783,7 +867,7 @@ async def _replace_rebuilt_pools(db: AsyncSession, used, namespaces, archive_key
 
 async def get_subnet_usage(db: AsyncSession, *, free_limit: int = FREE_IPS_LIMIT) -> list[dict]:
     """Per-subnet address usage: capacity, used/free counts, and the first free IPs."""
-    namespaces = wg_namespaces(await get_wg_cores(db))
+    namespaces, _ = await _pool_layout(db)
     pool_rows = (await db.execute(select(WireGuardSubnet))).scalars().all()
     rows_by_key = {row.network: row for row in pool_rows}
 

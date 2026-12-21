@@ -8,11 +8,13 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.schema import Table
 
+from app.db.crud.device_tunnels import TunnelRequest
+from app.db.crud.wireguard import DevicePoolExhausted, lock_device_pools, release_device_leases
 from app.db.models import Subscription, SubscriptionHWID
 from app.db.subscription_events import subscription_device_events
 from app.subscription.application.device_registration import register_device
 from app.subscription.application.device_removal import remove_device, reset_devices
-from app.subscription.domain.device_admission import KnownDevice, PresentedDevice
+from app.subscription.domain.device_admission import DeviceAdmissionDenied, KnownDevice, PresentedDevice
 
 
 async def get_subscription_hwids(db: AsyncSession, subscription_uuid: UUID) -> list[SubscriptionHWID]:
@@ -49,14 +51,20 @@ async def register_subscription_hwid(
     device_model: str | None = None,
     *,
     limit: int | None = None,
+    tunnel: TunnelRequest | None = None,
 ) -> bool:
     """Commit a scoped device registration or report that the cap was reached."""
-    port = _SqlRegistration(db, subscription_uuid)
-    return await register_device(port, hwid, PresentedDevice(hwid, device_os, os_version, device_model), limit=limit)
+    port = _SqlRegistration(db, subscription_uuid, tunnel)
+    try:
+        return await register_device(port, hwid, PresentedDevice(hwid, device_os, os_version, device_model), limit=limit)
+    except (DeviceAdmissionDenied, DevicePoolExhausted):
+        await db.rollback()
+        raise
 
 
 class _SqlRegistration:
-    def __init__(self, db: AsyncSession, subscription_uuid: UUID) -> None:
+    def __init__(self, db: AsyncSession, subscription_uuid: UUID, tunnel: TunnelRequest | None = None) -> None:
+        self.tunnel = tunnel
         self.db, self.uuid = db, subscription_uuid
         self.dialect = db.bind.dialect.name
 
@@ -64,11 +72,9 @@ class _SqlRegistration:
         # Release an earlier request snapshot before the writer lock/authoritative count.
         if limited or self.dialect == "sqlite":
             await self.db.commit()
-        if self.dialect == "sqlite":
-            users = cast(Table, Subscription.__table__)
-            await self.db.execute(update(users).where(users.c.uuid == self.uuid).values(hwid_limit=users.c.hwid_limit))
-        else:
-            await self.db.execute(select(Subscription.uuid).where(Subscription.uuid == self.uuid).with_for_update())
+        if self.tunnel:
+            await self.tunnel.lock(self.db)
+        await _lock_subscription(self.db, self.uuid)
 
     async def lock_device(self, hwid: str) -> SubscriptionHWID | None:
         # A current locking read also serializes first-registration detection on MySQL REPEATABLE READ.
@@ -103,6 +109,8 @@ class _SqlRegistration:
         changes = _changed_device_metadata(existing, metadata)
         table = cast(Table, SubscriptionHWID.__table__)
         await self._write_device(table, params)
+        if self.tunnel:
+            await self.tunnel.allocate(self.db, self.uuid, hwid)
         if changes:
             await self.db.execute(update(table).where(table.c.subscription_uuid == self.uuid, table.c.hwid == hwid).values(**changes))
         if existing is None or changes:
@@ -160,17 +168,32 @@ def _sqlite_device_refresh(table: Table, params: dict):
     return stmt, refresh
 
 
+async def _lock_subscription(db: AsyncSession, uuid: UUID) -> None:
+    if db.bind.dialect.name == "sqlite":
+        users = cast(Table, Subscription.__table__)
+        await db.execute(update(users).where(users.c.uuid == uuid).values(hwid_limit=users.c.hwid_limit))
+    else:
+        await db.execute(select(Subscription.uuid).where(Subscription.uuid == uuid).with_for_update())
+
+
 class _SqlDeviceRemoval:
     def __init__(self, db: AsyncSession, subscription_uuid: UUID):
         self.db, self.uuid = db, subscription_uuid
 
+    async def _release(self, hwid: str | None = None) -> None:
+        await lock_device_pools(self.db, self.uuid)
+        await _lock_subscription(self.db, self.uuid)
+        await release_device_leases(self.db, [self.uuid], hwid)
+
     async def delete_one(self, hwid: str) -> int:
+        await self._release(hwid)
         stmt = delete(SubscriptionHWID).where(
             SubscriptionHWID.subscription_uuid == self.uuid, SubscriptionHWID.hwid == hwid,
         )
         return (await self.db.execute(stmt)).rowcount
 
     async def delete_all(self) -> int:
+        await self._release()
         stmt = delete(SubscriptionHWID).where(SubscriptionHWID.subscription_uuid == self.uuid)
         return (await self.db.execute(stmt)).rowcount
 

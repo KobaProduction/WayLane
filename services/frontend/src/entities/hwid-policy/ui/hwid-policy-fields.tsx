@@ -36,7 +36,7 @@ function HwidPolicyToggle({ name, title, description, control, disabled, Hint }:
 }
 
 function HwidDeviceLimit({ name, title, description, control, Hint }: HwidFieldCopy & {
-  name: 'fallback_limit' | 'min_limit' | 'max_limit'
+  name: 'fallback_limit' | 'min_limit' | 'max_limit' | 'wireguard_device_limit'
 }) {
   return (
     <FormField control={control} name={name} render={({ field }) => (
@@ -98,10 +98,12 @@ function HwidDeviceLimits({ form, Hint }: HwidPolicyFieldsProps) {
     <section className="space-y-4">
       <HwidSectionHeading Hint={Hint} title={t('settings.hwid.limits.title', { defaultValue: 'Device limits' })}
         description={t('settings.hwid.limits.description', { defaultValue: 'Set the default device count and optional bounds for per-user HWID limits.' })} />
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <HwidDeviceLimit Hint={Hint} control={form.control} name="fallback_limit"
           title={t('settings.hwid.fallbackLimit.title', { defaultValue: 'Fallback limit' })}
           description={t('settings.hwid.fallbackLimit.description', { defaultValue: 'Used when a user does not have an explicit HWID limit.' })} />
+        <HwidDeviceLimit Hint={Hint} control={form.control} name="wireguard_device_limit"
+          title={t('settings.hwid.wireguardLimit.title')} description={t('settings.hwid.wireguardLimit.description')} />
         <HwidDeviceLimit Hint={Hint} control={form.control} name="min_limit"
           title={t('settings.hwid.minLimit.title', { defaultValue: 'Minimum limit' })}
           description={t('settings.hwid.minLimit.description', { defaultValue: 'Lower bound applied to per-user limits. Use 0 to disable.' })} />

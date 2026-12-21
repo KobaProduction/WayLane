@@ -283,13 +283,17 @@ class Subscription(BaseModel):
         return v
 
 
-class HWIDSettings(BaseModel):
+class DevicePolicySettings(BaseModel):
     enabled: bool = Field(default=True)
     forced: bool = Field(default=False)
     require_hwid_for_manual_sub: bool = Field(default=False)
     fallback_limit: int | None = Field(default=None, ge=0)
     min_limit: int | None = Field(default=None, ge=0)
     max_limit: int | None = Field(default=None, ge=0)
+
+
+class HWIDSettings(DevicePolicySettings):
+    wireguard_device_limit: int = Field(default=4, ge=1, strict=True)
 
 
 class OnHoldTimeoutAction(StrEnum):

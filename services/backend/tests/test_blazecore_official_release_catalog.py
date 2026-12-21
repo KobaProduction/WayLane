@@ -166,6 +166,32 @@ async def test_public_bundle_validates_exact_manifest_bytes_and_canonical_subjec
 
 
 @pytest.mark.asyncio
+async def test_busy_gh_state_retries_cleanup_without_repeating_proof(monkeypatch, tmp_path):
+    from unittest.mock import AsyncMock
+
+    from app.blazecore_release_catalog import adapters
+
+    directory = adapters.TemporaryDirectory(dir=tmp_path)
+    cleanup = directory.cleanup
+    attempts = []
+
+    def busy_once():
+        attempts.append(directory.name)
+        if len(attempts) == 1:
+            raise PermissionError("gh/device-id")
+        cleanup()
+
+    monkeypatch.setattr(directory, "cleanup", busy_once)
+    monkeypatch.setattr(adapters, "TemporaryDirectory", lambda **kwargs: directory)
+    verify = AsyncMock(return_value=b"measured")
+    monkeypatch.setattr(adapters, "_verify_process", verify)
+    manifest = adapters._Manifest({}, adapters._digest(b"{}"), b"{}")
+    assert await adapters._measure_image("gh", SOURCE, manifest, b"bundle") == b"measured"
+    verify.assert_awaited_once()
+    assert len(attempts) == 2 and not list(tmp_path.iterdir())
+
+
+@pytest.mark.asyncio
 async def test_locked_pending_official_generation_cannot_accept_a_legacy_shaped_report(tmp_path, monkeypatch):
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 

@@ -235,6 +235,44 @@ rendered appropriately; no client-supplied field may grant access.
    would exceed the cap is rejected before config generation.
    Browser metadata may be viewable without HWID, but config copy/QR/import
    may not bypass a strict device limit.
+
+   WireGuard and AmneziaWG share a separate per-subscription ceiling
+   (`wireguard_device_limit`, default 4). An identified, registered device
+   gets one address per eligible subnet and one device key. The subscription
+   may reserve the first address before any device registers. Static peers
+   and server addresses are excluded. When device tracking is off or no
+   identity is available, never emit a shared tunnel key. If the tunnel cap
+   is reached, retain eligible non-tunnel hosts in mixed feeds. A tunnel-only
+   request denied by the cap must not register the extra device. Device
+   deletion, reset and loss of group access release the corresponding panel
+   bindings. Access reissue rotates device keys on the next authorized fetch.
+   Only a running, applied BlazeCore document with negotiated peer delivery
+   and compatible accounting can issue device tunnel credentials. The current
+   session must have a matching Core report and heartbeat within 35 seconds.
+   Disconnect invalidates readiness without reclaiming device addresses.
+   An identical subnet on another Core consumes capacity only for devices
+   with membership in that Core's inbound tags. A tunnel-only
+   request without a usable provider fails before registration commits. Mixed
+   responses keep alternatives supported by the selected format, including
+   confirmed endpoints. A WireGuard archive without a usable host fails
+   before device admission. Standard Clash cannot use VLESS as a fallback.
+   Capacity is 4096 device/listener pairs per Core, with at most 16 host
+   routes per pair. A pending replacement reserves its candidate networks
+   while the last confirmed profile retains its leases. Acknowledging
+   removal of the final listener releases the obsolete bindings.
+   With the negotiated `blazecore.wireguard-peers.v2` capability, the panel
+   projects authorized leases for the confirmed document over the existing
+   control stream. On BlazeCore 0.40 the Node applies a per-server diff of
+   public keys and host routes without changing the runtime generation.
+   An empty static peer list is valid. Identical renewals do not write to the
+   Core. The Node drops unrenewed peers after at most 90 seconds of lease
+   time while Node and Core management are available. If Node stays down,
+   BlazeCore 0.40 can still accept peers until recovery. On 0.38 changing membership can
+   interrupt sibling streams until the client handshakes again.
+   `TestBlazeNativePeerOverlay` with the 0.40 binary exercises WireGuard and
+   AmneziaWG with two servers per Core, including an open sibling stream
+   during grant and revoke, and cleanup after loss of the Node process.
+   This does not establish physical-device or mobile client acceptance.
 6. **Emit device events.** Only when the owner enables delivery, register `device.added` / `device.updated`
    atomically with the device change, then enqueue signed outbound webhook
    delivery. Rejected new devices may produce
@@ -480,11 +518,11 @@ independently verified; pending entries remain pending across agent handoffs.
 
 | ID | Acceptance scenario | Current evidence / status |
 | --- | --- | --- |
-| SA-01 | Signed valid link; native Happ/V2RayTun/ClientHub/Clash/Meta/sing-box on the universal URL contain actual syntactically valid nodes | HTTP integration `tests/api/test_subscription_access.py` passed on synthetic Core; actual imported devices not accepted |
+| SA-01 | Signed valid link; native Happ/V2RayTun/ClientHub/Clash/Meta/sing-box on the universal URL contain actual syntactically valid nodes | HTTP integration `tests/api/test_subscription_access.py` passed on synthetic Core. `tests/test_amneziawg_core.py` verifies separate addresses, server keys, ports and obfuscation for two AmneziaWG profiles in one archive. `tests/test_blazecore_tunnel_grants.py` checks panel admission, WSS messages, last-listener removal and concurrent PostgreSQL receipts. Node `TestBlazeNativePeerOverlay` verified two AmneziaWG listeners on isolated BlazeCore 0.38 with live traffic, renewal, removal and expiry. Physical device import pending |
 | SA-02 | Invalid links return 404, Core refusal stays final and Happ receives an inert feed | `tests/api/test_subscription_uuid_access.py` and `test_subscription_access.py` cover signed links, refusals and HWID gating. |
 | SA-03 | Payment and device events default off and follow the owner independently. A standalone payment webhook 204 is request-only, 403 denies, and failures are closed. | `test_owner_payment_and_webhooks_are_scoped` checks two accounts, stale settings rejection with HTTP 409, 204, 403 and a final Core denial. `test_migrated_denial_never_calls_owner_payment` checks HTTP 403 without a webhook for suspended and expired accounts with zero revisions. `test_device_webhook_delivery_sqlite.py` checks ownership, destination changes, address validation, deletion and delivery to a second owner when the first key is unavailable (batch size one). The late-event case changes recipients twice in a separate transaction. The old route cannot be claimed, retried or requeued and is cancelled. |
 | SA-04 | Expired/traffic/blocked/unsupported/rate-limited reasons with correct status, custom notice, language, no usable nodes | **HTTP verified for payment/HWID/expiry/traffic and unsupported client; engine verified for client block, locally synchronized entitlement, generic and upstream 429 presentation.** Native subscription refresh rate limiting is not implemented and needs an explicit threshold/identity policy before development |
-| SA-05 | Strict per-subscription HWID requires identification, admits known device, atomically adds new one under cap | **HTTP verified**: a positive cap requires HWID even with `forced=false`; anonymous browser and `/apps` return no import URLs; known HWID is admitted; real devices not tested |
+| SA-05 | Strict per-subscription HWID requires identification, admits known device, atomically adds new one under cap | **HTTP verified**: a positive cap requires HWID even with `forced=false`; anonymous browser and `/apps` return no import URLs; known HWID is admitted. `tests/api/test_subscription_wireguard_allocation.py` checks device keys, distinct addresses, the shared cap, mixed feeds, deletion, reset and group removal. `tests/api/test_xray_wireguard.py` checks denial before registration without a provider. `tests/test_blazecore_tunnel_grants.py` covers peer-frame limits, sing-box fallbacks, stale reports, reconnects and epoch recovery. `tests/api/test_subscription_client_formats.py` verifies device keys against the registered public key. Real devices not tested |
 | SA-06 | `device.added` / `device.updated` / `device.limit_reached` delivery with dedupe/retry | Local outbox and signed receiver tests passed; external receiver interoperability pending |
 | SA-07 | Browser controls affect rendered HTML, including metadata-off/config-only, links-off, apps-on; no import URL bypass | **HTTP verified:** metadata visibility, support link remains independently visible when announcement URL is hidden, independent announcement text/link, app list, config/QR and `/apps` import URL gates follow the same browser/HWID policy |
 | SA-08 | Uniform refusal presentation for GET/HEAD/info/raw/apps/usage where meaningful | **HTTP verified:** native GET requests may replace a denial with inert notice; HEAD/info/raw/apps/usage retain actual commercial `403` even when native GET has a notice rule. Accept tests cover RFC qvalue syntax, most-specific media ranges, HTML/plain-text preference, `q=0` and wildcard fallback |

@@ -1,14 +1,18 @@
 """UUID-first WireGuard provisioner, subnet bounds and pool reuse acceptance."""
 
 import asyncio
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
+from cryptography.fernet import Fernet
 from sqlalchemy import select
 
+from app.core_configs_catalog.adapters.tunnel_grants import tunnel_grants
 from app.core_runtime.adapters.keypair import generate_wireguard_keypair, get_wireguard_public_key
-from app.db.models import Subscription
+from app.db.models import Subscription, node_agent_blazecore_profiles as profiles
 from tests.api import TestSession, client
 from tests.api.helpers import auth_headers, create_core, create_group, delete_core, delete_group, unique_name
+from tests.api.wireguard_runtime import install_native, remove_native
 from tests.wireguard_fixtures import xray_wireguard
 
 
@@ -112,20 +116,104 @@ def test_uuid_subscription_wireguard_pool_reuses_freed_peer_without_changing_ent
         delete_core(access_token, core["id"])
 
 
-def test_shared_wireguard_cidr_uses_one_peer_address_in_uuid_subscription_links(access_token, core_sync_headers):
+def _device_feed(token, device):
+    return client.get(f"/sub/{token}", headers={"X-HWID": device, "User-Agent": "TestClient/links"})
+
+
+def _identity(response):
+    from urllib.parse import parse_qs, urlsplit
+
+    assert response.status_code == 200
+    parsed = [urlsplit(line) for line in response.text.splitlines() if line.startswith("wireguard://")]
+    assert len(parsed) == 2
+    assert parsed[0].username == parsed[1].username
+    return parsed[0].username, parse_qs(parsed[0].query)["address"][0]
+
+
+def _assert_mixed_feed(token, sid, headers, access_token, group):
+    tag = unique_name("vless_mixed")
+    core = create_core(access_token, fallbacks=[], config={
+        "inbounds": [{"tag": tag, "protocol": "vless", "port": 2345, "settings": {"decryption": "none"}}],
+        "outbounds": [{"tag": "direct", "protocol": "freedom"}],
+    })
+    path = f"/api/subscriptions/{sid}"
+    host = client.post("/api/host", headers=headers, json={
+        "remark": tag, "inbound_tag": tag, "address": ["external.example.com"], "port": 443, "priority": 3,
+    }).json()
+
+    def assign(tags):
+        body = {"name": group["name"], "inbound_tags": tags}
+        result = client.put(f"/api/group/{group['id']}", headers=headers, json=body)
+        assert result.status_code == 200, result.json().get("detail")
+
+    try:
+        assign([*group["inbound_tags"], tag])
+        clash = client.get(f"/sub/{token}", headers={"X-HWID": "clash-no-fallback", "User-Agent": "TestClient/clash"})
+        assert clash.status_code == 403
+        assert len(client.get(f"{path}/devices", headers=headers).json()["devices"]) == 4
+        response = _device_feed(token, "mixed-only")
+        assert response.status_code == 200
+        assert "vless://" in response.text and "wireguard://" not in response.text
+        assert "wireguard://" in _device_feed(token, "1").text
+        assign([])
+        rows = client.get(f"{path}/devices", headers=headers).json()["devices"]
+        assert rows and all(not row["wireguard_addresses"] and not row["wireguard_public_key"] for row in rows)
+    finally:
+        client.delete(f"/api/host/{host['id']}", headers=headers)
+        delete_core(access_token, core["id"])
+
+
+def _assert_device_leases(token, sid, headers, first):
+    devices = f"/api/subscriptions/{sid}/devices"
+    identities = [_identity(first), *[_identity(_device_feed(token, str(index))) for index in range(1, 4)]]
+    assert len({key for key, _ in identities}) == 4
+    assert [ip for _, ip in identities] == [f"10.55.0.{i}/32" for i in (2, 3, 4, 6)]
+    assert _identity(_device_feed(token, "1")) == identities[1]
+    assert _device_feed(token, "extra").status_code == 403
+    registered = client.get(devices, headers=headers).json()["devices"]
+    from urllib.parse import unquote
+
+    assert len(registered) == 4
+    expected = {get_wireguard_public_key(unquote(key)) for key, _ in identities}
+    assert {d["wireguard_public_key"] for d in registered} == expected
+    assert all("key_seed" not in d and "private_key" not in d for d in registered)
+    assert {d["wireguard_addresses"][0] for d in registered} == {ip for _, ip in identities}
+    assert client.delete(f"{devices}/1", headers=headers).is_success
+    key, address = _identity(_device_feed(token, "extra"))
+    assert key != identities[1][0] and address == identities[1][1]
+    assert client.post(f"{devices}/reset", headers=headers).json()["count"] == 4
+    assert _identity(_device_feed(token, f"qa-{sid}"))[0] != identities[0][0]
+
+
+async def _assert_issued_peers(nodes, response):
+    from urllib.parse import unquote
+
+    private, address = _identity(response)
+    public = get_wireguard_public_key(unquote(private))
+    async with TestSession() as db:
+        for node, _ in nodes:
+            query = select(profiles).where(profiles.c.node_uuid == node)
+            profile = (await db.execute(query)).mappings().one()
+            grants = await tunnel_grants(db, profile, datetime.now(UTC))
+            assert [(peer["public_key"], peer["allowed_ips"]) for peer in grants] == [(public, [address])]
+
+
+def test_shared_wireguard_cidr_uses_one_peer_address_in_uuid_subscription_links(access_token, core_sync_headers, monkeypatch):
     """Multiple WireGuard interfaces sharing one subnet must not allocate duplicate client addresses."""
     from urllib.parse import parse_qs, urlsplit
 
     headers = auth_headers(access_token)
     first_name = unique_name("wg_shared_primary")
     second_name = unique_name("wg_shared_secondary")
-    first_core = _new_wg_core(access_token, first_name, ["10.55.0.1/24"])
-    second_core = _new_wg_core(access_token, second_name, ["10.55.0.5/24"], port=51821)
+    monkeypatch.setenv("WAYLANE_TLS_SECRET_KEY", Fernet.generate_key().decode())
+    nodes = []
     hosts: list[int] = []
     group = None
     sid = str(uuid4())
     created = False
     try:
+        nodes.append(asyncio.run(install_native(first_name, 51820, "10.55.0.1/24")))
+        nodes.append(asyncio.run(install_native(second_name, 51821, "10.55.0.5/24")))
         for index, (name, port) in enumerate(((first_name, 51820), (second_name, 51821))):
             response = client.post(
                 "/api/host",
@@ -141,7 +229,7 @@ def test_shared_wireguard_cidr_uses_one_peer_address_in_uuid_subscription_links(
             assert response.status_code == 201, response.text
             hosts.append(response.json()["id"])
         group = create_group(access_token, inbound_tags=[first_name, second_name])
-        response = client.post("/api/subscriptions", headers=headers, json={"uuid": sid, "group_ids": [group["id"]]})
+        response = client.post("/api/subscriptions", headers=headers, json={"uuid": sid, "group_ids": [group["id"]], "device_limit": 8})
         assert response.status_code == 201, response.text
         created = True
         assert response.json()["entitlement"] == "payment_required"
@@ -162,6 +250,11 @@ def test_shared_wireguard_cidr_uses_one_peer_address_in_uuid_subscription_links(
             if line.startswith("wireguard://")
         ]
         assert addresses == [["10.55.0.2/32"], ["10.55.0.2/32"]]
+        asyncio.run(_assert_issued_peers(nodes, formats))
+        _assert_device_leases(token, sid, headers, formats)
+        for index in range(1, 4):
+            _identity(_device_feed(token, str(index)))
+        _assert_mixed_feed(token, sid, headers, access_token, group)
     finally:
         if created:
             client.delete(f"/api/subscriptions/{sid}", headers=headers)
@@ -169,5 +262,4 @@ def test_shared_wireguard_cidr_uses_one_peer_address_in_uuid_subscription_links(
             delete_group(access_token, group["id"])
         for host_id in hosts:
             client.delete(f"/api/host/{host_id}", headers=headers)
-        delete_core(access_token, second_core["id"])
-        delete_core(access_token, first_core["id"])
+        asyncio.run(remove_native(nodes))

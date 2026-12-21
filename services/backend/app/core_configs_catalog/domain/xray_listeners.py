@@ -70,11 +70,11 @@ def _peer(peer: dict) -> dict:
 def _wireguard(entry: dict) -> dict:
     protocol = entry["protocol"]
     allowed = {"type", "traffic", "private_key", "addresses", "mtu", "peers", "amnezia"}
-    if not editable_wg_listener(entry) or set(protocol) - allowed or protocol.get("traffic") != "raw_ip":
+    if not editable_wg_listener(entry) or set(protocol) - allowed or protocol.get("traffic") not in (None, "raw_ip"):
         raise ValueError("Unsupported WireGuard listener")
     peers = [_peer(peer) for peer in protocol["peers"]]
     masks = [address for peer in peers for address in peer["allowedIPs"]]
-    if entry["rules"] != [{"masks": masks, "action": "allow"}]:
+    if protocol.get("traffic") == "raw_ip" and entry["rules"] != [{"masks": masks, "action": "allow"}]:
         raise ValueError("Unsupported WireGuard policy")
     return {"protocol": "wireguard", "settings": {
         "secretKey": protocol["private_key"], "peers": peers, "address": protocol["addresses"],

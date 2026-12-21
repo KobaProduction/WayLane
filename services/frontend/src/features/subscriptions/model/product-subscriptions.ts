@@ -1,9 +1,10 @@
 import type { Subscription } from '@/entities/subscription'
+import type { SubscriptionDevice, SubscriptionDeviceList } from '@/shared/api/generated'
 
 export type SubscriptionGroups = { groups: { id: number; name: string }[]; total: number }
 export type SubscriptionLink = { subscription_uuid: string; url: string }
-export type ProductDevice = { hwid: string; device_os: string | null; os_version: string | null; device_model: string | null; created_at: string; last_used_at: string }
-export type ProductDeviceList = { devices: ProductDevice[]; count: number }
+export type ProductDevice = SubscriptionDevice
+export type ProductDeviceList = SubscriptionDeviceList
 export type SubscriptionBatchAction = 'disable' | 'enable' | 'reset_usage' | 'delete' | 'reissue'
 export type SingleSubscriptionAction = Exclude<SubscriptionBatchAction, 'delete'>
 export type SubscriptionBatchResult = { uuids: string[]; count: number }

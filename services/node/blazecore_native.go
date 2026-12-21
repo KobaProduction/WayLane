@@ -359,8 +359,8 @@ func nativeListener(listener map[string]any, sockets map[string]bool) bool {
 			return false
 		}
 	case "wireguard":
-		peers, ok := protocol["peers"].([]any)
-		if !ok || len(peers) == 0 || transport != "udp" {
+		_, ok := protocol["peers"].([]any)
+		if !ok || transport != "udp" {
 			return false
 		}
 	case "hysteria2", "tuic":
@@ -713,8 +713,8 @@ func documentListener(listener map[string]any, sockets map[string]bool) bool {
 			return false
 		}
 	case "wireguard":
-		peers, ok := protocol["peers"].([]any)
-		if !ok || len(peers) == 0 || transport != "udp" {
+		_, ok := protocol["peers"].([]any)
+		if !ok || transport != "udp" {
 			return false
 		}
 	case "hysteria2", "tuic":

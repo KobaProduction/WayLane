@@ -231,8 +231,12 @@ def _native_egress_protocols(value: Any, depth: int = 0) -> set[str]:
 
 
 def _native_route_rule(entry: dict) -> dict | None:
-    """Only a single, clear allow route is safe for typed rule linking."""
+    """Only rebind a single allow route, leaving the tunnel's local block intact."""
+    from app.core_configs_catalog.domain.wireguard import default_tunnel_rules
+
     rules = entry.get("rules")
+    if isinstance(rules, list) and len(rules) == 2 and rules[0] == default_tunnel_rules()[0]:
+        rules = rules[1:]
     if not isinstance(rules, list) or len(rules) != 1 or not isinstance(rules[0], dict):
         return None
     rule = rules[0]
@@ -397,7 +401,7 @@ def linked_native_route(entries: list[dict], inbound_name: str,
                                    for entry in entries):
         raise ValueError("Selected egress group does not exist in this document")
     changed = deepcopy(entries)
-    rule = next(entry for entry in changed if entry.get("name") == inbound_name)["rules"][0]
+    rule = next(entry for entry in changed if entry.get("name") == inbound_name)["rules"][-1]
     rule["client_chain"] = group_name if mode == "group" else {"protocol": {"type": "direct"}}
     return changed
 

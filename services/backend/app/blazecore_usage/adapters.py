@@ -49,7 +49,6 @@ BLAZE_ACCESS_CAPABILITY = grant_policy.BLAZE_ACCESS_CAPABILITY
 MAX_GRANTS = grant_policy.MAX_GRANTS
 LEASE_SECONDS = grant_policy.LEASE_SECONDS
 MAX_EPOCH_SUBJECTS = 4096
-RENEW_SECONDS = 30
 MAX_UINT64 = 2**64 - 1
 MAX_TOTAL_BYTES = 2**63 - 1
 
@@ -106,6 +105,9 @@ ScopeTag = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")]
 
 
 class BlazeAccessReport(BaseModel):
+    peer_document_revision: str | None = Field(default=None, pattern=r"^[1-9][0-9]{0,9}$")
+    peer_sync_id: UUID4 | None = None
+    peer_profile_revision: str | None = Field(default=None, pattern=r"^[1-9][0-9]{0,9}$")
     scopes: dict[ScopeTag, BlazeScopeReport] | None = Field(default=None, max_length=63)
     model_config = ConfigDict(extra="forbid")
     epoch: UUID4
@@ -121,6 +123,8 @@ class BlazeAccessReport(BaseModel):
 
     @model_validator(mode="after")
     def unique_subjects(self):
+        if (self.peer_sync_id is None) != (self.peer_profile_revision is None):
+            raise ValueError("Incomplete peer receipt")
         if self.runtime_generation == "0" or len({s.subscription_uuid for s in self.subjects}) != len(self.subjects):
             raise ValueError("invalid BlazeCore access snapshot")
         return self
@@ -281,7 +285,8 @@ async def charge_blaze_delta(db: AsyncSession, subscription_uuid: UUID, charge: 
 
 
 class SqlUsageStore:
-    def __init__(self, db: AsyncSession, node: str, generation: int, epoch: str) -> None:
+    def __init__(self, db: AsyncSession, node: str, generation: int, epoch: str, *, observation: dict | None = None) -> None:
+        self.observation = observation
         self.db = db
         self.node = node
         self.generation = generation
@@ -295,7 +300,31 @@ class SqlUsageStore:
             await self.db.execute(select(Subscription.uuid).where(
                 Subscription.uuid.in_(subjects)).order_by(Subscription.uuid).with_for_update())
         running = await lock_running_blaze(self.db, self.node, self.generation, transaction_started=True)
+        if running and self.observation:
+            return billing, await self._observe_session()
         return billing, running is not None
+
+    async def _observe_session(self) -> bool:
+        node = node_agent_registrations
+        result = await self.db.execute(update(node).where(
+            node.c.node_uuid == self.node,
+            node.c.peer_observation["session"].as_string() == self.observation["session"],
+        ).values(peer_observation=self.observation))
+        if result.rowcount and self.observation.get("document_revision") and self.observation["runtime_generation"] == "1":
+            await self._rebind_document()
+        return result.rowcount == 1
+
+    async def _rebind_document(self) -> None:
+        # Node verifies the persisted document against the applied journal
+        # on a fresh process. This never acknowledges a pending assignment.
+        profile = node_agent_blazecore_profiles
+        revision = int(self.observation["document_revision"])
+        await self.db.execute(update(profile).where(
+            profile.c.node_uuid == self.node, profile.c.generation == self.generation,
+            profile.c.status == "applied", profile.c.revision == revision,
+            profile.c.applied_revision == revision, profile.c.epoch != self.epoch,
+            profile.c.source_config_id.is_not(None),
+        ).values(epoch=self.epoch, native_generation="1"))
 
     async def lock_cursors(self):
         table = node_agent_blazecore_usage
@@ -334,11 +363,17 @@ class SqlUsageStore:
         await self.db.commit()
 
 
-async def record_blaze_report(db: AsyncSession, node_uuid: str, generation: int, report: BlazeAccessReport) -> bool:
+async def record_blaze_report(db: AsyncSession, node_uuid: str, generation: int, report: BlazeAccessReport,
+                              *, session: str | None = None) -> bool:
     sync_id = str(report.applied_sync_id) if report.applied_sync_id is not None else None
     snapshot = UsageSnapshot(
         report.revision, sync_id, report.runtime_generation,
         tuple(UsageSample(s.subscription_uuid, s.uplink, s.downlink, s.expires_at) for s in report.subjects),
     )
-    return await reconcile_usage(SqlUsageStore(db, node_uuid, generation, str(report.epoch)),
-                                 snapshot, lambda: datetime.now(UTC))
+    observation = None
+    if session:
+        observation = {"session": session, "epoch": str(report.epoch), "generation": generation,
+                       "document_revision": report.peer_document_revision,
+                       "runtime_generation": report.runtime_generation, "at": datetime.now(UTC).timestamp()}
+    store = SqlUsageStore(db, node_uuid, generation, str(report.epoch), observation=observation)
+    return await reconcile_usage(store, snapshot, lambda: datetime.now(UTC))

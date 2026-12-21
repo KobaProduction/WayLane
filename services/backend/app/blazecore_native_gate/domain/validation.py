@@ -3,10 +3,11 @@
 import json
 import re
 from collections.abc import Callable
-from ipaddress import ip_address
+from ipaddress import ip_address, ip_interface, ip_network
 from typing import Any
 
 MAX_NATIVE_BYTES = 90_000
+MAX_PEER_ROUTES = 16
 NativeEntry = dict[str, Any]
 
 
@@ -132,8 +133,8 @@ def _require_quic_authentication(kind: str, protocol: dict) -> None:
 
 def _check_protocol_transport(kind: str, protocol: dict, transport: str, entry: NativeEntry) -> None:
     if kind == "wireguard":
-        if transport != "udp" or not isinstance(protocol.get("peers"), list) or not protocol["peers"]:
-            raise ValueError("WireGuard requires UDP and configured peers")
+        if transport != "udp" or not isinstance(protocol.get("peers"), list):
+            raise ValueError("WireGuard requires UDP and a peer list")
     elif kind in {"hysteria2", "tuic"}:
         if transport != "quic" or not _quic_settings_set(entry):
             raise ValueError("QUIC listener requires explicit QUIC settings")
@@ -284,6 +285,59 @@ class _EntryValidation:
             self.listeners.append(name)
 
 
+def _tunnel_addresses(protocol: dict) -> list:
+    addresses = protocol.get("addresses", [])
+    if not isinstance(addresses, list) or not all(isinstance(value, str) for value in addresses):
+        raise ValueError("Invalid WireGuard addresses")
+    if len(addresses) > MAX_PEER_ROUTES:
+        raise ValueError(f"WireGuard permits at most {MAX_PEER_ROUTES} interface addresses per listener")
+    return [ip_interface(address) for address in addresses]
+
+
+def _tunnel_routes(protocol: dict):
+    for peer in protocol["peers"]:
+        values = peer.get("allowed_ips", []) if isinstance(peer, dict) else None
+        if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
+            raise ValueError("Invalid WireGuard peer routes")
+        yield from (ip_network(value) for value in values)
+
+
+def _check_tunnel_ranges(entries: list[NativeEntry]) -> None:
+    occupied = []
+    routes = []
+    for entry in entries:
+        protocol = entry.get("protocol")
+        if not isinstance(protocol, dict) or protocol.get("type") != "wireguard" or "peer_client_chain" in protocol:
+            continue
+        for interface in _tunnel_addresses(protocol):
+            if any(interface.network.overlaps(other.network) for _, other in occupied):
+                raise ValueError("WireGuard and AmneziaWG tunnel ranges must not overlap")
+            occupied.append((entry["name"], interface))
+        routes.extend((entry["name"], route) for route in _tunnel_routes(protocol))
+    _check_peer_ranges(occupied, routes)
+
+
+def _check_peer_ranges(occupied, routes) -> None:
+    seen = []
+    for name, route in routes:
+        if any(route.overlaps(previous) for previous in seen):
+            raise ValueError("WireGuard peer ranges overlap")
+        for owner, interface in occupied:
+            _check_peer_route(name, route, owner, interface)
+        seen.append(route)
+
+
+def _check_peer_route(name, route, owner, interface) -> None:
+    if not route.overlaps(interface.network):
+        return
+    if owner != name:
+        raise ValueError("WireGuard peer range overlaps another server")
+    if route.num_addresses > 1:
+        raise ValueError("WireGuard peer range overlaps the automatic device pool")
+    if interface.ip in route:
+        raise ValueError("WireGuard peer address conflicts with server address")
+
+
 def validate_entry_shapes(entries: list[NativeEntry], ports: dict[str, int], *, modern: bool) -> list[str]:
     if not isinstance(entries, list) or len(entries) > 32:
         raise ValueError("Too many native configuration entries")
@@ -296,6 +350,7 @@ def validate_entry_shapes(entries: list[NativeEntry], ports: dict[str, int], *, 
     state = _EntryValidation(modern, ports)
     for entry in entries:
         state.add(entry)
+    _check_tunnel_ranges(entries)
     return sorted(state.listeners)
 
 

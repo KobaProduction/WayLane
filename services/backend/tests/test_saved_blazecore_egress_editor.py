@@ -206,12 +206,13 @@ def test_wg_inbound_can_link_to_visual_reality_and_wireguard_egress_graphs():
     assert network["inbounds"][0]["group_name"] == "reality-egress"
     assert network["groups"][0]["paths"] == [{"member": "edge-a", "hops": [["reality", "vless"]]}]
     assert reality_route[0]["protocol"]["private_key"] == incoming["protocol"]["private_key"]
-    assert reality_route[0]["rules"][0]["masks"] == ["10.77.0.2/32"]
+    assert reality_route[0]["rules"][0] == incoming["rules"][0]
+    assert reality_route[0]["rules"][-1]["client_chain"] == "reality-egress"
     wireguard_route = linked_native_route(reality_route, "wg-inbound", "group", "wireguard-egress")
     assert public_native_routes(wireguard_route)["inbounds"][0]["group_name"] == "wireguard-egress"
     assert public_native_routes(wireguard_route)["groups"][1]["paths"][0]["hops"] == [["wireguard"]]
     assert BlazeNativeEditorInput(expected_generation=1, expected_revision=0, entries=wireguard_route).entries == wireguard_route
-    assert entry_graph[0]["rules"][0]["masks"] == ["10.77.0.2/32"]
+    assert entry_graph[0]["rules"] == incoming["rules"]
 
 
 def test_egress_endpoint_patch_preserves_all_other_hops_and_hidden_credentials():

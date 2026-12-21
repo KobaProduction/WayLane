@@ -337,6 +337,52 @@ a public listener or inherit Xray admission.
   null), active_sessions, uplink and downlink. Epoch is a UUIDv4; revisions,
   generations inside payloads and counters use decimal strings to preserve
   uint64 precision. No credential appears in a report.
+- A managed document with WireGuard or AmneziaWG listeners also requires
+  `blazecore.wireguard-peers.v2`, `blazecore.document.v1`, `blazecore.swap.v1`
+  and `blazecore.access.v1` for device provisioning. The Panel sends
+  `blazecore_sync` with `operation=peers`, the applied lifecycle generation,
+  `epoch`, decimal strings `runtime_generation` and `profile_revision`, UUID
+  `sync_id`, one-based `part`, total `parts` and a `peers` array. One logical
+  snapshot spans 1–8 ordered frames. Each non-final frame carries 512 peers.
+  The final frame carries 1–512 peers or zero for a single-frame withdrawal.
+  Node buffers one snapshot per WSS reader. Part 1 supersedes an incomplete
+  set. Any mismatch of order, size, scope, revision or identity invalidates
+  the pending set. Node rechecks expiry before applying the complete set.
+  Partial snapshots never change grants or receive an acknowledgement.
+  Each entry contains `inbound`,
+  `public_key`, `allowed_ips` (1–16 distinct host routes) and numeric
+  `expires_at` (UTC Unix seconds). The limit is 4096 device/listener pairs
+  per Core. Registration reserves capacity under the pool locks. Overflow
+  rejects the new binding. An explicit empty array withdraws dynamic peers
+  only. Static routes are never reassigned. No device private key crosses WSS.
+- Node validates scope and base revision before applying the volatile overlay.
+  BlazeCore 0.40 advertises `wireguard_peers: 1` on `/v1/runtime/capabilities`.
+  Node resolves each unique inbound tag through `GET /v1/wireguard-peers`
+  and reads the scoped snapshot at `/v1/wireguard-peers/{server_id}`.
+  One POST per changed server combines revocations and upserts against its
+  epoch, generation, opaque ID and revision. No profile PUT or restart occurs.
+  Only Node-owned public keys are journaled for cleanup. Static and unrelated
+  peers remain untouched. After an ambiguous write Node reads back the server
+  state. It acknowledges the complete set only after every target converges.
+  Its next authenticated access report acknowledges `peer_sync_id` and
+  `peer_profile_revision` together with the observed runtime generation.
+  Unchanged membership renews after 30 seconds without a configuration reload.
+  Membership changes and shorter deadlines bypass the retry delay. A missing
+  receipt is retried after five seconds. The lease lasts at most 90 seconds.
+  Node enforces expiry locally, including after a rejected profile change or
+  unconfirmed stop. After Node restart it removes unknown dynamic grants from
+  the matching running process before accepting fresh ones. If the management
+  endpoint is unavailable, cleanup retries until ownership can be verified.
+  Each retry records the observed generation before writing. A new Core
+  epoch clears a pending peer write only after verifying ownership and the
+  persisted static document. No old sync ID survives this transition.
+  A Node that verifies the persisted document hash against its applied journal
+  reports `peer_document_revision` at runtime generation 1. Only a matching
+  applied profile can adopt this new epoch. Closed or superseded sessions
+  cannot renew readiness. Both heartbeat and access report expire after
+  35 seconds for device admission.
+  BlazeCore 0.40 itself has no peer deadline. During extended Node downtime
+  the running Core may forward until Node recovers and withdraws old grants.
 - Panel sends `blazecore_sync` / `operation=replace` against a recently observed
   epoch and revision, with the exact lifecycle generation and complete
   `grants` array. Entries contain subscription_uuid, credential_uuid and

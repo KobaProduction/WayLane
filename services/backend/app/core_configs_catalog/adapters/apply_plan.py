@@ -9,8 +9,10 @@ from uuid import uuid4
 
 from app.blazecore_apply.adapters import BackendProfiles, NativeAssignment, SQLPlans, WriteNativeProfile
 from app.blazecore_apply.application import CheckedApply, assign_saved
-from app.blazecore_apply.domain import RevisionKey
+from app.blazecore_apply.domain import ApplyConflict, RevisionKey
 from app.blazecore_profile.domain import PROFILE_ERRORS
+from app.core_wireguard_deployment.adapters import WireGuardInventoryConflict, validate_native_ranges
+from app.core_wireguard_deployment.domain import WireGuardSubnetRejected
 
 
 def checked_apply(db, operation=None):
@@ -46,6 +48,12 @@ async def before_assignment(db, key: RevisionKey, operation: str, confirm_disrup
 
 
 async def consume(db, node, operation, profile, entries, config_id, config_revision, generation, revision):
+    try:
+        await validate_native_ranges(db, node, entries)
+    except WireGuardSubnetRejected as exc:
+        raise ApplyConflict(str(exc)) from exc
+    except WireGuardInventoryConflict as exc:
+        raise ApplyConflict("WireGuard range inventory is unavailable") from exc
     return await checked_apply(db).consume(RevisionKey(node, config_id, generation, revision, config_revision),
                                       operation, profile, entries)
 

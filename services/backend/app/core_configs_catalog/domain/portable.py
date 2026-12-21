@@ -39,15 +39,26 @@ class XrayProjection:
     warnings: tuple[dict[str, str], ...] = ()
 
 
+def _blocked_networks(values: list) -> list[str]:
+    from ipaddress import ip_network
+
+    if not isinstance(values, list) or not values or not all(isinstance(item, str) for item in values):
+        raise ValueError("Invalid address ranges")
+    return [str(ip_network(value)) for value in values]
+
+
 def _route(tag: str, rule: dict, direct: set[str], network: str, *, last: bool) -> dict:
     item = dict(rule)
     conditions = item.pop("conditions")
     result = {"type": "field", "network": network, "inboundTag": [tag]}
     if not last:
-        domains = conditions["domain"]
-        if set(conditions) != {"domain"} or not isinstance(domains, list) or not domains:
-            raise ValueError("Unsupported routing conditions")
-        result["domain"] = ["full:" + domain for domain in domains]
+        if set(conditions) == {"ip_cidr"} and item == {"action": "block"}:
+            result["ip"] = _blocked_networks(conditions["ip_cidr"])
+        else:
+            domains = conditions["domain"]
+            if set(conditions) != {"domain"} or not isinstance(domains, list) or not domains:
+                raise ValueError("Unsupported routing conditions")
+            result["domain"] = ["full:" + domain for domain in domains]
     elif conditions != _ANY:
         raise ValueError("Missing fallback")
     result["outboundTag"] = _destination({**item, "conditions": _ANY}, direct)
@@ -57,7 +68,7 @@ def _route(tag: str, rule: dict, direct: set[str], network: str, *, last: bool) 
 def _routes(entry: dict, inbound: dict, direct: set[str]) -> list[dict]:
     network = "tcp" if inbound.get("streamSettings", {}).get("network") == "xhttp" else "tcp,udp"
     rules = entry.get("rules", [{"conditions": _ANY, "action": "allow"}])
-    if inbound["protocol"] == "wireguard":
+    if inbound["protocol"] == "wireguard" and entry["protocol"].get("traffic") == "raw_ip":
         rules = [{"conditions": _ANY, "action": "allow"}]
     if not isinstance(rules, list) or not rules:
         raise ValueError("Empty policy")

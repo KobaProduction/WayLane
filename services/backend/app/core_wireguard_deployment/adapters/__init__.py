@@ -5,7 +5,8 @@ from uuid import UUID
 from sqlalchemy import false, func, select, text, update
 from sqlalchemy.exc import DBAPIError
 
-from app.core_wireguard_deployment.application import WireGuardPeerReconciliation
+from app.core_configs_catalog.adapters.wireguard_inventory import deployed_interfaces
+from app.core_wireguard_deployment.application import WireGuardDeployment, WireGuardPeerReconciliation
 from app.core_wireguard_deployment.domain import DeployedSubnets, InterfaceLayout, interface_networks
 from app.db import AsyncSession
 from app.db.crud.subscription import get_subscriptions_by_uuid_batch
@@ -60,8 +61,12 @@ async def _bound_postgres_lock_wait(db: AsyncSession) -> None:
 
 
 class SqlWireGuardSubnetInventory:
-    def __init__(self, db: AsyncSession) -> None:
+    def __init__(self, db: AsyncSession, *, exclude_node: str | None = None) -> None:
         self.db = db
+        self.exclude_node = exclude_node
+
+    async def lock(self) -> None:
+        await self._lock_inventory(self.db.get_bind().dialect.name)
 
     async def _lock_inventory(self, dialect: str) -> None:
         if dialect == "sqlite":
@@ -83,7 +88,10 @@ class SqlWireGuardSubnetInventory:
 
     async def deployed(self, *, exclude_core_id: int | None) -> AsyncIterator[DeployedSubnets]:
         dialect = self.db.get_bind().dialect.name
-        await self._lock_inventory(dialect)
+        await self.lock()
+        for listener in await deployed_interfaces(self.db, reserve=True):
+            if listener["node"] != self.exclude_node:
+                yield DeployedSubnets(listener["interface_name"], tuple(interface_networks(listener["address"])))
         query = select(CoreConfig).order_by(CoreConfig.id)
         if exclude_core_id is not None:
             # Do not refresh the edited ORM row and accidentally advance the editor's CAS revision.
@@ -102,6 +110,14 @@ class SqlWireGuardSubnetInventory:
             # Keep historical ranges reserved for overlap checks without rendering or granting them.
             return tuple(interface_networks(retired_wg_addresses(core.config)))
         return tuple(network for interface in wireguard_layout(core) for network in interface)
+
+
+async def validate_native_ranges(db: AsyncSession, node: str, entries: list[dict]) -> None:
+    layout = tuple(tuple(interface_networks(protocol.get("addresses"))) for entry in entries
+                   if isinstance(protocol := entry.get("protocol"), dict)
+                   and protocol.get("type") == "wireguard" and "peer_client_chain" not in protocol)
+    inventory = SqlWireGuardSubnetInventory(db, exclude_node=node)
+    await WireGuardDeployment(inventory).validate(layout, exclude_core_id=None)
 
 
 class _SqlWireGuardPeerChanges:

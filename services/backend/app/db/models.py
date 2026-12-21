@@ -555,6 +555,18 @@ class SubscriptionHWID(Base, CreatedAtUTCMixin):
     last_used_at: Mapped[dt] = mapped_column(DateTime(timezone=True), default_factory=lambda: dt.now(UTC), init=False)
 
 
+wireguard_device_leases = Table(
+    "wireguard_device_leases",
+    Base.metadata,
+    fk_id_table_column("device_id", "subscription_hwids.id", ondelete="CASCADE", primary_key=True),
+    Column("network", String(64), primary_key=True),
+    Column("address", String(64), nullable=False, unique=True),
+    Column("key_seed", LargeBinary(32), nullable=False),
+    Column("reserved", Boolean, nullable=False),
+    Index("ix_wireguard_device_leases_network", "network"),
+)
+
+
 class SubscriptionUsageResetLogs(Base, IdMixin):
     __tablename__ = "subscription_usage_logs"
     __table_args__ = (
@@ -730,6 +742,7 @@ node_agent_registrations = Table(
     Column("agent_version", String(32), nullable=False),
     Column("node_image", String(128), nullable=True),
     Column("preferred_registry_repository", String(55), nullable=True),
+    Column("peer_observation", JSON(), nullable=True),
     Column("observed_ip", String(45)),
     Column("reported_ipv4", String(45)),
     Column("reported_ipv6", String(45)),

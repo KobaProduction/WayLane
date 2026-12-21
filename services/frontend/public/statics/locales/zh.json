@@ -607,6 +607,7 @@
   "subscriptionDeviceEvents": {"title":"订阅 Webhook","description":"设备事件日志","ui":{"readOnly":"只读：此角色不能修改设置或手动投递事件。","loadingSettings":"正在加载设置…","unsaved":"有未保存的更改","clean":"没有未保存的更改","reload":"重新加载","saving":"正在保存…","saveChanges":"保存更改","conflictDesc":"订阅设置已在其他标签页或会话中更改。草稿仍保留在页面上；加载已保存版本前请确认放弃草稿。","loadServer":"加载服务器版本","sections":"Webhook 设置分区","eventsTab":"事件投递","webhookHeading":"Webhook 设置","webhookDescription":"配置外部商业访问检查和设备事件发送。","commercialAccessTitle":"商业访问回退检查","commercialAccessDescription":"仅当 WayLane 本地 entitlement 拒绝访问时调用。签名响应 204 仅允许当前请求；403 保持拒绝。超时或无效响应返回 503。本地状态、到期时间、流量配额和 HWID 仍会检查。","commercialAccessEnabled":"本地 entitlement 拒绝时调用外部 Webhook","commercialAccessURL":"商业访问 Webhook 地址","commercialAccessTimeout":"请求超时（秒）","commercialAccessPrivateNetwork":"允许内部/私有网络目标（仅限可信服务）","deviceWebhookTitle":"设备事件投递","sendDeviceEvents":"发送设备事件","webhookURL":"设备事件接收地址","deviceWebhookPrivateNetwork":"允许内部/私有网络目标（仅限可信服务）","webhookSecurity":"共享 HMAC 签名密钥作为受保护的 Backend 密钥保存。Webhook 地址在此配置。内部/私有目标默认禁止；仅对可信服务启用访问权限。","webhookSaveNote":"使用上方按钮保存。保存成功不代表接收端已收到事件。","discardTitle":"放弃未保存的更改？","discardDescription":"重新加载会用后端设置替换草稿，但不会修改已保存设置。","keepEditing":"继续编辑","discardLoad":"放弃更改并重新加载","delivery":{"pending":"排队中","sending":"处理中","failed":"错误／重试","delivered":"已送达","exhausted":"重试耗尽","cancelled":"已取消"},"eventState":{"pending":"已入队","sending":"处理中（最后状态）","failed":"失败，等待重试","delivered":"已投递","exhausted":"重试次数已用尽","cancelled":"已取消","unknown":"未知状态"},"eventKind":{"device":{"limit_reached":"已达到设备数量上限","added":"设备已添加","updated":"设备已更新","removed":"设备已移除","reset":"设备列表已重置"}},"eventsTitle":"设备事件投递","eventsDescription":"统计涵盖所有事件，日志仅显示最新 100 条。查看不会触发投递。","refreshing":"刷新中…","refresh":"刷新数据","staleData":"显示的是上次成功获取的数据，可能已过期。","loadingEvents":"正在加载事件及统计…","countsLabel":"投递状态","noData":"无数据","summaryTimestamp":"统计","eventsTimestamp":"最近事件","retryTitle":"手动重试","retryDescription":"每次最多重试 50 个排队或失败事件；重试耗尽的事件需逐个重新入队。","retry":"重试投递","retryDialogTitle":"现在重试事件投递？","retryDialogBefore":"排队或待重试","retryDialogAfter":"后端最多向已配置的 Webhook 投递 50 个事件，接收端可能收到相同事件 ID 的重复消息。","cancel":"取消","startRetry":"开始重试","webhookDisabled":"已保存设置中的 Webhook 投递已关闭。请先启用并保存。","latestEvents":"最近事件","upToHundred":"（最多 100 条）","filterLabel":"事件状态筛选","allShown":"全部已加载事件","noneEvents":"暂无最近事件。","noneFiltered":"已加载事件中没有此状态的记录。","listLabel":"最近设备事件","attempts":"尝试次数","created":"创建时间","deliveredAt":"已确认投递","nextAttempt":"下次计划重试","autoStopped":"自动重试已停止。","lastError":"最近投递错误","returnQueue":"重新入队","returnDialogTitle":"重新将事件加入队列？","returnDialogDesc":"这将重置尝试次数，但不代表已投递，可能导致重复处理。","returnEvent":"重新入队事件","resultChecked":"选中事件","resultDelivered":"已投递","resultFailed":"未投递","retrySuccess":"手动重试结束，结果见下方。","retryFailed":"重试投递失败","requeueSuccess":"事件已重新入队，尚未确认投递。","requeueFailed":"无法重新入队事件","unknownError":"请求失败","validation":{"title":"标题必须为 1–256 个字符。","linesCount":"信息行必须为 1–8 行。","lineLength":"每行信息必须包含 1–256 个非空白字符。","webhookLabel":"Webhook 地址","deviceCheckLabel":"设备检查地址","urlMax":"最多 2048 个字符。","urlFormat":"必须使用不含凭证或片段的 HTTP(S) 地址。","httpRequiresPrivate":"HTTP 仅允许用于已明确批准的内部/私有目标。","privateNetworkRequired":"内部/私有目标需要显式启用访问权限。","loopbackProhibited":"不允许使用回环地址。","urlInvalid":"URL 无效。","webhookRequired":"启用事件投递时必须填写 Webhook 地址。","commercialWebhookRequired":"启用商业访问检查时必须填写 Webhook 地址。","timeoutRange":"超时必须在 1 到 10 秒之间。","missingScenario":"缺少场景"},"page":{"settingsLink":"常规订阅设置","noAccess":"无权查看订阅 Webhook。"},"permissionDenied":"没有执行此操作的权限。","backendUnavailable":"服务暂时不可用。草稿仍保留在当前标签页。"}},
   "subscriptionManageDevices": "设备",
   "subscriptionNoDevices": "暂无已注册设备",
+  "subscriptionDevicePublicKey": "公钥",
   "subscriptionUnknownDevice": "未知设备",
   "subscriptionDeleteDevice": "移除设备",
   "subscriptionResetDevices": "重置所有设备",
@@ -1373,6 +1374,10 @@
       "limits": {
         "title": "设备限制",
         "description": "设置默认设备数量，以及用户 HWID 限制的可选边界。"
+      },
+      "wireguardLimit": {
+        "title": "WireGuard 和 AmneziaWG 设备上限",
+        "description": "每个订阅的两种协议共享设备上限，默认为 4 台。分配地址需要 HWID。若设备总数上限更低，则以较低值为准。"
       },
       "fallbackLimit": {
         "title": "默认限制",
@@ -3863,8 +3868,13 @@
     "wgPrivateKey": "私钥",
     "wgGenerateKey": "生成密钥",
     "wgPublicKey": "公钥",
+    "wgPoolHint": "从此子网分配设备地址，排除服务器和手动配置的对等端地址。",
+    "wgPortConflict": "“{{name}}”已占用此 UDP 端口。",
+    "wgRouteConflict": "此路由与“{{name}}”上的其他对等端路由重叠。",
+    "wgPeerConflict": "对等端和服务器地址不能相同。",
+    "wgPoolConflict": "此子网与“{{name}}”重叠。请选择其他子网。",
     "wgTunnelAddress": "接口地址（CIDR）",
-    "wgPeerTitle": "初始 WireGuard Peer",
+    "wgPeerTitle": "添加静态对等端",
     "wgPeerPublicKey": "Peer 公钥",
     "wgPeerAllowedIp": "Peer 允许的子网（CIDR）",
     "wgProtectedHint": "现有私钥、Peer 密钥与路由规则受到保护，不会被覆盖。",
@@ -4032,7 +4042,7 @@
     "inboundOtherProtocol": "其他 Native 入站",
     "inboundOtherDetail": "在此视图中只读。",
     "wgPeersTitle": "接口 Peer",
-    "wgPeersDescription": "显示 Peer 允许的子网，私钥与 PSK 始终受保护。",
+    "wgPeersDescription": "这里只列出静态对等端。订阅设备会自动连接。",
     "wgPeerAdd": "添加 Peer",
     "wgPeersLoading": "正在加载 Peer…",
     "wgPeersLoadError": "无法加载 Peer 列表。",

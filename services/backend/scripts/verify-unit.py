@@ -29,7 +29,7 @@ COLLECTION = {
     "tests/test_subscription_feed_statistics.py": 2,
     "tests/test_subscription_format_boundaries.py": 3,
     "tests/test_subscription_head_policy_clean.py": 3,
-    "tests/test_wireguard_pool_usage.py": 7,
+    "tests/test_wireguard_pool_usage.py": 8,
 }
 
 

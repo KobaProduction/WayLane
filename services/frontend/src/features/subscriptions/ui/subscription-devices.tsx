@@ -3,6 +3,7 @@ import { MonitorX, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { Subscription } from '@/entities/subscription'
 import { Button } from '@/shared/ui/button'
+import { CopyButton } from '@/shared/ui/copy-button'
 import { getProductSubscriptionDevices, PRODUCT_SUBSCRIPTION_DEVICES } from '../api/product-subscriptions'
 import type { PendingSubscriptionAction, ProductDevice } from '../model/product-subscriptions'
 
@@ -47,6 +48,15 @@ function DeviceRow({ device, remove }: { device: ProductDevice; remove?: () => v
     <div className="min-w-0 space-y-1 text-sm">
       <div className="font-medium break-words">{device.device_model || device.device_os || t('subscriptionUnknownDevice')}</div>
       <p className="text-muted-foreground break-all font-mono text-xs">{device.hwid}</p>
+      {!!device.wireguard_addresses?.length && <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="text-muted-foreground">WireGuard / AmneziaWG</span>
+        {device.wireguard_addresses.map(address => <code key={address} className="bg-muted rounded px-1.5 py-0.5 break-all">{address}</code>)}
+      </div>}
+      {device.wireguard_public_key && <div className="flex items-center gap-1 text-xs">
+        <span className="text-muted-foreground shrink-0">{t('subscriptionDevicePublicKey')}</span>
+        <code dir="ltr" className="truncate select-all">{device.wireguard_public_key}</code>
+        <CopyButton className="size-6" value={device.wireguard_public_key} defaultMessage={t('copy')} copiedMessage={t('copied')} />
+      </div>}
       <p className="text-muted-foreground text-xs">{device.device_os} {device.os_version}</p>
     </div>
     {remove && <Button type="button" size="icon-md" variant="ghost" aria-label={t('subscriptionDeleteDevice')} onClick={remove}>

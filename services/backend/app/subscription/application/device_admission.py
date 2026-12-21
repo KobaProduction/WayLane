@@ -21,14 +21,16 @@ class DeviceRegistry(Protocol):
 async def admit_device(
     registry: DeviceRegistry, presented: PresentedDevice, *,
     limit: int | None, require_hwid: Callable[[], bool], clock: Callable[[], datetime],
+    refresh_registration: bool = False,
 ) -> None:
     hwid = presented.hwid
     if not hwid:
         if require_hwid():
             raise DeviceAdmissionDenied(DeviceRejection.identity_required)
         return
-    existing = await registry.find(hwid)
-    if existing and may_reuse_device(existing, presented, clock):
-        return
+    if not refresh_registration:
+        existing = await registry.find(hwid)
+        if existing and may_reuse_device(existing, presented, clock):
+            return
     if not await registry.register(hwid, presented, limit=limit):
         raise DeviceAdmissionDenied(DeviceRejection.cap_reached)

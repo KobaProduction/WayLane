@@ -5,11 +5,26 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import call, create_autospec
 from uuid import UUID
 
-from app.blazecore_grants.application import build_grants
+from app.blazecore_grants.application import BlazeSyncAttempt, BlazeSyncKey, build_grants
 from app.blazecore_grants.domain import LEASE_SECONDS, MAX_GRANTS, GrantCandidate, grant_projection
 from app.blazecore_grants.ports import GrantCandidates
 
 NOW = datetime(2026, 12, 17, tzinfo=UTC)
+
+
+def test_lease_delivery_prioritizes_revocation_and_shortened_deadlines():
+    key = BlazeSyncKey(1, "epoch", "original")
+    sent = BlazeSyncAttempt(key, "1", 100, "receipt", (190, 185))
+    assert not sent.needs_refresh(key, (191, 186), None, 104)
+    assert sent.needs_refresh(key, (191, 186), None, 105)
+    assert not sent.needs_refresh(key, (191, 186), "receipt", 129)
+    assert sent.needs_refresh(key, (191, 186), "receipt", 130)
+    assert sent.needs_refresh(key, (191, 184), "receipt", 101)
+    changed = BlazeSyncKey(1, "epoch", "revoked")
+    assert sent.needs_refresh(changed, (), None, 101)
+    revoked = BlazeSyncAttempt(changed, "2", 101, "withdrawn", ())
+    assert revoked.needs_refresh(changed, (), "receipt", 106)
+    assert not revoked.needs_refresh(changed, (), "withdrawn", 200)
 
 
 def key(index):

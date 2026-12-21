@@ -10,7 +10,7 @@ from app.core_configs_catalog.adapters.preset_bindings import compiled_saved_ent
 from app.core_configs_catalog.adapters.xray_protection import restore_document
 from app.core_configs_catalog.domain import editable_managed_xhttp
 from app.core_configs_catalog.domain.reality import editable_reality_listener
-from app.core_runtime.adapters.keypair import get_x25519_public_key
+from app.core_runtime.adapters.keypair import get_wireguard_public_key, get_x25519_public_key
 from app.core_runtime.adapters.registry import core_manager
 from app.core_runtime.adapters.xray import XRayConfig
 from app.db.models import (
@@ -35,9 +35,24 @@ def _listener(entry):
         return {"protocol": "vless", "network": "tcp", "port": port, "tls": "reality",
                 "sni": [sni], "pbk": get_x25519_public_key(target["private_key"]), "sids": target["short_ids"]}
     kind = protocol.get("type")
-    if kind in {"vless", "vmess", "trojan", "shadowsocks", "hysteria", "hysteria2", "wireguard"}:
+    if kind == "wireguard":
+        try:
+            return _wireguard_listener(protocol, port)
+        except (KeyError, ValueError, TypeError):
+            return None
+    if kind in {"vless", "vmess", "trojan", "shadowsocks", "hysteria", "hysteria2"}:
         return {"protocol": kind, "network": entry.get("transport", "tcp"), "port": port}
     return None
+
+
+def _wireguard_listener(protocol: dict, port: int) -> dict:
+    return {
+        "protocol": "wireguard", "network": "udp", "port": port, "listen_port": port,
+        "public_key": get_wireguard_public_key(protocol["private_key"]),
+        "address": protocol["addresses"], "mtu": protocol.get("mtu", 1408), "pre_shared_key": "",
+        "engine": "amneziawg" if protocol.get("amnezia") else "wireguard",
+        "amnezia": protocol.get("amnezia"),
+    }
 
 
 def _listeners(entries):
