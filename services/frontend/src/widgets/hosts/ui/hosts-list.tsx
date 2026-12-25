@@ -18,7 +18,6 @@ import { AvailableInbounds } from './host-availability'
 export interface HostsListProps {
   data?: BaseHost[]
   isDialogOpen: boolean
-  onDialogOpenChange: (open: boolean) => void
   onAddHost: (open: boolean) => void
   onSubmit: (data: HostFormValues) => Promise<{ status: number }>
   editingHost: BaseHost | null

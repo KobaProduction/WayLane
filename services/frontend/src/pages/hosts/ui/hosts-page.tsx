@@ -1,13 +1,15 @@
 import PageHeader from '@/shared/ui/page-header'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router'
+import { useMatch, useNavigate } from 'react-router'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs'
+import { HostBalancerPanel } from '@/features/manage-host-balancer'
 import { Button } from '@/shared/ui/button'
-import { HostsList as MainSection } from '@/widgets/hosts'
+import { HostsList } from '@/widgets/hosts'
 import { Separator } from '@/shared/ui/separator'
 import { BaseHost, getGetHostsQueryKey, getHosts } from '@/shared/api/generated'
 import { useAdmin, hasPermission } from '@/entities/administrator'
 import { useQuery } from '@tanstack/react-query'
-import { Plus } from 'lucide-react'
+import { Plus, Network, Server } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import { useCommandCreate } from '@/shared/lib/use-command-create'
 import { useHostSubmission } from '@/features/manage-host'
@@ -15,6 +17,9 @@ import { useHostSubmission } from '@/features/manage-host'
 export default function HostsPage() {
   const { t } = useTranslation()
   const { admin } = useAdmin()
+  const navigate = useNavigate()
+  const balancing = !!useMatch('/subscriptions/hosts/balancers')
+  const addLabel = balancing ? 'hostBalancer.add' : 'hostsDialog.addHost'
   const canCreateHosts = hasPermission(admin, 'hosts', 'create')
   const canUpdateHosts = hasPermission(admin, 'hosts', 'update')
   const [isDialogOpen, setIsDialogOpen] = useState(false)
@@ -40,10 +45,6 @@ export default function HostsPage() {
 
   useCommandCreate('host', handleCreateClick)
 
-  const onAddHost = (open: boolean) => {
-    setIsDialogOpen(open)
-  }
-
   return (
     <div className="flex w-full flex-col items-start gap-2 pb-8">
       <div className="w-full transform-gpu">
@@ -51,23 +52,35 @@ export default function HostsPage() {
           title="hosts"
           description="manageHosts"
           buttonIcon={canCreateHosts && !isError ? Plus : undefined}
-          buttonText={canCreateHosts && !isError ? 'hostsDialog.addHost' : undefined}
+          buttonText={canCreateHosts && !isError ? addLabel : undefined}
           onButtonClick={canCreateHosts && !isError ? handleCreateClick : undefined}
         />
         <Separator />
       </div>
 
-      <div className="w-full p-4">
+      <Tabs value={balancing ? 'balancers' : 'classic'} className="w-full p-4"
+        onValueChange={tab => {
+          handleDialogOpen(false)
+          navigate(tab === 'classic' ? '/subscriptions/hosts' : '/subscriptions/hosts/balancers', { replace: true })
+        }}>
+        <TabsList className="mb-3 flex w-full sm:w-fit" aria-label={t('hosts')}>
+          <TabsTrigger className="flex-1 gap-2 px-2 sm:px-4" value="classic">
+            <Server className="hidden size-4 sm:block" />{t('hostBalancer.classic')}
+          </TabsTrigger>
+          <TabsTrigger className="flex-1 gap-2 px-2 sm:px-4" value="balancers">
+            <Network className="hidden size-4 sm:block" />{t('hostBalancer.title')}
+          </TabsTrigger>
+        </TabsList>
         {isError ? <div role="alert" className="space-y-2">
           <p>{t('hostBalancer.hostsFailed')}</p>
           <Button type="button" size="sm" variant="outline" disabled={isFetching} onClick={() => void refetch()}>
             {t('subscriptionOperator.refresh')}
           </Button>
-        </div> : <MainSection
+        </div> : <>
+        <TabsContent value="classic"><HostsList
           data={data}
           isDialogOpen={isDialogOpen}
-          onDialogOpenChange={handleDialogOpen}
-          onAddHost={onAddHost}
+          onAddHost={handleDialogOpen}
           onSubmit={handleSubmit}
           editingHost={editingHost}
           setEditingHost={setEditingHost}
@@ -75,11 +88,13 @@ export default function HostsPage() {
           isRefreshing={isFetching}
           canCreate={canCreateHosts}
           canUpdate={canUpdateHosts}
-        />}
-        <nav className="mt-4 border-t pt-3 text-sm">
-          <Link className="underline underline-offset-2" to="/subscriptions/hosts/balancers">{t('hostBalancer.title')}</Link>
-        </nav>
-      </div>
+        /></TabsContent>
+        <TabsContent value="balancers">
+          {data ? <HostBalancerPanel hosts={data} canCreate={canCreateHosts} canUpdate={canUpdateHosts}
+            creating={isDialogOpen} onClose={() => handleDialogOpen(false)} /> : <p role="status">{t('loading')}</p>}
+        </TabsContent>
+        </>}
+      </Tabs>
     </div>
   )
 }

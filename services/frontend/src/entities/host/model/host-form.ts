@@ -66,6 +66,7 @@ export interface HostFormValues {
   fingerprint?: string
   allowinsecure: boolean
   is_disabled: boolean
+  balancer_only: boolean
   random_user_agent: boolean
   use_sni_as_host: boolean
   vless_route?: string
@@ -485,6 +486,7 @@ export const HostFormSchema = z.object({
   vless_route: z.union([z.literal(''), z.string().regex(/^[0-9a-fA-F]{4}$/, 'VLESS route must be exactly 4 hex characters')]).optional(),
   priority: z.number().default(0),
   is_disabled: z.boolean().default(false),
+  balancer_only: z.boolean().default(false),
   ech_config_list: z.string().optional(),
   ech_query_strategy: z.enum(['none', 'half', 'full']).optional(),
   mihomo_ech_config: z.string().optional(),
@@ -579,6 +581,7 @@ export const hostFormDefaultValues: HostFormValues = {
   fingerprint: '',
   allowinsecure: false,
   is_disabled: false,
+  balancer_only: false,
   random_user_agent: false,
   use_sni_as_host: false,
   vless_route: '',

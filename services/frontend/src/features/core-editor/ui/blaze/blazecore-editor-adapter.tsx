@@ -99,11 +99,10 @@ function SharedEgress({ state, tab }: { state: BlazeEditorState; tab: 'outbounds
 
 function SharedRouting({ state }: { state: BlazeEditorState }) {
   const { saved, canEdit, previewing, visualPreview, stageEntryChange, setEditorDirty, selectTab, changes,
-    stageAntiDpi, savingDocument, stageRoute, stageRule } = state
+    savingDocument, stageRoute, stageRule } = state
   if (!saved) return null
   return <BlazeCoreRoutingSection key={saved.id}
     configId={saved.id} revision={saved.revision} canEdit={canEdit} saving={savingDocument || previewing}
-    draftAntiDpi={visualPreview?.anti_dpi ?? null} onStageAntiDpi={stageAntiDpi}
     draftGraph={visualPreview?.routing_graph ?? null} draftRules={visualPreview?.routing_rules ?? null} onNavigateOutbounds={() => selectTab('outbounds')}
     stagedRoutes={changes.routing} onStagePolicy={stageEntryChange} onStageRoute={stageRoute} onStageRule={stageRule}
     onDirtyChange={setEditorDirty} />

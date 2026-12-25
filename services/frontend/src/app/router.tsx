@@ -25,7 +25,6 @@ const ApiKeysPage = lazyWithChunkRecovery(() => import('@/pages/api-keys'))
 const TlsPresetsPage = lazyWithChunkRecovery(() => import('@/pages/tls-presets'))
 const Groups = lazyWithChunkRecovery(() => import('@/pages/groups'))
 const Hosts = lazyWithChunkRecovery(() => import('@/pages/hosts'))
-const HostBalancers = lazyWithChunkRecovery(() => import('@/pages/host-balancers'))
 const Nodes = lazyWithChunkRecovery(() => import('@/pages/nodes-layout'))
 const NodesPage = lazyWithChunkRecovery(() => import('@/pages/nodes'))
 const NodeDetailPage = lazyWithChunkRecovery(() => import('@/pages/node-detail'))
@@ -126,7 +125,7 @@ export const router = createHashRouter([
       },
       {
         path: '/subscriptions/hosts/balancers',
-        element: withRouteSuspense(<HostBalancers />),
+        element: withRouteSuspense(<Hosts />),
       },
       {
         element: withRouteSuspense(<CoresLayout />),

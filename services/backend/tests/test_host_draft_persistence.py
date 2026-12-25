@@ -37,12 +37,15 @@ async def test_single_writes_captured_draft_instead_of_mutated_input(host_sessio
     async with host_sessions() as db:
         editor = HostEditing(SqlHostEditing(db, checks), effects)
         host = _host("checked", "inbound-before")
+        host.balancer_only = True
         checked = draft_from_input(host)
+        host.balancer_only = False
         host.remark = "mutated request"
         host.inbound_tag = "inbound-mutation"
         host.address.add("not-persisted.invalid")
         identifier = await editor.create(checked)
         initial = await read_host(db, identifier)
+        assert initial.balancer_only is True
         assert (initial.remark, initial.inbound_tag, initial.address) == (
             "checked", "inbound-before", {"snapshot.invalid"},
         )
@@ -55,6 +58,7 @@ async def test_single_writes_captured_draft_instead_of_mutated_input(host_sessio
 
     async with host_sessions() as db:
         saved = await read_host(db, identifier)
+        assert saved.balancer_only is False
         assert saved.remark == "checked update"
         assert saved.address == {"snapshot.invalid"}
         assert saved.inbound_tag == "inbound-after"

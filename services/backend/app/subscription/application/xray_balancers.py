@@ -14,6 +14,20 @@ class XrayBalancer:
     hide_members: bool
 
 
+def balancer_targets(
+    balancers: Sequence[XrayBalancer], tunnels: set[int], alternatives: set[int],
+) -> tuple[set[int], bool]:
+    """A tunnel-dependent group cannot serve as its own fallback."""
+    members, fallback = set(), False
+    for group in balancers:
+        routes = tunnels.intersection(group.member_ids)
+        other = alternatives.intersection(group.member_ids)
+        if len(routes) + len(other) >= 2:
+            members.update(routes)
+        fallback |= len(other) >= 2
+    return members, fallback
+
+
 async def _eligible_members[Host, Member](
     host_ids: Sequence[int], visible: Mapping[int, Host], prepare: Callable[[Host], Awaitable[Member | None]],
 ) -> list[Member]:

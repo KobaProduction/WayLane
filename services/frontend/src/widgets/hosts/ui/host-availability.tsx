@@ -14,6 +14,7 @@ export function HostAvailability({ host }: { host: BaseHost }) {
     <span className={cn('size-2 shrink-0 rounded-full', color)} />
     <div className="min-w-0">
       <div className="truncate font-medium">{host.remark}</div>
+      {host.balancer_only && <div className="text-muted-foreground text-xs">{t('hostBalancer.only')}</div>}
       {unavailable && <div className="text-xs text-amber-600 dark:text-amber-400">{t('vpnLibrary.inboundUnavailable')}</div>}
     </div>
   </>

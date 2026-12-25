@@ -311,6 +311,7 @@ class SubscriptionInboundData(BaseModel):
 
     # VLESS specific
     encryption: str = Field("none")
+    balancer_only: bool = False
     vless_route: str | None = Field(default=None)
 
     # WireGuard specific

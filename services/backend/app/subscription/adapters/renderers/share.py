@@ -15,7 +15,7 @@ from app.db.models import SubscriptionStatus
 from app.models.status_emojis import STATUS_EMOJIS
 from app.models.subscription import SubscriptionInboundData
 from app.models.subscription_models import SubscriptionWithInbounds
-from app.subscription.application.xray_balancers import XrayBalancer, select_xray_balancers
+from app.subscription.application.xray_balancers import XrayBalancer, balancer_targets, select_xray_balancers
 from app.subscription.domain.delivery_headers import inject_body_placement as _place_metadata_comments
 from app.subscription_display.domain import has_markup_unsafe_chars, has_oversized_format_spec, readable_size
 
@@ -330,7 +330,7 @@ async def process_inbounds_and_tags(
     entries = await _renderable_host_entries(user, randomize_order, read_hosts)
     suppressed = await _render_balancers_for_config(conf, entries, context, read_balancers)
     for host_id, host in entries:
-        if host_id not in suppressed:
+        if not host.balancer_only and host_id not in suppressed:
             await _add_host_to_config(conf, host, context)
     await _add_confirmed_endpoints(conf, user.uuid, read_endpoints)
     return conf.render()
@@ -400,20 +400,24 @@ def supports_endpoints(builder) -> bool:
     return builder in (StandardLinks, XrayConfiguration, SingBoxConfiguration, ClashConfiguration, ClashMetaConfiguration)
 
 
-async def tunnel_targets(user, driver: str, read_hosts: HostReader, read_endpoints: EndpointReader):
+async def tunnel_targets(
+    user, driver: str, read_hosts: HostReader, read_endpoints: EndpointReader, read_balancers: BalancerReader | None = None,
+):
     conf = _BUILDERS[driver]()
-    tags, mixed = set(), False
+    entries = await _renderable_host_entries(user, False, read_hosts)
+    hosts = {key: host for key, host in entries if host.inbound_tag in user.inbounds and supports_host(conf, host)}
+    tunnels = {key for key, host in hosts.items() if host.protocol == "wireguard"}
     proxies = user.proxy_settings.dict()
-    for _, host in await _renderable_host_entries(user, False, read_hosts):
-        if host.inbound_tag not in user.inbounds or not supports_host(conf, host):
-            continue
-        if host.protocol == "wireguard":
-            tags.add(host.inbound_tag)
-        elif _host_user_settings(host, proxies) is not None:
-            mixed = True
-    if tags and not mixed and supports_endpoints(type(conf)):
+    others = {key for key in hosts.keys() - tunnels if _host_user_settings(hosts[key], proxies) is not None}
+    hidden = {key for key, host in hosts.items() if host.balancer_only}
+    selected, mixed = tunnels - hidden, bool(others - hidden)
+    if tunnels and hidden and isinstance(conf, XrayConfiguration) and read_balancers:
+        members, fallback = balancer_targets(await read_balancers(), tunnels, others)
+        selected.update(members)
+        mixed |= fallback
+    if selected and not mixed and supports_endpoints(type(conf)):
         mixed = any(supports_host(conf, host) for host, _ in await read_endpoints(user.uuid))
-    return tags, mixed
+    return {hosts[key].inbound_tag for key in selected}, mixed
 
 
 async def _add_host_to_config(conf: ConfigBuilder, host: SubscriptionInboundData, context: HostRender) -> None:

@@ -235,8 +235,8 @@ async def test_two_profile_receipts_preserve_both_pools(postgres_engine, postgre
 @pytest.mark.asyncio
 async def test_only_renderable_fallbacks_make_a_tunnel_optional():
     hosts = {
-        1: SimpleNamespace(inbound_tag="wg", protocol="wireguard", wireguard_amnezia=None, network="udp", status=None),
-        2: SimpleNamespace(inbound_tag="x", protocol="vless", network="xdrive", status=None),
+        1: SimpleNamespace(inbound_tag="wg", protocol="wireguard", wireguard_amnezia=None, network="udp", status=None, balancer_only=False),
+        2: SimpleNamespace(inbound_tag="x", protocol="vless", network="xdrive", status=None, balancer_only=False),
     }
     user = SimpleNamespace(uuid=uuid4(), status="active", inbounds=["wg", "x"],
                            proxy_settings=SimpleNamespace(dict=lambda: {"vless": {"id": "test"}}))
@@ -244,6 +244,13 @@ async def test_only_renderable_fallbacks_make_a_tunnel_optional():
     empty = AsyncMock(return_value=[])
     assert await tunnel_targets(user, "links", read, empty) == ({"wg"}, False)
     assert await tunnel_targets(user, "xray", read, empty) == ({"wg"}, True)
+    hosts[2].balancer_only = True
+    assert await tunnel_targets(user, "xray", read, empty, empty) == ({"wg"}, False)
+    hosts[1].balancer_only = True
+    groups = AsyncMock(return_value=[SimpleNamespace(member_ids=(1, 2))])
+    assert await tunnel_targets(user, "xray", read, empty, groups) == ({"wg"}, False)
+    assert await tunnel_targets(user, "wireguard", read, empty, groups) == (set(), False)
+    hosts[1].balancer_only = hosts[2].balancer_only = False
     endpoint = SimpleNamespace(network="tcp", protocol="vless")
     confirmed = AsyncMock(return_value=[(endpoint, {})])
     for transport in ("xhttp", "splithttp", "kcp"):

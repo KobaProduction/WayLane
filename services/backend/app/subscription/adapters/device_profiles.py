@@ -7,7 +7,7 @@ from app.db.models import Subscription
 from app.models.proxy import WireGuardSettings
 from app.models.settings import ConfigFormat
 from app.models.subscription_models import SubscriptionWithInbounds
-from app.subscription.adapters.render_config import read_confirmed_endpoints
+from app.subscription.adapters.render_config import read_active_balancers, read_confirmed_endpoints
 from app.subscription.adapters.renderers.share import tunnel_targets
 from app.subscription.domain.render_formats import render_format
 
@@ -23,7 +23,9 @@ async def tunnel_request(
     if not spec:
         return None
     await host_manager.ensure_catalog(db)
-    tags, optional = await tunnel_targets(user, spec.driver, host_manager.get_hosts, read_confirmed_endpoints)
+    tags, optional = await tunnel_targets(
+        user, spec.driver, host_manager.get_hosts, read_confirmed_endpoints, read_active_balancers,
+    )
     return TunnelRequest(tags, account.access_nonce, optional) if tags else None
 
 

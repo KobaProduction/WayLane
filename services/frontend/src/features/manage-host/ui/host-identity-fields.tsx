@@ -5,7 +5,8 @@ import useDirDetection from '@/shared/lib/use-dir-detection'
 import { cn } from '@/shared/lib/utils'
 import { Button } from '@/shared/ui/button'
 import { Checkbox } from '@/shared/ui/checkbox'
-import { FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/shared/ui/form'
+import { FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/shared/ui/form'
+import { Switch } from '@/shared/ui/switch'
 import { Input } from '@/shared/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Loader2 } from 'lucide-react'
@@ -148,6 +149,19 @@ function StatusSelector({ field }: { field: ControllerRenderProps<HostFormValues
       <FormMessage />
     </FormItem>
   )
+}
+
+export function HostVisibilityField({ form }: { form: HostEditorForm }) {
+  const { t } = useTranslation()
+  return <FormField control={form.control} name="balancer_only" render={({ field }) => (
+    <FormItem className="flex items-center justify-between gap-4 space-y-0 rounded-md border px-4 py-3">
+      <div className="space-y-1">
+        <FormLabel>{t('hostBalancer.only')}</FormLabel>
+        <FormDescription className="text-xs">{t('hostBalancer.onlyHint')}</FormDescription>
+      </div>
+      <FormControl><Switch checked={field.value} onCheckedChange={field.onChange} /></FormControl>
+    </FormItem>
+  )} />
 }
 
 export function HostStatusField({ form }: { form: HostEditorForm }) {

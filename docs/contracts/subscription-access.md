@@ -497,6 +497,13 @@ is unavailable for selection and the host is omitted from subsequent feeds.
 Restoring a configuration preserves its manual visibility setting. If another
 eligible configuration provides the same tag, that tag remains available.
 
+A host marked `balancer_only` is never listed as a standalone connection in
+any format. Xray JSON may include it inside an active balancer with at least
+two authorized, usable members. The client receives the member settings
+inside that profile. This flag controls presentation, not secrecy or access.
+Disabled hosts remain excluded. For ordinary hosts `hide_members` suppresses
+standalone entries only after the combined profile was built successfully.
+
 ### Migration and rollback
 
 Download the saved snapshot in Defaults before editing. The editor projects
@@ -572,6 +579,8 @@ not verify mobile rendering, actual tunnel connectivity or upstream ingress.
   and `tests/test_xray_loopback_migration.py` checks local Xray listeners.
   Real client import and refresh remain separate acceptance steps.
 
+- SA-01 balancer visibility. `services/backend/tests/test_subscription_balancer_projection.py`
+  covers standalone suppression, incomplete groups and Xray membership.
 - SA-01 host visibility. `services/backend/tests/api/test_host_visibility.py`
   covers a signed feed with an external Xray host, archive exclusion, restore
   and immediate changes with a populated response cache. The SQLite and

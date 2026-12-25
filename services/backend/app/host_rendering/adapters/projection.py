@@ -146,6 +146,7 @@ class _HostProjection:
             "finalmask": final_mask,
             "finalmask_link": finalmask_link,
             "priority": self.host.priority,
+            "balancer_only": self.host.balancer_only,
             "status": list(self.host.status) if self.host.status else None,
         }
 

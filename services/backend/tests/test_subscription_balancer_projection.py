@@ -13,6 +13,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.db import Base
 from app.db.host_balancer import host_balancers
 from app.db.models import SubscriptionStatus
+from app.host_rendering.adapters.projection import project_subscription_inbound
+from app.models.host import BaseHost
 from app.subscription.adapters.render_config import read_active_balancers, read_hosts
 from app.subscription.adapters.renderers import share
 from app.subscription.adapters.renderers.links import StandardLinks
@@ -64,6 +66,35 @@ async def rendering(tmp_path, monkeypatch):
         yield user, hosts, groups, queries
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_balancer_only_hosts_never_become_standalone_connections(rendering):
+    user, hosts, groups, _ = rendering
+    hosts[1] = make_inbound("Internal", "internal.example")
+    hosts[1].balancer_only = True
+    hosts[2] = make_inbound("Public", "public.example")
+    await groups((1, "Group", [1, 2], False, False))
+
+    async def render(builder):
+        return await share.process_inbounds_and_tags(
+            user, {}, builder, read_balancers=read_active_balancers, read_hosts=read_hosts,
+        )
+
+    docs = json.loads(await render(XrayConfiguration()))
+    assert [doc["remarks"] for doc in docs] == ["Group", "Public"]
+    assert _member_addresses(docs[0]) == ["internal.example", "public.example"]
+    links = await render(StandardLinks())
+    assert "internal.example" not in links and "public.example" in links
+    hosts[2].inbound_tag = "unauthorized"
+    assert json.loads(await render(XrayConfiguration())) == []
+
+
+@pytest.mark.parametrize("protocol", ["wireguard", "vless"])
+def test_balancer_visibility_reaches_each_rendering_path(protocol):
+    host = BaseHost(remark="Internal", inbound_tag="test", priority=1, balancer_only=True, address={"internal.example"})
+    inbound = {"protocol": protocol, "port": 443, "listen_port": 51820, "pre_shared_key": ""}
+    assert project_subscription_inbound(host, inbound, None, False).balancer_only
 
 
 def _member_addresses(document):

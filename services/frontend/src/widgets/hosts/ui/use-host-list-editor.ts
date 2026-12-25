@@ -51,6 +51,7 @@ function duplicateHostFlags(host: BaseHost, priority: number) {
   return {
     allowinsecure: host.allowinsecure || false,
     is_disabled: host.is_disabled || false,
+    balancer_only: !!host.balancer_only,
     random_user_agent: host.random_user_agent || false,
     use_sni_as_host: host.use_sni_as_host || false,
     vless_route: host.vless_route || undefined,

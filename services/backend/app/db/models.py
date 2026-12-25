@@ -677,6 +677,7 @@ class ProxyHost(Base, IdMixin):
         EnumArray(SubscriptionStatus, 60), default=list, server_default=""
     )
     ech: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), default=None)
+    balancer_only: Mapped[bool] = mapped_column(default=False, server_default="0")
     vless_route: Mapped[str | None] = mapped_column(String(4), default=None)
     pinned_peer_cert_sha256: Mapped[str | None] = mapped_column(String(128), default=None)
     verify_peer_cert_by_name: Mapped[set[str] | None] = mapped_column(

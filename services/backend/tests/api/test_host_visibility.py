@@ -66,6 +66,11 @@ def test_external_host_visibility(access_token, active_subscription_factory):
         assert archived(False) == 200 and tag in tags()
         assert host_count() == 1
         assert "external.example.com" in links()
+        hidden = client.put(path, headers=headers, json={**host, "balancer_only": True})
+        assert hidden.status_code == 200 and hidden.json()["balancer_only"] is True
+        assert "external.example.com" not in links()
+        assert client.put(path, headers=headers, json={**host, "balancer_only": False}).status_code == 200
+        assert "external.example.com" in links()
         assert archived(True) == 409
         assert show(False) == 200 and "external.example.com" not in links()
         assert host_count() == 0

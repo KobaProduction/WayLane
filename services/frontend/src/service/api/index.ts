@@ -1354,6 +1354,7 @@ export interface BaseHost {
   address?: string[];
   allowinsecure?: boolean | null;
   alpn?: ProxyHostALPN[] | null;
+  balancer_only?: boolean;
   cipher_suites?: string | null;
   ech?: ECHSettings | null;
   final_mask_settings?: FinalMask | null;
@@ -1882,6 +1883,7 @@ export interface CreateHost {
   address?: string[];
   allowinsecure?: boolean | null;
   alpn?: ProxyHostALPN[] | null;
+  balancer_only?: boolean;
   cipher_suites?: string | null;
   ech?: ECHSettings | null;
   final_mask_settings?: FinalMask | null;

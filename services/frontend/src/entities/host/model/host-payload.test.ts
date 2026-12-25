@@ -3,6 +3,13 @@ import assert from 'node:assert/strict'
 import { hostFormDefaultValues } from './host-form'
 import { hostToForm, hostToPayload } from './host-payload'
 
+test('standalone visibility survives editing and defaults to public', () => {
+  const draft = hostToPayload(hostFormDefaultValues, [], false)
+  assert.equal(draft.balancer_only, false)
+  const hidden = hostToForm({ ...draft, balancer_only: true })
+  assert.equal(hostToPayload(hidden, [], true).balancer_only, true)
+})
+
 test('new hosts follow the existing maximum; edits preserve explicit zero priority', () => {
   const existing = [{ ...hostFormDefaultValues, priority: 12 }] as unknown as Parameters<typeof hostToForm>[0][]
   assert.equal(hostToPayload(hostFormDefaultValues, undefined, false).priority, 0)

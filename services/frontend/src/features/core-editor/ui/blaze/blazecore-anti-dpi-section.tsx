@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
 import { toast } from 'sonner'
 import { Button } from '@/shared/ui/button'
+import { Tabs, TabsList, TabsTrigger } from '@/shared/ui/tabs'
 import { Checkbox } from '@/shared/ui/checkbox'
 import { Input } from '@/shared/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
@@ -416,13 +417,29 @@ export function BlazeCoreAntiDpiSection(props: NativeAntiDpiProps) {
   </CoreEditorFormDialog>
 }
 
-function AntiDpiDialog({ mode, name, onClose, overview, inbounds = [], onStage, onDirtyChange }:
+function StrategySelection({ mode, disabled, needsProfile, setMode, tr }: {
+  mode: 'manual' | 'automatic'; disabled: boolean; needsProfile: boolean;
+  setMode: (value: 'manual' | 'automatic') => void; tr: Translate
+}) {
+  return <Tabs value={mode} onValueChange={value => setMode(value === 'automatic' ? 'automatic' : 'manual')}>
+    <TabsList aria-label={tr('antiDpiTitle')} className="grid h-auto w-full grid-cols-2">
+      <TabsTrigger className="h-full whitespace-normal" disabled={disabled} value="manual">{tr('antiDpiManual')}</TabsTrigger>
+      <TabsTrigger className="h-full whitespace-normal" disabled={disabled} value="automatic">{tr('antiDpiAutomatic')}</TabsTrigger>
+    </TabsList>
+    {needsProfile && <p className="mt-2 text-muted-foreground text-xs">
+      {tr(mode === 'automatic' ? 'antiDpiAutomaticHint' : 'antiDpiManualHint')}
+    </p>}
+  </Tabs>
+}
+
+function AntiDpiDialog({ mode: initialMode, name, onClose, overview, inbounds = [], onStage, onDirtyChange }:
   NativeAntiDpiProps & { overview: NativeAntiDpiOverview }) {
   const { t } = useTranslation()
   const tr = useCallback((key: string, values?: Record<string, number | string>) =>
     t(`coreEditor.blaze.${key}`, values), [t])
   const [pending, setPending] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<PendingDelete | null>(null)
+  const [mode, setMode] = useState(initialMode)
   const profile = useAntiDpiProfileDraft()
   const manual = useDirectProfileDraft(overview, name)
   const automatic = useAutoProfileDraft()
@@ -461,9 +478,12 @@ function AntiDpiDialog({ mode, name, onClose, overview, inbounds = [], onStage, 
   const flags = { pending, canWrite, tr, overview }
   const needsProfile = overview.profiles.length === 0 && !name
   const profiles = <AntiDpiProfileEditor standalone={mode === 'profiles'} {...flags} draft={profile} dirty={dirty} setDeleteTarget={setDeleteTarget} mutate={mutate} />
-  return <CoreEditorFormDialog isDialogOpen title={tr(dialogTitle[mode])} description={name ?? tr(dialogTitle[mode])}
+  const title = tr(mode === 'profiles' ? 'antiDpiCatalog' : 'antiDpiTitle')
+  return <CoreEditorFormDialog isDialogOpen title={title} description={name ?? title}
     initialData={false} getCurrentData={() => dirty} inlinePersistValidation={false}
     onOpenChange={open => { if (!open && !pending) onClose() }}>
+    {!name && mode !== 'profiles' && <StrategySelection mode={mode} setMode={setMode} tr={tr}
+      disabled={pending || dirty} needsProfile={needsProfile} />}
     {mode === 'automatic' && <AntiDpiAutomaticOverview {...flags} dirty={dirty} setDeleteTarget={setDeleteTarget} />}
     {mode === 'profiles' || needsProfile ? profiles : <>
       {mode === 'manual' && <AntiDpiManualEditor {...flags} canWrite={!pending && !profile.profileTouched} draft={manual} mutate={mutate} />}

@@ -1,7 +1,6 @@
-import { BlazeCoreAntiDpiSection } from './blazecore-anti-dpi-section'
 import { routingTargets } from '../../lib/egress-sections'
 import { NamedPolicies } from './named-policies'
-import type { BlazeAntiDpiChange, BlazeEntryChange } from '../../lib/blaze-document-draft'
+import type { BlazeEntryChange } from '../../lib/blaze-document-draft'
 import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react'
 import { ArrowRight, Network, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -14,7 +13,7 @@ import { CoreEditorFormDialog } from '../shared/core-editor-form-dialog'
 import { useRoutingGraph } from '../../model/use-routing-graph'
 import type { BlazeRouteChange, BlazeRuleChange } from '../../lib/blaze-document-draft'
 import { BlazeCoreNativeRulesSection } from './blazecore-native-rules-section'
-import type { NativeAntiDpiOverview, NativeRulesSnapshot } from '../../model/blaze/runtime-snapshots'
+import type { NativeRulesSnapshot } from '../../model/blaze/runtime-snapshots'
 import { nativeRoutingChoice, nativeRoutingDestination, nativeRoutingUpdate, routeTargetLabel } from './routing-links'
 import { BlazeCoreRoutingTopology } from './blazecore-routing-topology'
 import type { NativeInboundRoute, NativeRoutingGraph } from '../../model/blaze/runtime-snapshots'
@@ -101,9 +100,9 @@ function RouteConfirmDialog({ confirm, setConfirm, stageRoute, tr, canSave, sele
     </AlertDialog>
 }
 
-function RouteInspectionDialog({ inspection, setInspection, onAutomatic, tr }: {
+function RouteInspectionDialog({ inspection, setInspection, onNavigateOutbounds, tr }: {
   inspection: NativeInboundRoute | null; setInspection: (value: NativeInboundRoute | null) => void;
-  onAutomatic: () => void; tr: Translate;
+  onNavigateOutbounds: () => void; tr: Translate;
 }) {
   return <AlertDialog open={inspection !== null} onOpenChange={open => { if (!open) setInspection(null) }}>
       <AlertDialogContent>
@@ -118,15 +117,13 @@ function RouteInspectionDialog({ inspection, setInspection, onAutomatic, tr }: {
         <AlertDialogFooter>
           <AlertDialogCancel>{tr('routeClose')}</AlertDialogCancel>
           {inspection?.mode === 'anti-dpi-auto' && <Button type="button" size="sm"
-            onClick={() => { setInspection(null); onAutomatic() }}>{tr('routeAntiDpiAuto')}</Button>}
+            onClick={() => { setInspection(null); onNavigateOutbounds() }}>{tr('routeManageOutbounds')}</Button>}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
 }
 
 type RoutingSectionProps = {
-  draftAntiDpi: NativeAntiDpiOverview | null
-  onStageAntiDpi: (change: BlazeAntiDpiChange) => Promise<boolean>
   configId: string
   revision: number
   canEdit: boolean
@@ -142,7 +139,7 @@ type RoutingSectionProps = {
 }
 
 export function BlazeCoreRoutingSection({ configId, revision, canEdit, saving, draftGraph, draftRules, stagedRoutes,
-  onStagePolicy, onStageRoute, onStageRule, onDirtyChange, onNavigateOutbounds, draftAntiDpi, onStageAntiDpi }: RoutingSectionProps) {
+  onStagePolicy, onStageRoute, onStageRule, onDirtyChange, onNavigateOutbounds }: RoutingSectionProps) {
   const { t } = useTranslation()
   const tr = (key: string, values?: Record<string, string | number>) => t(`coreEditor.blaze.${key}`, values)
   const { savedGraph, loading, error, refresh } = useRoutingGraph(configId, revision)
@@ -155,11 +152,9 @@ export function BlazeCoreRoutingSection({ configId, revision, canEdit, saving, d
   const pending = saving
   const [inspection, setInspection] = useState<NativeInboundRoute | null>(null)
   const [showTopology, setShowTopology] = useState(false)
-  const [automatic, setAutomatic] = useState(false)
-  const [antiDirty, setAntiDirty] = useState(false)
   const [ruleDirty, setRuleDirty] = useState(false)
   const draftDirty = selected !== null && target !== baseline
-  useEffect(() => { onDirtyChange(draftDirty || ruleDirty || antiDirty) }, [draftDirty, ruleDirty, antiDirty, onDirtyChange])
+  useEffect(() => { onDirtyChange(draftDirty || ruleDirty) }, [draftDirty, ruleDirty, onDirtyChange])
   useEffect(() => () => { onDirtyChange(false) }, [onDirtyChange])
 
   function openRow(item: NativeInboundRoute) {
@@ -205,9 +200,7 @@ export function BlazeCoreRoutingSection({ configId, revision, canEdit, saving, d
         getRowActions={row => !row.editable ? [{ key: 'inspect', label: tr('routeWhyDisabled'), onSelect: () => setInspection(row) }] : []}
         searchPlaceholder={tr('routeSearch')} emptyLabel={tr('routeEmpty')} />
       <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3 text-sm">
-        {!graph.groups.length && <span className="text-muted-foreground">{tr('routeNoGroups')}</span>}
-        {canEdit && <Button type="button" variant="outline" size="sm" disabled={saving || graph.revision !== revision}
-          onClick={() => setAutomatic(true)}>{tr('routeAntiDpiAuto')}</Button>}
+        {!graph.groups.length && !graph.inbounds.some(row => row.mode === 'anti-dpi-auto') && <span className="text-muted-foreground">{tr('routeNoGroups')}</span>}
         <Button type="button" variant="outline" size="sm" onClick={onNavigateOutbounds}>
           {tr('routeManageOutbounds')}
         </Button>
@@ -223,10 +216,7 @@ export function BlazeCoreRoutingSection({ configId, revision, canEdit, saving, d
     <RouteTargetDialog {...dialog} graph={graph} baseline={baseline} setTarget={setTarget}
       close={() => setSelected(null)} setConfirm={setConfirm} />
     <RouteConfirmDialog {...dialog} confirm={confirm} setConfirm={setConfirm} stageRoute={stageRoute} />
-    <RouteInspectionDialog inspection={inspection} setInspection={setInspection} onAutomatic={() => setAutomatic(true)} tr={tr} />
-    {automatic && graph && <BlazeCoreAntiDpiSection mode="automatic" onClose={() => setAutomatic(false)}
-      configId={configId} revision={revision} canEdit={canEdit} inbounds={graph.inbounds}
-      draftOverview={draftAntiDpi} onStage={onStageAntiDpi} onDirtyChange={setAntiDirty} />}
+    <RouteInspectionDialog inspection={inspection} setInspection={setInspection} onNavigateOutbounds={onNavigateOutbounds} tr={tr} />
     {sourceGraph && graph && <NamedPolicies graph={sourceGraph} editable={canEdit && !saving && !loading && graph.revision === revision}
       onStage={onStagePolicy} onDirty={setRuleDirty} />}
   </section>

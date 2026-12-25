@@ -33,6 +33,7 @@ function editableSecurity(host: BaseHost) {
     vless_route: host.vless_route || '',
     priority: host.priority || 0,
     is_disabled: host.is_disabled || false,
+    balancer_only: !!host.balancer_only,
   }
 }
 

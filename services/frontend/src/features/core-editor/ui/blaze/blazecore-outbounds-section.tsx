@@ -94,7 +94,7 @@ function useOutboundModals() {
   const [hopAction, setHopAction] = useState<HopTopologyAction | null>(null)
   const [hopEdit, setHopEdit] = useState<NativeHopSelection | null>(null)
   const [hopDirty, setHopDirty] = useState(false)
-  const [direct, setDirect] = useState<{ name?: string } | null>(null)
+  const [direct, setDirect] = useState<{ name?: string; automatic?: boolean } | null>(null)
   const [antiDpiDirty, setAntiDpiDirty] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   const [renaming, setRenaming] = useState<string>()
@@ -371,6 +371,17 @@ function OutboundGroupTable({ state, commands, rows }: Section & { rows: NativeG
       }} canEditRow={group => editable && (!!group.endpoint || !!singleTunnel(group) || isProfiledDirect(group))}
       getRowActions={actions}
     />
+      {graph.inbounds.some(row => row.mode === 'anti-dpi-auto') && <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3">
+        <div className="min-w-0">
+          <p className="text-sm font-medium">{tr('routeAntiDpiAuto')}</p>
+          <p className="text-muted-foreground break-all text-xs">
+            {graph.inbounds.filter(row => row.mode === 'anti-dpi-auto').map(row => row.name).join(', ')}
+          </p>
+        </div>
+        {editable && <Button type="button" size="sm" variant="outline" onClick={() => state.setDirect({ automatic: true })}>
+          {tr('antiDpiTitle')}
+        </Button>}
+      </div>}
       {!capabilities && canEdit && <p role="status" className="text-xs text-muted-foreground">{tr('egressCapabilitiesUnavailable')}</p>}
       {graph.revision !== sourceRevision && <p role="status" className="text-xs text-muted-foreground">{tr('outboundStale')}</p>}
   </>
@@ -604,7 +615,8 @@ export function BlazeCoreOutboundsSection(props: OutboundProps) {
       onClose={() => setEndpoint(null)} onDirtyChange={state.setFormDirty} />}
     {error && <p role="alert" className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">{tr('outboundLoadError')} <Button type="button" variant="outline" size="sm" onClick={() => void refresh()}><RefreshCw className="size-4" />{tr('outboundReload')}</Button></p>}
     {!loading && <OutboundGroupTable state={state} commands={commands} rows={rows} />}
-    {state.direct && <BlazeCoreAntiDpiSection mode="manual" name={state.direct.name} onClose={() => state.setDirect(null)}
+    {state.direct && <BlazeCoreAntiDpiSection mode={state.direct.automatic ? 'automatic' : 'manual'}
+      inbounds={graph?.inbounds} name={state.direct.name} onClose={() => state.setDirect(null)}
       configId={configId} revision={sourceRevision} canEdit={props.canEdit}
       draftOverview={draftAntiDpi} onStage={onStageAntiDpi} onDirtyChange={setAntiDpiDirty} />}
     <OutboundGroupDetails state={state} commands={commands} />
