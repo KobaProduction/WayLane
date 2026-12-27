@@ -69,6 +69,39 @@ Node. Approval and migration from the former combined
 Agent/Node deployment require an isolated runtime test and rollback backup.
 
 
+### One-time private recovery from an obsolete Node
+
+When the installed Node predates `node.ghcr-pull.v1`, it cannot forward a
+repository-scoped GHCR grant even if the Panel holds a valid PAT. The Agent
+can make a one-time **Git-built seed recovery** without exporting the PAT,
+creating a second Node service, or changing the ordinary release protocol.
+
+First, the operator explicitly deploys a reviewed current Agent source through
+the **existing** manual Coolify Compose resource, preserving `agent-state`,
+`rootless-data` and `rootless-run`. This is a compatibility upgrade of the
+Agent, not the normal Node release procedure. The Agent image already bundles
+a Node seed built from the same Git revision. The running pinned Node is not
+implicitly changed by the Agent redeploy.
+
+Only through the existing private Agent Unix socket, an operator may issue
+`PUT /v1/node/recovery/seed` with exactly:
+`{"api_version":1,"operation_id":"<new UUID>","expected_image":"<running immutable Node digest>"}`.
+The expected-image compare-and-swap prevents a stale request from replacing a
+different Node. The Agent rebuilds its packaged seed inside private rootless
+Docker **before** stopping the old Node, replaces only the Agent-owned Node
+container, and waits for a new authenticated Node WSS session. If proof is
+missing, it restores the prior pinned container from its local image. A pending
+or failed rollback is not success; the operator checks the persisted recovery
+journal and live Panel telemetry.
+
+The seed is a **temporary bootstrap**, not an official Node release. Once the
+same Node UUID reconnects and advertises `node.ghcr-pull.v1`, apply the
+separately verified immutable Node release digest through the ordinary Panel
+operation. This restores the normal independent update lifecycle; subsequent
+Node updates require no Agent redeploy. The recovery endpoint does not accept
+an arbitrary image, source URL, registry token or public connection. It is
+never invoked automatically by a Git push or Agent restart.
+
 ### Recovering safely from stale Unix runtime files
 
 The Agent uses two independent persistent volumes: `agent-state` for identity,
@@ -137,12 +170,18 @@ repository or an existing approved private repository scoped to that Node.
 Settings and duties are outside the Node detail and Core-version workflows.
 The shared identity is not forwarded to a Core or custom registry.
 
-Backend stores encrypted credentials and passes the selected credential over
-the authenticated operation to that Node and its private Agent. Agent checks
-the exact repository, keeps a private 0600 non-secret list of previously used
-repositories and pulls one immutable image using a temporary `/tmp` (tmpfs)
-Docker CLI configuration with `--password-stdin`. Credentials do not enter the
-persistent release journal, Node environment or Docker process arguments.
-Use only a dedicated pull identity; the operation does not turn a broad token
-into a package-scoped one. No public management listener or rootful Docker
+For the official GHCR Node package, Backend keeps the shared PAT encrypted,
+exchanges it for a short-lived repository-scoped read grant, and sends **only
+that grant** across authenticated Node WSS. The compatible Node forwards it
+to Agent's private Unix API; Agent uses rootless Docker's pull request with a
+transient registry authorization header, not a persistent Docker login. This
+is the normal post-bootstrap mechanism and avoids leaking the shared PAT.
+
+Previously approved custom OCI repositories retain their separate per-Node
+credentials. For those registries Agent uses an ephemeral private `/tmp`
+(tmpfs) Docker CLI configuration and `--password-stdin`. In either path the
+Agent checks the exact repository and pinned digest, retains only a private
+0600 non-secret list of previously trusted custom repositories, and never
+puts credentials in the persisted operation journal, Node environment or
+Docker process arguments. No public management listener or rootful Docker
 socket is introduced.

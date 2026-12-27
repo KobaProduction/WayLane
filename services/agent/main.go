@@ -289,6 +289,18 @@ func (m *manager) startNodeStaged(ctx context.Context, image string) error {
 	}
 	return nil
 }
+
+// The embedded seed is an installation bootstrap, never a remote OCI pin.
+func (m *manager) saveSelectedRelease(image string) error {
+	if image != nodeSeed {
+		return m.saveRelease(image)
+	}
+	if err := os.Remove(m.releasePath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 func (m *manager) runningNode(ctx context.Context) (bool, error) {
 	status, err := m.run(ctx, "container", "inspect", "--format", "{{.State.Status}}", nodeContainer)
 	if err != nil {
@@ -394,7 +406,7 @@ func (m *manager) updateNodeStaged(ctx context.Context, next string) error {
 }
 
 func (m *manager) updateNodePrepared(ctx context.Context, next string, alreadyStaged bool) error {
-	if !m.approvedImage(next) {
+	if next != nodeSeed && !m.approvedImage(next) {
 		return errors.New("Node image digest must be immutable and from approved registry")
 	}
 	if next == m.image {
@@ -431,7 +443,7 @@ func (m *manager) updateNodePrepared(ctx context.Context, next string, alreadySt
 		}
 		return errors.New("new Node exited; previous release restored")
 	}
-	if err = m.saveRelease(next); err != nil {
+	if err = m.saveSelectedRelease(next); err != nil {
 		if m.restoreNode(ctx, old) != nil {
 			return errors.New("Node release persistence failed and rollback failed")
 		}

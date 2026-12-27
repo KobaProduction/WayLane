@@ -54,7 +54,8 @@ func (m *manager) loadOperation() error {
 	}
 	var op nodeReleaseOperation
 	if json.Unmarshal(raw, &op) != nil || op.APIVersion != 1 || !releaseOpID.MatchString(op.OperationID) ||
-		!m.approvedImage(op.Image) || (op.PreviousImage != nodeSeed && !m.approvedImage(op.PreviousImage)) ||
+		!(m.approvedImage(op.Image) || (op.Image == nodeSeed && m.approvedImage(op.PreviousImage))) ||
+		(op.PreviousImage != nodeSeed && !m.approvedImage(op.PreviousImage)) ||
 		op.Progress < 0 || op.Progress > 100 || op.StartedAt.IsZero() || op.UpdatedAt.IsZero() {
 		return errors.New("invalid persisted Node release operation")
 	}
@@ -134,24 +135,42 @@ func (m *manager) startRelease(parent context.Context, id, image string, options
 		strings.ContainsAny(credential.Username, "\r\n\x00") || strings.ContainsAny(credential.Password, "\r\n\x00") {
 		return nodeReleaseOperation{}, errors.New("Invalid immutable release or registry credentials")
 	}
-	m.mu.Lock()
-	if m.operation != nil {
-		previous := *m.operation
-		if previous.OperationID == id {
-			m.mu.Unlock()
-			if previous.Image != image {
-				return nodeReleaseOperation{}, errors.New("conflicting idempotency request")
-			}
-			return previous, nil
-		}
-		if previous.Status == "queued" || previous.Status == "running" {
-			m.mu.Unlock()
-			return nodeReleaseOperation{}, errors.New("another Node update is in progress")
-		}
+	return m.queueRelease(parent, id, image, credential, "")
+}
+
+// The only purpose of seed recovery is a one-time migration from an old,
+// digest-pinned Node which cannot receive the modern GHCR pull grant.
+// This is NOT a normal release, a Git push reaction, or a request to change Agent.
+func (m *manager) startSeedRecovery(parent context.Context, id, expectedImage string) (nodeReleaseOperation, error) {
+	if !releaseOpID.MatchString(id) || !m.approvedImage(expectedImage) {
+		return nodeReleaseOperation{}, errors.New("Invalid expected immutable Node")
 	}
-	if err := m.trustRegistry(credential.Repository); err != nil {
+	return m.queueRelease(parent, id, nodeSeed, registryPullCredential{}, expectedImage)
+}
+
+func (m *manager) queueRelease(parent context.Context, id, image string, credential registryPullCredential, expectedImage string) (nodeReleaseOperation, error) {
+	m.mu.Lock()
+	if m.operation != nil && m.operation.OperationID == id {
+		previous := *m.operation
 		m.mu.Unlock()
-		return nodeReleaseOperation{}, err
+		if previous.Image != image || (expectedImage != "" && previous.PreviousImage != expectedImage) {
+			return nodeReleaseOperation{}, errors.New("conflicting idempotency request")
+		}
+		return previous, nil
+	}
+	if expectedImage != "" && m.image != expectedImage {
+		m.mu.Unlock()
+		return nodeReleaseOperation{}, errors.New("Current Node differs from expected image")
+	}
+	if m.operation != nil && (m.operation.Status == "queued" || m.operation.Status == "running") {
+		m.mu.Unlock()
+		return nodeReleaseOperation{}, errors.New("another Node update is in progress")
+	}
+	if image != nodeSeed {
+		if err := m.trustRegistry(credential.Repository); err != nil {
+			m.mu.Unlock()
+			return nodeReleaseOperation{}, err
+		}
 	}
 	now := time.Now().UTC()
 	op := nodeReleaseOperation{APIVersion: 1, OperationID: id, Image: image, PreviousImage: m.image,
@@ -169,6 +188,7 @@ func (m *manager) startRelease(parent context.Context, id, image string, options
 	go m.executeRelease(parent, op, credential)
 	return op, nil
 }
+
 func (m *manager) executeRelease(parent context.Context, job nodeReleaseOperation, credential registryPullCredential) {
 	ctx, cancel := context.WithTimeout(parent, releaseTimeout)
 	defer cancel()
@@ -266,11 +286,7 @@ func (m *manager) rollbackRelease(ctx context.Context, previous string) error {
 	if err := m.restoreNode(ctx, previous); err != nil {
 		return err
 	}
-	if previous == nodeSeed {
-		if err := os.Remove(m.releasePath()); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	} else if err := m.saveRelease(previous); err != nil {
+	if err := m.saveSelectedRelease(previous); err != nil {
 		return err
 	}
 	m.mu.Lock()
@@ -316,11 +332,7 @@ func (m *manager) reconcileInterruptedRelease() error {
 	// Do not start a different child while an old update was mid-replace.
 	// Repair the persisted selected version, then ensureNode performs the
 	// bounded rollback using the previous known-good local image.
-	if previous == nodeSeed {
-		if err := os.Remove(m.releasePath()); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	} else if err := m.saveRelease(previous); err != nil {
+	if err := m.saveSelectedRelease(previous); err != nil {
 		return err
 	}
 	m.image = previous
@@ -364,6 +376,37 @@ func (m *manager) registerReleaseRoutes(mux *http.ServeMux, ctx context.Context)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(op)
+	})
+	// A one-time local recovery when an old pinned Node cannot speak the
+	// current GHCR-grant protocol. This does not accept a URL, tag or secret.
+	// Only the existing private Agent Unix socket can invoke it.
+	mux.HandleFunc("PUT /v1/node/recovery/seed", func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 1025))
+		if err != nil || len(raw) > 1024 {
+			http.Error(w, "invalid recovery request", http.StatusBadRequest)
+			return
+		}
+		var cmd struct {
+			APIVersion    int    `json:"api_version"`
+			OperationID   string `json:"operation_id"`
+			ExpectedImage string `json:"expected_image"`
+		}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&cmd) != nil || dec.Decode(new(any)) != io.EOF ||
+			cmd.APIVersion != 1 || !releaseOpID.MatchString(cmd.OperationID) {
+			http.Error(w, "invalid recovery request", http.StatusBadRequest)
+			return
+		}
+		op, err := m.startSeedRecovery(ctx, cmd.OperationID, cmd.ExpectedImage)
+		if err != nil {
+			http.Error(w, "recovery conflict or unexpected selected Node", http.StatusConflict)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusAccepted)
 		_ = json.NewEncoder(w).Encode(op)
 	})

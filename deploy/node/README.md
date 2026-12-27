@@ -437,6 +437,20 @@ records without deleting prior registration/operation state. Do not apply
 this migration or manually redeploy the stable Agent without the separate
 operator-approved DEV acceptance sequence.
 
+### Legacy one-time seed recovery (DEV operator)
+
+A Node installed before repository-scoped GHCR pull grants may be unable to
+update itself even when the shared GHCR PAT in the Panel is valid. Do **not**
+send the PAT to the legacy Node, make the official package public, register a
+replacement Node or delete the Agent's persisted volumes. The stable Agent
+has a narrowly scoped recovery option in the private Unix API; see
+[Agent recovery](../../services/agent/README.md#one-time-private-recovery-from-an-obsolete-node).
+It restores the current Git-built embedded seed with an exact prior-image
+precondition and a WSS-confirmed rollback window. Only one manual Agent
+compatibility redeploy is needed to introduce this private recovery feature;
+ordinary future releases still use Panel → Node → Agent, pinned OCI digests
+and transient repository-scoped grants.
+
 ### Independent Node versions and long-lived Agent
 
 The outer Compose Agent is deliberately stable; upgrade it only with a
