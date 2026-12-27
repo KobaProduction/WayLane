@@ -132,6 +132,33 @@ The official OCI binary passed native JSON, managed VLESS, reload, revoke,
 counter, WSS lease replacement, reconnect, expiry and restart tests. Actual private Rootless Docker acceptance and
 Node release remain distinct gates.
 
+### Explicit host TUN device handoff (operator-controlled)
+
+The Node may pass the `/dev/net/tun` character device into its managed
+BlazeCore child **only** when the Node's existing private state directory
+contains an exact, mode-0600 `blazecore-tun-device.json` regular file:
+
+```json
+{"schema":"waylane.blazecore.tun-device.v1","device_name":"wl-example"}
+```
+
+Missing policy leaves the current child unchanged; malformed, readable-by-others,
+or unexpected policy content rejects Core startup. The policy's device name is
+an operator inventory label, **not** an interface ACL. The child retains
+`--cap-drop ALL`, `no-new-privileges`, a read-only root filesystem and rootless
+Docker. The private Docker daemon must already expose `/dev/net/tun` to the
+outer non-root Agent. The Node does not grant physical-host `NET_ADMIN`, create
+a persistent TUN, add host IP routes, modify firewall policy or publish VPN ports.
+
+This is a low-level handoff prerequisite, **not** working LAN forwarding.
+The current native profile editor still rejects TUN entries, and any future
+packet ingress must have a separate reviewed config/Node validation contract,
+site-owned TUN lifecycle, exact source/return routes, tested packet traffic and
+rollback. An existing healthy kernel site-to-site service must not be stopped
+merely because the device was mounted. A Node image update does not recreate
+its already-running BlazeCore child; enabling this mapping requires an explicit
+Core lifecycle change after validating the service owner and previous profile.
+
 ### Native BlazeCore JSON editor
 
 The operator can edit bounded native BlazeCore JSON through Monaco/Ace

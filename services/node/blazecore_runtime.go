@@ -248,8 +248,13 @@ func (r *blazeChildRuntime) checkBlazeBootstrap(ctx context.Context, image strin
 }
 
 func (r *blazeChildRuntime) launchBlaze(ctx context.Context, generation int, image string, bind blazeBootstrapBindings) (err error) {
+	deviceArgs, err := blazeTunDeviceArgs(r.stateDir)
+	if err != nil {
+		return err
+	}
 	args := append([]string{"run", "-d", "--pull", "never", "--name", blazeChildName, "--label", "waylane.core.id=" + blazeCoreID,
 		"--label", "waylane.core.generation=" + strconv.Itoa(generation), "--restart", "on-failure:3", "--network", "host"}, blazeContainerArgs()...)
+	args = append(args, deviceArgs...)
 	defer func() {
 		if err != nil {
 			r.removeFailedBlazeLaunch(generation, image)
