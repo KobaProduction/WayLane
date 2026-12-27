@@ -451,6 +451,12 @@ compatibility redeploy is needed to introduce this private recovery feature;
 ordinary future releases still use Panel → Node → Agent, pinned OCI digests
 and transient repository-scoped grants.
 
+The exceptional seed → official immutable image transition uses
+[`check-dev-seed-handoff.py`](scripts/check-dev-seed-handoff.py) and the
+separate verified GitHub Actions artifact SHA, bound to the exact old Agent
+journal and live Panel enrollment. Ordinary Node updates keep the stricter
+pinned-image preflight and never rebuild the outer Agent.
+
 ### Independent Node versions and long-lived Agent
 
 The outer Compose Agent is deliberately stable; upgrade it only with a

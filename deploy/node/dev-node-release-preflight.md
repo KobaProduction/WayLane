@@ -85,6 +85,98 @@ python3 deploy/node/scripts/check-dev-node-release.py \
   --current-image "$CURRENT_EXACT_NODE_PIN" --expected-source-sha "$ACCEPTED_FULL_COMMIT"
 ```
 
+## Legacy recovery: Git-built seed → first official Node image
+
+The ordinary planner above **intentionally rejects** a seed-only Node: it
+requires an existing immutable OCI rollback pin. This is correct for normal
+releases. The one-time migration of a pre-GHCR-grant Node instead uses
+[`check-dev-seed-handoff.py`](scripts/check-dev-seed-handoff.py), only after
+the current Agent's private `PUT /v1/node/recovery/seed` operation has
+completed with a fresh authenticated WSS from the **same approved Node UUID**.
+
+This distinct preflight requires two independent current-state observations:
+the approved DEV Panel enrollment/operation and the private Agent
+`GET /v1/node`, `GET /v1/node/release`, plus the unchanged outer Agent Docker
+image ID. The Panel's prior operation image and Agent's recovery
+`previous_image` must be the **same immutable, formerly installed Node**.
+Recovery must be `succeeded/completed`, selected Agent image must be exactly
+`waylane-node-seed:bootstrap`, and the Panel must show fresh WSS telemetry
+from this same seed with `node.ghcr-pull.v1`. No second registration, guessed
+UUID, active operation or implicit image rollback is accepted.
+
+The original release-receipt SHA requirement for ordinary updates is
+**unchanged**. For this one-time handoff, the separate planner instead
+accepts the **SHA-256 of the specific GitHub Actions artifact ZIP displayed
+independently by GitHub in the successful official run's Artifacts table**
+(`Copy artifact digest`). Do not use a self-calculated ZIP hash as the
+independent trust anchor. Download that exact job artifact through the
+authenticated GitHub API and check its bytes against the copied digest.
+The planner reads only three bounded ZIP members without extracting them,
+validates their release receipt, source commit, run ID, official image,
+Linux/amd64 OCI index, manifest and config digest. This is GitHub Actions
+integrity, **not** an independent cryptographic image signature.
+
+Prepare a **sanitized**, mode-0600 JSON observation with this exact schema;
+all literals here are examples, never live credentials:
+
+```json
+{
+  "schema": "waylane.dev-node-seed-handoff.v1",
+  "environment": "WayLane Development",
+  "panel_origin": "https://dev.waylane.koba.nexus",
+  "resource": "WayLane / Node",
+  "deployment_source": "/deploy/node/discovery/docker-compose.yaml",
+  "challenge": "32 independently generated lowercase hex characters",
+  "observed_at": "fresh UTC observation timestamp",
+  "session_transport": "authenticated-binary-wss",
+  "enrollment": {
+    "node_uuid": "the existing approved DEV Node UUID",
+    "status": "approved",
+    "last_seen_at": "fresh UTC heartbeat",
+    "node_image": "waylane-node-seed:bootstrap",
+    "capabilities": ["node.release.v1", "node.ghcr-pull.v1", "docker.rootless.inspect"]
+  },
+  "operation": {
+    "node_uuid": "the same DEV Node UUID",
+    "generation": 8,
+    "status": "succeeded",
+    "phase": "completed",
+    "image": "ghcr.io/kobaproduction/waylane-node@sha256:<exact previous digest>"
+  },
+  "recovery": {
+    "operation_id": "UUID of the completed private Agent seed recovery",
+    "status": "succeeded",
+    "phase": "completed",
+    "image": "waylane-node-seed:bootstrap",
+    "previous_image": "ghcr.io/kobaproduction/waylane-node@sha256:<same previous digest>"
+  },
+  "agent": {
+    "api_version": 1,
+    "image": "waylane-node-seed:bootstrap",
+    "ghcr_pull_v1": true,
+    "runtime_image_id": "sha256:<current outer Agent Docker image ID>"
+  }
+}
+```
+
+Record an independently copied SHA of this bounded observation at capture.
+Invoke the offline script with the observation, official ZIP and its
+GitHub-displayed artifact SHA, exact Node/Agent identities, recovery ID,
+current generation, accepted release source SHA, run ID, tag and OCI digest.
+No authorization token or registry password belongs in either evidence file
+or any command argument. The output is a **dry-run** plan for the existing
+operator endpoint, not a deployment. Refresh the observation if more than
+60 seconds passes, even if the image evidence is unchanged. Before submitting,
+compare its complete plan to current Panel and private Agent state.
+
+The official Node operation then follows the ordinary **Panel → Node →
+Agent** WSS/Unix lifecycle with scoped GHCR grants. The Agent's temporary
+seed is the rollback image for this particular handoff, and the previous
+pinned immutable digest remains recorded in the recovery journal. Accept
+success only after fresh WSS reports the exact official OCI digest and the
+same Core/traffic path works. Preserve all persistent Agent and rootless
+Docker volumes.
+
 ## Act only through the existing operator path
 
 Review the plan against the still-fresh DEV panel before taking any action.
