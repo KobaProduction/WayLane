@@ -214,6 +214,7 @@ jobs:
       POSTGRES_PASSWORD: synthetic-compose-ci-only
       POSTGRES_DATABASE: waylane_external
       EXTERNAL_NETWORK_NAME: ci-external-network
+      WAYLANE_TLS_SECRET_KEY: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
       OTEL_ENDPOINT: ""
       OTEL_BEARER_TOKEN: ""
     steps:
