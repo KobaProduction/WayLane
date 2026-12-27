@@ -110,9 +110,9 @@ jobs:
               exit 1
             fi
             for scope in development production; do
-              DEPLOYMENT_ENVIRONMENT="$scope" WAYLANE_DEV_ALLOW_UNPAID_SUBSCRIPTIONS=false \
+              DEPLOYMENT_ENVIRONMENT="$scope" \
                 docker compose -f "$file" config --format json | \
-                python3 -c 'import json,sys; e=json.load(sys.stdin)["services"]["waylane-api"]["environment"]; assert e["DEPLOYMENT_ENVIRONMENT"]==sys.argv[1]; assert e["WAYLANE_DEV_ALLOW_UNPAID_SUBSCRIPTIONS"]=="false"' "$scope"
+                python3 -c 'import json,sys; e=json.load(sys.stdin)["services"]["waylane-api"]["environment"]; assert e["DEPLOYMENT_ENVIRONMENT"]==sys.argv[1]; assert "WAYLANE_DEV_ALLOW_UNPAID_SUBSCRIPTIONS" not in e' "$scope"'
             done
           done
       - name: Verify bundled WayLane Nginx proxy syntax
