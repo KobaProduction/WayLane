@@ -419,9 +419,12 @@ repository paths are limited to 55 characters. Digests can **differ** across
 registries; always use the digest reported by the selected registry's own
 build/publish action.
 
-The official `node-v*` GitHub Actions release continues publishing the image
-to GHCR. Publication to a custom registry is owned by its separate setup;
-there is deliberately **no** global `publish-secondary` job and no GitHub
+The official GitHub Actions workflow publishes each validated Node `main`
+source update as a new `node-vMAJOR.MINOR` release to GHCR (major set in
+`services/node/VERSION_MAJOR`, minor incremented by CI); its immutable Git
+tag is written after successful OCI/receipt verification. Historic dated
+`node-v*` tags remain intact. Publication to a custom registry is owned by
+its separate setup; there is deliberately **no** global `publish-secondary` job and no GitHub
 Registry credentials in these WayLane runtime manifests. A configured private
 registry requires a valid read-only identity for that specific Node; the
 Panel stores that identity, not GitHub App or host Docker credentials. Docker
@@ -438,10 +441,12 @@ operator-approved DEV acceptance sequence.
 
 The outer Compose Agent is deliberately stable; upgrade it only with a
 separately approved manual Coolify deployment. A healthy Node seed image is
-**not** implicitly replaced by an Agent rebuild. Node releases are immutable OCI images approved by digest for the individual
-Node. The existing `node-v*` Git tag workflow publishes the official GHCR
-image; any additional Registry has its own publication workflow. Updates flow Panel → authenticated binary WSS → current Node →
-private Agent Unix API → bounded replacement/rollback of the inner Node only.
+**not** implicitly replaced by an Agent rebuild. Node releases are immutable
+OCI images approved by digest for the individual Node. A successful Node source
+push to `main` publishes the next official `node-vMAJOR.MINOR` GHCR image;
+additional Registries have separate publication workflows. Updates flow
+Panel → authenticated binary WSS → current Node → private Agent Unix API →
+bounded replacement/rollback of the inner Node only.
 This preserves all installation-scoped volumes and unaffected Core containers.
 Do not configure automatic Coolify Node/Agent deployment or turn a Node image
 release into an outer Agent rollout. Startup and error states are distinguished

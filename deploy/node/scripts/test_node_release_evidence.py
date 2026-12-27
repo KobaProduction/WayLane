@@ -60,6 +60,18 @@ def approved_plan(observation: dict, release: dict, **overrides):
 
 
 class PlannerTest(unittest.TestCase):
+    def test_new_major_minor_receipts_and_historic_tags(self):
+        for tag in ("node-v0.2", "node-v0.10", "node-v1.0", "node-v0.1.0-dev.20261227.2"):
+            with self.subTest(tag=tag):
+                value = receipt()
+                value["tag"] = tag
+                self.assertEqual(evidence.validate_release(value)["tag"], tag)
+        for tag in ("node-v0.2-dev", "node-v01.2", "agent-v0.2"):
+            with self.subTest(tag=tag), self.assertRaises(evidence.EvidenceError):
+                value = receipt()
+                value["tag"] = tag
+                evidence.validate_release(value)
+
     def test_existing_lifecycle_payload_and_no_mutation(self):
         result = approved_plan(snapshot(), receipt())
         self.assertEqual(result["path"], f"/api/node-registry/nodes/{NODE}/operation")

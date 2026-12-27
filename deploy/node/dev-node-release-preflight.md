@@ -9,12 +9,14 @@ documented [Koba/tambov WayLane Development Node](../../docs/deployment/README.m
 
 ## Obtain independent evidence
 
-1. After approval of the integrated commit and stock release gates, the existing
-   official `node-v*` **tag-push** workflow publishes Linux amd64 to
-   `ghcr.io/kobaproduction/waylane-node`. Do not publish a GitHub Release just to
-   trigger this workflow; never use an `agent-v*` tag or a mutable OCI tag for
-   installation. The Node workflow publishes only the image. No runtime is
-   installed by it.
+1. After a validated Node code push to WayLane `main`, the official Node
+   workflow automatically increments `node-vMAJOR.MINOR` and publishes Linux
+   amd64 to `ghcr.io/kobaproduction/waylane-node`. The Git tag is written only
+   after the image and receipt have been verified. Major is set in
+   `services/node/VERSION_MAJOR`; minor is computed from existing release tags.
+   Do not publish a GitHub Release or create a dated tag to trigger this
+   workflow. Installation remains a separate, explicitly authorized operation
+   pinned to the immutable OCI digest; publication changes no live runtime.
 2. Open the **successful** `Publish independently replaceable WayLane Node` run
    in `KobaProduction/WayLane`. Verify its exact tag, checked-out full commit,
    run ID and attempt against the already accepted source. Download that run's

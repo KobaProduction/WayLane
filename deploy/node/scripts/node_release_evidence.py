@@ -27,7 +27,7 @@ MANIFEST = frozenset({
 SHA40 = re.compile(r"[0-9a-f]{40}")
 SHA64 = re.compile(r"[0-9a-f]{64}")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
-TAG = re.compile(r"node-v[0-9]+\.[0-9]+\.[0-9]+(?:[-.][A-Za-z0-9]+)*")
+TAG = re.compile(r"node-v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)(?:[-.][A-Za-z0-9]+)*)?")
 RECEIPT_FIELDS = {
     "schema", "source_repository", "workflow", "tag", "source_sha", "image",
     "platform", "platform_digest", "config_digest", "run_id", "run_attempt",

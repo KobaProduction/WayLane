@@ -652,8 +652,9 @@ operator action, never infinite retry. `node_action_report` carries sanitized st
   VPN Core process is restarted for reconnect.
 - The outer Agent has a **different, manual orchestrator-controlled** update
   lifecycle. Neither this protocol nor regular Git pushes replace it. The
-  Node GHCR package is built independently from `node-v*` tags; a published
-  package is never automatically activated in a running Node installation.
+  Node GHCR package is automatically versioned and published from validated
+  Node changes on `main` as `node-vMAJOR.MINOR`. A published package is never
+  automatically activated in a running Node installation.
 
 A real release must verify Node heartbeat, private rootless Docker health,
 Xray traffic on the existing SOCKS5 test and preservation of identity/volumes.

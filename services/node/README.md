@@ -83,6 +83,24 @@ Statistics are skipped during desired-state mutations, not during heartbeat.
 An explicit replacement validates the new private control API before reporting
 running; the existing rollback configuration keeps its original endpoint.
 
+### Automatic Node image versions and independent installation
+
+A validated push modifying `services/node/**` on `main` automatically builds
+and publishes the next immutable Node release. GitHub Actions increments the
+**minor** component (`0.1`, `0.2`, `0.3`, etc.), without dates, build counters
+or a patch field. The major is maintained in `services/node/VERSION_MAJOR`;
+changing it explicitly starts that major at `.0`. Historic three-component
+release tags remain available for provenance and rollback, but new releases
+use only `node-vMAJOR.MINOR`. The Git tag is created **after** the OCI image,
+Linux/amd64 release receipt and CI checks have passed; a rerun of an already
+released source commit does not increment the version again. GitHub-created
+tags are not used to trigger a second publishing workflow.
+
+Publishing a version is **not** installing it on any Node. Panel-driven
+installation pins the OCI digest and replaces only the inner Node container;
+the stable Agent, enrollment, private volumes and Xray/BlazeCore children
+remain independently owned.
+
 ### Explicit Node image releases and reconnect (independent of Agent and Cores)
 
 The operator selects an immutable Node digest from official GHCR or a registry
