@@ -340,8 +340,10 @@ class SqlUsageStore:
             p.c.status == "applied", p.c.revision == p.c.applied_revision,
             p.c.epoch == self.epoch, p.c.native_generation == runtime_generation,
         ))).mappings().one_or_none()
-        if not profile or not profile["ports"]:
+        if not profile:
             return None, {}
+        # Native XHTTP-only profiles have no direct TLS ports; grants still
+        # carry an authenticated lease and the same credential digest as WSS.
         grants = await build_blaze_grants(self.db, self.node, self.generation, now, protocols=set(profile["ports"]))
         return profile["revision"], {UUID(g["subscription_uuid"]): blaze_credential_digest(g) for g in grants}
 

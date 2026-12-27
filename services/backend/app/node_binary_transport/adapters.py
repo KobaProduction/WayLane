@@ -1545,6 +1545,8 @@ class AgentBinarySession:
         if not self._started:
             return
         self._started = False
+        if not getattr(self, "_session_id", None):
+            return
         node = node_agent_registrations
         try:
             async with SessionLocal() as db:

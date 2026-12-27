@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 import sys
+from itertools import pairwise
 from pathlib import Path
 
 from alembic.config import Config
@@ -72,7 +73,8 @@ def test_revision_map_cli_keeps_product_user_unavailable():
 
     backend_dir = Path(__file__).resolve().parents[1]
     history = ScriptDirectory.from_config(Config("alembic.ini"))
-    current_head = "ce8a4b032e21"
+    current_head = "abc3251fb97d"
+    recent_history = ("abc3251fb97d", "eb08fa52b3c9", "da9e42106c15", "ce8a4b032e21")
     catalog_revision = "af2d81b54ce9"
     links_revision = "ce4da1f29087"
     owner_revision = "ab3c8f19a042"
@@ -88,7 +90,9 @@ def test_revision_map_cli_keeps_product_user_unavailable():
     reconcile_revision = "d67e4cbf903a"
     merge_revision = "b84d1e6ac209"
     assert history.get_heads() == [current_head]
-    assert history.get_revision(current_head).down_revision == catalog_revision
+    for child, parent in pairwise(recent_history):
+        assert history.get_revision(child).down_revision == parent
+    assert history.get_revision(recent_history[-1]).down_revision == catalog_revision
     assert history.get_revision(catalog_revision).down_revision == links_revision
     assert history.get_revision(links_revision).down_revision == owner_revision
     assert history.get_revision(owner_revision).down_revision == tls_preset_revision

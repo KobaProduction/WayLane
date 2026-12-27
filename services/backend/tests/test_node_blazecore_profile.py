@@ -303,7 +303,7 @@ def test_confirmed_native_xhttp_export_is_revision_and_lease_bound(tmp_path, mon
     """Native XHTTP is exported only through an explicitly enabled, applied mapping."""
     import json
 
-    from app.blazecore_usage.adapters import blaze_credential_digest, blaze_credentials
+    from app.blazecore_usage.adapters import SqlUsageStore, blaze_credential_digest, blaze_credentials
     from app.blazecore_xhttp.adapters import XHTTPPublication, encode_xhttp_publications
     from app.db.models import (
         node_agent_blazecore_desired,
@@ -373,6 +373,10 @@ def test_confirmed_native_xhttp_export_is_revision_and_lease_bound(tmp_path, mon
                 await db.commit()
                 endpoints = await confirmed_blazecore_endpoints(db, subject)
                 assert len(endpoints) == 1
+                store = SqlUsageStore(db, str(node), 1, str(epoch))
+                revision, credentials_by_subject = await store.eligible_profile("2", now)
+                assert revision == 2
+                assert credentials_by_subject == {subject: blaze_credential_digest(grant)}
                 inbound, credentials = endpoints[0]
                 assert credentials == {"id": settings["vless"]["id"]}
                 assert inbound.network == "xhttp" and inbound.address == "edge.example.test"

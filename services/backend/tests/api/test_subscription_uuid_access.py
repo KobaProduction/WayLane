@@ -654,7 +654,9 @@ def test_subscription_formats_are_commercially_fenced_with_uuid_token(access_tok
         assert active.status_code == 200, active.text
         for target in ("links", "links_base64", "xray", "wireguard", "sing_box", "clash", "clash_meta", "outline"):
             agent_headers = {"X-HWID": f"qa-{sid}", "User-Agent": f"TestClient/{target}"}
-            assert client.get(path, headers=agent_headers).status_code == 200, target
+            response = client.get(path, headers=agent_headers)
+            # Synthetic Xray-only Core has no confirmed BlazeCore WireGuard provider.
+            assert response.status_code == (503 if target == "wireguard" else 200), target
             assert client.get(f"{path}/{target}", headers=agent_headers).status_code == 404, target
         for suffix in ("", "/info", "/usage", "/apps", "/raw"):
             allowed_headers = {"X-HWID": f"qa-{sid}"}

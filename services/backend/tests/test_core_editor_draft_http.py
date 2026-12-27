@@ -42,7 +42,7 @@ def test_preview_is_not_a_write_and_stale_draft_is_rejected_over_http(tmp_path, 
             assert renamed.json()["editor_format"] == "json-v1"
             for method, suffix in [(http.post, "/editor-document/preview"), (http.put, "/editor-document")]:
                 stale = await method(path + suffix, json={"expected_revision": 1})
-                assert stale.status_code == 409 and "reload editor" in stale.json()["detail"]
+                assert stale.status_code == 409 and stale.json()["detail"] == {"code": "document_revision_conflict"}
 
     asyncio.run(exercise())
 
@@ -124,7 +124,7 @@ def test_modern_draft_http_keeps_archive_acl_and_cas_without_applying(tmp_path, 
                 assert denied.status_code == 403
                 actor = owner
                 stale = await http.put(path, json={"expected_revision": 1, "inbound_changes": [patch]})
-                assert stale.status_code == 409 and "reload editor" in stale.json()["detail"]
+                assert stale.status_code == 409 and stale.json()["detail"] == {"code": "document_revision_conflict"}
                 async with sessions() as db:
                     assert (await repository.saved_row(db, config_id))["encrypted_native_config"] == before[
                         "encrypted_native_config"
@@ -162,7 +162,7 @@ def test_modern_draft_http_keeps_archive_acl_and_cas_without_applying(tmp_path, 
 
                 monkeypatch.setattr(repository, "replace_saved_entries", another_writer_wins)
                 lost = await http.put(path, json={"expected_revision": 3, "inbound_changes": [{**patch, "port": 32084}]})
-                assert lost.status_code == 409 and "reload editor" in lost.json()["detail"]
+                assert lost.status_code == 409 and lost.json()["detail"] == {"code": "document_revision_conflict"}
                 async with sessions() as db:
                     winner = await repository.saved_row(db, config_id)
                     assert winner["revision"] == 4 and winner["name"] == "Other editor"
